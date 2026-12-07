@@ -23,7 +23,7 @@ export async function readReplayStages(scope: BrowserSyncScope, snapshot: Replay
   if (!snapshot.manifest || snapshot.manifest.applied_cursor !== snapshot.manifest.receive_cursor)
     throw new BrowserReplayError('unsupported_history')
   const inventory = { rows: snapshot.rows.filter(row => ['project_metadata', 'stage', 'stage_order'].includes(JSON.parse(row.wire_item).event.entity_type)),
-    bindings: snapshot.bindings, owners: snapshot.owners, out: [], receipts: [], history: [],
+    bindings: snapshot.bindings, owners: snapshot.owners, out: snapshot.author?.out ?? [], receipts: snapshot.author?.receipts ?? [], history: [],
     cursor: { pull_cursor: snapshot.manifest.receive_cursor, ack_cursor: 0, proven_prefix: 0, next_local_ordinal: 1 } }
   const meta = await prepareMetadataPrefix(scope, inventory, amk, current, true)
   const stages = stageSequences(await prepareStagePrefix(scope, inventory, amk, current, meta, true), scope, inventory)

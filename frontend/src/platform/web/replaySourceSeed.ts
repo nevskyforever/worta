@@ -22,6 +22,7 @@ import { reauthenticateReplayNotes } from './replayNoteProof'
 import type { LocalSourceSnapshot } from './localAuthority'
 import { immutableWireIdentity, validateBrowserRetainedHistory, type BrowserSyncScope } from './syncDurability'
 import type { AccountMasterKey } from '@/crypto'
+import { isOwnMetadataBootstrap, retainedOwnMetadata } from './replayLegacyMetadata'
 
 export interface ReplaySourceSeedResult {
   readonly kind: 'encrypted_note_source_seed'; readonly status: 'seeded' | 'already_seeded'
@@ -44,7 +45,7 @@ export async function authenticateReplaySourceSeed(scope: BrowserSyncScope, snap
     || manifest.receive_cursor !== manifest.anchor.registry.current_cursor) fail('source_seed_ineligible')
   const remote = manifest.anchor.registry.projects.find(project => project.project_id === projectId)
   if (!remote || remote.state !== 'active' || !remote.bootstrap_id || !remote.origin_device_id
-    || remote.origin_device_id === scope.deviceId || remote.initial_event_count === null
+    || (!recovery && remote.origin_device_id === scope.deviceId) || remote.initial_event_count === null
     || remote.initial_max_server_sequence === null) throw new BrowserReplayError('source_seed_ineligible')
   await authenticateReplayGames(scope, snapshot, amk, current)
   await authenticateReplayProgress(scope, snapshot, amk, current)
@@ -115,6 +116,10 @@ export async function authenticateReplaySourceSeed(scope: BrowserSyncScope, snap
           : (!retired && verified.operation !== 'update') || verified.revision !== previous!.revision + 1
             || verified.generation <= previous!.generation || !replaySame(verified.parent_event_ids, [previous!.event_id]))) fail('source_seed_metadata_history_rejected')
       if (index === 0) {
+        if (descriptor.device_id === scope.deviceId && (!recovery || !metadataBootstrap
+          || !isOwnMetadataBootstrap(scope, manifest.anchor, descriptor) || event.version !== 1
+          || !retainedOwnMetadata(scope, row, snapshot.author?.out ?? [], snapshot.author?.receipts ?? [])))
+          fail('source_seed_ineligible')
         if (!metadata) return fail('source_seed_genesis_rejected')
         if (row.state !== 'received' && (row.state !== 'applied'
           || !snapshot.owners.some(head => head.owner_kind === 'project_metadata' && head.owner_id === projectId

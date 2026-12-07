@@ -23,6 +23,7 @@ interface Plan {
   owner: BrowserImportedMetadataApply; scope: BrowserSyncScope; binding: BrowserProjectBinding; expected: BrowserMetadataHead | null; proof: BrowserMetadataProof
   retained: BrowserRetainedEncryptedHistory[]; current: () => boolean; auth: NormalUserAuthRuntime
   admission?: boolean
+  recovery: boolean
 }
 const plans = new WeakMap<object, Plan>()
 const same = (a: unknown, b: unknown) => immutableWireIdentity(a) === immutableWireIdentity(b)
@@ -105,7 +106,15 @@ function scheduleMetadataOwnerCommit(scope:BrowserSyncScope,plan:Plan,tx:IDBTran
       if (plan.proof.source_device_id === scope.deviceId) fail('self_echo_unavailable')
       const outgoing = local.result.map(row => validateBrowserStoredUploadPair(row, localReceipts.result.find(proof => proof.event_id === row.event_id), scope))
       if (localReceipts.result.some(proof => !outgoing.some(row => row.event_id === proof.event_id))) fail('corrupt_record')
-      if (outgoing.some(row => JSON.parse(row.raw_body).items.some((item: { event: V3Descriptor }) => item.event.entity_type === 'project_metadata' && item.event.project_id === plan.proof.project_id))) fail('local_incompatible')
+      const historicalOwnGenesis = plan.recovery ? plan.retained.find(entry => {
+        if (!entry.outbox || !entry.receipt || entry.inbox?.state !== 'applied') return false
+        const proof = entry.inbox.applied_proof
+        return proof.operation === 'create' && proof.source_device_id === scope.deviceId
+          && actual?.history.some(value => same(value, proof))
+      }) : undefined
+      if (outgoing.some(row => row.event_id !== historicalOwnGenesis?.outbox?.event_id
+        && JSON.parse(row.raw_body).items.some((item: { event: V3Descriptor }) =>
+          item.event.entity_type === 'project_metadata' && item.event.project_id === plan.proof.project_id))) fail('local_incompatible')
       const next = transition(scope, actual, plan.proof)
       const applied = { ...row, record_version: 2, state: 'applied', applied_proof: plan.proof }
       if (predicted && (!same(next, predicted.head) || !same(applied, predicted.row))) fail('conflicting_record')
@@ -120,7 +129,8 @@ function scheduleMetadataOwnerCommit(scope:BrowserSyncScope,plan:Plan,tx:IDBTran
 
 /** Dormant imported Metadata only. Crypto outside IDB; one strict commit for authority+proof+state. */
 export class BrowserImportedMetadataApply {
-  constructor(private readonly transaction: BrowserSyncTransaction, private readonly history: BrowserSyncDurability) {}
+  constructor(private readonly transaction: BrowserSyncTransaction, private readonly history: BrowserSyncDurability,
+    private readonly recovery = false) {}
   readHead(scope: BrowserSyncScope, projectId: string): Promise<BrowserMetadataHead | null> {
     scope = snapshotBrowserSyncScope(scope)
     return this.transaction(scope, ['ownerHeads'], 'readonly', (tx, result, abort) => {
@@ -199,7 +209,7 @@ export class BrowserImportedMetadataApply {
       if (!current()) fail('closed')
       if (!proof) fail('missing_history')
       const token = Object.freeze({}) as VerifiedImportedMetadataPlan
-      plans.set(token, { owner: this, scope, binding: lineage, expected, proof, retained: structuredClone(retained), current, auth })
+      plans.set(token, { owner: this, scope, binding: lineage, expected, proof, retained: structuredClone(retained), current, auth, recovery: this.recovery })
       return token
     })
   }

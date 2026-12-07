@@ -56,7 +56,8 @@ export class BrowserV10Recovery {
   private readonly documentOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'>},
   private readonly mapOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'>},
   private readonly progressOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'>},
-  private readonly gameOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'|import('./gameApply').GameCommitResult>}){}
+  private readonly gameOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'|import('./gameApply').GameCommitResult>},
+  private readonly ownMetadataBootstrap?:(sequence:number)=>Promise<'applied'>){}
  /** Separate dormant manual slice; the historical bind below is unchanged. */
  bindMixedSources(auth:NormalUserAuthRuntime,bindings:AuthoritativeAccountBinding,keys:RuntimeKeyContext,device:VerifiedBrowserDevice){return bindMixedV10Recovery(this.transaction,this.local,this.profileCurrent,auth,bindings,keys,device)}
  /** Explicit bounded .18 route; historical K/G/Q bindings keep their contracts. */
@@ -72,7 +73,7 @@ export class BrowserV10Recovery {
   const readiness=new BrowserNoteReaderReadiness(tx,current).bind(auth,bindings,keys,device)
   const notes=new BrowserLegacyNoteApply(tx,local,current),legacy=notes.bind(auth,bindings,keys),content=new BrowserContentNoteApply(notes).bind(auth,bindings,keys)
   const contentAuthority=new BrowserContentAuthorityOwner(tx,current,auth,bindings,keys)
-  const metadata=new BrowserImportedMetadataApply(tx,new BrowserSyncDurability(tx)),stage=new BrowserStageApply(tx,current).bind(auth,bindings,keys),order=new BrowserStageOrderApply(tx,current).bind(auth,bindings,keys)
+  const metadata=new BrowserImportedMetadataApply(tx,new BrowserSyncDurability(tx),!!this.ownMetadataBootstrap),stage=new BrowserStageApply(tx,current).bind(auth,bindings,keys),order=new BrowserStageOrderApply(tx,current).bind(auth,bindings,keys)
   let busy=false
   // A closure keeps the mutable pass guard and accepted component handles out of
   // public diagnostics. Results cannot be consumed as apply/prefix/ACK tokens.
@@ -194,6 +195,11 @@ export class BrowserV10Recovery {
        }else route=e.operation==='event'?'content':'legacy'
       }
      }else{
+      if(own&&e.entity_type==='project_metadata'&&this.ownMetadataBootstrap&&!hasResolution(v)){
+       await step(this.ownMetadataBootstrap(row.server_sequence))
+       result.applied.push({sequence:row.server_sequence,route:'metadata',status:'applied'})
+       continue
+      }
       if(own){block('unsupported_route');break}
       if(hasResolution(v)){block('unsupported_route');break}
       if(e.entity_type==='project_metadata')route='metadata'

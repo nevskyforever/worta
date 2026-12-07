@@ -54,7 +54,7 @@ beforeEach(async () => {
   // and restart are exercised by the real Chromium/PostgreSQL acceptance.
   store = {
     publishProgress: vi.fn(), retryProgress: vi.fn(), publishDocument: vi.fn(), retryDocument: vi.fn(), publishGameShop: vi.fn(),
-    authenticateGames: vi.fn(), authenticateProgress: vi.fn(), authenticateMaps: vi.fn(), authenticateDocuments: vi.fn(), applyDocumentGenesis: vi.fn(), recoverV10: vi.fn(), importRecoveryProject: vi.fn(), stageRecoveryExtension: vi.fn(),
+    authenticateGames: vi.fn(), authenticateProgress: vi.fn(), authenticateMaps: vi.fn(), authenticateDocuments: vi.fn(), applyDocumentGenesis: vi.fn(), recoverV10: vi.fn(), importRecoveryProject: vi.fn(), retainOwnMetadataBootstraps: vi.fn(), stageRecoveryExtension: vi.fn(),
     contentAuthorOwner:vi.fn(),receiveContentAuthorEcho:vi.fn(),inspectNoteReaderReadiness: vi.fn(), applyContentUpdate: vi.fn(), applyOrderedContentUpdate: vi.fn(), applyMetadata: vi.fn(), applyStructure: vi.fn(), applyInitialNotes: vi.fn(), seedNoteSource: vi.fn(),
     start: vi.fn(async () => {
       state.manifest ??= { record_version: 5, contract_version: 5, metadata_cursor: 0, applied_cursor: 0, source_seeds: [], account_id: scope.accountId, canonical_user_id: scope.canonicalUserId,

@@ -8,15 +8,14 @@ const backend = process.argv[3]
 const profile = process.argv[4]
 let vite, context
 try {
-  vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } })
+  vite = await createServer({
+    logLevel: 'error', cacheDir: `${profile}-vite-cache`,
+    server: { host: '127.0.0.1', port: 0, strictPort: true, hmr: false, watch: null, proxy: { '/api': backend } },
+  })
   await vite.listen()
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   const launch = async (profilePath, viewport = { width: 1280, height: 900 }) => {
     context = await chromium.launchPersistentContext(profilePath, { headless: true, viewport })
-    await context.route(url => url.pathname.startsWith('/api/'), async route => {
-      const request = route.request(), url = new URL(request.url())
-      return route.continue({ url: backend + url.pathname + url.search })
-    })
     const page = await context.newPage()
     await page.goto(origin)
     await page.waitForURL('**/login')
@@ -126,7 +125,76 @@ try {
     }
   }
 
-  if (fixture.emptyOrder) {
+  if (fixture.legacyWebOrigin) {
+    const projectId = await page.evaluate(async ({ amk: raw, userId, receiptIntact }) => {
+      const { BrowserCloudAccountSession } = await import('/src/platform/web/cloudAccountSession.ts')
+      const { stageCloudProjectMetadata } = await import('/src/platform/web/cloudProjectCreate.ts')
+      const { sealStructuralEvent } = await import('/src/cloud/stageCodec.ts')
+      const { encodeBase64Url } = await import('/src/api/base64url.ts')
+      const { encryptedSyncV3Api } = await import('/src/api/encryptedSyncV3.ts')
+      const session = new BrowserCloudAccountSession()
+      const signal = new AbortController().signal
+      const amk = Uint8Array.from(raw)
+      try {
+        const identity = await session.login('Arthur', 'correct horse battery staple')
+        await session.unlock('test-encryption-password')
+        await session.setupInitialCloudSync(signal)
+        const scope = { accountId: identity.local_account_id, canonicalUserId: userId, deviceId: identity.device_id }
+        const { projectId } = await stageCloudProjectMetadata(scope, 'Legacy Web draft',
+          { auth: session.auth, bindings: session.bindings, keys: session.keys, storage: session.storage }, signal)
+        const { metadataHead } = await session.readCloudProject(projectId, signal, 'recovery', true)
+        const peer = crypto.randomUUID(), eventId = crypto.randomUUID()
+        const updatedAt = metadataHead.updated_at
+        const header = { ...metadataHead, entity_type: 'stage_order', entity_id: 'stage_order',
+          metadata_event_id: metadataHead.event_id, event_id: eventId, device_id: peer }
+        const sealed = await sealStructuralEvent(amk, { version: 1, header, deleted_at: null,
+          stage: null, stage_ids: [], stage_heads: {} })
+        await session.auth.authorized(async token => {
+          const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+          const registration = await fetch(`/api/v1/sync/devices/${peer}`, { method: 'PUT', headers })
+          if (!registration.ok) throw new Error(`Peer registration: ${registration.status}`)
+          await encryptedSyncV3Api.readerReady(token, peer, undefined, signal)
+          const event = { event_id: eventId, project_id: projectId, entity_id: 'stage_order',
+            entity_type: 'stage_order', operation: 'upsert', revision: 1, updated_at: updatedAt, deleted_at: null }
+          const object = { ...sealed, nonce: encodeBase64Url(sealed.nonce), ciphertext: encodeBase64Url(sealed.ciphertext) }
+          const published = await fetch('/api/v3/sync/encrypted/push', { method: 'POST', headers,
+            body: JSON.stringify({ protocol_version: 3, encrypted_sync_version: 3, device_id: peer, items: [{ event, object }] }) })
+          if (!published.ok) throw new Error(`Peer order: ${published.status}`)
+        })
+        if (!receiptIntact) await session.storage.syncTransaction(scope, ['receipts'], 'readwrite', (tx, done) => {
+          tx.objectStore('receipts').delete([scope.accountId, metadataHead.event_id]).onsuccess = () => done()
+        })
+        return projectId
+      } finally { amk.fill(0); await session.dispose() }
+    }, fixture)
+    const card = await unlock(page)
+    const panel = await open(card, projectId)
+    if (!fixture.receiptIntact) {
+      await panel.getByTestId('cloud-project-details').getByText('Legacy Web draft', { exact: true }).waitFor()
+      assert.equal(await panel.locator('[data-read-code="corrupt_record"]').count(), 1)
+      assert.equal(await panel.getByTestId('cloud-stage-create').count(), 0)
+    } else {
+      await panel.getByTestId('cloud-stage-create').waitFor().catch(async cause => {
+        throw new Error(`Legacy creator open: ${await panel.getByRole('alert').getAttribute('data-read-code', { timeout: 1000 })}`, { cause })
+      })
+      assert.equal(await panel.getByRole('alert').count(), 0)
+      await page.locator('#primary-navigation a[href="/cloud?section=notes"]').click()
+      await panel.getByText(/^(Заметок пока нет|No notes yet)$/).waitFor()
+      await page.locator('#primary-navigation a[href="/cloud?section=game"]').click()
+      await panel.getByText(/^(В облаке пока нет игровых данных|No game data in the cloud yet)$/).waitFor()
+      await page.locator('#primary-navigation a[href="/cloud"]').click()
+      await open(card, projectId)
+      await panel.getByTestId('cloud-stage-create').click()
+      const stage = panel.getByTestId('cloud-stage-create-form')
+      await stage.locator('input[required]').fill('First legacy project stage')
+      await stage.locator('button[type="submit"]').click()
+      await panel.getByText('First legacy project stage', { exact: true })
+        .waitFor().catch(async cause => { throw new Error(await panel.innerText(), { cause }) })
+      await panel.getByTestId('cloud-project-refresh').click()
+      await panel.getByText('First legacy project stage', { exact: true }).waitFor()
+      assert.equal(await panel.getByRole('alert').count(), 0)
+    }
+  } else if (fixture.emptyOrder) {
     const card = await unlock(page)
     const panel = await open(card, fixture.projectId)
     await panel.getByTestId('cloud-project-details').waitFor()

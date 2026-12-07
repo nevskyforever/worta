@@ -43,6 +43,14 @@ const emptyProject: Record<SupportedLanguage, string> = {
   es: 'El proyecto aún no tiene contenido', de: 'Dieses Projekt hat noch keine Inhalte',
   fr: 'Ce projet ne contient encore aucun contenu', pt_BR: 'Este projeto ainda não tem conteúdo',
 }
+const emptyGame: Record<SupportedLanguage, string> = {
+  ru: 'В облаке пока нет игровых данных',
+  en: 'No game data in the cloud yet',
+  es: 'Aún no hay datos del juego en la nube',
+  de: 'In der Cloud sind noch keine Spieldaten vorhanden',
+  fr: 'Aucune donnée de jeu dans le cloud pour le moment',
+  pt_BR: 'Ainda não há dados do jogo na nuvem',
+}
 // Keep only text and basic formatting; the opaque-origin sandbox is a second barrier
 // against scripts, network access and access to the authenticated parent page.
 function noteHtmlDocument(content: string): string {
@@ -432,7 +440,8 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', protectDocume
       </BrowserCloudProjectOverview>
       <h3 v-else>{{ result.metadata.name }}</h3>
       <button v-if="workspace && result.empty" :disabled="!!draft || !!stageDraft" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
-      <StatePanel v-if="result.empty && !showProject" data-testid="cloud-project-empty" :title="emptyProject[locale.language]" />
+      <StatePanel v-if="result.empty && !showProject" data-testid="cloud-project-empty"
+        :title="section === 'notes' ? t('Заметок пока нет') : section === 'game' ? emptyGame[locale.language] : emptyProject[locale.language]" />
       <span v-else-if="result.empty && workspace" class="visually-hidden" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</span>
       <button v-if="result.empty && showTexts && mayEditDocument && !draft" class="nf-button nf-button--secondary" type="button" @click="editDocument">{{ t('Создать') }}</button>
       <p v-if="!result.empty && !workspace">{{ words.partial }}</p>
@@ -485,10 +494,14 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', protectDocume
         <template v-if="section !== 'game' || selectedGameView === 'overview'">
           <BrowserProjectGameRead v-for="value in recovery.games?.filter(value => value.event.header.stage_id === displayedGameStage)" :key="value.event.header.event_id" :value="value" />
         </template>
-        <StatePanel v-if="section === 'game' && !recovery.accountGame && !recovery.games?.length" :title="t('Нет данных')" />
+        <StatePanel v-if="section === 'game' && !recovery.accountGame && !recovery.games?.length" :title="emptyGame[locale.language]" />
       </template>
       <template v-if="showProject">
         <p v-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
+        <section v-if="workspace && !verifiedProgress && !recovery.progress?.length" class="cloud-reader__panel">
+          <h4>{{ t('Прогресс') }}</h4>
+          <p>{{ t('Записей прогресса пока нет.') }}</p>
+        </section>
         <BrowserProgressRead v-for="value in recovery.progress?.filter(value => value.stage_id === selectedStage)" :key="value.event_id" :value="value"
           :writable="progressWritable && (value.stage_id !== null || !recovery.stages.length)" :busy="progressSaving"
           @save="saveProgress(value, $event)" />

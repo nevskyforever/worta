@@ -133,6 +133,15 @@ def test_web_created_empty_project_reopens_in_fresh_browser(cloud_client, tmp_pa
     run_browser(client, tmp_path, {"webCreate": True, "expectedProjectName": "Облачный черновик"})
 
 
+@pytest.mark.parametrize("receipt_intact", [True, False], ids=["verified-receipt", "missing-receipt"])
+def test_legacy_web_creator_opens_project_after_desktop_publishes_empty_order(cloud_client, tmp_path, receipt_intact):
+    client, engine = cloud_client
+    run_browser(client, tmp_path, {
+        "legacyWebOrigin": True, "userId": str(create_user(engine)), "amk": list(os.urandom(32)),
+        "receiptIntact": receipt_intact,
+    })
+
+
 def run_browser(client, tmp_path, fixture):
     fixture_path = tmp_path / "catalog-recovery-browser.json"
     fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
@@ -157,7 +166,8 @@ def run_browser(client, tmp_path, fixture):
         api_socket.close()
 
 
-def test_web_project_opens_after_desktop_publishes_empty_order_and_registers_another_project(cloud_client, tmp_path):
+@pytest.mark.parametrize("web_origin", [False, True], ids=["desktop-origin", "web-origin"])
+def test_web_project_opens_after_desktop_publishes_empty_order_and_registers_another_project(cloud_client, tmp_path, web_origin):
     from uuid import uuid4
 
     client, engine = cloud_client
@@ -170,22 +180,39 @@ def test_web_project_opens_after_desktop_publishes_empty_order_and_registers_ano
         connection.execute("UPDATE projects SET status='активен' WHERE id=?", (PROJECT_ID,))
     desktop = identity['device_id']
     assert client.put(f"/api/v1/sync/devices/{desktop}", headers=headers).status_code == 200
-    boot = bootstrap(tmp_path, db, identity, 'bootstrap_prepare')['bootstrap_id']
-    route = f'/api/v1/cloud/projects/{PROJECT_ID}/bootstrap'
-    assert client.post(route, headers=headers, json={'bootstrap_id': boot, 'device_id': desktop}).status_code == 200
-    bootstrap(tmp_path, db, identity, 'bootstrap_prepare_capture', bootstrap_id=boot, remote_high_water=0)
-    assert client.post(route + '/complete', headers=headers, json={
-        'bootstrap_id': boot, 'device_id': desktop, 'initial_event_count': 0, 'initial_max_server_sequence': 0,
-    }).status_code == 200
-    bootstrap(tmp_path, db, identity, 'bootstrap_confirm_active', bootstrap_id=boot, remote_high_water=0)
+    if not web_origin:
+        boot = bootstrap(tmp_path, db, identity, 'bootstrap_prepare')['bootstrap_id']
+        route = f'/api/v1/cloud/projects/{PROJECT_ID}/bootstrap'
+        assert client.post(route, headers=headers, json={'bootstrap_id': boot, 'device_id': desktop}).status_code == 200
+        bootstrap(tmp_path, db, identity, 'bootstrap_prepare_capture', bootstrap_id=boot, remote_high_water=0)
+        assert client.post(route + '/complete', headers=headers, json={
+            'bootstrap_id': boot, 'device_id': desktop, 'initial_event_count': 0, 'initial_max_server_sequence': 0,
+        }).status_code == 200
+        bootstrap(tmp_path, db, identity, 'bootstrap_confirm_active', bootstrap_id=boot, remote_high_water=0)
     assert client.post('/api/v2/sync/encrypted/cutover', headers=headers, json={'expected_cutover_epoch': 0}).status_code == 200
     assert client.post('/api/v3/sync/encrypted/reader-ready', headers=headers, json={
         'device_id': desktop, 'reader_transport_version': 3,
     }).status_code == 204
     assert client.post('/api/v3/sync/encrypted/cutover', headers=headers, json={'expected_cutover_epoch': 1}).status_code == 200
     amk = list(os.urandom(32))
-    native(tmp_path, db, identity, user, 'begin')
-    metadata, _ = publish(client, tmp_path, token, db, identity, user, amk)
+    if web_origin:
+        boot, origin = str(uuid4()), str(uuid4())
+        metadata = json.loads((ROOT / "frontend/src/cloud/__fixtures__/projectMetadataV2.json").read_text())[0]["event"]
+        metadata["header"].update(account_id=user, bootstrap_id=boot, device_id=origin, event_id=str(uuid4()),
+                                  project_id=PROJECT_ID, entity_id=PROJECT_ID)
+        metadata["metadata"].update(work_method="app", goal=None, infinite=True)
+        header = metadata["header"]
+        descriptor = {key: header[key] for key in ('event_id', 'project_id', 'entity_id', 'revision', 'updated_at')}
+        descriptor.update(entity_type='project_metadata', operation='upsert', deleted_at=None)
+        sealed = _crypto_bridge(tmp_path, {'action': 'metadata_seal', 'amk': amk, 'payload': metadata})
+        response = client.post('/api/v3/sync/encrypted/push', headers=headers,
+            params={'web_metadata_version': 1, 'expected_cursor': 0, 'expected_epoch': 2, 'metadata_bootstrap': boot},
+            json={'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': origin,
+                  'items': [{'event': descriptor, 'object': sealed['object']}]})
+        assert response.status_code == 200, response.text
+    else:
+        native(tmp_path, db, identity, user, 'begin')
+        metadata, _ = publish(client, tmp_path, token, db, identity, user, amk)
     empty_order = event(identity, user, boot, metadata['header']['event_id'], order=[], heads={})
     sealed = _crypto_bridge(tmp_path, {'action': 'structural_seal', 'amk': amk, 'payload': empty_order})
     header = empty_order['header']

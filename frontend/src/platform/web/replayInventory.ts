@@ -1,3 +1,4 @@
+import { isOwnMetadataBootstrap, retainedOwnMetadata } from './replayLegacyMetadata'
 import { joinGameRecords, type GameLedger, type GameProjection } from './gameRecords'
 import { assertAccountGameEcho } from './gameOutbound'
 import { joinProgressRecords } from './progressRecords'
@@ -402,7 +403,14 @@ export function scheduleReplaySnapshot(tx: IDBTransaction, s: BrowserSyncScope, 
       const authorActive=counts.some(r=>r.result.length),author={out:counts[0]!.result,receipts:counts[1]!.result,intents:counts[2]!.result}
       const authority=inspectContentAuthorityInventory(s,{...author,history:future,rows,bindings:imported,localNotes:notes,cursor:checkpoint})
       const authored=authority.candidates.sort((a,b)=>a.header.revision-b.header.revision),authorMutations=authored.length+authority.intents.filter(i=>i.record_version===2).length
-      const onlineOut = authority.out.filter(row => ['progress', 'document', 'account_game'].includes(JSON.parse(row.raw_body).items[0].event.entity_type))
+      const onlineOut = authority.out.filter(row => {
+        const type = JSON.parse(row.raw_body).items[0].event.entity_type
+        if (type !== 'project_metadata') return ['progress', 'document', 'account_game'].includes(type)
+        const received = rows.find(value => value.event_id === row.event_id)
+        if (!received || !manifest || !isOwnMetadataBootstrap(s, manifest.anchor, JSON.parse(received.wire_item).event)
+          || !retainedOwnMetadata(s, received, author.out, author.receipts)) fail()
+        return true
+      })
       const onlineIds = new Set(onlineOut.map(row => row.event_id))
       for (const row of rows) {
         const descriptor = JSON.parse(row.wire_item).event
@@ -591,7 +599,9 @@ export function scheduleReplaySnapshot(tx: IDBTransaction, s: BrowserSyncScope, 
         for (const proof of head.history) {
           const row = rows.find(value => value.event_id === proof.event_id)
           if (!row || !replaySame(replayAppliedProof(row), proof) || !['create', 'update'].includes(proof.operation)
-            || proof.protocol_version !== 3 || proof.source_device_id === s.deviceId) fail()
+            || proof.protocol_version !== 3 || proof.source_device_id === s.deviceId
+              && !(head.owner_kind === 'project_metadata' && proof.operation === 'create'
+                && 'metadata_codec_version' in proof && proof.metadata_codec_version === 1 && onlineIds.has(proof.event_id))) fail()
         }
         const genesis = head.history.find(proof => proof.operation === 'create')
         const lineage = manifest!.anchor.registry.projects.find(record => record.project_id === project)

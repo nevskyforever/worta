@@ -8,6 +8,7 @@ import { openBrowserCanonicalObject } from './canonicalReaders'
 import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import type { BrowserPrefixInventory } from './provenPrefixRecords'
 import { BrowserPersistenceError } from './persistence'
+import { retainedOwnMetadata } from './replayLegacyMetadata'
 export interface VerifiedMetadataPrefix { readonly verifiedMetadataPrefix: unique symbol }
 const plans = new WeakMap<object, { scope: string; anchors: string; sequences: Set<number>; current: () => boolean }>()
 const same = (a: unknown, b: unknown) => immutableWireIdentity(a) === immutableWireIdentity(b)
@@ -25,10 +26,19 @@ export async function prepareMetadataPrefix(scope:BrowserSyncScope,v:BrowserPref
   if(['stage','stage_order'].includes((rawHead as {owner_kind:string}).owner_kind))continue
   const head=validateBrowserMetadataHead(rawHead,scope),binding=bindings.find(b=>b.project_id===head.owner_id)
   if(!binding||binding.mode!=='import_remote'||binding.phase!=='captured'||binding.remote_state!=='active'||binding.bootstrap_id!==head.bootstrap_id)continue
-  if(v.out.some(r=>JSON.parse((r as {raw_body:string}).raw_body).items.some((i:{event:{entity_type:string;project_id:string}})=>i.event.entity_type==='project_metadata'&&i.event.project_id===head.owner_id)))continue
   const ordered=[...head.history].sort((a,b)=>a.server_sequence-b.server_sequence)
+  const genesis=ordered[0]!, ownGenesis=genesis.source_device_id===scope.deviceId
+  // The legacy receipt is checked only during a fresh decryption pass.
+  if(ownGenesis&&!force)continue
+  if(v.out.some(r=>JSON.parse((r as {raw_body:string}).raw_body).items.some((i:{event:{entity_type:string;project_id:string;event_id:string}})=>
+    i.event.entity_type==='project_metadata'&&i.event.project_id===head.owner_id&&(!ownGenesis||i.event.event_id!==genesis.event_id))))continue
   // Successful bounded apply produces one ordinary clean chain, never a preserved conflict/resolution.
-  if(ordered.some((p,i)=>p.source_device_id===scope.deviceId||!['create','update','delete'].includes(p.operation)||i===0&&(p.operation!=='create'||p.revision!==1||p.generation!==1||p.parent_event_ids.length!==0)||i>0&&(!same(p.parent_event_ids,[ordered[i-1]!.event_id])||p.revision!==ordered[i-1]!.revision+1||p.generation<=ordered[i-1]!.generation||p.server_sequence<=ordered[i-1]!.server_sequence))||!same(head.tip_event_ids,[ordered.at(-1)!.event_id]))continue
+  if(ordered.some((p,i)=>p.source_device_id===scope.deviceId&&(i!==0||p.metadata_codec_version!==1)
+    ||!['create','update','delete'].includes(p.operation)
+    ||i===0&&(p.operation!=='create'||p.revision!==1||p.generation!==1||p.parent_event_ids.length!==0)
+    ||i>0&&(!same(p.parent_event_ids,[ordered[i-1]!.event_id])||p.revision!==ordered[i-1]!.revision+1
+      ||p.generation<=ordered[i-1]!.generation||p.server_sequence<=ordered[i-1]!.server_sequence))
+    ||!same(head.tip_event_ids,[ordered.at(-1)!.event_id]))continue
   const decrypt=force||ordered.some(p=>p.server_sequence>v.cursor.proven_prefix)
   let valid=true
   for(const proof of ordered){
@@ -37,6 +47,7 @@ export async function prepareMetadataPrefix(scope:BrowserSyncScope,v:BrowserPref
    const wire=JSON.parse(row.wire_item)
    let nonce:Uint8Array|undefined,ciphertext:Uint8Array|undefined,identity:Uint8Array<ArrayBuffer>|undefined,digest:Uint8Array|undefined
    try{
+    if(proof.source_device_id===scope.deviceId&&!retainedOwnMetadata(scope,row,v.out,v.receipts))throw new TypeError('metadata_receipt_missing')
     identity=new TextEncoder().encode(immutableWireIdentity({protocol_version:row.protocol_version,event:wire.event,object:wire.object}));digest=new Uint8Array(await crypto.subtle.digest('SHA-256',identity))
     const hash=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('')
     if(hash!==proof.wire_digest)throw new TypeError('metadata_wire_digest')

@@ -242,16 +242,17 @@ export class BrowserCloudAccountSession {
   async readRecoveryProject(projectId: string, signal: AbortSignal, requiredDocumentEventId?: string, confirmedGameEventId?: string): Promise<{ project: NativeLocalProject; notes: NativeLegacyNote[]; stages: ReplayStageView[]; documents: PortableDocument[]; documentHeads?: Record<string, string>; documentConflicts?: DocumentEvent[][]; maps: BrowserProjectMap[]; progress: BrowserProgressView[]; accountGame: AccountGameBase | null; accountGameHead?: string; games: {event:ProjectGameEvent;state:ProjectGameState;history:ProjectGameEvent[]}[] }> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
-    const keys = this.keys, bindings = this.bindings, lease = identity && keys?.leaseForAccount(identity.local_account_id)
-    if (this.status !== 'unlocked' || !identity || !lease || !keys || !bindings || !this.controller) throw new BrowserCloudReadError('key_locked')
+    const keys = this.keys, bindings = this.bindings, persistence = this.storage, lease = identity && keys?.leaseForAccount(identity.local_account_id)
+    if (this.status !== 'unlocked' || !identity || !lease || !keys || !bindings || !persistence || !this.controller) throw new BrowserCloudReadError('key_locked')
     const scope = { accountId: identity.local_account_id, deviceId: identity.device_id, canonicalUserId: context.userId }
     return withReceivedBrowserAccountHistory({ auth: this.auth, lease, scope, delivery: 'recovery',
       signal: AbortSignal.any([signal, this.controller.signal]),
       current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context),
     }, async (storage, received) => {
+      await storage.retainOwnMetadataBootstraps(received, persistence, keys)
       const dependentProjects = new Set(received.rows.flatMap(row => {
         const event = JSON.parse(row.wire_item).event
-        return ['note', 'stage', 'stage_order', 'document', 'map', 'progress', 'project_game'].includes(event.entity_type)
+        return ['project_metadata', 'note', 'stage', 'stage_order', 'document', 'map', 'progress', 'project_game'].includes(event.entity_type)
           ? [event.project_id as string] : []
       }))
       for (const id of dependentProjects) {

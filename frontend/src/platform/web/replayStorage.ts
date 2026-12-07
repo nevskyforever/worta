@@ -32,13 +32,16 @@ import type { RuntimeKeyContext } from '@/auth/keyContext'
 import { composeReplayMetadata, composeReplayOrderedContent, type ReplayMetadataResult, type ReplayStructuralResult, type ReplayInitialNoteResult } from './replayMetadata'
 import { seedReplayNoteSource, type ReplaySourceSeedResult } from './replaySourceSeed'
 import { prepareBrowserRemoteProjectImport } from './projectBindings'
+import { authenticateSelfMetadataCreate } from './selfMetadataCreate'
+import { validateBrowserMetadataHead } from './metadataApplyRecords'
+import { isOwnMetadataBootstrap, retainedOwnMetadata } from './replayLegacyMetadata'
 import { BrowserLocalAuthority } from './localAuthority'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
-import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
+import { encryptedSyncV3Api, type V3Descriptor } from '@/api/encryptedSyncV3'
 import type { LocalProjectRecord } from './localAuthorityRecords'
-import { BrowserPersistenceError, persistenceError, runBrowserTransaction } from './persistence'
-import { BrowserSyncDurability, snapshotBrowserSyncScope,
+import { BrowserPersistenceError, persistenceError, runBrowserTransaction, type openBrowserPersistence } from './persistence'
+import { BrowserSyncDurability, snapshotBrowserSyncScope, validateBrowserRetainedHistory,
   type BrowserOutboxRecord, type BrowserReceivedInboxRecord, type BrowserSyncScope, type BrowserSyncTransaction } from './syncDurability'
 import { REPLAY_LIMITS, prepareReplayPage, recoveryRegistryExtends, replayAnchor, replaySame, replayUuid,
   type ReplayAnchor, type ReplayManifest } from './replayRecords'
@@ -621,6 +624,72 @@ class BrowserReplayStorage {
     if (!snapshot.bindings.some(binding => binding.project_id === projectId))
       await this.admitInitialNoteBinding(projectId, auth, keys, delivery)
   }
+  /** Copy only previously authenticated legacy bootstrap evidence into the replay ledger. */
+  async retainOwnMetadataBootstraps(received: ReplaySnapshot,
+    local: Pick<Awaited<ReturnType<typeof openBrowserPersistence>>, 'projects' | 'sync'>, keys: RuntimeKeyContext) {
+    let expected = received
+    const scope = this.scope, lease = keys.leaseForAccount(scope.accountId)
+    if (!expected.manifest || !lease?.isCurrent()) throw new BrowserPersistenceError('closed')
+    const anchor = expected.manifest.anchor
+    for (const row of expected.rows) {
+      const event = JSON.parse(row.wire_item).event as V3Descriptor
+      if (!isOwnMetadataBootstrap(scope, anchor, event)
+        || retainedOwnMetadata(scope, row, expected.author?.out ?? [], expected.author?.receipts ?? [])) continue
+      const binding = await local.projects.read(scope, event.project_id)
+      const [retained] = await local.sync.readRetainedHistory(scope, [event])
+      if (binding?.mode !== 'upload_existing' || binding.phase !== 'completing' || binding.remote_state !== 'active'
+        || binding.initial_metadata_event_id !== event.event_id || binding.initial_event_count !== 1
+        || binding.initial_max_server_sequence !== event.server_sequence || retained?.inbox?.state !== 'applied')
+        throw new BrowserPersistenceError('ineligible_lineage')
+      const proof = await lease.use(amk => authenticateSelfMetadataCreate(scope, binding, retained, amk))
+      const evidence = validateBrowserRetainedHistory(scope, event, retained.outbox, retained.receipt, row)
+      if (!replaySame(proof, retained.inbox.applied_proof) || !evidence.outbox || evidence.receipt?.record_version !== 1)
+        throw new BrowserPersistenceError('conflicting_record')
+      await this.run('readwrite', (tx, result, abort) => this.load(tx, before => {
+        try {
+          this.check()
+          if (!lease.isCurrent() || !replaySame(before, expected) || !before.checkpoint) fail()
+          const ordinal = before.checkpoint.next_local_ordinal
+          if (ordinal === Number.MAX_SAFE_INTEGER) fail()
+          // Only the local replay ordinal is assigned here. The sealed body
+          // and its original server receipt are copied byte for byte.
+          tx.objectStore('outbox').add({ ...evidence.outbox, local_ordinal: ordinal })
+          tx.objectStore('receipts').add(evidence.receipt)
+          tx.objectStore('cursors').put({ ...before.checkpoint, next_local_ordinal: ordinal + 1 })
+          this.load(tx, after => {
+            if (!lease.isCurrent() || !replaySame({ ...after, author: before.author, checkpoint: before.checkpoint },
+              { ...before, author: before.author })) {
+              abort(new BrowserPersistenceError('stale_authority')); return
+            }
+            result(undefined)
+          }, abort)
+        } catch (error) { abort(error) }
+      }, abort))
+      expected = await this.read()
+    }
+  }
+
+  private async applyOwnMetadataBootstrap(sequence: number, keys: RuntimeKeyContext, transaction: BrowserSyncTransaction) {
+    const expected = await this.read(), scope = this.scope, lease = keys.leaseForAccount(scope.accountId)
+    const row = expected.rows.find(candidate => candidate.server_sequence === sequence)
+    if (!lease?.isCurrent() || !expected.manifest || row?.state !== 'received') throw new BrowserPersistenceError('closed')
+    const event = JSON.parse(row.wire_item).event as V3Descriptor
+    const binding = expected.bindings.find(value => value.project_id === event.project_id)
+    const retained = retainedOwnMetadata(scope, row, expected.author?.out ?? [], expected.author?.receipts ?? [])
+    if (!binding || !retained || !isOwnMetadataBootstrap(scope, expected.manifest.anchor, event)
+      || expected.owners.some(owner => owner.owner_kind === 'project_metadata' && owner.owner_id === event.project_id))
+      throw new BrowserPersistenceError('ineligible_lineage')
+    const proof = await lease.use(amk => authenticateSelfMetadataCreate(scope, binding, retained, amk))
+    const head = validateBrowserMetadataHead({ record_version: 1, account_id: scope.accountId, device_id: scope.deviceId,
+      owner_kind: 'project_metadata', owner_id: event.project_id, bootstrap_id: binding.bootstrap_id,
+      tip_event_ids: [event.event_id], history: [proof] }, scope)
+    return transaction<'applied'>(scope, ['ownerHeads', 'inbox'], 'readwrite', (tx, result, abort) => {
+      if (!lease.isCurrent()) { abort(new BrowserPersistenceError('closed')); return }
+      tx.objectStore('ownerHeads').add(head)
+      tx.objectStore('inbox').put({ ...row, record_version: 2, state: 'applied', applied_proof: proof })
+      result('applied')
+    })
+  }
   async recoverV10(auth: NormalUserAuthRuntime, bindings: AuthoritativeAccountBinding, keys: RuntimeKeyContext, delivery: 'ordinary' | 'recovery' = 'ordinary') {
     const stop = () => { void this.close() }
     const unAuth = auth.onInvalidated(stop), unKey = keys.onInvalidated(stop)
@@ -685,7 +754,8 @@ class BrowserReplayStorage {
       return await new BrowserV10Recovery(readonly, new BrowserLocalAuthority(readonly), current, ownerTransaction, validatePrefix, () => ownerTransaction(0), {
         authenticate: () => this.authenticateDocuments(auth, bindings, keys),
         apply: sequence => this.applyDocumentEvent(sequence, auth, bindings, keys),
-      }, { authenticate: () => this.authenticateMaps(auth, bindings, keys), apply: sequence => this.applyMapEvent(sequence, auth, bindings, keys) }, { authenticate: () => this.authenticateProgress(auth, bindings, keys), apply: sequence => this.applyProgressEvent(sequence, auth, bindings, keys) }, { authenticate: () => this.authenticateGames(auth, bindings, keys), apply: sequence => this.applyGameEvent(sequence, auth, bindings, keys) })
+      }, { authenticate: () => this.authenticateMaps(auth, bindings, keys), apply: sequence => this.applyMapEvent(sequence, auth, bindings, keys) }, { authenticate: () => this.authenticateProgress(auth, bindings, keys), apply: sequence => this.applyProgressEvent(sequence, auth, bindings, keys) }, { authenticate: () => this.authenticateGames(auth, bindings, keys), apply: sequence => this.applyGameEvent(sequence, auth, bindings, keys) },
+      delivery === 'recovery' ? async sequence => this.applyOwnMetadataBootstrap(sequence, keys, await ownerTransaction(sequence)) : undefined)
         .bind(auth, bindings, keys, device).run(this.scope, { maxEvents: 1 })
     } finally { unAuth(); unKey() }
   }
@@ -1041,7 +1111,7 @@ class BrowserReplayStorage {
   }
 }
 
-export type ReplayStorage = Pick<BrowserReplayStorage, 'authenticateGames' | 'authenticateProgress' | 'authenticateMaps' | 'authenticateDocuments' | 'applyDocumentGenesis' | 'importRecoveryProject' | 'recoverV10' | 'start' | 'read' | 'stageRecoveryExtension' | 'commitPage' | 'finish' | 'close' | 'applyMetadata' | 'applyStructure' | 'seedNoteSource' | 'applyInitialNotes' | 'applyContentUpdate' | 'applyOrderedContentUpdate' | 'inspectNoteReaderReadiness'|'contentAuthorOwner'|'receiveContentAuthorEcho'|'publishProgress'|'retryProgress'|'publishDocument'|'retryDocument'|'publishGameShop'>
+export type ReplayStorage = Pick<BrowserReplayStorage, 'authenticateGames' | 'authenticateProgress' | 'authenticateMaps' | 'authenticateDocuments' | 'applyDocumentGenesis' | 'importRecoveryProject' | 'retainOwnMetadataBootstraps' | 'recoverV10' | 'start' | 'read' | 'stageRecoveryExtension' | 'commitPage' | 'finish' | 'close' | 'applyMetadata' | 'applyStructure' | 'seedNoteSource' | 'applyInitialNotes' | 'applyContentUpdate' | 'applyOrderedContentUpdate' | 'inspectNoteReaderReadiness'|'contentAuthorOwner'|'receiveContentAuthorEcho'|'publishProgress'|'retryProgress'|'publishDocument'|'retryDocument'|'publishGameShop'>
 
 export async function openBrowserReplayStorage(input: BrowserSyncScope, signal: AbortSignal, current: () => boolean): Promise<ReplayStorage> {
   const scope = snapshotBrowserSyncScope(input)
