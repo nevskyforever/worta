@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { documentsApi } from '@/api/documents'
 import { projectsApi } from '@/api/projects'
-import { pickDesktopWordFile } from '@/platform/files'
+import { pickDesktopWordFile, pickDesktopWordSavePath } from '@/platform/files'
 import { useNotificationsStore } from '@/stores/notifications'
 import { projectFixture } from '@/test/fixtures'
 import { gameStateFixture } from '@/test/gameFixtures'
@@ -13,6 +13,8 @@ import NFDocumentEditor from './editor/NFDocumentEditor.vue'
 import DocumentEditorView from './DocumentEditorView.vue'
 
 const { onBeforeRouteLeave } = vi.hoisted(() => ({ onBeforeRouteLeave: vi.fn() }))
+const invoke = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 const positionStorage = new Map<string, string>()
 
 vi.mock('vue-router', () => ({
@@ -84,6 +86,19 @@ function mountEditor(project = projectFixture(), document = documentFixture, sta
 }
 
 describe('DocumentEditorView custom editor integration', () => {
+  it('creates a linked Word file only after saving the current document without writing the old binding', async () => {
+    const wrapper = mountEditor(projectFixture(), { ...documentFixture, docx_path: '/old.docx' })
+    await flushPromises()
+    vi.mocked(pickDesktopWordSavePath).mockResolvedValueOnce('/new.docx')
+    invoke.mockResolvedValueOnce({ ...documentFixture, docx_path: '/new.docx', sync_state: 'synced' })
+    await wrapper.get('[data-action="create-word"]').trigger('click')
+    await flushPromises()
+    expect(documentsApi.save).toHaveBeenCalled()
+    expect(documentsApi.writeDocxContent).not.toHaveBeenCalled()
+    expect(invoke).toHaveBeenCalledWith('create_and_bind_word', { command: { projectId: 'project-id', stageId: null, path: '/new.docx' } })
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
     vi.useFakeTimers()
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:copy') })
