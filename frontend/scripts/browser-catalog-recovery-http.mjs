@@ -91,6 +91,19 @@ try {
     return card
   }
 
+  async function createProject() {
+    const card = await unlock(page, true)
+    await card.getByTestId('cloud-sync-setup').click()
+    await card.getByTestId('new-project').click()
+    const form = page.locator('.project-create-modal')
+    await form.locator('#project-name').fill(fixture.expectedProjectName)
+    await form.locator('button[type="submit"]').click()
+    const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, { exact: true })
+    await tile.waitFor()
+    const id = await tile.evaluate(el => el.closest('[data-cloud-project-id]').dataset.cloudProjectId)
+    return { card, form, id }
+  }
+
   const open = async (card, projectId) => {
     await card.locator(`[data-cloud-project-id="${projectId}"]`).press('Enter')
     const panel = card.locator('[data-testid="cloud-project-read"]')
@@ -281,16 +294,55 @@ try {
       await capture('shop')
       assert.equal(await reopened.getByTestId('start-game').count(), 0)
     }
+  } else if (fixture.progressRoundtrip) {
+    let { card, id } = await createProject()
+    let panel = await open(card, id)
+    const recordText = async total => {
+      await panel.locator('[data-panel="texts"]').click()
+      await panel.locator('.tiptap').fill('а'.repeat(total))
+      const pushed = page.waitForResponse(r => r.url().includes('progress_version=1') && r.request().method() === 'POST' && r.ok())
+      const record = panel.locator('.document-editor-view__actions button').first()
+      await record.click()
+      await pushed
+      await panel.locator('.document-editor-view__actions [aria-live]').filter({ hasText: /Запись прогресса добавлена|Progress recording added/ }).waitFor()
+      assert.equal(await record.isDisabled(), true)
+      await panel.locator('.document-editor-view__back').click()
+      await panel.locator('.history-table tbody tr').filter({ hasText: String(total) }).waitFor()
+    }
+    await recordText(80)
+    await panel.getByTestId('create-stage').first().click()
+    await page.locator('#stage-name').fill('Черновик')
+    await page.locator('#stage-total').fill('100')
+    await page.locator('#stage-work-method').selectOption('manual')
+    const submit = page.locator('button[form="stage-form"]')
+    await submit.click()
+    await submit.waitFor({ state: 'hidden' })
+    await panel.locator('.progress-entry-fields strong').filter({ hasText: '100' }).waitFor()
+    assert.equal(await panel.locator('.history-table tbody tr').count(), 0)
+    await panel.getByTestId('edit-stage').first().click()
+    await page.locator('#stage-total').fill('110')
+    await submit.click()
+    await submit.waitFor({ state: 'hidden' })
+    await panel.locator('.progress-entry-fields strong').filter({ hasText: '110' }).waitFor()
+    await panel.locator('#progress-new-total').fill('130')
+    await panel.locator('.progress-entry-form button[type=submit]').click()
+    await panel.locator('.history-table tbody tr').filter({ hasText: '130' }).waitFor()
+    await panel.locator('.history-table .positive-value').filter({ hasText: '+20' }).waitFor()
+    await recordText(150)
+    await recordText(140)
+    await panel.locator('.history-table .negative-value').filter({ hasText: '-10' }).waitFor()
+    page.once('dialog', dialog => dialog.accept())
+    await panel.locator('.history-delete').first().click()
+    await panel.locator('.progress-entry-fields strong').filter({ hasText: '150' }).waitFor()
+    await context.close()
+    page = await launch(profile + '-fresh', {width: 390, height: 844})
+    card = await unlock(page)
+    panel = await open(card, id)
+    await panel.getByText('Черновик', {exact:true}).first().click()
+    await panel.locator('.history-table tbody tr').filter({hasText:'150'}).waitFor()
+    assert.equal(await panel.locator('.history-table tbody tr').count(), 2)
   } else if (fixture.webCreate) {
-    let card = await unlock(page, true)
-    await card.getByTestId('cloud-sync-setup').click()
-    await card.getByTestId('new-project').click()
-    const form = page.locator('.project-create-modal')
-    await form.locator('#project-name').fill(fixture.expectedProjectName)
-    await form.locator('button[type="submit"]').click()
-    const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, { exact: true })
-    await tile.waitFor()
-    const id = await tile.evaluate(el => el.closest('[data-cloud-project-id]').dataset.cloudProjectId)
+    let { card, form, id } = await createProject()
     const secondName = 'Второй облачный черновик'
     await card.getByTestId('new-project').click()
     await form.locator('#project-name').fill(secondName)

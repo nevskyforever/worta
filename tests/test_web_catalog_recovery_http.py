@@ -174,6 +174,14 @@ def test_web_created_empty_project_reopens_in_fresh_browser(cloud_client, tmp_pa
     run_browser(client, tmp_path, {"webCreate": True, "expectedProjectName": "Облачный черновик"})
 
 
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_web_progress_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
+    client, engine = cloud_client
+    create_user(engine)
+    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
+    run_browser(client, tmp_path, {"webCreate": True, "progressRoundtrip": True, "expectedProjectName": "Прогресс"})
+
+
 def run_browser(client, tmp_path, fixture):
     fixture_path = tmp_path / "catalog-recovery-browser.json"
     fixture_path.write_text(json.dumps(fixture), encoding="utf-8")

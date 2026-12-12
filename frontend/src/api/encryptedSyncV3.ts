@@ -89,11 +89,12 @@ export function encodeV3MapPush(deviceId: string, items: readonly V3MetadataPush
 }
 export function encodeV3NotePush(deviceId:string,items:readonly V3MetadataPushItem[]):string{return encodeV3ProjectPush(deviceId,items,'note')}
 export function encodeV3DocumentPush(deviceId:string,items:readonly V3MetadataPushItem[]):string{return encodeV3ProjectPush(deviceId,items,'document')}
-function encodeV3ProjectPush(deviceId: string, items: readonly V3MetadataPushItem[], maps: boolean | 'note' | 'document' | 'progress' | 'project_game'): string {
+function encodeV3ProjectPush(deviceId: string, items: readonly V3MetadataPushItem[], family: boolean | 'note' | 'document' | 'progress' | 'project_game', progressTail = false): string {
   if (!UUID.test(deviceId) || !items.length || items.length > 100) fail()
   let total = 0
   const ids = new Set<string>()
-  const wire = items.map(item => {
+  const wire = items.map((item, index) => {
+    const maps = progressTail && index === items.length - 1 ? 'progress' : family
     const e = item.event
     if (!exact(e, ['event_id', 'project_id', 'entity_id', 'entity_type', 'operation', 'revision', 'updated_at', 'deleted_at'])
       || !UUID.test(e.event_id) || ids.has(e.event_id) || !(maps ? e.entity_type === (typeof maps==='string'?maps:'map') : ['project_metadata', 'stage', 'stage_order'].includes(e.entity_type))
@@ -222,21 +223,26 @@ export const encryptedSyncV3Api = {
     return { note: gate.version === 1 && gate.note === true, stage: gate.version === 1 && gate.stage === true, document: gate.version === 1 && gate.document === true, map: gate.version === 1 && gate.map === true }
   },
   async pushWorkspace(token: string, deviceId: string, items: readonly V3MetadataPushItem[],
-    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; orderParent?: string }, signal: AbortSignal): Promise<V3PushResponse> {
+    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; orderParent?: string; progressParent?: string | null }, signal: AbortSignal): Promise<V3PushResponse> {
     const { cursor, epoch, parentId } = snapshot
     const first = items[0]?.event ?? fail()
     if (!safe(cursor, 0) || !safe(epoch, 0) || (parentId !== null && !UUID.test(parentId))) fail()
+    const progress = snapshot.progressParent !== undefined
+    const standalone = progress && items.length === 1
+    if (progress && (items.at(-1)?.event.entity_type !== 'progress'
+      || (items.at(-1)?.event.revision === 1) !== (snapshot.progressParent === null)
+      || (snapshot.progressParent && !UUID.test(snapshot.progressParent)))) fail()
     const pair = first.entity_type === 'stage' && first.revision === 1
     const initial = first.entity_type === 'project_metadata' && first.revision > 1
       && items[1]?.event.entity_type === 'stage' && items[2]?.event.entity_type === 'stage_order'
       && items[1].event.revision === 1 && (items[2].event.revision === 1) === !snapshot.orderParent
       && items.slice(1).every(item => item.event.project_id === first.project_id)
-    if (items.length !== (initial ? 3 : pair ? 2 : 1) || pair && (items[1]?.event.entity_type !== 'stage_order'
+    if (items.length !== (initial ? 3 : pair ? 2 : standalone ? 0 : 1) + Number(progress) || pair && (items[1]?.event.entity_type !== 'stage_order'
       || items[1].event.project_id !== first.project_id)) fail()
     const family = first.entity_type
     const framed = family === 'map' || family === 'document' || family === 'note'
-    if (!framed && items.some(item => item.event.operation !== 'upsert')) fail()
-    const rawBody = encodeV3ProjectPush(deviceId, items, framed ? family === 'map' ? true : family : false)
+    if (!framed && items.some((item, i) => !(progress && i === items.length - 1) && item.event.operation !== 'upsert')) fail()
+    const rawBody = encodeV3ProjectPush(deviceId, items, framed ? family === 'map' ? true : family : false, progress)
     const query = new URLSearchParams({ expected_cursor: String(cursor), expected_epoch: String(epoch) })
     if (snapshot.bootstrapId !== undefined) {
       if (!UUID.test(snapshot.bootstrapId) || family !== 'project_metadata' || first.revision !== 1 || parentId !== null) fail()
@@ -248,6 +254,10 @@ export const encryptedSyncV3Api = {
       query.set('order_parent', snapshot.orderParent)
     }
     if (family === 'stage' || family === 'stage_order' || family === 'project_metadata' && first.revision > 1) query.set('structure_version', '1')
+    if (progress) {
+      query.set('progress_version', '1')
+      if (snapshot.progressParent) query.set('progress_parent', snapshot.progressParent)
+    }
     if (framed) query.set('material_version', '1')
     const ids = items.map(item => item.event.event_id)
     const result = parsePush(await apiRequest<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,

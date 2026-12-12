@@ -17,6 +17,7 @@ import {
 const props = withDefaults(
   defineProps<{
     cloud?: boolean
+    balanceEditable?: boolean
     open: boolean
     projectUnit: UnitCode
     planningDate?: string
@@ -341,7 +342,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <span>{{ t('Текущее значение') }}</span>
           <input
             id="stage-total"
-            :readonly="cloud"
+            :readonly="cloud && !balanceEditable"
             v-model="form.total"
             type="number"
             min="0"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { cloudMapForSave } from '@/components/notes/mindMapBridge'
 import BrowserDocumentEditor from './BrowserDocumentEditor.vue'
+import type { ProgressAction } from '@/platform/web/workspaceProgress'
 import StageDialog from '@/components/projects/StageDialog.vue'
 import type { StageCreate, EntityUpdate } from '@/types/api'
 import BrowserMaterialEditor from './BrowserMaterialEditor.vue'
@@ -198,6 +199,10 @@ const detail = computed(() => showProject.value ? snapshotDetail.value : null)
 const entity = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === selectedStage.value) ?? snapshotDetail.value?.project)
 const editingStage = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === stageDraft.value?.stageId))
 const current = computed(() => recovery.value?.progress?.find(chain => chain.stage_id === selectedStage.value))
+const canWriteProgress = computed(() => progressWritable.value && (!!current.value || (!!result.value?.planHead && !result.value.nativeBootstrap)))
+const nativeStageBalance = ref(false)
+const balanceEditable = computed(() => (!!result.value?.planHead || nativeStageBalance.value) && progressWritable.value && (!editingStage.value
+  || (!snapshotDetail.value?.unknown.includes(editingStage.value.id) && !editingStage.value.progress_entries.length)))
 const { sharingProgress, exportProgress } = useProgressExport(() => detail.value?.project)
 const statsId = ref('')
 watch(selectedStage, () => { statsId.value = '' })
@@ -287,6 +292,8 @@ async function publishStage(payload: StageCreate | EntityUpdate) {
   if (!stageDraft.value || !controller || publishing.value || controller.signal.aborted) return
   const prior = editingStage.value
   const signal = controller.signal, edit: StageEdit = { ...stageDraft.value,
+    balance: payload.total !== undefined && balanceEditable.value
+      ? { total: payload.total, eventId: stageDraft.value.balance?.eventId ?? crypto.randomUUID() } : undefined,
     name: payload.name ?? stageDraft.value.name,
     goal: payload.infinite ? null : payload.goal ?? stageDraft.value.goal,
     deadline: payload.deadline === undefined ? stageDraft.value.deadline : payload.deadline,
@@ -297,6 +304,7 @@ async function publishStage(payload: StageCreate | EntityUpdate) {
       auto_freeze: payload.auto_freeze ?? prior?.auto_freeze ?? true,
     },
   }
+  stageDraft.value.balance = edit.balance
   publishing.value = true; failed.value = false
   try {
     if (result.value?.planHead) {
@@ -391,6 +399,8 @@ async function publish(edit: MaterialEdit) {
 const progressWritable = ref(false)
 const progressSaving = ref(false)
 const progressSaveFailed = ref(false)
+const progressSaved = ref(false)
+watch([selectedStage, panel], () => { progressSaved.value = false; progressSaveFailed.value = false })
 let controller: AbortController | null = null
 let disposed = false
 const unsubscribe = props.session.onRevoked(() => {
@@ -419,11 +429,12 @@ async function openRecovery(): Promise<void> {
   planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
   gameWritable.value = false
   tradeFailed.value = false
+  nativeStageBalance.value = false; progressSaved.value = false
   progressWritable.value = false; progressSaveFailed.value = false
   try {
     const opened = props.workspace
       ? await readCloudWorkspaceProject(props.session, props.projectId, active.signal)
-      : { kind: 'project' as const, project: await props.session.readRecoveryProject(props.projectId, active.signal) }
+      : { kind: 'project' as const, project: await props.session.readRecoveryProject(props.projectId, active.signal), stageBalance: false }
     if (opened.kind === 'webProject') {
       if (!active.signal.aborted && props.session.status === 'unlocked') {
         displayWebProject(opened.metadata)
@@ -434,6 +445,8 @@ async function openRecovery(): Promise<void> {
         }
         if (opened.metadata.planHead) {
           const gate = await props.session.materialCapabilities(active.signal).catch(() => null)
+          const ready = await props.session.progressWriteReady?.(active.signal).catch(() => false)
+          if (!active.signal.aborted) progressWritable.value = !!ready
           if (gate && !active.signal.aborted) writable.value = gate
           if (!active.signal.aborted && props.session.gameWriteReady) {
             const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
@@ -446,6 +459,7 @@ async function openRecovery(): Promise<void> {
     const value = opened.project
     if (!active.signal.aborted && props.session.status === 'unlocked') {
       recovery.value = value
+      nativeStageBalance.value = opened.stageBalance === true
       const remembered = hadRecovery ? priorSelection : props.workspace && showProject.value ? null : rememberedStage()
       selectedStage.value = remembered === null || value.stages.some(stage => stage.id === remembered)
         ? remembered! : props.workspace ? null : value.games?.some(game=>game.event.header.stage_id===null) || value.progress?.some(progress => progress.stage_id === null) || value.notes.some(note => note.stage_id === null) || value.documents?.some(document => document.stage_id === null) || value.maps?.some(map => map.project_id === props.projectId && map.stage_id === null) ? null : value.stages[0]?.id ?? null
@@ -455,7 +469,7 @@ async function openRecovery(): Promise<void> {
         const gate = await props.session.materialCapabilities(active.signal).catch(() => null)
         if (gate && !active.signal.aborted && props.session.status === 'unlocked') writable.value = gate
       }
-      if (props.workspace && value.progress?.length) {
+      if (props.workspace && (value.progress?.length || nativeStageBalance.value)) {
         const ready = await props.session.progressWriteReady(active.signal).catch(() => false)
         if (!active.signal.aborted && props.session.status === 'unlocked') progressWritable.value = ready
       }
@@ -466,13 +480,26 @@ async function openRecovery(): Promise<void> {
     error.value = cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError || cause instanceof BrowserReplayError ? cause.code : 'unsafe_history'
   } finally { if (controller === active) busy.value = false }
 }
-async function saveProgress(progress: BrowserProgressView, action: { total: number } | { remove: string }) {
+async function saveProgress(progress: BrowserProgressView | undefined, action: ProgressAction) {
   if (!controller || controller.signal.aborted || progressSaving.value || !progressWritable.value) return
   const signal = controller.signal
-  progressSaving.value = true; progressSaveFailed.value = false
+  progressSaving.value = true; progressSaveFailed.value = false; progressSaved.value = false
   try {
+    if (result.value?.planHead) {
+      const updated = await props.session.saveWebProgress(props.projectId, selectedStage.value, result.value.cursor, progress?.event_id ?? null, action, signal)
+      if (!signal.aborted && props.session.status === 'unlocked') {
+        displayWebProject(updated)
+        progressSaved.value = 'total' in action
+        emit('updated', updated)
+      }
+      return
+    }
+    if (!progress) return
     const updated = await props.session.saveProgress(props.projectId, progress.stage_id, progress.event_id, action, signal)
-    if (!signal.aborted) recovery.value = updated
+    if (!signal.aborted) {
+      recovery.value = updated
+      progressSaved.value = 'total' in action
+    }
   } catch {
     if (!signal.aborted) progressSaveFailed.value = true
   } finally { progressSaving.value = false }
@@ -495,7 +522,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     </div>
     <p v-if="error" role="alert" :data-read-code="error">{{ error === 'connection_failed' ? words.network : error === 'document_recovery_unavailable' ? documentUnavailable[locale.language] : recoveryError ? recoveryLabels[locale.language].unavailable : `${words.blocked}: ${error}` }}</p>
     <button v-if="workspace && error" class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
-    <StageDialog v-if="snapshotDetail" cloud :open="!!stageDraft"
+    <StageDialog v-if="snapshotDetail" cloud :balance-editable="balanceEditable" :open="!!stageDraft"
       :project-unit="snapshotDetail.project.unit" :planning-date="snapshotDetail.project.planning_date"
       :stage="editingStage" :submitting="publishing" :global-streak-enabled="true"
       :game-mode-enabled="!!recovery?.accountGame" :api-error="failed ? t('Не удалось сохранить изменения.') : null"
@@ -569,10 +596,11 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             @save="exportProgress($event, 'download', detail.project.name)"
             :allow-add="writable.stage && (!result?.nativeBootstrap || !!result.structure)"
             @add="result ? editWebStage() : editStage(true)" @open="selectStage($event.id)" />
-          <ProgressWorkspace v-if="(current || (entity.work_method === 'app' && stageDocuments.length && !detail.unknown.includes(entity.id))) && (selectedStage || !recovery.stages.length)" :key="entity.id" :project="detail.project"
-            :busy="progressSaving" :submitting="progressSaving" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!progressWritable || !current"
+          <ProgressWorkspace v-if="(current || canWriteProgress || (entity.work_method === 'app' && stageDocuments.length && !detail.unknown.includes(entity.id))) && (selectedStage || !recovery.stages.length)" :key="entity.id" :project="detail.project"
+            :busy="progressSaving" :submitting="progressSaving" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
+            :success="progressSaved ? t('Запись прогресса добавлена.') : null"
             :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"
-            @record="current && saveProgress(current, {total: $event.new_total})" @remove="current && saveProgress(current, { remove: $event })" />
+            @record="saveProgress(current, {total: $event.new_total})" @remove="current && saveProgress(current, { remove: $event })" />
         </div>
         <StatisticsWorkspace v-if="statistics || (!selectedStage && detail.project.stages.length)" v-model:entity-id="statsId" :statistics="statistics"
           :project="detail.project" :fixed-stage-id="selectedStage" />
@@ -624,8 +652,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <BrowserDocumentEditor :key="selectedStage ?? projectId" :initial="inlineDocument" :entity="entity"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
           :persist="publish" :busy="publishing || progressSaving" :failed="failed || progressSaveFailed"
-          :recordable="progressWritable && !!current && entity.work_method === 'app'"
-          @dirty="dirty = $event" @back="navigate('project')" @record="current && saveProgress(current, {total: $event})" />
+          :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method !== 'sync'"
+          @dirty="dirty = $event; if ($event) progressSaved = false" @back="navigate('project')" @record="saveProgress(current, {total: $event, document: true})" />
       </section>
       <section v-else-if="showTexts && (stageDocuments.length || panel === 'texts')" class="cloud-reader__panel" data-testid="cloud-document-list">
         <h4>{{ panel === 'texts' ? t('Тексты') : documentLabels[locale.language] }}</h4>

@@ -101,3 +101,22 @@ export async function declareMaterialReaders(scope: BrowserSyncScope, request: A
   await request(token => encryptedSyncV3Api.documentReaderCapabilities(token, scope.deviceId, DOCUMENT_READER_SUPPORT))
   await request(token => encryptedSyncV3Api.mapReaderCapabilities(token, scope.deviceId, MAP_READER_SUPPORT))
 }
+
+export async function declareProgressReader(scope: BrowserSyncScope, request: AuthorizedRequest) {
+  const { frameProgressEvent, unframeProgressEvent } = await import('@/cloud/progressCodec')
+  const { transitionProgress } = await import('@/cloud/progressTransition')
+  const { canonicalizeSyncTimestamp } = await import('@/cloud/syncTimestamp')
+  const event = await unframeProgressEvent(await frameProgressEvent({
+    version: 1, header: {
+      account_id: scope.canonicalUserId, device_id: scope.deviceId, project_id: crypto.randomUUID(),
+      bootstrap_id: crypto.randomUUID(), metadata_event_id: crypto.randomUUID(), stage_id: null,
+      stage_event_ids: [], generation: 1, revision: 1, operation: 'genesis', parents: [],
+      updated_at: canonicalizeSyncTimestamp(new Date().toISOString()), entity_id: 'project', event_id: crypto.randomUUID(),
+    },
+    selected_event_id: null, target_entry_id: null, rebased_from: [], entries: [],
+    base_total: '1.000000', migration: { entry_count: 0, final_total: '1.000000' },
+  }))
+  if (transitionProgress(event).base_total !== '1.000000') throw new TypeError('web_reader_probe_failed')
+  await request(token => encryptedSyncV3Api.progressReaderCapabilities(token, scope.deviceId,
+    { frame_version: 1, codec_id: 11, codec_version: 1, reader_version: 1, compression_zero: true }))
+}

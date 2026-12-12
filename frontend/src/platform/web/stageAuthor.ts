@@ -10,6 +10,7 @@ import { replaySame } from './replayRecords'
 
 export interface StageEdit {
   projectId: string; cursor: number; stageId: string; eventId: string; orderEventId: string
+  balance?: { total: number; eventId: string }
   options?: Pick<StagePortable, 'work_method' | 'streak_enabled' | 'auto_freeze'>
   name: string; goal: number | null; deadline: string | null; personalGoal: number; updatedAt: string; create: boolean
 }

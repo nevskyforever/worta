@@ -74,6 +74,8 @@ export class OnlineProgress {
   view(project: string) {
     if ([...this.chains.values()].some(value => value.migration)) reject()
     return {
+      progressHeads: [...this.chains.values()].filter(chain => chain.project_id === project)
+        .map(chain => this.sources.get(chain.event_id)!),
       progress: [...this.chains.values()].filter(value => value.project_id === project),
       games: [...this.projectGames.values()].filter(value => value.event.header.project_id === project),
     }

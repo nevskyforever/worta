@@ -28,6 +28,7 @@ export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
 export interface BrowserCloudProjectRead {
   readonly game?: OnlineGame
   readonly games?: OnlineProjectGame[]
+  readonly progressHeads?: ProgressEvent[]
   readonly progress?: BrowserProjectProgress[]
   readonly kind: 'metadata_only' | 'structure' | 'materials'
   readonly materials?: WebMaterials
@@ -52,6 +53,7 @@ export async function readBrowserCloudProject(input: {
   auth: NormalUserAuthRuntime; lease: AuthoritativeKeyContextLease; deviceId: string
   projectId: string; signal: AbortSignal; current: () => boolean
   delivery?: 'recovery'
+  stageBalance?: boolean
 }): Promise<BrowserCloudProjectRead> {
   const { auth, lease, deviceId, projectId, signal, current } = input
   const context = auth.requireContext()
@@ -249,7 +251,9 @@ export async function readBrowserCloudProject(input: {
     // Scoped writes pin a verified project head and the entire account cursor.
     // A native reservation with no events cannot be selected or receive ACKs.
     const hasWeb = registry.projects.some(row => row.initial_event_count === 1)
-    const preview = input.delivery === 'recovery' && hasWeb && linear(projectId)
+    // A native-only account still requires recovery receipts. Only expose
+    // this projection for an atomic stage + balance write after that replay.
+    const preview = input.delivery === 'recovery' && (hasWeb || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId)
       && registry.projects.every(row => linear(row.project_id) || (
         row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
         && !histories.has(row.project_id)))

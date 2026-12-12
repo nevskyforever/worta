@@ -126,3 +126,26 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
     updated = send(enable, cursor + 2, chapter, ordered, order_parent=empty['event_id'], **pin)
     assert updated.status_code == 200, updated.text
     assert [row['server_sequence'] for row in updated.json()['results']] == [cursor + 3, cursor + 4, cursor + 5]
+
+    # A new stage and its starting balance must either both commit or neither.
+    second = dict(chapter, entity_id='S2', event_id=str(uuid4()))
+    reorder = dict(ordered, revision=3, event_id=str(uuid4()))
+    balance = _event(entity_type='progress', operation='event', entity_id='stage:S2', project_id='online')
+    scope = dict(sender=browser, structure_version=1, progress_version=1, workspace_parent=ordered['event_id'])
+    cursor += 5
+    assert send(second, cursor, reorder, dict(balance, entity_id='stage:S3'), **scope).status_code == 422
+    assert send(second, cursor, reorder, balance, **scope).status_code == 409
+    from test_cloud_c18_progress_acceptance import support as enable_progress
+    enable_progress(client, headers, device)
+    saved = send(second, cursor, reorder, balance, **scope)
+    assert saved.status_code == 200, saved.text
+    assert all(row['duplicate'] for row in send(second, cursor, reorder, balance, **scope).json()['results'])
+    cursor += 3
+    entry = dict(balance, revision=2, event_id=str(uuid4()))
+    write = dict(sender=browser, progress_version=1)
+    assert send(dict(balance, entity_id='stage:missing', event_id=str(uuid4())), cursor, **write).status_code == 409
+    assert send(entry, cursor, **write).status_code == 422
+    assert send(entry, cursor, progress_parent=str(uuid4()), **write).status_code == 409
+    assert send(entry, cursor - 1, progress_parent=balance['event_id'], **write).status_code == 409
+    assert send(entry, cursor, progress_parent=balance['event_id'], **write).status_code == 200
+    assert send(dict(balance, event_id=str(uuid4())), cursor + 1, **write).status_code == 409

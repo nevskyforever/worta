@@ -89,5 +89,5 @@ export async function sealWebStage(amk: AccountMasterKey, deviceId: string, pare
       stage: null, stage_ids: [...stages.map(value => value.header.entity_id), edit.stageId],
       stage_heads: { ...heads, [edit.stageId]: [edit.eventId] }, deleted_at: null })
   }
-  return { items, orderParent: first ? structure?.order?.header.event_id : undefined, parentId: first ? parent.event_id : (edit.create ? structure.order : prior)?.header.event_id ?? invalid() }
+  return { items, metadataId, orderParent: first ? structure?.order?.header.event_id : undefined, parentId: first ? parent.event_id : (edit.create ? structure.order : prior)?.header.event_id ?? invalid() }
 }

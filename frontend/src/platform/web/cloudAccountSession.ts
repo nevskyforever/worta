@@ -24,7 +24,7 @@ import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
 import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import { prepareProgressAppend, prepareProgressTombstone } from '@/cloud/progressAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
-import { normalizeProgressTotal } from '@/core/progress/calculations'
+import { workspaceProgress, sealWorkspaceProgress, symbolTotal, type ProgressAction } from './workspaceProgress'
 import { UNIT_FACTORS } from '@/core/projects/units'
 import { decodeBase64Url } from '@/api/base64url'
 import { openBrowserCanonicalObject } from './canonicalReaders'
@@ -32,7 +32,7 @@ import { progressPreparationInventory } from './progressApply'
 import { inspectPreparedProgressEvent, prepareProgressEvent } from './progressPrepare'
 import { openBrowserReplayStorage } from './replayStorage'
 import type { ProgressFact } from '@/cloud/progressCodec'
-import { declareMaterialReaders, prepareInitialWebSync } from './initialWebSync'
+import { declareMaterialReaders, declareProgressReader, prepareInitialWebSync } from './initialWebSync'
 import { cloudProjectsApi, type CloudProjectsResponse } from '@/api/cloudProjects'
 import { legalDocumentsApi, type LegalDocument, type LegalDocumentConfirmation,
   type LegalDocumentStatus } from '@/api/legalDocuments'
@@ -148,12 +148,12 @@ export class BrowserCloudAccountSession {
   }
 
   /** Server read only. The result belongs to this active key/auth session. */
-  async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery'): Promise<BrowserCloudProjectRead> {
+  async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery', stageBalance = false): Promise<BrowserCloudProjectRead> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
     const lease = identity && this.keys?.leaseForAccount(identity.local_account_id)
     if (this.status !== 'unlocked' || !identity || !lease || !this.controller) throw new BrowserCloudReadError('key_locked')
-    return readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, delivery,
+    return readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, delivery, stageBalance,
       signal: AbortSignal.any([signal, this.controller.signal]),
       current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) })
   }
@@ -289,9 +289,12 @@ export class BrowserCloudAccountSession {
   async saveWebStage(edit: StageEdit, signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
     edit = structuredClone(edit)
-    const current = await this.readCloudProject(edit.projectId, operation.signal, 'recovery')
+    const current = await this.readCloudProject(edit.projectId, operation.signal, 'recovery', !!edit.balance)
     const matches = (read: BrowserCloudProjectRead) => {
       const row = read.structure?.stages.find(value => value.header.entity_id === edit.stageId)
+      if (edit.balance && !read.progressHeads?.some(head => head.header.event_id === edit.balance!.eventId
+        && head.header.stage_id === edit.stageId && !head.entries.length
+        && head.base_total === symbolTotal(edit.balance!.total, read.metadata.unit as ProgressFact['unit']))) return false
       return row?.header.event_id === edit.eventId && row.header.device_id === operation.scope.deviceId
         && row.stage?.name === edit.name.trim() && row.stage.goal === edit.goal && row.stage.deadline === edit.deadline
         && (!edit.options || (row.stage.work_method === edit.options.work_method
@@ -302,16 +305,24 @@ export class BrowserCloudAccountSession {
     if (!current.planHead || current.nativeBootstrap && !current.structure || current.cursor !== edit.cursor || !(await this.materialCapabilities(operation.signal)).stage)
       throw new BrowserCloudReadError('server_changed')
     const { header, epoch } = current.planHead
-    const { items, parentId, orderParent } = await operation.lease.use(amk => sealWebStage(amk, operation.scope.deviceId,
+    const { items, parentId, orderParent, metadataId } = await operation.lease.use(amk => sealWebStage(amk, operation.scope.deviceId,
       header, current.metadata, current.structure, edit))
     try {
+      let progressParent: string | null | undefined
+      if (edit.balance) {
+        if (!await this.progressWriteReady(operation.signal)) throw new BrowserCloudReadError('unsupported_history')
+        const event = workspaceProgress(current, operation.scope.deviceId, edit.stageId,
+          { total: edit.balance.total }, edit.balance.eventId, { metadataId, stageEventId: edit.eventId })
+        progressParent = event.header.parents[0] ?? null
+        items.push(await operation.lease.use(amk => sealWorkspaceProgress(amk, event)))
+      }
       if (edit.cursor + items.length > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
       await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, items,
-        { cursor: edit.cursor, epoch, parentId, orderParent }, operation.signal))
+        { cursor: edit.cursor, epoch, parentId, orderParent, progressParent }, operation.signal))
     } finally {
       for (const {object} of items) { object.nonce.fill(0); object.ciphertext.fill(0) }
     }
-    const verified = await this.readCloudProject(edit.projectId, operation.signal, 'recovery')
+    const verified = await this.readCloudProject(edit.projectId, operation.signal, 'recovery', !!edit.balance)
     operation.check()
     if (verified.cursor !== edit.cursor + items.length || !matches(verified)) throw new BrowserCloudReadError('server_changed')
     return verified
@@ -369,6 +380,17 @@ export class BrowserCloudAccountSession {
   async saveStage(edit: StageEdit, signal: AbortSignal) {
     const operation = this.unlockedSync(signal), keys = this.keys!
     edit = structuredClone(edit)
+    if (edit.balance) {
+      const before = await this.readRecoveryProject(edit.projectId, operation.signal)
+      if (before.cursor !== edit.cursor || !before.stages.length) throw new BrowserCloudReadError('server_changed')
+      const committed = await this.saveWebStage(edit, operation.signal)
+      const after = await this.readRecoveryProject(edit.projectId, operation.signal)
+      operation.check()
+      if (after.cursor !== committed.cursor || !after.progress.some(chain =>
+        chain.stage_id === edit.stageId && chain.event_id === edit.balance!.eventId))
+        throw new BrowserCloudReadError('server_changed')
+      return after
+    }
     const current = () => { try { operation.check(); return true } catch { return false } }
     const storage = await openBrowserReplayStorage(operation.scope, operation.signal, current)
     try { await storage.publishStage(this.auth, keys, edit) } finally { await storage.close() }
@@ -447,20 +469,40 @@ export class BrowserCloudAccountSession {
 
   async progressWriteReady(signal: AbortSignal): Promise<boolean> {
     const operation = this.unlockedSync(signal)
-    return operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal))
+    const check = () => operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal))
+    if (await check()) return true
+    await declareProgressReader(operation.scope, operation.request)
+    return check()
+  }
+
+  async saveWebProgress(projectId: string, stageId: string | null, cursor: number, parentId: string | null,
+    action: ProgressAction, signal: AbortSignal) {
+    const operation = this.unlockedSync(signal)
+    action = structuredClone(action)
+    const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
+    const head = current.planHead
+    if (!head || current.cursor !== cursor || (current.progress?.find(chain => chain.stage_id === stageId)?.event_id ?? null) !== parentId
+      || !await this.progressWriteReady(operation.signal)) throw new BrowserCloudReadError('server_changed')
+    if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
+    const event = workspaceProgress(current, operation.scope.deviceId, stageId, action, crypto.randomUUID())
+    const item = await operation.lease.use(amk => sealWorkspaceProgress(amk, event))
+    try {
+      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [item],
+        { cursor, epoch: head.epoch, parentId: null, progressParent: parentId }, operation.signal))
+    } finally { item.object.nonce.fill(0); item.object.ciphertext.fill(0) }
+    const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
+    operation.check()
+    if (verified.cursor !== cursor + 1 || !replaySame(verified.progressHeads?.find(row => row.header.stage_id === stageId), event))
+      throw new BrowserCloudReadError('server_changed')
+    return verified
   }
 
   /** Compose the same append/tombstone event as Desktop from verified current history. */
   async saveProgress(projectId: string, stageId: string | null, parentId: string,
-    action: { total: number } | { remove: string }, signal: AbortSignal) {
+    action: ProgressAction, signal: AbortSignal) {
     const operation = this.unlockedSync(signal), keys = this.keys!
     const current = () => { try { operation.check(); return true } catch { return false } }
     action = structuredClone(action)
-    const symbolsFor = (total: number, unit: ProgressFact['unit']) => {
-      const symbols = normalizeProgressTotal(total, unit) * UNIT_FACTORS[unit]
-      if (!Number.isSafeInteger(Math.round(symbols * 1_000_000))) throw new RangeError('progress_precision_unsupported')
-      return symbols.toFixed(6)
-    }
     const replay = await openBrowserReplayStorage(operation.scope, operation.signal, current)
     let pending: string | null
     try {
@@ -469,7 +511,7 @@ export class BrowserCloudAccountSession {
         if (header.project_id !== projectId || header.stage_id !== stageId || event.selected_event_id !== parentId) return false
         if ('remove' in action) return header.operation === 'tombstone' && event.target_entry_id === action.remove
         const entry = event.entries[0]
-        return header.operation === 'append' && !!entry && entry.new_total === symbolsFor(action.total, entry.unit)
+        return header.operation === 'append' && !!entry && entry.new_total === symbolTotal(action.total, entry.unit)
       })
     } finally { await replay.close() }
     const eventId = pending ?? await withReceivedBrowserAccountHistory({
@@ -507,7 +549,7 @@ export class BrowserCloudAccountSession {
             return stageId === null ? decoded.metadata : decoded.stage
           } finally { nonce.fill(0); ciphertext.fill(0) }
         })()
-        if (!settings || settings.work_method !== 'manual' || !['active', 'активен'].includes(settings.status)
+        if (!settings || settings.work_method !== 'manual' && !(settings.work_method === 'app' && ('remove' in action || action.document)) || !['active', 'активен'].includes(settings.status)
           || !Object.hasOwn(UNIT_FACTORS, settings.unit)) throw new BrowserCloudReadError('unsupported_history')
         const now = new Date()
         const context = { parent, chain, metadataEventId, stageEventIds: stageEventId ? [stageEventId] : [],
@@ -519,7 +561,7 @@ export class BrowserCloudAccountSession {
         }
         const unit: ProgressFact['unit'] = settings.unit
         const writingDay = now.toLocaleDateString('en-CA')
-        return prepareProgressAppend(context, { entryId: crypto.randomUUID(), unit, totalSymbols: symbolsFor(action.total, unit), writingDay })
+        return prepareProgressAppend(context, { entryId: crypto.randomUUID(), unit, totalSymbols: symbolTotal(action.total, unit), writingDay })
       })
       return storage.publishProgress(this.auth, keys, snapshot, event)
     })

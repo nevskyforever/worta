@@ -155,6 +155,8 @@ def material_capabilities(current: AuthenticatedUser = Depends(get_current_accep
 async def workspace_push(http_request: Request,
                          expected_cursor: int = Query(ge=0, le=9_007_199_254_740_991),
                          expected_epoch: int = Query(ge=0, le=9_007_199_254_740_991),
+                         progress_version: int | None = Query(default=None),
+                         progress_parent: UUID | None = Query(default=None),
                          structure_version: int | None = Query(default=None),
                          material_version: int | None = Query(default=None),
                          workspace_bootstrap: UUID | None = Query(default=None),
@@ -162,9 +164,12 @@ async def workspace_push(http_request: Request,
                          order_parent: UUID | None = Query(default=None),
                          current: AuthenticatedUser = Depends(get_current_accepted_user),
                          session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
+    if progress_version not in (None, 1) or (progress_parent is not None and progress_version is None):
+        raise _error(SyncProtocolError('workspace_parameters_invalid', 'Invalid workspace progress parameters.', 422))
     if material_version not in (None, 1) or structure_version not in (None, 1):
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Unsupported material version.', 422))
     return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent), order_parent=order_parent,
+                       workspace_progress=progress_version == 1, progress_parent=progress_parent,
                        material=material_version == 1, structure=structure_version == 1, workspace_bootstrap=workspace_bootstrap)
 
 
@@ -174,6 +179,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
                 web_metadata: tuple[int, int, UUID | None, UUID | None] | None = None,
                 web_stage: tuple[int, int, UUID, UUID | None] | None = None,
                 material: bool = False, structure: bool = False, workspace_bootstrap: UUID | None = None,
+                workspace_progress: bool = False, progress_parent: UUID | None = None,
                 order_parent: UUID | None = None,
                 workspace: tuple[int, int, UUID | None] | None = None) -> V3EncryptedSyncPushResponse:
     body = await _read_encrypted_push_body(http_request)
@@ -185,7 +191,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
         results, cursor = await run_in_threadpool(
             SyncService().push_encrypted, session, current.user.id, request.device_id,
             request.items, transport_version=3, web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
-            web_stage=web_stage,
+            web_stage=web_stage, workspace_progress=workspace_progress, progress_parent=progress_parent,
             workspace_bootstrap=workspace_bootstrap, order_parent=order_parent, workspace=workspace, material=material, structure=structure,
         )
     except SyncProtocolError as error:

@@ -814,6 +814,7 @@ class SyncService:
     def push_encrypted(self, session: Session, user_id: object, device_id: object,
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
+                       workspace_progress: bool = False, progress_parent: object | None = None,
                        material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
                        order_parent: object | None = None,
                        workspace: tuple[int, int, object | None] | None = None,
@@ -838,28 +839,53 @@ class SyncService:
                              or items[0].event.entity_type not in ('document', 'map', 'note')
                              or items[0].event.operation != 'event'):
                 raise SyncProtocolError('workspace_scope_invalid', 'Expected one encrypted material.', 422)
+            # A scoped progress event can stand alone or follow a stage edit.
+            # Validate the structural prefix separately, then lock and commit the
+            # original batch together, including all reader and retry checks.
+            edit_items = items
+            if workspace_progress:
+                if not workspace or creating or material or not items:
+                    raise SyncProtocolError('workspace_scope_invalid', 'Invalid progress scope.', 422)
+                progress = items[-1].event
+                edit_items = items[:-1]
+                if (progress.entity_type != 'progress' or progress.operation != 'event'
+                        or (progress.revision == 1) != (progress_parent is None)
+                        or not (progress.entity_id == 'project' or
+                                (progress.entity_id.startswith('stage:') and len(progress.entity_id) > 6))
+                        or structure != bool(edit_items) or (not structure and workspace[2] is not None)):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Expected a scoped progress event.', 422)
+                if structure:
+                    stages = [row.event for row in edit_items if row.event.entity_type == 'stage']
+                    if (len(stages) != 1 or progress.project_id != stages[0].project_id
+                            or progress.entity_id != 'stage:' + stages[0].entity_id
+                            or (stages[0].revision == 1 and progress_parent is not None)):
+                        raise SyncProtocolError('workspace_scope_invalid', 'Progress must belong to this stage.', 422)
             # The first stage also enables stages in the encrypted project settings.
-            first_stage = (structure and len(items) == 3
-                           and [row.event.entity_type for row in items] == ['project_metadata', 'stage', 'stage_order']
-                           and items[1].event.revision == 1
-                           and (items[2].event.revision == 1) == (order_parent is None)
-                           and all(row.event.project_id == items[0].event.project_id for row in items[1:]))
+            first_stage = (structure and len(edit_items) == 3
+                           and [row.event.entity_type for row in edit_items] == ['project_metadata', 'stage', 'stage_order']
+                           and edit_items[1].event.revision == 1
+                           and (edit_items[2].event.revision == 1) == (order_parent is None)
+                           and all(row.event.project_id == edit_items[0].event.project_id for row in edit_items[1:]))
             if order_parent is not None and not first_stage:
                 raise SyncProtocolError('workspace_scope_invalid', 'Unexpected order parent.', 422)
-            if structure and (workspace is None or material or not items or any(
+            if structure and (workspace is None or material or not edit_items or any(
                     (item.event.entity_type not in ('stage', 'stage_order') and not (
-                        (len(items) == 1 or first_stage) and item.event.entity_type == 'project_metadata'
+                        (len(edit_items) == 1 or first_stage) and item.event.entity_type == 'project_metadata'
                         and item.event.revision > 1 and item.event.entity_id == item.event.project_id))
                     or item.event.operation != 'upsert'
-                    for item in items)):
+                    for item in edit_items)):
                 raise SyncProtocolError('workspace_scope_invalid', 'Expected a stage or project edit.', 422)
             if workspace is not None:
-                if transport_version != 3 or metadata_cover or web_progress is not None or (not first_stage and len(items) not in (1, 2)):
+                standalone_progress = workspace_progress and not edit_items
+                if (transport_version != 3 or metadata_cover or web_progress is not None
+                        or not (first_stage or standalone_progress or len(edit_items) in (1, 2))):
                     raise SyncProtocolError('workspace_scope_invalid', 'Expected one workspace edit.', 422)
-                event = items[0].event
+            creates_stage = False
+            if workspace is not None and edit_items:
+                event = edit_items[0].event
                 creates_stage = event.entity_type == 'stage' and event.revision == 1
-                if creates_stage != (len(items) == 2) or (creates_stage and (
-                        items[1].event.entity_type != 'stage_order' or items[1].event.project_id != event.project_id)):
+                if creates_stage != (len(edit_items) == 2) or (creates_stage and (
+                        edit_items[1].event.entity_type != 'stage_order' or edit_items[1].event.project_id != event.project_id)):
                     raise SyncProtocolError('workspace_scope_invalid', 'A new stage requires its order.', 422)
                 if (event.entity_type, event.operation) not in {
                     ('document', 'event'), ('map', 'event'), ('note', 'event'),
@@ -900,7 +926,7 @@ class SyncService:
                 state = self._sync.ensure_user_state(session, user_id, lock=True)
                 # Scoped Web writes do not enroll a reader, grant pull/ACK,
                 # or change the device set that the ordinary gates protect.
-                if (not material and not structure and not creating
+                if (not material and not structure and not creating and not workspace_progress
                         and all(scope is None for scope in (web_progress, web_game, web_document, web_metadata, web_stage))):
                     device = self._registered_device(session, user_id, device_id)
                     device.last_seen_at = utc_now()
@@ -1020,13 +1046,25 @@ class SyncService:
                                 raise SyncProtocolError('workspace_parent_changed', 'Missing project bootstrap.', 409)
                         if first_stage and event.entity_type != 'project_metadata':
                             parent_id = order_parent if event.entity_type == 'stage_order' else None
+                        if workspace_progress and event.entity_type == 'progress':
+                            parent_id = progress_parent
+                            if not structure:
+                                is_project = event.entity_id == 'project'
+                                owner = session.scalar(select(SyncEvent).where(
+                                    SyncEvent.user_id == user_id, SyncEvent.project_id == event.project_id,
+                                    SyncEvent.entity_type == ('project_metadata' if is_project else 'stage'),
+                                    SyncEvent.entity_id == (event.project_id if is_project else event.entity_id[6:]),
+                                ).order_by(SyncEvent.server_sequence.desc()).limit(1))
+                                if not owner or owner.operation == 'delete':
+                                    raise SyncProtocolError('workspace_parent_changed', 'Missing progress owner.', 409)
                         latest = session.scalar(select(SyncEvent).where(
                             SyncEvent.user_id == user_id,
                             SyncEvent.project_id == event.project_id,
                             SyncEvent.entity_type == event.entity_type,
                             SyncEvent.entity_id == event.entity_id,
                         ).order_by(SyncEvent.server_sequence.desc()).limit(1))
-                        if structure and not first_stage and latest is None and (event.entity_type != 'stage' or not creates_stage):
+                        if (structure and event.entity_type != 'progress' and not first_stage and latest is None
+                                and (event.entity_type != 'stage' or not creates_stage)):
                             raise SyncProtocolError('workspace_parent_changed', 'Missing stage history.', 409)
                         if (parent_id != (latest.event_id if latest else None)
                                 or event.revision != (latest.revision + 1 if latest else 1)):

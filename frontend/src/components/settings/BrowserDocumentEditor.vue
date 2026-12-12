@@ -15,6 +15,7 @@ const props = defineProps<{
   title: string
   entity: Project
   persist: (edit: MaterialEdit) => Promise<boolean | undefined>
+  recorded?: boolean
   recordable: boolean
   busy: boolean
   failed: boolean
@@ -85,8 +86,8 @@ onBeforeUnmount(() => { disposed = true; window.clearTimeout(timer) })
 
 <template>
   <DocumentEditorFrame :stage-id="initial.stageId" :title="title" :project-entity="entity"
-    :processing="busy" :can-record-text="recordable && units !== entity.total"
-    :status="busy ? t('Сохраняем…') : failed ? t('Не удалось сохранить изменения.') : saved ? t('Сохранено') : ''"
+    :processing="busy" :can-record-text="recordable && symbols > 0 && Math.abs(units - entity.total) >= 0.009"
+    :status="busy ? t('Сохраняем…') : failed ? t('Не удалось сохранить изменения.') : recorded ? t('Запись прогресса добавлена.') : saved ? t('Сохранено') : ''"
     :entity-progress-label="progress" :today-goal-completed="units >= today"
     :today-goal-label="locale.formatNumber(today, digits) + ' ' + locale.formatUnit(entity.unit, today)"
     :today-goal-progress-percent="percent" :zoom="zoom" :typewriter-mode="typewriter"
