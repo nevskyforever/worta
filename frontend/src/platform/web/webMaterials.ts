@@ -1,0 +1,73 @@
+import type { V3Descriptor } from '@/api/encryptedSyncV3'
+import type { ContentNoteEvent } from '@/cloud/contentNoteCodec'
+import type { DocumentEvent, PortableDocument } from '@/cloud/documentCodec'
+import type { MapEvent } from '@/cloud/mapCodec'
+import type { MetadataHeader } from '@/cloud/projectMetadataCodec'
+import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
+import type { AccountMasterKey, ObjectCryptoEnvelope } from '@/crypto'
+import { openBrowserCanonicalObject } from './canonicalReaders'
+import type { NativeLegacyNote } from './localAuthorityRecords'
+import type { BrowserProjectMap } from './mapApply'
+import type { WebStructure } from './webStructure'
+
+/** One authenticated account scan. Never persisted, declared as reader readiness or ACKed. */
+export interface WebMaterials {
+  documents: PortableDocument[]
+  maps: BrowserProjectMap[]
+  notes: NativeLegacyNote[]
+  heads: V3Descriptor[]
+}
+
+export function emptyMaterials(): WebMaterials {
+  return { documents: [], maps: [], notes: [], heads: [] }
+}
+
+function invalid(): never { throw new Error('invalid_material_history') }
+
+export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterials, metadata: MetadataHeader,
+  structure: WebStructure | undefined, wire: V3Descriptor, object: ObjectCryptoEnvelope) {
+  const kind = wire.entity_type
+  if (wire.operation !== 'event' || wire.deleted_at !== null || wire.project_id !== metadata.project_id
+    || !['note', 'map', 'document'].includes(kind)) invalid()
+  const decoded = await openBrowserCanonicalObject(amk, { accountId: metadata.account_id,
+    projectId: wire.project_id, entityId: wire.entity_id, entityType: kind, eventId: wire.event_id }, object)
+  const index = view.heads.findIndex(row => row.entity_type === kind && row.entity_id === wire.entity_id)
+  const prior = view.heads[index]
+  if (wire.revision !== (prior?.revision ?? 0) + 1 || prior && prior.server_sequence >= wire.server_sequence) invalid()
+  const checkDependencies = (stageId: string | null, deps: ContentNoteEvent['dependencies']) => {
+    const stage = structure?.stages.find(entry => entry.header.entity_id === stageId)
+    if (metadata.bootstrap_id !== deps.bootstrap_id || metadata.event_id !== deps.metadata_event_id
+      || (stageId === null ? deps.stage_event_ids.length !== 0 : !stage || deps.stage_event_ids.length !== 1
+        || deps.stage_event_ids[0] !== stage.header.event_id || !structure?.order?.stage_ids?.includes(stageId))) invalid()
+  }
+  const timestamp = canonicalizeSyncTimestamp(wire.updated_at)
+  if (kind === 'note') {
+    const { event, device_id, dependencies } = decoded as ContentNoteEvent
+    if (event.version !== 1 || event.mutation === 'delete' || event.mutation !== (prior ? 'update' : 'create')
+      || event.header.parent_event_id !== (prior?.event_id ?? null) || event.header.revision !== wire.revision
+      || canonicalizeSyncTimestamp(event.header.updated_at) !== timestamp || device_id !== wire.device_id) invalid()
+    checkDependencies(event.note.stage_id, dependencies)
+    const previous = view.notes.findIndex(note => note.id === wire.entity_id)
+    if (prior && (view.notes[previous]?.stage_id !== event.note.stage_id
+      || view.notes[previous]?.content_format !== event.note.content_format)) invalid()
+    view.notes[previous < 0 ? view.notes.length : previous] = { ...event.note, revision: wire.revision }
+  } else {
+    const event = decoded as DocumentEvent | MapEvent
+    const h = event.header
+    if (event.mutation !== 'upsert' || h.device_id !== wire.device_id || h.updated_at !== timestamp
+      || h.operation !== (prior ? 'update' : 'create') || h.revision !== wire.revision || h.generation !== h.revision
+      || h.parents.length !== (prior ? 1 : 0) || h.parents[0] !== prior?.event_id) invalid()
+    checkDependencies(h.stage_id, h)
+    if ('document' in event) {
+      const slot = view.documents.findIndex(doc => doc.stage_id === h.stage_id)
+      if (!event.document || (prior ? view.documents[slot]?.id !== h.entity_id : slot >= 0)) invalid()
+      view.documents[slot < 0 ? view.documents.length : slot] = event.document
+    } else {
+      const slot = view.maps.findIndex(map => map.stage_id === h.stage_id)
+      if (!event.map || (prior ? view.maps[slot]?.event_id !== prior.event_id : slot >= 0)) invalid()
+      view.maps[slot < 0 ? view.maps.length : slot] = { ...event.map, project_id: wire.project_id,
+        event_id: wire.event_id, stage_id: h.stage_id }
+    }
+  }
+  view.heads[index < 0 ? view.heads.length : index] = wire
+}

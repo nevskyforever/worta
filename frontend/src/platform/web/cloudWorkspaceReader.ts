@@ -9,7 +9,7 @@ type CloudReader = Pick<BrowserCloudAccountSession, 'readCloudProject' | 'readRe
 export async function readCloudWorkspaceProject(reader: CloudReader, projectId: string, signal: AbortSignal) {
   const metadata = await reader.readCloudProject(projectId, signal, 'recovery').catch(() => null)
   signal.throwIfAborted()
-  if (metadata?.empty || metadata?.structure && metadata.planHead) return { kind: 'webProject' as const, metadata }
+  if (metadata?.empty || metadata?.planHead) return { kind: 'webProject' as const, metadata }
   const project = await reader.readRecoveryProject(projectId, signal)
   return { kind: 'project' as const, project }
 }

@@ -20,6 +20,9 @@ async function setup() {
     setItem: (key: string, value: string) => pending.set(key, value),
   } }))
   const f = await fixture([])
+  vi.spyOn(encryptedSyncV3Api, 'materialCapabilities').mockResolvedValue({
+    stage: false, document: false, map: false, note: false,
+  })
   const capabilities = vi.spyOn(encryptedSyncV2Api, 'capabilities').mockResolvedValue({
     supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 2,
   })

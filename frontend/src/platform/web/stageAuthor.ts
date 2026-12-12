@@ -33,7 +33,7 @@ export async function planStage(scope: BrowserSyncScope, snapshot: ReplaySnapsho
     || !!source !== !!prior || source && source.tip_event_ids.length !== 1) stale()
   const template: StagePortable = prior?.portable ?? {
     name, goal, unit: stages[0]!.portable!.unit, infinite: goal === null, deadline: null,
-    personal_goal: 0, status: 'активен', work_method: 'manual', created_at: updatedAt,
+    personal_goal: 0, status: 'активен', work_method: 'app', created_at: updatedAt,
     completed_at: null, auto_freeze: false, streak_enabled: true,
   }
   const header = (kind: 'stage' | 'stage_order', id: string, eventId: string, head: typeof source) => {

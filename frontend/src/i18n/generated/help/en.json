@@ -214,7 +214,7 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Project maps on the Web</h2>\n<p>Sign in, unlock your key and choose a project or stage. Open Map. An internet connection and verified history are required. Locking the key hides the map.</p>\n<p>Reopen the project to see changes from Desktop.</p>\n<p>In a new Web project, use Project settings to change your plan or Add stage to create the first stage. In Desktop projects, after history and device compatibility checks, you can create and edit texts, maps and notes for the project or a stage. Notes support tags, pinning and checklists. Edit node text or add child nodes. External images and links stay closed. Click Save and wait for server confirmation. Keep the tab open if saving fails.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Project maps on the Web</h2>\n<p>Sign in, unlock your key and choose a project or stage. Open Map. An internet connection and verified history are required. Locking the key hides the map.</p>\n<p>Reopen the project to see changes from Desktop.</p>\n<p>In a new Web project, use Project settings to change your plan or Add stage to create the first stage. In compatible Web and Desktop projects, create and edit texts, maps and notes for the project or a stage. Saving is only available when the server verifies format support on all registered devices. To receive Web changes, connect the project to the same account on Desktop and sync. Notes support tags, pinning and checklists. Edit node text or add child nodes. External images and links stay closed. Click Save and wait for server confirmation. Keep the tab open if saving fails.</p>\n</body></html>",
     "key": "web_map_reading",
     "title": "Reading a cloud project map on the Web"
   },

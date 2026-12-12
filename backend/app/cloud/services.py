@@ -783,7 +783,7 @@ class SyncService:
     def push_encrypted(self, session: Session, user_id: object, device_id: object,
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
-                       material: bool = False, structure: bool = False,
+                       material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
                        workspace: tuple[int, int, object | None] | None = None,
                        web_progress: tuple[int, int, object] | None = None) -> tuple[list[SyncPushResult], int]:
         try:
@@ -792,6 +792,12 @@ class SyncService:
                 if isinstance(item.event, AccountSyncEventEnvelope) and item.event.canonical_user_id != user_id:
                     raise SyncProtocolError('account_scope_rejected', 'Account scope does not match authenticated identity.', 403)
             self._validate_encrypted_batch(items, transport_version=transport_version)
+            creating = workspace_bootstrap is not None
+            if creating and (workspace is None or workspace[2] is not None or material or structure
+                             or len(items) != 1 or items[0].event.entity_type != 'project_metadata'
+                             or items[0].event.operation != 'upsert' or items[0].event.revision != 1
+                             or items[0].event.entity_id != items[0].event.project_id):
+                raise SyncProtocolError('workspace_scope_invalid', 'Expected a project bootstrap.', 422)
             if material and (workspace is None or len(items) != 1
                              or items[0].event.entity_type not in ('document', 'map', 'note')
                              or items[0].event.operation != 'event'):
@@ -826,13 +832,16 @@ class SyncService:
                 raise SyncProtocolError('web_progress_scope_invalid', 'Web Progress accepts one Progress event.', 422)
             session.commit()
             with session.begin():
+                # Match project reservation lock order. A Web author receives no pull/ACK rights.
+                if creating and session.scalar(select(User).where(User.id == user_id).with_for_update()) is None:
+                    raise SyncProtocolError('workspace_scope_invalid', 'Account unavailable.', 403)
                 state = self._sync.ensure_user_state(session, user_id, lock=True)
                 # Online Web Progress does not enroll a reader, grant pull/ACK,
                 # or change the device set that the ordinary gates protect.
                 # A scoped online material write has the same account lock,
                 # active project, mode, reader and snapshot checks as below.
                 # It never grants device registration, pull or ACK authority.
-                if web_progress is None and not material and not structure:
+                if web_progress is None and not material and not structure and not creating:
                     device = self._registered_device(session, user_id, device_id)
                     device.last_seen_at = utc_now()
                 if metadata_cover and (transport_version != 3 or any(item.event.entity_type != 'project_metadata' for item in items)
@@ -853,6 +862,11 @@ class SyncService:
                 if any(item.event.entity_type == 'note' and item.event.operation == 'event' for item in items):
                     if not self.content_note_gate(session, user_id)[0]:
                         raise SyncProtocolError('content_note_readers_not_ready', 'Registered devices must support Note readers.', 409)
+                if creating and not (self.stage_write_ready(session, user_id)
+                                     and self.document_gate(session, user_id)[0]
+                                     and self.map_gate(session, user_id)[0]
+                                     and self.content_note_gate(session, user_id)[0]):
+                    raise SyncProtocolError('workspace_readers_not_ready', 'Registered readers are not ready.', 409)
                 if structure and not self.stage_write_ready(session, user_id):
                     raise SyncProtocolError('stage_readers_not_ready', 'Stage readers are unavailable.', 409)
                 if workspace is not None:
@@ -862,6 +876,30 @@ class SyncService:
                         raise SyncProtocolError('workspace_partial_retry', 'Incomplete workspace retry.', 409)
                     if not existing_count and (state.current_sequence, state.cutover_epoch) != workspace[:2]:
                         raise SyncProtocolError('workspace_snapshot_changed', 'Workspace snapshot changed.', 409)
+                    if creating:
+                        project_id = items[0].event.project_id
+                        existing = self._projects.get(session, user_id, project_id, lock=True)
+                        if existing_count:
+                            if (existing is None or existing.bootstrap_id != workspace_bootstrap
+                                    or existing.bootstrap_device_id != device_id or existing.bootstrap_state != 'active'
+                                    or existing.initial_max_server_sequence != workspace[0] + 1):
+                                raise SyncProtocolError('workspace_parent_changed', 'Bootstrap changed.', 409)
+                        else:
+                            projects = self._projects.list(session, user_id)
+                            if existing or any(row.bootstrap_id == workspace_bootstrap for row in projects):
+                                raise SyncProtocolError('workspace_parent_changed', 'Bootstrap already exists.', 409)
+                            if self._sync.project_event_stats(session, user_id, project_id)[0]:
+                                raise SyncProtocolError('workspace_parent_changed', 'Project history exists.', 409)
+                            if len(projects) >= LimitsService().effective_for_user(session, user_id).max_cloud_projects:
+                                raise SyncProtocolError('cloud_project_limit_reached', 'Project limit reached.', 409)
+                            project = self._projects.add(session, user_id, project_id)
+                            project.bootstrap_id = workspace_bootstrap
+                            project.bootstrap_device_id = device_id
+                            project.bootstrap_state = 'active'
+                            project.initial_event_count = 1
+                            project.initial_max_server_sequence = state.current_sequence + 1
+                            project.bootstrap_completed_at = utc_now()
+                            session.flush()
                 results: list[SyncPushResult] = []
                 for item in items:
                     event = item.event

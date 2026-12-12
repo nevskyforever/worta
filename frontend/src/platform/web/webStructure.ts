@@ -69,7 +69,7 @@ export async function sealWebStage(amk: AccountMasterKey, deviceId: string, pare
     items.push({ event: descriptor(updated), object: await sealProjectMetadataEvent(amk,
       { version: 1, header: updated, metadata: { ...metadata, stages_enabled: true }, deleted_at: null }) })
   }
-  const stage = { ...(prior?.stage ?? { unit: metadata.unit, status: 'активен', work_method: 'manual',
+  const stage = { ...(prior?.stage ?? { unit: metadata.unit, status: 'активен', work_method: 'app',
     auto_freeze: false, streak_enabled: true, created_at: edit.updatedAt, completed_at: null }),
     name: edit.name.trim(), deadline: edit.deadline, personal_goal: edit.personalGoal, goal: edit.goal, infinite: edit.goal === null }
   await add({ version: 1, header: header('stage', edit.stageId, edit.eventId, prior?.header),

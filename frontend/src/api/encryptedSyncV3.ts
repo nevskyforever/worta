@@ -222,7 +222,7 @@ export const encryptedSyncV3Api = {
     return { note: gate.version === 1 && gate.note === true, stage: gate.version === 1 && gate.stage === true, document: gate.version === 1 && gate.document === true, map: gate.version === 1 && gate.map === true }
   },
   async pushWorkspace(token: string, deviceId: string, items: readonly V3MetadataPushItem[],
-    snapshot: { cursor: number; epoch: number; parentId: string | null }, signal: AbortSignal): Promise<V3PushResponse> {
+    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string }, signal: AbortSignal): Promise<V3PushResponse> {
     const { cursor, epoch, parentId } = snapshot
     const first = items[0]?.event ?? fail()
     if (!safe(cursor, 0) || !safe(epoch, 0) || (parentId !== null && !UUID.test(parentId))) fail()
@@ -237,6 +237,10 @@ export const encryptedSyncV3Api = {
     if (!framed && items.some(item => item.event.operation !== 'upsert')) fail()
     const rawBody = encodeV3ProjectPush(deviceId, items, framed ? family === 'map' ? true : family : false)
     const query = new URLSearchParams({ expected_cursor: String(cursor), expected_epoch: String(epoch) })
+    if (snapshot.bootstrapId !== undefined) {
+      if (!UUID.test(snapshot.bootstrapId) || family !== 'project_metadata' || first.revision !== 1 || parentId !== null) fail()
+      query.set('workspace_bootstrap', snapshot.bootstrapId)
+    }
     if (parentId !== null) query.set('workspace_parent', parentId)
     if (family === 'stage' || family === 'stage_order' || family === 'project_metadata' && first.revision > 1) query.set('structure_version', '1')
     if (framed) query.set('material_version', '1')

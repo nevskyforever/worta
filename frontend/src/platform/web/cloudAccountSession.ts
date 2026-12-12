@@ -1,6 +1,7 @@
+import { ApiError } from '@/api/client'
 import { sealWebStage } from './webStructure'
 import type { StageEdit } from './stageAuthor'
-import type { MaterialEdit } from './materialAuthor'
+import { sealWebMaterial, type MaterialEdit } from './materialAuthor'
 import type { BrowserProjectGame } from './gameApply'
 import type { AccountGameBase, ProjectGameEvent } from '@/cloud/gameCodec'
 import type { ProjectGameState } from '@/cloud/gameProjectTransition'
@@ -39,7 +40,7 @@ import type { NativeLocalProject, NativeLegacyNote } from './localAuthorityRecor
 import type { BrowserLocalStagesRuntime } from './localStages'
 import type { BrowserLocalDocumentsRuntime } from './localDocuments'
 import type { BrowserSyncScope } from './syncDurability'
-import { projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
+import { createCloudProjectMetadata, projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
 import { canonical, sealProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import { readBrowserCloudProject, BrowserCloudReadError, type BrowserCloudProjectRead } from './cloudRead'
 import { generateAccountMasterKey, generateRecoveryKey } from '@/crypto/keys'
@@ -255,7 +256,7 @@ export class BrowserCloudAccountSession {
         && row.stage.personal_goal === edit.personalGoal && (!edit.create || read.structure?.order?.header.event_id === edit.orderEventId)
     }
     if (matches(current)) return current
-    if (!current.planHead || current.cursor !== edit.cursor || !(await this.materialCapabilities(operation.signal)).stage)
+    if (!current.planHead || current.nativeBootstrap && !current.structure || current.cursor !== edit.cursor || !(await this.materialCapabilities(operation.signal)).stage)
       throw new BrowserCloudReadError('server_changed')
     const { header, epoch } = current.planHead
     const { items, parentId } = await operation.lease.use(amk => sealWebStage(amk, operation.scope.deviceId,
@@ -280,7 +281,7 @@ export class BrowserCloudAccountSession {
     const parent = current.planHead?.header
     const settings = projectPlan(plan)
     const metadata = { ...current.metadata, ...settings, infinite: settings.goal === null, name: name.trim() }
-    if (!parent || !current.planHead || !metadata.name || new TextEncoder().encode(metadata.name).length > 512)
+    if (current.nativeBootstrap || !parent || !current.planHead || !metadata.name || new TextEncoder().encode(metadata.name).length > 512)
       throw new BrowserCloudReadError('unsupported_history')
     const matches = (read: BrowserCloudProjectRead) => read.cursor === cursor + 1
       && read.planHead?.header.event_id === eventId && read.planHead.header.device_id === operation.scope.deviceId
@@ -334,6 +335,41 @@ export class BrowserCloudAccountSession {
       || stage.portable?.deadline !== edit.deadline || stage.portable.personal_goal !== edit.personalGoal
       || result.cursor !== edit.cursor + (edit.create ? 2 : 1)) throw new BrowserCloudReadError('unsupported_history')
     return result
+  }
+
+  async saveWebMaterial(edit: MaterialEdit, signal: AbortSignal) {
+    const operation = this.unlockedSync(signal)
+    edit = structuredClone(edit)
+    const current = await this.readCloudProject(edit.projectId, operation.signal, 'recovery')
+    const confirmed = (read: BrowserCloudProjectRead) => {
+      const view = read.materials
+      const head = view?.heads.find(row => row.event_id === edit.eventId)
+      if (!view || !head || head.device_id !== operation.scope.deviceId || head.entity_type !== edit.kind
+        || head.server_sequence !== edit.cursor + 1 || read.cursor !== head.server_sequence) return false
+      if (edit.kind === 'document') {
+        const doc = view.documents.find(value => value.id === head.entity_id)
+        return doc?.stage_id === edit.stageId && doc.title === edit.title && replaySame(doc.content_json, edit.content)
+      }
+      if (edit.kind === 'map') return view.maps.some(value => value.event_id === head.event_id
+        && value.stage_id === edit.stageId && replaySame(value.data, edit.data))
+      const note = view.notes.find(value => value.id === head.entity_id)
+      return note?.stage_id === edit.stageId && note.id === edit.noteId && note.title === edit.title
+        && note.content === edit.content && note.pinned === edit.pinned && replaySame(note.tags, edit.tags)
+        && replaySame(note.checklist, edit.checklist)
+    }
+    operation.check()
+    if (confirmed(current)) return current
+    if (!current.planHead || current.cursor !== edit.cursor || edit.cursor >= 200
+      || !(await this.materialCapabilities(operation.signal))[edit.kind]) throw new BrowserCloudReadError('server_changed')
+    const {item, parentId} = await operation.lease.use(amk => sealWebMaterial(operation.scope, current, edit, amk))
+    try {
+      const pin = { cursor: edit.cursor, epoch: current.planHead.epoch, parentId }
+      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [item], pin, operation.signal))
+    } finally { item.object.nonce.fill(0); item.object.ciphertext.fill(0) }
+    const verified = await this.readCloudProject(edit.projectId, operation.signal, 'recovery')
+    operation.check()
+    if (!confirmed(verified)) throw new BrowserCloudReadError('server_changed')
+    return verified
   }
 
   async saveMaterial(edit: MaterialEdit, signal: AbortSignal) {
@@ -456,6 +492,63 @@ export class BrowserCloudAccountSession {
   }
 
   /** Create a new encrypted cloud project through the production sync v3 writer. */
+  // The pending encrypted request is scoped to the unlocked tab. A lost
+  // response can be reconciled without allocating another project or reader.
+  private pendingCreate?: {
+    value: Awaited<ReturnType<typeof createCloudProjectMetadata>>; cursor: number; epoch: number
+  }
+
+  private clearPendingCreate() {
+    this.pendingCreate?.value.object.nonce.fill(0)
+    this.pendingCreate?.value.object.ciphertext.fill(0)
+    this.pendingCreate = undefined
+  }
+
+  private async createOnlineProject(name: string, signal?: AbortSignal, plan?: CloudProjectPlan) {
+    const operation = this.unlockedSync(signal)
+    const {scope, request, check} = operation
+    const gate = await this.materialCapabilities(operation.signal)
+    if (!gate.stage || !gate.document || !gate.note || !gate.map) return null
+    if (!this.pendingCreate) {
+      const registry = await request(token => cloudProjectsApi.listBootstraps(token, operation.signal))
+      const mode = await request(token => encryptedSyncV2Api.capabilities(token, operation.signal))
+      if (mode.writer_transport_version !== 3 || registry.current_cursor >= 200) throw new BrowserCloudReadError('history_limit')
+      // Check the whole account before adding a new lineage. Never enroll a
+      // metadata-only browser into an already qualified set of Desktop readers.
+      if (registry.projects.length) {
+        const read = await this.readCloudProject(registry.projects[0]!.project_id, operation.signal, 'recovery')
+        if (!read.linearAccount || read.cursor !== registry.current_cursor) throw new BrowserCloudReadError('unsupported_history')
+      }
+      const value = await operation.lease.use(amk => createCloudProjectMetadata({ ...scope, accountId: scope.canonicalUserId }, name, amk, plan, true))
+      check()
+      if (this.pendingCreate) throw new BrowserPersistenceError('writer_busy')
+      this.pendingCreate = { value, cursor: registry.current_cursor, epoch: mode.cutover_epoch }
+    }
+    const pending = this.pendingCreate
+    const {event, object} = pending.value, h = event.header, settings = projectPlan(plan)
+    if (!event.metadata || event.metadata.name !== name.trim()
+      || Object.entries(settings).some(([key, value]) => event.metadata![key as keyof typeof settings] !== value))
+      throw new BrowserPersistenceError('writer_busy')
+    const projectId = h.project_id
+    try {
+      const pin = {cursor: pending.cursor, epoch: pending.epoch, parentId: null, bootstrapId: h.bootstrap_id}
+      await request(token => encryptedSyncV3Api.pushWorkspace(token, scope.deviceId, [{object, event: {
+        event_id: h.event_id, entity_id: projectId, entity_type: 'project_metadata', operation: 'upsert',
+        project_id: projectId, revision: 1, updated_at: h.updated_at, deleted_at: null,
+      }}], pin, operation.signal))
+      const read = await this.readCloudProject(projectId, operation.signal, 'recovery')
+      check()
+      if (read.planHead?.header.event_id !== h.event_id || !replaySame(read.metadata, event.metadata)
+        || !replaySame(read.planHead.header, h)) throw new BrowserCloudReadError('server_changed')
+      this.clearPendingCreate()
+      return { projectId, serverSequence: pending.cursor + 1 }
+    } catch (error) {
+      if (this.pendingCreate === pending && error instanceof ApiError && error.status === 409
+        && ['workspace_snapshot_changed','cloud_project_limit_reached'].includes(error.code)) this.clearPendingCreate()
+      throw error
+    }
+  }
+
   async createCloudProject(name: string, signal?: AbortSignal, plan?: import('./cloudProjectMetadataCreate').CloudProjectPlan): Promise<{ projectId: string; serverSequence: number }> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
@@ -470,6 +563,9 @@ export class BrowserCloudAccountSession {
     }
     const current = () => !this.disposed && this.generation === generation && this.auth.isCurrent(context)
     if (!current()) throw new BrowserCloudReadError('key_locked')
+    const online = await this.createOnlineProject(name, signal, plan)
+    if (online) return online
+    if (this.pendingCreate) throw new BrowserPersistenceError('writer_busy')
     return stageCloudProjectMetadata(scope, name, {
       auth: this.auth, bindings, keys,
       storage: this.storage,
@@ -570,6 +666,7 @@ export class BrowserCloudAccountSession {
   }
 
   private async revoke(clearIdentity: boolean): Promise<void> {
+    this.clearPendingCreate()
     this.generation += 1
     this.controller?.abort()
     this.controller = null

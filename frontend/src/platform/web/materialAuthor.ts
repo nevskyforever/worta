@@ -1,3 +1,5 @@
+import type { BrowserCloudProjectRead } from './cloudRead'
+import type { BrowserProjectMap } from './mapApply'
 import { openNoteTransport } from './noteTransport'
 import { frameContentNote } from '@/cloud/contentNoteCodec'
 import type { NoteSyncRecord } from '@/cloud/noteSyncCodec'
@@ -34,7 +36,7 @@ export function decodeMaterial(raw: string, scope: BrowserSyncScope): V3Metadata
 
 export async function sealMaterial(scope: BrowserSyncScope, snapshot: ReplaySnapshot, edit: MaterialEdit,
   amk: AccountMasterKey, current: () => boolean) {
-  const { projectId, stageId, kind, eventId, cursor } = edit
+  const { projectId, stageId, kind, cursor } = edit
   const manifest = snapshot.manifest
   if (!current() || !manifest || manifest.phase !== 'received' || manifest.receive_cursor !== cursor
     || manifest.applied_cursor !== cursor || manifest.anchor.registry.current_cursor !== cursor) stale()
@@ -67,10 +69,43 @@ export async function sealMaterial(scope: BrowserSyncScope, snapshot: ReplaySnap
   } else if (!!prior !== !!(document || map) || prior && prior.state !== kind + '_proven'
     || map && map.event_id !== prior?.event_id || !current()) stale()
   const revision = prior ? JSON.parse(prior.wire_item).event.revision + 1 : 1
+  return encodeMaterial(scope, edit, amk, metadata.bootstrap_id, metadata.tip_event_ids[0]!,
+    stage?.tip_event_ids[0], entityId, revision, prior, document, map, note)
+}
+
+export async function sealWebMaterial(scope: BrowserSyncScope, read: BrowserCloudProjectRead, edit: MaterialEdit,
+  amk: AccountMasterKey) {
+  const { materials, planHead } = read
+  if (!materials || !planHead || read.projectId !== edit.projectId || edit.cursor !== read.cursor) stale()
+  const stage = read.structure?.stages.find(entry => entry.header.entity_id === edit.stageId)
+  if (edit.stageId !== null && !stage) stale()
+  const doc = materials.documents.find(value => value.stage_id === edit.stageId)
+  const map = materials.maps.find(value => value.stage_id === edit.stageId)
+  const entityId = edit.kind === 'note' ? edit.noteId : edit.kind === 'map' ? await mapEntityId(edit.stageId) : doc?.id ?? crypto.randomUUID()
+  const prior = materials.heads.find(value => value.entity_type === edit.kind && value.entity_id === entityId)
+  let note: NoteSyncRecord | undefined
+  if (edit.kind === 'note') {
+    const existing = materials.notes.find(value => value.id === edit.noteId)
+    if (edit.create === !!prior || !!prior !== !!existing) stale()
+    if (existing) {
+      if (existing.stage_id !== edit.stageId || existing.source_type !== 'project') stale()
+      const { revision: _, ...record } = existing
+      note = record
+    }
+  }
+  const raw = await encodeMaterial(scope, edit, amk, planHead.header.bootstrap_id, planHead.header.event_id,
+    stage?.header.event_id, entityId, (prior?.revision ?? 0) + 1, prior, doc, map, note)
+  return { item: decodeMaterial(raw, scope), parentId: prior?.event_id ?? null }
+}
+
+async function encodeMaterial(scope: BrowserSyncScope, edit: MaterialEdit, amk: AccountMasterKey,
+  bootstrapId: string, metadataId: string, stageEventId: string | undefined, entityId: string, revision: number,
+  prior?: { event_id: string }, document?: PortableDocument, map?: BrowserProjectMap, note?: NoteSyncRecord) {
+  const { projectId, stageId, kind, eventId } = edit
   const header: MapHeader = {
     account_id: scope.canonicalUserId, device_id: scope.deviceId, project_id: projectId, stage_id: stageId,
-    bootstrap_id: metadata.bootstrap_id, metadata_event_id: metadata.tip_event_ids[0]!,
-    stage_event_ids: stageId === null ? [] : [stage!.tip_event_ids[0]!], event_id: eventId, entity_id: entityId,
+    bootstrap_id: bootstrapId, metadata_event_id: metadataId,
+    stage_event_ids: stageId === null ? [] : [stageEventId!], event_id: eventId, entity_id: entityId,
     revision, generation: revision, operation: prior ? 'update' : 'create', parents: prior ? [prior.event_id] : [],
     updated_at: canonicalizeSyncTimestamp(new Date().toISOString()),
   }

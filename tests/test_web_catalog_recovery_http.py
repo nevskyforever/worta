@@ -163,6 +163,10 @@ def test_web_catalog_recovery_http(cloud_client, tmp_path):
         assert connection.execute("SELECT name,goal FROM stages WHERE id != 'S1'").fetchall() == [('Revised stage', 12345)]
         assert any(json.loads(row[0]).get("content") == "Updated note body" for row in connection.execute("SELECT payload_json FROM notes"))
 
+    mixed = tmp_path / 'mixed-account'
+    mixed.mkdir()
+    run_browser(client, mixed, {'mixedAccount': PROJECT_ID})
+
 
 def test_web_created_empty_project_reopens_in_fresh_browser(cloud_client, tmp_path):
     client, engine = cloud_client
@@ -192,3 +196,89 @@ def run_browser(client, tmp_path, fixture):
         server.should_exit = True
         thread.join(timeout=15)
         api_socket.close()
+
+
+def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch):
+    from test_cloud_c18_catalog_integration import native as invoke
+    from test_cloud_c18_map_gate import map_capabilities
+    client, engine = cloud_client
+    user = str(create_user(engine))
+    token = login(client).json()['access_token']
+    headers = _headers(token)
+    db, identity = provision(tmp_path, 'web-import', user, False)
+    document(tmp_path, db, identity, user, 'init')
+    device = identity['device_id']
+    api = '/api/v3/sync/encrypted/'
+    assert client.put(f'/api/v1/sync/devices/{device}', headers=headers).status_code == 200
+    assert client.post('/api/v2/sync/encrypted/cutover', headers=headers, json={'expected_cutover_epoch': 0}).status_code == 200
+    assert client.post(api + 'reader-ready', headers=headers, json={'device_id': device, 'reader_transport_version': 3}).status_code == 204
+    assert client.post(api + 'cutover', headers=headers, json={'expected_cutover_epoch': 1}).status_code == 200
+    assert client.put(api + 'note-reader-capabilities', headers=headers, json=capabilities(device)).status_code == 204
+    assert client.put(api + 'map-reader-capabilities', headers=headers, json=map_capabilities(device)).status_code == 204
+    support_documents(client, headers, device)
+    amk = list(os.urandom(32))
+    run_browser(client, tmp_path, {'onlineProject': True, 'amk': amk, 'expectedProjectName': 'Web novel'})
+    page = client.get(api + 'pull', headers=headers, params={
+        'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': device, 'since': 0,
+    }).json()['items']
+    assert [row['event']['entity_type'] for row in page] == [
+        'project_metadata', 'project_metadata', 'stage', 'stage_order', 'document', 'map', 'note', 'note']
+    project = page[0]['event']['project_id']
+
+    def bridge(action, step, **kwargs):
+        return invoke(tmp_path, db, identity, user, action=action, step=step, project_id=project, **kwargs)
+
+    def decode(action, item):
+        return _crypto_bridge(tmp_path, dict(action=action + '_open', canonical_user_id=user, amk=amk, item=item))
+
+    genesis = decode('metadata', page[1])['decoded']
+    bridge('bootstrap_import', 'authority', bootstrap_id=genesis['header']['bootstrap_id'], remote_high_water=len(page),
+           display_name='Web novel', authenticated_metadata=genesis['metadata'])
+    for cursor, item in enumerate(page):
+        row = dict(item['event'])
+        kind = row['entity_type']
+        owner = {'project_metadata': 'metadata_authority', 'stage': 'structural', 'stage_order': 'structural',
+                 'note': 'content_note'}.get(kind, kind)
+        opened = decode('metadata' if kind == 'project_metadata' else owner, item)
+        row['source_device_id'] = row.pop('device_id')
+        row['envelope'] = item['object']
+        row['updated_at'] = datetime.fromisoformat(row['updated_at']).astimezone(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+        command = dict(account_id=identity['local_account_id'], device_id=device, canonical_user_id=user,
+                       expected_cursor=cursor, next_cursor=cursor + 1, has_more=False, items=[row])
+        if owner == 'structural':
+            bridge(owner, 'persist', command=command)
+            bridge(owner, 'apply', event_id=row['event_id'], opened=opened)
+            bridge(owner, 'advance')
+        else:
+            bridge(owner, 'receive', command=command, opened=opened)
+    with sqlite3.connect(db) as connection:
+        assert connection.execute('SELECT name FROM stages WHERE project_id=?', (project,)).fetchall() == [('Web chapter',)]
+        assert 'From Chromium' in connection.execute('SELECT content_json FROM documents WHERE project_id=?', (project,)).fetchone()[0]
+        assert 'Web maps' in connection.execute('SELECT snapshot_json FROM cloud_map_projection WHERE project_id=?', (project,)).fetchone()[0]
+        assert 'Revised chapter note' in connection.execute('SELECT payload_json FROM notes WHERE project_id=?', (project,)).fetchone()[0]
+
+    # The native test helpers normally use a fixed project fixture. Bind them to
+    # the actual random Web project for the reverse trip in this test only.
+    import test_cloud_c18_document_acceptance as docs
+    import test_cloud_c18_map_acceptance as maps
+    import test_cloud_c18_content_note_acceptance as notes
+    for module in (docs, maps, notes):
+        monkeypatch.setattr(module, 'PROJECT_ID', project)
+    stage = page[2]['event']['entity_id']
+    document_id = page[4]['event']['entity_id']
+    args = (tmp_path, db, identity, user)
+    sync_args = (client, tmp_path, token, db, identity, user, amk)
+    saved = document(*args, 'save', stage_id=stage, content=docs.content('From Desktop'),
+                     expected=document_heads(*args, document_id))
+    assert 'error' not in saved, saved
+    assert len(emit_documents(*sync_args)) == 1
+    assert receive_documents(*sync_args) == ['applied']
+    assert maps.change(*args, stage, {'nodeData': {'id': 'root', 'topic': 'Desktop map', 'children': []}}) is True
+    assert len(maps.emit(*sync_args)) == 1
+    assert maps.receive(*sync_args) == ['applied']
+    content(*args, 'edit', note_id=page[6]['event']['entity_id'], stage_id=stage, patch={'content': 'Desktop note'})
+    assert len(emit(*sync_args)) == 1
+    receive(*sync_args)
+    fresh = tmp_path / 'return-to-web'
+    fresh.mkdir()
+    run_browser(client, fresh, {'desktopReply': project})

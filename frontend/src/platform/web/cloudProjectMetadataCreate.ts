@@ -62,6 +62,7 @@ export async function createCloudProjectMetadata(
   name: string,
   amk: AccountMasterKey,
   plan?: CloudProjectPlan,
+  inApp = false,
 ): Promise<CloudProjectMetadataCreateResult> {
   assertUuid(context.accountId, 'account_id')
   assertUuid(context.canonicalUserId, 'canonical_user_id')
@@ -82,7 +83,7 @@ export async function createCloudProjectMetadata(
     status: 'активен',
     auto_freeze: false,
     streak_enabled: true,
-    work_method: plan ? 'manual' : 'по дням',
+    work_method: inApp ? 'app' : plan ? 'manual' : 'по дням',
     stages_enabled: false,
     combine_stage_mindmaps: false,
   }

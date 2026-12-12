@@ -37,6 +37,10 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
     assert client.get(gate).status_code == 401
     assert client.get(gate, headers=headers).json() == {'version': 1, 'stage': True, 'note': False, 'map': False, 'document': False}
     browser = str(uuid4())
+    project = _event(project_id='online', entity_id='online', entity_type='project_metadata')
+    bootstrap_id = str(uuid4())
+    assert send(project, 0, sender=browser, workspace_bootstrap=bootstrap_id).status_code == 409
+    assert send(note, 0, sender=browser, workspace_bootstrap=bootstrap_id).status_code == 422
     manuscript = _event(entity_type='document', entity_id='draft', operation='event')
     assert send(manuscript, 0, sender=browser, material_version=1).status_code == 409
     assert send(note, 0, sender=browser, material_version=1).status_code == 409
@@ -86,6 +90,26 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
     assert send(manuscript, cursor, sender=browser, material_version=1).status_code == 200
     assert send(manuscript, cursor, sender=browser, material_version=1).json()['results'][0]['duplicate']
     assert send(dict(manuscript, event_id=str(uuid4())), cursor, sender=browser, material_version=1).status_code == 409
+    assert client.get(api + 'pull', headers=headers, params={
+        'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': browser, 'since': 0,
+    }).status_code == 409
+
+    # An online-only author can atomically create one project, but cannot
+    # claim another bootstrap, skip the cursor or gain device permissions.
+    cursor += 1
+    def create(**params):
+        return send(project, params.pop('cursor', cursor), sender=browser,
+                    workspace_bootstrap=params.pop('bootstrap', bootstrap_id), **params)
+
+    assert create(cursor=cursor - 1).status_code == 409
+    assert create(material_version=1).status_code == 422
+    assert create(workspace_parent=str(uuid4())).status_code == 422
+    assert create(bootstrap=boot['bootstrap_id']).status_code == 409
+    accepted = create()
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()['results'][0]['server_sequence'] == cursor + 1
+    assert create().json()['results'][0]['duplicate']
+    assert create(bootstrap=str(uuid4())).status_code == 409
     assert client.get(api + 'pull', headers=headers, params={
         'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': browser, 'since': 0,
     }).status_code == 409
