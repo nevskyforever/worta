@@ -15,7 +15,8 @@ import { progressMicros } from '@/cloud/progressCodec'
 import { progressPercentage } from '@/core/projects/calculations'
 import type { UnitCode } from '@/types/api'
 import { RouterLink } from 'vue-router'
-import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
+import { inject, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import type { CloudProjectsResponse } from '@/api/cloudProjects'
 import { confirmationFor } from '@/api/legalDocuments'
@@ -122,11 +123,13 @@ const unpublished = {
 // The account game is verified as part of the complete recovery stream.
 const gameSource = computed(() => cloudProjects.value?.cloud_project_ids.find(id => cloudProjectMetadata.value[id]?.game)
   ?? cloudProjects.value?.cloud_project_ids.find(id => cloudProjectMetadata.value[id]))
+const preferences = inject(webSettingsKey,null)
+const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDate())
 const globalStreak = computed(() => {
   const streak = gameSource.value && cloudProjectMetadata.value[gameSource.value]?.game?.state.global_streak
   if (!streak) return null
   const last = streak.history.at(-1)
-  const status = last?.day === todayIsoDate()
+  const status = last?.day === planningDay.value
     ? last.frozen ? 'Freeze' : streak.history.length === 1 ? 'Start' : 'Go'
     : last ? 'Active' : streak.lost_day && streak.lost_length ? `Lose ${streak.lost_length}` : 'No'
   return {
@@ -138,7 +141,7 @@ const globalStreak = computed(() => {
 const todaySymbols = computed(() => {
   const ids = cloudProjects.value?.cloud_project_ids
   if (!ids?.length || cloudCatalogBusy.value) return
-  const day = todayIsoDate()
+  const day = planningDay.value
   let total = 0n
   for (const id of ids) {
     const read = cloudProjectMetadata.value[id]
@@ -165,6 +168,21 @@ const initialDocument = ref<string>()
 const search = ref('')
 const statusFilter = ref<ProjectStatus | 'all'>('all')
 const sort = ref<ProjectSort>('manual')
+watch([() => !!preferences?.snapshot.value, () => props.section], ([,section]) => {
+  const data = preferences?.snapshot.value
+  if (section !== 'project' || !data) return
+  statusFilter.value = data.values.frontend_project_filter ?? 'all'
+  sort.value = data.values.frontend_project_sort ?? 'manual'
+}, {immediate:true})
+async function changeFilter(status:ProjectStatus | 'all', order:ProjectSort) {
+  statusFilter.value = status
+  sort.value = order
+  try {
+    await preferences?.update({frontend_project_sort:order,frontend_project_filter:status})
+  } catch {
+    // The local view remains usable. The adapter exposes the failure to the toolbar.
+  }
+}
 function coverFor(id: string) {
   const cover = covers.value[id]
   return cover && cover.blob === cloudProjectMetadata.value[id]?.metadata.cover_reference?.blob_id ? cover.url : null
@@ -191,7 +209,7 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
     project: { ...metadata, total, unit, cover_image: coverFor(read.projectId) }, status,
     progress: total === null ? 0 : progressPercentage({ goal: metadata.goal, infinite: metadata.infinite, total }),
     stageCount: read.structure?.stages.length ?? 0,
-    overdue: metadata.status === 'активен' && !!metadata.deadline && metadata.deadline < new Date().toLocaleDateString('en-CA'),
+    overdue: metadata.status === 'активен' && !!metadata.deadline && metadata.deadline < planningDay.value,
   }
 }
 const emptyCatalog = ref<import('@/platform/web/cloudRead').EmptyCatalogRead | null>(null)
@@ -366,7 +384,14 @@ async function showProjects(): Promise<void> {
   await nextTick()
   projectTiles.get(id)?.focus()
 }
-defineExpose({ showProjects, canLeave, globalStreak, projectResource })
+async function newProject() {
+  await showProjects()
+  if (selectedCloudProject.value || status.value !== 'unlocked' || syncMode.value !== 3 || busy.value) return
+  cloudCreateSaved.value = false
+  cloudCreateError.value = null
+  planOpen.value = true
+}
+defineExpose({ newProject, showProjects, canLeave, globalStreak, projectResource })
 const cloudCatalogOpen = ref(false)
 const cloudCatalogBusy = ref(false)
 const cloudCatalogError = ref<string | null>(null)
@@ -741,7 +766,7 @@ watch(status, next => {
       <div v-if="workspacePage" class="web-projects__actions">
         <button v-if="status === 'unlocked' && syncMode === 3 && section === 'project' && !selectedCloudProject" type="button"
           class="nf-button" data-testid="new-project" :disabled="busy || cloudCreateBusy"
-          @click="cloudCreateSaved = false; cloudCreateError = null; planOpen = true">+ {{ t('Новый проект') }}</button>
+          @click="newProject">+ {{ t('Новый проект') }}</button>
         <button v-if="catalog && section === 'project' && !selectedCloudProject" type="button" class="nf-button nf-button--secondary"
           data-testid="new-folder" :disabled="catalogSaving" @click="folderDraft = {id:newFolderId(), name:''}">{{ t('Новая папка') }}</button>
         <button class="nf-button nf-button--quiet" type="button" data-testid="cloud-account-lock" :disabled="busy" @click="lock">{{ t('Заблокировать ключ') }}</button>
@@ -798,7 +823,7 @@ watch(status, next => {
         <p v-else-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <p v-if="cloudCreateError" role="alert">{{ cloudCreateError }}</p>
       </form>
-      <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan global-streak-enabled
+      <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan global-streak-enabled :planning-date="planningDay"
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
       <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
@@ -821,14 +846,16 @@ watch(status, next => {
         @search="resourceSearch[resourceKind] = $event" @open="openProject" />
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
-        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :symbols="todaySymbols" :global-streak="globalStreak" />
-        <ProjectToolbar v-if="!section || section === 'project'" v-model:search="search" v-model:status="statusFilter" v-model:sort="sort" />
+        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" />
+        <ProjectToolbar v-if="!section || section === 'project'" v-model:search="search" :status="statusFilter" :sort="sort"
+          @update:status="changeFilter($event,sort)" @update:sort="changeFilter(statusFilter,$event)" />
         <div v-else class="project-toolbar">
           <label class="search-field">
             <IonIcon :icon="searchOutline" aria-hidden="true" />
             <input v-model="search" type="search" :placeholder="t('Поиск проектов')" :aria-label="t('Поиск проектов')" />
           </label>
         </div>
+        <p v-if="preferences?.failed.value" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
         <div class="web-projects__actions">
           <span class="results-summary" aria-live="polite">{{ t('Найдено проектов: {count}', { count: visibleProjects.length }) }}</span>
           <button class="nf-button nf-button--quiet" type="button" :aria-label="words.refreshProjects" :disabled="cloudCatalogBusy" @click="loadCloudCatalog">
@@ -842,7 +869,7 @@ watch(status, next => {
         </StatePanel>
         <StatePanel v-else-if="!visibleProjects.length && (search.trim() || statusFilter !== 'all')"
           :title="t('Ничего не найдено')" :message="t('Попробуйте изменить запрос или сбросить фильтры.')" :icon="searchOutline">
-          <button class="nf-button nf-button--secondary" type="button" @click="search = ''; statusFilter = 'all'">{{ t('Сбросить фильтры') }}</button>
+          <button class="nf-button nf-button--secondary" type="button" @click="search = ''; changeFilter('all',sort)">{{ t('Сбросить фильтры') }}</button>
         </StatePanel>
         <StatePanel v-else-if="section === 'project' && !visibleProjects.length && !folders.length && syncMode === 3"
           :title="t('Здесь появятся ваши истории')" :message="t('Создайте первый проект, задайте цель и начните фиксировать прогресс.')" :icon="folderOpenOutline">

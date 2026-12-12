@@ -151,6 +151,7 @@ def test_alembic_upgrade_empty_postgresql_database_to_head_twice(monkeypatch):
             connection.execute(text('DROP TABLE IF EXISTS encrypted_blobs CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS encrypted_objects CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS user_crypto CASCADE'))
+            connection.execute(text('DROP TABLE IF EXISTS web_preferences CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS notification_reads CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS sync_events CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS sync_devices CASCADE'))
@@ -178,11 +179,11 @@ def test_alembic_upgrade_empty_postgresql_database_to_head_twice(monkeypatch):
                 'alembic_version', 'users', 'auth_sessions', 'auth_refresh_tokens',
                 'email_verification_tokens', 'password_reset_tokens', 'registration_settings',
                 'global_limits', 'user_limit_overrides', 'reserved_usernames', 'cloud_projects', 'admin_invitations',
-                'user_document_acceptances', 'notification_reads',
+                'user_document_acceptances', 'notification_reads', 'web_preferences',
                 'sync_user_state', 'sync_devices', 'sync_events', 'user_crypto', 'encrypted_objects', 'encrypted_blobs',
             }
             assert connection.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == (
-                'notification_reads'
+                'web_preferences'
             )
     finally:
         with migration_engine.begin() as connection:
@@ -191,6 +192,7 @@ def test_alembic_upgrade_empty_postgresql_database_to_head_twice(monkeypatch):
             connection.execute(text('DROP TABLE IF EXISTS encrypted_blobs CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS encrypted_objects CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS user_crypto CASCADE'))
+            connection.execute(text('DROP TABLE IF EXISTS web_preferences CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS notification_reads CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS sync_events CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS sync_devices CASCADE'))
@@ -219,7 +221,7 @@ def test_alembic_c8_c9_roundtrip_preserves_prior_cloud_data(monkeypatch):
     migration_engine = create_engine(test_database_url)
     try:
         with migration_engine.begin() as connection:
-            for table in ('notification_reads', 'admin_invitations', 'encrypted_blobs', 'encrypted_objects', 'user_crypto', 'sync_events', 'sync_devices', 'sync_user_state', 'cloud_projects',
+            for table in ('notification_reads', 'web_preferences', 'admin_invitations', 'encrypted_blobs', 'encrypted_objects', 'user_crypto', 'sync_events', 'sync_devices', 'sync_user_state', 'cloud_projects',
                           'reserved_usernames', 'user_limit_overrides', 'global_limits',
                           'registration_settings', 'password_reset_tokens',
                           'email_verification_tokens', 'auth_refresh_tokens', 'auth_sessions',
@@ -250,7 +252,7 @@ def test_alembic_c8_c9_roundtrip_preserves_prior_cloud_data(monkeypatch):
             assert connection.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'c9_sync_protocol'
     finally:
         with migration_engine.begin() as connection:
-            for table in ('notification_reads', 'admin_invitations', 'encrypted_blobs', 'encrypted_objects', 'user_crypto', 'sync_events', 'sync_devices', 'sync_user_state', 'cloud_projects',
+            for table in ('notification_reads', 'web_preferences', 'admin_invitations', 'encrypted_blobs', 'encrypted_objects', 'user_crypto', 'sync_events', 'sync_devices', 'sync_user_state', 'cloud_projects',
                           'reserved_usernames', 'user_limit_overrides', 'global_limits',
                           'registration_settings', 'password_reset_tokens',
                           'email_verification_tokens', 'auth_refresh_tokens', 'auth_sessions',

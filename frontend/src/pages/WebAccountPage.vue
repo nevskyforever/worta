@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { webSettingsAdapter, webSettingsKey } from "@/platform/web/webSettingsAdapter"
+import { provide, computed, defineAsyncComponent, ref } from 'vue'
 import { onBeforeRouteUpdate, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
@@ -12,6 +13,7 @@ const route = useRoute()
 const router = useRouter()
 const session = webAccountSession()
 const unlocked = ref(session.status === 'unlocked')
+provide(webSettingsKey, webSettingsAdapter(session, unlocked))
 const history = (signal: AbortSignal, mark?: string[]) => session.notifications(signal, mark)
 const helpOpen = computed(() => route.name === 'web-workspace' && route.query.section === 'help')
 const section = computed(() => {
@@ -34,7 +36,7 @@ function syncRoute(status: typeof session.status): void {
 </script>
 
 <template>
-  <AppShell cloud-workspace :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @projects="accountCard?.showProjects()">
+  <AppShell cloud-workspace :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @projects="accountCard?.showProjects()" @new-project="accountCard?.newProject()">
     <div class="web-account" :class="{ 'web-account--workspace': route.name === 'web-workspace' }">
       <h1 v-if="route.name !== 'web-workspace'">worta</h1>
       <HelpPage v-if="helpOpen" />

@@ -222,6 +222,23 @@ export const encryptedSyncV3Api = {
     const gate = value as {version: unknown; document: unknown; map: unknown; stage: unknown; note: unknown}
     return { note: gate.version === 1 && gate.note === true, stage: gate.version === 1 && gate.stage === true, document: gate.version === 1 && gate.document === true, map: gate.version === 1 && gate.map === true }
   },
+  async preferences(token: string, signal: AbortSignal) {
+    const data = await apiRequest<{revision:number; object:Record<string,unknown>} | null>(
+      '/api/v3/sync/encrypted/preferences', { headers: headers(token), signal })
+    if (data === null) return null
+    if (!exact(data, ['revision','object']) || !safe(data.revision,1)
+      || !exact(data.object,['crypto_version','aad_version','nonce','ciphertext'])) return fail()
+    const o = data.object
+    if (o.crypto_version !== 2 || o.aad_version !== 2 || typeof o.nonce !== 'string' || typeof o.ciphertext !== 'string') return fail()
+    return {revision:data.revision, object:{crypto_version:2 as const, aad_version:2 as const,
+      nonce:decodeBase64Url(o.nonce,{expectedLength:24}), ciphertext:decodeBase64Url(o.ciphertext,{expectedLength:1040})}}
+  },
+  async savePreferences(token:string, revision:number, object:AccountObjectEnvelope, signal:AbortSignal) {
+    const saved = await apiRequest<unknown>('/api/v3/sync/encrypted/preferences', {
+      method:'PUT', headers:headers(token), signal, body:{revision, object:{...object,
+        nonce:encodeBase64Url(object.nonce), ciphertext:encodeBase64Url(object.ciphertext)}} })
+    if (saved !== revision) fail()
+  },
   async notificationReceipts(token: string, events: string[], mark: boolean, signal: AbortSignal) {
     const ids = await apiRequest<unknown>('/api/v3/sync/encrypted/notifications/receipts?mark=' + mark,
       { method: 'POST', headers: headers(token), body: { events }, signal })

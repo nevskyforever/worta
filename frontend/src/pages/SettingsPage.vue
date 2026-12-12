@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
+import { inject, computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { IonContent, IonIcon, IonPage, IonSpinner } from '@ionic/vue'
 import {
   alertCircleOutline,
@@ -61,6 +62,8 @@ const GENERAL_KEYS: ReadonlyArray<keyof SettingsForm> = [
 ]
 const DESKTOP_KEYS: ReadonlyArray<keyof SettingsForm> = ['background_synch']
 
+const cloudSettings = inject(webSettingsKey,null)
+const adapter = cloudSettings ?? settingsApi
 const locale = useLocaleStore()
 const theme = useThemeStore()
 const motion = useMotionStore()
@@ -166,7 +169,7 @@ async function loadSettings(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    applySettings(await settingsApi.get(controller.signal))
+    applySettings(await adapter.get(controller.signal))
     await synchronizeFrontendPreferences()
   } catch (loadError) {
     if (loadError instanceof DOMException && loadError.name === 'AbortError') return
@@ -192,7 +195,7 @@ async function saveSettings(): Promise<void> {
   error.value = null
   savedMessage.value = ''
   try {
-    applySettings(await settingsApi.update(changedValues()))
+    applySettings(await adapter.update(changedValues()))
     await synchronizeFrontendPreferences()
     savedMessage.value = t('Настройки сохранены.')
     notifications.setDurationSeconds(form.notification_display_time)
@@ -213,8 +216,8 @@ onBeforeUnmount(() => controller.abort())
 </script>
 
 <template>
-  <IonPage>
-    <IonContent :fullscreen="true" class="settings-content">
+  <component :is="cloudSettings ? 'div' : IonPage">
+    <component :is="cloudSettings ? 'div' : IonContent" :fullscreen="true" class="settings-content">
       <main class="settings-page">
         <header class="settings-header">
           <div>
@@ -259,7 +262,7 @@ onBeforeUnmount(() => controller.abort())
           </aside>
 
           <div class="settings-groups">
-            <BrowserCloudAccountCard v-if="currentPlatform() === 'web' && response?.platform !== 'desktop'" />
+            <BrowserCloudAccountCard v-if="!cloudSettings && currentPlatform() === 'web' && response?.platform !== 'desktop'" />
             <CloudSyncSettingsCard v-if="isDesktop && desktopCloudEnabled()" />
             <DiagnosticsCard v-if="isDesktop" />
 
@@ -455,12 +458,12 @@ onBeforeUnmount(() => controller.abort())
           </div>
         </form>
       </main>
-    </IonContent>
+    </component>
     <DeveloperModeDialog
       :open="developerDialogOpen"
       @close="developerDialogOpen = false"
     />
-  </IonPage>
+  </component>
 </template>
 
 <style scoped>

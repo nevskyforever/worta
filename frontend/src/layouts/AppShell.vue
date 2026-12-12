@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { webSettingsKey } from "@/platform/web/webSettingsAdapter"
+import { inject, defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { IonIcon, IonRouterOutlet } from '@ionic/vue'
 import {
@@ -35,8 +36,10 @@ import {
 import type { GlobalStreakSummary, SupportedLanguage } from '@/types/api'
 import type { GameState } from '@/types/game'
 
+const CloudSettings = defineAsyncComponent(() => import('@/pages/SettingsPage.vue'))
+const cloudSettings = inject(webSettingsKey,null)
 const props = defineProps<{ cloudWorkspace?: boolean; locked?: boolean; projectResource?: boolean; cloudStreak?: GlobalStreakSummary | null }>()
-const emit = defineEmits<{ projects: [] }>()
+const emit = defineEmits<{ projects: []; newProject: [] }>()
 const { online } = useNetworkStatus()
 const route = useRoute()
 const router = useRouter()
@@ -199,7 +202,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function handleShortcut(event: KeyboardEvent): void {
-  if (isTypingTarget(event.target)) return
+  if (isTypingTarget(event.target) || props.locked) return
+  if (props.cloudWorkspace && document.querySelector('ion-modal.show-modal, [role="dialog"][aria-modal="true"]')) return
   const key = event.key.toLowerCase()
   const modified = event.ctrlKey || event.metaKey
   if (modified && key === 'd' && developerAvailable.value) {
@@ -210,15 +214,23 @@ function handleShortcut(event: KeyboardEvent): void {
   if (!modified && key !== 'delete') return
   if (modified && key === 'h' && !event.shiftKey) {
     event.preventDefault()
-    void router.push({ name: 'help' })
+    void router.push(props.cloudWorkspace ? '/cloud?section=help' : { name: 'help' })
     return
   }
   if (modified && key === 'n') {
     event.preventDefault()
+    if (props.cloudWorkspace) {
+      void router.push('/cloud').then(() => {
+        if (route.fullPath === '/cloud' && !props.locked) emit('newProject')
+      })
+      return
+    }
     void router.push({ name: 'projects' }).then(() => window.dispatchEvent(new Event('nfprogress:new-project')))
     return
   }
-  if (route.name === 'project-detail' || route.name === 'stage-detail') {
+  const cloudActions = props.cloudWorkspace && !route.query.section
+    ? document.querySelector('.web-projects__detail .project-actions') : null
+  if (cloudActions || route.name === 'project-detail' || route.name === 'stage-detail') {
     const action = event.shiftKey && key === 'c' ? 'complete'
       : event.shiftKey && key === 's' ? 'statistics'
         : event.shiftKey && key === 'h' ? 'archive'
@@ -226,6 +238,19 @@ function handleShortcut(event: KeyboardEvent): void {
       : key === 'e' ? 'edit'
         : key === 'delete' ? 'delete'
           : null
+    if (cloudActions && action) {
+      if (action === 'statistics') {
+        event.preventDefault()
+        document.querySelector('#statistics-heading')?.scrollIntoView({ behavior: 'smooth' })
+        return
+      }
+      const button = cloudActions.querySelector<HTMLButtonElement>(`[data-shortcut="${action}"]`)
+      if (button) {
+        event.preventDefault()
+        button.click()
+      }
+      return
+    }
     if (action) {
       event.preventDefault()
       window.dispatchEvent(new CustomEvent<string>('nfprogress:project-shortcut', { detail: action }))
@@ -276,8 +301,8 @@ async function refreshWritingDay(): Promise<void> {
 }
 
 onMounted(() => {
-  if (props.cloudWorkspace) return
   window.addEventListener('keydown', handleShortcut)
+  if (props.cloudWorkspace) return
   void settingsApi.get().then((settings) => {
     developerAvailable.value = settings.capabilities.developer_mode_available === true
   })
@@ -316,7 +341,11 @@ async function selectTheme(event: Event): Promise<void> {
   savingPreference.value = true
   preferenceError.value = null
   try {
-    if (props.cloudWorkspace) return theme.setPreference(requestedTheme)
+    if (props.cloudWorkspace) {
+      if (cloudSettings) await cloudSettings.update({frontend_theme:requestedTheme})
+      else theme.setPreference(requestedTheme)
+      return
+    }
     const settings = await settingsApi.update({ frontend_theme: requestedTheme })
     theme.setPreference(
       isThemePreference(settings.values.frontend_theme)
@@ -340,7 +369,11 @@ async function selectLanguage(event: Event): Promise<void> {
   savingPreference.value = true
   preferenceError.value = null
   try {
-    if (props.cloudWorkspace) return await locale.setLanguage(requestedLanguage)
+    if (props.cloudWorkspace) {
+      if (cloudSettings) await cloudSettings.update({language:requestedLanguage})
+      else await locale.setLanguage(requestedLanguage)
+      return
+    }
     const settings = await settingsApi.update({ language: requestedLanguage })
     await locale.setLanguage(
       isSupportedLanguage(settings.values.language)
@@ -460,11 +493,7 @@ watchEffect(() => {
       :class="{ 'app-main--with-banner': hasBanner }"
       tabindex="-1"
     >
-      <section v-if="cloudWorkspace && !locked && route.query.section === 'settings'" class="workspace-settings">
-        <h1>{{ t('Настройки') }}</h1>
-        <AppearanceControls :saving-preference="savingPreference" :preference-error="preferenceError"
-          :theme-label="themeLabel" @language="selectLanguage" @theme="selectTheme" />
-      </section>
+      <CloudSettings v-if="cloudWorkspace && !locked && route.query.section === 'settings'" />
       <div v-if="cloudWorkspace" v-show="locked || route.query.section !== 'settings'"><slot /></div>
       <slot v-else><IonRouterOutlet :key="routerOutletKey" /></slot>
     </main>
@@ -496,7 +525,6 @@ watchEffect(() => {
 </template>
 
 <style scoped>
-.workspace-settings { display: grid; gap: var(--nf-space-4); max-width: 42rem; margin: auto; padding: 3rem 1rem; }
 @media (min-width: 62rem) {
   .app-shell--cloud.app-shell--sidebar-collapsed { grid-template-columns: var(--nf-sidebar-width) minmax(0, 1fr); }
 }

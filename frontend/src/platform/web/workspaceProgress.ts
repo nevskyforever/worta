@@ -1,9 +1,10 @@
+import { writingDate } from './writingDay'
 import { prepareProgressAppend, prepareProgressTombstone } from '@/cloud/progressAuthor'
 import { frameProgressEvent, type ProgressEvent, type ProgressFact } from '@/cloud/progressCodec'
 import { transitionProgress } from '@/cloud/progressTransition'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { normalizeProgressTotal } from '@/core/progress/calculations'
-import { convertUnits, todayIsoDate } from '@/core/projects/calculations'
+import { convertUnits } from '@/core/projects/calculations'
 import { countTextSymbols } from '@/utils/countTextSymbols'
 import { UNIT_FACTORS } from '@/core/projects/units'
 import { encryptObjectBytes, type AccountMasterKey } from '@/crypto'
@@ -23,7 +24,7 @@ function invalid(): never { throw new Error('unsupported_progress_history') }
 /** Only use a fresh, authenticated projection. Stage creation uses the IDs of
  * the structural prefix that is committed together with its initial balance. */
 export function workspaceProgress(read: BrowserCloudProjectRead, deviceId: string, stageId: string | null,
-  action: ProgressAction, eventId: string, balance?: { metadataId: string; stageEventId?: string }) {
+  action: ProgressAction, eventId: string, balance?: { metadataId: string; stageEventId?: string }, start?: string) {
   const metadata = read.planHead?.header ?? invalid()
   const stage = read.structure?.stages.find(row => row.header.entity_id === stageId)
   const settings = stageId === null || balance && !stage ? read.metadata : stage?.stage
@@ -52,7 +53,7 @@ export function workspaceProgress(read: BrowserCloudProjectRead, deviceId: strin
       ? symbols / UNIT_FACTORS.author_list : convertUnits(symbols, 'symbols', unit))) invalid()
   }
   const total = symbolTotal(action.total, unit)
-  const writingDay = todayIsoDate(now)
+  const writingDay = writingDate(now, start)
   if (!balance && parent && chain) return prepareProgressAppend({ ...context, parent, chain },
     { entryId: crypto.randomUUID(), unit, totalSymbols: total, writingDay })
   if (chain?.entries.length || (!balance && Number(total) === 0)) invalid()

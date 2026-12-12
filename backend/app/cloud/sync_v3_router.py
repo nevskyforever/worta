@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, text
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user
+from .schemas import decode_canonical_base64url, encode_canonical_base64url
 from .schemas import AccountEncryptedPushItem, V3EncryptedSyncPushItem
 from .schemas import (CompressionReaderCapability, CompressionWriterRequest,ProjectCoverReaderCapabilities, ObjectEnvelopeDto, SyncPushResult, V3EncryptedSyncPushRequest,
                       V3EncryptedSyncPushResponse, V3EncryptedSyncPullItem,
@@ -152,6 +153,49 @@ def material_capabilities(current: AuthenticatedUser = Depends(get_current_accep
 
 class RewardBatch(V3EncryptedSyncPushRequest):
     items: list[V3EncryptedSyncPushItem | AccountEncryptedPushItem] = Field(min_length=3, max_length=5)
+
+
+class WebPreferences(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    revision: int = Field(strict=True, ge=1, le=2147483647)
+    object: ObjectEnvelopeDto
+
+
+@router.get('/preferences', response_model=WebPreferences | None)
+def read_preferences(response: Response, current: AuthenticatedUser = Depends(get_current_accepted_user),
+                     session: Session = Depends(get_cloud_session)) -> WebPreferences | None:
+    response.headers['Cache-Control'] = 'no-store'
+    row = session.execute(text('SELECT revision,nonce,ciphertext FROM web_preferences WHERE user_id=:uid'),
+                          {'uid': current.user.id}).one_or_none()
+    if row is None:
+        return None
+    return WebPreferences(revision=row.revision, object=ObjectEnvelopeDto(
+        crypto_version=2, aad_version=2, nonce=encode_canonical_base64url(row.nonce),
+        ciphertext=encode_canonical_base64url(row.ciphertext)))
+
+
+@router.put('/preferences', response_model=int)
+def write_preferences(body: WebPreferences, current: AuthenticatedUser = Depends(get_current_accepted_user),
+                      session: Session = Depends(get_cloud_session)) -> int:
+    envelope = body.object
+    ciphertext = decode_canonical_base64url(envelope.ciphertext)
+    if envelope.crypto_version != 2 or envelope.aad_version != 2 or len(ciphertext) != 1040:
+        raise HTTPException(422, detail={'code': 'invalid_preferences_envelope'})
+    params = dict(uid=current.user.id, revision=body.revision, nonce=decode_canonical_base64url(envelope.nonce),
+                  ciphertext=ciphertext)
+    # Separate from project events. No impact on native reader eligibility or ACK.
+    statement = ("""
+        INSERT INTO web_preferences (user_id,revision,nonce,ciphertext) VALUES (:uid,:revision,:nonce,:ciphertext)
+        ON CONFLICT DO NOTHING RETURNING revision
+    """ if body.revision == 1 else """
+        UPDATE web_preferences SET revision=:revision,nonce=:nonce,ciphertext=:ciphertext
+        WHERE user_id=:uid AND revision=:revision-1 AND nonce<>:nonce RETURNING revision
+    """)
+    saved = session.scalar(text(statement), params)
+    if saved is None:
+        raise HTTPException(409, detail={'code': 'preferences_changed'})
+    session.commit()
+    return saved
 
 
 class NotificationSelection(BaseModel):

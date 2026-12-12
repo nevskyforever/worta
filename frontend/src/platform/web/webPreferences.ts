@@ -1,0 +1,53 @@
+import { decryptAccountObject, encryptAccountObject, type AccountObjectEnvelope } from '@/crypto/accountObjectCrypto'
+import type { AccountMasterKey } from '@/crypto'
+import { canonical } from '@/cloud/projectMetadataCodec'
+import { isSupportedLanguage } from '@/stores/locale'
+import { isThemePreference } from '@/stores/theme'
+import { isMotionPreference } from '@/stores/motion'
+import { PROJECT_SORTS, PROJECT_STATUSES } from '@/types/api'
+import type { SettingsValues } from '@/types/content'
+
+export const preferenceKeys = ['start_day_time','language','frontend_theme','frontend_motion','notification_display_time',
+  'show_written_today_in_all_projects','frontend_project_sort','frontend_project_filter'] as const
+export type PreferenceSnapshot = { revision: number; values: SettingsValues }
+const encoder = new TextEncoder()
+const context = (userId:string, revision:number) => ({ userId, scope:'account' as const,
+  entityType:'web_preferences', entityId:'v1/' + revision })
+
+function validate(values: SettingsValues) {
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('invalid_preferences')
+  for (const [key,value] of Object.entries(values)) {
+    if (key === 'start_day_time' && typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d:00$/.test(value)) continue
+    if (key === 'language' && isSupportedLanguage(value)) continue
+    if (key === 'frontend_theme' && isThemePreference(value)) continue
+    if (key === 'frontend_motion' && isMotionPreference(value)) continue
+    if (key === 'notification_display_time' && typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 3600) continue
+    if (key === 'show_written_today_in_all_projects' && typeof value === 'boolean') continue
+    if (key === 'frontend_project_sort' && PROJECT_SORTS.some(item => item === value)) continue
+    if (key === 'frontend_project_filter' && (value === 'all' || PROJECT_STATUSES.some(item => item === value))) continue
+    throw new Error('invalid_preference')
+  }
+}
+
+export async function sealPreferences(amk: AccountMasterKey, user:string, {revision,values}:PreferenceSnapshot) {
+  validate(values)
+  const frame = encoder.encode(canonical(values))
+  const padded = new Uint8Array(1024)
+  try {
+    padded.set(frame)
+    return await encryptAccountObject(amk,context(user,revision),padded)
+  } finally { padded.fill(0); frame.fill(0) }
+}
+
+export async function openPreferences(amk: AccountMasterKey, user:string, revision:number, object:AccountObjectEnvelope) {
+  const frame = await decryptAccountObject(amk,context(user,revision),object)
+  try {
+    const end = frame.indexOf(0)
+    if (frame.length !== 1024 || end < 0 || frame.subarray(end).some(Boolean)) throw new Error('invalid_padding')
+    const raw = new TextDecoder('utf-8',{fatal:true}).decode(frame.subarray(0,end))
+    const values: SettingsValues = JSON.parse(raw)
+    validate(values)
+    if (canonical(values) !== raw) throw new Error('invalid_preferences')
+    return {revision,values}
+  } finally { frame.fill(0) }
+}

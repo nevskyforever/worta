@@ -1,0 +1,28 @@
+// @vitest-environment node
+import { writingDate } from './writingDay'
+import { expect, it } from 'vitest'
+import { generateAccountMasterKey } from '@/crypto'
+import { openPreferences, sealPreferences } from './webPreferences'
+
+it('binds padded settings to the account, revision and key', async () => {
+  const key = await generateAccountMasterKey()
+  const preferences = {revision:2,values:{language:'ru',frontend_project_filter:'завершен', notification_display_time:29}} as const
+  const object = await sealPreferences(key,'user',preferences)
+  expect(object.ciphertext).toHaveLength(1040)
+  expect(await openPreferences(key,'user',2,object)).toEqual(preferences)
+  await expect(openPreferences(key,'other',2,object)).rejects.toThrow()
+  await expect(openPreferences(key,'user',3,object)).rejects.toThrow()
+  await expect(openPreferences(await generateAccountMasterKey(),'user',2,object)).rejects.toThrow()
+  object.ciphertext[0] = object.ciphertext[0]! ^ 1
+  await expect(openPreferences(key,'user',2,object)).rejects.toThrow()
+  for (const values of [{notification_display_time:0},{game_mode:true},{background_synch:true}]) {
+    await expect(sealPreferences(key,'user',{revision:3,values})).rejects.toThrow()
+  }
+})
+
+it('assigns the previous local day strictly before the configured minute', () => {
+  const now = new Date(2026, 0, 1, 4, 29, 59)
+  expect(writingDate(now, '04:30:00')).toBe('2025-12-31')
+  expect(writingDate(now)).toBe('2026-01-01')
+  expect(writingDate(new Date(2026, 0, 1, 4, 30), '04:30:00')).toBe('2026-01-01')
+})

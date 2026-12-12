@@ -52,6 +52,7 @@ def migrated_database(monkeypatch):
         connection.execute(text('DROP TABLE IF EXISTS encrypted_blobs CASCADE'))
         connection.execute(text('DROP TABLE IF EXISTS encrypted_objects CASCADE'))
         connection.execute(text('DROP TABLE IF EXISTS user_crypto CASCADE'))
+        connection.execute(text('DROP TABLE IF EXISTS web_preferences CASCADE'))
         connection.execute(text('DROP TABLE IF EXISTS notification_reads CASCADE'))
         connection.execute(text('DROP TABLE IF EXISTS sync_events CASCADE'))
         connection.execute(text('DROP TABLE IF EXISTS sync_devices CASCADE'))
@@ -78,6 +79,7 @@ def migrated_database(monkeypatch):
             connection.execute(text('DROP TABLE IF EXISTS encrypted_blobs CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS encrypted_objects CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS user_crypto CASCADE'))
+            connection.execute(text('DROP TABLE IF EXISTS web_preferences CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS notification_reads CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS sync_events CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS sync_devices CASCADE'))
@@ -321,14 +323,14 @@ def test_c2_schema_and_repeated_head_upgrade(migrated_database, monkeypatch):
         'alembic_version', 'users', 'auth_sessions', 'auth_refresh_tokens',
         'email_verification_tokens', 'password_reset_tokens', 'registration_settings',
         'global_limits', 'user_limit_overrides', 'reserved_usernames', 'cloud_projects', 'admin_invitations',
-        'user_document_acceptances', 'notification_reads',
+        'user_document_acceptances', 'notification_reads', 'web_preferences',
         'sync_user_state', 'sync_devices', 'sync_events', 'user_crypto', 'encrypted_objects', 'encrypted_blobs',
     }
     assert inspect(migrated_database).get_columns('users')[0]['name'] == 'id'
     monkeypatch.setenv('NFPROGRESS_DATABASE_URL', _database_url())
     command.upgrade(AlembicConfig(str(ROOT / 'alembic.ini')), 'head')
     with migrated_database.connect() as connection:
-        assert connection.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'notification_reads'
+        assert connection.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'web_preferences'
     command.downgrade(AlembicConfig(str(ROOT / 'alembic.ini')), 'c2_account_auth_core')
     assert 'email_verification_tokens' not in inspect(migrated_database).get_table_names()
     assert 'password_reset_tokens' not in inspect(migrated_database).get_table_names()

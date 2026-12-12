@@ -1,3 +1,5 @@
+import { writingDate } from './writingDay'
+import {openPreferences, sealPreferences, type PreferenceSnapshot} from './webPreferences'
 import { sealCatalogEdit, type CatalogEdit } from './webCatalog'
 import { encryptedCoversApi } from '@/api/encryptedCovers'
 import { encryptProjectCover } from '@/cloud/projectCoverCrypto'
@@ -252,6 +254,28 @@ export class BrowserCloudAccountSession {
       if (!current() || !replaySame(snapshot, await storage.read())) throw new BrowserCloudReadError('unsupported_history')
       return result
     })
+  }
+
+  async preferences(signal:AbortSignal): Promise<PreferenceSnapshot> {
+    const op = this.unlockedSync(signal)
+    const data = await op.request(token => encryptedSyncV3Api.preferences(token,op.signal))
+    if (!data) return {revision:0,values:{}}
+    const snapshot = await op.lease.use(amk => openPreferences(amk,op.scope.canonicalUserId,data.revision,data.object))
+    op.check()
+    return snapshot
+  }
+
+  async savePreferences(prior:PreferenceSnapshot, patch:PreferenceSnapshot['values'], signal:AbortSignal) {
+    const op = this.unlockedSync(signal)
+    const next = {revision:prior.revision+1, values:{...prior.values,...patch}}
+    const envelope = await op.lease.use(amk => sealPreferences(amk,op.scope.canonicalUserId,next))
+    try {
+      await op.request(token => encryptedSyncV3Api.savePreferences(token,next.revision,envelope,op.signal))
+    } finally { envelope.nonce.fill(0); envelope.ciphertext.fill(0) }
+    const verified = await this.preferences(op.signal)
+    op.check()
+    if (canonical(verified) !== canonical(next)) throw new BrowserCloudReadError('server_changed')
+    return verified
   }
 
   private unlockedSync(signal?: AbortSignal) {
@@ -629,8 +653,9 @@ export class BrowserCloudAccountSession {
       || !await this.progressWriteReady(operation.signal)) throw new BrowserCloudReadError('server_changed')
     if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
     if (openingBalance && (stageId !== null || current.nativeBootstrap)) throw new BrowserCloudReadError('unsupported_history')
+    const start = openingBalance || 'remove' in action ? undefined : (await this.preferences(operation.signal)).values.start_day_time
     const event = workspaceProgress(current, operation.scope.deviceId, stageId, action, crypto.randomUUID(),
-      openingBalance ? { metadataId: head.header.event_id } : undefined)
+      openingBalance ? { metadataId: head.header.event_id } : undefined, start)
     const plan = openingBalance ? null : await planWriting(current, event)
     const count = plan ? plan.facts.length + plan.actions.length + 1 : 1
     if (cursor + count > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
@@ -685,6 +710,7 @@ export class BrowserCloudAccountSession {
         throw new BrowserCloudReadError('unsupported_history')
       const row = snapshot.rows.find(value => value.event_id === parentId && value.state === 'progress_proven')
       if (!row) throw new BrowserCloudReadError('unsupported_history')
+      const start = 'remove' in action ? undefined : (await this.preferences(operation.signal)).values.start_day_time
       const event = await operation.lease.use(async amk => {
         const inventory = progressPreparationInventory(snapshot)
         const prepared = await prepareProgressEvent(operation.scope, row, inventory, amk, current)
@@ -724,7 +750,7 @@ export class BrowserCloudAccountSession {
           return prepareProgressTombstone(context, action.remove, chain.entries.slice(index + 1).map(() => crypto.randomUUID()))
         }
         const unit: ProgressFact['unit'] = settings.unit
-        const writingDay = now.toLocaleDateString('en-CA')
+        const writingDay = writingDate(now, start)
         return prepareProgressAppend(context, { entryId: crypto.randomUUID(), unit, totalSymbols: symbolTotal(action.total, unit), writingDay })
       })
       return storage.publishProgress(this.auth, keys, snapshot, event)
