@@ -73,6 +73,8 @@ https://test.worta.ru {
 		}
 		handle @testers {
 			root * /opt/worta/frontend/dist
+			@webPage not path /assets/* /icons/* /mindmap-assets/*
+			header @webPage Cache-Control "no-store"
 			try_files {path} /index.html
 			file_server
 		}
