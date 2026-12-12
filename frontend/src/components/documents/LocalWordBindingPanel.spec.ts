@@ -48,13 +48,13 @@ it('offers conflict decisions only when a linked file needs resolution', async (
   wrapper.unmount()
 })
 
-it('never shows conflict resolution controls in ordinary production mode', () => {
+it('offers conflict resolution controls in ordinary production mode', () => {
   const wrapper = panel(true, 'conflict')
-  expect(wrapper.find('details.local-word-binding__decisions').exists()).toBe(false)
-  expect(wrapper.find('[data-action="compare"]').exists()).toBe(false)
-  expect(wrapper.find('[data-action="cloud"]').exists()).toBe(false)
-  expect(wrapper.find('[data-action="import"]').exists()).toBe(false)
-  expect(wrapper.find('[data-action="unlink"]').exists()).toBe(false)
+  expect(wrapper.find('details.local-word-binding__decisions').exists()).toBe(true)
+  expect(wrapper.find('[data-action="compare"]').exists()).toBe(true)
+  expect(wrapper.find('[data-action="cloud"]').exists()).toBe(true)
+  expect(wrapper.find('[data-action="import"]').exists()).toBe(true)
+  expect(wrapper.find('[data-action="unlink"]').exists()).toBe(true)
   wrapper.unmount()
 })
 

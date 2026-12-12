@@ -830,6 +830,36 @@ fn require_existing_connected_binding_document(
     Ok(())
 }
 
+fn create_new_word_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let temporary = path.with_file_name(format!(".worta-word-{}-{}.tmp", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos()));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|e| e.to_string())?;
+    let result = (|| {
+        file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+        // Linking publishes the complete file exclusively, including against a concurrent creator.
+        fs::hard_link(&temporary, path).map_err(|e| format!("Не удалось создать файл: {e}"))
+    })();
+    drop(file);
+    let _ = fs::remove_file(&temporary);
+    result
+}
+
+pub fn create_and_bind_word(command: DocumentFileCommand) -> Result<Value, String> {
+    let (connection, _) = open()?;
+    validate_scope(&connection, &command.project_id, command.stage_id.as_deref())?;
+    let document = document_row(&connection, &command.project_id, command.stage_id.as_deref())?
+        .ok_or_else(|| "document_binding_requires_saved_document".to_string())?;
+    let content = &document["content"];
+    validate_content(content)?;
+    let path = canonical_existing_or_parent(&command.path)?;
+    if path.extension().and_then(|v| v.to_str()).map(|v| v.eq_ignore_ascii_case("docx")) != Some(true) {
+        return Err("Поддерживаются только документы Word .docx.".into());
+    }
+    let bytes = build_docx(content)?;
+    create_new_word_file(&path, &bytes)?;
+    drop(connection);
+    bind_document_file(command)
+}
+
 pub fn bind_document_file(command: DocumentFileCommand) -> Result<Value, String> {
     let path = canonical_existing_file(&command.path, "Word")?;
     if path
@@ -2986,6 +3016,19 @@ mod tests {
                 }
             ]
         })
+    }
+
+
+    #[test]
+    fn new_word_file_never_overwrites_an_existing_target() {
+        let root = std::env::temp_dir().join(format!("worta-new-word-{}", now().replace(':', "-")));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("new.docx");
+        create_new_word_file(&path, b"first").unwrap();
+        assert!(create_new_word_file(&path, b"replacement").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn insert_app_project(connection: &rusqlite::Connection, project_id: &str) {

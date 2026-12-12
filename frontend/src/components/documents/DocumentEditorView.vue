@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import type { Editor } from '@tiptap/core'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { pickDesktopWordFile, pickDesktopWordSavePath } from '@/platform/files'
-import { currentPlatform, isDeveloperModeAvailable } from '@/platform/runtime'
+import { currentPlatform } from '@/platform/runtime'
 import { useDocumentSync, type ConflictChoice } from '@/composables/useDocumentSync'
 import { exportDocx } from '@/services/documentDocx'
 import type { DocumentScope, TiptapDocument } from '@/types/documents'
@@ -88,7 +88,7 @@ const canLinkWord = currentPlatform() === 'tauri'
 const saving = ref(false)
 const recording = ref(false)
 const processing = computed(() => saving.value || recording.value)
-const { content, documentState, status, save, saveAndRecord, setContent, scheduleSave, link, resolveExternal, checkExternal, acknowledgeExternal, downloadWordCopy } = useDocumentSync(props.scope)
+const { content, documentState, status, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, checkExternal, acknowledgeExternal, downloadWordCopy } = useDocumentSync(props.scope)
 let externalTimer: number | undefined
 let stopCloseListener: (() => void) | undefined
 let stopProjectDataChanges: (() => void) | undefined
@@ -425,6 +425,20 @@ async function linkWord() {
     status.value = t(error instanceof Error ? error.message : 'Произошла непредвиденная ошибка.')
   }
 }
+async function createWordLink() {
+  if (processing.value) return
+  saving.value = true
+  try {
+    const path = await pickDesktopWordSavePath(t('Создать') + ' Word', `${props.title}.docx`)
+    if (!path) return
+    await createLinkedWord(path, editorRef.value?.getJSON() ?? editorContent.value)
+    status.value = t(status.value)
+  } catch (error) {
+    status.value = t(error instanceof Error ? error.message : 'Произошла непредвиденная ошибка.')
+  } finally {
+    saving.value = false
+  }
+}
 async function exportWord() {
   if (currentPlatform() === 'tauri') {
     const targetPath = await pickDesktopWordSavePath('Экспортировать документ Word', `${props.title}.docx`)
@@ -508,13 +522,14 @@ onBeforeRouteLeave(async () => { saveEditorPosition(); await flushAndRecord() })
           :aria-label="t('Связать с файлом Word')"
           @click="linkWord"
         >{{ t(linked ? 'Файл Word связан' : 'Связать с файлом Word') }}</button>
+        <button v-if="canLinkWord" class="nf-button nf-button--secondary" type="button" :disabled="processing" data-action="create-word" @click="createWordLink">{{ t('Создать') }} Word</button>
         <button class="nf-button nf-button--secondary" type="button" title="Импортировать документ Word" aria-label="Импортировать документ Word" @click="importWord">Импорт DOCX</button>
         <button class="nf-button nf-button--secondary" type="button" title="Экспортировать документ Word" aria-label="Экспортировать документ Word" @click="exportWord">Экспорт DOCX</button>
 
       </div>
 
     </header>
-    <LocalWordBindingPanel v-if="showWordBindingPanel" :attached="linked" :state="documentState?.sync_state" :external-content="documentState?.external_content" :show-conflict-actions="isDeveloperModeAvailable()" @reattach="linkWord" @decision="decideLocalFile" @cancel="status=''" />
+    <LocalWordBindingPanel v-if="showWordBindingPanel" :attached="linked" :state="documentState?.sync_state" :external-content="documentState?.external_content" :show-conflict-actions="true" @reattach="linkWord" @decision="decideLocalFile" @cancel="status=''" />
     <div class="document-editor-view__workspace">
       <div ref="editorShell" class="document-editor-view__editor-shell">
         <NFDocumentEditor
