@@ -15,8 +15,8 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ session: BrowserCloudAccountSession; projectId: string; autoOpenRecovery?: boolean; workspace?: boolean; section?: 'project' | 'texts' | 'notes' }>()
-const emit = defineEmits<{ invalidated: [] }>()
+const props = defineProps<{ session: BrowserCloudAccountSession; projectId: string; autoOpenRecovery?: boolean; workspace?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' }>()
+const emit = defineEmits<{ invalidated: []; navigate: [section: NonNullable<typeof props.section>] }>()
 const locale = useLocaleStore(), t = locale.translate
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
 const copy: Record<SupportedLanguage, { open: string; partial: string; blocked: string; network: string; register: string }> = {
@@ -93,16 +93,28 @@ function documentText(node: Record<string, unknown>): string {
   const content = Array.isArray(node.content) ? node.content.map(child => documentText(child as Record<string, unknown>)).join('') : ''
   return content + (['paragraph', 'heading', 'codeBlock'].includes(String(node.type)) ? '\n' : '')
 }
-const showProject = computed(() => !props.section || props.section === 'project')
-const showTexts = computed(() => showProject.value || props.section === 'texts')
-const showNotes = computed(() => showProject.value || props.section === 'notes')
+const unitLabels: Record<string, string> = {
+  symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
+}
+const panels = { project: 'Обзор', texts: 'Тексты', maps: 'Карта', notes: 'Заметки' } as const
+const panel = ref(props.section ?? 'project')
+function navigate(section: keyof typeof panels) {
+  panel.value = section
+  emit('navigate', section)
+}
+watch(() => props.section, section => { panel.value = section ?? 'project' })
+const showProject = computed(() => panel.value === 'project')
+const showTexts = computed(() => !props.workspace || panel.value === 'texts')
+const showNotes = computed(() => panel.value === 'notes')
 const selectedDocument = ref<string | null>(null)
 const stageDocuments = computed(() => recovery.value?.documents?.filter(document => document.stage_id === selectedStage.value) ?? [])
+const selectedStageInfo = computed(() => recovery.value?.stages.find(stage => stage.id === selectedStage.value))
+const settings = computed(() => selectedStageInfo.value ? selectedStageInfo.value.settings : recovery.value?.project)
 const selectedMap = computed(() => recovery.value?.maps?.find(map => map.project_id === props.projectId && map.stage_id === selectedStage.value))
 const mapAnnotations = computed(() => Object.entries(selectedMap.value?.annotations ?? {}).map(([node, value]) => ({ node, ...(value as { title: string; tags: string[]; checklist: { id: string; text: string; checked: boolean }[] }) })))
 const projectMap = computed<MindMapResponse | null>(() => {
   const value = selectedMap.value
-  return value ? { project_id: props.projectId, stage_id: selectedStage.value, name: recovery.value!.project.name, data: value.data as JsonObject,
+  return value ? { project_id: props.projectId, stage_id: selectedStage.value, name: selectedStageInfo.value?.name ?? recovery.value!.project.name, data: value.data as JsonObject,
     combined: false, read_only: true, has_empty_completed_stage_map: false } : null
 })
 const refuseMapWrite = async (): Promise<never> => { throw new Error('read_only') }
@@ -219,9 +231,11 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <button v-if="workspace && result.empty" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
       <StatePanel v-if="result.empty" data-testid="cloud-project-empty" :title="emptyProject[locale.language]" />
       <p v-else>{{ words.partial }}</p>
-      <dl v-if="!result.empty">
+      <dl>
         <dt>{{ t('Цель') }}</dt><dd>{{ result.metadata.goal ?? t('Без лимита') }}</dd>
-        <dt>{{ t('Статус') }}</dt><dd>{{ result.metadata.status }}</dd>
+        <dt>{{ t('Единица прогресса') }}</dt><dd>{{ t(unitLabels[result.metadata.unit] ?? 'Нет данных') }}</dd>
+        <dt>{{ t('Цель на день') }}</dt><dd>{{ result.metadata.personal_goal }}</dd>
+        <dt>{{ t('Статус') }}</dt><dd>{{ t(result.metadata.status) }}</dd>
         <dt>{{ t('Дедлайн') }}</dt><dd>{{ result.metadata.deadline ?? '—' }}</dd>
       </dl>
     </article>
@@ -233,7 +247,19 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <button class="nf-button nf-button--secondary" type="button" :aria-pressed="selectedStage === null" data-testid="cloud-project-notes-select" @click="selectStage(null)">{{ stageLabels[locale.language].project }}</button>
         <button v-for="stage in recovery.stages" :key="stage.id" class="nf-button nf-button--secondary" type="button" :data-stage-id="stage.id" :aria-pressed="selectedStage === stage.id" @click="selectStage(stage.id)">{{ stage.name }}</button>
       </nav>
+      <nav v-if="workspace" class="cloud-reader__stages" :aria-label="selectedStageInfo?.name ?? recovery.project.name" data-testid="cloud-materials">
+        <button v-for="(label, item) in panels" :key="item" type="button"
+          class="nf-button nf-button--secondary" :aria-pressed="panel === item" :data-panel="item" @click="navigate(item)">
+          {{ t(label) }}
+          <span v-if="item !== 'project'">{{ item === 'texts' ? stageDocuments.length : item === 'notes' ? stageNotes.length : Number(!!selectedMap) }}</span>
+        </button>
+      </nav>
       <template v-if="showProject">
+        <section v-if="workspace && settings" class="cloud-reader__panel">
+          <h4 v-if="selectedStageInfo">{{ selectedStageInfo.name }}</h4>
+          <p>{{ t('Цель') }}: {{ settings.infinite || settings.goal == null ? t('Без лимита') : locale.formatNumber(settings.goal, 2) }}</p>
+          <p v-if="unitLabels[settings.unit]">{{ t('Единица прогресса') }}: {{ t(unitLabels[settings.unit]!) }}</p>
+        </section>
         <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" />
         <BrowserProjectGameRead v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         <p v-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
@@ -241,8 +267,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           :writable="progressWritable && (value.stage_id !== null || !recovery.stages.length)" :busy="progressSaving"
           @save="saveProgress(value, $event)" />
       </template>
-      <section v-if="showTexts && (stageDocuments.length || section === 'texts')" class="cloud-reader__panel" data-testid="cloud-document-list">
-        <h4>{{ section === 'texts' ? t('Тексты') : documentLabels[locale.language] }}</h4>
+      <section v-if="showTexts && (stageDocuments.length || panel === 'texts')" class="cloud-reader__panel" data-testid="cloud-document-list">
+        <h4>{{ panel === 'texts' ? t('Тексты') : documentLabels[locale.language] }}</h4>
         <StatePanel v-if="!stageDocuments.length" :title="t('Нет данных')" />
         <div v-else class="cloud-reader__stages">
           <button v-for="document in stageDocuments" :key="document.id" class="nf-button nf-button--secondary" type="button" :data-document-id="document.id" :aria-pressed="selectedDocument === document.id" @click="selectedDocument = document.id">{{ document.title }}</button>
@@ -253,15 +279,16 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <NFDocumentEditor v-if="workspace && documentForReading" :key="activeDocument.id" :initial-content="documentForReading" :translate="t" read-only />
         <p v-else data-testid="cloud-document-text" style="white-space: pre-wrap">{{ documentText(activeDocument.content_json) }}</p>
       </section>
-      <section v-if="showProject && projectMap" data-testid="cloud-map-read">
+      <StatePanel v-if="workspace && panel === 'maps' && !projectMap" :title="t('Нет данных')" />
+      <section v-if="(!workspace || panel === 'maps') && projectMap" data-testid="cloud-map-read">
         <h4>{{ t('Карта') }}</h4>
-        <MindMapEditor :key="recovery.maps?.find(map => map.stage_id === selectedStage)?.event_id" :map="projectMap" secure-read-only :persist="refuseMapWrite" :import-x-mind="refuseMapWrite" />
+        <MindMapEditor :key="selectedMap?.event_id" :map="projectMap" secure-read-only :persist="refuseMapWrite" :import-x-mind="refuseMapWrite" />
         <ul data-testid="cloud-map-annotations"><li v-for="annotation in mapAnnotations" :key="annotation.node">
           <strong>{{ annotation.title }}</strong><span v-for="tag in annotation.tags" :key="tag"> {{ tag }}</span>
           <ul><li v-for="item in annotation.checklist" :key="item.id">{{ item.checked ? '☑' : '☐' }} {{ item.text }}</li></ul>
         </li></ul>
       </section>
-      <section v-if="workspace && showNotes && (stageNotes.length || section === 'notes')" class="cloud-reader__panel">
+      <section v-if="workspace && showNotes" class="cloud-reader__panel">
         <h4>{{ recoveryLabels[locale.language].heading }}</h4>
         <StatePanel v-if="!stageNotes.length" :title="t('Заметок пока нет')" />
         <div v-else class="cloud-reader__notes">

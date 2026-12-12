@@ -208,7 +208,7 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Lire les documents cloud sur le Web</h2>\n<p>Connectez-vous à votre compte cloud et déverrouillez la clé. Ouvrez Textes ou Notes, choisissez un projet, puis sélectionnez Projet ou une étape.</p>\n<p>Les textes conservent leur mise en forme. Cliquez sur Actualiser pour récupérer les modifications de Desktop. La lecture nécessite une connexion au serveur. Le verrouillage de la clé masque le contenu.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Lire les documents cloud sur le Web</h2>\n<p>Connectez-vous à votre compte cloud et déverrouillez la clé. Ouvrez Textes ou Notes, choisissez un projet, puis sélectionnez Projet ou une étape.</p>\n<p>Les textes conservent leur mise en forme. Cliquez sur Actualiser pour récupérer les modifications de Desktop. La lecture nécessite une connexion au serveur. Le verrouillage de la clé masque le contenu.</p>\n<p>À la création du projet, ouvrez ses paramètres pour définir l’unité, l’objectif, l’échéance et l’objectif quotidien. Dans le projet ouvert, sélectionnez le projet ou une étape. Les onglets des textes, de la carte et des notes affichent les contenus correspondants.</p>\n</body></html>",
     "key": "web_document_reading",
     "title": "Lire les documents cloud sur le Web"
   },

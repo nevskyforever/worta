@@ -163,3 +163,23 @@ it('routes immutable project and account Game envelopes without accepting cross-
     expect(()=>parseV3Pull({...page,items:[{...page.items[0],event:{...page.items[0]!.event,...change}}]},0,8)).toThrow()
   }
 })
+
+it('pins a stage creation to the order snapshot and checks both receipt sequences', async () => {
+  const { device_id, server_sequence, ...base } = descriptor
+  const stage = { event: { ...base, entity_type: 'stage' as const, entity_id: 'S1' }, object }
+  const order = { event: { ...base, event_id: crypto.randomUUID(), entity_type: 'stage_order' as const, entity_id: 'stage_order' }, object }
+  const rows = [stage, order]
+  const receipts = rows.map(({ event }, index) => ({ event_id: event.event_id, server_sequence: index + 2, duplicate: false }))
+  const reply = { protocol_version: 3, encrypted_sync_version: 3, current_cursor: 3, results: receipts }
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify(reply)))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...reply, results: [...receipts].reverse() })))
+  try {
+    const send = (items = rows) => encryptedSyncV3Api.pushWorkspace('token', device_id, items,
+      { cursor: server_sequence, epoch: 2, parentId: null }, new AbortController().signal)
+    await expect(send([stage])).rejects.toThrow()
+    expect(fetch).not.toHaveBeenCalled()
+    await expect(send()).resolves.toEqual(reply)
+    expect(String(fetch.mock.calls[0]?.[0])).toContain('/workspace/push?expected_cursor=1&expected_epoch=2')
+    await expect(send()).rejects.toThrow()
+  } finally { fetch.mockRestore() }
+})

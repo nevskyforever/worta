@@ -340,7 +340,7 @@ export class BrowserCloudAccountSession {
   }
 
   /** Create a new encrypted cloud project through the production sync v3 writer. */
-  async createCloudProject(name: string, signal?: AbortSignal): Promise<{ projectId: string; serverSequence: number }> {
+  async createCloudProject(name: string, signal?: AbortSignal, plan?: import('./cloudProjectMetadataCreate').CloudProjectPlan): Promise<{ projectId: string; serverSequence: number }> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
     const keys = this.keys, bindings = this.bindings, lease = identity && keys?.leaseForAccount(identity.local_account_id)
@@ -357,7 +357,7 @@ export class BrowserCloudAccountSession {
     return stageCloudProjectMetadata(scope, name, {
       auth: this.auth, bindings, keys,
       storage: this.storage,
-    }, signal ? AbortSignal.any([signal, this.controller.signal]) : this.controller.signal)
+    }, signal ? AbortSignal.any([signal, this.controller.signal]) : this.controller.signal, plan)
   }
 
   /** Bounded peer Metadata only. Fresh server reconciliation is mandatory on every call. */

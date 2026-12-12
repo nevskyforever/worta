@@ -17,6 +17,8 @@ import {
 const props = withDefaults(
   defineProps<{
     open: boolean
+    cloudPlan?: boolean
+    initialName?: string
     submitting?: boolean
     apiError?: string | null
     planningDate?: string
@@ -47,7 +49,7 @@ const minimumDeadline = computed(() => props.planningDate ?? todayIsoDate())
 const calculationDate = computed(() => parsePlanningDate(props.planningDate))
 
 const form = reactive({
-  name: '',
+  name: props.initialName ?? '',
   unit: 'symbols' as UnitCode,
   goal: '50000',
   total: '0',
@@ -63,7 +65,7 @@ const form = reactive({
 })
 
 function reset(): void {
-  form.name = ''
+  form.name = props.initialName ?? ''
   form.unit = 'symbols'
   sourceUnit.value = 'symbols'
   form.goal = '50000'
@@ -274,7 +276,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
           />
         </label>
 
-        <ProjectCoverEditor v-model="form.coverImage" :disabled="submitting" />
+        <ProjectCoverEditor v-if="!cloudPlan" v-model="form.coverImage" :disabled="submitting" />
 
         <label class="form-field" for="project-unit">
           <span>{{ t('Единица прогресса') }}</span>
@@ -297,7 +299,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
           </label>
         </div>
 
-        <label class="form-field" for="project-total">
+        <label v-if="!cloudPlan" class="form-field" for="project-total">
           <span>{{ t('Уже написано') }}</span>
           <input
             id="project-total"
@@ -343,7 +345,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
             @change="updateDeadline"
           />
         </label>
-        <label class="form-field form-field--wide" for="project-work-method">
+        <label v-if="!cloudPlan" class="form-field form-field--wide" for="project-work-method">
           <span>{{ t('Метод работы с проектом') }}</span>
           <select id="project-work-method" v-model="form.workMethod">
             <option value="manual">{{ t('Ручное добавление записей') }}</option>
@@ -361,7 +363,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
               <small>{{ t('Для дневников, сериалов и постоянной практики') }}</small>
             </span>
           </label>
-          <label class="check-field">
+          <label v-if="!cloudPlan" class="check-field">
             <input v-model="form.stagesEnabled" name="stages_enabled" type="checkbox" />
             <span>
               <strong>{{ t('Проект с этапами') }}</strong>

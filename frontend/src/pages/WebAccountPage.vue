@@ -10,7 +10,7 @@ const router = useRouter()
 const session = webAccountSession()
 const section = computed(() => {
   const value = route.query.section
-  return value === 'texts' || value === 'notes' ? value : 'project'
+  return value === 'texts' || value === 'notes' || value === 'maps' ? value : 'project'
 })
 const accountCard = ref<InstanceType<typeof BrowserCloudAccountCard> | null>(null)
 
@@ -24,7 +24,8 @@ function syncRoute(status: typeof session.status): void {
   <AppShell cloud-workspace :locked="route.name !== 'web-workspace'" @projects="accountCard?.showProjects()">
     <div class="web-account" :class="{ 'web-account--workspace': route.name === 'web-workspace' }">
       <h1 v-if="route.name !== 'web-workspace'">worta</h1>
-      <BrowserCloudAccountCard ref="accountCard" :session="session" :section="section" :workspace-page="route.name === 'web-workspace'" @status-change="syncRoute" />
+      <BrowserCloudAccountCard ref="accountCard" :session="session" :section="section" :workspace-page="route.name === 'web-workspace'" @status-change="syncRoute"
+        @navigate="router.push({ query: { ...route.query, section: $event === 'project' ? undefined : $event } })" />
     </div>
   </AppShell>
 </template>

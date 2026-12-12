@@ -57,9 +57,9 @@ async function setup() {
   const storage = { sync: f.sync, projects: f.projects, completion: new BrowserBootstrapCompletion(f.transaction, () => true),
     selfMetadataCreate: new BrowserSelfMetadataCreate(f.transaction, f.sync),
     device: { bind: () => ({ registerOnce: async () => ({ deviceId: scope.deviceId, serverAckCursor: 0, ready: false as const }) }) } }
-  const stage = (name = 'Private project', signal?: AbortSignal) => stageCloudProjectMetadata(scope, name, {
+  const stage = (name = 'Private project', signal?: AbortSignal, plan?: import('./cloudProjectMetadataCreate').CloudProjectPlan) => stageCloudProjectMetadata(scope, name, {
     auth: f.auth, bindings: f.bindings as never, keys: f.keys as never, storage,
-  }, signal)
+  }, signal, plan)
   return { ...f, register, push, pull, complete, stage, storage, pending, capabilities }
 
 }
@@ -207,4 +207,16 @@ it('refuses older transport modes before reserving a project or writing pending 
   expect(f.push).not.toHaveBeenCalled()
   expect(f.pending.size).toBe(0)
   expect(f.db.outbox).toHaveLength(0)
+})
+
+it('resumes only the exact encrypted project plan after a lost response', async () => {
+  const f = await setup()
+  const plan = { goal: 340, unit: 'A4' as const, deadline: '2028-04-15', personal_goal: 3 }
+  const send = f.push.getMockImplementation()!
+  f.push.mockImplementationOnce(async (...args) => { await send(...args); throw new Error('lost response') })
+  await expect(f.stage('Novel', undefined, plan)).rejects.toThrow('lost response')
+  await expect(f.stage('Novel', undefined, { ...plan, goal: 350 })).rejects.toMatchObject({ code: 'metadata_rejected' })
+  await expect(f.stage('Novel', undefined, plan)).resolves.toMatchObject({ serverSequence: 1 })
+  expect(f.db.receipts).toMatchObject([{ duplicate: true }])
+  expect(JSON.stringify([...f.pending.values()])).not.toContain(plan.deadline)
 })

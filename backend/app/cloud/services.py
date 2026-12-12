@@ -778,6 +778,7 @@ class SyncService:
     def push_encrypted(self, session: Session, user_id: object, device_id: object,
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
+                       workspace: tuple[int, int, object | None] | None = None,
                        web_progress: tuple[int, int, object] | None = None) -> tuple[list[SyncPushResult], int]:
         try:
             from .schemas import AccountSyncEventEnvelope
@@ -785,6 +786,19 @@ class SyncService:
                 if isinstance(item.event, AccountSyncEventEnvelope) and item.event.canonical_user_id != user_id:
                     raise SyncProtocolError('account_scope_rejected', 'Account scope does not match authenticated identity.', 403)
             self._validate_encrypted_batch(items, transport_version=transport_version)
+            if workspace is not None:
+                if transport_version != 3 or metadata_cover or web_progress is not None or len(items) not in (1, 2):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Expected one workspace edit.', 422)
+                event = items[0].event
+                creates_stage = event.entity_type == 'stage' and event.revision == 1
+                if creates_stage != (len(items) == 2) or (creates_stage and (
+                        items[1].event.entity_type != 'stage_order' or items[1].event.project_id != event.project_id)):
+                    raise SyncProtocolError('workspace_scope_invalid', 'A new stage requires its order.', 422)
+                if (event.entity_type, event.operation) not in {
+                    ('document', 'event'), ('map', 'event'), ('note', 'event'),
+                    ('project_metadata', 'upsert'), ('stage', 'upsert'), ('stage_order', 'upsert'),
+                }:
+                    raise SyncProtocolError('workspace_scope_invalid', 'Unsupported workspace event.', 422)
             if web_progress is not None and (transport_version != 3 or metadata_cover or len(items) != 1
                                              or items[0].event.entity_type != 'progress'):
                 raise SyncProtocolError('web_progress_scope_invalid', 'Web Progress accepts one Progress event.', 422)
@@ -814,6 +828,13 @@ class SyncService:
                 if any(item.event.entity_type == 'note' and item.event.operation == 'event' for item in items):
                     if not self.content_note_gate(session, user_id)[0]:
                         raise SyncProtocolError('content_note_readers_not_ready', 'Registered devices must support Note readers.', 409)
+                if workspace is not None:
+                    existing_count = sum(self._sync.event(session, user_id, item.event.event_id) is not None
+                                         for item in items)
+                    if 0 < existing_count < len(items):
+                        raise SyncProtocolError('workspace_partial_retry', 'Incomplete workspace retry.', 409)
+                    if not existing_count and (state.current_sequence, state.cutover_epoch) != workspace[:2]:
+                        raise SyncProtocolError('workspace_snapshot_changed', 'Workspace snapshot changed.', 409)
                 results: list[SyncPushResult] = []
                 for item in items:
                     event = item.event
@@ -831,6 +852,21 @@ class SyncService:
                     project = self._projects.get(session, user_id, event.project_id) if event.project_id is not None else None
                     if event.project_id is not None and project is None:
                         raise SyncProtocolError('cloud_project_not_enabled', 'Cloud project is not enabled.')
+                    if workspace is not None:
+                        # A stage creation and its order share one snapshot. The
+                        # supplied parent in that case belongs to the order.
+                        parent_id = None if creates_stage and event.entity_type == 'stage' else workspace[2]
+                        if project is None or project.bootstrap_state != 'active':
+                            raise SyncProtocolError('cloud_project_not_enabled', 'Cloud project is not active.', 409)
+                        latest = session.scalar(select(SyncEvent).where(
+                            SyncEvent.user_id == user_id,
+                            SyncEvent.project_id == event.project_id,
+                            SyncEvent.entity_type == event.entity_type,
+                            SyncEvent.entity_id == event.entity_id,
+                        ).order_by(SyncEvent.server_sequence.desc()).limit(1))
+                        if (parent_id != (latest.event_id if latest else None)
+                                or event.revision != (latest.revision + 1 if latest else 1)):
+                            raise SyncProtocolError('workspace_parent_changed', 'Workspace parent changed.', 409)
                     if web_progress is not None:
                         expected, epoch, parent_id = web_progress
                         if state.current_sequence != expected or state.cutover_epoch != epoch:

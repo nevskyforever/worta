@@ -39,6 +39,18 @@ describe('cloudProjectMetadataCreate', () => {
     expect(text.includes('SECRET_CLOUD_NAME')).toBe(false)
   })
 
+  it('encodes a Desktop plan with manual progress and validates dates and goals', async () => {
+    const amk = await generateAccountMasterKey()
+    const plan = { goal: 250, unit: 'A4' as const, deadline: '2028-02-29', personal_goal: 5 }
+    const result = await createCloudProjectMetadata(context, 'Novel', amk, plan)
+    const { account_id, project_id, entity_id, event_id } = result.event.header
+    const decrypted = await openProjectMetadataEvent(amk, { account_id, project_id, entity_id, event_id }, result.object)
+    expect(decrypted.metadata).toMatchObject({ ...plan, infinite: false, work_method: 'manual' })
+    for (const change of [{ goal: 0 }, { personal_goal: -1 }, { deadline: '2027-02-29' }]) {
+      await expect(createCloudProjectMetadata(context, 'Novel', amk, { ...plan, ...change })).rejects.toThrow('invalid_project_plan')
+    }
+  })
+
   it('rejects invalid inputs', async () => {
     const amk = await generateAccountMasterKey()
     await expect(createCloudProjectMetadata(context, '   ', amk)).rejects.toThrow('invalid_project_name')

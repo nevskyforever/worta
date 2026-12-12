@@ -1,3 +1,4 @@
+import { UNIT_FACTORS } from '@/core/projects/units'
 import {
   sealProjectMetadataEvent,
   validateProjectMetadataEvent,
@@ -33,6 +34,23 @@ function assertUuid(value: string, field: string): void {
   if (!re.test(value)) throw new Error(`invalid_${field}`)
 }
 
+export interface CloudProjectPlan {
+  goal: number | null
+  unit: keyof typeof UNIT_FACTORS
+  deadline: string | null
+  personal_goal: number
+}
+
+export function projectPlan(plan?: CloudProjectPlan): CloudProjectPlan {
+  if (!plan) return { goal: null, unit: 'symbols', deadline: null, personal_goal: 0 }
+  const { goal, unit, deadline, personal_goal } = plan
+  if (!Object.hasOwn(UNIT_FACTORS, unit) || (goal !== null && (!Number.isFinite(goal) || goal <= 0))
+    || !Number.isFinite(personal_goal) || personal_goal < 0
+    || (deadline !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(deadline) || !Number.isFinite(Date.parse(deadline))
+      || new Date(deadline).toISOString().slice(0, 10) !== deadline))) throw new Error('invalid_project_plan')
+  return { goal, unit, deadline, personal_goal }
+}
+
 /**
  * Build and seal the initial project Metadata Create event.
  * The plaintext name is used only inside the encrypted event; it is never
@@ -43,6 +61,7 @@ export async function createCloudProjectMetadata(
   context: CloudProjectCreateContext,
   name: string,
   amk: AccountMasterKey,
+  plan?: CloudProjectPlan,
 ): Promise<CloudProjectMetadataCreateResult> {
   assertUuid(context.accountId, 'account_id')
   assertUuid(context.canonicalUserId, 'canonical_user_id')
@@ -55,17 +74,15 @@ export async function createCloudProjectMetadata(
   const projectId = uuid()
   const bootstrapId = uuid()
   const eventId = uuid()
+  const settings = projectPlan(plan)
   const metadata: ProjectMetadata = {
     name: trimmed,
-    goal: null,
-    infinite: true,
-    unit: 'symbols',
-    deadline: null,
+    ...settings,
+    infinite: settings.goal === null,
     status: 'активен',
-    personal_goal: 0,
     auto_freeze: false,
     streak_enabled: true,
-    work_method: 'по дням',
+    work_method: plan ? 'manual' : 'по дням',
     stages_enabled: false,
     combine_stage_mindmaps: false,
   }

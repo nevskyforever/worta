@@ -202,3 +202,36 @@ it('keeps the previous total until the server-confirmed Progress projection arri
   expect(pane().get('[data-testid="cloud-progress-total"]').text()).toBe('120')
   wrapper.unmount()
 })
+
+it('keeps the active material section scoped to the selected stage and project', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const session = {
+    status: 'unlocked', onRevoked: () => () => {},
+    readCloudProject: async () => ({ empty: false }),
+    readRecoveryProject: async () => ({
+      project: { name: 'Novel', goal: 500 }, stages: [{ id: 'b', name: 'Draft', settings: { goal: 100 } }],
+      notes: [{ id: 'n', stage_id: 'b', title: 'Private', content: 'Draft note' }],
+      maps: [{ project_id: 'p', event_id: 'map', stage_id: 'b', data: {}, annotations: {} }],
+      documents: [{ id: 'd', stage_id: null, title: 'Main manuscript' }],
+    }),
+  } as unknown as BrowserCloudAccountSession
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session, projectId: 'p', autoOpenRecovery: true, workspace: true },
+    global: { plugins: [pinia], stubs: { MindMapEditor: true, NoteCard: { template: '<div><slot /></div>' } } },
+  })
+  await flushPromises()
+  expect(wrapper.text()).toContain('500')
+  await wrapper.get('[data-panel="texts"]').trigger('click')
+  expect(wrapper.text()).toContain('Main manuscript')
+  await wrapper.get('[data-stage-id="b"]').trigger('click')
+  expect(wrapper.text()).not.toContain('Main manuscript')
+  await wrapper.get('[data-panel="maps"]').trigger('click')
+  expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['maps'])
+  expect(wrapper.find('[data-testid="cloud-map-read"]').exists()).toBe(true)
+  await wrapper.setProps({ section: 'notes' })
+  expect(wrapper.find('[data-testid="cloud-map-read"]').exists()).toBe(false)
+  expect(wrapper.text()).toContain('Draft note')
+  await wrapper.get('[data-testid="cloud-project-notes-select"]').trigger('click')
+  expect(wrapper.text()).not.toContain('Draft note')
+  wrapper.unmount()
+})

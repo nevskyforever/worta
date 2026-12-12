@@ -11,9 +11,11 @@ import { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import { BrowserCloudReadError, type BrowserCloudProjectRead as CloudProjectMetadata } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { useLocaleStore } from '@/stores/locale'
-import type { SupportedLanguage } from '@/types/api'
+import type { ProjectCreate, SupportedLanguage } from '@/types/api'
 import StatePanel from '@/components/ui/StatePanel.vue'
 
+const ProjectCreateDialog = defineAsyncComponent(() => import('@/components/projects/ProjectCreateDialog.vue'))
+const planOpen = ref(false)
 const BrowserEncryptedWorkspace = defineAsyncComponent(() => import('./BrowserEncryptedWorkspace.vue'))
 const BrowserCloudProjectRead = defineAsyncComponent(() => import('./BrowserCloudProjectRead.vue'))
 type Copy = { unlocked: string; badPassword: string; writerBusy: string; storageUnavailable: string; legalRequired: string; acceptRevision: string; acceptCurrent: string; stale: string; onlineOnly: string; cloudProjects: string; refreshProjects: string; projectCount: string; noCloudProjects: string; projectIdsOnly: string; localWorkspace: string; connectionFailed: string; openCloudProject: string }
@@ -49,8 +51,8 @@ const t = locale.translate
 const words = computed(() => copy[locale.language])
 const createWords = computed(() => creationCopy[locale.language])
 const setupWords = computed(() => setupCopy[locale.language])
-const props = defineProps<{ session?: BrowserCloudAccountSession; workspacePage?: boolean; section?: 'project' | 'texts' | 'notes' }>()
-const emit = defineEmits<{ statusChange: [status: BrowserCloudAccountSession['status']] }>()
+const props = defineProps<{ session?: BrowserCloudAccountSession; workspacePage?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' }>()
+const emit = defineEmits<{ statusChange: [status: BrowserCloudAccountSession['status']]; navigate: [section: NonNullable<typeof props.section>] }>()
 const session = props.session ?? new BrowserCloudAccountSession()
 const status = ref(session.status)
 const username = ref('')
@@ -215,6 +217,7 @@ async function checkSyncMode(activate = false): Promise<void> {
 }
 
 function resetCloudCreate(): void {
+  planOpen.value = false
   cloudCreateController?.abort()
   cloudCreateController = null
   cloudProjectName.value = ''
@@ -223,8 +226,8 @@ function resetCloudCreate(): void {
   cloudCreateError.value = null
 }
 
-async function createCloudProject(): Promise<void> {
-  const name = cloudProjectName.value.trim()
+async function createCloudProject(project?: ProjectCreate): Promise<void> {
+  const name = (project?.name ?? cloudProjectName.value).trim()
   if (session.status !== 'unlocked' || (props.session && syncMode.value !== 3) || busy.value || cloudCreateBusy.value || !name) return
   cloudCreateError.value = null
   cloudCreateSaved.value = false
@@ -236,8 +239,14 @@ async function createCloudProject(): Promise<void> {
   cloudCreateController = controller
   cloudCreateBusy.value = true
   try {
-    await session.createCloudProject(name, controller.signal)
+    if (project) {
+      await session.createCloudProject(name, controller.signal, {
+        goal: project.infinite ? null : project.goal ?? null, unit: project.unit ?? 'symbols',
+        deadline: project.deadline ?? null, personal_goal: project.personal_goal ?? 0,
+      })
+    } else await session.createCloudProject(name, controller.signal)
     if (controller.signal.aborted || session.status !== 'unlocked') return
+    planOpen.value = false
     cloudProjectName.value = ''
     cloudCreateSaved.value = true
     cloudCatalogOpen.value = true
@@ -460,13 +469,18 @@ watch(status, next => {
           @click="checkSyncMode(syncMode !== null)">{{ syncMode === null ? t('Повторить') : setupWords.action }}</button>
       </div>
       <form v-if="status === 'unlocked' && (!props.session || syncMode === 3) && !(workspacePage && selectedCloudProject)" class="browser-cloud-account__inputs browser-cloud-account__create"
-        data-testid="cloud-project-create" :aria-label="createWords.title" @submit.prevent="createCloudProject">
+        data-testid="cloud-project-create" :aria-label="createWords.title" @submit.prevent="createCloudProject()">
         <label>{{ createWords.name }} <input v-model="cloudProjectName" required :disabled="cloudCreateBusy || busy" /></label>
         <button class="nf-button" type="submit" :disabled="cloudCreateBusy || busy || !cloudProjectName.trim()">{{ createWords.title }}</button>
+        <button v-if="workspacePage" class="nf-button nf-button--secondary" type="button" :disabled="cloudCreateBusy || busy"
+          @click="cloudCreateError = null; planOpen = true">{{ t('Параметры проекта') }}</button>
         <p v-if="cloudCreateBusy" role="status">{{ createWords.saving }}</p>
         <p v-else-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <p v-if="cloudCreateError" role="alert">{{ cloudCreateError }}</p>
       </form>
+      <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan
+        :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
+        @submit="createCloudProject" @close="planOpen = false" />
       <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail">
         <div class="web-projects__actions">
           <button ref="projectBack" type="button" class="nf-button nf-button--secondary" data-testid="cloud-project-back" @click="showProjects">{{ t('Назад') }}</button>
@@ -477,10 +491,10 @@ watch(status, next => {
             </option>
           </select>
         </div>
-        <BrowserCloudProjectRead :key="selectedCloudProject" :project-id="selectedCloudProject" :session="session" auto-open-recovery workspace :section="section" @invalidated="refresh(); clearCloudCatalog()" />
+        <BrowserCloudProjectRead :key="selectedCloudProject" :project-id="selectedCloudProject" :session="session" auto-open-recovery workspace :section="section" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
-        <h2 v-if="section && section !== 'project'">{{ t(section === 'texts' ? 'Тексты' : 'Заметки') }}</h2>
+        <h2 v-if="section && section !== 'project'">{{ t(section === 'texts' ? 'Тексты' : section === 'maps' ? 'Карты' : 'Заметки') }}</h2>
         <button class="nf-button nf-button--secondary" type="button" :disabled="cloudCatalogBusy" @click="loadCloudCatalog">{{ words.refreshProjects }}</button>
         <StatePanel v-if="cloudCatalogBusy" :title="t('Загружаем с сервера…')" loading />
         <p v-else-if="cloudCatalogError" role="alert">{{ cloudCatalogError }}</p>

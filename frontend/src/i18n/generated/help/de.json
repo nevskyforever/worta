@@ -208,7 +208,7 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Clouddokumente im Web lesen</h2>\n<p>Melde dich beim Cloudkonto an und entsperre den Schlüssel. Öffne Texte oder Notizen, wähle ein Projekt und dann Projekt oder eine Etappe.</p>\n<p>Texte werden formatiert angezeigt. Klicke auf Aktualisieren, um Änderungen von Desktop abzurufen. Zum Lesen ist eine Serververbindung nötig. Das Sperren des Schlüssels blendet die Inhalte aus.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Clouddokumente im Web lesen</h2>\n<p>Melde dich beim Cloudkonto an und entsperre den Schlüssel. Öffne Texte oder Notizen, wähle ein Projekt und dann Projekt oder eine Etappe.</p>\n<p>Texte werden formatiert angezeigt. Klicke auf Aktualisieren, um Änderungen von Desktop abzurufen. Zum Lesen ist eine Serververbindung nötig. Das Sperren des Schlüssels blendet die Inhalte aus.</p>\n<p>Öffne beim Erstellen die Projekteinstellungen, um Einheit, Ziel, Frist und Tagesziel festzulegen. Wähle im geöffneten Projekt das Projekt selbst oder eine Etappe aus. Die Reiter für Texte, Karte und Notizen zeigen die zugehörigen Inhalte.</p>\n</body></html>",
     "key": "web_document_reading",
     "title": "Clouddokumente im Web lesen"
   },

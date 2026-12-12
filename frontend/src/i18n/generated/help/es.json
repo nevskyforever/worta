@@ -208,7 +208,7 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Leer documentos de la nube en Web</h2>\n<p>Inicia sesión en tu cuenta y desbloquea la clave. Abre Textos o Notas, elige un proyecto y selecciona Proyecto o una etapa.</p>\n<p>Los textos se abren con formato. Pulsa Actualizar para recibir los cambios de Desktop. Para leer hace falta una conexión con el servidor. Si bloqueas la clave, se oculta el contenido.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Leer documentos de la nube en Web</h2>\n<p>Inicia sesión en tu cuenta y desbloquea la clave. Abre Textos o Notas, elige un proyecto y selecciona Proyecto o una etapa.</p>\n<p>Los textos se abren con formato. Pulsa Actualizar para recibir los cambios de Desktop. Para leer hace falta una conexión con el servidor. Si bloqueas la clave, se oculta el contenido.</p>\n<p>Al crear un proyecto, abre sus ajustes para definir la unidad, la meta, la fecha límite y el objetivo diario. En el proyecto abierto, selecciona el proyecto o una etapa. Las pestañas de textos, mapa y notas muestran el contenido de tu selección.</p>\n</body></html>",
     "key": "web_document_reading",
     "title": "Leer documentos de la nube en Web"
   },

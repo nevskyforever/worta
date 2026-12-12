@@ -1,0 +1,65 @@
+"""Optimistic updates on the encrypted v3 transport with real PostgreSQL locking."""
+from uuid import uuid4
+
+from test_cloud_auth import cloud_client, create_user, login, migrated_database
+from test_cloud_encrypted_sync import _device, _event, _headers, _object
+from test_cloud_c18_content_note_gate import capabilities
+from test_cloud_c18_document_acceptance import support
+from test_cloud_c18_map_gate import map_capabilities
+
+
+def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
+    client, engine = cloud_client
+    create_user(engine)
+    token = login(client).json()['access_token']
+    headers = _headers(token)
+    device = _device(client, token)
+    boot = dict(bootstrap_id=str(uuid4()), device_id=device)
+    start = '/api/v1/cloud/projects/project-1/bootstrap'
+    assert client.post(start, headers=headers, json=boot).status_code == 200
+    assert client.post(start + '/complete', headers=headers, json={
+        **boot, 'initial_event_count': 0, 'initial_max_server_sequence': 0,
+    }).status_code == 200
+    api = '/api/v3/sync/encrypted/'
+    assert client.post('/api/v2/sync/encrypted/cutover', headers=headers, json={'expected_cutover_epoch': 0}).status_code == 200
+    assert client.post(api + 'reader-ready', headers=headers, json=dict(device_id=device, reader_transport_version=3)).status_code == 204
+    assert client.post(api + 'cutover', headers=headers, json={'expected_cutover_epoch': 1}).status_code == 200
+
+    def send(event, cursor, *extra, sender=device, **params):
+        body = dict(protocol_version=3, encrypted_sync_version=3, device_id=sender,
+                    items=[dict(event=value, object=_object()) for value in (event, *extra)])
+        return client.post(api + 'workspace/push', headers=headers, json=body, params={
+            'expected_cursor': cursor, 'expected_epoch': 2, **params,
+        })
+
+    note = _event(operation='event')
+    assert send(note, 0).status_code == 409
+    assert send(note, 0, expected_epoch=-1).status_code == 422
+    assert client.put(api + 'note-reader-capabilities', headers=headers, json=capabilities(device)).status_code == 204
+    assert client.put(api + 'map-reader-capabilities', headers=headers, json=map_capabilities(device)).status_code == 204
+    support(client, headers, device)
+    stage = _event(entity_id='S1', entity_type='stage')
+    order = _event(entity_id='stage_order', entity_type='stage_order')
+    assert send(stage, 0, order, sender=str(uuid4())).status_code == 409
+    assert send(stage, 0, dict(order, project_id='other')).status_code == 422
+    assert send(_event(entity_type='progress', operation='event'), 0).status_code == 422
+    assert send(stage, 0).status_code == 422
+    assert send(stage, 0, dict(order, revision=2)).status_code == 409
+    assert send(stage, 0, order).status_code == 200
+    assert all(row['duplicate'] for row in send(stage, 0, order).json()['results'])
+    assert send(stage, 2, dict(order, event_id=str(uuid4()))).status_code == 409
+    assert send(dict(stage, event_id=str(uuid4()), revision=2), 2, workspace_parent=stage['event_id']).status_code == 200
+    cursor = 3
+    for family, entity in [('project_metadata', 'project-1'),
+                           ('note', 'N'), ('map', 'project-map'), ('document', 'D')]:
+        event = _event(entity_id=entity, entity_type=family,
+                       operation='event' if family in ('document', 'map', 'note') else 'upsert')
+        assert send(event, cursor, expected_epoch=1).status_code == 409
+        first = send(event, cursor)
+        assert first.status_code == 200, first.text
+        assert send(event, cursor).json()['results'][0]['duplicate']
+        update = dict(event, event_id=str(uuid4()), revision=2)
+        assert 'workspace_snapshot_changed' in send(update, cursor).text
+        assert 'workspace_parent_changed' in send(update, cursor + 1, workspace_parent=str(uuid4())).text
+        assert send(update, cursor + 1, workspace_parent=event['event_id']).status_code == 200
+        cursor += 2

@@ -108,6 +108,24 @@ async def encrypted_push(http_request: Request,
         if web_progress_version != 1 or expected_cursor is None or expected_epoch is None or progress_parent is None:
             raise _error(SyncProtocolError('web_progress_parameters_invalid', 'Invalid Web Progress parameters.', 422))
         web_progress = (expected_cursor, expected_epoch, progress_parent)
+    return await _push(http_request, current, session, web_progress=web_progress)
+
+
+@router.post('/workspace/push', response_model=V3EncryptedSyncPushResponse, openapi_extra={
+    'requestBody': {'required': True, 'content': {'application/json': {'schema': _PUSH_SCHEMA}}},
+})
+async def workspace_push(http_request: Request,
+                         expected_cursor: int = Query(ge=0, le=9_007_199_254_740_991),
+                         expected_epoch: int = Query(ge=0, le=9_007_199_254_740_991),
+                         workspace_parent: UUID | None = Query(default=None),
+                         current: AuthenticatedUser = Depends(get_current_accepted_user),
+                         session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
+    return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent))
+
+
+async def _push(http_request: Request, current: AuthenticatedUser, session: Session, *,
+                web_progress: tuple[int, int, UUID] | None = None,
+                workspace: tuple[int, int, UUID | None] | None = None) -> V3EncryptedSyncPushResponse:
     body = await _read_encrypted_push_body(http_request)
     try:
         request = V3EncryptedSyncPushRequest.model_validate_json(body)
@@ -116,7 +134,7 @@ async def encrypted_push(http_request: Request,
     try:
         results, cursor = await run_in_threadpool(
             SyncService().push_encrypted, session, current.user.id, request.device_id,
-            request.items, transport_version=3, web_progress=web_progress,
+            request.items, transport_version=3, web_progress=web_progress, workspace=workspace,
         )
     except SyncProtocolError as error:
         raise _error(error) from None

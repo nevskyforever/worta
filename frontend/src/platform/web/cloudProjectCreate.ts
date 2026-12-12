@@ -5,7 +5,7 @@ import { ApiError } from '@/api/client'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { encodeV3MetadataPush, encryptedSyncV3Api, type V3Descriptor, type V3MetadataPushItem } from '@/api/encryptedSyncV3'
-import { createCloudProjectMetadata } from './cloudProjectMetadataCreate'
+import { createCloudProjectMetadata, projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
 import { BrowserPersistenceError } from './persistence'
 import { encodeBase64Url, decodeBase64Url } from '@/api/base64url'
 import { openProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
@@ -75,18 +75,19 @@ export async function stageCloudProjectMetadata(
   name: string,
   dependencies: CloudProjectCreateDependencies,
   signal?: AbortSignal,
+  plan?: CloudProjectPlan,
 ): Promise<{ projectId: string; serverSequence: number }> {
   const scope = snapshotBrowserSyncScope(input)
   if (inFlight.has(scope.accountId)) throw new BrowserPersistenceError('writer_busy')
   inFlight.add(scope.accountId)
   try {
-    return await stage(scope, name, dependencies, signal)
+    return await stage(scope, name, dependencies, signal, plan && projectPlan(plan))
   } finally {
     inFlight.delete(scope.accountId)
   }
 }
 
-async function stage(scope: CloudProjectCreateScope, name: string, dependencies: CloudProjectCreateDependencies, signal?: AbortSignal) {
+async function stage(scope: CloudProjectCreateScope, name: string, dependencies: CloudProjectCreateDependencies, signal?: AbortSignal, plan?: CloudProjectPlan) {
   const { auth, bindings, keys, storage } = dependencies
   const { context } = await bindings.ensureForCurrentUser(scope.accountId)
   const lease = keys.leaseForAccount(scope.accountId)
@@ -125,7 +126,10 @@ async function stage(scope: CloudProjectCreateScope, name: string, dependencies:
       const h = event.header
       if (event.version !== 1 || h.operation !== 'create' || h.bootstrap_id !== previous.bootstrapId
         || h.device_id !== scope.deviceId || h.updated_at !== previous.updatedAt) throw new BrowserPersistenceError('metadata_rejected')
-      if (event.metadata?.name !== requestedName) {
+      const settings = projectPlan(plan)
+      if (event.metadata?.name !== requestedName || event.metadata.goal !== settings.goal
+        || event.metadata.unit !== settings.unit || event.metadata.deadline !== settings.deadline
+        || event.metadata.personal_goal !== settings.personal_goal || event.metadata.work_method !== (plan ? 'manual' : 'по дням')) {
         const completed = await storage.projects.read(scope, previous.projectId)
         check()
         if (completed?.remote_state !== 'active' || completed.phase !== 'completing'
@@ -142,7 +146,7 @@ async function stage(scope: CloudProjectCreateScope, name: string, dependencies:
   if (!pending) {
     const created = await lease.use(amk => createCloudProjectMetadata({
       accountId: scope.canonicalUserId, canonicalUserId: scope.canonicalUserId, deviceId: scope.deviceId,
-    }, requestedName, amk))
+    }, requestedName, amk, plan))
     try {
       const { project_id, bootstrap_id, event_id, updated_at } = created.event.header
       pending = { projectId: project_id, bootstrapId: bootstrap_id, eventId: event_id, updatedAt: updated_at,
