@@ -20,7 +20,7 @@ const props = defineProps<{
   secureReadOnly?: boolean
   cloud?: boolean
   map: MindMapResponse
-  persist: (data: JsonObject, scope: NotesScope, expectedHeads?: JsonObject) => Promise<MindMapResponse>
+  persist: (data: JsonObject, scope: NotesScope, expectedHeads?: JsonObject, baseline?: JsonObject) => Promise<MindMapResponse>
   importXMind: (file: File, scope: NotesScope) => Promise<XMindImportResponse>
   focusNodeId?: string | null
 }>()
@@ -179,7 +179,9 @@ async function flushSaves(): Promise<void> {
       pendingData = null
       statusMessage.value = t('Сохраняем карту…')
       try {
-        const result = await props.persist(current, persistenceScope, renderedHeads)
+        const result = props.cloud && props.map.combined
+          ? await props.persist(current, persistenceScope, renderedHeads, parseMindMapData(lastSavedSerialized) ?? undefined)
+          : await props.persist(current, persistenceScope, renderedHeads)
         lastSavedSerialized = JSON.stringify(props.cloud ? current : result.data ?? current)
         renderedHeads = result.expected_heads ? JSON.parse(JSON.stringify(result.expected_heads)) as JsonObject : undefined
         emit('saved', result)

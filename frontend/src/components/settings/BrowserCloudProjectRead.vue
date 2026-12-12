@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { combineMaps } from '@/platform/web/mapCombined'
 import { mapAnnotationsForSave, mapCards, patchMapNote } from '@/platform/web/mapNotes'
 import ProjectEditDialog from '@/components/projects/ProjectEditDialog.vue'
 import type { ProjectUpdate } from '@/types/api'
@@ -156,10 +157,15 @@ const textSymbols = computed(() => Object.fromEntries(stageDocuments.value.map(d
   [doc.stage_id ?? props.projectId, countTextSymbols(doc.content_json)])))
 const selectedMap = computed(() => recovery.value?.maps?.find(map => map.project_id === props.projectId && map.stage_id === selectedStage.value))
 const mapAnnotations = computed(() => Object.entries(selectedMap.value?.annotations ?? {}).map(([node, value]) => ({ node, ...(value as { title: string; tags: string[]; checklist: { id: string; text: string; checked: boolean }[] }) })))
+const combinedMap = computed(() => {
+  const project = snapshotDetail.value?.project
+  if (!resource.value || selectedStage.value || !project?.combine_stage_mindmaps || !project.stages.length) return null
+  return combineMaps((selectedMap.value?.data ?? blankMap.value) as JsonObject, project.stages, recovery.value?.maps ?? [])
+})
 const projectMap = computed<MindMapResponse | null>(() => {
   const value = selectedMap.value
-  return (value || canEditMap.value) ? { project_id: props.projectId, stage_id: selectedStage.value, name: selectedStageInfo.value?.name ?? recovery.value!.project.name, data: (value?.data ?? blankMap.value) as JsonObject,
-    combined: false, read_only: !canEditMap.value, has_empty_completed_stage_map: false } : null
+  return (value || combinedMap.value || canEditMap.value) ? { project_id: props.projectId, stage_id: selectedStage.value, name: selectedStageInfo.value?.name ?? recovery.value!.project.name, data: (combinedMap.value?.data ?? value?.data ?? blankMap.value) as JsonObject,
+    combined: !!combinedMap.value, read_only: !canEditMap.value, has_empty_completed_stage_map: !!combinedMap.value?.emptyCompleted } : null
 })
 const refuseMapWrite = async (): Promise<never> => { throw new Error('read_only') }
 const activeDocument = computed(() => stageDocuments.value.find(document => document.id === selectedDocument.value))
@@ -417,15 +423,18 @@ const inlineDocument = computed<Extract<MaterialEdit, {kind: 'document'}> | null
     cursor: recovery.value.cursor, eventId: crypto.randomUUID(), title: doc?.title ?? t('Текст'),
     content: doc ? cloudDocumentForReading(doc, true) : { type: 'doc', content: [{ type: 'paragraph' }] } }
 })
-async function persistMap(data: JsonObject, scope: { projectId: string; stageId?: string | null } = { projectId: props.projectId, stageId: selectedStage.value }) {
+async function persistMap(data: JsonObject, scope: { projectId: string; stageId?: string | null } = { projectId: props.projectId, stageId: selectedStage.value }, _heads?: JsonObject, baseline?: JsonObject) {
   if (!mapEventId.value || !recovery.value || props.projectId !== scope.projectId || scope.stageId !== selectedStage.value)
     return refuseMapWrite()
   const map = projectMap.value!
   const event = mapEventId.value
   const payload = cloudMapForSave(data, map.data)
-  const annotations = await mapAnnotationsForSave(payload, selectedMap.value?.annotations)
+  const change = combinedMap.value ? combinedMap.value.change(payload, baseline && cloudMapForSave(baseline, map.data)) : { stageId: event.stageId, data: payload }
+  if (!change) return { ...map, data }
+  const owner = recovery.value.maps.find(item => item.stage_id === change.stageId)
+  const annotations = await mapAnnotationsForSave(change.data, owner?.annotations)
   if (event !== mapEventId.value) return refuseMapWrite()
-  const saved = await publish({ kind: 'map', projectId: props.projectId, ...event, data: payload, annotations })
+  const saved = await publish({ kind: 'map', projectId: props.projectId, ...event, ...change, annotations })
   if (!saved) throw new Error(t('Не удалось сохранить изменения.'))
   return { ...map, data }
 }

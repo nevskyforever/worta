@@ -1,0 +1,40 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
+import { combineMaps } from './mapCombined'
+import { validateMap } from '@/cloud/mapCodec'
+
+const project = { nodeData: {id:'root', topic:'Book', children:[]} }
+const stages = [{id:'s', name:'Draft', status:'активен'}, {id:'done', name:'End', status:'завершен'}]
+const map = { project_id:'p', event_id:'e', stage_id:'s', annotations:{}, data:{
+  nodeData:{ id:'root', topic:'Original', children:[{id:'one', topic:'Start', children:[]}] },
+  arrows:[{id:'a', from:'root', to:'one'}],
+  freeNodes:[{id:'free', topic:'Keep', children:[]}],
+}}
+it('restores stable stage IDs and preserves separate drawings and floating items', () => {
+  const view = combineMaps(project, stages, [map])
+  expect(view.emptyCompleted).toBe(true)
+  expect(view.change(view.data)).toBeNull()
+  const changed = structuredClone(view.data)
+  changed.nodeData.children[0]!.children[0]!.topic = 'Revised'
+  const edit = view.change(changed)!
+  expect(edit.stageId).toBe('s')
+  expect(edit.data.nodeData.topic).toBe('Original')
+  expect(edit.data.nodeData.children[0]).toEqual({id:'one', topic:'Revised', children:[]})
+  expect(edit.data.arrows).toEqual(map.data.arrows)
+  expect(edit.data.freeNodes).toEqual(map.data.freeNodes)
+  expect(validateMap(edit.data, {}).size).toBe(0)
+  expect(map.data.nodeData.children[0]?.topic).toBe('Start')
+  changed.nodeData.topic = 'New'
+  expect(() => view.change(changed)).toThrow()
+})
+it('prevents loss of stage roots and edits to completed branches', () => {
+  const view = combineMaps(project, stages, [map])
+  const changed = structuredClone(view.data)
+  changed.nodeData.topic = 'Revised'
+  expect(view.change(changed)?.data.nodeData.children).toEqual([])
+  changed.nodeData.topic = 'Book'
+  changed.nodeData.children[1]!.children.push({id:'new', topic:'Test', children:[]})
+  expect(() => view.change(changed)).toThrow()
+  changed.nodeData.children.pop()
+  expect(() => view.change(changed)).toThrow()
+})
