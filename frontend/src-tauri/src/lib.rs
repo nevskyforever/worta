@@ -291,7 +291,9 @@ fn poll_external_binding(scope: documents::DocumentScope) -> Result<serde_json::
 }
 
 #[tauri::command]
-fn create_and_bind_word(command: documents::DocumentFileCommand) -> Result<serde_json::Value, String> {
+fn create_and_bind_word(
+    command: documents::DocumentFileCommand,
+) -> Result<serde_json::Value, String> {
     documents::create_and_bind_word(command)
 }
 
