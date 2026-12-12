@@ -250,7 +250,7 @@
   },
   {
     "children": [],
-    "content": "<html><body><h2>Local files on each device</h2><p>Word and Scrivener are attached separately on each device. Paths, selected sources and local checks are not synchronized.</p><p>Export a Word copy first or reattach an existing file. Selecting an existing file compares content without overwriting it. If versions differ, explicitly import Word or write the WORTA version; you can export a separate copy. Compare again if WORTA or the file changed since comparison.</p><p>A missing local file does not delete cloud text or progress. Choose another path explicitly. Word/Scrivener progress changes require confirmation of the comparison. Local links are unavailable on Web; WORTA text remains available.</p></body></html>",
+    "content": "<html><body><h2>Local files on each device</h2><p>Word and Scrivener are attached separately on each device. Paths, selected sources and local checks are not synchronized.</p><p>Export a Word copy first or reattach an existing file. Selecting an existing file compares content without overwriting it. If versions differ, explicitly import Word or write the WORTA version; you can export a separate copy. Compare again if WORTA or the file changed since comparison.</p><p>After syncing, edits to a local text in the worta editor are saved to the linked DOCX if the Word file has stayed unchanged. You can import changes made in Word.</p><p>A missing local file does not delete cloud text or progress. Choose another path explicitly. Word/Scrivener progress changes require confirmation of the comparison. Local links are unavailable on Web; WORTA text remains available.</p></body></html>",
     "key": "local_external_reattachment",
     "title": "Local files on each device"
   }

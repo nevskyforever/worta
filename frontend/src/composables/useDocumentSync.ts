@@ -38,8 +38,14 @@ export function useDocumentSync(scope: DocumentScope) {
     return queued
   }
   async function writeLinkedWord(next = content.value) {
-    if (!documentState.value?.docx_path || documentState.value.expected_heads !== undefined
-      || ['external_proposal','external_import_pending','external_write_pending'].includes(documentState.value.sync_state)) return
+    const linked = documentState.value
+    if (!linked?.docx_path || ['external_proposal','external_import_pending','external_write_pending'].includes(linked.sync_state)) return
+    if (linked.expected_heads !== undefined) {
+      if (currentPlatform() === 'tauri' && linked.sync_state === 'local_changed') {
+        documentState.value = await documentsApi.pollBinding(scope)
+      }
+      return
+    }
     documentState.value = currentPlatform() === 'tauri'
       ? await documentsApi.writeDocxContent(scope, next)
       : await documentsApi.writeDocx(scope, await blobToBase64(await exportDocx(next)))
@@ -60,7 +66,8 @@ export function useDocumentSync(scope: DocumentScope) {
       documentState.value = await (documentState.value?.expected_heads===undefined?documentsApi.save(scope,snapshot):documentsApi.save(scope,snapshot,documentState.value.expected_heads))
       if (writeWord) await writeLinkedWord(snapshot)
       if (announce) announceDataChange('projects')
-      status.value = 'Сохранено'
+      status.value = documentState.value?.sync_state === 'external_proposal'
+        ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
     })
   }
   function saveAndRecord(requestedContent = content.value): Promise<DocumentProgressResult> {
@@ -73,7 +80,8 @@ export function useDocumentSync(scope: DocumentScope) {
       const result = await (documentState.value?.expected_heads===undefined?documentsApi.recordProgress(scope,snapshot):documentsApi.recordProgress(scope,snapshot,documentState.value.expected_heads))
       if (result.document) documentState.value = result.document
       await writeLinkedWord(snapshot)
-      status.value = 'Сохранено'
+      status.value = documentState.value?.sync_state === 'external_proposal'
+        ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
       return result
     })
   }

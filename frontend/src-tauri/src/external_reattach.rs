@@ -206,6 +206,9 @@ pub(super) fn resolve(
             if !handled {
                 tx.execute("UPDATE documents SET content_json=?1,revision=revision+1,updated_at=?2 WHERE id=?3",params![doc["content_json"].to_string(),now(),id]).map_err(|e|e.to_string())?;
             }
+            if !handled {
+                e["head"] = evidence(&tx, p, &id)?;
+            }
             e["action"] = serde_json::json!("import");
             e["semantic_hash"] =
                 serde_json::json!(sha256(doc["content_json"].to_string().as_bytes()));
@@ -223,55 +226,76 @@ pub(super) fn resolve(
             tx.commit().map_err(|e| e.to_string())?;
         }
         "cloud" => {
-            let bytes = build_docx(&e["head"]["document"]["content_json"])?;
-            e["action"] = serde_json::json!("write");
-            e["output_hash"] = serde_json::json!(sha256(&bytes));
-            store(&tx, &id, &e, "external_write_pending", &source.hash)?;
+            let bytes = prepare_write(&tx, &id, &mut e)?;
             tx.commit().map_err(|e| e.to_string())?;
-            let tx = db
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(|e| e.to_string())?;
-            if evidence(&tx, p, &id)? != e["head"] {
-                return err("external_head_stale");
-            }
-            let current_path: String = tx
-                .query_row(
-                    "SELECT external_path FROM document_bindings WHERE document_id=?1 AND binding_type='word'",
-                    [&id],
-                    |row| row.get(0),
-                )
-                .map_err(|_| "external_binding_stale")?;
-            if current_path != selected || local_evidence(&tx, &id)? != e {
-                return err("external_binding_stale");
-            }
-            if read_stable_source(&path)?.hash != source.hash {
-                return err("external_hash_stale");
-            }
-            atomic_write_guarded(&path, &bytes, Some(&source.hash))?;
-            let actual = read_stable_source(&path)?.hash;
-            if actual != sha256(&bytes) {
-                return err("external_write_unverified");
-            }
-            e["external_hash"] = serde_json::json!(actual);
-            store(&tx, &id, &e, "synced", &actual)?;
-            tx.commit().map_err(|e| e.to_string())?;
+            finish_write(db, p, &id, &path, &mut e, &bytes)?;
         }
         _ => return err("external_invalid_choice"),
     }
     document_row(db, p, s)?.ok_or_else(|| "document_missing".into())
 }
-/// Polling may complete proven crash recovery, but never imports or writes.
+fn prepare_write(tx: &Connection, id: &str, e: &mut Value) -> Result<Vec<u8>, String> {
+    let bytes = build_docx(&e["head"]["document"]["content_json"])?;
+    let source_hash = e["external_hash"]
+        .as_str()
+        .ok_or("external_invalid_evidence")?
+        .to_owned();
+    e["action"] = serde_json::json!("write");
+    e["output_hash"] = serde_json::json!(sha256(&bytes));
+    store(tx, id, e, "external_write_pending", &source_hash)?;
+    Ok(bytes)
+}
+
+fn finish_write(
+    db: &mut Connection,
+    p: &str,
+    id: &str,
+    path: &Path,
+    e: &mut Value,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if evidence(&tx, p, id)? != e["head"] {
+        return err("external_head_stale");
+    }
+    let current_path: String = tx
+        .query_row(
+            "SELECT external_path FROM document_bindings WHERE document_id=?1 AND binding_type='word'",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|_| "external_binding_stale")?;
+    if current_path != path.to_string_lossy() || local_evidence(&tx, id)? != *e {
+        return err("external_binding_stale");
+    }
+    let source_hash = e["external_hash"]
+        .as_str()
+        .ok_or("external_invalid_evidence")?;
+    atomic_write_guarded(path, bytes, Some(source_hash))?;
+    let actual = read_stable_source(path)?.hash;
+    if e["output_hash"].as_str() != Some(&actual) {
+        return err("external_write_unverified");
+    }
+    e["external_hash"] = serde_json::json!(actual);
+    store(&tx, id, e, "synced", &actual)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// Reconcile a local edit against the last verified Word bytes. A changed
+/// Word file or an unresolved comparison still requires a user decision.
 pub(super) fn poll(db: &mut Connection, p: &str, s: Option<&str>) -> Result<Value, String> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let id = document_id_for_scope(&tx, p, s)?;
     let mut e = local_evidence(&tx, &id)?;
-    let (path, state): (String, String) = tx
+    let (path, state, last_synced_hash): (String, String, Option<String>) = tx
         .query_row(
-            "SELECT external_path,sync_state FROM document_bindings WHERE document_id=?1",
+            "SELECT external_path,sync_state,last_synced_hash FROM document_bindings WHERE document_id=?1 AND binding_type='word'",
             [&id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(|_| "external_reattach_required")?;
     let source = match read_stable_source(Path::new(&path)) {
@@ -286,8 +310,29 @@ pub(super) fn poll(db: &mut Connection, p: &str, s: Option<&str>) -> Result<Valu
             return err("external_source_missing");
         }
     };
-    let parsed = parse_docx(&source.bytes)?.0;
     let head = evidence(&tx, p, &id)?;
+    if state == "local_changed"
+        && last_synced_hash.as_deref() == Some(&source.hash)
+        && e["external_hash"].as_str() == Some(&source.hash)
+        && e["head"]["document"]["content_json"] != head["document"]["content_json"]
+        && !connected(&tx, p)?
+        && !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cloud_document_project_consent WHERE project_id=?1 UNION SELECT 1 FROM cloud_document_migrations WHERE project_id=?1 AND entity_id=?2)",
+            params![p, id],
+            |row| row.get::<_, bool>(0),
+        ).map_err(|e| e.to_string())?
+    {
+        let target = canonical_existing_file(&path, "Word").map_err(|_| "external_source_missing")?;
+        if target.to_string_lossy() != path {
+            return err("external_binding_stale");
+        }
+        e["head"] = head;
+        let bytes = prepare_write(&tx, &id, &mut e)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        finish_write(db, p, &id, &target, &mut e, &bytes)?;
+        return document_row(db, p, s)?.ok_or_else(|| "document_missing".into());
+    }
+    let parsed = parse_docx(&source.bytes)?.0;
     if matches_written_version(&e, &head, &source.hash) {
         let hash_changed = e["external_hash"].as_str() != Some(&source.hash);
         e["external_hash"] = serde_json::json!(source.hash);
@@ -577,11 +622,41 @@ mod tests {
         assert_eq!(reopened["content"], content);
         assert_eq!(fs::read(&word).unwrap(), bytes);
 
-        fs::write(&word, &other_bytes).unwrap();
+        content["content"][0]["content"][0]["text"] = serde_json::json!("Next editor revision");
+        db.execute(
+            "UPDATE documents SET content_json=?1,revision=revision+1",
+            [content.to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE document_bindings SET sync_state='local_changed'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(poll(&mut db, "p", None).unwrap()["sync_state"], "synced");
+        let updated_bytes = fs::read(&word).unwrap();
         assert_eq!(
-            poll(&mut db, "p", None).unwrap()["sync_state"],
-            "external_proposal"
+            parse_docx(&updated_bytes).unwrap().0["content"][0]["content"][0]["text"],
+            "Next editor revision"
         );
+        assert_eq!(poll(&mut db, "p", None).unwrap()["sync_state"], "synced");
+
+        content["content"][0]["content"][0]["text"] = serde_json::json!("Independent editor edit");
+        db.execute(
+            "UPDATE documents SET content_json=?1,revision=revision+1",
+            [content.to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE document_bindings SET sync_state='local_changed'",
+            [],
+        )
+        .unwrap();
+        fs::write(&word, &other_bytes).unwrap();
+        let conflict = poll(&mut db, "p", None).unwrap();
+        assert_eq!(conflict["sync_state"], "external_proposal");
+        assert_eq!(conflict["content"], content);
+        assert_eq!(fs::read(&word).unwrap(), other_bytes);
         drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

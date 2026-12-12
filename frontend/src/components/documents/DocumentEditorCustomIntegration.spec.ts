@@ -168,6 +168,14 @@ describe('DocumentEditorView custom editor integration', () => {
     expect(wrapper.find('.local-word-binding').exists()).toBe(false)
     await vi.advanceTimersByTimeAsync(5000)
     expect(wrapper.find('.local-word-binding').exists()).toBe(false)
+
+    vi.mocked(documentsApi.save).mockResolvedValue({ ...synced, sync_state: 'local_changed' })
+    const editor = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
+    editor.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Следующая правка' }] }] }, true)
+    vi.mocked(documentsApi.pollBinding).mockClear()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(documentsApi.pollBinding).toHaveBeenCalledOnce()
+    expect(wrapper.find('.local-word-binding').exists()).toBe(false)
     wrapper.unmount()
   })
 
