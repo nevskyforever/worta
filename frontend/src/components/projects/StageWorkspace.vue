@@ -18,6 +18,9 @@ const props = withDefaults(defineProps<{
   busy: boolean
   sharing?: boolean
   streaksEnabled?: boolean
+  cloud?: boolean
+  allowAdd?: boolean
+  unknownTotals?: string[]
   stageSort?: StageSort
 }>(), { sharing: false, streaksEnabled: false, stageSort: 'manual' })
 
@@ -159,6 +162,7 @@ function startStagePointer(event: PointerEvent, stage: Project): void {
   window.addEventListener('pointercancel', finishStagePointer)
 }
 function openContext(event: MouseEvent, stage: Project): void {
+  if (props.cloud) return
   contextStage.value = stage
   contextPosition.value = { x: event.clientX, y: event.clientY }
 }
@@ -250,7 +254,7 @@ onBeforeUnmount(() => {
           </select>
         </label>
         <button
-          v-if="sort === 'manual' && !readOnly"
+          v-if="sort === 'manual' && !readOnly && !cloud"
           class="stage-order-toggle"
           type="button"
           :disabled="busy"
@@ -260,7 +264,7 @@ onBeforeUnmount(() => {
           <span v-if="!stageOrderEditing" aria-hidden="true">✎</span>
           {{ stageOrderEditing ? t('Сохранить') : t('Изменить') }}
         </button>
-        <button v-if="!readOnly" class="nf-button nf-button--secondary" type="button" :disabled="busy || stageOrderEditing" @click="emit('add')">
+        <button v-if="!readOnly && (!cloud || (allowAdd && project.stages.length))" :data-testid="cloud ? 'create-stage' : undefined" class="nf-button nf-button--secondary" type="button" :disabled="busy || stageOrderEditing" @click="emit('add')">
           <IonIcon :icon="addOutline" aria-hidden="true" />{{ addButtonLabel }}
         </button>
       </div>
@@ -292,13 +296,13 @@ onBeforeUnmount(() => {
             <div>
               <h3>{{ stage.name }}</h3>
               <span v-if="stage.status === 'завершен'" class="stage-completed">{{ t('Завершён') }}</span>
-              <p><AnimatedNumber :value="stage.total" :digits="fractionDigits" /> / <template v-if="stage.infinite || stage.goal === null">{{ t('Без лимита') }}</template><AnimatedNumber v-else :value="stage.goal" :digits="fractionDigits" /></p>
+              <p><template v-if="unknownTotals?.includes(stage.id)">—</template><AnimatedNumber v-else :value="stage.total" :digits="fractionDigits" /> / <template v-if="stage.infinite || stage.goal === null">{{ t('Без лимита') }}</template><AnimatedNumber v-else :value="stage.goal" :digits="fractionDigits" /></p>
               <StreakBadge v-if="showStageStreak(stage)" class="stage-streak" :length="stage.streak_length" :status="stage.streak_status" scope="stage" compact />
             </div>
-            <ProgressRing :value="sharedProject && stage.infinite ? 100 : stageProgress(stage)" :infinite="stage.infinite" :full="sharedProject && stage.infinite" :label="`${t(sharedProject ? 'Прогресс источника' : 'Прогресс этапа')} ${stage.name}`" />
+            <ProgressRing v-if="!unknownTotals?.includes(stage.id)" :value="sharedProject && stage.infinite ? 100 : stageProgress(stage)" :infinite="stage.infinite" :full="sharedProject && stage.infinite" :label="`${t(sharedProject ? 'Прогресс источника' : 'Прогресс этапа')} ${stage.name}`" />
           </div>
         </button>
-        <div class="stage-actions">
+        <div v-if="!unknownTotals?.includes(stage.id)" class="stage-actions">
           <button
             v-if="stageOrderEditing"
             class="stage-drag-handle"
@@ -318,7 +322,7 @@ onBeforeUnmount(() => {
 
     <div v-else class="stages-empty">
       <p>{{ sharedProject ? t('Подключите первый источник синхронизации.') : t('Разбейте рукопись на главы или другие рабочие этапы.') }}</p>
-      <button v-if="!readOnly" class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="emit('add')"><IonIcon :icon="addOutline" aria-hidden="true" />{{ emptyActionLabel }}</button>
+      <button v-if="!readOnly && (!cloud || allowAdd)" :data-testid="cloud ? 'create-stage' : undefined" class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="emit('add')"><IonIcon :icon="addOutline" aria-hidden="true" />{{ emptyActionLabel }}</button>
     </div>
 
     <ContextActionMenu :open="contextStage !== null" :x="contextPosition.x" :y="contextPosition.y" :label="contextStage ? `${t(sharedProject ? 'Действия источника' : 'Действия этапа')}: ${contextStage.name}` : ''" :actions="contextActions" @close="contextStage = null" @select="selectContextAction" />

@@ -13,8 +13,8 @@ const initialCursor=fixture.items.length
 try {
   vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } }); await vite.listen()
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
-  const launch = async (profilePath = profile) => {
-    context = await chromium.launchPersistentContext(profilePath, { headless: true })
+  const launch = async (profilePath = profile, locale = 'en-US') => {
+    context = await chromium.launchPersistentContext(profilePath, { headless: true, locale })
     await context.route(url => url.pathname.startsWith('/api/'), async route => {
       const request = route.request(), url = new URL(request.url())
       if (request.method() === 'PUT' && url.pathname.includes('capabilities') || url.pathname.endsWith('/ack') || url.pathname.startsWith('/api/v1/sync/devices/')) {
@@ -199,7 +199,7 @@ try {
   assert.deepEqual(await snapshot(page),accepted)
   async function openWriter() {
     await context.close()
-    page = await launch()
+    page = await launch(profile, 'ru-RU')
     page.on('console', message => { if (message.text().startsWith('Progress save rejected:')) console.error(message.text()) })
     await page.evaluate(async project => {
       const session = harness.realSession()
@@ -212,12 +212,32 @@ try {
       })
       harness.mountProgressWorkspace(session, project)
     }, fixture.project)
-    if (fixture.stageId) await page.locator(`[data-stage-id="${fixture.stageId}"]`).click()
+    if (fixture.stageId) await page.locator(`[data-stage-id="${fixture.stageId}"] .stage-open-button`).click()
     const view = page.getByTestId('cloud-progress-read')
     await view.locator('form input').waitFor()
     return view
   }
   let writer = await openWriter()
+  assert.equal(await page.locator('.metric-card').count(), 13)
+  const days = await page.locator('.timeline-row').count()
+  assert.ok(days > 0)
+  await page.locator(days === 1 ? '.progress-chart circle' : '.progress-chart polyline').waitFor()
+  assert.equal(await writer.locator('.history-table tbody tr:first-child td:first-child').innerText(),
+    await page.locator('.timeline-row:last-child span').first().innerText())
+  assert.ok(await writer.locator('.history-table tbody tr').count() > 0)
+  if (process.env.WORTA_TEST_SCREENSHOTS && fixture.stageId) {
+    await page.setViewportSize({width: 1088, height: 2850})
+    await page.evaluate(async () => {
+      await import('/src/theme/tokens.css')
+      await import('/src/theme/global.css')
+      document.documentElement.dataset.theme = 'dark'
+    })
+    await page.locator('.timeline-layout').scrollIntoViewIfNeeded()
+    await page.locator('.timeline-bars--visible').waitFor({timeout: 5000})
+    for (const [section, name] of [['.progress-workspace', 'history'], ['.statistics-workspace', 'statistics']]) {
+      await page.locator(section).screenshot({path: `${process.env.WORTA_TEST_SCREENSHOTS}/${name}.png`, animations: 'disabled'})
+    }
+  }
   await writer.locator('form input').fill('550')
   await writer.locator('form button').click()
   await Promise.race([

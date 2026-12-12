@@ -18,7 +18,7 @@ try {
     await vite.listen()
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
-  const launch = async (profilePath, viewport = { width: 1280, height: 900 }) => {
+  const launch = async (profilePath, viewport = { width: 1920, height: 980 }) => {
     const browser = process.env.WORTA_TEST_BROWSER === 'webkit' ? webkit : chromium
     context = await browser.launchPersistentContext(profilePath, { headless: true, viewport })
     const page = await context.newPage()
@@ -94,13 +94,13 @@ try {
       const code = await panel.locator('[data-read-code]').first().getAttribute('data-read-code', {timeout: 1000}).catch(() => null)
       throw new Error('Project recovery failed: ' + (code ?? new URL(pageToUse.url()).pathname), {cause: error})
     })
-    assert.equal(await notes.locator('h3').first().innerText(), fixture.expectedProjectName)
+    assert.equal(await notes.locator('.detail-header h1').innerText(), fixture.expectedProjectName)
     const stages = panel.locator('[data-stage-id]')
     assert.equal(await stages.count(), fixture.stages?.length ?? 1)
     if (fixture.stages?.length) {
       const ids = await stages.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-stage-id')))
       assert.deepEqual(ids, fixture.stages)
-      await panel.locator(`[data-stage-id="${fixture.stageId ?? fixture.stages[0]}"]`).click()
+      await panel.locator(`[data-stage-id="${fixture.stageId ?? fixture.stages[0]}"] .stage-open-button`).click()
     }
     const navigation = pageToUse.locator(pageToUse.viewportSize().width < 600 ? '.mobile-navigation' : '#primary-navigation')
     const chooseSection = async section => {
@@ -150,7 +150,7 @@ try {
     await card.locator('[data-cloud-project-id]').getByText('Companion project', {exact:true}).waitFor({timeout:8000})
       .catch(async () => { throw new Error(await card.innerText()) })
     const panel = await open(card, fixture.mixedAccount)
-    await panel.getByRole('button', {name:'Revised stage', exact:true}).click({timeout:8000})
+    await panel.getByRole('button', {name:/Revised stage$/}).click({timeout:8000})
     await panel.locator('[data-panel="notes"]').click()
     await panel.getByText('Updated note body', {exact:true}).waitFor({timeout:5000})
     await panel.getByTestId('cloud-project-notes-select').click()
@@ -159,7 +159,8 @@ try {
     await panel.locator('.tiptap').getByText('Web revision').waitFor({timeout:5000})
   } else if (fixture.writingReward) {
     const panel = await open(await unlock(page), fixture.writingReward)
-    await panel.getByRole('button', {name:'Web chapter', exact:true}).click({timeout:8000})
+    await panel.getByRole('button', {name:/Web chapter$/}).click({timeout:8000})
+    await panel.locator('[data-panel="game"]').click()
     const rewards = panel.locator('[data-game-event]')
     await rewards.first().waitFor({timeout:8000})
     if (await rewards.count() !== 1) throw new Error('Expected exactly one writing reward')
@@ -188,7 +189,7 @@ try {
     await shop.locator('button').first().click({timeout:8000})
     await panel.getByTestId('cloud-game-coins').filter({hasText:'51'}).waitFor({timeout:8000})
     await page.locator('a[href="/cloud?section=texts"]:visible').first().click()
-    await panel.getByRole('button', {name:'Web chapter', exact:true}).click({timeout:8000})
+    await panel.getByRole('button', {name:/Web chapter$/}).click({timeout:8000})
     await panel.locator('[data-panel="texts"]').click()
     await panel.locator('[data-document-id]').click()
     await panel.locator('.tiptap').getByText('From Desktop').waitFor({timeout:6000})
@@ -225,7 +226,7 @@ try {
     await context.close()
     page = await launch(profile + '-fresh')
     const fresh = await open(await unlock(page), id)
-    await fresh.getByRole('button', {name:'Web chapter', exact:true}).click({timeout:8000})
+    await fresh.getByRole('button', {name:/Web chapter$/}).click({timeout:8000})
     await fresh.locator('[data-panel="texts"]').click()
     await fresh.locator('[data-document-id]').click()
     await fresh.locator('.tiptap').getByText('From Chromium').waitFor()
@@ -299,7 +300,7 @@ try {
       assert.equal(await panel.getByRole('alert').count(), 0)
       await card.getByTestId('cloud-project-switch').selectOption(secondId)
       await card.getByTestId('cloud-project-metadata').getByRole('heading', { name: secondName }).waitFor()
-      await card.getByTestId('cloud-project-metadata').getByText('65432', { exact: true }).waitFor()
+      await card.getByTestId('cloud-project-metadata').locator('.progress-hero strong').filter({ hasText: /65[\s,.]?432/ }).waitFor()
       if (edit) {
         await panel.getByTestId('edit-project').click()
         const plan = panel.getByTestId('project-plan')
@@ -307,19 +308,41 @@ try {
         await plan.locator('button[type="submit"]').click()
         await plan.waitFor({state:'detached',timeout:10000})
       }
-      await card.getByTestId('cloud-project-metadata').getByText('321', {exact:true}).waitFor()
+      await card.getByTestId('cloud-project-metadata').locator('.fact-card strong').filter({hasText: /321/}).waitFor()
       if (edit) {
-        for (const [action, title] of [['create-stage', 'First stage'], ['edit-stage', 'First revision'], ['create-stage', 'Second stage']]) {
+        for (const [action, title] of [['create-stage', 'First stage'], ['edit-stage', 'First revision'], ['create-stage', 'Second stage'], ['create-stage', 'Third stage']]) {
+          if (action === 'create-stage' && title !== 'First stage') await panel.getByTestId('cloud-project-notes-select').click()
           await panel.getByTestId(action).click()
           const stage = panel.getByTestId('stage-editor')
           await stage.locator('input').first().fill(title)
+          await stage.locator('input[type="number"]').last().fill('16000')
           await stage.locator('button[type="submit"]').click()
           await stage.waitFor({state:'detached',timeout:10000})
         }
       }
-      await panel.getByRole('button', {name:'First revision',exact:true}).waitFor()
-      await panel.getByRole('button', {name:'Second stage',exact:true}).waitFor()
+      if (await panel.getByTestId('cloud-project-notes-select').count()) await panel.getByTestId('cloud-project-notes-select').click()
+      await panel.locator('.stage-open-button').filter({hasText:'First revision'}).waitFor()
+      await panel.locator('.stage-open-button').filter({hasText:'Second stage'}).waitFor()
+      await panel.locator('.stage-open-button').filter({hasText:'Third stage'}).waitFor()
+      if (edit) {
+        await page.locator('.sidebar-toggle[aria-expanded="true"]').click()
+        await page.waitForFunction(() => {
+          const main = document.querySelector('#main-content').getBoundingClientRect()
+          const hero = document.querySelector('.progress-hero').getBoundingClientRect()
+          const cards = [...document.querySelectorAll('.stage-card')]
+          return main.left === 76 && Math.abs(main.left + main.right - hero.left - hero.right) < 3 && hero.width === 1088
+            && cards.length === 3 && cards.every(card => card.offsetTop === cards[0].offsetTop)
+        }, null, {timeout: 5000})
+      }
       await capture(edit ? 'project' : 'mobile')
+      if (edit) {
+        const share = panel.locator('.project-actions .progress-share-menu')
+        await share.locator('button').first().click()
+        const download = page.waitForEvent('download', {timeout: 8000})
+        await share.locator('button').last().click()
+        assert.match((await download).suggestedFilename(), /[.]png$/i)
+        await page.locator('.sidebar-toggle').click()
+      }
       await card.getByTestId('cloud-project-back').click()
       assert.equal(await card.locator(`[data-cloud-project-id="${secondId}"]`).evaluate(button => button === document.activeElement), true)
       assert.ok(!(await card.getByTestId('server-cloud-project-catalog').innerText()).includes(id))
@@ -327,6 +350,7 @@ try {
     await card.locator('textarea[readonly] + button').click()
     await card.locator('textarea[readonly]').waitFor({ state: 'detached' })
     await page.locator('.sidebar-controls select').last().selectOption('dark')
+    await page.locator('.sidebar-controls select').first().selectOption('ru')
     await verifyEmpty(true)
     const goTo = async section => {
       await page.locator(`a[href="/cloud?section=${section}"]:visible`).first().click()

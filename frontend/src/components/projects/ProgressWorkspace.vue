@@ -14,6 +14,7 @@ const props = withDefaults(
   defineProps<{
     project: Project
     busy: boolean
+    readOnly?: boolean
     submitting?: boolean
     fixedStageId?: string | null
     syncs?: SyncSummary[]
@@ -45,7 +46,7 @@ const selectedEntity = computed<Project>(() => {
 })
 const sharedProject = computed(() => props.project.name === 'Общий проект')
 const lifecycleReadOnly = computed(
-  () => sharedProject.value
+  () => props.readOnly || sharedProject.value
     || props.project.status === 'завершен'
     || selectedEntity.value.status === 'завершен',
 )
@@ -111,7 +112,7 @@ watch(
       </div>
     </div>
 
-    <p v-if="manualEntryLocked" class="read-only-note">
+    <p v-if="manualEntryLocked && !readOnly" class="read-only-note">
       {{ sharedProject
         ? t('Прогресс Общего проекта обновляется через синхронизацию.')
         : selectedEntity.work_method === 'sync'
@@ -122,7 +123,7 @@ watch(
     </p>
 
     <div class="progress-entry-layout">
-      <form v-if="selectedEntity.work_method === 'manual'" class="progress-entry-form" novalidate @submit.prevent="record">
+      <form v-if="!readOnly && selectedEntity.work_method === 'manual'" class="progress-entry-form" novalidate @submit.prevent="record">
         <div class="progress-entry-heading">
           <h3>{{ t('Новая запись:') }}</h3>
         </div>
@@ -195,7 +196,7 @@ watch(
         </thead>
         <tbody>
           <tr v-for="entry in entries" :key="entry.id">
-            <td>{{ locale.formatDate(entry.created_at) }}</td>
+            <td>{{ locale.formatDate(entry.writing_day ?? entry.created_at) }}</td>
             <td :class="entry.added < 0 ? 'negative-value' : 'positive-value'">
               {{ entry.added > 0 ? '+' : '' }}{{ locale.formatNumber(entry.added, fractionDigits) }}
             </td>
@@ -204,7 +205,7 @@ watch(
               <button
                 class="history-delete"
                 type="button"
-                :aria-label="t('Удалить запись от {date}', { date: locale.formatDate(entry.created_at) })"
+                :aria-label="t('Удалить запись от {date}', { date: locale.formatDate(entry.writing_day ?? entry.created_at) })"
                 :disabled="busy || lifecycleReadOnly"
                 @click="requestRemove(entry)"
               >

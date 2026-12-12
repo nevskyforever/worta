@@ -15,6 +15,14 @@ import NoteCard from '@/components/notes/NoteCard.vue'
 import StatePanel from '@/components/ui/StatePanel.vue'
 import type { MindMapResponse, JsonObject } from '@/types/notes'
 import { onBeforeUnmount, onMounted, ref, computed, defineAsyncComponent, watch } from 'vue'
+import { countTextSymbols } from '@/utils/countTextSymbols'
+import { useProgressExport } from '@/composables/useProgressExport'
+import ProgressShareMenu from '@/components/projects/ProgressShareMenu.vue'
+import ProjectOverview from '@/components/projects/ProjectOverview.vue'
+import ProgressWorkspace from '@/components/projects/ProgressWorkspace.vue'
+import StatisticsWorkspace from '@/components/projects/StatisticsWorkspace.vue'
+import StageWorkspace from '@/components/projects/StageWorkspace.vue'
+import { projectDetail } from '@/platform/web/projectDetail'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import type { BrowserProgressView } from '@/platform/web/progressView'
 import { cloudDocumentForReading, cloudNoteCard, readCloudWorkspaceProject } from '@/platform/web/cloudWorkspaceReader'
@@ -127,7 +135,8 @@ const showNotes = computed(() => panel.value === 'notes')
 const selectedDocument = ref<string | null>(null)
 const stageDocuments = computed(() => recovery.value?.documents?.filter(document => document.stage_id === selectedStage.value) ?? [])
 const selectedStageInfo = computed(() => recovery.value?.stages.find(stage => stage.id === selectedStage.value))
-const settings = computed(() => selectedStageInfo.value ? selectedStageInfo.value.settings : recovery.value?.project)
+const textSymbols = computed(() => Object.fromEntries(stageDocuments.value.map(doc =>
+  [doc.stage_id ?? props.projectId, countTextSymbols(doc.content_json)])))
 const selectedMap = computed(() => recovery.value?.maps?.find(map => map.project_id === props.projectId && map.stage_id === selectedStage.value))
 const mapAnnotations = computed(() => Object.entries(selectedMap.value?.annotations ?? {}).map(([node, value]) => ({ node, ...(value as { title: string; tags: string[]; checklist: { id: string; text: string; checked: boolean }[] }) })))
 const projectMap = computed<MindMapResponse | null>(() => {
@@ -163,6 +172,14 @@ function selectStage(id: string | null): void {
 }
 const recoveryError = ref(false)
 const recovery = ref<Awaited<ReturnType<BrowserCloudAccountSession['readRecoveryProject']>> | null>(null)
+const detail = computed(() => props.workspace && recovery.value && showProject.value
+  ? projectDetail(recovery.value, !!result.value?.planHead && !result.value.nativeBootstrap) : null)
+const entity = computed(() => detail.value?.project.stages.find(stage => stage.id === selectedStage.value) ?? detail.value?.project)
+const current = computed(() => recovery.value?.progress?.find(chain => chain.stage_id === selectedStage.value))
+const { sharingProgress, exportProgress } = useProgressExport(() => detail.value?.project)
+const statsId = ref('')
+watch(selectedStage, () => { statsId.value = '' })
+const statistics = computed(() => detail.value?.statistics(selectedStage.value ?? statsId.value))
 function displayWebProject(read: BrowserCloudProjectRead) {
   result.value = read
   const { metadata, materials } = read
@@ -387,9 +404,9 @@ async function openRecovery(): Promise<void> {
     const value = opened.project
     if (!active.signal.aborted && props.session.status === 'unlocked') {
       recovery.value = value
-      const remembered = hadRecovery ? priorSelection : rememberedStage()
+      const remembered = hadRecovery ? priorSelection : props.workspace && showProject.value ? null : rememberedStage()
       selectedStage.value = remembered === null || value.stages.some(stage => stage.id === remembered)
-        ? remembered! : value.games?.some(game=>game.event.header.stage_id===null) || value.progress?.some(progress => progress.stage_id === null) || value.notes.some(note => note.stage_id === null) || value.documents?.some(document => document.stage_id === null) || value.maps?.some(map => map.project_id === props.projectId && map.stage_id === null) ? null : value.stages[0]?.id ?? null
+        ? remembered! : props.workspace ? null : value.games?.some(game=>game.event.header.stage_id===null) || value.progress?.some(progress => progress.stage_id === null) || value.notes.some(note => note.stage_id === null) || value.documents?.some(document => document.stage_id === null) || value.maps?.some(map => map.project_id === props.projectId && map.stage_id === null) ? null : value.stages[0]?.id ?? null
       selectedDocument.value = value.documents?.some(document => document.id === priorDocument && document.stage_id === selectedStage.value) ? priorDocument : null
       rememberStage()
       if (props.workspace && props.session.materialCapabilities && Number.isSafeInteger(value.cursor)) {
@@ -447,7 +464,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <button type="button" class="nf-button nf-button--secondary" :disabled="publishing" @click="stageDraft = null">{{ t('Отмена') }}</button>
       </div>
     </form>
-    <article v-else-if="result && !editing && !gameOnly" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
+    <article v-else-if="result && !editing && !gameOnly && (!detail || planDraft)" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
       <h3>{{ result.metadata.name }}</h3>
       <form v-if="planDraft" data-testid="project-plan" class="cloud-reader__panel" @submit.prevent="publishPlan">
         <label>{{ t('Название') }} <input v-model="planDraft.name" required maxlength="512" :disabled="publishing" /></label>
@@ -478,18 +495,52 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </dl>
     </article>
     <article v-if="recovery && !stageDraft && !planDraft" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-notes">
-      <h3 v-if="!result && !gameOnly">{{ recovery.project.name }}</h3>
+      <h3 v-if="!result && !gameOnly && !detail">{{ recovery.project.name }}</h3>
       <BrowserMaterialEditor v-if="editing" :key="editing.eventId" :initial="editing" :saving="publishing" :failed="failed"
         @save="publish" @cancel="editing = null" />
       <template v-else>
-      <button v-if="workspace && (!result || gameOnly || !result.planHead)" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
-      <p v-if="workspace && !gameOnly && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
-      <nav v-if="!gameOnly && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
+      <button v-if="workspace && !detail && (!result || gameOnly || !result.planHead)" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
+      <p v-if="workspace && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
+      <nav v-if="!gameOnly && !detail && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
         <button class="nf-button nf-button--secondary" type="button" :aria-pressed="selectedStage === null" data-testid="cloud-project-notes-select" @click="selectStage(null)">{{ stageLabels[locale.language].project }}</button>
         <button v-for="stage in recovery.stages" :key="stage.id" class="nf-button nf-button--secondary" type="button" :data-stage-id="stage.id" :aria-pressed="selectedStage === stage.id" @click="selectStage(stage.id)">{{ stage.name }}</button>
         <button v-if="writable.stage && (!result?.nativeBootstrap || result.structure)" class="nf-button" data-testid="create-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage() : editStage(true)">+ {{ t('Добавить этап') }}</button>
         <button v-if="writable.stage && selectedStageInfo" class="nf-button nf-button--secondary" data-testid="edit-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo?.id) : editStage(false)">{{ t('Изменить') }}</button>
       </nav>
+      <p v-if="result && showTexts && !writable.document">{{ t('Для публикации документов все зарегистрированные устройства должны поддерживать синхронизацию документов.') }}</p>
+      <p v-if="result && showNotes && !writable.note">{{ t('Для публикации заметок все подключённые устройства должны поддерживать новый формат заметок.') }}</p>
+      <p v-if="result && panel === 'maps' && !writable.map">{{ t('Для публикации карт все зарегистрированные устройства должны поддерживать синхронизацию карт.') }}</p>
+      <div v-if="detail && entity" data-testid="cloud-project-metadata">
+        <button v-if="selectedStage" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-notes-select" @click="selectStage(null)">← {{ detail.project.name }}</button>
+        <div :data-testid="current ? 'cloud-progress-read' : undefined">
+          <ProjectOverview :project="detail.project" :detail-entity="entity" cloud :is-shared-project="detail.project.name === 'Общий проект'"
+            :unknown-total="detail.unknown.includes(entity.id)">
+            <nav class="cloud-reader__stages project-actions" :aria-label="t('Действия проекта')">
+              <ProgressShareMenu v-if="!detail.unknown.includes(entity.id)"
+                :label="t('Поделиться прогрессом «{name}»', { name: entity.name })"
+                :title="entity.infinite ? t('Для проекта без цели нельзя создать картинку прогресса') : undefined"
+                :busy="sharingProgress" :disabled="entity.infinite"
+                @copy="exportProgress(entity, 'clipboard', selectedStage ? detail.project.name : undefined)"
+                @save="exportProgress(entity, 'download', selectedStage ? detail.project.name : undefined)" />
+              <button v-if="!selectedStage && result?.planHead && !result.nativeBootstrap && writable.stage" class="nf-button nf-button--secondary" type="button" data-testid="edit-project" @click="editPlan">{{ t('Изменить') }}</button>
+              <button v-if="selectedStageInfo && writable.stage" class="nf-button nf-button--secondary" type="button" data-testid="edit-stage" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo.id) : editStage(false)">{{ t('Изменить') }}</button>
+              <button class="nf-button nf-button--secondary" type="button" data-testid="cloud-project-refresh" :disabled="progressSaving" @click="openRecovery">{{ t('Обновить') }}</button>
+            </nav>
+          </ProjectOverview>
+          <p v-if="result?.empty" class="cloud-reader__notice" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</p>
+          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :busy="progressSaving" :unknown-totals="detail.unknown"
+            :sharing="sharingProgress" @copy="exportProgress($event, 'clipboard', detail.project.name)"
+            @save="exportProgress($event, 'download', detail.project.name)"
+            :allow-add="writable.stage && (!result?.nativeBootstrap || !!result.structure)"
+            @add="result ? editWebStage() : editStage(true)" @open="selectStage($event.id)" />
+          <ProgressWorkspace v-if="(current || (entity.work_method === 'app' && stageDocuments.length && !detail.unknown.includes(entity.id))) && (selectedStage || !recovery.stages.length)" :key="entity.id" :project="detail.project"
+            :busy="progressSaving" :submitting="progressSaving" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!progressWritable || !current"
+            :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"
+            @record="current && saveProgress(current, {total: $event.new_total})" @remove="current && saveProgress(current, { remove: $event })" />
+        </div>
+        <StatisticsWorkspace v-if="statistics || (!selectedStage && detail.project.stages.length)" v-model:entity-id="statsId" :statistics="statistics"
+          :project="detail.project" :fixed-stage-id="selectedStage" />
+      </div>
       <nav v-if="workspace && !gameOnly" class="cloud-reader__stages" :aria-label="selectedStageInfo?.name ?? recovery.project.name" data-testid="cloud-materials">
         <button v-for="(label, item) in panels" :key="item" type="button"
           class="nf-button nf-button--secondary" :aria-pressed="panel === item" :data-panel="item" @click="navigate(item)">
@@ -497,17 +548,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <span v-if="item !== 'project' && item !== 'game'">{{ item === 'texts' ? stageDocuments.length : item === 'notes' ? stageNotes.length : Number(!!selectedMap) }}</span>
         </button>
       </nav>
-      <p v-if="result && showTexts && !writable.document">{{ t('Для публикации документов все зарегистрированные устройства должны поддерживать синхронизацию документов.') }}</p>
-      <p v-if="result && showNotes && !writable.note">{{ t('Для публикации заметок все подключённые устройства должны поддерживать новый формат заметок.') }}</p>
-      <p v-if="result && panel === 'maps' && !writable.map">{{ t('Для публикации карт все зарегистрированные устройства должны поддерживать синхронизацию карт.') }}</p>
-      <template v-if="showProject">
-        <section v-if="workspace && settings && (!result || selectedStageInfo)" class="cloud-reader__panel">
-          <h4 v-if="selectedStageInfo">{{ selectedStageInfo.name }}</h4>
-          <p>{{ t('Цель') }}: {{ settings.infinite || settings.goal == null ? t('Без лимита') : locale.formatNumber(settings.goal, 2) }}</p>
-          <p v-if="unitLabels[settings.unit]">{{ t('Единица прогресса') }}: {{ t(unitLabels[settings.unit]!) }}</p>
-        </section>
-        </template>
-      <template v-if="showProject || panel === 'game'">
+      <template v-if="(!workspace && showProject) || panel === 'game'" >
         <section v-if="panel === 'game' && gameWritable && result && !recovery.accountGame" class="cloud-reader__panel" data-testid="game-empty">
           <button class="nf-button" type="button" data-testid="start-game" :disabled="publishing" @click="tradeItem(0, 'start')">{{ t('Игровой режим') }} · {{ t('Начать') }}</button>
           <p v-if="tradeFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
@@ -537,7 +578,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         </section>
         <BrowserProjectGameRead v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
       </template>
-      <template v-if="showProject">
+      <template v-if="showProject && !workspace">
         <p v-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
         <BrowserProgressRead v-for="value in recovery.progress?.filter(value => value.stage_id === selectedStage)" :key="value.event_id" :value="value"
           :writable="progressWritable && (value.stage_id !== null || !recovery.stages.length)" :busy="progressSaving"
@@ -598,6 +639,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 
 <style scoped src="@/components/game/game-tabs.css"></style>
 <style scoped>
+.project-actions { margin-block: var(--nf-space-5) 3.5rem; }
 .cloud-reader { display: grid; gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }
 .cloud-reader h3, .cloud-reader h4, .cloud-reader h5, .cloud-reader p { margin: 0; }
 .cloud-reader h3 { font: 1.5rem var(--nf-font-serif); }

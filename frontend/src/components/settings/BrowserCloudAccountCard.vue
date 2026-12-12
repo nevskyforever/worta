@@ -524,8 +524,8 @@ watch(status, next => {
 </script>
 
 <template>
-  <section :class="workspacePage ? 'web-projects' : 'settings-card'" aria-labelledby="browser-cloud-account-title" data-testid="browser-cloud-account">
-    <div :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
+  <section :class="workspacePage ? 'web-projects' : 'settings-card'" :aria-label="workspacePage && selectedCloudProject && section === 'project' ? t('Проект') : undefined" :aria-labelledby="workspacePage && selectedCloudProject && section === 'project' ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
+    <div v-if="!workspacePage || !selectedCloudProject || section !== 'project'" :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
       <div>
         <p v-if="workspacePage" class="workspace-eyebrow">{{ t(section === 'game' ? 'Творческая мотивация' : section === 'texts' ? 'Документы' : 'Рабочее пространство') }}</p>
         <h2 id="browser-cloud-account-title">{{ t(workspacePage ? sectionTitles[section ?? 'project'] : 'Зашифрованное рабочее пространство') }}</h2>
@@ -592,9 +592,9 @@ watch(status, next => {
       <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
-      <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail">
+      <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
         <div v-if="section !== 'game'" class="web-projects__actions">
-          <button ref="projectBack" type="button" class="nf-button nf-button--secondary" data-testid="cloud-project-back" @click="showProjects">{{ t('Назад') }}</button>
+          <button ref="projectBack" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-back" @click="showProjects">← {{ t('Все проекты') }}</button>
           <select v-if="cloudProjects && cloudProjects.cloud_project_ids.length > 1" data-testid="cloud-project-switch" :value="selectedCloudProject" :aria-label="t('Выберите проект')"
             @change="openProject(($event.target as HTMLSelectElement).value)">
             <option v-for="(id, index) in cloudProjects.cloud_project_ids" :key="id" :value="id">
@@ -747,7 +747,8 @@ watch(status, next => {
 .browser-cloud-account__catalog { flex-basis: 100%; display: grid; gap: .5rem; padding: 1rem; border: 1px solid var(--nf-color-border); border-radius: .5rem; }
 .browser-cloud-account__catalog-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .browser-cloud-account__catalog h3, .browser-cloud-account__catalog p { margin: 0; }
-.web-projects { display: grid; gap: var(--nf-space-4); }
+.web-projects__detail.opened-project { max-width: 68rem; min-width: 0; margin-inline: auto; gap: var(--nf-space-5); }
+.web-projects { grid-template-columns: minmax(0, 1fr); display: grid; gap: var(--nf-space-4); }
 .web-projects__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--nf-space-3); }
 .web-projects__header h2 { margin: 0; font: 700 clamp(2rem, 4vw, 2.8rem)/1.15 var(--nf-font-serif); }
 .workspace-eyebrow { margin: 0 0 .5rem; color: var(--nf-color-accent); font-size: .75rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }

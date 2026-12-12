@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { countTextSymbols } from '@/utils/countTextSymbols'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
@@ -265,12 +266,6 @@ function repairEditorSnapshot(snapshot: TiptapDocument): void {
     editorApi.setContent(snapshot, false)
     scheduleEditorPositionRestore(true)
   }
-}
-function countTextSymbols(value: unknown): number {
-  if (!value || typeof value !== 'object') return 0
-  const node = value as { text?: unknown; content?: unknown }
-  return (typeof node.text === 'string' ? Array.from(node.text).length : 0)
-    + (Array.isArray(node.content) ? node.content.reduce((total, child) => total + countTextSymbols(child), 0) : 0)
 }
 function setZoom(next: number) {
   zoom.value = Math.min(500, Math.max(70, next))

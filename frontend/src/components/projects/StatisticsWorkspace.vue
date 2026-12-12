@@ -3,11 +3,12 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { IonSpinner } from '@ionic/vue'
 
 import { useLocaleStore } from '@/stores/locale'
+import type { PureStatistics } from '@/core/statistics/types'
 import type { Project, Statistics, StatisticsMetrics, UnitCode } from '@/types/api'
 
 const props = withDefaults(
   defineProps<{
-    statistics?: Statistics | null
+    statistics?: Statistics | PureStatistics | null
     project?: Project | null
     loading?: boolean
     error?: string | null
@@ -60,7 +61,9 @@ function formatMetric(key: MetricKey): string {
     const referenceMonday = new Date(2024, 0, 1 + value.weekday)
     return new Intl.DateTimeFormat(locale.localeTag, { weekday: 'long' }).format(referenceMonday)
   }
-  const value = metrics[key]
+  if (!('current_streak' in metrics) && !metrics.days_since_start
+      && (key === 'days_since_start' || key === 'active_days_percent')) return '—'
+  const value = (metrics as Partial<StatisticsMetrics>)[key]
   if (typeof value !== 'number') return '—'
   if (key === 'total') return formatValue(value, props.statistics?.unit ?? 'symbols')
   if (key === 'average_entries_per_active_day' || key === 'active_days_percent') {
@@ -93,9 +96,13 @@ const cumulativeRange = computed(() => {
   const maximum = Math.max(1, ...values)
   return { minimum, maximum, size: Math.max(1, maximum - minimum) }
 })
+function chartY(total: number) {
+  return 92 - (total - cumulativeRange.value.minimum) / cumulativeRange.value.size * 84
+}
+
 const chartPoints = computed(() => cumulativeTimeline.value.map((item, index, items) => {
   const x = items.length === 1 ? 50 : 4 + index / (items.length - 1) * 92
-  const y = 92 - (item.total - cumulativeRange.value.minimum) / cumulativeRange.value.size * 84
+  const y = chartY(item.total)
   return `${x},${y}`
 }).join(' '))
 
@@ -187,7 +194,9 @@ onBeforeUnmount(() => timelineObserver?.disconnect())
           <svg viewBox="0 0 100 100" role="img" :aria-label="t('График роста общего прогресса')" preserveAspectRatio="none">
             <line x1="4" x2="96" y1="92" y2="92" />
             <line x1="4" x2="4" y1="4" y2="92" />
-            <polyline :points="chartPoints" />
+            <circle v-if="cumulativeTimeline.length === 1" cx="50" :cy="chartY(cumulativeTimeline[0]!.total)"
+              r="0.1" stroke="var(--nf-color-primary)" stroke-width="8" vector-effect="non-scaling-stroke" />
+            <polyline v-else :points="chartPoints" />
           </svg>
           <div class="progress-chart__y-axis" aria-hidden="true">
             <span>{{ formatValue(cumulativeRange.maximum, statistics.unit) }}</span>

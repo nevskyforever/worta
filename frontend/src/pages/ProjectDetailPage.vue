@@ -14,11 +14,9 @@ import {
   archiveOutline,
   arrowBackOutline,
   addOutline,
-  calendarClearOutline,
   checkmarkCircleOutline,
   createOutline,
   documentTextOutline,
-  layersOutline,
   refreshOutline,
   trashOutline,
 } from 'ionicons/icons'
@@ -27,26 +25,18 @@ import ProgressWorkspace from '@/components/projects/ProgressWorkspace.vue'
 import ProjectEditDialog from '@/components/projects/ProjectEditDialog.vue'
 import ProgressShareMenu from '@/components/projects/ProgressShareMenu.vue'
 import StageDialog from '@/components/projects/StageDialog.vue'
-import StreakBadge from '@/components/projects/StreakBadge.vue'
+import ProjectOverview from '@/components/projects/ProjectOverview.vue'
 import StageWorkspace from '@/components/projects/StageWorkspace.vue'
 import type { StageSort } from '@/components/projects/StageWorkspace.vue'
 import StatisticsWorkspace from '@/components/projects/StatisticsWorkspace.vue'
 import StatePanel from '@/components/ui/StatePanel.vue'
-import ProgressBar from '@/components/ui/ProgressBar.vue'
-import AnimatedNumber from '@/components/ui/AnimatedNumber.vue'
-import ProgressRing from '@/components/ui/ProgressRing.vue'
 import { apiErrorMessage } from '@/api/client'
 import { gameApi } from '@/api/game'
 import { integrationsApi } from '@/api/integrations'
 import { documentsApi } from '@/api/documents'
 import { settingsApi } from '@/api/settings'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
-import { useProjectPresentation } from '@/composables/useProjectPresentation'
-import {
-  copyProgressImage,
-  downloadProgressImage,
-  progressShareTitle,
-} from '@/platform/progressShare'
+import { useProgressExport } from '@/composables/useProgressExport'
 import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
 import { progressGameMessages } from '@/utils/gameNotifications'
@@ -85,7 +75,6 @@ const openedStage = computed<Project | null>(() =>
 )
 const detailEntity = computed<Project>(() => openedStage.value ?? project.value)
 const isStageDetail = computed(() => openedStage.value !== null)
-const presentation = useProjectPresentation(detailEntity)
 const isSharedProject = computed(() => project.value.name === 'Общий проект')
 const streaksEnabled = ref(false)
 const gameModeEnabled = ref(false)
@@ -113,7 +102,7 @@ const selectedEntityId = ref(savedSelection?.entityId ?? '')
 const statisticsEntityId = ref(savedSelection?.statisticsEntityId ?? '')
 const actionSuccess = ref<string | null>(null)
 const feedbackArea = ref<'global' | 'progress'>('global')
-const sharingProgress = ref(false)
+const { sharingProgress, exportProgress } = useProgressExport(() => project.value)
 const syncSummaries = ref<SyncSummary[]>([])
 const syncLoading = ref(false)
 const syncRunning = ref(false)
@@ -161,10 +150,6 @@ const canCompleteProject = computed(() => {
     && detailEntity.value.goal !== null
     && detailEntity.value.total >= detailEntity.value.goal
 })
-
-function numberForProject(value: number): string {
-  return locale.formatNumber(value, project.value.unit === 'symbols' ? 0 : 2)
-}
 
 function chooseAvailableEntity(): void {
   if (!store.currentProject) return
@@ -465,58 +450,6 @@ async function deleteProject(): Promise<void> {
   }
 }
 
-type ProgressExportDestination = 'clipboard' | 'download'
-
-async function exportProgress(
-  entity: Project,
-  destination: ProgressExportDestination,
-  parentName?: string,
-): Promise<void> {
-  if (entity.infinite) {
-    notifications.warning(t('Для проекта без цели нельзя создать картинку прогресса'))
-    return
-  }
-  if (sharingProgress.value) return
-
-  sharingProgress.value = true
-  try {
-    const fractionDigits = entity.unit === 'symbols' ? 0 : 2
-    const goalLabel = entity.goal === null
-      ? t('Без лимита')
-      : locale.formatNumber(entity.goal, fractionDigits)
-    const shareTheme: 'light' | 'dark' = document.documentElement.dataset.theme === 'dark'
-      ? 'dark'
-      : 'light'
-    const payload = {
-      title: progressShareTitle(entity.name, parentName),
-      progress: entity.progress,
-      coverImage: project.value.cover_image,
-      statusLabel: t(entity.status === 'активен' ? 'Активен' : entity.status === 'в архиве' ? 'В архиве' : 'Завершён'),
-      progressText: `${locale.formatNumber(entity.total, fractionDigits)} ${locale.formatUnit(entity.unit, entity.total)} / ${goalLabel} ${locale.formatUnit(entity.unit, entity.goal ?? 0)}`,
-      footerLabel: entity.deadline ? locale.formatDate(entity.deadline) : t('Без срока'),
-      footerDetail: parentName || !entity.stages_enabled
-        ? undefined
-        : `${t(isSharedProject.value ? 'Источников' : 'Этапов')}: ${locale.formatNumber(entity.stages.length, 0)}`,
-      theme: shareTheme,
-    }
-    if (destination === 'clipboard') {
-      await copyProgressImage(payload)
-    } else {
-      await downloadProgressImage(payload)
-    }
-    notifications.show(
-      destination === 'clipboard'
-        ? t('Картинка прогресса добавлена в буфер обмена')
-        : t('Картинка прогресса скачана в формате PNG'),
-      'info',
-    )
-  } catch {
-    notifications.error(t('Не удалось создать картинку прогресса.'))
-  } finally {
-    sharingProgress.value = false
-  }
-}
-
 function copyProjectProgress(): Promise<void> {
   return exportProgress(project.value, 'clipboard')
 }
@@ -734,140 +667,103 @@ onBeforeUnmount(() => {
         </StatePanel>
 
         <article v-else-if="store.currentProject" class="project-detail">
-          <header class="detail-header">
-            <div>
-              <p class="detail-status">{{ presentation.statusLabel }}</p>
-              <p v-if="isStageDetail" class="detail-parent">{{ project.name }}</p>
-              <h1>{{ detailEntity.name }}</h1>
+          <ProjectOverview :project="project" :detail-entity="detailEntity" :is-shared-project="isSharedProject"
+            :displayed-streak-entity="displayedStreakEntity" :displayed-streak-scope="displayedStreakScope">
+            <nav class="project-actions" :aria-label="t('Действия проекта')">
+              <button
+                v-if="detailEntity.status !== 'завершен' && selectedSyncEntity.work_method !== 'app'"
+                class="nf-button project-sync-button"
+                type="button"
+                :disabled="syncLoading || syncRunning"
+                @click="synchronizeProject"
+              >
+                <IonSpinner v-if="syncLoading || syncRunning" name="crescent" aria-hidden="true" />
+                <IonIcon v-else :icon="refreshOutline" aria-hidden="true" />
+                {{ isStageDetail && !isSharedProject ? t('Синхронизировать') : selectedSyncConfigured ? t('Синхронизировать сейчас') : t('Подключить источник') }}
+              </button>
+              <button
+                v-if="isSharedProject && !isStageDetail && project.status !== 'завершен'"
+                class="nf-button nf-button--secondary project-add-source-button"
+                type="button"
+                :disabled="store.detailBusy"
+                @click="openStageCreate"
+              >
+                <IonIcon :icon="addOutline" aria-hidden="true" />{{ t('Добавить источник') }}
+              </button>
+              <RouterLink
+                v-if="isStageDetail || !project.stages.length"
+                class="nf-button nf-button--secondary project-notes-button"
+                :to="{
+                  name: 'project-notes',
+                  params: { projectId: project.id },
+                  ...(isStageDetail ? { query: { stageId: detailEntity.id } } : {}),
+                }"
+              >
+                <IonIcon :icon="documentTextOutline" aria-hidden="true" />{{ t('Заметки и карта') }}
+              </RouterLink>
+              <button
+                v-if="canOpenText"
+                class="nf-button nf-button--secondary project-notes-button"
+                type="button"
+                @click="openTextEditor"
+              >
+                <IonIcon :icon="documentTextOutline" aria-hidden="true" />{{ t('Текст') }}
+              </button>
+              <ProgressShareMenu
+                :label="t('Поделиться прогрессом «{name}»', { name: detailEntity.name })"
+                :title="detailEntity.infinite ? t('Для проекта без цели нельзя создать картинку прогресса') : undefined"
+                :busy="sharingProgress"
+                :disabled="detailEntity.infinite"
+                @copy="isStageDetail ? copyStageProgress(detailEntity) : copyProjectProgress()"
+                @save="isStageDetail ? downloadStageProgress(detailEntity) : downloadProjectProgress()"
+              />
+              <button
+                v-if="detailEntity.status !== 'завершен' && !isSharedProject"
+                class="nf-button nf-button--secondary"
+                type="button"
+                :disabled="store.detailBusy"
+                @click="isStageDetail ? openStageEdit(detailEntity) : openProjectEdit()"
+              >
+                <IonIcon :icon="createOutline" aria-hidden="true" />{{ t('Изменить') }}
+              </button>
+              <button
+                v-if="!isStageDetail && project.status !== 'завершен' && !isSharedProject"
+                class="nf-button nf-button--secondary"
+                type="button"
+                :disabled="store.detailBusy"
+                @click="toggleArchive"
+              >
+                <IonIcon :icon="project.status === 'в архиве' ? refreshOutline : archiveOutline" aria-hidden="true" />
+                {{ project.status === 'в архиве' ? t('Вернуть в активные') : t('В архив') }}
+              </button>
+              <button
+                v-if="detailEntity.status !== 'завершен' && !isSharedProject"
+                class="nf-button"
+                type="button"
+                :title="!canCompleteProject ? t('Чтобы завершить проект, сначала достигните его цели.') : undefined"
+                :disabled="store.detailBusy || !canCompleteProject"
+                @click="completeProject"
+              >
+                <IonIcon :icon="checkmarkCircleOutline" aria-hidden="true" />{{ t('Завершить') }}
+              </button>
+              <button
+                v-if="!isSharedProject || isStageDetail"
+                class="nf-button project-delete-button"
+                type="button"
+                :disabled="store.detailBusy"
+                @click="deleteProject"
+              >
+                <IonIcon :icon="trashOutline" aria-hidden="true" />{{ isSharedProject && isStageDetail ? t('Удалить источник') : t('Удалить проект') }}
+              </button>
+            </nav>
+
+            <div v-if="feedbackArea === 'global'" class="action-announcements" aria-live="polite">
+              <p v-if="store.detailActionError" class="action-error" role="alert">
+                {{ store.detailActionError }}
+              </p>
+              <p v-else-if="actionSuccess" class="action-success">{{ actionSuccess }}</p>
             </div>
-            <ProgressRing
-              size="large"
-              :value="isSharedProject && detailEntity.infinite ? 100 : presentation.progress"
-              :infinite="detailEntity.infinite"
-              :full="isSharedProject && detailEntity.infinite"
-              :label="`${t('Прогресс')}: ${isSharedProject && detailEntity.infinite ? '100%' : presentation.progressLabel}`"
-            />
-          </header>
-
-          <nav class="project-actions" :aria-label="t('Действия проекта')">
-            <button
-              v-if="detailEntity.status !== 'завершен' && selectedSyncEntity.work_method !== 'app'"
-              class="nf-button project-sync-button"
-              type="button"
-              :disabled="syncLoading || syncRunning"
-              @click="synchronizeProject"
-            >
-              <IonSpinner v-if="syncLoading || syncRunning" name="crescent" aria-hidden="true" />
-              <IonIcon v-else :icon="refreshOutline" aria-hidden="true" />
-              {{ isStageDetail && !isSharedProject ? t('Синхронизировать') : selectedSyncConfigured ? t('Синхронизировать сейчас') : t('Подключить источник') }}
-            </button>
-            <button
-              v-if="isSharedProject && !isStageDetail && project.status !== 'завершен'"
-              class="nf-button nf-button--secondary project-add-source-button"
-              type="button"
-              :disabled="store.detailBusy"
-              @click="openStageCreate"
-            >
-              <IonIcon :icon="addOutline" aria-hidden="true" />{{ t('Добавить источник') }}
-            </button>
-            <RouterLink
-              v-if="isStageDetail || !project.stages.length"
-              class="nf-button nf-button--secondary project-notes-button"
-              :to="{
-                name: 'project-notes',
-                params: { projectId: project.id },
-                ...(isStageDetail ? { query: { stageId: detailEntity.id } } : {}),
-              }"
-            >
-              <IonIcon :icon="documentTextOutline" aria-hidden="true" />{{ t('Заметки и карта') }}
-            </RouterLink>
-            <button
-              v-if="canOpenText"
-              class="nf-button nf-button--secondary project-notes-button"
-              type="button"
-              @click="openTextEditor"
-            >
-              <IonIcon :icon="documentTextOutline" aria-hidden="true" />{{ t('Текст') }}
-            </button>
-            <ProgressShareMenu
-              :label="t('Поделиться прогрессом «{name}»', { name: detailEntity.name })"
-              :title="detailEntity.infinite ? t('Для проекта без цели нельзя создать картинку прогресса') : undefined"
-              :busy="sharingProgress"
-              :disabled="detailEntity.infinite"
-              @copy="isStageDetail ? copyStageProgress(detailEntity) : copyProjectProgress()"
-              @save="isStageDetail ? downloadStageProgress(detailEntity) : downloadProjectProgress()"
-            />
-            <button
-              v-if="detailEntity.status !== 'завершен' && !isSharedProject"
-              class="nf-button nf-button--secondary"
-              type="button"
-              :disabled="store.detailBusy"
-              @click="isStageDetail ? openStageEdit(detailEntity) : openProjectEdit()"
-            >
-              <IonIcon :icon="createOutline" aria-hidden="true" />{{ t('Изменить') }}
-            </button>
-            <button
-              v-if="!isStageDetail && project.status !== 'завершен' && !isSharedProject"
-              class="nf-button nf-button--secondary"
-              type="button"
-              :disabled="store.detailBusy"
-              @click="toggleArchive"
-            >
-              <IonIcon :icon="project.status === 'в архиве' ? refreshOutline : archiveOutline" aria-hidden="true" />
-              {{ project.status === 'в архиве' ? t('Вернуть в активные') : t('В архив') }}
-            </button>
-            <button
-              v-if="detailEntity.status !== 'завершен' && !isSharedProject"
-              class="nf-button"
-              type="button"
-              :title="!canCompleteProject ? t('Чтобы завершить проект, сначала достигните его цели.') : undefined"
-              :disabled="store.detailBusy || !canCompleteProject"
-              @click="completeProject"
-            >
-              <IonIcon :icon="checkmarkCircleOutline" aria-hidden="true" />{{ t('Завершить') }}
-            </button>
-            <button
-              v-if="!isSharedProject || isStageDetail"
-              class="nf-button project-delete-button"
-              type="button"
-              :disabled="store.detailBusy"
-              @click="deleteProject"
-            >
-              <IonIcon :icon="trashOutline" aria-hidden="true" />{{ isSharedProject && isStageDetail ? t('Удалить источник') : t('Удалить проект') }}
-            </button>
-          </nav>
-
-          <div v-if="feedbackArea === 'global'" class="action-announcements" aria-live="polite">
-            <p v-if="store.detailActionError" class="action-error" role="alert">
-              {{ store.detailActionError }}
-            </p>
-            <p v-else-if="actionSuccess" class="action-success">{{ actionSuccess }}</p>
-          </div>
-
-          <section class="progress-hero" :aria-label="t('Прогресс проекта')">
-            <div><span>{{ t('Написано') }}</span><strong><AnimatedNumber :value="detailEntity.total" :digits="detailEntity.unit === 'symbols' ? 0 : 2" /> {{ locale.formatUnit(detailEntity.unit, detailEntity.total) }}</strong></div>
-            <div><span>{{ t('Цель') }}</span><strong>{{ presentation.goalLabel }}<template v-if="!detailEntity.infinite && detailEntity.goal !== null">&nbsp;{{ locale.formatUnit(detailEntity.unit, detailEntity.goal) }}</template></strong></div>
-            <ProgressBar
-              v-if="!detailEntity.infinite"
-              :value="presentation.progress"
-              :label="`${t('Прогресс')}: ${presentation.progressLabel}`"
-            />
-          </section>
-
-          <section class="detail-facts" :aria-label="t('Сведения о проекте')">
-            <div class="fact-card"><IonIcon :icon="calendarClearOutline" aria-hidden="true" /><span>{{ t('Срок') }}</span><strong>{{ locale.formatDate(detailEntity.deadline) }}</strong></div>
-            <div class="fact-card"><IonIcon :icon="documentTextOutline" aria-hidden="true" /><span>{{ t('Записей прогресса') }}</span><strong>{{ locale.formatNumber(detailEntity.progress_entries.length, 0) }}</strong></div>
-            <div v-if="detailEntity.today_goal !== null" class="fact-card"><IonIcon :icon="layersOutline" aria-hidden="true" /><span>{{ t('Цель на сегодня') }}</span><strong>{{ numberForProject(detailEntity.today_goal) }} {{ locale.formatUnit(detailEntity.unit, detailEntity.today_goal) }}</strong></div>
-            <StreakBadge
-              v-if="displayedStreakEntity"
-              class="detail-streak detail-streak--entity"
-              :length="displayedStreakEntity.streak_length"
-              :max-length="displayedStreakEntity.max_streak"
-              :status="displayedStreakEntity.streak_status"
-              :scope="displayedStreakScope"
-              show-max
-            />
-          </section>
+          </ProjectOverview>
 
           <StageWorkspace
             v-if="!isStageDetail"
@@ -946,10 +842,6 @@ onBeforeUnmount(() => {
 .detail-content { --background: var(--nf-color-canvas); }
 .detail-workspace { width: min(100%, 76rem); min-height: 100%; margin: 0 auto; padding: calc(var(--nf-space-6) + env(safe-area-inset-top)) clamp(1rem, 4vw, 4rem) var(--nf-space-7); }
 .back-link { display: inline-flex; gap: var(--nf-space-2); align-items: center; min-height: 2.75rem; margin-bottom: var(--nf-space-5); padding: 0 var(--nf-space-2); border-radius: var(--nf-radius-sm); color: var(--nf-color-primary); font-weight: 700; text-decoration: none; }
-.detail-header { display: flex; gap: var(--nf-space-5); align-items: flex-start; justify-content: space-between; }
-.detail-status { display: inline-flex; margin: 0 0 var(--nf-space-3); padding: 0.35rem 0.7rem; border-radius: var(--nf-radius-pill); background: var(--nf-color-primary-soft); color: var(--nf-color-primary); font-size: 0.75rem; font-weight: 800; }
-.detail-parent { margin: 0 0 var(--nf-space-2); color: var(--nf-color-text-muted); font-size: 0.85rem; font-weight: 700; }
-.detail-header h1 { max-width: 50rem; margin: 0; overflow-wrap: anywhere; color: var(--nf-color-text); font-family: var(--nf-font-serif); font-size: clamp(1.8rem, 3.5vw, 2.75rem); letter-spacing: -0.025em; line-height: 1.15; }
 .project-actions { display: flex; flex-wrap: wrap; gap: var(--nf-space-2); margin-top: var(--nf-space-5); }
 .project-sync-button { box-shadow: 0 8px 20px color-mix(in srgb, var(--nf-color-primary) 20%, transparent); }
 .project-notes-button { color: var(--nf-color-text); text-decoration: none; }
@@ -959,24 +851,9 @@ onBeforeUnmount(() => {
 .action-announcements p { margin: 0; padding: var(--nf-space-3); border-radius: var(--nf-radius-sm); font-size: 0.85rem; }
 .action-error { background: color-mix(in srgb, var(--nf-color-danger) 10%, var(--nf-color-surface)); color: var(--nf-color-danger); }
 .action-success { background: color-mix(in srgb, var(--nf-color-success) 10%, var(--nf-color-surface)); color: var(--nf-color-success); }
-.progress-hero { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--nf-space-5); margin-top: var(--nf-space-5); padding: var(--nf-space-5); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-lg); background: var(--nf-color-surface); box-shadow: var(--nf-shadow-card); }
-.progress-hero > div { display: grid; gap: var(--nf-space-1); }
-.progress-hero > div > span { color: var(--nf-color-text-muted); font-size: 0.78rem; font-weight: 700; text-transform: uppercase; }
-.progress-hero strong { color: var(--nf-color-text); font-size: clamp(1.1rem, 2.5vw, 1.35rem); }
-.progress-hero :deep(.progress-bar) { grid-column: 1 / -1; width: 100%; }
-.detail-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--nf-space-3); margin-top: var(--nf-space-4); }
-.fact-card { display: grid; grid-template-columns: auto 1fr; gap: var(--nf-space-1) var(--nf-space-3); padding: var(--nf-space-4); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface); }
-.fact-card ion-icon { grid-row: 1 / 3; align-self: center; color: var(--nf-color-accent); font-size: 1.35rem; }
-.fact-card span { color: var(--nf-color-text-muted); font-size: 0.75rem; }
-.fact-card strong { overflow: hidden; color: var(--nf-color-text); font-size: 0.92rem; text-overflow: ellipsis; white-space: nowrap; }
-.detail-streak { width: 100%; border-radius: var(--nf-radius-md); }
-
 @media (max-width: 42rem) {
-  .detail-header { display: grid; }
-  .detail-header :deep(.progress-ring) { justify-self: start; }
   .project-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .project-delete-button { margin-left: 0; }
-  .detail-facts { grid-template-columns: 1fr; }
 }
 @media (max-width: 25rem) {
   .project-actions { grid-template-columns: 1fr; }

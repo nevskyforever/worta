@@ -496,6 +496,9 @@ watchEffect(() => {
 
 <style scoped>
 .workspace-settings { display: grid; gap: var(--nf-space-4); max-width: 42rem; margin: auto; padding: 3rem 1rem; }
+@media (min-width: 62rem) {
+  .app-shell--cloud.app-shell--sidebar-collapsed { grid-template-columns: var(--nf-sidebar-width) minmax(0, 1fr); }
+}
 .app-shell--cloud .app-main { overflow: auto; }
 .app-shell--locked { display: block; }
 .app-shell--locked .app-main { height: 100dvh; }
