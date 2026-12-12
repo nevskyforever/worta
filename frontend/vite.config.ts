@@ -33,7 +33,7 @@ function syncMindMapAssets(): Plugin {
 }
 
 const stagingProxy: ServerOptions['proxy'] = {
-  '^/api/v[123]/': { target: 'https://test.worta.ru', changeOrigin: true },
+  '^/api/v[123]/': { target: 'https://app.worta.ru', changeOrigin: true },
 }
 
 export default defineConfig(({ command, mode }) => ({

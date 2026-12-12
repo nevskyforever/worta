@@ -233,7 +233,7 @@ profile через Python migration pipeline. Существующий гото�
 bash "Run Tauri.sh" --fresh
 ```
 
-Для приёмки Desktop → Web на `test.worta.ru` запустите из ветки `6.0`:
+Для приёмки Desktop → Web на `app.worta.ru` запустите из ветки `6.0`:
 
 ```bash
 bash "Run Tauri.sh" --staging
@@ -244,7 +244,7 @@ bash "Run Tauri.sh" --staging
 облачные API через локальный Vite на staging по HTTPS. Используйте отдельный
 обычный тестовый аккаунт staging. В Desktop откройте «Настройки → Облачная
 синхронизация заметок», войдите и настройте или разблокируйте E2EE. Для проверки
-в Web войдите в тот же аккаунт на `https://test.worta.ru`. Путь к временной базе
+в Web войдите в тот же аккаунт на `https://app.worta.ru`. Путь к временной базе
 выводится при запуске. Каждый запуск `--staging` создаёт новый профиль.
 
 `--legacy` остаётся compatibility alias persistent test-data profile и не

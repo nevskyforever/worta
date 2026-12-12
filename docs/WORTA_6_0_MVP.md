@@ -348,7 +348,7 @@ fixture is not C23**, an off-host VPS backup, or a paired-client restore.
 The Cloud backend workflow runs this bounded drill independently.
 
 The inactive [staging Caddy example](../deploy/vps/Caddyfile.staging-https.example)
-uses `https://test.worta.ru` as a separate same-origin Web/API endpoint, with
+uses `https://app.worta.ru` as a separate same-origin Web/API endpoint, with
 documentation-only TEST-NET IP allowlists that admit no actual testers until
 replaced. It gates `/admin` and admin API to the administrator CIDR, permits
 only cloud API namespaces for approved tester CIDRs, blocks registration and
@@ -370,8 +370,8 @@ database, changes only a reviewed loopback HBA rule to SCRAM, configures one
 backend worker with the existing two-connection pool and measured memory/task
 limits, creates private data/blob roots, and applies migrations **only to that
 new database** after an approved backup. The frontend build must set
-`VITE_API_BASE_URL=https://test.worta.ru`; the backend uses only the corresponding
-allowed origin and `NFPROGRESS_PUBLIC_WEB_URL=https://test.worta.ru`. The
+`VITE_API_BASE_URL=https://app.worta.ru`; the backend uses only the corresponding
+allowed origin and `NFPROGRESS_PUBLIC_WEB_URL=https://app.worta.ru`. The
 existing `python -m backend.app.admin_cli create` is then run interactively on
 the trusted server terminal: the owner enters a unique username, separate email
 and password there. No credentials enter Codex, chat, Git or command arguments;

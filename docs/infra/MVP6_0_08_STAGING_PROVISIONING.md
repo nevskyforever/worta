@@ -74,7 +74,7 @@ mode 0700. No user profile was copied or accessed.
 secret was generated on the VPS with `secrets.token_urlsafe(48)`; no value was
 printed or stored in Git. The file has production/web flags, an exact Unix
 socket database URL, the isolated data/blob paths and future
-`https://test.worta.ru` origin. It has no SMTP settings or database password.
+`https://app.worta.ru` origin. It has no SMTP settings or database password.
 Only metadata and a boolean check of secret length were inspected. The
 `worta_stage` account cannot read the environment file directly; systemd's
 manager would load it if a later, separately approved install activates the

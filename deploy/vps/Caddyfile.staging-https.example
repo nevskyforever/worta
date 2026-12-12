@@ -1,15 +1,15 @@
 # INACTIVE staging example. Never import into the live Caddyfile without owner
 # approval, reviewed tester/admin CIDRs, a reviewed Web build, and C21/C22 gates.
 # The documentation-only TEST-NET addresses below intentionally admit nobody.
-# The Web build and backend use the same origin: https://test.worta.ru.
+# The Web build and backend use the same origin: https://app.worta.ru.
 # Keep access logs disabled in the final effective proxy/service configuration;
 # invitation tokens are carried in URL fragments and never belong in queries.
 {
 	admin off
 }
 
-https://test.worta.ru {
-	@wrongHost not host test.worta.ru
+https://app.worta.ru {
+	@wrongHost not host app.worta.ru
 	@wrongMethod not method GET POST PUT PATCH DELETE HEAD OPTIONS
 	@ambiguous expression `{http.request.uri}.matches(r'(?i)^[^?]*(%25|%2e|%2f|%5c|%[01][0-9a-f]|%7f|%3b|%e2%88%95|%e2%81%84|%ef%bc%8f|;|//|\\|/\.\.?(/|\?|$))')`
 	@signup path /api/v1/auth/register /api/v1/auth/register/*
