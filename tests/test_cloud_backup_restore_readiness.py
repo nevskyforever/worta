@@ -155,7 +155,7 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
                 assert connection.scalar(text('SELECT id FROM users')) == user_id
                 assert connection.scalar(text('SELECT count(*) FROM encrypted_blobs')) == 1
                 assert connection.scalar(text('SELECT count(*) FROM encrypted_objects')) == 1
-                assert connection.scalar(text('SELECT version_num FROM alembic_version')) == 'game_loss_v2'
+                assert connection.scalar(text('SELECT version_num FROM alembic_version')) == 'notification_reads'
                 restored_encrypted = connection.execute(text(
                     'SELECT user_id,event_id,crypto_version,aad_version,nonce,ciphertext,stored_at '
                     'FROM encrypted_objects WHERE user_id=:user_id'), {'user_id': user_id}).one()
@@ -198,8 +198,13 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
         restored_app = create_app(_config(target_url, tmp_path / 'restored-data', restored_blobs))
         with TestClient(restored_app) as client:
             assert client.get('/ready').status_code == 200
-            assert client.get('/api/settings').status_code == 404
-            assert '/api/settings' not in client.get('/openapi.json').json()['paths']
+            # The production Web bootstrap exposes static, read-only defaults.
+            settings = client.get('/api/settings').json()
+            assert settings['platform'] == 'web' and settings['editable_keys'] == []
+            assert settings['capabilities']['local_file_sync'] is False
+            assert client.patch('/api/settings', json={'game_mode': True}).json() == settings
+            assert client.get('/api/projects').status_code == 404
+            assert '/api/projects' not in client.get('/openapi.json').json()['paths']
             assert client.get('/api/v1/auth/registration').json()['mode'] == 'closed'
             assert client.post('/api/v1/auth/register', json={
                 'username': 'Blocked', 'email': 'blocked@example.com',

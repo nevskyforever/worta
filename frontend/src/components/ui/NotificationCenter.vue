@@ -11,9 +11,12 @@ import { apiErrorMessage } from '@/api/client'
 import { gameApi } from '@/api/game'
 import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
-import type { GameNotification } from '@/types/game'
+import type { GameNotification, GameNotifications } from '@/types/game'
 import { gameHistoryMessage } from '@/utils/gameNotifications'
 
+const props = defineProps<{ cloud?: (signal: AbortSignal, mark?: string[]) => Promise<GameNotifications> }>()
+const lifetime = new AbortController()
+let timer: number | undefined
 const locale = useLocaleStore()
 const t = locale.translate
 const notifications = useNotificationsStore()
@@ -39,13 +42,14 @@ function formatCreatedAt(value: string | null): string | null {
 }
 
 async function refresh(showErrors = false): Promise<void> {
+  if (updating.value) return
   activeRequest?.abort()
   const controller = new AbortController()
   activeRequest = controller
   loading.value = true
   if (showErrors) apiError.value = null
   try {
-    const snapshot = await gameApi.notifications(controller.signal)
+    const snapshot = await (props.cloud ?? gameApi.notifications)(controller.signal)
     if (!controller.signal.aborted) notifications.setGameHistory(snapshot)
   } catch (error) {
     if (controller.signal.aborted) return
@@ -77,7 +81,8 @@ async function markRead(notification: GameNotification): Promise<void> {
   updating.value = true
   apiError.value = null
   try {
-    notifications.setGameHistory(await gameApi.markNotificationRead(notification.id))
+    const snapshot = props.cloud ? await props.cloud(lifetime.signal, [notification.id]) : await gameApi.markNotificationRead(notification.id)
+    if (!lifetime.signal.aborted) notifications.setGameHistory(snapshot)
   } catch (error) {
     apiError.value = t(apiErrorMessage(error))
   } finally {
@@ -91,7 +96,8 @@ async function markAllRead(): Promise<void> {
   updating.value = true
   apiError.value = null
   try {
-    notifications.setGameHistory(await gameApi.markAllNotificationsRead())
+    const snapshot = props.cloud ? await props.cloud(lifetime.signal, history.value.unread.map(item => item.id)) : await gameApi.markAllNotificationsRead()
+    if (!lifetime.signal.aborted) notifications.setGameHistory(snapshot)
   } catch (error) {
     apiError.value = t(apiErrorMessage(error))
   } finally {
@@ -99,11 +105,29 @@ async function markAllRead(): Promise<void> {
   }
 }
 
+function reloadCloud() {
+  if (!document.hidden) void refresh(open.value)
+}
 onMounted(() => {
   void refresh()
+  if (props.cloud) {
+    window.addEventListener('focus', reloadCloud)
+    window.addEventListener('worta-notifications', reloadCloud)
+    timer = window.setInterval(() => { if (!loading.value) reloadCloud() }, 60000)
+  }
 })
 
-onBeforeUnmount(() => activeRequest?.abort())
+onBeforeUnmount(() => {
+  activeRequest?.abort()
+  lifetime.abort()
+  if (props.cloud) {
+    window.clearInterval(timer)
+    window.removeEventListener('focus', reloadCloud)
+    window.removeEventListener('worta-notifications', reloadCloud)
+    notifications.setGameHistory({ unread: [], read: [], unread_count: 0 })
+    notifications.clear()
+  }
+})
 </script>
 
 <template>

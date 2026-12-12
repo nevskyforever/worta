@@ -273,6 +273,28 @@ export class NoteSyncRuntime {
 
   /** Explicit per-project candidate and genesis decision; no automatic publication. */
   async projectProgressAuthority(projectId:string):Promise<ProgressAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.progress.viewProgress(identity.local_account_id,identity.device_id,projectId)}
+  async notificationHistory(signal: AbortSignal, mark: string[]) {
+    const context = this.auth.requireContext()
+    const identity = await this.readFor(context)
+    const lease = this.keys.leaseForAccount(identity.local_account_id)
+    if (!lease) throw new KeyNotProvisionedError()
+    const check = () => {
+      signal.throwIfAborted()
+      this.assertLease(context, identity, lease)
+    }
+    const request = async <T>(call: (token: string) => Promise<T>) => {
+      check()
+      const response = await this.auth.authorized(token => { check(); return call(token) })
+      check()
+      return response.value
+    }
+    const { cloudNotifications } = await import('./notificationHistory')
+    const { readBrowserCloudProject } = await import('@/platform/web/cloudRead')
+    return cloudNotifications({ signal, request, check }, (projectId, signal, delivery) =>
+      readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, signal, delivery,
+        current: () => this.auth.isCurrent(context) && lease.isCurrent() }), mark)
+  }
+
   async gameAuthority():Promise<GameAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.game.viewGame(identity.local_account_id,identity.device_id)}
   async beginGameMigration():Promise<GameAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.game.beginGame(identity.local_account_id,identity.device_id)}
   async rebuildGameProjection(ownerKey:string):Promise<void>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);await this.game.rebuildGame(identity.local_account_id,identity.device_id,ownerKey)}

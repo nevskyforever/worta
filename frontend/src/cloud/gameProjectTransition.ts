@@ -21,14 +21,19 @@ const decimal = (value:number):string => {
   return value.toFixed(6)
 }
 const tenth = (value:number) => Math.max(0,Math.ceil((value-1e-9)*10)/10)
+type Writing = Extract<ProjectGameEvent['action'], {kind:'writing'}>
+export function writingReward(a: Omit<Writing, 'reward'>): GameReward {
+  const multiplier=(1+amount(a.inspiration)/100*0.1)*(1+amount(a.writing_bonus))
+  return {coins:decimal(tenth(amount(a.fact.delta)/100*10*amount(a.coin_coefficient)*multiplier)),
+    experience:decimal(tenth(amount(a.fact.delta)/100*500*amount(a.experience_coefficient)*multiplier))}
+}
+
 /** Frozen Native game_sync::writing_reward. No account balance is granted by a
  * project event: this merely verifies the immutable declared reward. */
 export function verifyProjectReward(e:ProjectGameEvent):void {
   const a=e.action
   if(a.kind==='writing'){
-    const multiplier=(1+amount(a.inspiration)/100*0.1)*(1+amount(a.writing_bonus))
-    const expected={coins:decimal(tenth(amount(a.fact.delta)/100*10*amount(a.coin_coefficient)*multiplier)),
-      experience:decimal(tenth(amount(a.fact.delta)/100*500*amount(a.experience_coefficient)*multiplier))}
+    const expected=writingReward(a)
     if(!['native-game-v1','python-game-v1'].includes(e.header.rule)||canonical(a.reward)!==canonical(expected))fail()
   }else if(a.kind==='completion'){
     if(e.header.rule!=='native-game-v1')fail() // Python ties-even completion is not yet qualified.

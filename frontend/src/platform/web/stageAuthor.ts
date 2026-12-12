@@ -9,6 +9,7 @@ import type { BrowserOutboxRecord, BrowserSyncScope } from './syncDurability'
 import { replaySame } from './replayRecords'
 
 export interface StageEdit {
+  complete?: boolean
   projectId: string; cursor: number; stageId: string; eventId: string; orderEventId: string
   balance?: { total: number; eventId: string }
   options?: Pick<StagePortable, 'work_method' | 'streak_enabled' | 'auto_freeze'>

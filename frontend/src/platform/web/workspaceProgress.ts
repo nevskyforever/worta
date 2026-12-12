@@ -44,7 +44,7 @@ export function workspaceProgress(read: BrowserCloudProjectRead, deviceId: strin
     if (index < 0) invalid()
     return prepareProgressTombstone({ ...context, chain, parent }, action.remove, chain.entries.slice(index + 1).map(() => crypto.randomUUID()))
   }
-  if (!balance && settings.work_method !== 'manual' && !(action.document && settings.work_method === 'app')) invalid()
+  if (!balance && !['manual', 'по дням'].includes(settings.work_method) && !(action.document && settings.work_method === 'app')) invalid()
   if (action.document) {
     const doc = read.materials?.documents.find(value => value.stage_id === stageId)
     const symbols = countTextSymbols(doc?.content_json)

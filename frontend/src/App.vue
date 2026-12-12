@@ -6,6 +6,7 @@ import { RouterView } from 'vue-router'
 import { apiErrorMessage } from '@/api/client'
 import { settingsApi } from '@/api/settings'
 import UserAgreementGate from '@/components/agreement/UserAgreementGate.vue'
+import { desktopNotifications } from '@/cloud/desktopNotifications'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
 import UpdatePrompt from '@/components/ui/UpdatePrompt.vue'
@@ -31,6 +32,9 @@ const motion = useMotionStore()
 const notifications = useNotificationsStore()
 const updater = useUpdaterStore()
 const cloudSession = useCloudSessionStore()
+const syncedHistory = desktopNotifications((signal, mark) => cloudSession.notificationHistory(signal, mark))
+const cloudHistoryEnabled = computed(() => currentPlatform() === 'tauri' && cloudSession.authenticated
+  && cloudSession.canRunCycle && ['ready', 'syncing', 'completed', 'remaining_work', 'retryable_error'].includes(cloudSession.status))
 const t = locale.translate
 function bootstrapText(source: string): string {
   const label = t(source)
@@ -146,7 +150,7 @@ onBeforeUnmount(() => {
       </div>
       <template v-else>
         <AppShell />
-        <NotificationCenter />
+        <NotificationCenter :key="cloudHistoryEnabled ? 'cloud:' + cloudSession.username : 'local'" :cloud="cloudHistoryEnabled ? syncedHistory : undefined" />
         <NotificationStack />
         <UpdatePrompt />
       </template>

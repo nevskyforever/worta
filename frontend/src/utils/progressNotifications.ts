@@ -14,7 +14,7 @@ export interface ProgressNotification {
 }
 
 export function progressChangeNotification(
-  progress: ProgressResult,
+  progress: { entry: Pick<ProgressResult['entry'], 'added'> },
   entity: Pick<Project, 'unit'>,
   translate: Translate,
   formatNumber: FormatNumber,

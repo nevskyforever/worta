@@ -1,3 +1,4 @@
+import type { GameNotification } from '@/types/game'
 import { REPLAY_LIMITS } from './replayRecords'
 import { applyOnlineGame, type OnlineGame } from './onlineGame'
 import { OnlineProgress, type OnlineProjectGame } from './onlineProgress'
@@ -27,6 +28,7 @@ export class BrowserCloudReadError extends Error {
 export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
 export interface BrowserCloudProjectRead {
   readonly game?: OnlineGame
+  readonly notifications?: GameNotification[]
   readonly games?: OnlineProjectGame[]
   readonly progressHeads?: ProgressEvent[]
   readonly progress?: BrowserProjectProgress[]
@@ -99,6 +101,7 @@ export async function readBrowserCloudProject(input: {
     const structures = new Map<string, WebStructure>()
     const firstSequences = new Map<string, number>()
     const activity = new OnlineProgress()
+    const notifications: GameNotification[] = []
     const accountEvents: {event: AccountGameEvent; descriptor: AccountDescriptor}[] = []
     const tips = new Map<string, Set<string>>()
     const histories = new Map<string, ProjectMetadataEvent[]>()
@@ -144,6 +147,11 @@ export async function readBrowserCloudProject(input: {
                 const event = await openBrowserCanonicalObject(amk, {accountId: context.userId, projectId: e.project_id,
                   entityId: e.entity_id, entityType: e.entity_type, eventId: e.event_id}, item.object) as ProjectGameEvent | ProgressEvent
                 await activity.append(event, e, metadata, structures.get(e.project_id))
+                if ('entries' in event && (event.header.operation === 'append'
+                  || event.header.operation === 'genesis' && event.entries.length === 1 && Number(event.base_total) === 0)) {
+                  notifications.push({ id: e.event_id, created_at: e.updated_at, status: 'new', tag: 'progress',
+                    text: 'Запись прогресса добавлена.' })
+                }
               } else if (e.entity_type === 'stage' || e.entity_type === 'stage_order') {
                 if (e.entity_type === 'stage' && !metadata.metadata.stages_enabled) fail('unsupported_history_family')
                 const structure = structures.get(e.project_id) ?? { stages: [], order: null }
@@ -228,6 +236,10 @@ export async function readBrowserCloudProject(input: {
           fail('unsupported_history_family')
       }
       game = applyOnlineGame(game, event, descriptor, context.userId, source)
+      if (a.kind === 'reward' && source?.action.kind === 'writing') {
+        notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
+          text: '', reward: { kind: 'writing', coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
+      }
     }
     const after = await readRegistry()
     const afterMode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
@@ -262,6 +274,8 @@ export async function readBrowserCloudProject(input: {
     if ((contents || structure) && !linearAccount && !preview) fail('unsupported_history_family')
     return { kind: contents ? 'materials' : structure ? 'structure' : 'metadata_only',
       ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor,
+      ...(input.delivery === 'recovery' ? { notifications: notifications.reverse().sort((a,b) =>
+        (b.created_at ?? '').localeCompare(a.created_at ?? '')) } : {}),
       ...(linearAccount ? {linearAccount: true as const} : {}),
       ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
         ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const } : {}),

@@ -1,6 +1,10 @@
 """Optimistic updates on the encrypted v3 transport with real PostgreSQL locking."""
 from uuid import uuid4
 
+import pytest
+from alembic import command
+from alembic.config import Config
+
 from test_cloud_auth import cloud_client, create_user, login, migrated_database
 from test_cloud_encrypted_sync import _device, _event, _headers, _object
 from test_cloud_c18_content_note_gate import capabilities
@@ -149,3 +153,17 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
     assert send(entry, cursor - 1, progress_parent=balance['event_id'], **write).status_code == 409
     assert send(entry, cursor, progress_parent=balance['event_id'], **write).status_code == 200
     assert send(dict(balance, event_id=str(uuid4())), cursor + 1, **write).status_code == 409
+
+    receipts = api + 'notifications/receipts'
+    selection = {'events': [balance['event_id'], str(uuid4())]}
+    assert client.post(receipts, json=selection).status_code == 401
+    assert client.post(receipts, headers=headers, json=selection).json() == []
+    for _ in range(2):
+        assert client.post(receipts + '?mark=true', headers=headers, json=selection).json() == [balance['event_id']]
+    assert client.post(receipts, headers=headers, json=selection).json() == [balance['event_id']]
+
+    config = Config('alembic.ini')
+    with pytest.raises(RuntimeError, match='would lose notification receipts'):
+        command.downgrade(config, 'game_loss_v2')
+    command.upgrade(config, 'head')
+    assert client.post(receipts, headers=headers, json=selection).json() == [balance['event_id']]

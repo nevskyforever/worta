@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { onBeforeRouteUpdate, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import NotificationCenter from '@/components/ui/NotificationCenter.vue'
+import NotificationStack from '@/components/ui/NotificationStack.vue'
 import AppShell from '@/layouts/AppShell.vue'
 import BrowserCloudAccountCard from '@/components/settings/BrowserCloudAccountCard.vue'
 import { webAccountSession } from '@/platform/web/webAccountSession'
@@ -9,6 +11,8 @@ const HelpPage = defineAsyncComponent(() => import('./HelpPage.vue'))
 const route = useRoute()
 const router = useRouter()
 const session = webAccountSession()
+const unlocked = ref(session.status === 'unlocked')
+const history = (signal: AbortSignal, mark?: string[]) => session.notifications(signal, mark)
 const helpOpen = computed(() => route.name === 'web-workspace' && route.query.section === 'help')
 const section = computed(() => {
   const value = route.query.section
@@ -21,6 +25,7 @@ onBeforeRouteUpdate(canLeave)
 onBeforeRouteLeave(canLeave)
 
 function syncRoute(status: typeof session.status): void {
+  unlocked.value = status === 'unlocked'
   const target = status === 'unlocked' ? 'web-workspace' : 'web-login'
   if (route.name !== target && route.meta.webAccount) void router.replace({ name: target })
 }
@@ -35,9 +40,14 @@ function syncRoute(status: typeof session.status): void {
         @navigate="router.push({ query: { ...route.query, section: $event === 'project' ? undefined : $event } })" />
     </div>
   </AppShell>
+  <template v-if="unlocked && route.name === 'web-workspace'">
+    <NotificationCenter :cloud="history" />
+    <NotificationStack />
+  </template>
 </template>
 
 <style scoped>
+.web-account--workspace :deep(.document-editor-view__header) { padding-inline-end: 3.75rem; }
 .web-account { max-width: 32rem; width: 100%; margin: 0 auto; padding: clamp(2rem, 7vh, 5rem) 1.25rem; }
 .web-account h1 { display: grid; justify-items: center; gap: .5rem; margin: 0 0 .5rem; font: 700 clamp(2.2rem, 6vw, 3rem) Arial, sans-serif; }
 .web-account h1::before { content: ''; width: 6rem; height: 6rem; border-radius: 1.35rem; background: url('/icons/icon-192.webp') center / cover no-repeat; box-shadow: 0 12px 30px rgb(0 0 0 / 12%); }

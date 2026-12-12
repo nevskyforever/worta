@@ -8,11 +8,12 @@ from time import monotonic
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 from sqlalchemy import select, text
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user
+from .schemas import AccountEncryptedPushItem, V3EncryptedSyncPushItem
 from .schemas import (CompressionReaderCapability, CompressionWriterRequest,ProjectCoverReaderCapabilities, ObjectEnvelopeDto, SyncPushResult, V3EncryptedSyncPushRequest,
                       V3EncryptedSyncPushResponse, V3EncryptedSyncPullItem,
                       V3EncryptedSyncPullResponse, V3EncryptedSyncAckRequest,
@@ -149,12 +150,41 @@ def material_capabilities(current: AuthenticatedUser = Depends(get_current_accep
             'map': service.map_gate(session, current.user.id)[0]}
 
 
+class RewardBatch(V3EncryptedSyncPushRequest):
+    items: list[V3EncryptedSyncPushItem | AccountEncryptedPushItem] = Field(min_length=3, max_length=5)
+
+
+class NotificationSelection(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    events: list[UUID] = Field(max_length=100)
+
+
+@router.post('/notifications/receipts', response_model=list[UUID])
+def notification_receipts(selection: NotificationSelection, mark: bool = False,
+                          current: AuthenticatedUser = Depends(get_current_accepted_user),
+                          session: Session = Depends(get_cloud_session)) -> list[UUID]:
+    # Only IDs from the authenticated feed. No message content is transmitted.
+    params = {'user': current.user.id, 'ids': selection.events}
+    if mark:
+        session.execute(text("""
+            INSERT INTO notification_reads (user_id,event_id)
+            SELECT user_id,event_id FROM sync_events
+            WHERE user_id=:user AND event_id=ANY(:ids) AND entity_type IN ('progress','account_game','project_game')
+            ON CONFLICT DO NOTHING
+        """), params)
+        session.commit()
+    return list(session.scalars(text("""
+        SELECT event_id FROM notification_reads WHERE user_id=:user AND event_id=ANY(:ids)
+    """), params))
+
+
 @router.post('/workspace/push', response_model=V3EncryptedSyncPushResponse, openapi_extra={
     'requestBody': {'required': True, 'content': {'application/json': {'schema': _PUSH_SCHEMA}}},
 })
 async def workspace_push(http_request: Request,
                          expected_cursor: int = Query(ge=0, le=9_007_199_254_740_991),
                          expected_epoch: int = Query(ge=0, le=9_007_199_254_740_991),
+                         reward_parent: UUID | None = Query(default=None),
                          progress_version: int | None = Query(default=None),
                          progress_parent: UUID | None = Query(default=None),
                          structure_version: int | None = Query(default=None),
@@ -164,12 +194,12 @@ async def workspace_push(http_request: Request,
                          order_parent: UUID | None = Query(default=None),
                          current: AuthenticatedUser = Depends(get_current_accepted_user),
                          session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
-    if progress_version not in (None, 1) or (progress_parent is not None and progress_version is None):
+    if progress_version not in (None, 1) or ((reward_parent or progress_parent) and progress_version is None):
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Invalid workspace progress parameters.', 422))
     if material_version not in (None, 1) or structure_version not in (None, 1):
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Unsupported material version.', 422))
     return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent), order_parent=order_parent,
-                       workspace_progress=progress_version == 1, progress_parent=progress_parent,
+                       reward_parent=reward_parent, workspace_progress=progress_version == 1, progress_parent=progress_parent,
                        material=material_version == 1, structure=structure_version == 1, workspace_bootstrap=workspace_bootstrap)
 
 
@@ -179,19 +209,19 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
                 web_metadata: tuple[int, int, UUID | None, UUID | None] | None = None,
                 web_stage: tuple[int, int, UUID, UUID | None] | None = None,
                 material: bool = False, structure: bool = False, workspace_bootstrap: UUID | None = None,
-                workspace_progress: bool = False, progress_parent: UUID | None = None,
+                reward_parent: UUID | None = None, workspace_progress: bool = False, progress_parent: UUID | None = None,
                 order_parent: UUID | None = None,
                 workspace: tuple[int, int, UUID | None] | None = None) -> V3EncryptedSyncPushResponse:
     body = await _read_encrypted_push_body(http_request)
     try:
-        request = V3EncryptedSyncPushRequest.model_validate_json(body)
+        request = (RewardBatch if reward_parent else V3EncryptedSyncPushRequest).model_validate_json(body)
     except ValidationError as error:
         raise RequestValidationError(error.errors()) from None
     try:
         results, cursor = await run_in_threadpool(
             SyncService().push_encrypted, session, current.user.id, request.device_id,
             request.items, transport_version=3, web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
-            web_stage=web_stage, workspace_progress=workspace_progress, progress_parent=progress_parent,
+            web_stage=web_stage, reward_parent=reward_parent, workspace_progress=workspace_progress, progress_parent=progress_parent,
             workspace_bootstrap=workspace_bootstrap, order_parent=order_parent, workspace=workspace, material=material, structure=structure,
         )
     except SyncProtocolError as error:

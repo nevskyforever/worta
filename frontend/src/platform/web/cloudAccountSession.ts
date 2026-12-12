@@ -1,3 +1,6 @@
+import { planWriting, sealAction, sealCredit } from './writingReward'
+import { cloudNotifications } from '@/cloud/notificationHistory'
+import type { GameNotifications } from '@/types/game'
 import { browserAuthApi } from '@/api/userAuth'
 import { deviceTrust, forgetDevice } from './deviceTrust'
 import { ONLINE_EVENT_LIMIT } from './cloudRead'
@@ -255,8 +258,20 @@ export class BrowserCloudAccountSession {
   }
 
   async gameWriteReady(signal: AbortSignal) {
-    const { request } = this.unlockedSync(signal)
-    return (await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready
+    const { request, scope } = this.unlockedSync(signal)
+    const check = () => request(token => encryptedSyncV3Api.gameReaderGate(token))
+    if ((await check()).ready) return true
+    if (!await this.progressWriteReady(signal)) return false
+    const { unframeGameEvent } = await import('@/cloud/gameCodec')
+    const probe = createGameProfile(scope.canonicalUserId, scope.deviceId)
+    transitionGame(await unframeGameEvent(frameGameEvent(probe), 'account'))
+    await request(token => encryptedSyncV3Api.gameReaderCapabilities(token, scope.deviceId))
+    return (await check()).ready
+  }
+
+  async notifications(signal: AbortSignal, mark: string[] = []): Promise<GameNotifications> {
+    const operation = this.unlockedSync(signal)
+    return cloudNotifications(operation, (id, active, delivery) => this.readCloudProject(id, active, delivery), mark)
   }
 
   async tradeGame(projectId: string, cursor: number, index: number, trade: 'buy' | 'sell' | 'start', signal: AbortSignal, quantity = 1) {
@@ -296,6 +311,7 @@ export class BrowserCloudAccountSession {
         && head.header.stage_id === edit.stageId && !head.entries.length
         && head.base_total === symbolTotal(edit.balance!.total, read.metadata.unit as ProgressFact['unit']))) return false
       return row?.header.event_id === edit.eventId && row.header.device_id === operation.scope.deviceId
+        && (!edit.complete || row.stage?.status === 'завершен')
         && row.stage?.name === edit.name.trim() && row.stage.goal === edit.goal && row.stage.deadline === edit.deadline
         && (!edit.options || (row.stage.work_method === edit.options.work_method
           && row.stage.streak_enabled === edit.options.streak_enabled && row.stage.auto_freeze === edit.options.auto_freeze))
@@ -329,12 +345,12 @@ export class BrowserCloudAccountSession {
   }
 
   async updateWebProject(projectId: string, cursor: number, eventId: string, name: string,
-    plan: CloudProjectPlan, signal: AbortSignal) {
+    plan: CloudProjectPlan, signal: AbortSignal, status?: 'в архиве' | 'активен' | 'завершен') {
     const operation = this.unlockedSync(signal)
     const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
     const parent = current.planHead?.header
     const settings = projectPlan(plan)
-    const metadata = { ...current.metadata, ...settings, infinite: settings.goal === null, name: name.trim() }
+    const metadata = { ...current.metadata, ...settings, ...(status ? { status } : {}), infinite: settings.goal === null, name: name.trim() }
     if (current.nativeBootstrap || !parent || !current.planHead || !metadata.name || new TextEncoder().encode(metadata.name).length > 512)
       throw new BrowserCloudReadError('unsupported_history')
     const matches = (read: BrowserCloudProjectRead) => read.cursor === cursor + 1
@@ -485,14 +501,32 @@ export class BrowserCloudAccountSession {
       || !await this.progressWriteReady(operation.signal)) throw new BrowserCloudReadError('server_changed')
     if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
     const event = workspaceProgress(current, operation.scope.deviceId, stageId, action, crypto.randomUUID())
-    const item = await operation.lease.use(amk => sealWorkspaceProgress(amk, event))
+    const plan = await planWriting(current, event)
+    const count = plan ? plan.facts.length + plan.actions.length + 1 : 1
+    if (cursor + count > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
+    if (plan && !await this.gameWriteReady(operation.signal)) throw new BrowserCloudReadError('unsupported_history')
+    const sealed = await operation.lease.use(async amk => ({
+      facts: await Promise.all((plan?.facts ?? [event]).map(item => sealWorkspaceProgress(amk, item))),
+      actions: await Promise.all((plan?.actions ?? []).map(item => sealAction(amk, item))),
+      credit: plan && await sealCredit(amk, plan.credit),
+    }))
     try {
-      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [item],
-        { cursor, epoch: head.epoch, parentId: null, progressParent: parentId }, operation.signal))
-    } finally { item.object.nonce.fill(0); item.object.ciphertext.fill(0) }
+      await operation.request(token => plan && sealed.credit
+        ? encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, sealed.facts, sealed.actions, sealed.credit,
+          cursor, head.epoch, parentId, plan.parent, operation.signal)
+        : encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, sealed.facts,
+          { cursor, epoch: head.epoch, parentId: null, progressParent: parentId }, operation.signal).then(() => undefined))
+    } finally {
+      for (const item of [...sealed.facts, ...sealed.actions, sealed.credit]) {
+        item?.object.nonce.fill(0)
+        item?.object.ciphertext.fill(0)
+      }
+    }
     const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
     operation.check()
-    if (verified.cursor !== cursor + 1 || !replaySame(verified.progressHeads?.find(row => row.header.stage_id === stageId), event))
+    if (verified.cursor !== cursor + count
+      || !replaySame(verified.progressHeads?.find(row => row.header.stage_id === stageId), plan?.facts.at(-1) ?? event)
+      || plan && (!replaySame(verified.game?.head, plan.credit.header) || !replaySame(verified.game?.state, plan.state)))
       throw new BrowserCloudReadError('server_changed')
     return verified
   }

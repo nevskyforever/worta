@@ -84,6 +84,7 @@ interface LocalProjectSummary {
 }
 
 export interface CloudSessionRuntime {
+  notificationHistory?(signal: AbortSignal, mark: string[]): Promise<import('@/types/game').GameNotifications>
   gameAuthority?():Promise<GameAuthorityView>
   beginGameMigration?():Promise<GameAuthorityView>
   chooseGameHistory?(decision:GameDecision):Promise<void>
@@ -770,6 +771,14 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   const noteConflicts=ref<Record<string,ContentNoteConflict[]>>({})
   const progressAuthority=ref<Record<string,ProgressAuthorityView>>({})
+  async function notificationHistory(signal: AbortSignal, mark: string[]) {
+    const runtime = requireRuntime()
+    const epoch = lifecycleEpoch
+    if (!unlocked || !runtime.notificationHistory) throw new StaleAuthContextError()
+    const history = await runtime.notificationHistory(signal, mark)
+    if (!current(epoch) || !unlocked) throw new StaleAuthContextError()
+    return history
+  }
   const gameAuthority=ref<GameAuthorityView|null>(null)
   async function inspectGame():Promise<void>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.gameAuthority)throw new Error('game_codec_not_activated');const view=await runtime.gameAuthority();if(current(epoch))gameAuthority.value=view}
   async function beginGame():Promise<void>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.beginGameMigration)throw new Error('game_codec_not_activated');await runtime.beginGameMigration();if(!current(epoch))return;await retry();if(current(epoch))await inspectGame()}
@@ -1016,7 +1025,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     cancelProvisioning, unlock, refreshProjects, prepareProjectConnection,
     bootstrapProject, importProject, resumeProject, pauseProject,
     progressAuthority,inspectProgress,beginProgress,chooseProgressHistory,removeSyncedProgress,
-    gameAuthority,inspectGame,beginGame,chooseGameHistory,compensateGameReward,rebuildGameProjection,
+    notificationHistory,gameAuthority,inspectGame,beginGame,chooseGameHistory,compensateGameReward,rebuildGameProjection,
     documentAuthority,inspectDocuments,beginDocuments,chooseDocumentVersion,moveDocument,deleteDocument,
     mapAuthority,inspectMaps,beginMaps,chooseMapVersion,
     noteAuthority,noteConflicts,inspectNotes,beginNotes,chooseNoteVersion,

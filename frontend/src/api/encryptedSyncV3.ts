@@ -222,6 +222,29 @@ export const encryptedSyncV3Api = {
     const gate = value as {version: unknown; document: unknown; map: unknown; stage: unknown; note: unknown}
     return { note: gate.version === 1 && gate.note === true, stage: gate.version === 1 && gate.stage === true, document: gate.version === 1 && gate.document === true, map: gate.version === 1 && gate.map === true }
   },
+  async notificationReceipts(token: string, events: string[], mark: boolean, signal: AbortSignal) {
+    const ids = await apiRequest<unknown>('/api/v3/sync/encrypted/notifications/receipts?mark=' + mark,
+      { method: 'POST', headers: headers(token), body: { events }, signal })
+    if (!Array.isArray(ids) || ids.some(id => !events.includes(id)) || new Set(ids).size !== ids.length
+      || mark && ids.length !== events.length) fail()
+    return ids as string[]
+  },
+  async pushReward(token: string, deviceId: string, facts: V3MetadataPushItem[], actions: V3MetadataPushItem[],
+    reward: AccountPushItem, cursor: number, epoch: number, parent: string | null, gameParent: string, signal: AbortSignal) {
+    const query = new URLSearchParams({ expected_cursor: String(cursor), expected_epoch: String(epoch),
+      progress_version: '1', reward_parent: gameParent })
+    if (parent) query.set('progress_parent', parent)
+    const batch = JSON.parse(encodeV3ProgressPush(deviceId, facts))
+    batch.items.push(...JSON.parse(encodeV3GamePush(deviceId, actions)).items,
+      ...JSON.parse(encodeAccountPush(deviceId, [reward])).items)
+    const rawBody = JSON.stringify(batch)
+    if (new TextEncoder().encode(rawBody).length > MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES) fail()
+    const ids = [...facts, ...actions, reward].map(item => item.event.event_id)
+    const result = parsePush(await apiRequest<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,
+      { method: 'POST', headers: headers(token), rawBody, signal }), ids)
+    if (result.results.some((row, i) => row.event_id !== ids[i] || row.server_sequence !== cursor + i + 1
+      || row.duplicate !== result.results[0]!.duplicate)) fail()
+  },
   async pushWorkspace(token: string, deviceId: string, items: readonly V3MetadataPushItem[],
     snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; orderParent?: string; progressParent?: string | null }, signal: AbortSignal): Promise<V3PushResponse> {
     const { cursor, epoch, parentId } = snapshot

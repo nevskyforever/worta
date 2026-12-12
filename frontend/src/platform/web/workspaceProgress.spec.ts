@@ -46,3 +46,11 @@ it('rejects unknown native totals, stale documents and manual writes in app mode
   expect(symbolTotal(1.25, 'A4')).toBe('3600.000000')
   expect(() => symbolTotal(-1, 'symbols')).toThrow()
 })
+
+it('accepts a legacy daily project without relaxing unknown work methods', () => {
+  const read = project()
+  const legacy = { ...read, metadata: { ...read.metadata, work_method: 'по дням' } }
+  expect(workspaceProgress(legacy, device, null, { total: 21 }, id()).entries[0]?.delta).toBe('21.000000')
+  const other = { ...read, metadata: { ...read.metadata, work_method: 'unknown' } }
+  expect(() => workspaceProgress(other, device, null, { total: 21 }, id())).toThrow()
+})

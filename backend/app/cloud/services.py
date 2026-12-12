@@ -814,7 +814,7 @@ class SyncService:
     def push_encrypted(self, session: Session, user_id: object, device_id: object,
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
-                       workspace_progress: bool = False, progress_parent: object | None = None,
+                       reward_parent: object | None = None, workspace_progress: bool = False, progress_parent: object | None = None,
                        material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
                        order_parent: object | None = None,
                        workspace: tuple[int, int, object | None] | None = None,
@@ -843,7 +843,26 @@ class SyncService:
             # Validate the structural prefix separately, then lock and commit the
             # original batch together, including all reader and retry checks.
             edit_items = items
-            if workspace_progress:
+            if reward_parent:
+                # The account cursor serializes the whole batch. A first writing
+                # action may require both progress and project game genesis.
+                if (not workspace_progress or structure or material or creating or not workspace or workspace[2] is not None
+                        or not 3 <= len(items) <= 5 or items[-1].event.entity_type != 'account_game'):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Invalid reward batch.', 422)
+                split = 2 if items[1].event.entity_type == 'progress' else 1
+                facts, actions = items[:split], items[split:-1]
+                target = facts[0].event
+                if (target.entity_type != 'progress' or target.operation != 'event'
+                        or (target.revision == 1) != (progress_parent is None)
+                        or not (target.entity_id == 'project' or target.entity_id.startswith('stage:'))
+                        or (split == 2 and (target.revision != 1 or facts[1].event.revision != 2
+                            or facts[1].event.project_id != target.project_id or facts[1].event.entity_id != target.entity_id))
+                        or len(actions) not in (1, 2)
+                        or any(a.event.entity_type != 'project_game' or a.event.project_id != target.project_id
+                               or a.event.entity_id != f'game:{target.entity_id}:{a.event.event_id}' for a in actions)):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Invalid reward scope.', 422)
+                edit_items = []
+            elif workspace_progress:
                 if not workspace or creating or material or not items:
                     raise SyncProtocolError('workspace_scope_invalid', 'Invalid progress scope.', 422)
                 progress = items[-1].event
@@ -1029,7 +1048,21 @@ class SyncService:
                         session.flush()
                     if event.project_id is not None and project is None:
                         raise SyncProtocolError('cloud_project_not_enabled', 'Cloud project is not enabled.')
-                    if workspace is not None:
+                    if reward_parent and event.entity_type == 'account_game':
+                        latest = session.scalar(select(SyncEvent).where(
+                            SyncEvent.user_id == user_id, SyncEvent.entity_type == 'account_game',
+                        ).order_by(SyncEvent.server_sequence.desc()).limit(1))
+                        if not latest or latest.event_id != reward_parent or event.revision != latest.revision + 1:
+                            raise SyncProtocolError('web_game_parent_changed', 'Game parent changed.', 409)
+                    elif reward_parent and event.entity_type == 'project_game':
+                        latest = session.scalar(select(SyncEvent).where(
+                            SyncEvent.user_id == user_id, SyncEvent.project_id == event.project_id,
+                            SyncEvent.entity_type == 'project_game',
+                            func.left(SyncEvent.entity_id, func.length(SyncEvent.entity_id) - 36) == event.entity_id[:-36],
+                        ).order_by(SyncEvent.server_sequence.desc()).limit(1))
+                        if event.revision != (latest.revision + 1 if latest else 1):
+                            raise SyncProtocolError('web_game_parent_changed', 'Game revision changed.', 409)
+                    elif workspace is not None:
                         # A stage creation and its order share one snapshot. The
                         # supplied parent in that case belongs to the order.
                         parent_id = None if creates_stage and event.entity_type == 'stage' else workspace[2]
@@ -1047,7 +1080,7 @@ class SyncService:
                         if first_stage and event.entity_type != 'project_metadata':
                             parent_id = order_parent if event.entity_type == 'stage_order' else None
                         if workspace_progress and event.entity_type == 'progress':
-                            parent_id = progress_parent
+                            parent_id = items[0].event.event_id if reward_parent and item is items[1] else progress_parent
                             if not structure:
                                 is_project = event.entity_id == 'project'
                                 owner = session.scalar(select(SyncEvent).where(
