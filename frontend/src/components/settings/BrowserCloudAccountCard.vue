@@ -14,10 +14,10 @@ import { useLocaleStore } from '@/stores/locale'
 import type { ProjectCreate, SupportedLanguage } from '@/types/api'
 import StatePanel from '@/components/ui/StatePanel.vue'
 
-const ProjectCreateDialog = defineAsyncComponent(() => import('@/components/projects/ProjectCreateDialog.vue'))
+import ProjectCreateDialog from '@/components/projects/ProjectCreateDialog.vue'
+import BrowserCloudProjectRead from './BrowserCloudProjectRead.vue'
 const planOpen = ref(false)
 const BrowserEncryptedWorkspace = defineAsyncComponent(() => import('./BrowserEncryptedWorkspace.vue'))
-const BrowserCloudProjectRead = defineAsyncComponent(() => import('./BrowserCloudProjectRead.vue'))
 type Copy = { unlocked: string; badPassword: string; writerBusy: string; storageUnavailable: string; legalRequired: string; acceptRevision: string; acceptCurrent: string; stale: string; onlineOnly: string; cloudProjects: string; refreshProjects: string; projectCount: string; noCloudProjects: string; projectIdsOnly: string; localWorkspace: string; connectionFailed: string; openCloudProject: string }
 const copy: Record<SupportedLanguage, Copy> = {
   ru: { unlocked: 'Ключ шифрования разблокирован.', badPassword: 'Не удалось разблокировать ключ. Проверьте пароль шифрования.', writerBusy: 'Другая вкладка использует защищённое хранилище. Закройте её и повторите попытку.', storageUnavailable: 'Защищённое хранилище браузера недоступно.', legalRequired: 'Требуется принять действующие условия', acceptRevision: 'Я ознакомился(-ась) и принимаю эту редакцию', acceptCurrent: 'Принять действующие условия', stale: 'Редакция условий изменилась. Ознакомьтесь с новым текстом и подтвердите его заново.', onlineOnly: 'Web-версия требует подключения к серверу. Сервер хранит постоянные пользовательские данные; E2EE выполняется в браузере.', cloudProjects: 'Облачные проекты worta', refreshProjects: 'Обновить список', projectCount: 'Проектов на сервере: {count} из {limit}', noCloudProjects: 'На сервере пока нет облачных проектов.', projectIdsOnly: 'Сервер вернул только идентификаторы. После разблокировки можно открыть поддерживаемые заметки для чтения.', localWorkspace: 'Открыть локальные тестовые проекты (не синхронизированы)', connectionFailed: 'Не удалось получить список с сервера. Проверьте подключение и повторите попытку.', openCloudProject: 'Открыть облачный проект' },
@@ -51,7 +51,7 @@ const t = locale.translate
 const words = computed(() => copy[locale.language])
 const createWords = computed(() => creationCopy[locale.language])
 const setupWords = computed(() => setupCopy[locale.language])
-const props = defineProps<{ session?: BrowserCloudAccountSession; workspacePage?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' }>()
+const props = defineProps<{ session?: BrowserCloudAccountSession; workspacePage?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ statusChange: [status: BrowserCloudAccountSession['status']]; navigate: [section: NonNullable<typeof props.section>] }>()
 const session = props.session ?? new BrowserCloudAccountSession()
 const status = ref(session.status)
@@ -82,6 +82,30 @@ function registerProjectTile(id: string, element: unknown): void {
   if (element instanceof HTMLButtonElement) projectTiles.set(id, element)
   else projectTiles.delete(id)
 }
+
+const sectionTitles = { project: 'Проекты', texts: 'Тексты', notes: 'Заметки', maps: 'Карты', game: 'Игра' }
+const search = ref('')
+const statusFilter = ref('all')
+const sort = ref('manual')
+const visibleProjects = computed(() => {
+  const query = search.value.trim().toLocaleLowerCase()
+  const items = (cloudProjects.value?.cloud_project_ids ?? []).map((id, index) => ({
+    id, metadata: cloudProjectMetadata.value[id]?.metadata,
+    name: cloudProjectMetadata.value[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}`,
+  })).filter(item => item.name.toLocaleLowerCase().includes(query)
+    && (statusFilter.value === 'all' || item.metadata?.status === statusFilter.value))
+  if (sort.value === 'name') items.sort((a, b) => a.name.localeCompare(b.name))
+  if (sort.value === 'deadline') items.sort((a, b) => (a.metadata?.deadline ?? '9999-12-31').localeCompare(b.metadata?.deadline ?? '9999-12-31'))
+  return items
+})
+watch([selectedCloudProject, status, () => props.section], () => {
+  cloudCreateSaved.value = false
+  if (status.value !== 'unlocked') {
+    search.value = ''
+    statusFilter.value = 'all'
+    sort.value = 'manual'
+  }
+})
 
 async function openProject(id: string): Promise<void> {
   selectedCloudProject.value = id
@@ -248,6 +272,8 @@ async function createCloudProject(project?: ProjectCreate): Promise<void> {
     if (controller.signal.aborted || session.status !== 'unlocked') return
     planOpen.value = false
     cloudProjectName.value = ''
+    search.value = ''
+    statusFilter.value = 'all'
     cloudCreateSaved.value = true
     cloudCatalogOpen.value = true
     await loadCloudCatalog()
@@ -420,9 +446,12 @@ watch(status, next => {
 <template>
   <section :class="workspacePage ? 'web-projects' : 'settings-card'" aria-labelledby="browser-cloud-account-title" data-testid="browser-cloud-account">
     <div :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
-      <h2 id="browser-cloud-account-title">{{ t(workspacePage ? 'Проекты' : 'Зашифрованное рабочее пространство') }}</h2>
+      <h2 id="browser-cloud-account-title">{{ t(workspacePage ? sectionTitles[section ?? 'project'] : 'Зашифрованное рабочее пространство') }}</h2>
       <p v-if="!props.session">{{ t('Веб-приложение') }} · {{ words.cloudProjects }}</p>
       <div v-if="workspacePage" class="web-projects__actions">
+        <button v-if="status === 'unlocked' && syncMode === 3 && !selectedCloudProject" type="button"
+          class="nf-button" data-testid="new-project" :disabled="busy || cloudCreateBusy"
+          @click="cloudCreateSaved = false; cloudCreateError = null; planOpen = true">+ {{ t('Новый проект') }}</button>
         <button class="nf-button nf-button--quiet" type="button" data-testid="cloud-account-lock" :disabled="busy" @click="lock">{{ t('Заблокировать ключ') }}</button>
         <button class="nf-button nf-button--quiet" type="button" :disabled="busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
       </div>
@@ -468,12 +497,10 @@ watch(status, next => {
         <button v-if="!syncBusy" class="nf-button" type="button" :disabled="busy" data-testid="cloud-sync-setup"
           @click="checkSyncMode(syncMode !== null)">{{ syncMode === null ? t('Повторить') : setupWords.action }}</button>
       </div>
-      <form v-if="status === 'unlocked' && (!props.session || syncMode === 3) && !(workspacePage && selectedCloudProject)" class="browser-cloud-account__inputs browser-cloud-account__create"
+      <form v-if="status === 'unlocked' && (!props.session || syncMode === 3) && !workspacePage" class="browser-cloud-account__inputs browser-cloud-account__create"
         data-testid="cloud-project-create" :aria-label="createWords.title" @submit.prevent="createCloudProject()">
         <label>{{ createWords.name }} <input v-model="cloudProjectName" required :disabled="cloudCreateBusy || busy" /></label>
         <button class="nf-button" type="submit" :disabled="cloudCreateBusy || busy || !cloudProjectName.trim()">{{ createWords.title }}</button>
-        <button v-if="workspacePage" class="nf-button nf-button--secondary" type="button" :disabled="cloudCreateBusy || busy"
-          @click="cloudCreateError = null; planOpen = true">{{ t('Параметры проекта') }}</button>
         <p v-if="cloudCreateBusy" role="status">{{ createWords.saving }}</p>
         <p v-else-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <p v-if="cloudCreateError" role="alert">{{ cloudCreateError }}</p>
@@ -494,16 +521,42 @@ watch(status, next => {
         <BrowserCloudProjectRead :key="selectedCloudProject" :project-id="selectedCloudProject" :session="session" auto-open-recovery workspace :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
-        <h2 v-if="section && section !== 'project'">{{ t(section === 'texts' ? 'Тексты' : section === 'maps' ? 'Карты' : 'Заметки') }}</h2>
-        <button class="nf-button nf-button--secondary" type="button" :disabled="cloudCatalogBusy" @click="loadCloudCatalog">{{ words.refreshProjects }}</button>
+        <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
+        <h3 v-if="section && section !== 'project'">{{ t('Выберите проект') }}</h3>
+        <div class="web-projects__actions">
+          <input v-model="search" type="search" :placeholder="t('Поиск')" :aria-label="t('Поиск')" />
+          <label class="toolbar-select" for="project-status-filter">
+            <span>{{ t('Статус') }}</span>
+            <select id="project-status-filter" v-model="statusFilter">
+              <option value="all">{{ t('Все проекты') }}</option>
+              <option value="активен">{{ t('Активные') }}</option>
+              <option value="в архиве">{{ t('В архиве') }}</option>
+              <option value="завершен">{{ t('Завершённые') }}</option>
+            </select>
+          </label>
+
+          <label class="toolbar-select" for="project-sort">
+            <span>{{ t('Сортировка') }}</span>
+            <select id="project-sort" v-model="sort">
+              <option value="manual">{{ t('Свободный порядок') }}</option>
+              <option value="deadline">{{ t('По сроку') }}</option>
+              <option value="name">{{ t('По названию') }}</option>
+            </select>
+          </label>
+          <button class="nf-button nf-button--secondary" type="button" :disabled="cloudCatalogBusy" @click="loadCloudCatalog">{{ words.refreshProjects }}</button>
+        </div>
         <StatePanel v-if="cloudCatalogBusy" :title="t('Загружаем с сервера…')" loading />
         <p v-else-if="cloudCatalogError" role="alert">{{ cloudCatalogError }}</p>
         <StatePanel v-else-if="cloudProjects?.cloud_project_count === 0" :title="words.noCloudProjects" />
-        <ul v-else-if="cloudProjects" class="web-projects__grid">
-          <li v-for="(id, index) in cloudProjects.cloud_project_ids" :key="id">
+        <StatePanel v-else-if="!visibleProjects.length" :title="t('Нет данных')" />
+        <ul v-else class="web-projects__grid">
+          <li v-for="{ id, metadata, name } in visibleProjects" :key="id">
             <button :ref="element => registerProjectTile(id, element)"
               type="button" class="web-projects__tile" :data-cloud-project-id="id" @click="openProject(id)">
-              {{ cloudProjectMetadata[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}` }}
+              <small v-if="metadata">{{ t(metadata.status) }} · {{ metadata.goal ?? t('Без лимита') }}</small>
+              <strong>{{ name }}</strong>
+              <small v-if="metadata">{{ metadata.deadline ?? t('Без срока') }}</small>
+              <small v-else>{{ t(cloudProjectMetadataError[id] ? 'Повторить загрузку' : 'Загружаем с сервера…') }}</small>
             </button>
           </li>
         </ul>
@@ -579,7 +632,10 @@ watch(status, next => {
 .web-projects__catalog, .web-projects__detail { flex-basis: 100%; display: grid; justify-items: start; gap: var(--nf-space-4); }
 .web-projects__detail :deep([data-testid="cloud-project-read"]) { width: 100%; }
 .web-projects__grid { width: 100%; list-style: none; margin: 0; padding: 0; display: grid; gap: var(--nf-space-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
-.web-projects__tile { width: 100%; min-height: 7rem; padding: var(--nf-space-4); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-lg); background: var(--nf-color-surface); color: var(--nf-color-text); font: 1.3rem var(--nf-font-serif); text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.toolbar-select { display: grid; gap: .25rem; }
+.web-projects__actions input, .web-projects__actions select { padding: .75rem; border: 1px solid var(--nf-color-border); background: var(--nf-color-surface); color: inherit; border-radius: .6rem; }
+.web-projects__tile small { font: .9rem var(--nf-font-sans); }
+.web-projects__tile { display: grid; gap: 1rem; width: 100%; min-height: 7rem; padding: var(--nf-space-4); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-lg); background: var(--nf-color-surface); color: var(--nf-color-text); font: 1.3rem var(--nf-font-serif); border-inline-start: .3rem solid var(--nf-color-primary); text-align: start; overflow-wrap: anywhere; cursor: pointer; }
 .web-projects__tile:hover, .web-projects__tile:focus-visible { border-color: var(--nf-color-primary); }
 [role="alert"] { color: var(--ion-color-danger); }
 </style>

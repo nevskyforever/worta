@@ -21,7 +21,7 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ session: BrowserCloudAccountSession; projectId: string; autoOpenRecovery?: boolean; workspace?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' }>()
+const props = defineProps<{ session: BrowserCloudAccountSession; projectId: string; autoOpenRecovery?: boolean; workspace?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const locale = useLocaleStore(), t = locale.translate
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
@@ -102,7 +102,15 @@ function documentText(node: Record<string, unknown>): string {
 const unitLabels: Record<string, string> = {
   symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
 }
-const panels = { project: 'Обзор', texts: 'Тексты', maps: 'Карта', notes: 'Заметки' } as const
+const missingGame = {
+  ru: 'Чтобы открыть игру, опубликуйте игровой профиль из настольного приложения и обновите проект.',
+  en: 'Publish your game profile from the desktop app and refresh the project to open the game.',
+  es: 'Publica tu perfil de juego desde la aplicación de escritorio y actualiza el proyecto para abrir el juego.',
+  de: 'Veröffentliche dein Spielprofil in der Desktop-App und aktualisiere das Projekt, um das Spiel zu öffnen.',
+  fr: 'Publiez votre profil de jeu depuis l’application de bureau et actualisez le projet pour ouvrir le jeu.',
+  pt_BR: 'Publique seu perfil de jogo no aplicativo de desktop e atualize o projeto para abrir o jogo.',
+}
+const panels = { project: 'Обзор', texts: 'Тексты', maps: 'Карта', notes: 'Заметки', game: 'Игра' } as const
 const panel = ref(props.section ?? 'project')
 function navigate(section: keyof typeof panels) {
   panel.value = section
@@ -440,9 +448,9 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </form>
       <button v-else-if="workspace && result.planHead && !result.nativeBootstrap && writable.stage" type="button" class="nf-button" data-testid="edit-project" @click="editPlan">{{ t('Параметры проекта') }}</button>
       <button v-if="workspace && result.planHead && !planDraft" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
-      <StatePanel v-if="result.empty" data-testid="cloud-project-empty" :title="emptyProject[locale.language]" />
+      <StatePanel v-if="result.empty && showProject" data-testid="cloud-project-empty" :title="emptyProject[locale.language]" />
       <p v-else-if="!result.planHead">{{ words.partial }}</p>
-      <dl>
+      <dl v-if="showProject">
         <dt>{{ t('Цель') }}</dt><dd>{{ result.metadata.goal ?? t('Без лимита') }}</dd>
         <dt>{{ t('Единица прогресса') }}</dt><dd>{{ t(unitLabels[result.metadata.unit] ?? 'Нет данных') }}</dd>
         <dt>{{ t('Цель на день') }}</dt><dd>{{ result.metadata.personal_goal }}</dd>
@@ -479,6 +487,10 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <p>{{ t('Цель') }}: {{ settings.infinite || settings.goal == null ? t('Без лимита') : locale.formatNumber(settings.goal, 2) }}</p>
           <p v-if="unitLabels[settings.unit]">{{ t('Единица прогресса') }}: {{ t(unitLabels[settings.unit]!) }}</p>
         </section>
+        </template>
+      <template v-if="showProject || panel === 'game'">
+        <StatePanel v-if="panel === 'game' && !recovery.accountGame && !recovery.games?.some(value => value.event.header.stage_id === selectedStage)"
+          data-testid="game-empty" :title="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
         <h3 v-if="recovery.accountGame || recovery.games?.length">{{ t('Игровой режим') }}</h3>
         <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" />
         <section v-if="gameWritable && result?.game && recovery.accountGame" class="cloud-reader__panel" data-testid="game-shop">
@@ -498,6 +510,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           </div>
         </section>
         <BrowserProjectGameRead v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
+      </template>
+      <template v-if="showProject">
         <p v-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
         <BrowserProgressRead v-for="value in recovery.progress?.filter(value => value.stage_id === selectedStage)" :key="value.event_id" :value="value"
           :writable="progressWritable && (value.stage_id !== null || !recovery.stages.length)" :busy="progressSaving"
