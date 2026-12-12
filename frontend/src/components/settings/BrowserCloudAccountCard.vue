@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContextActionMenu, { type ContextAction } from '@/components/ui/ContextActionMenu.vue'
 import { IonIcon } from '@ionic/vue'
 import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
 import { todayIsoDate } from '@/utils/projectPlanning'
@@ -160,16 +161,30 @@ const initialDocument = ref<string>()
 const search = ref('')
 const statusFilter = ref('all')
 const sort = ref('manual')
+function coverFor(id: string) {
+  const cover = covers.value[id]
+  return cover && cover.blob === cloudProjectMetadata.value[id]?.metadata.cover_reference?.blob_id ? cover.url : null
+}
 function cardData(read: CloudProjectMetadata | null | undefined) {
   if (!read) return null
   const metadata = read.metadata
   const unit = metadata.unit as UnitCode
-  const chain = read.progress?.find(row => row.stage_id === null)
-  const last = chain?.entries.at(-1)
-  const total = chain ? progressDisplay(progressMicros(last?.new_total ?? chain.base_total), unit, last?.unit ?? unit) : null
+  const stages = read.structure?.stages ?? []
+  const owners = stages.length ? stages.map(stage => stage.header.entity_id) : [null]
+  let total: number | null = 0
+  for (const owner of owners) {
+    const chain = read.progress?.find(row => row.stage_id === owner)
+    if (!chain) {
+      if (read.progress && read.planHead && !read.nativeBootstrap) continue
+      total = null
+      break
+    }
+    const last = chain.entries.at(-1)
+    total += progressDisplay(progressMicros(last?.new_total ?? chain.base_total), unit, last?.unit ?? unit)
+  }
   const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
   return {
-    project: { ...metadata, total, unit }, status,
+    project: { ...metadata, total, unit, cover_image: coverFor(read.projectId) }, status,
     progress: total === null ? 0 : progressPercentage({ goal: metadata.goal, infinite: metadata.infinite, total }),
     stageCount: read.structure?.stages.length ?? 0,
     overdue: metadata.status === 'активен' && !!metadata.deadline && metadata.deadline < new Date().toLocaleDateString('en-CA'),
@@ -204,9 +219,8 @@ const resourceSearch = ref({ notes: '', maps: '' })
 const resourceProjects = computed(() => visibleProjects.value.map(({ id, name, card }) => {
   const read = cloudProjectMetadata.value[id]
   const notes = read?.materials?.notes ?? []
-  const cover = covers.value[id]
   return { id, name, stages_enabled: !!card?.stageCount || !!read?.metadata.stages_enabled, stages: read?.structure?.stages ?? [],
-    cover_image: cover && cover.blob === read?.metadata.cover_reference?.blob_id ? cover.url : null,
+    cover_image: coverFor(id),
     notes_updated_at: notes.map(note => note.updated_at).sort().at(-1) ?? null,
     mindmap_updated_at: read?.materials?.heads.filter(head => head.entity_type === 'map').map(head => head.updated_at).sort().at(-1) ?? null }
 }))
@@ -218,10 +232,35 @@ watch([resourceKind, cloudProjects, status], ([kind, projects, state]) => {
     void openProject(id)
   }
 })
-async function openProject(id: string, documentId?: string): Promise<void> {
+const projectContext = ref<{ id: string; x: number; y: number } | null>(null)
+const initialAction = ref<{ action: string; cursor: number }>()
+const projectActions = computed<ContextAction[]>(() => {
+  const read = projectContext.value && cloudProjectMetadata.value[projectContext.value.id]
+  if (!read?.planHead || read.nativeBootstrap || read.metadata.status === 'завершен'
+    || read.metadata.name === 'Общий проект') return []
+  const actions = [
+    { id: 'edit', label: t('Изменить') },
+    { id: 'archive', label: t(read.metadata.status === 'в архиве' ? 'Вернуть в активные' : 'В архив') },
+  ]
+  const total = cardData(read)?.project.total
+  if (total != null && !read.metadata.infinite && read.metadata.goal != null && total >= read.metadata.goal)
+    actions.push({ id: 'complete', label: t('Завершить') })
+  return actions
+})
+function selectProjectAction(action: ContextAction) {
+  const id = projectContext.value?.id
+  if (!id || !projectActions.value.some(item => item.id === action.id)) return
+  const read = cloudProjectMetadata.value[id]
+  projectContext.value = null
+  if (read) void openProject(id, undefined, { action: action.id, cursor: read.cursor })
+}
+watch([status, () => props.section, selectedCloudProject], () => { projectContext.value = null })
+async function openProject(id: string, documentId?: string, action?: { action: string; cursor: number }): Promise<void> {
+  initialAction.value = action
   initialDocument.value = documentId
   selectedCloudProject.value = id
   await nextTick()
+  initialAction.value = undefined
   projectBack.value?.focus()
 }
 
@@ -379,6 +418,10 @@ async function createCloudProject(project?: ProjectCreate): Promise<void> {
   if (session.status !== 'unlocked' || (props.session && syncMode.value !== 3) || busy.value || cloudCreateBusy.value || !name) return
   cloudCreateError.value = null
   cloudCreateSaved.value = false
+  if (Object.values(cloudProjectMetadata.value).some(read => read?.metadata.name === name)) {
+    cloudCreateError.value = t('Проект с таким именем уже существует.')
+    return
+  }
   if (new TextEncoder().encode(name).length > 512) {
     cloudCreateError.value = createWords.value.invalid
     return
@@ -391,7 +434,9 @@ async function createCloudProject(project?: ProjectCreate): Promise<void> {
       await session.createCloudProject(name, controller.signal, {
         goal: project.infinite ? null : project.goal ?? null, unit: project.unit ?? 'symbols',
         deadline: project.deadline ?? null, personal_goal: project.personal_goal ?? 0,
-      })
+        work_method: project.work_method === 'app' ? 'app' : 'manual', stages_enabled: project.stages_enabled,
+        auto_freeze: project.auto_freeze, streak_enabled: project.streak_enabled,
+      }, project.total ?? 0, project.cover_image)
     } else await session.createCloudProject(name, controller.signal)
     if (controller.signal.aborted || session.status !== 'unlocked') return
     planOpen.value = false
@@ -636,14 +681,14 @@ watch(status, next => {
         <p v-else-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <p v-if="cloudCreateError" role="alert">{{ cloudCreateError }}</p>
       </form>
-      <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan
+      <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan global-streak-enabled
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
       <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
         <div v-if="section === 'project'" class="web-projects__actions">
           <button ref="projectBack" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-back" @click="showProjects">← {{ t('Все проекты') }}</button>
         </div>
-        <BrowserCloudProjectRead @back="showProjects" ref="reader" :key="selectedCloudProject" :project-id="selectedCloudProject" :initial-document="initialDocument" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
+        <BrowserCloudProjectRead @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-action="initialAction" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
@@ -706,9 +751,11 @@ watch(status, next => {
         </div>
         <ul v-else class="project-grid">
           <li v-for="{ id, card, name } in visibleProjects" :key="id" class="project-card"
-            :class="card && `project-card--${card.project.status.replaceAll(' ', '-')}`">
+            @contextmenu.prevent="projectContext = { id, x: $event.clientX, y: $event.clientY }"
+            :class="[card && `project-card--${card.project.status.replaceAll(' ', '-')}`, { 'project-card--with-cover': card?.project.cover_image }]">
             <button :ref="element => registerProjectTile(id, element)" type="button"
-              class="project-card__link" :data-cloud-project-id="id" @click="openProject(id)">
+              class="project-card__link" :class="{ 'project-card__link--with-cover': card?.project.cover_image }" :data-cloud-project-id="id" @click="openProject(id)">
+              <img v-if="card?.project.cover_image" class="project-card__cover" :src="card.project.cover_image" alt="" />
               <ProjectCardContent v-if="card" :project="card.project" :status-label="t(card.status)" :progress="card.progress"
                 :is-overdue="card.overdue" :stage-count="card.stageCount" />
               <span v-else class="project-card__content">
@@ -719,6 +766,8 @@ watch(status, next => {
             </button>
           </li>
         </ul>
+        <ContextActionMenu :open="!!projectActions.length" :actions="projectActions" :label="t('Действия проекта')"
+          :x="projectContext?.x ?? 0" :y="projectContext?.y ?? 0" @close="projectContext = null" @select="selectProjectAction" />
       </section>
       <section v-else-if="!props.session && cloudCatalogOpen" class="browser-cloud-account__catalog" :aria-label="words.cloudProjects" data-testid="server-cloud-project-catalog">
         <div class="browser-cloud-account__catalog-heading">

@@ -276,7 +276,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
           />
         </label>
 
-        <ProjectCoverEditor v-if="!cloudPlan" v-model="form.coverImage" :disabled="submitting" />
+        <ProjectCoverEditor v-model="form.coverImage" :disabled="submitting" />
 
         <label class="form-field" for="project-unit">
           <span>{{ t('Единица прогресса') }}</span>
@@ -299,7 +299,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
           </label>
         </div>
 
-        <label v-if="!cloudPlan" class="form-field" for="project-total">
+        <label class="form-field" for="project-total">
           <span>{{ t('Уже написано') }}</span>
           <input
             id="project-total"
@@ -345,11 +345,11 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
             @change="updateDeadline"
           />
         </label>
-        <label v-if="!cloudPlan" class="form-field form-field--wide" for="project-work-method">
+        <label class="form-field form-field--wide" for="project-work-method">
           <span>{{ t('Метод работы с проектом') }}</span>
           <select id="project-work-method" v-model="form.workMethod">
             <option value="manual">{{ t('Ручное добавление записей') }}</option>
-            <option value="sync">{{ t('Синхронизация') }}</option>
+            <option v-if="!cloudPlan" value="sync">{{ t('Синхронизация') }}</option>
             <option value="app">{{ t('В приложении') }}</option>
           </select>
           <small>{{ form.workMethod === 'manual' ? t('Записи добавляются вручную. Текст и синхронизация предложат сменить метод.') : form.workMethod === 'sync' ? t('Прогресс обновляется только из подключённого внешнего файла.') : t('Прогресс добавляется только по тексту во встроенном редакторе.') }}</small>
@@ -363,7 +363,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
               <small>{{ t('Для дневников, сериалов и постоянной практики') }}</small>
             </span>
           </label>
-          <label v-if="!cloudPlan" class="check-field">
+          <label class="check-field">
             <input v-model="form.stagesEnabled" name="stages_enabled" type="checkbox" />
             <span>
               <strong>{{ t('Проект с этапами') }}</strong>

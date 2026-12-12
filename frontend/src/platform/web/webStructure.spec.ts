@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { generateAccountMasterKey } from '@/crypto'
 import { openProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
-import { appendWebStage, sealWebStage, type WebStructure } from './webStructure'
+import { appendWebStage, sealWebOrder, sealWebStage, type WebStructure } from './webStructure'
 
 it('authenticates the first stage, its exact order and its metadata dependency', async () => {
   const amk = await generateAccountMasterKey()
@@ -36,4 +36,18 @@ it('authenticates the first stage, its exact order and its metadata dependency',
   await expect(appendWebStage(amk, view, project.header, { ...item.event, device_id: device, server_sequence: 5 }, item.object)).rejects.toThrow()
   expect(view.stages[0]?.stage).toMatchObject(edit.options)
   expect(view.stages[0]?.stage?.name).toBe(edit.name)
+  const second = crypto.randomUUID()
+  const next = await sealWebStage(amk, device, project.header, project.metadata!, view, {
+    ...edit, stageId: second, eventId: crypto.randomUUID(), orderEventId: crypto.randomUUID(),
+  })
+  for (const [i, record] of next.items.entries()) {
+    await appendWebStage(amk, view, project.header, { ...record.event, device_id: device, server_sequence: 5 + i }, record.object)
+  }
+  await expect(sealWebOrder(amk, device, project.header, view, [second, second])).rejects.toThrow()
+  const order = await sealWebOrder(amk, device, project.header, view, [second, edit.stageId])
+  const apply = () => appendWebStage(amk, view, project.header,
+    { ...order.event, device_id: device, server_sequence: 7 }, order.object)
+  await apply()
+  expect(view.stages.map(stage => stage.header.entity_id)).toEqual([second, edit.stageId])
+  await expect(apply()).rejects.toThrow()
 })

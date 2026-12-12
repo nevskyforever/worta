@@ -176,7 +176,9 @@ def test_web_created_empty_project_reopens_in_fresh_browser(cloud_client, tmp_pa
 
 @pytest.mark.parametrize("browser", ["chromium", "webkit"])
 def test_web_progress_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
+    from dataclasses import replace
     client, engine = cloud_client
+    client.app.state.runtime_config = replace(client.app.state.runtime_config, cloud_blob_dir=tmp_path / 'encrypted-blobs')
     create_user(engine)
     monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
     run_browser(client, tmp_path, {"webCreate": True, "progressRoundtrip": True, "expectedProjectName": "Прогресс"})
@@ -206,7 +208,7 @@ def run_browser(client, tmp_path, fixture):
         api_socket.close()
 
 
-@pytest.mark.parametrize('start_in_web', [True, False])
+@pytest.mark.parametrize('start_in_web', [True, False, 'map'])
 def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_web):
     from test_cloud_c18_catalog_integration import native as invoke
     from test_cloud_c18_map_gate import map_capabilities
@@ -226,18 +228,23 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     assert client.put(api + 'map-reader-capabilities', headers=headers, json=map_capabilities(device)).status_code == 204
     support_documents(client, headers, device)
     amk = list(os.urandom(32))
-    if start_in_web:
+    if start_in_web is True:
         import test_cloud_c18_game_acceptance as games
         games.support(client, headers, device)
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=games.declaration(device)).status_code == 204
         run_browser(client, tmp_path, {'onlineProject': True, 'startGame': True, 'amk': amk, 'expectedProjectName': 'Web novel'})
         return
-    run_browser(client, tmp_path, {'onlineProject': True, 'amk': amk, 'expectedProjectName': 'Web novel'})
+    map_roundtrip = start_in_web == 'map'
+    run_browser(client, tmp_path, {'onlineProject': True, 'amk': amk, 'expectedProjectName': 'Web novel',
+                                   'mapRoundtrip': map_roundtrip})
     page = client.get(api + 'pull', headers=headers, params={
         'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': device, 'since': 0,
     }).json()['items']
-    assert [row['event']['entity_type'] for row in page] == [
-        'project_metadata', 'project_metadata', 'stage', 'stage_order', 'document', 'map', 'note', 'note']
+    if map_roundtrip:
+        assert [row['event']['entity_type'] for row in page] == ['project_metadata', 'map', 'map']
+    else:
+        assert [row['event']['entity_type'] for row in page] == [
+            'project_metadata', 'project_metadata', 'stage', 'stage_order', 'document', 'map', 'note', 'note']
     project = page[0]['event']['project_id']
 
     def bridge(action, step, **kwargs):
@@ -246,7 +253,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     def decode(action, item):
         return _crypto_bridge(tmp_path, dict(action=action + '_open', canonical_user_id=user, amk=amk, item=item))
 
-    genesis = decode('metadata', page[1])['decoded']
+    genesis = decode('metadata', page[0 if map_roundtrip else 1])['decoded']
     bridge('bootstrap_import', 'authority', bootstrap_id=genesis['header']['bootstrap_id'], remote_high_water=len(page),
            display_name='Web novel', authenticated_metadata=genesis['metadata'])
     for cursor, item in enumerate(page):
@@ -266,6 +273,30 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
             bridge(owner, 'advance')
         else:
             bridge(owner, 'receive', command=command, opened=opened)
+    if map_roundtrip:
+        import test_cloud_c18_map_acceptance as maps
+        monkeypatch.setattr(maps, 'PROJECT_ID', project)
+        with sqlite3.connect(db) as connection:
+            snapshot = json.loads(connection.execute(
+                'SELECT snapshot_json FROM cloud_map_projection WHERE project_id=?', (project,)).fetchone()[0])
+            linked = json.loads(connection.execute(
+                'SELECT payload_json FROM notes WHERE project_id=?', (project,)).fetchone()[0])
+        node = snapshot['data']['freeNodes'][0]
+        assert node['position'] and node['topic'] == linked['content'] == 'Изменено в списке'
+        assert snapshot['annotations'][node['id']]['note_id'] == linked['id']
+        assert linked['title'] == 'Герой на карте'
+        node['topic'] = 'Desktop revision'
+        for item in snapshot['data'].get('nfprogressFloatingItems', []):
+            if item['id'] == node['id']:
+                item['text'] = node['topic']
+        assert maps.change(tmp_path, db, identity, user, None, snapshot['data']) is True
+        sync_args = (client, tmp_path, token, db, identity, user, amk)
+        assert len(maps.emit(*sync_args)) == 1
+        assert maps.receive(*sync_args) == ['applied']
+        fresh = tmp_path / 'map-return'
+        fresh.mkdir()
+        run_browser(client, fresh, {'mapReply': project})
+        return
     with sqlite3.connect(db) as connection:
         assert connection.execute('SELECT name FROM stages WHERE project_id=?', (project,)).fetchall() == [('Web chapter',)]
         assert 'From Chromium' in connection.execute('SELECT content_json FROM documents WHERE project_id=?', (project,)).fetchone()[0]

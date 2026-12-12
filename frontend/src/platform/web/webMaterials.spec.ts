@@ -57,3 +57,16 @@ it.each(cases)('checks dependencies, identity and the exact parent for $kind', a
     await expect(sealWebMaterial(scope, { ...read, cursor: 4 }, { ...next, cursor: 4 }, amk)).rejects.toThrow()
   }
 })
+
+it('rejects a substituted map note identity before publishing', async () => {
+  const materials = emptyMaterials()
+  const read: BrowserCloudProjectRead = { kind: 'metadata_only', cursor: 1, projectId, metadata: metadata!,
+    planHead: { header, epoch: 2 }, materials, ready: false, declarationAllowed: false, writerAuthorized: false }
+  const amk = await generateAccountMasterKey()
+  await expect(sealWebMaterial(scope, read, {
+    kind: 'map', projectId, stageId: null, cursor: 1, eventId: crypto.randomUUID(),
+    data: { nodeData: { id: 'root', topic: 'Root', children: [] },
+      freeNodes: [{ id: 'sticky', topic: 'Text', children: [], nfprogressNote: true }] },
+    annotations: { sticky: { note_id: 'substituted' } },
+  }, amk)).rejects.toMatchObject({code: 'stale_authority'})
+})

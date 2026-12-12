@@ -20,6 +20,7 @@ const props = withDefaults(defineProps<{
   streaksEnabled?: boolean
   cloud?: boolean
   allowAdd?: boolean
+  allowReorder?: boolean
   unknownTotals?: string[]
   stageSort?: StageSort
 }>(), { sharing: false, streaksEnabled: false, stageSort: 'manual' })
@@ -146,10 +147,13 @@ function finishStagePointer(event: PointerEvent): void {
     ?.closest<HTMLElement>('[data-stage-id]')?.dataset.stageId
   const targetStage = props.project.stages.find((stage) => stage.id === targetId)
   if (!targetStage) return
-  window.addEventListener('click', (clickEvent) => {
+  // A drag between cards may produce no click. Never swallow the next Save.
+  const suppressDragClick = (clickEvent: MouseEvent) => {
     clickEvent.preventDefault()
     clickEvent.stopImmediatePropagation()
-  }, { capture: true, once: true })
+  }
+  window.addEventListener('click', suppressDragClick, { capture: true, once: true })
+  window.setTimeout(() => window.removeEventListener('click', suppressDragClick, true), 0)
   reorderStage(drag.stageId, targetStage)
 }
 function startStagePointer(event: PointerEvent, stage: Project): void {
@@ -162,7 +166,7 @@ function startStagePointer(event: PointerEvent, stage: Project): void {
   window.addEventListener('pointercancel', finishStagePointer)
 }
 function openContext(event: MouseEvent, stage: Project): void {
-  if (props.cloud) return
+  if (props.cloud && (!props.allowAdd || stage.status === 'завершен')) return
   contextStage.value = stage
   contextPosition.value = { x: event.clientX, y: event.clientY }
 }
@@ -171,6 +175,7 @@ const contextActions = computed<ContextAction[]>(() => {
   if (!stage) return []
   const actions: ContextAction[] = []
   if (!readOnly.value && !sharedProject.value && stage.status !== 'завершен') actions.push({ id: 'edit', label: t('Изменить') })
+  if (props.cloud) return actions
   if (canComplete(stage) && !sharedProject.value) actions.push({ id: 'complete', label: t('Завершить') })
   if (stage.work_method !== 'app' && stage.status !== 'завершен') actions.push({ id: 'sync', label: t('Синхронизировать') })
   if (!readOnly.value) actions.push({ id: 'delete', label: removeButtonLabel.value, danger: true, separator: true })
@@ -254,7 +259,7 @@ onBeforeUnmount(() => {
           </select>
         </label>
         <button
-          v-if="sort === 'manual' && !readOnly && !cloud"
+          v-if="sort === 'manual' && !readOnly && (!cloud || allowReorder)"
           class="stage-order-toggle"
           type="button"
           :disabled="busy"

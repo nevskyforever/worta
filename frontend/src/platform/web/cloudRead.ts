@@ -138,7 +138,7 @@ export async function readBrowserCloudProject(input: {
             if (!binding || binding.state !== 'active') fail('project_bootstrap_not_active')
             if (e.entity_type !== 'project_metadata') {
               const metadata = histories.get(e.project_id)?.at(-1)
-              if (input.delivery !== 'recovery' || !metadata?.metadata || metadata.version !== 1
+              if (input.delivery !== 'recovery' || !metadata?.metadata || ![1, 2].includes(metadata.version)
                 || !initialSequenceMatches(e.project_id)
                 || histories.get(e.project_id)?.[0]?.header.device_id !== binding.origin_device_id)
                 fail('unsupported_history_family')
@@ -255,7 +255,7 @@ export async function readBrowserCloudProject(input: {
       const first = chain?.[0]?.header
       return !!first && initialSequenceMatches(id) && first.operation === 'create'
         && first.device_id === binding?.origin_device_id && first.revision === 1 && first.generation === 1
-        && first.parent_event_ids.length === 0 && chain!.every((event, i) => event.version === 1
+        && first.parent_event_ids.length === 0 && chain!.every((event, i) => [1, 2].includes(event.version)
           && (!i || event.header.operation === 'update' || event.header.operation === 'resolution'))
         && snapshots.get(id)?.head === chain!.at(-1)!.header.event_id
     }

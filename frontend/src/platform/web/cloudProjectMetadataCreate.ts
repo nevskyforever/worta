@@ -35,6 +35,11 @@ function assertUuid(value: string, field: string): void {
 }
 
 export interface CloudProjectPlan {
+  work_method?: 'app' | 'manual'
+  stages_enabled?: boolean
+  streak_enabled?: boolean
+  auto_freeze?: boolean
+  combine_stage_mindmaps?: boolean
   goal: number | null
   unit: keyof typeof UNIT_FACTORS
   deadline: string | null
@@ -48,7 +53,17 @@ export function projectPlan(plan?: CloudProjectPlan): CloudProjectPlan {
     || !Number.isFinite(personal_goal) || personal_goal < 0
     || (deadline !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(deadline) || !Number.isFinite(Date.parse(deadline))
       || new Date(deadline).toISOString().slice(0, 10) !== deadline))) throw new Error('invalid_project_plan')
-  return { goal, unit, deadline, personal_goal }
+  const settings: CloudProjectPlan = { goal, unit, deadline, personal_goal }
+  if (plan.work_method !== undefined) {
+    if (!['manual','app'].includes(plan.work_method)) throw new Error('invalid_project_plan')
+    settings.work_method = plan.work_method
+  }
+  for (const key of ['stages_enabled','streak_enabled','auto_freeze','combine_stage_mindmaps'] as const) {
+    if (plan[key] === undefined) continue
+    if (typeof plan[key] !== 'boolean') throw new Error('invalid_project_plan')
+    settings[key] = plan[key]
+  }
+  return settings
 }
 
 /**
@@ -78,7 +93,6 @@ export async function createCloudProjectMetadata(
   const settings = projectPlan(plan)
   const metadata: ProjectMetadata = {
     name: trimmed,
-    ...settings,
     infinite: settings.goal === null,
     status: 'активен',
     auto_freeze: false,
@@ -86,6 +100,7 @@ export async function createCloudProjectMetadata(
     work_method: inApp ? 'app' : plan ? 'manual' : 'по дням',
     stages_enabled: false,
     combine_stage_mindmaps: false,
+    ...settings,
   }
   const header: MetadataHeader = {
     account_id: context.accountId,

@@ -116,17 +116,20 @@ describe('ProjectCreateDialog', () => {
   })
 })
 
-it('prepares the Web plan without accepting a local file or unrecorded progress', async () => {
+it('uses Desktop planning controls without offering local file sync on Web', async () => {
   const wrapper = mount(ProjectCreateDialog, {
     props: { open: true, cloudPlan: true, initialName: 'Роман' },
     global: { plugins: [createPinia()], stubs: ionicStubs },
   })
-  expect(wrapper.find('#project-total, #project-work-method, [name="stages_enabled"], [type="file"]').exists()).toBe(false)
+  expect(wrapper.find('#project-work-method option[value="sync"]').exists()).toBe(false)
+  await wrapper.get('#project-work-method').setValue('app')
+  await wrapper.get('[name="stages_enabled"]').setValue(true)
+  expect(wrapper.find('#project-total').exists()).toBe(true)
   await wrapper.get('#project-unit').setValue('A4')
   await wrapper.get('#project-goal').setValue('200')
   await wrapper.get('form').trigger('submit')
   expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
-    name: 'Роман', goal: 200, total: 0, unit: 'A4', work_method: 'manual', cover_image: null,
+    name: 'Роман', goal: 200, total: 0, unit: 'A4', work_method: 'app', stages_enabled: true, cover_image: null,
   })
   wrapper.unmount()
 })

@@ -815,7 +815,7 @@ class SyncService:
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
                        reward_parent: object | None = None, workspace_progress: bool = False, progress_parent: object | None = None,
-                       material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
+                       workspace_cover: bool = False, material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
                        order_parent: object | None = None,
                        workspace: tuple[int, int, object | None] | None = None,
                        web_progress: tuple[int, int, object] | None = None,
@@ -885,6 +885,8 @@ class SyncService:
                            and edit_items[1].event.revision == 1
                            and (edit_items[2].event.revision == 1) == (order_parent is None)
                            and all(row.event.project_id == edit_items[0].event.project_id for row in edit_items[1:]))
+            if workspace_cover and (not structure or not edit_items or edit_items[0].event.entity_type != 'project_metadata'):
+                raise SyncProtocolError('workspace_scope_invalid', 'Expected project metadata with cover.', 422)
             if order_parent is not None and not first_stage:
                 raise SyncProtocolError('workspace_scope_invalid', 'Unexpected order parent.', 422)
             if structure and (workspace is None or material or not edit_items or any(
@@ -949,6 +951,8 @@ class SyncService:
                         and all(scope is None for scope in (web_progress, web_game, web_document, web_metadata, web_stage))):
                     device = self._registered_device(session, user_id, device_id)
                     device.last_seen_at = utc_now()
+                if workspace_cover and not self.cover_gate(session, user_id)[0]:
+                    raise SyncProtocolError('cover_readers_not_ready', 'All registered devices must support metadata-v2 covers.', 409)
                 if metadata_cover and (transport_version != 3 or any(item.event.entity_type != 'project_metadata' for item in items)
                                        or not self.cover_gate(session, user_id)[0]):
                     raise SyncProtocolError('cover_readers_not_ready', 'All registered devices must support metadata-v2 covers.', 409)

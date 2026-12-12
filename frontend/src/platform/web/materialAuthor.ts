@@ -1,3 +1,4 @@
+import { mapAnnotationsForSave } from './mapNotes'
 import type { BrowserCloudProjectRead } from './cloudRead'
 import type { BrowserProjectMap } from './mapApply'
 import { openNoteTransport } from './noteTransport'
@@ -21,7 +22,7 @@ export type MaterialEdit = { projectId: string; stageId: string | null; cursor: 
   | { kind: 'note'; noteId: string; create: boolean; title: string; content: string
       checklist: NoteSyncRecord['checklist']; tags: string[]; pinned: boolean
       color?: string; archived?: boolean; sortOrder?: number; remove?: boolean }
-  | { kind: 'map'; data: Record<string, unknown> }
+  | { kind: 'map'; annotations?: Record<string, unknown>; data: Record<string, unknown> }
 )
 
 function stale(): never { throw new BrowserPersistenceError('stale_authority') }
@@ -82,6 +83,20 @@ export async function sealWebMaterial(scope: BrowserSyncScope, read: BrowserClou
   if (edit.stageId !== null && !stage) stale()
   const doc = materials.documents.find(value => value.stage_id === edit.stageId)
   const map = materials.maps.find(value => value.stage_id === edit.stageId)
+  if (edit.kind === 'map') {
+    const expected = await mapAnnotationsForSave(edit.data, map?.annotations)
+    const annotations = edit.annotations ?? expected
+    const reserved = new Set(materials.notes.map(note => note.id))
+    for (const other of materials.maps) {
+      if (other.stage_id === edit.stageId) continue
+      for (const value of Object.values(other.annotations)) reserved.add((value as { note_id: string }).note_id)
+    }
+    for (const [node, value] of Object.entries(annotations)) {
+      const id = (value as { note_id: string }).note_id
+      if (reserved.has(id) || id !== (expected[node] as { note_id: string } | undefined)?.note_id) stale()
+    }
+    edit = { ...edit, annotations }
+  }
   const entityId = edit.kind === 'note' ? edit.noteId : edit.kind === 'map' ? await mapEntityId(edit.stageId) : doc?.id ?? crypto.randomUUID()
   const prior = materials.heads.find(value => value.entity_type === edit.kind && value.entity_id === entityId)
   let note: NoteSyncRecord | undefined
@@ -134,7 +149,7 @@ async function encodeMaterial(scope: BrowserSyncScope, edit: MaterialEdit, amk: 
     ? await frameDocumentEvent({ ...base, document: { id: entityId, project_id: projectId, stage_id: stageId,
       title: edit.title, content_json: edit.content, content_format: 'tiptap-json/v1', extensions: {},
       created_at: document ? document.created_at : header.updated_at } })
-    : await frameMapEvent({ ...base, map: { data: edit.data, annotations: map?.annotations ?? {} } })
+    : await frameMapEvent({ ...base, map: { data: edit.data, annotations: edit.annotations ?? await mapAnnotationsForSave(edit.data, map?.annotations) } })
   try {
     const object = await encryptObjectBytes(amk, { userId: scope.canonicalUserId, projectId, entityId, entityType: kind }, frame)
     try {

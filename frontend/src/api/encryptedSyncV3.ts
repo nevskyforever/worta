@@ -246,7 +246,7 @@ export const encryptedSyncV3Api = {
       || row.duplicate !== result.results[0]!.duplicate)) fail()
   },
   async pushWorkspace(token: string, deviceId: string, items: readonly V3MetadataPushItem[],
-    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; orderParent?: string; progressParent?: string | null }, signal: AbortSignal): Promise<V3PushResponse> {
+    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; cover?: boolean; orderParent?: string; progressParent?: string | null }, signal: AbortSignal): Promise<V3PushResponse> {
     const { cursor, epoch, parentId } = snapshot
     const first = items[0]?.event ?? fail()
     if (!safe(cursor, 0) || !safe(epoch, 0) || (parentId !== null && !UUID.test(parentId))) fail()
@@ -267,6 +267,10 @@ export const encryptedSyncV3Api = {
     if (!framed && items.some((item, i) => !(progress && i === items.length - 1) && item.event.operation !== 'upsert')) fail()
     const rawBody = encodeV3ProjectPush(deviceId, items, framed ? family === 'map' ? true : family : false, progress)
     const query = new URLSearchParams({ expected_cursor: String(cursor), expected_epoch: String(epoch) })
+    if (snapshot.cover) {
+      if (family !== 'project_metadata' || first.revision < 2) fail()
+      query.set('cover_version', '2')
+    }
     if (snapshot.bootstrapId !== undefined) {
       if (!UUID.test(snapshot.bootstrapId) || family !== 'project_metadata' || first.revision !== 1 || parentId !== null) fail()
       query.set('workspace_bootstrap', snapshot.bootstrapId)

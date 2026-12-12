@@ -66,8 +66,16 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
     } else {
       const slot = view.maps.findIndex(map => map.stage_id === h.stage_id)
       if (!event.map || (prior ? view.maps[slot]?.event_id !== prior.event_id : slot >= 0)) invalid()
-      view.maps[slot < 0 ? view.maps.length : slot] = { ...event.map, project_id: wire.project_id,
+      view.maps[slot < 0 ? view.maps.length : slot] = { ...event.map, revision: h.revision, updated_at: h.updated_at, project_id: wire.project_id,
         event_id: wire.event_id, stage_id: h.stage_id }
+    }
+  }
+  const identities = new Set(view.notes.map(note => note.id))
+  for (const map of view.maps) {
+    for (const annotation of Object.values(map.annotations)) {
+      const { note_id } = annotation as { note_id: string }
+      if (identities.has(note_id)) invalid()
+      identities.add(note_id)
     }
   }
   view.heads[index < 0 ? view.heads.length : index] = wire

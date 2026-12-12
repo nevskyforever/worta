@@ -30,7 +30,7 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
     const plan = daily || (deadline && goal ? automaticDailyGoal(goal, total, deadline, unit, now, added) : null)
     const target = Math.max(0, total - added) + (plan ?? 0)
     return {
-      id, name, goal, infinite, unit, total, deadline, progress_entries, stages, stages_enabled: !!stages.length,
+      id, name, goal, infinite, unit, total, deadline, progress_entries, stages, stages_enabled: data.stages_enabled === true || !!stages.length,
       parent_project_id: parent, status: (data.status ?? root.status ?? 'активен') as Project['status'],
       created_at: typeof data.created_at === 'string' ? data.created_at : null,
       updated_at: typeof data.updated_at === 'string' ? data.updated_at : null,
@@ -40,7 +40,7 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
       work_method: data.work_method === 'sync' || data.work_method === 'app' ? data.work_method : 'manual',
       streak_enabled: data.streak_enabled === true, streak_length: 0, max_streak: 0, streak_status: null, auto_freeze: data.auto_freeze === true,
       notes_updated_at: null, mindmap_updated_at: null, completed_at: null, project_notes: [], mindmap: null,
-      combine_stage_mindmaps: false, cover_image: null, folder_id: null, sync_available: false,
+      combine_stage_mindmaps: data.combine_stage_mindmaps === true, cover_image: null, folder_id: null, sync_available: false,
     }
   }
   const stages = snapshot.stages.map(stage => entity(stage.id, stage.name, {...stage.portable, ...stage.settings}))

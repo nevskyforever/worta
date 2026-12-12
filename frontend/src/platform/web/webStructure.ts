@@ -40,6 +40,13 @@ export async function appendWebStage(amk: AccountMasterKey, view: WebStructure, 
       view.order = event
       return
     }
+    if (view.order?.stage_ids?.length === ids.length) {
+      if (!event.stage_ids || event.stage_ids.length !== ids.length
+        || view.stages.some(stage => canonical(event.stage_heads?.[stage.header.entity_id]) !== canonical([stage.header.event_id]))) invalid()
+      view.stages = orderedStages(view, event.stage_ids)
+      view.order = event
+      return
+    }
     if ((view.order?.stage_ids?.length ?? 0) + 1 !== ids.length
       || view.stages.at(-1)!.header.device_id !== h.device_id || canonical(ids) !== canonical(event.stage_ids)
       || view.stages.some(stage => canonical(event.stage_heads?.[stage.header.entity_id]) !== canonical([stage.header.event_id]))) invalid()
@@ -75,7 +82,7 @@ export async function sealWebStage(amk: AccountMasterKey, deviceId: string, pare
     const updated: MetadataHeader = { ...base, entity_id: edit.projectId, event_id: metadataId,
       operation: 'update', parent_event_ids: [parent.event_id], revision: parent.revision + 1, generation: parent.generation + 1 }
     items.push({ event: descriptor(updated), object: await sealProjectMetadataEvent(amk,
-      { version: 1, header: updated, metadata: { ...metadata, stages_enabled: true }, deleted_at: null }) })
+      { version: Object.hasOwn(metadata, 'cover_reference') ? 2 : 1, header: updated, metadata: { ...metadata, stages_enabled: true }, deleted_at: null }) })
   }
   const stage = { ...(prior?.stage ?? { unit: metadata.unit, status: 'активен', work_method: 'app',
     auto_freeze: false, streak_enabled: true, created_at: edit.updatedAt, completed_at: null }),
@@ -90,4 +97,24 @@ export async function sealWebStage(amk: AccountMasterKey, deviceId: string, pare
       stage_heads: { ...heads, [edit.stageId]: [edit.eventId] }, deleted_at: null })
   }
   return { items, metadataId, orderParent: first ? structure?.order?.header.event_id : undefined, parentId: first ? parent.event_id : (edit.create ? structure.order : prior)?.header.event_id ?? invalid() }
+}
+
+function orderedStages(view: WebStructure, ids: string[]) {
+  const stages = new Map(view.stages.map(stage => [stage.header.entity_id, stage]))
+  if (!ids.length || ids.length !== stages.size || new Set(ids).size !== ids.length) invalid()
+  return ids.map(id => stages.get(id) ?? invalid())
+}
+
+export async function sealWebOrder(amk: AccountMasterKey, deviceId: string, parent: MetadataHeader,
+  view: WebStructure, ids: string[]): Promise<V3MetadataPushItem> {
+  const old = view.order?.header
+  if (!old || old.project_id !== parent.project_id || old.bootstrap_id !== parent.bootstrap_id) invalid()
+  const stages = orderedStages(view, ids)
+  const header: StructuralHeader = { ...old, device_id: deviceId, event_id: crypto.randomUUID(),
+    updated_at: canonicalizeSyncTimestamp(new Date().toISOString()), metadata_event_id: parent.event_id,
+    parent_event_ids: [old.event_id], revision: old.revision + 1, generation: old.generation + 1, operation: 'update' }
+  const object = await sealStructuralEvent(amk, { version: 1, header, stage: null, stage_ids: ids,
+    stage_heads: Object.fromEntries(stages.map(stage => [stage.header.entity_id, [stage.header.event_id]])), deleted_at: null })
+  const { event_id, entity_type, project_id, entity_id, updated_at, revision } = header
+  return { object, event: { event_id, entity_type, project_id, entity_id, updated_at, revision, operation: 'upsert', deleted_at: null } }
 }

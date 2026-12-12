@@ -17,6 +17,8 @@ import {
 
 const props = withDefaults(
   defineProps<{
+    cloudPlan?: boolean
+    balanceEditable?: boolean
     open: boolean
     project: Project
     submitting?: boolean
@@ -25,6 +27,7 @@ const props = withDefaults(
     gameModeEnabled?: boolean
   }>(),
   {
+    balanceEditable: true,
     submitting: false,
     apiError: null,
     globalStreakEnabled: false,
@@ -384,6 +387,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <span>{{ t('Текущее значение') }}</span>
           <input
             id="edit-project-total"
+            :disabled="!balanceEditable"
             v-model="form.total"
             type="number"
             min="0"
@@ -411,7 +415,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <span>{{ t('Метод работы с проектом') }}</span>
           <select id="edit-project-work-method" v-model="form.workMethod">
             <option value="manual">{{ t('Ручное добавление записей') }}</option>
-            <option value="sync">{{ t('Синхронизация') }}</option>
+            <option v-if="!cloudPlan || project.work_method === 'sync'" :disabled="cloudPlan" value="sync">{{ t('Синхронизация') }}</option>
             <option value="app">{{ t('В приложении') }}</option>
           </select>
           <small>{{ form.workMethod === 'manual' ? t('Записи добавляются вручную. Текст и синхронизация предложат сменить метод.') : form.workMethod === 'sync' ? t('Прогресс обновляется только из подключённого внешнего файла.') : t('Прогресс добавляется только по тексту во встроенном редакторе.') }}</small>
@@ -423,7 +427,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
             <span><strong>{{ t('Проект без конечной цели') }}</strong></span>
           </label>
           <label class="workspace-check">
-            <input v-model="form.stagesEnabled" type="checkbox" />
+            <input v-model="form.stagesEnabled" :disabled="cloudPlan && !!project.stages.length" type="checkbox" />
             <span><strong>{{ t('Проект с этапами') }}</strong></span>
           </label>
           <label v-if="globalStreakEnabled" class="workspace-check">

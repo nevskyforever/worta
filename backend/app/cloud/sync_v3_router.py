@@ -187,6 +187,7 @@ async def workspace_push(http_request: Request,
                          reward_parent: UUID | None = Query(default=None),
                          progress_version: int | None = Query(default=None),
                          progress_parent: UUID | None = Query(default=None),
+                         cover_version: int | None = Query(default=None),
                          structure_version: int | None = Query(default=None),
                          material_version: int | None = Query(default=None),
                          workspace_bootstrap: UUID | None = Query(default=None),
@@ -196,11 +197,14 @@ async def workspace_push(http_request: Request,
                          session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
     if progress_version not in (None, 1) or ((reward_parent or progress_parent) and progress_version is None):
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Invalid workspace progress parameters.', 422))
+    if cover_version is not None and (cover_version != 2 or structure_version != 1):
+        raise _error(SyncProtocolError('workspace_parameters_invalid', 'Invalid workspace cover version.', 422))
     if material_version not in (None, 1) or structure_version not in (None, 1):
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Unsupported material version.', 422))
     return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent), order_parent=order_parent,
                        reward_parent=reward_parent, workspace_progress=progress_version == 1, progress_parent=progress_parent,
-                       material=material_version == 1, structure=structure_version == 1, workspace_bootstrap=workspace_bootstrap)
+                       material=material_version == 1, structure=structure_version == 1,
+                       workspace_cover=cover_version == 2, workspace_bootstrap=workspace_bootstrap)
 
 
 async def _push(http_request: Request, current: AuthenticatedUser, session: Session, *,
@@ -208,7 +212,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
                 web_document: tuple[int, int, UUID | None] | None = None,
                 web_metadata: tuple[int, int, UUID | None, UUID | None] | None = None,
                 web_stage: tuple[int, int, UUID, UUID | None] | None = None,
-                material: bool = False, structure: bool = False, workspace_bootstrap: UUID | None = None,
+                workspace_cover: bool = False, material: bool = False, structure: bool = False, workspace_bootstrap: UUID | None = None,
                 reward_parent: UUID | None = None, workspace_progress: bool = False, progress_parent: UUID | None = None,
                 order_parent: UUID | None = None,
                 workspace: tuple[int, int, UUID | None] | None = None) -> V3EncryptedSyncPushResponse:
@@ -222,7 +226,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
             SyncService().push_encrypted, session, current.user.id, request.device_id,
             request.items, transport_version=3, web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
             web_stage=web_stage, reward_parent=reward_parent, workspace_progress=workspace_progress, progress_parent=progress_parent,
-            workspace_bootstrap=workspace_bootstrap, order_parent=order_parent, workspace=workspace, material=material, structure=structure,
+            workspace_cover=workspace_cover, workspace_bootstrap=workspace_bootstrap, order_parent=order_parent, workspace=workspace, material=material, structure=structure,
         )
     except SyncProtocolError as error:
         raise _error(error) from None

@@ -57,6 +57,10 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
     stage = _event(entity_id='S1', entity_type='stage')
     order = _event(entity_id='stage_order', entity_type='stage_order')
     metadata = _event(entity_id='project-1', entity_type='project_metadata', revision=2)
+    assert send(metadata, 0, sender=browser, cover_version=2).status_code == 422
+    assert send(stage, 0, order, sender=browser, structure_version=1, cover_version=2).status_code == 422
+    blocked = send(metadata, 0, sender=browser, structure_version=1, cover_version=2)
+    assert blocked.status_code == 409 and 'cover_readers_not_ready' in blocked.text
     assert send(metadata, 0, stage, sender=browser, structure_version=1).status_code == 422
     assert send(metadata, 0, stage, order, sender=browser).status_code == 422
     assert send(metadata, 0, stage, dict(order, project_id='other'), sender=browser, structure_version=1).status_code == 422

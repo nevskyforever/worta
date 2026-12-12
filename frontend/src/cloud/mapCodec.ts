@@ -47,8 +47,7 @@ function resourcePreflight(values:unknown[]){
   if(bytes>MAX_MAP_FRAME_BYTES-20)fail('map_resource_limit')
  }
 }
-export function validateMap(data:unknown,annotations:unknown):Map<string,string>{
- resourcePreflight([data,annotations])
+function collectMapNotes(data:unknown):Map<string,string>{
  const d=fields(data,'map',['nodeData']),ids=new Set<string>(),notes=new Map<string,string>(),children=new Map<string,number>();let count=0
  function node(v:unknown,depth:number,free:boolean){
   if(depth>contract.limits.depth||count++>=contract.limits.nodes)fail('map_resource_limit')
@@ -93,6 +92,15 @@ export function validateMap(data:unknown,annotations:unknown):Map<string,string>
  if(Object.hasOwn(d,'compact')&&typeof d.compact!=='boolean')fail()
  if(Object.hasOwn(d,'meta'))fields(d.meta,'meta')
  if(Object.hasOwn(d,'theme')){const theme=fields(d.theme,'theme',['name','type','palette','cssVar']);if(!text(theme.name,512)||!text(theme.type,64))fail();strings(theme.palette,256,512);const css=obj(theme.cssVar);if(Object.keys(css).length>128||Object.entries(css).some(([k,v])=>!k.startsWith('--')||encoder.encode(k).length>128||!text(v,2048)))fail()}
+ return notes
+}
+export function mapNoteTexts(data:unknown){
+ resourcePreflight([data])
+ return collectMapNotes(data)
+}
+export function validateMap(data:unknown,annotations:unknown):Map<string,string>{
+ resourcePreflight([data,annotations])
+ const notes=collectMapNotes(data)
  const a=obj(annotations),noteIds=new Set<string>();if(Object.keys(a).length>50000||Object.keys(a).length!==notes.size)fail('map_note_link_invalid')
  for(const [source,value] of Object.entries(a)){
   if(!notes.has(source))fail('map_note_link_invalid')
