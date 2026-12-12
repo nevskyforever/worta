@@ -2,8 +2,8 @@
 import { IonIcon } from '@ionic/vue'
 import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
 import { todayIsoDate } from '@/utils/projectPlanning'
-import ProjectResourceTile from '@/components/projects/ProjectResourceTile.vue'
-import { searchOutline, refreshOutline, gitBranchOutline, documentTextOutline } from 'ionicons/icons'
+import ProjectResourceHubPage from '@/pages/ProjectResourceHubPage.vue'
+import { searchOutline, refreshOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
 import { progressMicros } from '@/cloud/progressCodec'
@@ -93,6 +93,7 @@ const workspaceOpen = ref(false)
 const workspace = ref<{ canLeave: () => boolean } | null>(null)
 const legalConfirmed = ref<Record<string, boolean>>({})
 const cloudProjects = ref<CloudProjectsResponse | null>(null)
+const covers = ref<Record<string, { blob: string; url: string }>>({})
 const cloudProjectMetadata = ref<Record<string, CloudProjectMetadata | null>>({})
 const cloudProjectMetadataLoading = ref<Record<string, boolean>>({})
 const cloudProjectMetadataError = ref<Record<string, string>>({})
@@ -195,13 +196,28 @@ watch([selectedCloudProject, status, () => props.section], () => {
   }
 })
 
-const reader = ref<{ canLeave(): boolean } | null>(null)
+const reader = ref<{ canLeave(): boolean; fromHub: boolean } | null>(null)
+const projectResource = computed(() => !!resourceKind.value && reader.value?.fromHub === false)
 function canLeave() { return reader.value?.canLeave() ?? true }
-function switchProject(event: Event) {
-  const select = event.target as HTMLSelectElement
-  if (canLeave()) void openProject(select.value)
-  else select.value = selectedCloudProject.value ?? ''
-}
+const resourceKind = computed(() => props.workspacePage && (props.section === 'maps' || props.section === 'notes') ? props.section : null)
+const resourceSearch = ref({ notes: '', maps: '' })
+const resourceProjects = computed(() => visibleProjects.value.map(({ id, name, card }) => {
+  const read = cloudProjectMetadata.value[id]
+  const notes = read?.materials?.notes ?? []
+  const cover = covers.value[id]
+  return { id, name, stages_enabled: !!card?.stageCount || !!read?.metadata.stages_enabled, stages: read?.structure?.stages ?? [],
+    cover_image: cover && cover.blob === read?.metadata.cover_reference?.blob_id ? cover.url : null,
+    notes_updated_at: notes.map(note => note.updated_at).sort().at(-1) ?? null,
+    mindmap_updated_at: read?.materials?.heads.filter(head => head.entity_type === 'map').map(head => head.updated_at).sort().at(-1) ?? null }
+}))
+watch([resourceKind, cloudProjects, status], ([kind, projects, state]) => {
+  if (!kind || state !== 'unlocked' || !projects || !location.hash) return
+  const id = projects.cloud_project_ids.find(value => '#' + encodeURIComponent(value) === location.hash)
+  if (id) {
+    history.replaceState(history.state, '', location.pathname + location.search)
+    void openProject(id)
+  }
+})
 async function openProject(id: string, documentId?: string): Promise<void> {
   initialDocument.value = documentId
   selectedCloudProject.value = id
@@ -217,7 +233,7 @@ async function showProjects(): Promise<void> {
   await nextTick()
   projectTiles.get(id)?.focus()
 }
-defineExpose({ showProjects, canLeave })
+defineExpose({ showProjects, canLeave, globalStreak, projectResource })
 const cloudCatalogOpen = ref(false)
 const cloudCatalogBusy = ref(false)
 const cloudCatalogError = ref<string | null>(null)
@@ -245,6 +261,8 @@ function clearCloudCatalog(): void {
   cloudCatalogController?.abort()
   cloudCatalogController = null
   cloudProjects.value = null
+  resourceSearch.value = { notes: '', maps: '' }
+  covers.value = {}
   cloudProjectMetadata.value = {}
   cloudProjectMetadataLoading.value = {}
   cloudProjectMetadataError.value = {}
@@ -266,6 +284,13 @@ async function loadCloudProjectMetadata(ids: string[], controller: AbortControll
       const nextError = { ...cloudProjectMetadataError.value }
       delete nextError[id]
       cloudProjectMetadataError.value = nextError
+      const reference = value.metadata.cover_reference
+      if (props.workspacePage && reference) {
+        // A missing or unverifiable image must not prevent opening the project.
+        const url = await session.readProjectCover(id, reference, controller.signal).catch(() => null)
+        if (url && generation === cloudCatalogGeneration && !controller.signal.aborted)
+          covers.value[id] = { blob: reference.blob_id, url }
+      }
     } catch (cause) {
       if (generation !== cloudCatalogGeneration || controller.signal.aborted) return
       cloudProjectMetadata.value = { ...cloudProjectMetadata.value, [id]: null }
@@ -545,8 +570,8 @@ watch(status, next => {
 </script>
 
 <template>
-  <section :class="workspacePage ? 'web-projects' : 'settings-card'" :aria-label="workspacePage && selectedCloudProject && (section === 'project' || section === 'texts') ? t('Проект') : undefined" :aria-labelledby="workspacePage && selectedCloudProject && (section === 'project' || section === 'texts') ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
-    <div v-if="!workspacePage || !selectedCloudProject || (section !== 'project' && section !== 'texts')" :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
+  <section :class="workspacePage ? 'web-projects' : 'settings-card'" :aria-label="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? t('Проект') : undefined" :aria-labelledby="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
+    <div v-if="!resourceKind && (!workspacePage || !selectedCloudProject || section === 'game')" :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
       <div>
         <p v-if="workspacePage" class="workspace-eyebrow">{{ t(section === 'game' ? 'Творческая мотивация' : section === 'texts' ? 'Документы' : 'Рабочее пространство') }}</p>
         <h2 id="browser-cloud-account-title">{{ t(workspacePage ? sectionTitles[section ?? 'project'] : 'Зашифрованное рабочее пространство') }}</h2>
@@ -615,16 +640,10 @@ watch(status, next => {
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
       <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
-        <div v-if="section !== 'game' && section !== 'texts'" class="web-projects__actions">
+        <div v-if="section === 'project'" class="web-projects__actions">
           <button ref="projectBack" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-back" @click="showProjects">← {{ t('Все проекты') }}</button>
-          <select v-if="cloudProjects && cloudProjects.cloud_project_ids.length > 1" data-testid="cloud-project-switch" :value="selectedCloudProject" :aria-label="t('Выберите проект')"
-            @change="switchProject">
-            <option v-for="(id, index) in cloudProjects.cloud_project_ids" :key="id" :value="id">
-              {{ cloudProjectMetadata[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}` }}
-            </option>
-          </select>
         </div>
-        <BrowserCloudProjectRead ref="reader" :key="selectedCloudProject" :project-id="selectedCloudProject" :initial-document="initialDocument" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
+        <BrowserCloudProjectRead @back="showProjects" ref="reader" :key="selectedCloudProject" :project-id="selectedCloudProject" :initial-document="initialDocument" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
@@ -635,6 +654,9 @@ watch(status, next => {
           <button type="button" class="nf-button" @click="loadCloudCatalog">{{ t('Повторить загрузку') }}</button>
         </template>
       </section>
+      <ProjectResourceHubPage class="web-projects__resources" v-else-if="resourceKind && cloudCatalogOpen" data-testid="server-cloud-project-catalog"
+        :key="resourceKind" :cloud="{ kind: resourceKind, search: resourceSearch[resourceKind], projects: resourceProjects, loading: cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean), error: cloudCatalogError }"
+        @search="resourceSearch[resourceKind] = $event" @open="openProject" />
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :symbols="todaySymbols" :global-streak="globalStreak" />
@@ -672,11 +694,6 @@ watch(status, next => {
         <p v-else-if="cloudCatalogError" role="alert">{{ cloudCatalogError }}</p>
         <StatePanel v-else-if="cloudProjects?.cloud_project_count === 0" :title="words.noCloudProjects" />
         <StatePanel v-else-if="!visibleProjects.length" :title="t('Нет данных')" />
-        <div v-else-if="section === 'maps' || section === 'notes'" class="resource-grid">
-          <ProjectResourceTile v-for="{ id, name, card } in visibleProjects" :key="id" :name="name"
-            :icon="section === 'maps' ? gitBranchOutline : documentTextOutline"
-            :count="card?.stageCount ?? 0" :staged="!!card?.stageCount" @open="openProject(id)" />
-        </div>
         <div v-else-if="section === 'texts'" class="text-list">
           <template v-for="{ id, name } in visibleProjects" :key="id">
             <button v-if="!cloudProjectMetadata[id]?.materials?.documents.length" type="button" @click="openProject(id)">
@@ -776,13 +793,12 @@ watch(status, next => {
 .web-projects__header h2 { margin: 0; font: 700 clamp(2rem, 4vw, 2.8rem)/1.15 var(--nf-font-serif); }
 .workspace-eyebrow { margin: 0 0 .5rem; color: var(--nf-color-accent); font-size: .75rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .workspace-intro { margin: .75rem 0 0; color: var(--nf-color-text-muted); }
-.resource-grid, .text-list { width: 100%; display: grid; gap: var(--nf-space-4); }
-.resource-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+.text-list { width: 100%; display: grid; gap: var(--nf-space-4); }
 .text-list button { text-align: start; padding: 1rem; border: 1px solid var(--nf-color-border); background: var(--nf-color-surface); color: inherit; border-radius: var(--nf-radius-md); font-weight: 700; overflow-wrap: anywhere; }
 .text-list button:hover { border-color: var(--nf-color-primary); }
 .web-projects__header .nf-button--text { font-size: .875rem; }
 .web-projects__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); min-width: 0; }
-.web-projects__actions select { max-width: 100%; padding: .6rem 1rem; color: inherit; background: var(--nf-color-surface); border: 1px solid var(--nf-color-border); border-radius: .65rem; }
+.web-projects__resources { flex: 0 0 100%; min-width: 0; }
 .web-projects__detail { grid-template-columns: minmax(0, 1fr); }
 .web-projects__catalog, .web-projects__detail { flex-basis: 100%; display: grid; justify-items: start; gap: var(--nf-space-4); }
 .web-projects__detail :deep([data-testid="cloud-project-read"]) { width: 100%; }

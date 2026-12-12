@@ -27,12 +27,14 @@ onBeforeRouteLeave(canLeave)
 function syncRoute(status: typeof session.status): void {
   unlocked.value = status === 'unlocked'
   const target = status === 'unlocked' ? 'web-workspace' : 'web-login'
-  if (route.name !== target && route.meta.webAccount) void router.replace({ name: target })
+  if (route.name !== target && route.meta.webAccount) void router.replace({ name: target,
+    ...(unlocked.value && route.hash && (section.value === 'notes' || section.value === 'maps')
+      ? { query: { section: section.value }, hash: route.hash } : {}) })
 }
 </script>
 
 <template>
-  <AppShell cloud-workspace :locked="route.name !== 'web-workspace'" @projects="accountCard?.showProjects()">
+  <AppShell cloud-workspace :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @projects="accountCard?.showProjects()">
     <div class="web-account" :class="{ 'web-account--workspace': route.name === 'web-workspace' }">
       <h1 v-if="route.name !== 'web-workspace'">worta</h1>
       <HelpPage v-if="helpOpen" />
@@ -62,7 +64,7 @@ function syncRoute(status: typeof session.status): void {
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs input:focus-visible) { outline: 2px solid var(--nf-color-primary); outline-offset: 2px; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs button) { min-height: 3rem; margin-top: .25rem; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs a) { justify-self: center; }
-.web-account--workspace:has(.document-editor-view) { max-width: none; padding: 0; }
+.web-account--workspace:has(.resource-hub, .notes-workspace, .document-editor-view) { max-width: none; padding: 0; }
 .web-account--workspace { max-width: 90rem; padding: clamp(1rem, 4vw, 3rem); }
 .web-account:not(.web-account--workspace) :deep(div.browser-cloud-account__inputs) { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs) { width: 100%; }

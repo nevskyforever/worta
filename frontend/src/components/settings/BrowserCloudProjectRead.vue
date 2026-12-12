@@ -9,7 +9,6 @@ import { progressChangeNotification } from '@/utils/progressNotifications'
 import { gameHistoryMessage } from '@/utils/gameNotifications'
 import StageDialog from '@/components/projects/StageDialog.vue'
 import type { StageCreate, EntityUpdate } from '@/types/api'
-import BrowserMaterialEditor from './BrowserMaterialEditor.vue'
 import type { StageEdit } from '@/platform/web/stageAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { MaterialEdit } from '@/platform/web/materialAuthor'
@@ -21,7 +20,8 @@ import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
 import BrowserProgressRead from './BrowserProgressRead.vue'
 import MindMapEditor from '@/components/notes/MindMapEditor.vue'
-import NoteCard from '@/components/notes/NoteCard.vue'
+import NotesPage from '@/pages/NotesPage.vue'
+import type { ProjectNotePatch } from '@/types/notes'
 import StatePanel from '@/components/ui/StatePanel.vue'
 import type { MindMapResponse, JsonObject } from '@/types/notes'
 import { onBeforeUnmount, onMounted, ref, computed, defineAsyncComponent, watch } from 'vue'
@@ -42,7 +42,7 @@ import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
 const props = defineProps<{ session: BrowserCloudAccountSession; projectId: string; initialDocument?: string; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
-const emit = defineEmits<{ invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
+const emit = defineEmits<{ back: []; invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const notifications = useNotificationsStore()
 const locale = useLocaleStore(), t = locale.translate
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
@@ -62,7 +62,7 @@ const emptyProject: Record<SupportedLanguage, string> = {
 }
 // Keep only text and basic formatting; the opaque-origin sandbox is a second barrier
 // against scripts, network access and access to the authenticated parent page.
-function noteHtmlDocument(content: string): string {
+function safeNoteHtml(content: string): string {
   const input = document.createElement('template'), output = document.createElement('template')
   input.innerHTML = content
   const allowed = new Set(['p', 'br', 'div', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr'])
@@ -77,7 +77,10 @@ function noteHtmlDocument(content: string): string {
     for (const child of node.childNodes) copy(child, target)
   }
   for (const child of input.content.childNodes) copy(child, output.content)
-  return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"></head><body>${output.innerHTML}</body></html>`
+  return output.innerHTML
+}
+function noteHtmlDocument(content: string): string {
+  return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"></head><body>${safeNoteHtml(content)}</body></html>`
 }
 const recoveryLabels: Record<SupportedLanguage, { open: string; heading: string; unavailable: string }> = {
   ru: { open: 'Открыть проект для чтения', heading: 'Заметки', unavailable: 'Не удалось безопасно проверить историю проекта. Она может содержать пока не поддерживаемые данные.' },
@@ -133,16 +136,16 @@ const missingGame = {
   fr: 'Publiez votre profil de jeu depuis l’application de bureau et actualisez le projet pour ouvrir le jeu.',
   pt_BR: 'Publique seu perfil de jogo no aplicativo de desktop e atualize o projeto para abrir o jogo.',
 }
-const panels = { project: 'Обзор', texts: 'Тексты', maps: 'Карта', notes: 'Заметки', game: 'Игра' } as const
+const fromHub = props.section === 'notes' || props.section === 'maps'
 const panel = ref(props.section ?? 'project')
-function navigate(section: keyof typeof panels) {
+const resource = computed(() => props.workspace && (panel.value === 'notes' || panel.value === 'maps'))
+function navigate(section: NonNullable<typeof props.section>) {
   if (!props.section) panel.value = section
   emit('navigate', section)
 }
 watch(() => props.section, section => { panel.value = section ?? 'project'; dirty.value = false })
 const showProject = computed(() => panel.value === 'project')
 const showTexts = computed(() => !props.workspace || panel.value === 'texts')
-const showNotes = computed(() => panel.value === 'notes')
 const selectedDocument = ref<string | null>(null)
 const stageDocuments = computed(() => recovery.value?.documents?.filter(document => document.stage_id === selectedStage.value) ?? [])
 const selectedStageInfo = computed(() => recovery.value?.stages.find(stage => stage.id === selectedStage.value))
@@ -158,7 +161,7 @@ const projectMap = computed<MindMapResponse | null>(() => {
 const refuseMapWrite = async (): Promise<never> => { throw new Error('read_only') }
 const activeDocument = computed(() => stageDocuments.value.find(document => document.id === selectedDocument.value))
 const documentForReading = computed(() => activeDocument.value && cloudDocumentForReading(activeDocument.value))
-const stageNotes = computed(() => recovery.value?.notes.filter(note => note.stage_id === selectedStage.value) ?? [])
+const stageNotes = computed(() => recovery.value?.notes.filter(note => (resource.value && !selectedStage.value) || note.stage_id === selectedStage.value) ?? [])
 const selectedStage = ref<string | null>(null)
 // UI preference only: opaque account/project/Stage IDs, never text or keys.
 function selectionKey(): string | null {
@@ -181,7 +184,7 @@ const dirty = ref(false)
 function canLeave() {
   return !publishing.value && (!dirty.value || window.confirm(t('Есть несохранённые изменения.')))
 }
-defineExpose({ canLeave })
+defineExpose({ canLeave, fromHub })
 function warnUnsaved(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = true }
 }
@@ -365,17 +368,9 @@ async function publishStage(payload: StageCreate | EntityUpdate) {
     if (!signal.aborted) failed.value = true
   } finally { publishing.value = false }
 }
-function beginNote(note?: typeof stageNotes.value[number]) {
-  if (!writable.value.note || !recovery.value || editing.value || progressSaving.value) return
-  failed.value = false
-  editing.value = { kind: 'note', projectId: props.projectId, stageId: selectedStage.value,
-    cursor: recovery.value.cursor, eventId: crypto.randomUUID(), create: !note,
-    tags: note?.tags ?? [], pinned: note?.pinned ?? false, checklist: note?.checklist ?? [],
-    noteId: note?.id ?? crypto.randomUUID(), title: note?.title ?? '', content: note?.content ?? '' }
-}
 const needsDocumentStage = computed(() => !!result.value?.planHead && !result.value.nativeBootstrap
   && !!recovery.value?.stages.length && selectedStage.value === null && !stageDocuments.value.length)
-const canEditMap = computed(() => !!props.workspace && panel.value === 'maps' && writable.value.map && !!recovery.value)
+const canEditMap = computed(() => !!resource.value && !completed.value && writable.value.map && !!recovery.value)
 const blankMap = computed(() => ({ nodeData: { id: crypto.randomUUID(),
   topic: selectedStageInfo.value?.name ?? recovery.value?.project.name ?? '', children: [] } }))
 const mapEventId = computed(() => {
@@ -389,7 +384,7 @@ const inlineDocument = computed<Extract<MaterialEdit, {kind: 'document'}> | null
     cursor: recovery.value.cursor, eventId: crypto.randomUUID(), title: doc?.title ?? t('Текст'),
     content: doc ? cloudDocumentForReading(doc, true) : { type: 'doc', content: [{ type: 'paragraph' }] } }
 })
-async function persistMap(data: JsonObject, scope: { projectId: string; stageId?: string | null }) {
+async function persistMap(data: JsonObject, scope: { projectId: string; stageId?: string | null } = { projectId: props.projectId, stageId: selectedStage.value }) {
   if (!mapEventId.value || !recovery.value || props.projectId !== scope.projectId || scope.stageId !== selectedStage.value)
     return refuseMapWrite()
   const map = projectMap.value!
@@ -436,6 +431,60 @@ async function publish(edit: MaterialEdit) {
     if (!signal.aborted) failed.value = true
   } finally { publishing.value = false }
 }
+const completed = computed(() => snapshotDetail.value?.project.status === 'завершен'
+  || snapshotDetail.value?.project.stages.some(stage => stage.id === selectedStage.value && stage.status === 'завершен') === true)
+const notesReadOnly = computed(() => completed.value || !writable.value.note)
+const cards = computed(() => stageNotes.value.map(note => {
+  const stage = snapshotDetail.value?.project.stages.find(item => item.id === note.stage_id)
+  return { ...cloudNoteCard(note), color: note.color || 'default', stage_name: stage?.name ?? null,
+    content: note.content_format === 'html' ? safeNoteHtml(note.content) : note.content,
+    read_only: notesReadOnly.value || stage?.status === 'завершен' || note.source_type !== 'project' }
+}).sort((a, b) => Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned) || a.sort_order - b.sort_order))
+
+async function writeNote(id: string, patch: ProjectNotePatch, options: { create?: boolean; remove?: boolean; order?: number } = {}) {
+  const note = cards.value.find(item => item.id === id)
+  if (notesReadOnly.value || !recovery.value || editing.value || progressSaving.value
+    || note?.read_only || (!note && !options.create)) return false
+  const edit: Extract<MaterialEdit, {kind: 'note'}> = {
+    kind: 'note', projectId: props.projectId, stageId: note ? note.stage_id : selectedStage.value,
+    cursor: recovery.value.cursor, eventId: crypto.randomUUID(), create: !!options.create, remove: options.remove,
+    tags: [...(patch.tags ?? note?.tags ?? [])], pinned: patch.pinned ?? note?.pinned ?? false,
+    checklist: (patch.checklist ?? note?.checklist ?? []).map(item => ({ ...item })), color: patch.color ?? note?.color ?? 'default',
+    archived: patch.archived ?? note?.archived ?? false, sortOrder: options.order ?? note?.sort_order ?? cards.value.length,
+    noteId: id, title: patch.title ?? note?.title ?? '',
+    content: patch.content ?? recovery.value.notes.find(item => item.id === id)?.content ?? '',
+  }
+  editing.value = edit
+  try { return !!(await publish(edit)) }
+  finally { editing.value = null }
+}
+const cloudNotes = {
+  projectId: props.projectId, stageId: selectedStage, fromHub, map: props.section === 'maps',
+  name: computed(() => selectedStageInfo.value?.name ?? recovery.value?.project.name ?? ''),
+  selectStage: changeStage, changed(value: boolean) { dirty.value = value },
+  back() { if (fromHub) emit('back'); else navigate('project') },
+  notes: cards, mindMap: projectMap, loading: busy, mutating: publishing, readOnly: notesReadOnly,
+  unavailable: computed(() => !writable.value.note),
+  context: computed(() => ({ hasStages: !!recovery.value?.stages.length, stages: recovery.value?.stages ?? [] })),
+  error: computed(() => failed.value ? t('Не удалось сохранить изменения.') : null),
+  // The reader owns loading, cancellation and verified re-reads after publication.
+  async load() {}, invalidate() {}, async refreshMindMap() { return projectMap.value },
+  saveMindMap: persistMap, importXMind: refuseMapWrite,
+  async createNote() {
+    const id = crypto.randomUUID()
+    return await writeNote(id, {}, { create: true }) ? cards.value.find(note => note.id === id) ?? null : null
+  },
+  async updateNote(id: string, patch: ProjectNotePatch) {
+    return await writeNote(id, patch) ? cards.value.find(note => note.id === id) ?? null : null
+  },
+  deleteNote: (id: string) => writeNote(id, {}, { remove: true }),
+  async reorderNotes(ids: string[]) {
+    for (const [order, id] of ids.entries()) {
+      if (cards.value.find(note => note.id === id)?.sort_order !== order && !await writeNote(id, {}, { order })) return false
+    }
+    return true
+  },
+}
 const progressWritable = ref(false)
 const progressSaving = ref(false)
 const progressSaveFailed = ref(false)
@@ -478,6 +527,7 @@ async function openRecovery(): Promise<void> {
     if (opened.kind === 'webProject') {
       if (!active.signal.aborted && props.session.status === 'unlocked') {
         displayWebProject(opened.metadata)
+        emit('updated', opened.metadata)
         const requested = opened.metadata.materials?.documents.find(doc => doc.id === (hadRecovery ? priorDocument : props.initialDocument))
         if (requested) {
           selectStage(requested.stage_id)
@@ -500,7 +550,7 @@ async function openRecovery(): Promise<void> {
     if (!active.signal.aborted && props.session.status === 'unlocked') {
       recovery.value = value
       nativeStageBalance.value = opened.stageBalance === true
-      const remembered = hadRecovery ? priorSelection : props.workspace && showProject.value ? null : rememberedStage()
+      const remembered = hadRecovery ? priorSelection : props.workspace && (showProject.value || resource.value) ? null : rememberedStage()
       selectedStage.value = remembered === null || value.stages.some(stage => stage.id === remembered)
         ? remembered! : props.workspace ? null : value.games?.some(game=>game.event.header.stage_id===null) || value.progress?.some(progress => progress.stage_id === null) || value.notes.some(note => note.stage_id === null) || value.documents?.some(document => document.stage_id === null) || value.maps?.some(map => map.project_id === props.projectId && map.stage_id === null) ? null : value.stages[0]?.id ?? null
       selectedDocument.value = value.documents?.some(document => document.id === priorDocument && document.stage_id === selectedStage.value) ? priorDocument : null
@@ -579,7 +629,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       :stage="editingStage" :submitting="publishing" :global-streak-enabled="true"
       :game-mode-enabled="!!recovery?.accountGame" :api-error="failed ? t('Не удалось сохранить изменения.') : null"
       @close="stageDraft = null" @submit="publishStage" />
-    <article v-if="result && !inlineDocument && !canEditMap && !editing && !gameOnly && (!detail || planDraft)" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
+    <article v-if="!resource && result && !inlineDocument && !canEditMap && !editing && !gameOnly && (!detail || planDraft)" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
       <h3>{{ result.metadata.name }}</h3>
       <form v-if="planDraft" data-testid="project-plan" class="cloud-reader__panel" @submit.prevent="publishPlan">
         <label>{{ t('Название') }} <input v-model="planDraft.name" required maxlength="512" :disabled="publishing" /></label>
@@ -598,7 +648,6 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         </div>
       </form>
       <button v-else-if="workspace && result.planHead && !result.nativeBootstrap && writable.stage" type="button" class="nf-button" data-testid="edit-project" @click="editPlan">{{ t('Параметры проекта') }}</button>
-      <button v-if="workspace && result.planHead && !planDraft" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
       <p v-if="result.empty && showProject" class="cloud-reader__notice" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</p>
       <p v-else-if="!result.planHead && !result.materials">{{ words.partial }}</p>
       <dl v-if="showProject" class="project-facts">
@@ -609,30 +658,25 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <dt>{{ t('Дедлайн') }}</dt><dd>{{ result.metadata.deadline ?? '—' }}</dd>
       </dl>
     </article>
-    <article v-if="recovery && !planDraft" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-notes">
+    <NotesPage v-if="resource && recovery" :cloud="cloudNotes" />
+    <article v-else-if="recovery && !planDraft" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-notes">
       <h3 v-if="!result && !gameOnly && !detail && !inlineDocument">{{ recovery.project.name }}</h3>
-      <BrowserMaterialEditor v-if="editing" :key="editing.eventId" :initial="editing" :saving="publishing" :failed="failed"
-        @save="publish" @cancel="editing = null" />
-      <template v-else>
-      <button v-if="workspace && !inlineDocument && !detail && (!result || gameOnly || !result.planHead)" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
       <p v-if="workspace && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
-      <nav v-if="!inlineDocument && !gameOnly && !detail && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
+      <nav v-if="!workspace && !inlineDocument && !gameOnly && !detail && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
         <button class="nf-button nf-button--secondary" type="button" :aria-pressed="selectedStage === null" data-testid="cloud-project-notes-select" @click="changeStage(null)">{{ stageLabels[locale.language].project }}</button>
         <button v-for="stage in recovery.stages" :key="stage.id" class="nf-button nf-button--secondary" type="button" :data-stage-id="stage.id" :aria-pressed="selectedStage === stage.id" @click="changeStage(stage.id)">{{ stage.name }}</button>
         <button v-if="!inlineDocument && !canEditMap && writable.stage && (!result?.nativeBootstrap || result.structure)" class="nf-button" data-testid="create-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage() : editStage(true)">+ {{ t('Добавить этап') }}</button>
         <button v-if="!inlineDocument && !canEditMap && writable.stage && selectedStageInfo" class="nf-button nf-button--secondary" data-testid="edit-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo?.id) : editStage(false)"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
       </nav>
       <p v-if="result && showTexts && !writable.document">{{ t('Для публикации документов все зарегистрированные устройства должны поддерживать синхронизацию документов.') }}</p>
-      <p v-if="result && showNotes && !writable.note">{{ t('Для публикации заметок все подключённые устройства должны поддерживать новый формат заметок.') }}</p>
-      <p v-if="result && panel === 'maps' && !writable.map">{{ t('Для публикации карт все зарегистрированные устройства должны поддерживать синхронизацию карт.') }}</p>
       <div v-if="detail && entity" data-testid="cloud-project-metadata">
         <button v-if="selectedStage" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-notes-select" @click="changeStage(null)"><IonIcon :icon="arrowBackOutline" />{{ t('Вернуться к проекту') }}</button>
         <div :data-testid="current ? 'cloud-progress-read' : undefined">
           <ProjectOverview :project="detail.project" :detail-entity="entity" cloud :is-shared-project="detail.project.name === 'Общий проект'"
             :unknown-total="detail.unknown.includes(entity.id)">
             <nav class="cloud-reader__stages project-actions" :aria-label="t('Действия проекта')">
-              <button class="nf-button nf-button--secondary" type="button" @click="navigate('notes')"><IonIcon :icon="documentTextOutline" />{{ t('Заметки и карта') }}</button>
-              <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary" type="button" @click="navigate('texts')"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
+              <button class="nf-button nf-button--secondary" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="documentTextOutline" />{{ t('Заметки и карта') }}</button>
+              <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary" type="button" data-panel="texts" @click="navigate('texts')"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
               <ProgressShareMenu v-if="!detail.unknown.includes(entity.id)"
                 :label="t('Поделиться прогрессом «{name}»', { name: entity.name })"
                 :title="entity.infinite ? t('Для проекта без цели нельзя создать картинку прогресса') : undefined"
@@ -656,7 +700,6 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
               </button>
             </nav>
           </ProjectOverview>
-          <button class="nf-button nf-button--quiet" type="button" data-testid="cloud-project-refresh" :disabled="progressSaving" @click="openRecovery">{{ t('Обновить') }}</button>
           <p v-if="result?.empty" class="cloud-reader__notice" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</p>
           <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :busy="progressSaving" :unknown-totals="detail.unknown"
             :sharing="sharingProgress" @copy="exportProgress($event, 'clipboard', detail.project.name)"
@@ -672,13 +715,6 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <StatisticsWorkspace v-if="statistics || (!selectedStage && detail.project.stages.length)" v-model:entity-id="statsId" :statistics="statistics"
           :project="detail.project" :fixed-stage-id="selectedStage" />
       </div>
-      <nav v-if="workspace && !inlineDocument && !gameOnly" class="cloud-reader__stages" :aria-label="selectedStageInfo?.name ?? recovery.project.name" data-testid="cloud-materials">
-        <button v-for="(label, item) in panels" :key="item" type="button"
-          class="nf-button nf-button--secondary" :aria-pressed="panel === item" :data-panel="item" @click="navigate(item)">
-          {{ t(label) }}
-          <span v-if="item !== 'project' && item !== 'game'">{{ item === 'texts' ? stageDocuments.length : item === 'notes' ? stageNotes.length : Number(!!selectedMap) }}</span>
-        </button>
-      </nav>
       <template v-if="(!workspace && showProject) || panel === 'game'" >
         <section v-if="panel === 'game' && gameWritable && result && !recovery.accountGame" class="cloud-reader__panel" data-testid="game-empty">
           <button class="nf-button" type="button" data-testid="start-game" :disabled="publishing" @click="tradeItem(0, 'start')">{{ t('Игровой режим') }} · {{ t('Начать') }}</button>
@@ -735,28 +771,13 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <NFDocumentEditor v-if="workspace && documentForReading" :key="activeDocument.id" :initial-content="documentForReading" :translate="t" read-only />
         <p v-else data-testid="cloud-document-text" style="white-space: pre-wrap">{{ documentText(activeDocument.content_json) }}</p>
       </section>
-      <p v-if="workspace && panel === 'maps' && !projectMap" class="cloud-reader__notice">{{ t('Нет данных') }}</p>
-      <section v-if="(!workspace || panel === 'maps') && projectMap" data-testid="cloud-map-read">
+      <section v-if="!workspace && projectMap" data-testid="cloud-map-read">
         <h4>{{ t('Карта') }}</h4>
-        <MindMapEditor v-if="canEditMap" :key="selectedStage ?? projectId" cloud :map="projectMap" @changed="dirty = $event" :persist="persistMap" :import-x-mind="refuseMapWrite" />
-        <MindMapEditor v-else :key="selectedMap?.event_id" :map="projectMap" secure-read-only :persist="refuseMapWrite" :import-x-mind="refuseMapWrite" />
+        <MindMapEditor :key="selectedMap?.event_id" :map="projectMap" secure-read-only :persist="refuseMapWrite" :import-x-mind="refuseMapWrite" />
         <ul data-testid="cloud-map-annotations"><li v-for="annotation in mapAnnotations" :key="annotation.node">
           <strong>{{ annotation.title }}</strong><span v-for="tag in annotation.tags" :key="tag"> {{ tag }}</span>
           <ul><li v-for="item in annotation.checklist" :key="item.id">{{ item.checked ? '☑' : '☐' }} {{ item.text }}</li></ul>
         </li></ul>
-      </section>
-      <section v-if="workspace && showNotes" class="cloud-reader__panel">
-        <h4>{{ recoveryLabels[locale.language].heading }}</h4>
-        <button v-if="writable.note" type="button" class="nf-button" data-testid="create-note" @click="beginNote()">+ {{ t('Новая заметка') }}</button>
-        <p v-if="!stageNotes.length" class="cloud-reader__notice">{{ t('Заметок пока нет') }}</p>
-        <div v-else class="cloud-reader__notes">
-          <NoteCard v-for="note in stageNotes" :key="note.id" :note="cloudNoteCard(note)" reading>
-            <iframe v-if="note.content_format === 'html'" data-testid="cloud-note-html" :title="note.title" sandbox="" referrerpolicy="no-referrer" :srcdoc="noteHtmlDocument(note.content)" />
-            <p v-else class="cloud-reader__note-text">{{ note.content }}</p>
-            <button v-if="writable.note && note.source_type === 'project'" class="nf-button nf-button--secondary" type="button"
-              data-testid="edit-note" @click="beginNote(note)"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
-          </NoteCard>
-        </div>
       </section>
       <template v-if="!workspace">
         <h4>{{ recoveryLabels[locale.language].heading }}</h4>
@@ -765,7 +786,6 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <iframe v-if="note.content_format === 'html'" data-testid="cloud-note-html" :title="note.title" sandbox="" referrerpolicy="no-referrer" :srcdoc="noteHtmlDocument(note.content)" style="width: 100%; min-height: 12rem; border: 0" />
           <p v-else style="white-space: pre-wrap">{{ note.content }}</p>
         </section>
-      </template>
       </template>
     </article>
   </section>

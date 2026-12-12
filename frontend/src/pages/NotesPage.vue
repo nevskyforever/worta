@@ -21,19 +21,36 @@ import type { ProjectNote, ProjectNotePatch } from '@/types/notes'
 
 type WorkspaceView = 'notes' | 'mindmap'
 
+type CloudWorkspace = Omit<ReturnType<typeof useProjectNotes>, 'scope'> & {
+  projectId: string
+  stageId: { value: string | null }
+  name: { value: string }
+  fromHub: boolean
+  map: boolean
+  back(): void
+  selectStage(id: string | null): void
+  changed(dirty: boolean): void
+  unavailable: { value: boolean }
+}
+const props = defineProps<{ cloud?: CloudWorkspace }>()
 const route = useRoute()
 const router = useRouter()
 const locale = useLocaleStore()
 const t = locale.translate
-const projectId = computed(() => String(route.params.projectId ?? ''))
+const projectId = computed(() => props.cloud?.projectId ?? String(route.params.projectId ?? ''))
 const stageId = computed(() => {
+  if (props.cloud) return props.cloud.stageId.value
   const value = route.query.stageId
   return typeof value === 'string' && value ? value : null
 })
-const workspace = useProjectNotes(projectId, stageId)
-const defaultView = computed<WorkspaceView>(() => route.meta?.resourceView === 'mindmap' ? 'mindmap' : 'notes')
+const workspace = props.cloud ?? useProjectNotes(projectId, stageId)
+const defaultView = computed<WorkspaceView>(() => props.cloud?.map || route?.meta?.resourceView === 'mindmap' ? 'mindmap' : 'notes')
+function resourceHub(): string {
+  if (props.cloud) return props.cloud.fromHub ? (props.cloud.map ? 'maps' : 'notes') : ''
+  return typeof route.meta?.resourceHub === 'string' ? route.meta.resourceHub : ''
+}
 function restoredView(): WorkspaceView {
-  const hub = typeof route.meta?.resourceHub === 'string' ? route.meta.resourceHub : ''
+  const hub = resourceHub()
   if (!hub) return defaultView.value
   try {
     const saved = localStorage.getItem(`nfprogress:${hub}:workspace-view`)
@@ -156,6 +173,7 @@ async function openOnMap(note: ProjectNote): Promise<void> {
   activeView.value = 'mindmap'
   pendingFocusNode.value = note.source_node_id
   if (note.owner_type === 'stage' && note.owner_id !== stageId.value) {
+    if (props.cloud) return props.cloud.selectStage(note.owner_id)
     await router.replace({
       name: route.name ?? undefined,
       params: route.params,
@@ -170,6 +188,7 @@ async function openOnMap(note: ProjectNote): Promise<void> {
 function selectStage(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
   pendingFocusNode.value = null
+  if (props.cloud) return props.cloud.selectStage(value || null)
   const query = { ...route.query }
   if (value) query.stageId = value
   else delete query.stageId
@@ -181,6 +200,7 @@ function leaveWorkspace(): void {
     closeEditor()
     return
   }
+  if (props.cloud) return props.cloud.back()
   void router.push(
     route.meta?.resourceHub
       ? { name: String(route.meta.resourceHub) }
@@ -203,7 +223,7 @@ watch(
   { immediate: true },
 )
 watch(activeView, (view) => {
-  const hub = typeof route.meta?.resourceHub === 'string' ? route.meta.resourceHub : ''
+  const hub = resourceHub()
   if (!hub) return
   try { localStorage.setItem(`nfprogress:${hub}:workspace-view`, view) } catch { /* optional */ }
 })
@@ -215,10 +235,14 @@ onBeforeUnmount(workspace.invalidate)
 </script>
 
 <template>
-  <IonPage>
-    <IonContent :fullscreen="true" class="notes-content">
+  <component :is="cloud ? 'div' : IonPage">
+    <component :is="cloud ? 'div' : IonContent" :fullscreen="true" class="notes-content">
       <main class="notes-workspace" :class="{ 'notes-workspace--map': activeView === 'mindmap' }">
-        <RouterLink
+        <button v-if="cloud" type="button" class="notes-back-link" @click="leaveWorkspace">
+          <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
+          {{ cloud.fromHub ? t('Вернуться к списку проектов') : t('Вернуться к проекту') }}
+        </button>
+        <RouterLink v-else
           class="notes-back-link"
           :to="route.meta?.resourceHub ? { name: String(route.meta.resourceHub) } : { name: 'project-detail', params: { projectId } }"
         >
@@ -229,7 +253,7 @@ onBeforeUnmount(workspace.invalidate)
         <header class="notes-header">
           <div>
             <p>{{ t('Рабочее пространство') }}</p>
-            <h1>{{ workspace.mindMap.value?.name || t('Заметки проекта') }}</h1>
+            <h1>{{ workspace.mindMap.value?.name || cloud?.name.value || t('Заметки проекта') }}</h1>
           </div>
           <label v-if="workspace.context.value.hasStages" class="stage-picker">
             <span>{{ t('Область заметок') }}</span>
@@ -319,7 +343,10 @@ onBeforeUnmount(workspace.invalidate)
             <span>{{ t('Новая заметка') }}</span>
           </button>
 
-          <p v-if="workspace.readOnly.value" class="read-only-notice">
+          <p v-if="cloud?.unavailable.value" class="read-only-notice">
+            {{ t('Для публикации заметок все подключённые устройства должны поддерживать новый формат заметок.') }}
+          </p>
+          <p v-else-if="workspace.readOnly.value" class="read-only-notice">
             {{ t('Заметки завершённого проекта доступны только для просмотра.') }}
           </p>
 
@@ -364,14 +391,18 @@ onBeforeUnmount(workspace.invalidate)
             :key="`${projectId}:${stageId ?? 'project'}`"
             ref="mindMapEditor"
             :map="workspace.mindMap.value"
+            :cloud="!!cloud"
+            :secure-read-only="!!cloud && workspace.mindMap.value.read_only"
+            @changed="cloud?.changed($event)"
             :persist="workspace.saveMindMap"
             :import-x-mind="workspace.importXMind"
             :focus-node-id="pendingFocusNode"
             @escape="leaveWorkspace"
           />
+          <p v-else-if="cloud">{{ t('Нет данных') }}</p>
         </section>
       </main>
-    </IonContent>
+    </component>
 
     <NoteEditorDialog
       :open="editingNote !== null"
@@ -382,10 +413,11 @@ onBeforeUnmount(workspace.invalidate)
       @dismissed="editorDismissed"
       @submit="saveNote"
     />
-  </IonPage>
+  </component>
 </template>
 
 <style scoped>
+div.notes-content:has(.notes-workspace--map) { height: 100dvh; }
 .notes-content {
   --background: var(--nf-color-canvas);
 }
@@ -408,6 +440,7 @@ onBeforeUnmount(workspace.invalidate)
   flex-direction: column;
 }
 
+button.notes-back-link { background: transparent; border: 0; font-size: inherit; }
 .notes-back-link {
   display: inline-flex;
   gap: var(--nf-space-2);

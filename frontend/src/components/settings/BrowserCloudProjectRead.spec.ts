@@ -210,28 +210,29 @@ it('keeps the active material section scoped to the selected stage and project',
     readCloudProject: async () => ({ empty: false }),
     readRecoveryProject: async () => ({
       project: { name: 'Novel', goal: 500 }, stages: [{ id: 'b', name: 'Draft', settings: { goal: 100 } }],
-      notes: [{ id: 'n', stage_id: 'b', title: 'Private', content: 'Draft note' }],
+      notes: [{ id: 'n', stage_id: 'b', title: 'Private', content: 'Draft note', source_type: 'project', content_format: 'plain', tags: [], checklist: [], updated_at: '2026-01-01' }],
       maps: [{ project_id: 'p', event_id: 'map', stage_id: 'b', data: {}, annotations: {} }],
       documents: [{ id: 'd', stage_id: null, title: 'Main manuscript' }],
     }),
   } as unknown as BrowserCloudAccountSession
   const wrapper = mount(BrowserCloudProjectRead, {
     props: { session, projectId: 'p', autoOpenRecovery: true, workspace: true },
-    global: { plugins: [pinia], stubs: { MindMapEditor: true, NoteCard: { template: '<div><slot /></div>' } } },
+    global: { plugins: [pinia], stubs: { MindMapEditor: true, NoteEditorDialog: true } },
   })
   await flushPromises()
   expect(wrapper.text()).toContain('500')
-  await wrapper.get('[data-panel="texts"]').trigger('click')
+  expect(wrapper.find('[data-testid="cloud-materials"]').exists()).toBe(false)
+  await wrapper.setProps({ section: 'texts' })
   expect(wrapper.text()).toContain('Main manuscript')
-  await wrapper.get('[data-stage-id="b"]').trigger('click')
-  expect(wrapper.text()).not.toContain('Main manuscript')
-  await wrapper.get('[data-panel="maps"]').trigger('click')
-  expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['maps'])
-  expect(wrapper.find('[data-testid="cloud-map-read"]').exists()).toBe(true)
   await wrapper.setProps({ section: 'notes' })
-  expect(wrapper.find('[data-testid="cloud-map-read"]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('Main manuscript')
+  expect(wrapper.find('[data-testid="cloud-stage-list"]').exists()).toBe(false)
   expect(wrapper.text()).toContain('Draft note')
-  await wrapper.get('[data-testid="cloud-project-notes-select"]').trigger('click')
-  expect(wrapper.text()).not.toContain('Draft note')
+  await wrapper.get('.stage-picker select').setValue('b')
+  expect(wrapper.text()).toContain('Draft note')
+  await wrapper.get('.workspace-tabs button:last-child').trigger('click')
+  expect(wrapper.getComponent({ name: 'MindMapEditor' }).props('secureReadOnly')).toBe(true)
+  await wrapper.get('.notes-back-link').trigger('click')
+  expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['project'])
   wrapper.unmount()
 })

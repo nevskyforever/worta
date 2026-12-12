@@ -19,7 +19,8 @@ import { BrowserPersistenceError } from './persistence'
 export type MaterialEdit = { projectId: string; stageId: string | null; cursor: number; eventId: string } & (
   | { kind: 'document'; title: string; content: PortableDocument['content_json'] }
   | { kind: 'note'; noteId: string; create: boolean; title: string; content: string
-      checklist: NoteSyncRecord['checklist']; tags: string[]; pinned: boolean }
+      checklist: NoteSyncRecord['checklist']; tags: string[]; pinned: boolean
+      color?: string; archived?: boolean; sortOrder?: number; remove?: boolean }
   | { kind: 'map'; data: Record<string, unknown> }
 )
 
@@ -110,17 +111,25 @@ async function encodeMaterial(scope: BrowserSyncScope, edit: MaterialEdit, amk: 
     updated_at: canonicalizeSyncTimestamp(new Date().toISOString()),
   }
   const base = { version: 1, header, mutation: 'upsert', deleted_at: null } as const
+  if (edit.kind === 'note' && edit.remove && !note) stale()
   const frame = edit.kind === 'note' ? frameContentNote({
     version: 1, account_id: header.account_id, device_id: header.device_id,
     dependencies: { bootstrap_id: header.bootstrap_id, metadata_event_id: header.metadata_event_id, stage_event_ids: header.stage_event_ids },
-    event: { version: 1, mutation: note ? 'update' : 'create',
+    event: edit.remove && note ? {
+      version: 1, mutation: 'delete',
+      header: { event_id: eventId, parent_event_id: prior!.event_id, project_id: projectId, entity_id: entityId,
+        entity_type: 'note', operation: 'delete', revision, updated_at: header.updated_at, deleted_at: header.updated_at },
+      note: { id: entityId, project_id: projectId, stage_id: stageId, source_type: 'project',
+        source_map_id: null, source_node_id: null, content_format: note.content_format, deleted_at: header.updated_at },
+    } : { version: 1, mutation: note ? 'update' : 'create',
       header: { event_id: eventId, parent_event_id: prior?.event_id ?? null, project_id: projectId, entity_id: entityId,
         entity_type: 'note', operation: 'upsert', revision, updated_at: header.updated_at, deleted_at: null },
       note: { ...(note ?? { id: entityId, project_id: projectId, stage_id: stageId, source_type: 'project',
         source_map_id: null, source_node_id: null, content_format: 'plain', checklist: [], color: '', pinned: false,
         archived: false, sort_order: 0, tags: [], metadata: {}, created_at: header.updated_at }),
         title: edit.title, content: edit.content, updated_at: header.updated_at,
-        tags: edit.tags, pinned: edit.pinned, checklist: edit.checklist } },
+        color: edit.color ?? note?.color ?? '', archived: edit.archived ?? note?.archived ?? false,
+        sort_order: edit.sortOrder ?? note?.sort_order ?? 0, tags: edit.tags, pinned: edit.pinned, checklist: edit.checklist } },
   }) : edit.kind === 'document'
     ? await frameDocumentEvent({ ...base, document: { id: entityId, project_id: projectId, stage_id: stageId,
       title: edit.title, content_json: edit.content, content_format: 'tiptap-json/v1', extensions: {},

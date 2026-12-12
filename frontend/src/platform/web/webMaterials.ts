@@ -43,14 +43,15 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
   const timestamp = canonicalizeSyncTimestamp(wire.updated_at)
   if (kind === 'note') {
     const { event, device_id, dependencies } = decoded as ContentNoteEvent
-    if (event.version !== 1 || event.mutation === 'delete' || event.mutation !== (prior ? 'update' : 'create')
+    if (event.version !== 1 || (prior ? event.mutation === 'create' : event.mutation !== 'create')
       || event.header.parent_event_id !== (prior?.event_id ?? null) || event.header.revision !== wire.revision
       || canonicalizeSyncTimestamp(event.header.updated_at) !== timestamp || device_id !== wire.device_id) invalid()
     checkDependencies(event.note.stage_id, dependencies)
     const previous = view.notes.findIndex(note => note.id === wire.entity_id)
     if (prior && (view.notes[previous]?.stage_id !== event.note.stage_id
       || view.notes[previous]?.content_format !== event.note.content_format)) invalid()
-    view.notes[previous < 0 ? view.notes.length : previous] = { ...event.note, revision: wire.revision }
+    if (event.mutation === 'delete') view.notes.splice(previous, 1)
+    else view.notes[previous < 0 ? view.notes.length : previous] = { ...event.note, revision: wire.revision }
   } else {
     const event = decoded as DocumentEvent | MapEvent
     const h = event.header

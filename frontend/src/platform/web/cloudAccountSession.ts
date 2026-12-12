@@ -1,3 +1,6 @@
+import { encryptedCoversApi } from '@/api/encryptedCovers'
+import { authenticateCoverReference, type ProjectCoverReference } from '@/cloud/projectCoverReference'
+import { blobToDataUrl } from '@/components/projects/projectCoverPreparation'
 import { planWriting, sealAction, sealCredit } from './writingReward'
 import { cloudNotifications } from '@/cloud/notificationHistory'
 import type { GameNotifications } from '@/types/game'
@@ -151,6 +154,21 @@ export class BrowserCloudAccountSession {
   }
 
   /** Server read only. The result belongs to this active key/auth session. */
+  async readProjectCover(projectId: string, reference: ProjectCoverReference, signal: AbortSignal): Promise<string> {
+    const operation = this.unlockedSync(signal)
+    const envelope = await operation.request(token => encryptedCoversApi.download(token, projectId, reference.blob_id))
+    return operation.lease.use(async amk => {
+      const jpeg = await authenticateCoverReference(amk, {
+        userId: operation.scope.canonicalUserId, projectId, blobId: reference.blob_id,
+      }, reference, envelope)
+      try {
+        const url = await blobToDataUrl(new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }))
+        operation.check()
+        return url
+      } finally { jpeg.fill(0) }
+    })
+  }
+
   async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery', stageBalance = false): Promise<BrowserCloudProjectRead> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
@@ -446,7 +464,12 @@ export class BrowserCloudAccountSession {
       if (edit.kind === 'map') return view.maps.some(value => value.event_id === head.event_id
         && value.stage_id === edit.stageId && replaySame(value.data, edit.data))
       const note = view.notes.find(value => value.id === head.entity_id)
-      return note?.stage_id === edit.stageId && note.id === edit.noteId && note.title === edit.title
+      if (edit.remove) return head.entity_id === edit.noteId && !note
+      return note?.stage_id === edit.stageId
+        && (edit.color === undefined || edit.color === note.color)
+        && (edit.archived === undefined || edit.archived === note.archived)
+        && (edit.sortOrder === undefined || edit.sortOrder === note.sort_order)
+        && note.id === edit.noteId && note.title === edit.title
         && note.content === edit.content && note.pinned === edit.pinned && replaySame(note.tags, edit.tags)
         && replaySame(note.checklist, edit.checklist)
     }

@@ -35,7 +35,7 @@ it.each(cases)('checks dependencies, identity and the exact parent for $kind', a
   expect(materials.heads).toEqual([])
   await appendWebMaterial(amk, materials, header, undefined, wire, object)
   await expect(appendWebMaterial(amk, materials, header, undefined, wire, object)).rejects.toThrow()
-  const next = { ...edit, create: false, eventId: crypto.randomUUID(), cursor: 2 }
+  const next = { ...edit, create: false, archived: true, color: 'red', sortOrder: 3, eventId: crypto.randomUUID(), cursor: 2 }
   await expect(sealWebMaterial(scope, read, next, amk)).rejects.toThrow()
   const updated = await sealWebMaterial(scope, { ...read, cursor: 2 }, next, amk)
   expect(updated.parentId).toBe(edit.eventId)
@@ -46,4 +46,14 @@ it.each(cases)('checks dependencies, identity and the exact parent for $kind', a
   expect(materials.heads).toEqual([wire])
   await appendWebMaterial(amk, materials, header, undefined, update, updated.item.object)
   expect(materials.heads).toEqual([update])
+  if (next.kind === 'note') {
+    expect(materials.notes[0]).toMatchObject({ archived: true, color: 'red', sort_order: 3 })
+    const remove = { ...next, cursor: 3, remove: true, eventId: crypto.randomUUID() }
+    const deleted = await sealWebMaterial(scope, { ...read, cursor: 3 }, remove, amk)
+    const tombstone = { ...deleted.item.event, device_id: scope.deviceId, server_sequence: 4 }
+    await appendWebMaterial(amk, materials, header, undefined, tombstone, deleted.item.object)
+    expect(materials.notes).toEqual([])
+    expect(materials.heads).toEqual([tombstone])
+    await expect(sealWebMaterial(scope, { ...read, cursor: 4 }, { ...next, cursor: 4 }, amk)).rejects.toThrow()
+  }
 })

@@ -35,7 +35,7 @@ import {
 import type { GlobalStreakSummary, SupportedLanguage } from '@/types/api'
 import type { GameState } from '@/types/game'
 
-const props = defineProps<{ cloudWorkspace?: boolean; locked?: boolean }>()
+const props = defineProps<{ cloudWorkspace?: boolean; locked?: boolean; projectResource?: boolean; cloudStreak?: GlobalStreakSummary | null }>()
 const emit = defineEmits<{ projects: [] }>()
 const { online } = useNetworkStatus()
 const route = useRoute()
@@ -68,7 +68,7 @@ const lastProjectPath = ref('/projects')
 const lastMapsPath = ref('/maps')
 const lastNotesPath = ref('/notes')
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'nfprogress.sidebar-collapsed'
-const sidebarCollapsed = ref(!props.cloudWorkspace)
+const sidebarCollapsed = ref(true)
 const appShell = ref<HTMLElement | null>(null)
 let sidebarAnimationFrame: number | undefined
 let sidebarAnimationToken = 0
@@ -106,9 +106,10 @@ const navigationItems = computed(() => props.cloudWorkspace ? [
 const sidebarToggleLabel = computed(() => (
   sidebarCollapsed.value ? t('Развернуть меню') : t('Свернуть меню')
 ))
-const showSidebarStreak = computed(() => (
-  route.name !== 'projects' && globalStreak.value?.enabled === true
-))
+const activeCloudPath = computed(() => props.projectResource ? '/cloud' : route.fullPath)
+const sidebarStreak = computed(() => props.cloudWorkspace
+  ? (route.query.section ? props.cloudStreak : null)
+  : (route.name === 'projects' ? null : globalStreak.value))
 
 async function toggleSidebar(): Promise<void> {
   const shell = appShell.value
@@ -180,7 +181,7 @@ watch(() => route.fullPath, (path) => {
 
 function returnToSectionHome(event: MouseEvent, home: string): void {
   if (props.cloudWorkspace) {
-    if (home === '/cloud' || (route.fullPath === home && home !== '/cloud?section=game')) emit('projects')
+    if (home === '/cloud' || home === '/cloud?section=notes' || home === '/cloud?section=maps' || (route.fullPath === home && home !== '/cloud?section=game')) emit('projects')
     return
   }
   const currentPath = route.fullPath.split(/[?#]/, 1)[0] ?? ''
@@ -391,11 +392,11 @@ watchEffect(() => {
       </div>
 
       <StreakBadge
-        v-if="showSidebarStreak && globalStreak"
+        v-if="sidebarStreak?.enabled"
         class="sidebar-global-streak"
-        :length="globalStreak.length"
-        :max-length="globalStreak.max_length"
-        :status="globalStreak.status"
+        :length="sidebarStreak.length"
+        :max-length="sidebarStreak.max_length"
+        :status="sidebarStreak.status"
         scope="global"
         :compact="sidebarCollapsed"
         show-max
@@ -409,8 +410,8 @@ watchEffect(() => {
           :to="item.to"
           :active-class="cloudWorkspace ? 'cloud-navigation-link' : undefined"
           :exact-active-class="cloudWorkspace ? 'cloud-navigation-link-current' : undefined"
-          :aria-current-value="cloudWorkspace && route.fullPath !== item.to ? 'false' : 'page'"
-          :class="{ 'router-link-active': cloudWorkspace && route.fullPath === item.to }"
+          :aria-current-value="cloudWorkspace && activeCloudPath !== item.to ? 'false' : 'page'"
+          :class="{ 'router-link-active': cloudWorkspace && activeCloudPath === item.to }"
           :aria-label="t(item.label)"
           :title="sidebarCollapsed ? t(item.label) : undefined"
           @click="returnToSectionHome($event, item.home)"
@@ -476,8 +477,8 @@ watchEffect(() => {
         :to="item.to"
         :active-class="cloudWorkspace ? 'cloud-navigation-link' : undefined"
         :exact-active-class="cloudWorkspace ? 'cloud-navigation-link-current' : undefined"
-        :aria-current-value="cloudWorkspace && route.fullPath !== item.to ? 'false' : 'page'"
-        :class="{ 'router-link-active': cloudWorkspace && route.fullPath === item.to }"
+        :aria-current-value="cloudWorkspace && activeCloudPath !== item.to ? 'false' : 'page'"
+        :class="{ 'router-link-active': cloudWorkspace && activeCloudPath === item.to }"
         :aria-label="t(item.label)"
         @click="cloudWorkspace && returnToSectionHome($event, item.home)"
       >

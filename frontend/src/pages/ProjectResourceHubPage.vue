@@ -14,17 +14,20 @@ import type { Project } from '@/types/api'
 
 type ResourceKind = 'maps' | 'notes'
 
+type ResourceProject = Pick<Project, 'id' | 'name' | 'cover_image' | 'stages_enabled' | 'notes_updated_at' | 'mindmap_updated_at'> & { stages: unknown[] }
+const props = defineProps<{ cloud?: { kind: ResourceKind; search: string; projects: ResourceProject[]; loading: boolean; error: string | null } }>()
+const emit = defineEmits<{ search: [value: string]; open: [id: string] }>()
 const route = useRoute()
 const router = useRouter()
 const store = useProjectsStore()
 const locale = useLocaleStore()
 const notifications = useNotificationsStore()
 const t = locale.translate
-const kind = computed<ResourceKind>(() => route.name === 'maps' ? 'maps' : 'notes')
+const kind = computed<ResourceKind>(() => props.cloud?.kind ?? (route.name === 'maps' ? 'maps' : 'notes'))
 const storageKey = computed(() => `nfprogress:${kind.value}:hub-state`)
-const search = ref('')
+const search = ref(props.cloud?.search ?? '')
 
-function resourceTimestamp(project: Project): number {
+function resourceTimestamp(project: ResourceProject): number {
   const value = kind.value === 'maps' ? project.mindmap_updated_at : project.notes_updated_at
   if (!value) return 0
   const timestamp = Date.parse(value)
@@ -33,7 +36,7 @@ function resourceTimestamp(project: Project): number {
 
 const visibleProjects = computed(() => {
   const query = search.value.trim().toLocaleLowerCase(locale.localeTag)
-  return store.projects
+  return (props.cloud?.projects ?? store.projects)
     .filter((project) =>
       !query || project.name.toLocaleLowerCase(locale.localeTag).includes(query),
     )
@@ -45,15 +48,21 @@ const description = computed(() => kind.value === 'maps'
   : t('Выберите проект, чтобы открыть и редактировать его заметки.'))
 const icon = computed(() => kind.value === 'maps' ? gitBranchOutline : documentTextOutline)
 
-function target(project: Project) {
+function target(project: ResourceProject) {
   return { name: kind.value === 'maps' ? 'global-project-map' : 'global-project-notes', params: { projectId: project.id } }
 }
 
-async function openHere(project: Project): Promise<void> {
+async function openHere(project: ResourceProject): Promise<void> {
+  if (props.cloud) return emit('open', project.id)
   await router.push(target(project))
 }
 
-async function openSeparate(project: Project): Promise<void> {
+async function openSeparate(project: ResourceProject): Promise<void> {
+  if (props.cloud) {
+    const url = router.resolve({ name: 'web-login', query: { section: kind.value }, hash: '#' + encodeURIComponent(project.id) })
+    window.open(url.href, '_blank', 'noopener,noreferrer,popup')
+    return
+  }
   const resolved = router.resolve(target(project))
   try {
     await openWorkspaceWindow(resolved.href, `${project.name} — ${title.value}`)
@@ -63,6 +72,7 @@ async function openSeparate(project: Project): Promise<void> {
 }
 
 function restoreState(): void {
+  if (props.cloud) return
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey.value) ?? '{}') as { search?: unknown }
     if (typeof saved.search === 'string') search.value = saved.search
@@ -71,16 +81,17 @@ function restoreState(): void {
 
 watch(kind, () => restoreState())
 watch(search, (value) => {
+  if (props.cloud) return emit('search', value)
   try { localStorage.setItem(storageKey.value, JSON.stringify({ search: value })) } catch { /* optional */ }
 })
-function loadProjects(): void { void store.load({ sort: 'manual' }) }
+function loadProjects(): void { if (!props.cloud) void store.load({ sort: 'manual' }) }
 onMounted(() => { restoreState(); loadProjects() })
 onIonViewWillEnter(loadProjects)
 </script>
 
 <template>
-  <IonPage>
-    <IonContent :fullscreen="true" class="resource-hub-content">
+  <component :is="cloud ? 'div' : IonPage">
+    <component :is="cloud ? 'div' : IonContent" :fullscreen="true" class="resource-hub-content">
       <main class="resource-hub">
         <header>
           <p>{{ t('Рабочее пространство') }}</p>
@@ -91,8 +102,8 @@ onIonViewWillEnter(loadProjects)
           <IonIcon :icon="searchOutline" aria-hidden="true" />
           <input v-model="search" type="search" :placeholder="t('Поиск проектов')" />
         </label>
-        <StatePanel v-if="store.loading && !store.projects.length" :title="t('Загружаем проекты')" :message="description" loading />
-        <StatePanel v-else-if="store.error" :title="t('Не удалось загрузить проекты')" :message="store.error" />
+        <StatePanel v-if="cloud ? cloud.loading : store.loading && !store.projects.length" :title="t('Загружаем проекты')" :message="description" loading />
+        <StatePanel v-else-if="cloud ? cloud.error : store.error" :title="t('Не удалось загрузить проекты')" :message="(cloud ? cloud.error : store.error) ?? ''" />
         <div v-else-if="visibleProjects.length" class="resource-grid">
           <ProjectResourceTile v-for="project in visibleProjects" :key="project.id" :name="project.name"
             :icon="icon" :cover="project.cover_image" :staged="project.stages_enabled" :count="project.stages.length"
@@ -100,8 +111,8 @@ onIonViewWillEnter(loadProjects)
         </div>
         <StatePanel v-else :title="t('Ничего не найдено')" :message="t('Создайте проект или измените поисковый запрос.')" :icon="icon" />
       </main>
-    </IonContent>
-  </IonPage>
+    </component>
+  </component>
 </template>
 
 <style scoped>

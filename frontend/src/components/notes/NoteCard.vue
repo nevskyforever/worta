@@ -232,7 +232,13 @@ function selectColor(color: NoteColor): void {
 .note-card[data-color='pink'] { --note-paper: #efcadc; }
 .note-card[data-color='brown'] { --note-paper: #dccdbf; }
 .note-card[data-color='gray'] { --note-paper: #d7d9dd; }
-.note-card:not([data-color='default']) { color: #202124; }
+.note-card:not([data-color='default']):not([data-color='']) {
+  --nf-color-text: #202124;
+  --nf-color-text-muted: #414449;
+  --nf-color-primary: #293d87;
+  --nf-color-primary-soft: rgb(255 255 255 / 54%);
+  color: var(--nf-color-text);
+}
 
 .note-card--archived {
   opacity: 0.78;
