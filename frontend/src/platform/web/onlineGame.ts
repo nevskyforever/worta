@@ -8,30 +8,55 @@ export interface OnlineGame {
   state: AccountGameBase
 }
 
-// Fixed-price Desktop catalog entries without inflation or quantity caps.
-export const potions = [
-  ['Микро зелье здоровья', 29.0, 1],
-  ['Малое зелье здоровья', 58.0, 1],
-  ['Среднее зелье здоровья', 145.0, 1],
-  ['Большое зелье здоровья', 290.0, 1],
-  ['Зелье воскрешения', 580.0, 3],
-  ['Зелье вдохновения', 217.5, 2],
-  ['Большое зелье вдохновения', 507.5, 5],
-  ['Часовое зелье познания', 290.0, 2],
-  ['Суточное зелье познания', 3480.0, 4],
-  ['Недельное зелье познания', 15660.0, 6],
-  ['Часовое зелье доходности', 3185.7, 2],
-  ['Суточное зелье доходности', 4411.0, 4],
-  ['Недельное зелье доходности', 29759.1, 6],
-  ['Часовое зелье просвещения', 2900.0, 8],
-  ['Суточное зелье просвещения', 34800.0, 10],
-  ['Недельное зелье просвещения', 156600.0, 12],
-  ['Часовое зелье супердоходности', 63713.2, 15],
-  ['Суточное зелье супердоходности', 88218.3, 18],
-  ['Недельное зелье супердоходности', 595180.3, 21],
+// Canonical item keys are part of the encrypted Desktop inventory.
+export const shopCatalog = [
+  ['Зелья', 'Микро зелье здоровья', 29.0, 1, 10000, false],
+  ['Зелья', 'Малое зелье здоровья', 58.0, 1, 10000, false],
+  ['Зелья', 'Среднее зелье здоровья', 145.0, 1, 10000, false],
+  ['Зелья', 'Большое зелье здоровья', 290.0, 1, 10000, false],
+  ['Зелья', 'Зелье воскрешения', 580.0, 3, 10000, false],
+  ['Зелья', 'Зелье вдохновения', 217.5, 2, 10000, false],
+  ['Зелья', 'Искра вдохновения', 101.5, 1, 10, false],
+  ['Зелья', 'Большое зелье вдохновения', 507.5, 5, 10000, false],
+  ['Зелья', 'Эликсир вдохновения', 942.5, 8, 3, false],
+  ['Зелья', 'Часовое зелье познания', 290.0, 2, 10000, false],
+  ['Зелья', 'Суточное зелье познания', 3480.0, 4, 10000, false],
+  ['Зелья', 'Недельное зелье познания', 15660.0, 6, 10000, false],
+  ['Зелья', 'Часовое зелье доходности', 3185.7, 2, 10000, false],
+  ['Зелья', 'Суточное зелье доходности', 4411.0, 4, 10000, false],
+  ['Зелья', 'Недельное зелье доходности', 29759.1, 6, 10000, false],
+  ['Зелья', 'Часовое зелье просвещения', 2900.0, 8, 10000, false],
+  ['Зелья', 'Суточное зелье просвещения', 34800.0, 10, 10000, false],
+  ['Зелья', 'Недельное зелье просвещения', 156600.0, 12, 10000, false],
+  ['Зелья', 'Часовое зелье супердоходности', 63713.2, 15, 10000, false],
+  ['Зелья', 'Суточное зелье супердоходности', 88218.3, 18, 10000, false],
+  ['Зелья', 'Недельное зелье супердоходности', 595180.3, 21, 10000, false],
+  ['Предметы', 'Заморозка', 85074.3, 3, 2, false],
+  ['Предметы', 'Чернильница потока', 435.0, 3, 10000, false],
+  ['Предметы', 'Компас рукописи', 652.5, 4, 10000, false],
+  ['Предметы', 'Учебник мастерства', 696.0, 4, 5, false],
+  ['Предметы', 'Жетон новой цели', 261.0, 2, 3, false],
+  ['Предметы', 'Нить ритуала', 522.0, 3, 3, false],
+  ['Предметы', 'Медаль качества', 754.0, 5, 2, false],
+  ['Предметы', 'Лотерейный билет', 29.0, 3, 10000, false],
+  ['Предметы', 'Печатная машинка Хемингуэя', 14500.0, 5, 1, false],
+  ['Предметы', 'Ноутбук Роалинг', 72500.0, 10, 1, false],
+  ['Предметы', 'Литературный раб', 145000.0, 20, 10000, false],
+  ['Предметы', 'Амулет восстановления', 29000.0, 10, 1, false],
+  ['Парфюм', 'First Cherry', 50000.0, 1, 1, true],
+  ['Парфюм', 'My Dance', 75000.0, 1, 1, true],
+  ['Парфюм', 'Marocco&Bejuin', 125000.0, 1, 1, true],
 ] as const
 
-export const salePrice = (price: number) => Math.round(price * 0.75 * 10) / 10
+const money = (price: number) => Math.round(price * 10) / 10
+
+export function shopOffer(state: AccountGameBase, index: number) {
+  const [category, name, cost, level, maximum, inflation] = shopCatalog[index]!
+  const count = state.inventory.find(i => i.category === category && i.item_id === name)?.count ?? 0
+  const buy = inflation ? money(cost * (1 + (state.level - 1) * 0.15)) : cost
+  return { index, category, name, level, count, buy, sell: money(cost * 0.75),
+    canBuy: count < maximum && state.level >= level && Number(state.coins) >= buy }
+}
 
 export function applyOnlineGame(previous: OnlineGame | undefined, event: AccountGameEvent,
   descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent): OnlineGame {
@@ -45,12 +70,11 @@ export function applyOnlineGame(previous: OnlineGame | undefined, event: Account
   return { head: h, state: transitionGame(event, previous?.state, source) as AccountGameBase }
 }
 
-export function potionTrade(game: OnlineGame, device: string, index: number, operation: 'buy' | 'sell'): AccountGameEvent {
-  const [item_id, cost, level] = potions[index]!
-  if (operation === 'buy' && game.state.level < level) throw new Error('level_required')
-  const price = operation === 'buy' ? cost : salePrice(cost)
-  const category = 'Зелья'
-  const before = game.state.inventory.find(i => i.category === category && i.item_id === item_id)?.count ?? 0
+export function inventoryTrade(game: OnlineGame, device: string, index: number, operation: 'buy' | 'sell'): AccountGameEvent {
+  const offer = shopOffer(game.state, index)
+  if (operation === 'buy' ? !offer.canBuy : !offer.count) throw new Error('trade_unavailable')
+  const {category, name: item_id, count: before} = offer
+  const price = offer[operation]
   const id = crypto.randomUUID()
   const event: AccountGameEvent = {
     version: 1,

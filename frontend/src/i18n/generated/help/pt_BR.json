@@ -214,9 +214,9 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Loja de poções na Web</h2>\n<p>Abra um projeto Web e escolha Projeto. Se o Desktop publicou seu perfil de jogo e o histórico é compatível, a loja aparece abaixo dos atributos do personagem. Comprar ou vender uma poção exige conexão e suporte ao formato do jogo em todos os dispositivos.</p>\n<p>Aguarde a atualização do saldo e sincronize no Desktop. Se a conexão cair, reabra o projeto e confira o inventário antes de comprar novamente.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Loja do jogo na Web</h2>\n<p>Abra um projeto Web e escolha Projeto. Se o Desktop publicou seu perfil de jogo e o histórico é compatível, a loja aparece abaixo dos atributos do personagem. Escolha poções, itens ou perfumes. Comprar ou vender um item exige conexão e suporte ao formato do jogo em todos os dispositivos.</p>\n<p>Aguarde a atualização do saldo e sincronize no Desktop. Se a conexão cair, reabra o projeto e confira o inventário antes de comprar novamente.</p>\n</body></html>",
     "key": "web_game_shop",
-    "title": "Loja de poções na Web"
+    "title": "Loja do jogo na Web"
   },
   {
     "children": [],

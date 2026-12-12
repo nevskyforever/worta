@@ -3092,7 +3092,7 @@ impl GameApplicationService {
                     Ok((
                         Some(format!("Куплено: {} x{}.", item.key, count)),
                         Some(
-                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":item.price,"total_price":total}),
+                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":item_price,"total_price":total}),
                         ),
                     ))
                 }

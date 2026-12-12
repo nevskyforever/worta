@@ -4,7 +4,7 @@ import type { StageEdit } from '@/platform/web/stageAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
-import { potions, salePrice } from '@/platform/web/onlineGame'
+import { shopCatalog, shopOffer } from '@/platform/web/onlineGame'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
 import BrowserProgressRead from './BrowserProgressRead.vue'
@@ -168,6 +168,12 @@ function displayWebProject(read: BrowserCloudProjectRead) {
     project: { ...metadata, id: read.projectId, created_at: null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
+const shopCategories = [...new Set(shopCatalog.map(item => item[0]))]
+const shopCategory = ref(shopCategories[0]!)
+const offers = computed(() => {
+  const state = result.value?.game?.state
+  return state ? shopCatalog.map((_, index) => shopOffer(state, index)).filter(item => item.category === shopCategory.value) : []
+})
 const gameWritable = ref(false)
 const tradeFailed = ref(false)
 const writable = ref({ stage: false, document: false, map: false, note: false })
@@ -267,7 +273,7 @@ function beginEdit(kind: 'document' | 'map') {
     : { ...context, kind, data: selectedMap.value?.data ?? {
       nodeData: { id: crypto.randomUUID(), topic: selectedStageInfo.value?.name ?? recovery.value.project.name, children: [] } } }
 }
-async function tradePotion(index: number, trade: 'buy' | 'sell') {
+async function tradeItem(index: number, trade: 'buy' | 'sell') {
   if (!controller || publishing.value || !result.value?.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
@@ -480,12 +486,15 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <p v-if="tradeFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}
             <button type="button" class="nf-button" @click="openRecovery">{{ t('Обновить') }}</button>
           </p>
-          <div v-for="([name, price, level], index) in potions" :key="name" class="potion-row">
-            <span>{{ t(name) }} · {{ t('Уровень') }} {{ level }}</span>
-            <button type="button" class="nf-button" :disabled="tradeFailed || publishing || !!editing || recovery.accountGame.level < level || Number(recovery.accountGame.coins) < price"
-              @click="tradePotion(index, 'buy')">{{ t('Купить') }} · {{ locale.formatNumber(price, 2) }}</button>
-            <button type="button" class="nf-button" :disabled="tradeFailed || publishing || !!editing || !recovery.accountGame.inventory.some(item => item.category === 'Зелья' && item.item_id === name && item.count > 0)"
-              @click="tradePotion(index, 'sell')">{{ t('Продать') }} · {{ locale.formatNumber(salePrice(price), 2) }}</button>
+          <select v-model="shopCategory" :aria-label="t('Магазин')" data-testid="shop-category">
+            <option v-for="category in shopCategories" :key="category" :value="category">{{ t(category) }}</option>
+          </select>
+          <div v-for="item in offers" :key="item.index" class="shop-row">
+            <span>{{ t(item.name) }} × {{ item.count }} · {{ t('Уровень') }} {{ item.level }}</span>
+            <button type="button" class="nf-button" :disabled="tradeFailed || publishing || !!editing || !item.canBuy"
+              @click="tradeItem(item.index, 'buy')">{{ t('Купить') }} · {{ locale.formatNumber(item.buy, 2) }}</button>
+            <button type="button" class="nf-button" :disabled="tradeFailed || publishing || !!editing || !item.count"
+              @click="tradeItem(item.index, 'sell')">{{ t('Продать') }} · {{ locale.formatNumber(item.sell, 2) }}</button>
           </div>
         </section>
         <BrowserProjectGameRead v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
@@ -548,8 +557,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 </template>
 
 <style scoped>
-.potion-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); }
-.potion-row span { flex: 1 1 16rem; }
+.shop-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); }
+.shop-row span { flex: 1 1 16rem; }
 .cloud-reader { display: grid; gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }
 .cloud-reader h3, .cloud-reader h4, .cloud-reader h5, .cloud-reader p { margin: 0; }
 .cloud-reader h3 { font: clamp(1.5rem, 4vw, 2.4rem) var(--nf-font-serif); }

@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import fixtures from '@/cloud/__fixtures__/gameCodecV1.json'
 import { frameGameEvent, unframeGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
-import { applyOnlineGame, potionTrade } from './onlineGame'
+import { applyOnlineGame, inventoryTrade, shopCatalog, shopOffer } from './onlineGame'
 
 const genesis = fixtures.examples.find(item => item.name === 'account-genesis')!.event as AccountGameEvent
 const descriptor = ({ header: h }: AccountGameEvent) => ({
@@ -11,15 +11,32 @@ const descriptor = ({ header: h }: AccountGameEvent) => ({
 it('round trips a native account through buy and sell, rejects replay and foreign devices', () => {
   const {account_id, device_id} = genesis.header
   const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
-  const buy = potionTrade(game, device_id, 0, 'buy')
+  const buy = inventoryTrade(game, device_id, 0, 'buy')
   const opened = unframeGameEvent(frameGameEvent(buy), 'account') as AccountGameEvent
   const bought = applyOnlineGame(game, opened, descriptor(buy), account_id)
   expect(bought.state.coins).toBe('221.000000')
   expect(() => applyOnlineGame(bought, opened, descriptor(buy), account_id)).toThrow()
   expect(() => applyOnlineGame(game, opened, {...descriptor(buy), device_id: crypto.randomUUID()}, account_id)).toThrow()
-  const sale = potionTrade(bought, device_id, 0, 'sell')
+  const sale = inventoryTrade(bought, device_id, 0, 'sell')
   const sold = applyOnlineGame(bought, sale, descriptor(sale), account_id)
   expect(sold.state.coins).toBe('242.800000')
   expect(sold.state.inventory).toEqual(game.state.inventory)
-  expect(() => potionTrade(sold, device_id, 0, 'sell')).toThrow()
+  expect(() => inventoryTrade(sold, device_id, 0, 'sell')).toThrow()
+})
+
+it('applies Desktop level, inflation and inventory limits to the canonical shop keys', () => {
+  const {account_id, device_id} = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  const perfume = shopCatalog.findIndex(item => item[1] === 'First Cherry')
+  const book = shopCatalog.findIndex(item => item[1] === 'Учебник мастерства')
+  Object.assign(game.state, {coins:'100000.000000', level:2, inventory:[]})
+  expect(() => inventoryTrade(game, device_id, book, 'buy')).toThrow('trade_unavailable')
+  expect(shopOffer(game.state, perfume)).toMatchObject({buy:57500, sell:37500, canBuy:true})
+  const buy = inventoryTrade(game, device_id, perfume, 'buy')
+  const bought = applyOnlineGame(game, buy, descriptor(buy), account_id)
+  expect(bought.state.coins).toBe('42500.000000')
+  bought.state.coins = '100000.000000'
+  expect(() => inventoryTrade(bought, device_id, perfume, 'buy')).toThrow('trade_unavailable')
+  const sale = inventoryTrade(bought, device_id, perfume, 'sell')
+  expect(applyOnlineGame(bought, sale, descriptor(sale), account_id).state.coins).toBe('137500.000000')
 })

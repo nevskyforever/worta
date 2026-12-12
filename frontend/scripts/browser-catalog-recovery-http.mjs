@@ -72,7 +72,10 @@ try {
   const verify = async (pageToUse) => {
     const panel = await open(await unlock(pageToUse), fixture.projectId)
     const notes = panel.locator('[data-testid="cloud-project-notes"]')
-    await notes.waitFor({ timeout: 60000 })
+    await notes.waitFor({ timeout: 60000 }).catch(async error => {
+      const code = await panel.locator('[data-read-code]').first().getAttribute('data-read-code', {timeout: 1000}).catch(() => null)
+      throw new Error('Project recovery failed: ' + (code ?? new URL(pageToUse.url()).pathname), {cause: error})
+    })
     assert.equal(await notes.locator('h3').first().innerText(), fixture.expectedProjectName)
     const stages = panel.locator('[data-stage-id]')
     assert.equal(await stages.count(), fixture.stages?.length ?? 1)
@@ -150,6 +153,11 @@ try {
   } else if (fixture.desktopReply) {
     const panel = await open(await unlock(page), fixture.desktopReply)
     const shop = panel.getByTestId('game-shop')
+    const category = shop.getByTestId('shop-category')
+    for (const [value, count] of [['Предметы', 12], ['Парфюм', 3], ['Зелья', 21]]) {
+      await category.selectOption({value}, {timeout:8000})
+      assert.equal(await shop.locator('.shop-row').count(), count)
+    }
     await shop.locator('button').first().click({timeout:8000})
     await panel.getByTestId('cloud-game-coins').filter({hasText:'51'}).waitFor({timeout:8000})
     await panel.getByRole('button', {name:'Web chapter', exact:true}).click({timeout:8000})

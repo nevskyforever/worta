@@ -214,9 +214,9 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Potion shop on the Web</h2>\n<p>Open a Web project and choose Project. If Desktop published your game profile and its history is supported, the shop appears below your character stats. Buying or selling one potion requires a connection and game format support on all devices.</p>\n<p>Wait for the balance to update and sync on Desktop. If disconnected, reopen the project and check your inventory before buying again.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Game shop on the Web</h2>\n<p>Open a Web project and choose Project. If Desktop published your game profile and its history is supported, the shop appears below your character stats. Choose Potions, Items or Perfume. Buying or selling one item requires a connection and game format support on all devices.</p>\n<p>Wait for the balance to update and sync on Desktop. If disconnected, reopen the project and check your inventory before buying again.</p>\n</body></html>",
     "key": "web_game_shop",
-    "title": "Potion shop on the Web"
+    "title": "Game shop on the Web"
   },
   {
     "children": [],

@@ -17,7 +17,7 @@ from .schemas import (CompressionReaderCapability, CompressionWriterRequest,Proj
                       V3EncryptedSyncPushResponse, V3EncryptedSyncPullItem,
                       V3EncryptedSyncPullResponse, V3EncryptedSyncAckRequest,
                       DocumentReaderCapabilities,
-    GameReaderCapabilities, ProgressReaderCapabilities, WebProgressWriteGate, MapReaderCapabilities, ContentNoteReaderCapabilities, ContentNoteCapabilityGate, V3ReaderReadyRequest, V3CutoverRequest, V3CutoverResponse, V3SyncPullEvent,
+    GameReaderCapabilities, ProgressReaderCapabilities, WebGameWriteGate, WebDocumentWriteGate, WebProgressWriteGate, MapReaderCapabilities, ContentNoteReaderCapabilities, ContentNoteCapabilityGate, V3ReaderReadyRequest, V3CutoverRequest, V3CutoverResponse, V3SyncPullEvent,
                       encode_canonical_base64url, AccountEncryptedPushRequest, AccountSyncPullEvent)
 from .services import SyncProtocolError, SyncService
 from .models import AuthSession, SyncUserState, User
@@ -98,17 +98,45 @@ def cutover(request: V3CutoverRequest,
 })
 async def encrypted_push(http_request: Request,
                          web_progress_version: int | None = Query(default=None),
+                         web_document_version: int | None = Query(default=None),
+                         web_stage_version: int | None = Query(default=None),
+                         stage_metadata_parent: UUID | None = Query(default=None),
+                         stage_order_parent: UUID | None = Query(default=None),
+                         web_metadata_version: int | None = Query(default=None),
+                         metadata_parent: UUID | None = Query(default=None),
+                         metadata_bootstrap: UUID | None = Query(default=None),
+                         document_parent: UUID | None = Query(default=None),
                          expected_cursor: int | None = Query(default=None, ge=0, le=9_007_199_254_740_991),
                          expected_epoch: int | None = Query(default=None, ge=0, le=9_007_199_254_740_991),
                          progress_parent: UUID | None = Query(default=None),
                          current: AuthenticatedUser = Depends(get_current_accepted_user),
                          session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
     web_progress = None
-    if any(value is not None for value in (web_progress_version, expected_cursor, expected_epoch, progress_parent)):
+    web_document = None
+    web_metadata = None
+    web_stage = None
+    if any(value is not None for value in (web_stage_version, stage_metadata_parent, stage_order_parent)):
+        if (web_stage_version != 1 or expected_cursor is None or expected_epoch is None or stage_metadata_parent is None
+                or any(value is not None for value in (web_metadata_version, metadata_parent, metadata_bootstrap,
+                                                       web_progress_version, progress_parent, web_document_version, document_parent))):
+            raise _error(SyncProtocolError('web_stage_parameters_invalid', 'Invalid Web stage parameters.', 422))
+        web_stage = (expected_cursor, expected_epoch, stage_metadata_parent, stage_order_parent)
+    elif web_metadata_version is not None or metadata_parent is not None or metadata_bootstrap is not None:
+        if (web_metadata_version != 1 or expected_cursor is None or expected_epoch is None or (metadata_parent is None) == (metadata_bootstrap is None)
+                or any(value is not None for value in (web_progress_version, progress_parent, web_document_version, document_parent))):
+            raise _error(SyncProtocolError('web_metadata_parameters_invalid', 'Invalid Web project parameters.', 422))
+        web_metadata = (expected_cursor, expected_epoch, metadata_parent, metadata_bootstrap)
+    elif web_document_version is not None or document_parent is not None:
+        if (web_document_version != 1 or expected_cursor is None or expected_epoch is None
+                or web_progress_version is not None or progress_parent is not None):
+            raise _error(SyncProtocolError('web_document_parameters_invalid', 'Invalid Web text parameters.', 422))
+        web_document = (expected_cursor, expected_epoch, document_parent)
+    elif any(value is not None for value in (web_progress_version, expected_cursor, expected_epoch, progress_parent)):
         if web_progress_version != 1 or expected_cursor is None or expected_epoch is None or progress_parent is None:
             raise _error(SyncProtocolError('web_progress_parameters_invalid', 'Invalid Web Progress parameters.', 422))
         web_progress = (expected_cursor, expected_epoch, progress_parent)
-    return await _push(http_request, current, session, web_progress=web_progress)
+    return await _push(http_request, current, session, web_progress=web_progress, web_document=web_document,
+                       web_metadata=web_metadata, web_stage=web_stage)
 
 
 @router.get('/workspace/materials')
@@ -141,6 +169,9 @@ async def workspace_push(http_request: Request,
 
 async def _push(http_request: Request, current: AuthenticatedUser, session: Session, *,
                 web_progress: tuple[int, int, UUID] | None = None,
+                web_document: tuple[int, int, UUID | None] | None = None,
+                web_metadata: tuple[int, int, UUID | None, UUID | None] | None = None,
+                web_stage: tuple[int, int, UUID, UUID | None] | None = None,
                 material: bool = False, structure: bool = False, workspace_bootstrap: UUID | None = None,
                 workspace: tuple[int, int, UUID | None] | None = None) -> V3EncryptedSyncPushResponse:
     body = await _read_encrypted_push_body(http_request)
@@ -151,8 +182,9 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
     try:
         results, cursor = await run_in_threadpool(
             SyncService().push_encrypted, session, current.user.id, request.device_id,
-            request.items, transport_version=3, web_progress=web_progress, workspace=workspace, material=material, structure=structure,
-            workspace_bootstrap=workspace_bootstrap,
+            request.items, transport_version=3, web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
+            web_stage=web_stage,
+            workspace_bootstrap=workspace_bootstrap, workspace=workspace, material=material, structure=structure,
         )
     except SyncProtocolError as error:
         raise _error(error) from None
@@ -269,24 +301,25 @@ def ack(request: V3EncryptedSyncAckRequest,
     'requestBody': {'required': True, 'content': {'application/json': {'schema': _ACCOUNT_PUSH_SCHEMA}}},
 })
 async def account_push(http_request: Request,
+                       web_game_version: int | None = Query(default=None),
+                       expected_cursor: int | None = Query(default=None, ge=0, le=9_007_199_254_740_991),
+                       expected_epoch: int | None = Query(default=None, ge=0, le=9_007_199_254_740_991),
                        game_parent: UUID | None = Query(default=None),
-                       expected_cursor: int | None = Query(default=None, ge=1),
-                       expected_epoch: int | None = Query(default=None, ge=0),
                        current: AuthenticatedUser = Depends(get_current_accepted_user),
                        session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
+    web_game = None
+    if any(value is not None for value in (web_game_version, expected_cursor, expected_epoch, game_parent)):
+        if web_game_version not in (None, 1) or expected_cursor is None or expected_epoch is None or game_parent is None:
+            raise _error(SyncProtocolError('web_game_parameters_invalid', 'Invalid Web Game parameters.', 422))
+        web_game = (expected_cursor, expected_epoch, game_parent)
     body = await _read_encrypted_push_body(http_request)
     try:
         request = AccountEncryptedPushRequest.model_validate_json(body)
     except ValidationError as error:
         raise RequestValidationError(error.errors()) from None
-    snapshot = None
-    if any(v is not None for v in (game_parent, expected_cursor, expected_epoch)):
-        if game_parent is None or expected_cursor is None or expected_epoch is None:
-            raise _error(SyncProtocolError('workspace_parameters_invalid', 'Incomplete game snapshot.', 422))
-        snapshot = (expected_cursor, expected_epoch, game_parent)
     try:
         results, cursor = await run_in_threadpool(SyncService().push_encrypted, session,
-            current.user.id, request.device_id, request.items, transport_version=3, web_game=snapshot)
+            current.user.id, request.device_id, request.items, transport_version=3, web_game=web_game)
     except SyncProtocolError as error:
         raise _error(error) from None
     return V3EncryptedSyncPushResponse(results=[SyncPushResult(event_id=row.event_id,
@@ -337,10 +370,15 @@ def document_reader_capabilities(request: DocumentReaderCapabilities,
         raise _error(error) from None
 
 
-@router.get('/document-reader-capabilities', response_model=ContentNoteCapabilityGate)
-def document_reader_gate(current: AuthenticatedUser = Depends(get_current_accepted_user),
-                    session: Session = Depends(get_cloud_session)) -> ContentNoteCapabilityGate:
+@router.get('/document-reader-capabilities', response_model=WebDocumentWriteGate | ContentNoteCapabilityGate)
+def document_reader_gate(web_document_version: int | None = Query(default=None),
+                         current: AuthenticatedUser = Depends(get_current_accepted_user),
+                         session: Session = Depends(get_cloud_session)) -> ContentNoteCapabilityGate:
+    if web_document_version not in (None, 1):
+        raise _error(SyncProtocolError('web_document_parameters_invalid', 'Invalid Web text parameters.', 422))
     ready, missing = SyncService().document_gate(session, current.user.id)
+    if web_document_version == 1:
+        return WebDocumentWriteGate(ready=ready, missing_devices=missing)
     return ContentNoteCapabilityGate(ready=ready, missing_devices=missing)
 
 @router.put('/progress-reader-capabilities', status_code=status.HTTP_204_NO_CONTENT)
@@ -375,10 +413,15 @@ def game_reader_capabilities(request: GameReaderCapabilities,
         raise _error(error) from None
 
 
-@router.get('/game-reader-capabilities', response_model=ContentNoteCapabilityGate)
-def game_reader_gate(current: AuthenticatedUser = Depends(get_current_accepted_user),
+@router.get('/game-reader-capabilities', response_model=WebGameWriteGate | ContentNoteCapabilityGate)
+def game_reader_gate(web_game_version: int | None = Query(default=None),
+                     current: AuthenticatedUser = Depends(get_current_accepted_user),
                      session: Session = Depends(get_cloud_session)) -> ContentNoteCapabilityGate:
+    if web_game_version not in (None, 1):
+        raise _error(SyncProtocolError('web_game_parameters_invalid', 'Invalid Web Game parameters.', 422))
     ready, missing = SyncService().game_gate(session, current.user.id)
+    if web_game_version == 1:
+        return WebGameWriteGate(ready=ready, missing_devices=missing)
     return ContentNoteCapabilityGate(ready=ready, missing_devices=missing)
 
 

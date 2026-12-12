@@ -1,5 +1,5 @@
 import { ONLINE_EVENT_LIMIT } from './cloudRead'
-import { potionTrade } from './onlineGame'
+import { inventoryTrade } from './onlineGame'
 import { frameGameEvent } from '@/cloud/gameCodec'
 import { encryptAccountObject } from '@/crypto/accountObjectCrypto'
 import { transitionGame } from '@/cloud/gameProjectTransition'
@@ -261,7 +261,7 @@ export class BrowserCloudAccountSession {
     if (!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
       throw new BrowserCloudReadError('server_changed')
-    const event = potionTrade(current.game, scope.deviceId, index, trade)
+    const event = inventoryTrade(current.game, scope.deviceId, index, trade)
     const expected = transitionGame(event, current.game.state)
     const h = event.header
     const frame = frameGameEvent(event)

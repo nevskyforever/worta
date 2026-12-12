@@ -214,9 +214,9 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Trankladen im Web</h2>\n<p>Öffne ein Webprojekt und wähle Projekt. Wenn Desktop dein Spielprofil veröffentlicht hat und der Verlauf unterstützt wird, erscheint der Laden unter den Charakterwerten. Um einen Trank zu kaufen oder zu verkaufen, brauchst du eine Verbindung und alle Geräte müssen das Spielformat unterstützen.</p>\n<p>Warte, bis der Kontostand aktualisiert ist, und synchronisiere auf Desktop. Öffne bei Verbindungsabbruch das Projekt erneut und prüfe vor einem weiteren Kauf dein Inventar.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Spielladen im Web</h2>\n<p>Öffne ein Webprojekt und wähle Projekt. Wenn Desktop dein Spielprofil veröffentlicht hat und der Verlauf unterstützt wird, erscheint der Laden unter den Charakterwerten. Wähle Tränke, Gegenstände oder Parfüm. Um einen Artikel zu kaufen oder zu verkaufen, brauchst du eine Verbindung und alle Geräte müssen das Spielformat unterstützen.</p>\n<p>Warte, bis der Kontostand aktualisiert ist, und synchronisiere auf Desktop. Öffne bei Verbindungsabbruch das Projekt erneut und prüfe vor einem weiteren Kauf dein Inventar.</p>\n</body></html>",
     "key": "web_game_shop",
-    "title": "Trankladen im Web"
+    "title": "Spielladen im Web"
   },
   {
     "children": [],
