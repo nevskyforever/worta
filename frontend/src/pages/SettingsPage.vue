@@ -440,7 +440,7 @@ onBeforeUnmount(() => controller.abort())
             </footer>
 
             <div class="settings-app-meta">
-              <span>{{ t('Версия nfprogress').replace(/nfprogress/gi, 'worta') }} {{ response?.version || '—' }}</span>
+              <span>{{ t('Версия nfprogress').replace(/nfprogress/gi, 'worta') }} {{ response?.version?.replace(/^(6\.0)\.0$/, '$1') || '—' }}</span>
               <span>{{ t('Автор') }}: nevskyforever / nfproject</span>
               <a
                 class="nf-button nf-button--secondary settings-repository-link"

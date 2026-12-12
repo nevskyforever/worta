@@ -173,8 +173,8 @@ describe('SettingsPage', () => {
     expect(wrapper.get('#settings-check-updates').text()).toContain('Установлена последняя версия')
   })
 
-  it('shows the actual runtime version without a hardcoded fallback', async () => {
-    vi.mocked(settingsApi.get).mockResolvedValue(webSettings)
+  it.each([['5.3.9', '5.3.9'], ['6.0.0', '6.0'], ['6.0.1', '6.0.1']])('displays runtime version %s as %s', async (version, label) => {
+    vi.mocked(settingsApi.get).mockResolvedValue({ ...webSettings, version })
     const wrapper = mount(SettingsPage, {
       global: {
         plugins: [createPinia()],
@@ -188,7 +188,7 @@ describe('SettingsPage', () => {
     })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Версия worta 5.3.9')
+    expect(wrapper.findAll('span').some(el => el.text() === `Версия worta ${label}`)).toBe(true)
     expect(wrapper.text()).not.toContain('Версия worta 5.0')
     expect(wrapper.find('[data-testid="browser-cloud-account"]').exists()).toBe(true)
   })
