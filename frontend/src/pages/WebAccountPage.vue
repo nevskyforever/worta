@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/layouts/AppShell.vue'
 import BrowserCloudAccountCard from '@/components/settings/BrowserCloudAccountCard.vue'
 import { webAccountSession } from '@/platform/web/webAccountSession'
 
+const HelpPage = defineAsyncComponent(() => import('./HelpPage.vue'))
 const route = useRoute()
 const router = useRouter()
 const session = webAccountSession()
+const helpOpen = computed(() => route.name === 'web-workspace' && route.query.section === 'help')
 const section = computed(() => {
   const value = route.query.section
   return value === 'texts' || value === 'notes' || value === 'maps' || value === 'game' ? value : 'project'
@@ -24,7 +26,8 @@ function syncRoute(status: typeof session.status): void {
   <AppShell cloud-workspace :locked="route.name !== 'web-workspace'" @projects="accountCard?.showProjects()">
     <div class="web-account" :class="{ 'web-account--workspace': route.name === 'web-workspace' }">
       <h1 v-if="route.name !== 'web-workspace'">worta</h1>
-      <BrowserCloudAccountCard ref="accountCard" :session="session" :section="section" :workspace-page="route.name === 'web-workspace'" @status-change="syncRoute"
+      <HelpPage v-if="helpOpen" />
+      <BrowserCloudAccountCard v-show="!helpOpen" ref="accountCard" :session="session" :section="section" :workspace-page="route.name === 'web-workspace'" @status-change="syncRoute"
         @navigate="router.push({ query: { ...route.query, section: $event === 'project' ? undefined : $event } })" />
     </div>
   </AppShell>

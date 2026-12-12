@@ -6,13 +6,11 @@ import {
   chevronBackOutline,
   chevronForwardOutline,
   cloudOfflineOutline,
-  contrastOutline,
   codeSlashOutline,
   documentTextOutline,
   folderOpenOutline,
   gitBranchOutline,
   helpCircleOutline,
-  languageOutline,
   settingsOutline,
   sparklesOutline,
 } from 'ionicons/icons'
@@ -21,11 +19,11 @@ import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { apiErrorMessage } from '@/api/client'
 import { settingsApi } from '@/api/settings'
 import DeveloperModeDialog from '@/components/developer/DeveloperModeDialog.vue'
+import AppearanceControls from './AppearanceControls.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import { projectsApi } from '@/api/projects'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
 import {
-  SUPPORTED_LANGUAGES,
   isSupportedLanguage,
   useLocaleStore,
 } from '@/stores/locale'
@@ -90,10 +88,12 @@ try {
 }
 const navigationItems = computed(() => props.cloudWorkspace ? [
   { to: '/cloud', home: '/cloud', label: 'Проекты', mobileLabel: 'Проекты', icon: folderOpenOutline },
-  { to: '/cloud?section=texts', home: '/cloud?section=texts', label: 'Тексты', mobileLabel: 'Тексты', icon: documentTextOutline },
   { to: '/cloud?section=maps', home: '/cloud?section=maps', label: 'Карты', mobileLabel: 'Карты', icon: gitBranchOutline },
   { to: '/cloud?section=notes', home: '/cloud?section=notes', label: 'Заметки', mobileLabel: 'Заметки', icon: documentTextOutline },
+  { to: '/cloud?section=texts', home: '/cloud?section=texts', label: 'Тексты', mobileLabel: 'Тексты', icon: documentTextOutline },
   { to: '/cloud?section=game', home: '/cloud?section=game', label: 'Игра', mobileLabel: 'Игра', icon: sparklesOutline },
+  { to: '/cloud?section=help', home: '/cloud?section=help', label: 'Помощь', mobileLabel: 'Помощь', icon: helpCircleOutline },
+  { to: '/cloud?section=settings', home: '/cloud?section=settings', label: 'Настройки', mobileLabel: 'Ещё', icon: settingsOutline },
 ] : [
   { to: lastProjectPath.value, home: '/projects', label: 'Проекты', mobileLabel: 'Проекты', icon: folderOpenOutline },
   { to: lastMapsPath.value, home: '/maps', label: 'Карты', mobileLabel: 'Карты', icon: gitBranchOutline },
@@ -180,7 +180,7 @@ watch(() => route.fullPath, (path) => {
 
 function returnToSectionHome(event: MouseEvent, home: string): void {
   if (props.cloudWorkspace) {
-    if (home === '/cloud') emit('projects')
+    if (home === '/cloud' || (route.fullPath === home && home !== '/cloud?section=game')) emit('projects')
     return
   }
   const currentPath = route.fullPath.split(/[?#]/, 1)[0] ?? ''
@@ -315,6 +315,7 @@ async function selectTheme(event: Event): Promise<void> {
   savingPreference.value = true
   preferenceError.value = null
   try {
+    if (props.cloudWorkspace) return theme.setPreference(requestedTheme)
     const settings = await settingsApi.update({ frontend_theme: requestedTheme })
     theme.setPreference(
       isThemePreference(settings.values.frontend_theme)
@@ -338,6 +339,7 @@ async function selectLanguage(event: Event): Promise<void> {
   savingPreference.value = true
   preferenceError.value = null
   try {
+    if (props.cloudWorkspace) return await locale.setLanguage(requestedLanguage)
     const settings = await settingsApi.update({ language: requestedLanguage })
     await locale.setLanguage(
       isSupportedLanguage(settings.values.language)
@@ -418,7 +420,7 @@ watchEffect(() => {
         </RouterLink>
       </nav>
 
-      <div v-if="!cloudWorkspace" class="sidebar-controls">
+      <div class="sidebar-controls">
         <button
           v-if="developerAvailable"
           class="nf-button nf-button--quiet"
@@ -428,45 +430,8 @@ watchEffect(() => {
           <IonIcon :icon="codeSlashOutline" aria-hidden="true" />
           {{ t('Режим разработчика') }}
         </button>
-        <label class="compact-select">
-          <IonIcon :icon="languageOutline" aria-hidden="true" />
-          <span class="visually-hidden">{{ t('Язык интерфейса') }}</span>
-          <select
-            :value="locale.language"
-            :aria-label="t('Язык интерфейса')"
-            :disabled="savingPreference"
-            :aria-busy="savingPreference"
-            @change="selectLanguage"
-          >
-            <option
-              v-for="language in SUPPORTED_LANGUAGES"
-              :key="language.code"
-              :value="language.code"
-            >
-              {{ language.displayName }}
-            </option>
-          </select>
-        </label>
-
-        <label class="compact-select">
-          <IonIcon :icon="contrastOutline" aria-hidden="true" />
-          <span class="visually-hidden">{{ t('Тема') }}</span>
-          <select
-            :value="theme.preference"
-            :aria-label="t('Тема')"
-            :disabled="savingPreference"
-            :aria-busy="savingPreference"
-            @change="selectTheme"
-          >
-            <option value="system">{{ t('Системная') }}</option>
-            <option value="light">{{ t('Светлая') }}</option>
-            <option value="dark">{{ t('Тёмная') }}</option>
-          </select>
-        </label>
-        <p class="theme-summary">{{ themeLabel }}</p>
-        <p v-if="preferenceError" class="preference-error" role="alert">
-          {{ preferenceError }}
-        </p>
+        <AppearanceControls :saving-preference="savingPreference" :preference-error="preferenceError"
+          :theme-label="themeLabel" @language="selectLanguage" @theme="selectTheme" />
       </div>
     </aside>
 
@@ -494,7 +459,13 @@ watchEffect(() => {
       :class="{ 'app-main--with-banner': hasBanner }"
       tabindex="-1"
     >
-      <slot><IonRouterOutlet :key="routerOutletKey" /></slot>
+      <section v-if="cloudWorkspace && !locked && route.query.section === 'settings'" class="workspace-settings">
+        <h1>{{ t('Настройки') }}</h1>
+        <AppearanceControls :saving-preference="savingPreference" :preference-error="preferenceError"
+          :theme-label="themeLabel" @language="selectLanguage" @theme="selectTheme" />
+      </section>
+      <div v-if="cloudWorkspace" v-show="locked || route.query.section !== 'settings'"><slot /></div>
+      <slot v-else><IonRouterOutlet :key="routerOutletKey" /></slot>
     </main>
 
     <nav v-if="!locked" class="mobile-navigation" :aria-label="t('Основная навигация')">
@@ -524,17 +495,11 @@ watchEffect(() => {
 </template>
 
 <style scoped>
+.workspace-settings { display: grid; gap: var(--nf-space-4); max-width: 42rem; margin: auto; padding: 3rem 1rem; }
 .app-shell--cloud .app-main { overflow: auto; }
 .app-shell--locked { display: block; }
 .app-shell--locked .app-main { height: 100dvh; }
-.app-shell--cloud .mobile-navigation { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.preference-error {
-  margin: var(--nf-space-1) var(--nf-space-2) 0;
-  color: var(--nf-color-danger);
-  font-size: 0.75rem;
-  line-height: 1.35;
-}
-
+.app-shell--cloud .mobile-navigation { grid-template-columns: repeat(7, minmax(3.75rem, 1fr)); overflow-x: auto; }
 :deep(.sidebar-global-streak) {
   width: 100%;
   margin-top: var(--nf-space-4);

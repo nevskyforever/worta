@@ -23,7 +23,7 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ session: BrowserCloudAccountSession; projectId: string; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
+const props = defineProps<{ session: BrowserCloudAccountSession; projectId: string; initialDocument?: string; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const locale = useLocaleStore(), t = locale.translate
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
@@ -368,6 +368,11 @@ async function openRecovery(): Promise<void> {
     if (opened.kind === 'webProject') {
       if (!active.signal.aborted && props.session.status === 'unlocked') {
         displayWebProject(opened.metadata)
+        const requested = opened.metadata.materials?.documents.find(doc => doc.id === (hadRecovery ? priorDocument : props.initialDocument))
+        if (requested) {
+          selectStage(requested.stage_id)
+          selectedDocument.value = requested.id
+        }
         if (opened.metadata.planHead) {
           const gate = await props.session.materialCapabilities(active.signal).catch(() => null)
           if (gate && !active.signal.aborted) writable.value = gate
@@ -425,6 +430,10 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <button data-testid="cloud-notes-open" class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="openRecovery">{{ recoveryLabels[locale.language].open }}</button>
     </template>
     <StatePanel v-if="workspace && busy" :title="t('Загружаем с сервера…')" loading />
+    <div v-if="workspace && !busy && !error && !recovery && (!result || !showProject)" role="status">
+      <p>{{ result ? words.partial : t('Нет данных') }}</p>
+      <button class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
+    </div>
     <p v-if="error" role="alert" :data-read-code="error">{{ error === 'connection_failed' ? words.network : error === 'document_recovery_unavailable' ? documentUnavailable[locale.language] : recoveryError ? recoveryLabels[locale.language].unavailable : `${words.blocked}: ${error}` }}</p>
     <button v-if="workspace && error" class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
     <form v-if="stageDraft" class="cloud-reader__panel" data-testid="stage-editor" @submit.prevent="publishStage">

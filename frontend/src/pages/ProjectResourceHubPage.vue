@@ -2,8 +2,9 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { IonContent, IonIcon, IonPage, onIonViewWillEnter } from '@ionic/vue'
-import { documentTextOutline, gitBranchOutline, openOutline, searchOutline } from 'ionicons/icons'
+import { documentTextOutline, gitBranchOutline, searchOutline } from 'ionicons/icons'
 
+import ProjectResourceTile from '@/components/projects/ProjectResourceTile.vue'
 import StatePanel from '@/components/ui/StatePanel.vue'
 import { openWorkspaceWindow } from '@/platform/workspaceWindows'
 import { useLocaleStore } from '@/stores/locale'
@@ -93,20 +94,9 @@ onIonViewWillEnter(loadProjects)
         <StatePanel v-if="store.loading && !store.projects.length" :title="t('Загружаем проекты')" :message="description" loading />
         <StatePanel v-else-if="store.error" :title="t('Не удалось загрузить проекты')" :message="store.error" />
         <div v-else-if="visibleProjects.length" class="resource-grid">
-          <article v-for="project in visibleProjects" :key="project.id" class="resource-tile">
-            <img v-if="project.cover_image" :src="project.cover_image" alt="" />
-            <div v-else class="resource-tile__placeholder"><IonIcon :icon="icon" aria-hidden="true" /></div>
-            <div class="resource-tile__body">
-              <h2>{{ project.name }}</h2>
-              <p>{{ project.stages_enabled ? `${t(project.name === 'Общий проект' ? 'Источников' : 'Этапов')}: ${project.stages.length}` : t('Весь проект') }}</p>
-              <div>
-                <button class="nf-button" type="button" @click="openHere(project)">{{ t('Открыть здесь') }}</button>
-                <button class="nf-button nf-button--secondary" type="button" @click="openSeparate(project)">
-                  <IonIcon :icon="openOutline" aria-hidden="true" />{{ t('В отдельном окне') }}
-                </button>
-              </div>
-            </div>
-          </article>
+          <ProjectResourceTile v-for="project in visibleProjects" :key="project.id" :name="project.name"
+            :icon="icon" :cover="project.cover_image" :staged="project.stages_enabled" :count="project.stages.length"
+            separate @open="openHere(project)" @separate="openSeparate(project)" />
         </div>
         <StatePanel v-else :title="t('Ничего не найдено')" :message="t('Создайте проект или измените поисковый запрос.')" :icon="icon" />
       </main>
@@ -123,13 +113,4 @@ onIonViewWillEnter(loadProjects)
 .resource-search { display: grid; grid-template-columns: auto 1fr; gap: var(--nf-space-2); align-items: center; max-width: 38rem; min-height: 3rem; margin: var(--nf-space-6) 0 var(--nf-space-4); padding: 0 var(--nf-space-3); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-sm); background: var(--nf-color-surface); }
 .resource-search input { min-height: 2.8rem; border: 0; outline: 0; background: transparent; color: var(--nf-color-text); }
 .resource-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: var(--nf-space-4); }
-.resource-tile { display: grid; grid-template-columns: 6.25rem minmax(0, 1fr); overflow: hidden; border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface); box-shadow: var(--nf-shadow-card); }
-.resource-tile > img, .resource-tile__placeholder { width: 6.25rem; height: 100%; min-height: 10rem; object-fit: cover; background: var(--nf-color-primary-soft); }
-.resource-tile__placeholder { display: grid; place-items: center; color: var(--nf-color-primary); font-size: 2rem; }
-.resource-tile__body { display: flex; min-width: 0; padding: var(--nf-space-4); flex-direction: column; }
-.resource-tile h2 { overflow-wrap: anywhere; margin: 0; font-family: var(--nf-font-serif); font-size: 1.25rem; }
-.resource-tile p { margin: var(--nf-space-2) 0 var(--nf-space-4); color: var(--nf-color-text-muted); font-size: .8rem; }
-.resource-tile__body > div { display: grid; gap: var(--nf-space-2); margin-top: auto; }
-.resource-tile .nf-button { min-height: 2.45rem; padding: .45rem .65rem; font-size: .78rem; }
-@media (max-width: 30rem) { .resource-tile { grid-template-columns: 1fr; } .resource-tile > img, .resource-tile__placeholder { width: 100%; height: 8rem; min-height: 0; } }
 </style>

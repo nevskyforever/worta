@@ -1,23 +1,28 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createServer } from 'vite'
-import { chromium } from '@playwright/test'
+import { createServer, preview } from 'vite'
+import { chromium, webkit } from '@playwright/test'
 
 const fixture = JSON.parse(await readFile(process.argv[2], 'utf8'))
 const backend = process.argv[3]
 const profile = process.argv[4]
+const pageErrors = []
 let vite, context
 try {
-  vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } })
-  await vite.listen()
+  // Fixtures with a native AMK import the provisioning helpers from source.
+  const options = { proxy: { '/api': backend }, host: '127.0.0.1', port: 0, strictPort: true }
+  if (process.env.WORTA_TEST_DIST === '1' && !fixture.amk) {
+    vite = await preview({ logLevel: 'error', preview: options })
+  } else {
+    vite = await createServer({ logLevel: 'error', server: options })
+    await vite.listen()
+  }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   const launch = async (profilePath, viewport = { width: 1280, height: 900 }) => {
-    context = await chromium.launchPersistentContext(profilePath, { headless: true, viewport })
-    await context.route(url => url.pathname.startsWith('/api/'), async route => {
-      const request = route.request(), url = new URL(request.url())
-      return route.continue({ url: backend + url.pathname + url.search })
-    })
+    const browser = process.env.WORTA_TEST_BROWSER === 'webkit' ? webkit : chromium
+    context = await browser.launchPersistentContext(profilePath, { headless: true, viewport })
     const page = await context.newPage()
+    page.on('pageerror', error => pageErrors.push(error.name))
     await page.goto(origin)
     await page.waitForURL('**/login')
     return page
@@ -39,6 +44,14 @@ try {
       })
     } finally { amk.fill(0); recovery.fill(0) }
   }, fixture.amk)
+
+  const capture = async name => {
+    if (process.env.WORTA_TEST_SCREENSHOTS) {
+      await page.locator('.state-panel[aria-busy="true"]').waitFor({ state: 'detached' })
+      await page.evaluate(() => document.fonts.ready.then(() => undefined))
+      await page.screenshot({ path: `${process.env.WORTA_TEST_SCREENSHOTS}/${name}.png`, animations: 'disabled' })
+    }
+  }
 
   const unlock = async (pageToUse, provision = false) => {
     const card = pageToUse.locator('[data-testid="browser-cloud-account"]')
@@ -227,11 +240,17 @@ try {
       await fresh.getByTestId('start-game').click({timeout:8000})
       await fresh.getByTestId('cloud-game-coins').waitFor({timeout:8000}).catch(async () => { throw new Error(await fresh.innerText()) })
       await context.close()
-      page = await launch(profile + '-game')
+      page = await launch(profile + '-game', { width: 1680, height: 980 })
       const reopened = await open(await unlock(page), id)
+      await page.locator('.sidebar-controls select').first().selectOption('ru')
+      await page.locator('.sidebar-controls select').last().selectOption('dark')
       await reopened.locator('[data-panel="game"]').click()
+      await page.waitForURL('**/cloud?section=game')
+      await reopened.getByTestId('cloud-game-coins').waitFor()
+      await capture('game')
       await reopened.locator('[data-game-tab="shop"]').click({timeout:8000})
       await reopened.getByTestId('game-shop').waitFor()
+      await capture('shop')
       assert.equal(await reopened.getByTestId('start-game').count(), 0)
     }
   } else if (fixture.webCreate) {
@@ -270,7 +289,7 @@ try {
       for (const section of ['texts', 'notes', 'maps', 'game']) {
         await page.locator(`a[href="/cloud?section=${section}"]:visible`).first().click()
         if (section === 'game') {
-          await panel.getByTestId('game-empty').waitFor()
+          await panel.getByTestId('game-empty').waitFor({ timeout: 8000 })
           assert.equal(await panel.getByTestId('cloud-project-metadata').count(), 0)
           await page.locator('a[href="/cloud?section=texts"]:visible').first().click()
         } else await panel.locator(`[data-panel="${section}"][aria-pressed="true"]`).waitFor()
@@ -300,11 +319,42 @@ try {
       }
       await panel.getByRole('button', {name:'First revision',exact:true}).waitFor()
       await panel.getByRole('button', {name:'Second stage',exact:true}).waitFor()
+      await capture(edit ? 'project' : 'mobile')
       await card.getByTestId('cloud-project-back').click()
       assert.equal(await card.locator(`[data-cloud-project-id="${secondId}"]`).evaluate(button => button === document.activeElement), true)
       assert.ok(!(await card.getByTestId('server-cloud-project-catalog').innerText()).includes(id))
     }
+    await card.locator('textarea[readonly] + button').click()
+    await card.locator('textarea[readonly]').waitFor({ state: 'detached' })
+    await page.locator('.sidebar-controls select').last().selectOption('dark')
     await verifyEmpty(true)
+    const goTo = async section => {
+      await page.locator(`a[href="/cloud?section=${section}"]:visible`).first().click()
+    }
+    for (const section of ['maps', 'notes', 'texts']) {
+      await goTo(section)
+      const rows = card.locator(section === 'texts' ? '.text-list button' : '.resource-tile')
+      await rows.nth(1).waitFor({ timeout: 8000 })
+      assert.equal(await rows.count(), 2)
+      await capture(section)
+      const row = rows.filter({ hasText: secondName })
+      await (section === 'texts' ? row : row.locator('button')).click()
+      await card.locator(`[data-panel="${section}"][aria-pressed="true"]`).waitFor({ timeout: 8000 })
+      await card.getByTestId('cloud-project-back').click()
+    }
+    await goTo('help')
+    await page.locator('.help-article').waitFor({ timeout: 8000 })
+    await capture('help')
+    await goTo('settings')
+    await page.locator('.workspace-settings select').last().selectOption('dark')
+    await page.locator('a.navigation-link[href="/cloud"]').click()
+    await card.getByTestId('server-cloud-project-catalog').waitFor()
+    await capture('projects')
+    await goTo('game')
+    await card.getByTestId('game-empty').waitFor({ timeout: 8000 })
+    await card.locator('.state-panel[aria-busy="true"]').waitFor({ state: 'detached' })
+    // This fixture has no device declaring game reader support.
+    assert.equal(await card.getByTestId('start-game').count(), 0)
     await context.close()
     page = await launch(`${profile}-fresh`, { width: 390, height: 844 })
     card = await unlock(page)
@@ -410,6 +460,7 @@ try {
     }
   }
 
+  assert.deepEqual(pageErrors, [])
   console.log(JSON.stringify({ pass: true, reopen: true }))
 } finally {
   await context?.close()

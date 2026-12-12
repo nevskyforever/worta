@@ -279,6 +279,7 @@ watch(clock, () => {
   </section>
 </template>
 
+<style scoped src="./resource-cards.css"></style>
 <style scoped>
 .overview,
 .buff-columns {
@@ -286,13 +287,6 @@ watch(clock, () => {
   gap: var(--nf-space-4);
 }
 
-.resource-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(9rem, 1fr));
-  gap: var(--nf-space-3);
-}
-
-.resource-card,
 .summary-panel {
   border: 1px solid var(--nf-color-border);
   border-radius: var(--nf-radius-md);
@@ -339,25 +333,9 @@ watch(clock, () => {
   height: 2.75rem;
 }
 
-.resource-card {
-  display: grid;
-  gap: var(--nf-space-2);
-  min-height: 8.5rem;
-  padding: var(--nf-space-4);
-  align-content: start;
-}
-
-.resource-card p,
-.resource-card small,
 .empty-copy {
   margin: 0;
   color: var(--nf-color-text-muted);
-}
-
-.resource-card strong {
-  color: var(--nf-color-text);
-  font-family: var(--nf-font-serif);
-  font-size: clamp(1.35rem, 3vw, 2rem);
 }
 
 progress {

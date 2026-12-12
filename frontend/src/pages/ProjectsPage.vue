@@ -23,7 +23,7 @@ import {
 import ProjectCard from '@/components/projects/ProjectCard.vue'
 import ProjectCreateDialog from '@/components/projects/ProjectCreateDialog.vue'
 import FolderDialog from '@/components/projects/FolderDialog.vue'
-import StreakBadge from '@/components/projects/StreakBadge.vue'
+import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
 import StatePanel from '@/components/ui/StatePanel.vue'
 import ContextActionMenu, { type ContextAction } from '@/components/ui/ContextActionMenu.vue'
 import { projectsApi } from '@/api/projects'
@@ -740,32 +740,8 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <div
-          v-if="(showTodaySummary && todaySummary) || (streaksEnabled && globalStreak?.enabled)"
-          class="workspace-summaries"
-        >
-          <section v-if="showTodaySummary && todaySummary" class="workspace-summary workspace-summary--today" role="status">
-            <div>
-              <p>{{ t('Текущий писательский день') }}</p>
-              <h2>{{ t('Написано сегодня') }}</h2>
-            </div>
-            <strong>{{ locale.formatNumber(todaySummary.symbols, 0) }} {{ locale.formatUnit('symbols', todaySummary.symbols) }}</strong>
-          </section>
-
-          <section v-if="streaksEnabled && globalStreak?.enabled" class="workspace-summary workspace-summary--streak">
-            <div>
-              <p>{{ t('Ритм всех проектов') }}</p>
-              <h2>{{ t('Глобальный стрик') }}</h2>
-            </div>
-            <StreakBadge
-              :length="globalStreak.length"
-              :max-length="globalStreak.max_length"
-              :status="globalStreak.status"
-              scope="global"
-              show-max
-            />
-          </section>
-        </div>
+        <WorkspaceSummaries :symbols="showTodaySummary ? todaySummary?.symbols : undefined"
+          :global-streak="streaksEnabled ? globalStreak : null" />
 
         <section class="project-toolbar" :aria-label="t('Поиск и фильтры проектов')">
           <label class="search-field" for="project-search">
@@ -1005,60 +981,6 @@ onBeforeUnmount(() => {
   font-size: 1.15rem;
 }
 
-.workspace-summaries {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--nf-space-3);
-  margin-top: var(--nf-space-5);
-}
-
-.workspace-summary {
-  display: flex;
-  min-width: 0;
-  gap: var(--nf-space-3);
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--nf-space-3) var(--nf-space-4);
-  border: 1px solid var(--nf-color-border);
-  border-left: 0.25rem solid var(--nf-color-accent);
-  border-radius: var(--nf-radius-md);
-  background: var(--nf-color-surface);
-  box-shadow: var(--nf-shadow-card);
-}
-
-.workspace-summary--today {
-  border-left-color: var(--nf-color-success);
-}
-
-.workspace-summary p,
-.workspace-summary h2,
-.workspace-summary strong {
-  margin: 0;
-}
-
-.workspace-summary p {
-  color: var(--nf-color-text-muted);
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-.workspace-summary h2 {
-  margin-top: var(--nf-space-1);
-  font-family: var(--nf-font-serif);
-  font-size: 1.08rem;
-}
-
-.workspace-summary--today strong {
-  min-width: max-content;
-  color: var(--nf-color-success);
-  font-size: clamp(1.05rem, 1.8vw, 1.32rem);
-  text-align: right;
-}
-
-.workspace-summary--streak :deep(.streak-badge) {
-  flex: 0 1 auto;
-}
-
 .project-folders { display: grid; gap: var(--nf-space-6); }
 .project-folder { min-width: 0; }
 .project-folder__header { display: flex; gap: var(--nf-space-3); align-items: center; justify-content: space-between; margin: 0 0 var(--nf-space-3); }
@@ -1155,18 +1077,5 @@ onBeforeUnmount(() => {
   .sync-all-button ion-spinner {
     font-size: 1.25rem;
   }
-
-  .workspace-summaries {
-    grid-template-columns: 1fr;
-  }
-
-  .workspace-summary {
-    align-items: flex-start;
-  }
-
-  .workspace-summary--today strong {
-    text-align: left;
-  }
-
 }
 </style>

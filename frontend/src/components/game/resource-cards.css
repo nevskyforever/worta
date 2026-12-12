@@ -1,0 +1,29 @@
+.resource-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(9rem, 1fr));
+  gap: var(--nf-space-3);
+}
+
+.resource-card {
+  border: 1px solid var(--nf-color-border);
+  border-radius: var(--nf-radius-md);
+  background: var(--nf-color-surface);
+  box-shadow: var(--nf-shadow-card);
+  display: grid;
+  gap: var(--nf-space-2);
+  min-height: 8.5rem;
+  padding: var(--nf-space-4);
+  align-content: start;
+}
+
+.resource-card p,
+.resource-card small {
+  margin: 0;
+  color: var(--nf-color-text-muted);
+}
+
+.resource-card strong {
+  color: var(--nf-color-text);
+  font-family: var(--nf-font-serif);
+  font-size: clamp(1.35rem, 3vw, 2rem);
+}

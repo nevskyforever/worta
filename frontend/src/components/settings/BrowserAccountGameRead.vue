@@ -28,14 +28,25 @@ const status=computed(()=>!props.value.global_streak.enabled?'Off':props.value.g
     <strong v-if="view === 'shop'">{{ t('Монеты') }} · <span data-testid="cloud-game-coins">{{ number(value.coins) }}</span></strong>
     <template v-if="!view || view === 'all' || view === 'overview'">
     <h4>{{ t('Параметры персонажа') }}</h4>
-    <dl>
-      <dt>{{ t('Монеты') }}</dt><dd data-testid="cloud-game-coins">{{ number(value.coins) }}</dd>
-      <dt>{{ t('Опыт') }}</dt><dd data-testid="cloud-game-experience">{{ number(value.experience) }}</dd>
-      <dt>{{ t('Уровень') }}</dt><dd data-testid="cloud-game-level">{{ value.level }}</dd>
-      <dt>{{ t('Здоровье') }}</dt><dd>{{ number(value.health) }}/{{ number(value.max_health) }}</dd>
-      <dt>{{ t('Вдохновение') }}</dt><dd>{{ number(value.inspiration) }}</dd>
-      <dt>{{ t('Доступно очков навыков') }}</dt><dd>{{ value.available_skill_points }}</dd>
-    </dl>
+    <div class="resource-grid">
+      <article class="resource-card">
+        <p>{{ t('Уровень') }}</p><strong data-testid="cloud-game-level">{{ value.level }}</strong>
+        <small>{{ t('Опыт') }} · <span data-testid="cloud-game-experience">{{ number(value.experience) }}</span></small>
+      </article>
+      <article class="resource-card">
+        <p>{{ t('Монеты') }}</p><strong data-testid="cloud-game-coins">{{ number(value.coins) }}</strong>
+      </article>
+      <article class="resource-card">
+        <p>{{ t('Здоровье') }}</p><strong>{{ number(value.health) }}/{{ number(value.max_health) }}</strong>
+        <progress :value="Number(value.health)" :max="Number(value.max_health) || 1" :aria-label="t('Здоровье')" />
+      </article>
+      <article class="resource-card">
+        <p>{{ t('Вдохновение') }}</p><strong>{{ number(value.inspiration) }}</strong>
+      </article>
+      <article class="resource-card">
+        <p>{{ t('Доступно очков навыков') }}</p><strong>{{ value.available_skill_points }}</strong>
+      </article>
+    </div>
     </template>
     <template v-if="!view || view === 'all' || view === 'growth'">
     <h5>{{ t('Навыки') }}</h5>
@@ -50,7 +61,11 @@ const status=computed(()=>!props.value.global_streak.enabled?'Off':props.value.g
   </section>
 </template>
 
+<style scoped src="../game/resource-cards.css"></style>
 <style scoped>
+.resource-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+progress { width: 100%; height: .55rem; }
+
 section { display: grid; gap: var(--nf-space-3); }
 h4, h5, dl { margin: 0; }
 dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--nf-space-2) var(--nf-space-4); font-variant-numeric: tabular-nums; }

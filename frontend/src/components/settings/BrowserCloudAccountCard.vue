@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { IonIcon } from '@ionic/vue'
-import { searchOutline, refreshOutline } from 'ionicons/icons'
+import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
+import { todayIsoDate } from '@/utils/projectPlanning'
+import ProjectResourceTile from '@/components/projects/ProjectResourceTile.vue'
+import { searchOutline, refreshOutline, gitBranchOutline, documentTextOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
 import { progressMicros } from '@/cloud/progressCodec'
@@ -101,7 +104,46 @@ const unpublished = {
 // The account game is verified as part of the complete recovery stream.
 const gameSource = computed(() => cloudProjects.value?.cloud_project_ids.find(id => cloudProjectMetadata.value[id]?.game)
   ?? cloudProjects.value?.cloud_project_ids.find(id => cloudProjectMetadata.value[id]))
-const sectionTitles = { project: 'Проекты', texts: 'Тексты', notes: 'Заметки', maps: 'Карты', game: 'Игра' }
+const globalStreak = computed(() => {
+  const streak = gameSource.value && cloudProjectMetadata.value[gameSource.value]?.game?.state.global_streak
+  if (!streak) return null
+  const last = streak.history.at(-1)
+  const status = last?.day === todayIsoDate()
+    ? last.frozen ? 'Freeze' : streak.history.length === 1 ? 'Start' : 'Go'
+    : last ? 'Active' : streak.lost_day && streak.lost_length ? `Lose ${streak.lost_length}` : 'No'
+  return {
+    enabled: streak.enabled, length: streak.history.length, max_length: streak.maximum,
+    status,
+  }
+})
+// A missing encrypted stream must not turn a partial sum into an account total.
+const todaySymbols = computed(() => {
+  const ids = cloudProjects.value?.cloud_project_ids
+  if (!ids?.length || cloudCatalogBusy.value) return
+  const day = todayIsoDate()
+  let total = 0n
+  for (const id of ids) {
+    const read = cloudProjectMetadata.value[id]
+    if (!read?.progress) return
+    const staged = !!read.structure?.stages.length
+    for (const chain of read.progress) {
+      if (staged && chain.stage_id === null) continue
+      for (const entry of chain.entries) {
+        if (entry.writing_day === day) total += progressMicros(entry.delta)
+      }
+    }
+  }
+  return Number(total) / 1e6
+})
+const sectionTitles = { project: 'Проекты', texts: 'Тексты', notes: 'Заметки проектов', maps: 'Карты проектов', game: 'Игровой режим' }
+const descriptions = {
+  project: 'Следите за рукописями, целями и ритмом работы в одном месте.',
+  maps: 'Выберите проект, чтобы открыть и редактировать его карту.',
+  notes: 'Выберите проект, чтобы открыть и редактировать его заметки.',
+  game: 'Развивайте писательский ритм, а все награды доверяйте правилам worta.',
+  texts: '',
+}
+const initialDocument = ref<string>()
 const search = ref('')
 const statusFilter = ref('all')
 const sort = ref('manual')
@@ -125,7 +167,8 @@ const visibleProjects = computed(() => {
   const items = (cloudProjects.value?.cloud_project_ids ?? []).map((id, index) => ({
     id, metadata: cloudProjectMetadata.value[id]?.metadata, card: cardData(cloudProjectMetadata.value[id]),
     name: cloudProjectMetadata.value[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}`,
-  })).filter(item => item.name.toLocaleLowerCase().includes(query)
+  })).filter(item => (item.name.toLocaleLowerCase().includes(query)
+      || (props.section === 'texts' && cloudProjectMetadata.value[item.id]?.materials?.documents.some(doc => doc.title.toLocaleLowerCase().includes(query))))
     && (statusFilter.value === 'all' || item.metadata?.status === statusFilter.value))
   if (sort.value === 'name') items.sort((a, b) => a.name.localeCompare(b.name))
   if (sort.value === 'deadline') items.sort((a, b) => (a.metadata?.deadline ?? '9999-12-31').localeCompare(b.metadata?.deadline ?? '9999-12-31'))
@@ -133,14 +176,15 @@ const visibleProjects = computed(() => {
 })
 watch([selectedCloudProject, status, () => props.section], () => {
   cloudCreateSaved.value = false
-  if (status.value !== 'unlocked') {
+  if (status.value !== 'unlocked' || props.section !== 'project') {
     search.value = ''
     statusFilter.value = 'all'
     sort.value = 'manual'
   }
 })
 
-async function openProject(id: string): Promise<void> {
+async function openProject(id: string, documentId?: string): Promise<void> {
+  initialDocument.value = documentId
   selectedCloudProject.value = id
   await nextTick()
   projectBack.value?.focus()
@@ -149,6 +193,7 @@ async function openProject(id: string): Promise<void> {
 async function showProjects(): Promise<void> {
   const id = selectedCloudProject.value
   if (!id) return
+  initialDocument.value = undefined
   selectedCloudProject.value = null
   await nextTick()
   projectTiles.get(id)?.focus()
@@ -175,6 +220,7 @@ function refresh(): void {
 }
 
 function clearCloudCatalog(): void {
+  initialDocument.value = undefined
   selectedCloudProject.value = null
   cloudCatalogGeneration += 1
   cloudCatalogController?.abort()
@@ -214,6 +260,7 @@ async function loadCloudProjectMetadata(ids: string[], controller: AbortControll
 }
 
 async function loadCloudCatalog(): Promise<void> {
+  initialDocument.value = undefined
   selectedCloudProject.value = null
   cloudCatalogController?.abort()
   const controller = new AbortController(), generation = ++cloudCatalogGeneration
@@ -479,10 +526,14 @@ watch(status, next => {
 <template>
   <section :class="workspacePage ? 'web-projects' : 'settings-card'" aria-labelledby="browser-cloud-account-title" data-testid="browser-cloud-account">
     <div :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
-      <h2 id="browser-cloud-account-title">{{ t(workspacePage ? sectionTitles[section ?? 'project'] : 'Зашифрованное рабочее пространство') }}</h2>
+      <div>
+        <p v-if="workspacePage" class="workspace-eyebrow">{{ t(section === 'game' ? 'Творческая мотивация' : section === 'texts' ? 'Документы' : 'Рабочее пространство') }}</p>
+        <h2 id="browser-cloud-account-title">{{ t(workspacePage ? sectionTitles[section ?? 'project'] : 'Зашифрованное рабочее пространство') }}</h2>
+        <p v-if="workspacePage && !selectedCloudProject && descriptions[section ?? 'project']" class="workspace-intro">{{ t(descriptions[section ?? 'project']) }}</p>
+      </div>
       <p v-if="!props.session">{{ t('Веб-приложение') }} · {{ words.cloudProjects }}</p>
       <div v-if="workspacePage" class="web-projects__actions">
-        <button v-if="status === 'unlocked' && syncMode === 3 && section !== 'game' && !selectedCloudProject" type="button"
+        <button v-if="status === 'unlocked' && syncMode === 3 && section === 'project' && !selectedCloudProject" type="button"
           class="nf-button" data-testid="new-project" :disabled="busy || cloudCreateBusy"
           @click="cloudCreateSaved = false; cloudCreateError = null; planOpen = true">+ {{ t('Новый проект') }}</button>
         <button class="nf-button nf-button--quiet" type="button" data-testid="cloud-account-lock" :disabled="busy" @click="lock">{{ t('Заблокировать ключ') }}</button>
@@ -545,13 +596,13 @@ watch(status, next => {
         <div v-if="section !== 'game'" class="web-projects__actions">
           <button ref="projectBack" type="button" class="nf-button nf-button--secondary" data-testid="cloud-project-back" @click="showProjects">{{ t('Назад') }}</button>
           <select v-if="cloudProjects && cloudProjects.cloud_project_ids.length > 1" data-testid="cloud-project-switch" :value="selectedCloudProject" :aria-label="t('Выберите проект')"
-            @change="selectedCloudProject = ($event.target as HTMLSelectElement).value">
+            @change="openProject(($event.target as HTMLSelectElement).value)">
             <option v-for="(id, index) in cloudProjects.cloud_project_ids" :key="id" :value="id">
               {{ cloudProjectMetadata[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}` }}
             </option>
           </select>
         </div>
-        <BrowserCloudProjectRead :key="selectedCloudProject" :project-id="selectedCloudProject" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
+        <BrowserCloudProjectRead :key="selectedCloudProject" :project-id="selectedCloudProject" :initial-document="initialDocument" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
@@ -564,13 +615,13 @@ watch(status, next => {
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
-        <h3 v-if="section && section !== 'project'">{{ t('Выберите проект') }}</h3>
+        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :symbols="todaySymbols" :global-streak="globalStreak" />
         <div class="project-toolbar">
           <label class="search-field">
             <IonIcon :icon="searchOutline" aria-hidden="true" />
             <input v-model="search" type="search" :placeholder="t('Поиск проектов')" :aria-label="t('Поиск проектов')" />
           </label>
-          <label class="toolbar-select" for="project-status-filter">
+          <label v-if="!section || section === 'project'" class="toolbar-select" for="project-status-filter">
             <span>{{ t('Статус') }}</span>
             <select id="project-status-filter" v-model="statusFilter">
               <option value="all">{{ t('Все проекты') }}</option>
@@ -580,7 +631,7 @@ watch(status, next => {
             </select>
           </label>
 
-          <label class="toolbar-select" for="project-sort">
+          <label v-if="!section || section === 'project'" class="toolbar-select" for="project-sort">
             <span>{{ t('Сортировка') }}</span>
             <select id="project-sort" v-model="sort">
               <option value="manual">{{ t('Свободный порядок') }}</option>
@@ -599,6 +650,21 @@ watch(status, next => {
         <p v-else-if="cloudCatalogError" role="alert">{{ cloudCatalogError }}</p>
         <StatePanel v-else-if="cloudProjects?.cloud_project_count === 0" :title="words.noCloudProjects" />
         <StatePanel v-else-if="!visibleProjects.length" :title="t('Нет данных')" />
+        <div v-else-if="section === 'maps' || section === 'notes'" class="resource-grid">
+          <ProjectResourceTile v-for="{ id, name, card } in visibleProjects" :key="id" :name="name"
+            :icon="section === 'maps' ? gitBranchOutline : documentTextOutline"
+            :count="card?.stageCount ?? 0" :staged="!!card?.stageCount" @open="openProject(id)" />
+        </div>
+        <div v-else-if="section === 'texts'" class="text-list">
+          <template v-for="{ id, name } in visibleProjects" :key="id">
+            <button v-if="!cloudProjectMetadata[id]?.materials?.documents.length" type="button" @click="openProject(id)">
+              {{ name }} · {{ t('Открыть здесь') }}
+            </button>
+            <button v-for="doc in cloudProjectMetadata[id]?.materials?.documents" :key="doc.id" type="button" @click="openProject(id, doc.id)">
+              {{ name }} · {{ doc.title }}
+            </button>
+          </template>
+        </div>
         <ul v-else class="project-grid">
           <li v-for="{ id, card, name } in visibleProjects" :key="id" class="project-card"
             :class="card && `project-card--${card.project.status.replaceAll(' ', '-')}`">
@@ -683,13 +749,20 @@ watch(status, next => {
 .browser-cloud-account__catalog h3, .browser-cloud-account__catalog p { margin: 0; }
 .web-projects { display: grid; gap: var(--nf-space-4); }
 .web-projects__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--nf-space-3); }
-.web-projects__header h2 { margin: 0; }
+.web-projects__header h2 { margin: 0; font: 700 clamp(2rem, 4vw, 2.8rem)/1.15 var(--nf-font-serif); }
+.workspace-eyebrow { margin: 0 0 .5rem; color: var(--nf-color-accent); font-size: .75rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.workspace-intro { margin: .75rem 0 0; color: var(--nf-color-text-muted); }
+.resource-grid, .text-list { width: 100%; display: grid; gap: var(--nf-space-4); }
+.resource-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+.text-list button { text-align: start; padding: 1rem; border: 1px solid var(--nf-color-border); background: var(--nf-color-surface); color: inherit; border-radius: var(--nf-radius-md); font-weight: 700; overflow-wrap: anywhere; }
+.text-list button:hover { border-color: var(--nf-color-primary); }
 .web-projects__header .nf-button--text { font-size: .875rem; }
 .web-projects__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); min-width: 0; }
 .web-projects__actions select { max-width: 100%; padding: .6rem 1rem; color: inherit; background: var(--nf-color-surface); border: 1px solid var(--nf-color-border); border-radius: .65rem; }
 .web-projects__detail { grid-template-columns: minmax(0, 1fr); }
 .web-projects__catalog, .web-projects__detail { flex-basis: 100%; display: grid; justify-items: start; gap: var(--nf-space-4); }
 .web-projects__detail :deep([data-testid="cloud-project-read"]) { width: 100%; }
+.web-summaries { width: 100%; }
 .web-projects__catalog .project-toolbar { width: 100%; margin-top: 0; }
 .web-projects__catalog .project-grid { width: 100%; list-style: none; margin: 0; padding: 0; }
 .web-projects__catalog .project-card__link { width: 100%; height: 100%; padding: 0; background: transparent; text-align: start; border: 0; cursor: pointer; }

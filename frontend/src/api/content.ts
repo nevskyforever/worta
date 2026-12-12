@@ -31,6 +31,7 @@ export const contentApi = {
       if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
       return bundledHelp(language).then(desktopHelp)
     }
+    if (currentPlatform() === 'web') return bundledHelp(language)
     const params = new URLSearchParams({ language })
     return apiRequest<HelpSection[]>(`/api/content/help?${params.toString()}`, { signal })
   },
