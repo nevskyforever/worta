@@ -21,7 +21,7 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ session: BrowserCloudAccountSession; projectId: string; autoOpenRecovery?: boolean; workspace?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
+const props = defineProps<{ session: BrowserCloudAccountSession; projectId: string; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const locale = useLocaleStore(), t = locale.translate
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
@@ -102,6 +102,8 @@ function documentText(node: Record<string, unknown>): string {
 const unitLabels: Record<string, string> = {
   symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
 }
+const gameTab = ref('overview')
+const gameTabs = { overview: 'Обзор', inventory: 'Инвентарь', shop: 'Магазин', growth: 'Развитие' }
 const missingGame = {
   ru: 'Чтобы открыть игру, опубликуйте игровой профиль из настольного приложения и обновите проект.',
   en: 'Publish your game profile from the desktop app and refresh the project to open the game.',
@@ -428,7 +430,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <button type="button" class="nf-button nf-button--secondary" :disabled="publishing" @click="stageDraft = null">{{ t('Отмена') }}</button>
       </div>
     </form>
-    <article v-else-if="result && !editing" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
+    <article v-else-if="result && !editing && !gameOnly" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
       <h3>{{ result.metadata.name }}</h3>
       <form v-if="planDraft" data-testid="project-plan" class="cloud-reader__panel" @submit.prevent="publishPlan">
         <label>{{ t('Название') }} <input v-model="planDraft.name" required maxlength="512" :disabled="publishing" /></label>
@@ -449,7 +451,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <button v-else-if="workspace && result.planHead && !result.nativeBootstrap && writable.stage" type="button" class="nf-button" data-testid="edit-project" @click="editPlan">{{ t('Параметры проекта') }}</button>
       <button v-if="workspace && result.planHead && !planDraft" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
       <StatePanel v-if="result.empty && showProject" data-testid="cloud-project-empty" :title="emptyProject[locale.language]" />
-      <p v-else-if="!result.planHead">{{ words.partial }}</p>
+      <p v-else-if="!result.planHead && !result.materials">{{ words.partial }}</p>
       <dl v-if="showProject">
         <dt>{{ t('Цель') }}</dt><dd>{{ result.metadata.goal ?? t('Без лимита') }}</dd>
         <dt>{{ t('Единица прогресса') }}</dt><dd>{{ t(unitLabels[result.metadata.unit] ?? 'Нет данных') }}</dd>
@@ -459,23 +461,23 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </dl>
     </article>
     <article v-if="recovery && !stageDraft && !planDraft" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-notes">
-      <h3 v-if="!result">{{ recovery.project.name }}</h3>
+      <h3 v-if="!result && !gameOnly">{{ recovery.project.name }}</h3>
       <BrowserMaterialEditor v-if="editing" :key="editing.eventId" :initial="editing" :saving="publishing" :failed="failed"
         @save="publish" @cancel="editing = null" />
       <template v-else>
-      <button v-if="workspace && !result" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
-      <p v-if="workspace && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
-      <nav v-if="recovery.stages.length || result?.planHead" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
+      <button v-if="workspace && (!result || gameOnly || !result.planHead)" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
+      <p v-if="workspace && !gameOnly && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
+      <nav v-if="!gameOnly && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
         <button class="nf-button nf-button--secondary" type="button" :aria-pressed="selectedStage === null" data-testid="cloud-project-notes-select" @click="selectStage(null)">{{ stageLabels[locale.language].project }}</button>
         <button v-for="stage in recovery.stages" :key="stage.id" class="nf-button nf-button--secondary" type="button" :data-stage-id="stage.id" :aria-pressed="selectedStage === stage.id" @click="selectStage(stage.id)">{{ stage.name }}</button>
         <button v-if="writable.stage && (!result?.nativeBootstrap || result.structure)" class="nf-button" data-testid="create-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage() : editStage(true)">+ {{ t('Добавить этап') }}</button>
         <button v-if="writable.stage && selectedStageInfo" class="nf-button nf-button--secondary" data-testid="edit-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo?.id) : editStage(false)">{{ t('Изменить') }}</button>
       </nav>
-      <nav v-if="workspace" class="cloud-reader__stages" :aria-label="selectedStageInfo?.name ?? recovery.project.name" data-testid="cloud-materials">
+      <nav v-if="workspace && !gameOnly" class="cloud-reader__stages" :aria-label="selectedStageInfo?.name ?? recovery.project.name" data-testid="cloud-materials">
         <button v-for="(label, item) in panels" :key="item" type="button"
           class="nf-button nf-button--secondary" :aria-pressed="panel === item" :data-panel="item" @click="navigate(item)">
           {{ t(label) }}
-          <span v-if="item !== 'project'">{{ item === 'texts' ? stageDocuments.length : item === 'notes' ? stageNotes.length : Number(!!selectedMap) }}</span>
+          <span v-if="item !== 'project' && item !== 'game'">{{ item === 'texts' ? stageDocuments.length : item === 'notes' ? stageNotes.length : Number(!!selectedMap) }}</span>
         </button>
       </nav>
       <p v-if="result && showTexts && !writable.document">{{ t('Для публикации документов все зарегистрированные устройства должны поддерживать синхронизацию документов.') }}</p>
@@ -490,10 +492,15 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         </template>
       <template v-if="showProject || panel === 'game'">
         <StatePanel v-if="panel === 'game' && !recovery.accountGame && !recovery.games?.some(value => value.event.header.stage_id === selectedStage)"
-          data-testid="game-empty" :title="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
+          data-testid="game-empty" :title="t('Игровой режим')" :message="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
         <h3 v-if="recovery.accountGame || recovery.games?.length">{{ t('Игровой режим') }}</h3>
-        <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" />
-        <section v-if="gameWritable && result?.game && recovery.accountGame" class="cloud-reader__panel" data-testid="game-shop">
+        <nav v-if="panel === 'game' && recovery.accountGame" class="game-tabs" :aria-label="t('Разделы игрового режима')">
+          <button v-for="(label, key) in gameTabs" :key="key" type="button" :class="{active: gameTab === key}"
+            :data-game-tab="key" :aria-pressed="gameTab === key" @click="gameTab = key">{{ t(label) }}</button>
+        </nav>
+        <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab" />
+        <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
+        <section v-if="gameWritable && result?.game && recovery.accountGame && (showProject || gameTab === 'shop')" class="cloud-reader__panel" data-testid="game-shop">
           <h4>{{ t('Магазин') }}</h4>
           <p v-if="tradeFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}
             <button type="button" class="nf-button" @click="openRecovery">{{ t('Обновить') }}</button>
@@ -509,7 +516,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
               @click="tradeItem(item.index, 'sell')">{{ t('Продать') }} · {{ locale.formatNumber(item.sell, 2) }}</button>
           </div>
         </section>
-        <BrowserProjectGameRead v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
+        <BrowserProjectGameRead v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
       </template>
       <template v-if="showProject">
         <p v-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
@@ -570,6 +577,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
   </section>
 </template>
 
+<style scoped src="@/components/game/game-tabs.css"></style>
 <style scoped>
 .shop-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); }
 .shop-row span { flex: 1 1 16rem; }

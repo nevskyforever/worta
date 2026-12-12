@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import { IonIcon } from '@ionic/vue'
+import { searchOutline, refreshOutline } from 'ionicons/icons'
+import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
+import { progressDisplay } from '@/cloud/progressTransition'
+import { progressMicros } from '@/cloud/progressCodec'
+import { progressPercentage } from '@/core/projects/calculations'
+import type { UnitCode } from '@/types/api'
 import { RouterLink } from 'vue-router'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
@@ -83,14 +90,40 @@ function registerProjectTile(id: string, element: unknown): void {
   else projectTiles.delete(id)
 }
 
+const unpublished = {
+  ru: 'Данные проекта ещё не опубликованы. Синхронизируйте проект в настольном приложении.',
+  en: 'Project data has not been published yet. Sync the project in the desktop app.',
+  es: 'Los datos del proyecto aún no se han publicado. Sincroniza el proyecto en la aplicación de escritorio.',
+  de: 'Projektdaten wurden noch nicht veröffentlicht. Synchronisiere das Projekt in der Desktop-App.',
+  fr: 'Les données du projet ne sont pas encore publiées. Synchronisez le projet dans l’application de bureau.',
+  pt_BR: 'Os dados do projeto ainda não foram publicados. Sincronize o projeto no aplicativo de desktop.',
+}
+// The account game is verified as part of the complete recovery stream.
+const gameSource = computed(() => cloudProjects.value?.cloud_project_ids.find(id => cloudProjectMetadata.value[id]?.game)
+  ?? cloudProjects.value?.cloud_project_ids.find(id => cloudProjectMetadata.value[id]))
 const sectionTitles = { project: 'Проекты', texts: 'Тексты', notes: 'Заметки', maps: 'Карты', game: 'Игра' }
 const search = ref('')
 const statusFilter = ref('all')
 const sort = ref('manual')
+function cardData(read: CloudProjectMetadata | null | undefined) {
+  if (!read) return null
+  const metadata = read.metadata
+  const unit = metadata.unit as UnitCode
+  const chain = read.progress?.find(row => row.stage_id === null)
+  const last = chain?.entries.at(-1)
+  const total = chain ? progressDisplay(progressMicros(last?.new_total ?? chain.base_total), unit, last?.unit ?? unit) : null
+  const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
+  return {
+    project: { ...metadata, total, unit }, status,
+    progress: total === null ? 0 : progressPercentage({ goal: metadata.goal, infinite: metadata.infinite, total }),
+    stageCount: read.structure?.stages.length ?? 0,
+    overdue: metadata.status === 'активен' && !!metadata.deadline && metadata.deadline < new Date().toLocaleDateString('en-CA'),
+  }
+}
 const visibleProjects = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   const items = (cloudProjects.value?.cloud_project_ids ?? []).map((id, index) => ({
-    id, metadata: cloudProjectMetadata.value[id]?.metadata,
+    id, metadata: cloudProjectMetadata.value[id]?.metadata, card: cardData(cloudProjectMetadata.value[id]),
     name: cloudProjectMetadata.value[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}`,
   })).filter(item => item.name.toLocaleLowerCase().includes(query)
     && (statusFilter.value === 'all' || item.metadata?.status === statusFilter.value))
@@ -449,7 +482,7 @@ watch(status, next => {
       <h2 id="browser-cloud-account-title">{{ t(workspacePage ? sectionTitles[section ?? 'project'] : 'Зашифрованное рабочее пространство') }}</h2>
       <p v-if="!props.session">{{ t('Веб-приложение') }} · {{ words.cloudProjects }}</p>
       <div v-if="workspacePage" class="web-projects__actions">
-        <button v-if="status === 'unlocked' && syncMode === 3 && !selectedCloudProject" type="button"
+        <button v-if="status === 'unlocked' && syncMode === 3 && section !== 'game' && !selectedCloudProject" type="button"
           class="nf-button" data-testid="new-project" :disabled="busy || cloudCreateBusy"
           @click="cloudCreateSaved = false; cloudCreateError = null; planOpen = true">+ {{ t('Новый проект') }}</button>
         <button class="nf-button nf-button--quiet" type="button" data-testid="cloud-account-lock" :disabled="busy" @click="lock">{{ t('Заблокировать ключ') }}</button>
@@ -520,11 +553,23 @@ watch(status, next => {
         </div>
         <BrowserCloudProjectRead :key="selectedCloudProject" :project-id="selectedCloudProject" :session="session" auto-open-recovery workspace :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
+      <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
+        <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
+        <BrowserCloudProjectRead v-else-if="gameSource" :key="gameSource" :project-id="gameSource" :session="session"
+          auto-open-recovery workspace game-only section="game" @invalidated="refresh(); clearCloudCatalog()" />
+        <template v-else>
+          <StatePanel :title="cloudCatalogError || (cloudProjects?.cloud_project_count === 0 ? words.noCloudProjects : t('Нет данных'))" />
+          <button type="button" class="nf-button" @click="loadCloudCatalog">{{ t('Повторить загрузку') }}</button>
+        </template>
+      </section>
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <h3 v-if="section && section !== 'project'">{{ t('Выберите проект') }}</h3>
-        <div class="web-projects__actions">
-          <input v-model="search" type="search" :placeholder="t('Поиск')" :aria-label="t('Поиск')" />
+        <div class="project-toolbar">
+          <label class="search-field">
+            <IonIcon :icon="searchOutline" aria-hidden="true" />
+            <input v-model="search" type="search" :placeholder="t('Поиск проектов')" :aria-label="t('Поиск проектов')" />
+          </label>
           <label class="toolbar-select" for="project-status-filter">
             <span>{{ t('Статус') }}</span>
             <select id="project-status-filter" v-model="statusFilter">
@@ -543,20 +588,29 @@ watch(status, next => {
               <option value="name">{{ t('По названию') }}</option>
             </select>
           </label>
-          <button class="nf-button nf-button--secondary" type="button" :disabled="cloudCatalogBusy" @click="loadCloudCatalog">{{ words.refreshProjects }}</button>
+        </div>
+        <div class="web-projects__actions">
+          <span class="results-summary">{{ t('Найдено проектов: {count}', { count: visibleProjects.length }) }}</span>
+          <button class="nf-button nf-button--quiet" type="button" :aria-label="words.refreshProjects" :disabled="cloudCatalogBusy" @click="loadCloudCatalog">
+            <IonIcon :icon="refreshOutline" aria-hidden="true" />
+          </button>
         </div>
         <StatePanel v-if="cloudCatalogBusy" :title="t('Загружаем с сервера…')" loading />
         <p v-else-if="cloudCatalogError" role="alert">{{ cloudCatalogError }}</p>
         <StatePanel v-else-if="cloudProjects?.cloud_project_count === 0" :title="words.noCloudProjects" />
         <StatePanel v-else-if="!visibleProjects.length" :title="t('Нет данных')" />
-        <ul v-else class="web-projects__grid">
-          <li v-for="{ id, metadata, name } in visibleProjects" :key="id">
-            <button :ref="element => registerProjectTile(id, element)"
-              type="button" class="web-projects__tile" :data-cloud-project-id="id" @click="openProject(id)">
-              <small v-if="metadata">{{ t(metadata.status) }} · {{ metadata.goal ?? t('Без лимита') }}</small>
-              <strong>{{ name }}</strong>
-              <small v-if="metadata">{{ metadata.deadline ?? t('Без срока') }}</small>
-              <small v-else>{{ t(cloudProjectMetadataError[id] ? 'Повторить загрузку' : 'Загружаем с сервера…') }}</small>
+        <ul v-else class="project-grid">
+          <li v-for="{ id, card, name } in visibleProjects" :key="id" class="project-card"
+            :class="card && `project-card--${card.project.status.replaceAll(' ', '-')}`">
+            <button :ref="element => registerProjectTile(id, element)" type="button"
+              class="project-card__link" :data-cloud-project-id="id" @click="openProject(id)">
+              <ProjectCardContent v-if="card" :project="card.project" :status-label="t(card.status)" :progress="card.progress"
+                :is-overdue="card.overdue" :stage-count="card.stageCount" />
+              <span v-else class="project-card__content">
+                <strong>{{ name }}</strong>
+                <small v-if="cloudProjectMetadataError[id] === 'metadata_missing'">{{ unpublished[locale.language] }}</small>
+                <small v-else>{{ t(cloudProjectMetadataError[id] ? 'Повторить загрузку' : 'Загружаем с сервера…') }}</small>
+              </span>
             </button>
           </li>
         </ul>
@@ -614,6 +668,8 @@ watch(status, next => {
   </section>
 </template>
 
+<style scoped src="@/components/projects/project-card.css"></style>
+<style scoped src="@/components/projects/project-catalog.css"></style>
 <style scoped>
 .browser-cloud-account__inputs { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
 .browser-cloud-account__inputs label { display: grid; gap: .25rem; min-width: 14rem; }
@@ -631,11 +687,9 @@ watch(status, next => {
 .web-projects__actions select { max-width: 100%; }
 .web-projects__catalog, .web-projects__detail { flex-basis: 100%; display: grid; justify-items: start; gap: var(--nf-space-4); }
 .web-projects__detail :deep([data-testid="cloud-project-read"]) { width: 100%; }
-.web-projects__grid { width: 100%; list-style: none; margin: 0; padding: 0; display: grid; gap: var(--nf-space-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
-.toolbar-select { display: grid; gap: .25rem; }
-.web-projects__actions input, .web-projects__actions select { padding: .75rem; border: 1px solid var(--nf-color-border); background: var(--nf-color-surface); color: inherit; border-radius: .6rem; }
-.web-projects__tile small { font: .9rem var(--nf-font-sans); }
-.web-projects__tile { display: grid; gap: 1rem; width: 100%; min-height: 7rem; padding: var(--nf-space-4); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-lg); background: var(--nf-color-surface); color: var(--nf-color-text); font: 1.3rem var(--nf-font-serif); border-inline-start: .3rem solid var(--nf-color-primary); text-align: start; overflow-wrap: anywhere; cursor: pointer; }
-.web-projects__tile:hover, .web-projects__tile:focus-visible { border-color: var(--nf-color-primary); }
+.web-projects__catalog .project-toolbar { width: 100%; margin-top: 0; }
+.web-projects__catalog .project-grid { width: 100%; list-style: none; margin: 0; padding: 0; }
+.web-projects__catalog .project-card__link { width: 100%; height: 100%; padding: 0; background: transparent; text-align: start; border: 0; cursor: pointer; }
+.web-projects__catalog small { margin-top: 1rem; }
 [role="alert"] { color: var(--ion-color-danger); }
 </style>

@@ -31,7 +31,19 @@ function syncRoute(status: typeof session.status): void {
 </template>
 
 <style scoped>
-.web-account { max-width: 58rem; width: 100%; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
-.web-account h1 { font-family: var(--nf-font-serif); font-size: clamp(2rem, 6vw, 3.5rem); }
-.web-account--workspace { max-width: 90rem; }
+.web-account { max-width: 32rem; width: 100%; margin: 0 auto; padding: clamp(2rem, 7vh, 5rem) 1.25rem; }
+.web-account h1 { display: grid; justify-items: center; gap: .5rem; margin: 0 0 .5rem; font: 700 clamp(2.2rem, 6vw, 3rem) Arial, sans-serif; }
+.web-account h1::before { content: ''; width: 6rem; height: 6rem; border-radius: 1.35rem; background: url('/icons/icon-192.webp') center / cover no-repeat; box-shadow: 0 12px 30px rgb(0 0 0 / 12%); }
+.web-account:not(.web-account--workspace) :deep(.settings-card) { padding: clamp(1.5rem, 5vw, 2.5rem); border-radius: 1.25rem; box-shadow: 0 16px 48px rgb(0 0 0 / 7%); }
+.web-account:not(.web-account--workspace) :deep(.settings-card__heading) { text-align: center; }
+.web-account:not(.web-account--workspace) :deep(.settings-card:has([data-status="logged_out"]) .settings-card__heading) { display: none; }
+.web-account:not(.web-account--workspace) :deep(.settings-card:has([data-status="logged_out"])) { padding-top: 1rem; }
+.web-account:not(.web-account--workspace) :deep([data-status]) { text-align: center; }
+.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs) { display: grid; gap: 1rem; align-items: stretch; }
+.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs label) { min-width: 0; gap: .45rem; }
+.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs input) { width: 100%; min-height: 3rem; padding: .7rem .85rem; border: 1px solid var(--nf-color-border); border-radius: .65rem; background: var(--nf-color-surface); color: var(--nf-color-text); }
+.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs input:focus-visible) { outline: 2px solid var(--nf-color-primary); outline-offset: 2px; }
+.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs button) { min-height: 3rem; margin-top: .25rem; }
+.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs a) { justify-self: center; }
+.web-account--workspace { max-width: 90rem; padding: clamp(1rem, 4vw, 3rem); }
 </style>

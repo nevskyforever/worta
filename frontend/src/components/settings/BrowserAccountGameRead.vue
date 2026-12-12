@@ -6,7 +6,7 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{value:AccountGameBase}>()
+const props=defineProps<{value:AccountGameBase; view?: string}>()
 const locale=useLocaleStore(),t=locale.translate
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
 const inventory=computed<GameInventory>(()=>{
@@ -25,6 +25,8 @@ const status=computed(()=>!props.value.global_streak.enabled?'Off':props.value.g
 </script>
 <template>
   <section data-testid="cloud-account-game">
+    <strong v-if="view === 'shop'">{{ t('Монеты') }} · <span data-testid="cloud-game-coins">{{ number(value.coins) }}</span></strong>
+    <template v-if="!view || view === 'all' || view === 'overview'">
     <h4>{{ t('Параметры персонажа') }}</h4>
     <dl>
       <dt>{{ t('Монеты') }}</dt><dd data-testid="cloud-game-coins">{{ number(value.coins) }}</dd>
@@ -34,12 +36,17 @@ const status=computed(()=>!props.value.global_streak.enabled?'Off':props.value.g
       <dt>{{ t('Вдохновение') }}</dt><dd>{{ number(value.inspiration) }}</dd>
       <dt>{{ t('Доступно очков навыков') }}</dt><dd>{{ value.available_skill_points }}</dd>
     </dl>
+    </template>
+    <template v-if="!view || view === 'all' || view === 'growth'">
     <h5>{{ t('Навыки') }}</h5>
     <dl><template v-for="[key,label] in skills" :key="key"><dt>{{ t(label) }}</dt><dd>{{ value.skills[key] }}</dd></template></dl>
     <details><summary>{{ t('Подробные коэффициенты') }}</summary><dl><template v-for="[label,amount] in coefficients" :key="label"><dt>{{ t(label) }}</dt><dd>{{ number(amount) }}</dd></template></dl></details>
+    </template>
+    <template v-if="!view || view === 'all' || view === 'overview'">
     <dl><dt>{{ t('Использовано заморозок') }}</dt><dd data-testid="cloud-account-freezes">{{ value.global_streak.freezes }}</dd></dl>
     <StreakBadge data-testid="cloud-account-streak" :length="value.global_streak.history.length" :max-length="value.global_streak.maximum" :status="status" scope="global" show-max />
-    <div data-testid="cloud-game-inventory"><InventoryShopPanel :inventory="inventory" :shop="{categories:[],custom_awards:{items:[]}}" :busy="false" view="inventory" :can-open-credit="false" read-only /></div>
+    </template>
+    <div v-if="!view || view === 'all' || view === 'inventory'" data-testid="cloud-game-inventory"><InventoryShopPanel :inventory="inventory" :shop="{categories:[],custom_awards:{items:[]}}" :busy="false" view="inventory" :can-open-credit="false" read-only /></div>
   </section>
 </template>
 

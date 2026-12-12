@@ -33,7 +33,14 @@ export async function appendWebStage(amk: AccountMasterKey, view: WebStructure, 
     else view.stages.push(event)
   } else {
     const ids = view.stages.map(stage => stage.header.entity_id)
-    if (!ids.length || (view.order?.stage_ids?.length ?? 0) + 1 !== ids.length
+    // Desktop publishes the initial empty order even for an unstaged project.
+    // The codec has already required exact stage_heads and authenticated the parent.
+    if (!ids.length) {
+      if (view.order || event.stage_ids?.length !== 0) invalid()
+      view.order = event
+      return
+    }
+    if ((view.order?.stage_ids?.length ?? 0) + 1 !== ids.length
       || view.stages.at(-1)!.header.device_id !== h.device_id || canonical(ids) !== canonical(event.stage_ids)
       || view.stages.some(stage => canonical(event.stage_heads?.[stage.header.entity_id]) !== canonical([stage.header.event_id]))) invalid()
     view.order = event

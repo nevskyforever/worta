@@ -1,0 +1,36 @@
+.game-tabs {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  gap: var(--nf-space-1);
+  margin: 0 auto var(--nf-space-5);
+  padding: var(--nf-space-2);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border: 1px solid var(--nf-color-border);
+  border-radius: var(--nf-radius-md);
+  background: color-mix(in srgb, var(--nf-color-surface) 94%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 0.75rem 1.75rem color-mix(in srgb, var(--nf-color-canvas) 34%, transparent);
+}
+
+.game-tabs button {
+  flex: 0 0 auto;
+  min-height: 2.75rem;
+  padding: 0.65rem 0.85rem;
+  border: 0;
+  border-radius: var(--nf-radius-sm);
+  background: transparent;
+  color: var(--nf-color-text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.game-tabs button.active {
+  background: var(--nf-color-primary-soft);
+  color: var(--nf-color-primary);
+  font-weight: 750;
+}

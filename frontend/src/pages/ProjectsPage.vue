@@ -932,6 +932,7 @@ onBeforeUnmount(() => {
   </IonPage>
 </template>
 
+<style scoped src="@/components/projects/project-catalog.css"></style>
 <style scoped>
 .projects-content {
   --background: var(--nf-color-canvas);
@@ -1058,109 +1059,6 @@ onBeforeUnmount(() => {
   flex: 0 1 auto;
 }
 
-.project-toolbar {
-  display: grid;
-  grid-template-columns: minmax(14rem, 1fr) auto auto;
-  gap: var(--nf-space-3);
-  align-items: end;
-  margin-top: var(--nf-space-7);
-  padding: var(--nf-space-3);
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-md);
-  background: var(--nf-color-surface);
-}
-
-.project-order-toggle {
-  min-height: 3rem;
-  white-space: nowrap;
-}
-
-.search-field {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: var(--nf-space-2);
-  align-items: center;
-  min-height: 3rem;
-  padding: 0 var(--nf-space-3);
-  border: 1px solid transparent;
-  border-radius: var(--nf-radius-sm);
-  background: var(--nf-color-surface-muted);
-  color: var(--nf-color-text-muted);
-}
-
-.search-field:focus-within {
-  border-color: var(--nf-color-focus);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nf-color-focus) 25%, transparent);
-}
-
-.search-field input {
-  width: 100%;
-  min-height: 2.75rem;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--nf-color-text);
-}
-
-.search-field input::placeholder {
-  color: var(--nf-color-text-muted);
-}
-
-.clear-search {
-  display: grid;
-  width: 2.5rem;
-  height: 2.5rem;
-  padding: 0;
-  place-items: center;
-  border: 0;
-  border-radius: var(--nf-radius-pill);
-  background: transparent;
-  color: var(--nf-color-text-muted);
-  cursor: pointer;
-}
-
-.clear-search ion-icon {
-  font-size: 1.25rem;
-}
-
-.toolbar-select {
-  display: grid;
-  gap: var(--nf-space-1);
-  min-width: 10rem;
-}
-
-.toolbar-select span {
-  padding-left: var(--nf-space-2);
-  color: var(--nf-color-text-muted);
-  font-size: 0.7rem;
-  font-weight: 750;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.toolbar-select select {
-  min-height: 3rem;
-  padding: 0 var(--nf-space-3);
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-sm);
-  background: var(--nf-color-surface-raised);
-  color: var(--nf-color-text);
-}
-
-.results-summary {
-  min-height: 1.25rem;
-  margin: var(--nf-space-4) var(--nf-space-1) var(--nf-space-3);
-  color: var(--nf-color-text-muted);
-  font-size: 0.8rem;
-}
-
-.project-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
-  gap: var(--nf-space-4);
-  transition: opacity 120ms ease;
-}
-
 .project-folders { display: grid; gap: var(--nf-space-6); }
 .project-folder { min-width: 0; }
 .project-folder__header { display: flex; gap: var(--nf-space-3); align-items: center; justify-content: space-between; margin: 0 0 var(--nf-space-3); }
@@ -1270,26 +1168,5 @@ onBeforeUnmount(() => {
     text-align: left;
   }
 
-  .project-toolbar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .search-field {
-    grid-column: 1 / -1;
-  }
-
-  .toolbar-select {
-    min-width: 0;
-  }
-}
-
-@media (max-width: 28rem) {
-  .project-toolbar {
-    grid-template-columns: 1fr;
-  }
-
-  .search-field {
-    grid-column: auto;
-  }
 }
 </style>

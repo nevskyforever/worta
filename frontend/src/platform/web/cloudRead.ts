@@ -143,7 +143,7 @@ export async function readBrowserCloudProject(input: {
                   entityId: e.entity_id, entityType: e.entity_type, eventId: e.event_id}, item.object) as ProjectGameEvent | ProgressEvent
                 await activity.append(event, e, metadata, structures.get(e.project_id))
               } else if (e.entity_type === 'stage' || e.entity_type === 'stage_order') {
-                if (!metadata.metadata.stages_enabled) fail('unsupported_history_family')
+                if (e.entity_type === 'stage' && !metadata.metadata.stages_enabled) fail('unsupported_history_family')
                 const structure = structures.get(e.project_id) ?? { stages: [], order: null }
                 await appendWebStage(amk, structure, metadata.header, e, item.object)
                 structures.set(e.project_id, structure)
@@ -189,7 +189,7 @@ export async function readBrowserCloudProject(input: {
       const first = histories.get(id)?.[0]?.header
       const binding = registry.projects.find(project => project.project_id === id)
       if (!first || first.operation !== 'create' || first.device_id !== binding?.origin_device_id
-        || !initialSequenceMatches(id) || !histories.get(id)?.at(-1)?.metadata?.stages_enabled
+        || !initialSequenceMatches(id) || (value.stages.length > 0 && !histories.get(id)?.at(-1)?.metadata?.stages_enabled)
         || !value.order || value.order.stage_ids?.length !== value.stages.length) fail('unsupported_history_family')
     }
     const snapshots = new Map<string, ReturnType<typeof metadataImportSnapshot>>()
@@ -246,16 +246,25 @@ export async function readBrowserCloudProject(input: {
         && snapshots.get(id)?.head === chain!.at(-1)!.header.event_id
     }
     const linearAccount = input.delivery === 'recovery' && registry.projects.every(row => linear(row.project_id))
-    const webAccount = linearAccount && registry.projects.some(row => row.initial_event_count === 1)
+    // A native registration may have no events yet. Show verified siblings
+    // without extending plan or write authority to the incomplete account.
+    const hasWeb = registry.projects.some(row => row.initial_event_count === 1)
+    const preview = input.delivery === 'recovery' && hasWeb && linear(projectId)
+      && registry.projects.every(row => linear(row.project_id) || (
+        row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
+        && !histories.has(row.project_id)))
+    const webAccount = linearAccount && hasWeb
     const structure = structures.get(projectId)
     const contents = materials.get(projectId)
-    if ((contents || structure) && !linearAccount) fail('unsupported_history_family')
+    if ((contents || structure) && !linearAccount && !preview) fail('unsupported_history_family')
     return { kind: contents ? 'materials' : structure ? 'structure' : 'metadata_only',
       ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor,
       ...(linearAccount ? {linearAccount: true as const} : {}),
-      ...(webAccount ? { game, ...activityView, materials: contents ?? emptyMaterials(),
+      ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
         ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const } : {}),
         ...(!contents && !structure ? {empty: true as const} : {}),
+      } : {}),
+      ...(webAccount && (!structure || snapshot.metadata.stages_enabled) ? {
         planHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
       } : {}),
       ready: false, declarationAllowed: false, writerAuthorized: false }

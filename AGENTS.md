@@ -327,6 +327,24 @@ for independent GitHub Actions acceptance:
 17. Never remove unrelated Docker data, containers, volumes, configured
     databases, or use destructive Git cleanup such as `git clean` or `git reset`.
 
+## Desktop and Web interface parity — mandatory
+
+* Owner decision (2026-12-12). Desktop and Web must have identical user
+  interfaces, navigation, layouts, dialogs, controls and interaction flows.
+  The only feature exception is work with local files, including local file
+  synchronization, which is Desktop-only.
+* Use the production Desktop Vue UI as the reference for shared features.
+  Reuse components and styles. Keep platform differences in data adapters.
+  Implement missing cloud support and track any remaining gaps explicitly.
+  Keep online-only, E2EE and authorization checks intact. Never invent data
+  or report an unavailable operation as successful.
+* The reference for the Web sign-in page is the design in
+  `frontend/src/pages/WebAccountPage.vue` at commit `a93cfe11`.
+  Preserve its branding, layout and responsive styles when changing the
+  workspace or authentication logic.
+* Check changes against both interfaces, including narrow windows, empty
+  states and errors. The per-task GUI permission rule still applies.
+
 ## WEB ONLINE-ONLY PRODUCT POLICY — MANDATORY
 
 Approved by the project owner on 2026-10-27. This product policy defines the

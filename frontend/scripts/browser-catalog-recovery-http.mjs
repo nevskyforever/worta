@@ -42,6 +42,11 @@ try {
 
   const unlock = async (pageToUse, provision = false) => {
     const card = pageToUse.locator('[data-testid="browser-cloud-account"]')
+    const brand = pageToUse.locator('.web-account h1')
+    await brand.waitFor()
+    assert.ok(await brand.evaluate(el => getComputedStyle(el, '::before').backgroundImage.includes('icon-192.webp')))
+    assert.equal(await card.locator('form').evaluate(el => getComputedStyle(el).display), 'grid')
+    assert.ok(await card.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth + 1))
     await card.locator('input[autocomplete="username"]').fill('Arthur')
     await card.locator('input[autocomplete="current-password"]').fill('correct horse battery staple')
     await card.locator('form button[type="submit"]').click()
@@ -148,12 +153,19 @@ try {
     const coins = await panel.getByTestId('cloud-game-coins').innerText()
     if (Number(coins.replace(/\s/g,'').replace(',','.')) !== fixture.balance) throw new Error('Wrong reward balance')
   } else if (fixture.gameAfterSale) {
-    const panel = await open(await unlock(page), fixture.gameAfterSale)
+    const card = await unlock(page)
+    await page.locator('a[href="/cloud?section=game"]:visible').first().click()
+    const panel = card.getByTestId('account-game-page')
+    await panel.locator('[data-game-tab="shop"]').click()
+    assert.equal(await card.getByTestId('server-cloud-project-catalog').count(), 0)
     await panel.getByTestId('cloud-game-coins').filter({hasText:/72[.,]8/}).waitFor({timeout:8000})
     if (!await panel.getByTestId('game-shop').locator('button').nth(1).isDisabled()) throw new Error('Sold potion still available')
   } else if (fixture.desktopReply) {
     const panel = await open(await unlock(page), fixture.desktopReply)
     await panel.locator('[data-panel="game"]').click()
+    await panel.locator('[data-game-tab="inventory"]').click()
+    await panel.getByTestId('cloud-game-inventory').waitFor()
+    await panel.locator('[data-game-tab="shop"]').click()
     const shop = panel.getByTestId('game-shop')
     const category = shop.getByTestId('shop-category')
     for (const [value, count] of [['Предметы', 12], ['Парфюм', 3], ['Зелья', 21]]) {
@@ -179,7 +191,7 @@ try {
     await form.locator('button[type="submit"]').click()
     const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, {exact:true})
     await tile.waitFor({timeout:8000}).catch(async () => { throw new Error(await card.innerText()) })
-    const id = await tile.locator('..').getAttribute('data-cloud-project-id')
+    const id = await tile.evaluate(el => el.closest('[data-cloud-project-id]').dataset.cloudProjectId)
     const panel = await open(card, id)
     await panel.getByTestId('create-stage').click({timeout:6000})
     const stage = panel.getByTestId('stage-editor')
@@ -218,7 +230,7 @@ try {
     await form.locator('button[type="submit"]').click()
     const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, { exact: true })
     await tile.waitFor()
-    const id = await tile.locator('..').getAttribute('data-cloud-project-id')
+    const id = await tile.evaluate(el => el.closest('[data-cloud-project-id]').dataset.cloudProjectId)
     const secondName = 'Второй облачный черновик'
     await card.getByTestId('new-project').click()
     await form.locator('#project-name').fill(secondName)
@@ -230,7 +242,7 @@ try {
     await secondTile.waitFor().catch(async error => {
       throw new Error(`Second project did not appear. Form: ${await card.innerText()}; catalog: ${await card.getByTestId('server-cloud-project-catalog').innerText()}`, { cause: error })
     })
-    const secondId = await secondTile.locator('..').getAttribute('data-cloud-project-id')
+    const secondId = await secondTile.evaluate(el => el.closest('[data-cloud-project-id]').dataset.cloudProjectId)
     const verifyEmpty = async (edit = false) => {
       const search = card.locator('input[type="search"]')
       await search.fill(secondName)

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { sealStructuralEvent } from '@/cloud/stageCodec'
 import { encodeBase64Url } from '@/api/base64url'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
@@ -110,4 +111,31 @@ it('authenticates a resolved fork and updates beyond the second page', async () 
   expect((await read('recovery')).planHead?.header.event_id).toBe(rows[204]!.event.event_id)
   rows[200]!.object.ciphertext[0]! ^= 1
   await expect(read()).rejects.toThrow()
+})
+
+it('opens verified Web metadata beside an unpublished native project and a Desktop empty order', async () => {
+  const h = base.header
+  const order = { ...h, entity_type: 'stage_order' as const, entity_id: 'stage_order', operation: 'create' as const,
+    event_id: crypto.randomUUID(), device_id: crypto.randomUUID(), metadata_event_id: h.event_id }
+  const object = await sealStructuralEvent(amk, {version: 1, header: order, stage: null, stage_ids: [], stage_heads: {}, deleted_at: null})
+  rows.push({event: {project_id: h.project_id, revision: 1, updated_at: h.updated_at, deleted_at: null, operation: 'upsert', event_id: order.event_id, entity_type: 'stage_order',
+    entity_id: order.entity_id, device_id: order.device_id, server_sequence: 2}, object})
+  high = 2
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue({current_cursor: high, projects: [
+    {project_id: 'project', bootstrap_id: h.bootstrap_id, origin_device_id: h.device_id,
+      state: 'active', initial_event_count: 1, initial_max_server_sequence: 1},
+    {project_id: 'unpublished', bootstrap_id: crypto.randomUUID(), origin_device_id: order.device_id,
+      state: 'active', initial_event_count: 0, initial_max_server_sequence: 0},
+  ]})
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async (_token, since, limit) => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: Math.min(since + limit, high), has_more: since + limit < high,
+    items: rows.slice(since, since + limit).map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  const view = await read('recovery')
+  expect(view.structure?.order?.stage_ids).toEqual([])
+  expect(view.planHead).toBeUndefined()
+  expect(view.writerAuthorized).toBe(false)
+  rows[1]!.event.device_id = crypto.randomUUID()
+  await expect(read('recovery')).rejects.toThrow()
 })
