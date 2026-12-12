@@ -12,6 +12,7 @@ export async function readCloudWorkspaceProject(reader: CloudReader, projectId: 
   if (metadata?.empty || metadata?.planHead || metadata?.materials) return { kind: 'webProject' as const, metadata }
   const project = await reader.readRecoveryProject(projectId, signal)
   return { kind: 'project' as const, project,
+    ...(metadata?.nativeMetadataHead && metadata.cursor === project.cursor ? { nativeMetadata: metadata } : {}),
     stageBalance: !!metadata?.linearAccount && !!metadata.structure && metadata.cursor === project.cursor }
 }
 

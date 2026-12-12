@@ -1104,9 +1104,16 @@ class SyncService:
                             genesis = session.scalar(select(SyncEvent).where(
                                 SyncEvent.user_id == user_id, SyncEvent.project_id == event.project_id,
                             ).order_by(SyncEvent.server_sequence).limit(1))
-                            if (not genesis or project.initial_event_count != 1
-                                    or project.initial_max_server_sequence != genesis.server_sequence
+                            # Desktop reserves an empty project before its origin device
+                            # publishes Metadata. Allow only a single edit of that lineage.
+                            native_edit = (len(items) == 1 and project.initial_event_count == 0
+                                           and project.initial_max_server_sequence == 0
+                                           and device_id != project.bootstrap_device_id)
+                            web_origin = (genesis is not None and project.initial_event_count == 1
+                                          and project.initial_max_server_sequence == genesis.server_sequence)
+                            if (not genesis or not (native_edit or web_origin)
                                     or genesis.entity_type != 'project_metadata' or genesis.revision != 1
+                                    or genesis.entity_id != event.entity_id or genesis.operation != 'upsert'
                                     or genesis.device_id != project.bootstrap_device_id):
                                 raise SyncProtocolError('workspace_parent_changed', 'Missing project bootstrap.', 409)
                         if first_stage and event.entity_type != 'project_metadata':

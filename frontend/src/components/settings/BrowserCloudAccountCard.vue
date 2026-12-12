@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectToolbar from '@/components/projects/ProjectToolbar.vue'
 import { useProjectPointerDrag } from '@/components/projects/useProjectPointerDrag'
 import ContextActionMenu, { type ContextAction } from '@/components/ui/ContextActionMenu.vue'
 import { IonIcon } from '@ionic/vue'
@@ -7,7 +8,7 @@ import { todayIsoDate } from '@/utils/projectPlanning'
 import ProjectResourceHubPage from '@/pages/ProjectResourceHubPage.vue'
 import FolderDialog from '@/components/projects/FolderDialog.vue'
 import { catalogView, type CatalogEdit } from '@/platform/web/webCatalog'
-import { searchOutline, refreshOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
+import { addOutline, alertCircleOutline, searchOutline, refreshOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
 import { progressMicros } from '@/cloud/progressCodec'
@@ -25,7 +26,7 @@ import { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import { BrowserCloudReadError, type BrowserCloudProjectRead as CloudProjectMetadata } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { useLocaleStore } from '@/stores/locale'
-import type { ProjectCreate, SupportedLanguage } from '@/types/api'
+import type { ProjectCreate, ProjectStatus, ProjectSort, SupportedLanguage } from '@/types/api'
 import StatePanel from '@/components/ui/StatePanel.vue'
 
 import ProjectCreateDialog from '@/components/projects/ProjectCreateDialog.vue'
@@ -162,8 +163,8 @@ const descriptions = {
 }
 const initialDocument = ref<string>()
 const search = ref('')
-const statusFilter = ref('all')
-const sort = ref('manual')
+const statusFilter = ref<ProjectStatus | 'all'>('all')
+const sort = ref<ProjectSort>('manual')
 function coverFor(id: string) {
   const cover = covers.value[id]
   return cover && cover.blob === cloudProjectMetadata.value[id]?.metadata.cover_reference?.blob_id ? cover.url : null
@@ -265,15 +266,18 @@ function dropCard(event: DragEvent, folder: string | null) {
 const visibleProjects = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   const items = (cloudProjects.value?.cloud_project_ids ?? []).map((id, index) => ({
-    id, metadata: cloudProjectMetadata.value[id]?.metadata, card: cardData(cloudProjectMetadata.value[id]),
+    id, updated: cloudProjectMetadata.value[id]?.updatedAt ?? '', metadata: cloudProjectMetadata.value[id]?.metadata, card: cardData(cloudProjectMetadata.value[id]),
     name: cloudProjectMetadata.value[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}`,
   })).filter(item => (item.name.toLocaleLowerCase().includes(query)
+      || (props.section === 'project' && cloudProjectMetadata.value[item.id]?.structure?.stages.some(row => row.stage?.name.toLocaleLowerCase().includes(query)))
       || (props.section === 'texts' && cloudProjectMetadata.value[item.id]?.materials?.documents.some(doc => doc.title.toLocaleLowerCase().includes(query))))
     && (statusFilter.value === 'all' || item.metadata?.status === statusFilter.value))
   if (sort.value === 'manual' && catalog.value) {
     const ranks = new Map(catalog.value.order.map((id,i) => [id, i]))
     items.sort((a,b) => (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity))
   }
+  if (sort.value === 'progress') items.sort((a,b) => (b.card?.progress ?? 0) - (a.card?.progress ?? 0))
+  if (sort.value === 'updated') items.sort((a,b) => b.updated.localeCompare(a.updated))
   if (sort.value === 'name') items.sort((a, b) => a.name.localeCompare(b.name))
   if (sort.value === 'deadline') items.sort((a, b) => (a.metadata?.deadline ?? '9999-12-31').localeCompare(b.metadata?.deadline ?? '9999-12-31'))
   return items
@@ -315,9 +319,9 @@ const projectContext = ref<{ id: string; x: number; y: number } | null>(null)
 const initialAction = ref<{ action: string; cursor: number }>()
 const projectActions = computed<ContextAction[]>(() => {
   const read = projectContext.value && cloudProjectMetadata.value[projectContext.value.id]
-  if (!read?.planHead) return []
+  if (!read || (!read.planHead && !read.nativeMetadataHead && !catalog.value)) return []
   const actions: ContextAction[] = []
-  if (!read.nativeBootstrap && read.metadata.status !== 'завершен' && read.metadata.name !== 'Общий проект') {
+  if ((read.nativeMetadataHead || (read.planHead && !read.nativeBootstrap)) && read.metadata.status !== 'завершен' && read.metadata.name !== 'Общий проект') {
     actions.push({id:'edit', label:t('Изменить')},
       {id:'archive', label:t(read.metadata.status === 'в архиве' ? 'Вернуть в активные' : 'В архив')})
     const total = cardData(read)?.project.total
@@ -526,14 +530,12 @@ async function createCloudProject(project?: ProjectCreate): Promise<void> {
   cloudCreateController = controller
   cloudCreateBusy.value = true
   try {
-    if (project) {
-      await session.createCloudProject(name, controller.signal, {
+    const created = await session.createCloudProject(name, controller.signal, project ? {
         goal: project.infinite ? null : project.goal ?? null, unit: project.unit ?? 'symbols',
         deadline: project.deadline ?? null, personal_goal: project.personal_goal ?? 0,
         work_method: project.work_method === 'app' ? 'app' : 'manual', stages_enabled: project.stages_enabled,
         auto_freeze: project.auto_freeze, streak_enabled: project.streak_enabled,
-      }, project.total ?? 0, project.cover_image)
-    } else await session.createCloudProject(name, controller.signal)
+    } : undefined, project?.total ?? 0, project?.cover_image)
     if (controller.signal.aborted || session.status !== 'unlocked') return
     planOpen.value = false
     cloudProjectName.value = ''
@@ -542,6 +544,8 @@ async function createCloudProject(project?: ProjectCreate): Promise<void> {
     cloudCreateSaved.value = true
     cloudCatalogOpen.value = true
     await loadCloudCatalog()
+    if (project && !controller.signal.aborted && session.status === 'unlocked'
+      && cloudProjects.value?.cloud_project_ids.includes(created.projectId)) await openProject(created.projectId)
   } catch (cause) {
     if (controller.signal.aborted || session.status !== 'unlocked') return
     if (cause instanceof ApiError && cause.code === 'cloud_project_limit_reached') {
@@ -818,40 +822,35 @@ watch(status, next => {
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :symbols="todaySymbols" :global-streak="globalStreak" />
-        <div class="project-toolbar">
+        <ProjectToolbar v-if="!section || section === 'project'" v-model:search="search" v-model:status="statusFilter" v-model:sort="sort" />
+        <div v-else class="project-toolbar">
           <label class="search-field">
             <IonIcon :icon="searchOutline" aria-hidden="true" />
             <input v-model="search" type="search" :placeholder="t('Поиск проектов')" :aria-label="t('Поиск проектов')" />
           </label>
-          <label v-if="!section || section === 'project'" class="toolbar-select" for="project-status-filter">
-            <span>{{ t('Статус') }}</span>
-            <select id="project-status-filter" v-model="statusFilter">
-              <option value="all">{{ t('Все проекты') }}</option>
-              <option value="активен">{{ t('Активные') }}</option>
-              <option value="в архиве">{{ t('В архиве') }}</option>
-              <option value="завершен">{{ t('Завершённые') }}</option>
-            </select>
-          </label>
-
-          <label v-if="!section || section === 'project'" class="toolbar-select" for="project-sort">
-            <span>{{ t('Сортировка') }}</span>
-            <select id="project-sort" v-model="sort">
-              <option value="manual">{{ t('Свободный порядок') }}</option>
-              <option value="deadline">{{ t('По сроку') }}</option>
-              <option value="name">{{ t('По названию') }}</option>
-            </select>
-          </label>
         </div>
         <div class="web-projects__actions">
-          <span class="results-summary">{{ t('Найдено проектов: {count}', { count: visibleProjects.length }) }}</span>
+          <span class="results-summary" aria-live="polite">{{ t('Найдено проектов: {count}', { count: visibleProjects.length }) }}</span>
           <button class="nf-button nf-button--quiet" type="button" :aria-label="words.refreshProjects" :disabled="cloudCatalogBusy" @click="loadCloudCatalog">
             <IonIcon :icon="refreshOutline" aria-hidden="true" />
           </button>
         </div>
-        <StatePanel v-if="cloudCatalogBusy" :title="t('Загружаем с сервера…')" loading />
-        <p v-else-if="cloudCatalogError" role="alert">{{ cloudCatalogError }}</p>
-        <StatePanel v-else-if="cloudProjects?.cloud_project_count === 0 && !folders.length" :title="words.noCloudProjects" />
-        <StatePanel v-else-if="!visibleProjects.length && !folders.length" :title="t('Нет данных')" />
+        <StatePanel v-if="cloudCatalogBusy" :title="t('Загружаем проекты')"
+          :message="t('Собираем актуальные данные вашего рабочего пространства.')" loading />
+        <StatePanel v-else-if="cloudCatalogError" :title="t('Не удалось загрузить проекты')" :message="cloudCatalogError" :icon="alertCircleOutline">
+          <button class="nf-button" type="button" @click="loadCloudCatalog">{{ t('Повторить') }}</button>
+        </StatePanel>
+        <StatePanel v-else-if="!visibleProjects.length && (search.trim() || statusFilter !== 'all')"
+          :title="t('Ничего не найдено')" :message="t('Попробуйте изменить запрос или сбросить фильтры.')" :icon="searchOutline">
+          <button class="nf-button nf-button--secondary" type="button" @click="search = ''; statusFilter = 'all'">{{ t('Сбросить фильтры') }}</button>
+        </StatePanel>
+        <StatePanel v-else-if="section === 'project' && !visibleProjects.length && !folders.length && syncMode === 3"
+          :title="t('Здесь появятся ваши истории')" :message="t('Создайте первый проект, задайте цель и начните фиксировать прогресс.')" :icon="folderOpenOutline">
+          <button class="nf-button" type="button" @click="cloudCreateError = null; planOpen = true">
+            <IonIcon :icon="addOutline" aria-hidden="true" />{{ t('Создать первый проект') }}
+          </button>
+        </StatePanel>
+        <StatePanel v-else-if="!visibleProjects.length && !folders.length" :title="words.noCloudProjects" />
         <div v-else-if="section === 'texts'" class="text-list">
           <template v-for="{ id, name } in visibleProjects" :key="id">
             <button v-if="!cloudProjectMetadata[id]?.materials?.documents.length" type="button" @click="openProject(id)">

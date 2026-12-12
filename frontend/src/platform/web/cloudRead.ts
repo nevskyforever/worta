@@ -29,6 +29,7 @@ export class BrowserCloudReadError extends Error {
 }
 export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
 export interface BrowserCloudProjectRead {
+  readonly updatedAt?: string
   readonly catalogEpoch?: number
   readonly catalog?: WebCatalog
   readonly game?: OnlineGame
@@ -45,6 +46,7 @@ export interface BrowserCloudProjectRead {
   readonly metadata: ProjectMetadata
   readonly cursor: number
   readonly empty?: true
+  readonly nativeMetadataHead?: { header: ProjectMetadataEvent['header']; epoch: number }
   readonly planHead?: { header: ProjectMetadataEvent['header']; epoch: number }
   readonly ready: false
   readonly declarationAllowed: false
@@ -107,6 +109,7 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
     }
     const materials = new Map<string, WebMaterials>()
     const structures = new Map<string, WebStructure>()
+    let updatedAt = ''
     const firstSequences = new Map<string, number>()
     const activity = new OnlineProgress()
     const notifications: GameNotification[] = []
@@ -144,6 +147,10 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
               continue
             }
             const e = item.event
+            if (e.project_id === projectId && e.entity_type !== 'project_game') {
+              const time = canonicalizeSyncTimestamp(e.updated_at)
+              if (time > updatedAt) updatedAt = time
+            }
             const binding = registry.projects.find(project => project.project_id === e.project_id)
             if (!binding || binding.state !== 'active') fail('project_bootstrap_not_active')
             if (e.entity_type !== 'project_metadata') {
@@ -263,7 +270,7 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
     const activityView = activity.view(projectId)
     // Web capture starts with one Metadata Create. A native capture without
     // legacy notes starts with zero events, then publishes the same metadata.
-    // Keep native-only accounts on the established replay/receipt path.
+    // The creation event must always come from the registered origin.
     const linear = (id: string) => {
       const chain = histories.get(id)
       const binding = registry.projects.find(row => row.project_id === id)
@@ -278,9 +285,20 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
     // Scoped writes pin a verified project head and the entire account cursor.
     // A native reservation with no events cannot be selected or receive ACKs.
     const hasWeb = registry.projects.some(row => row.initial_event_count === 1)
-    // A native-only account still requires recovery receipts. Only expose
-    // this projection for an atomic stage + balance write after that replay.
-    const preview = input.delivery === 'recovery' && (hasWeb || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId)
+    // A browser edit of Desktop metadata is an online-only update. The
+    // single-origin native importer cannot consume it (including self echoes).
+    // Only use the online projection for authenticated, unbranched updates.
+    // This never applies a native receipt, declares a reader or advances ACK.
+    const multiDevice = linearAccount && registry.projects.some(row => histories.get(row.project_id)!.some(
+      event => event.header.device_id !== row.origin_device_id))
+      && [...histories.values()].every(chain => chain.every(({header}, index) => {
+        if (!index) return true
+        const prior = chain[index - 1]!.header
+        return header.operation === 'update' && header.parent_event_ids.length === 1
+          && header.parent_event_ids[0] === prior.event_id && header.revision === prior.revision + 1
+          && header.generation === prior.generation + 1
+      }))
+    const preview = input.delivery === 'recovery' && (hasWeb || multiDevice || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId)
       && registry.projects.every(row => linear(row.project_id) || (
         row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
         && !histories.has(row.project_id)))
@@ -288,10 +306,13 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
     const contents = materials.get(projectId)
     if ((contents || structure) && !linearAccount && !preview) fail('unsupported_history_family')
     return { kind: contents ? 'materials' : structure ? 'structure' : 'metadata_only',
-      ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor,
+      ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor, updatedAt,
       ...(input.delivery === 'recovery' ? { notifications: notifications.reverse().sort((a,b) =>
         (b.created_at ?? '').localeCompare(a.created_at ?? '')) } : {}),
       ...(linearAccount ? {linearAccount: true as const, catalogEpoch: mode.cutover_epoch, catalog: readCatalog(catalogEvents, histories)} : {}),
+      ...(linearAccount && selected.initial_event_count === 0 ? {
+        nativeMetadataHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
+      } : {}),
       ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
         ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const } : {}),
         ...(!contents && !structure ? {empty: true as const} : {}),

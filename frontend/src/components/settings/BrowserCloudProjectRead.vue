@@ -262,9 +262,18 @@ const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
 const publishing = ref(false)
 const failed = ref(false)
 const duplicateName = ref(false)
+const nativeMetadata = ref<BrowserCloudProjectRead | null>(null)
+const planRead = computed(() => nativeMetadata.value ?? result.value)
+const canEditPlan = computed(() => !!planRead.value?.nativeMetadataHead ||
+  (!!planRead.value?.planHead && !planRead.value.nativeBootstrap))
+async function refreshPlan(updated: BrowserCloudProjectRead) {
+  if (updated.planHead) displayWebProject(updated)
+  else await openRecovery()
+  if (props.session.status === 'unlocked' && !disposed) emit('updated', updated)
+}
 const planDraft = ref<string | null>(null)
 function editPlan() {
-  if (!result.value?.planHead || !writable.value.stage) return
+  if (!canEditPlan.value || !writable.value.stage) return
   duplicateName.value = false
   planDraft.value = crypto.randomUUID()
   failed.value = false
@@ -275,8 +284,8 @@ const canComplete = computed(() => {
     && detail.value?.project.status !== 'завершен' && item.status !== 'завершен'
 })
 async function changeStatus(status: 'в архиве' | 'активен' | 'завершен') {
-  const read = result.value
-  if (!controller || !read?.planHead || publishing.value || progressSaving.value || !writable.value.stage
+  const read = planRead.value
+  if (!controller || !read || !canEditPlan.value || publishing.value || progressSaving.value || !writable.value.stage
     || (status === 'завершен' && (!canComplete.value || !window.confirm(t('Завершить') + '?')))) return
   const { signal } = controller
   publishing.value = true
@@ -295,23 +304,22 @@ async function changeStatus(status: 'в архиве' | 'активен' | 'за
         { unit: unit as import('@/platform/web/cloudProjectMetadataCreate').CloudProjectPlan['unit'], goal, deadline, personal_goal }, signal, status)
     }
     if (!signal.aborted && props.session.status === 'unlocked') {
-      displayWebProject(updated)
-      emit('updated', updated)
+      await refreshPlan(updated)
     }
   } catch {
     if (!signal.aborted) notifications.error(t('Не удалось сохранить изменения.'))
   } finally { publishing.value = false }
 }
 async function publishPlan(patch: ProjectUpdate) {
-  if (!planDraft.value || !result.value || publishing.value || !controller) return
+  if (!planDraft.value || !planRead.value || publishing.value || !controller) return
   const { signal } = controller
-  const prior = result.value.metadata
+  const prior = planRead.value.metadata
   duplicateName.value = !!patch.name && Object.values(props.catalog ?? {}).some(read =>
     read && read.projectId !== props.projectId && read.metadata.name === patch.name?.trim())
   if (duplicateName.value) return
   publishing.value = true; failed.value = false
   try {
-    let updated = await props.session.updateWebProject(props.projectId, result.value.cursor, planDraft.value, patch.name ?? prior.name,
+    let updated = await props.session.updateWebProject(props.projectId, planRead.value.cursor, planDraft.value, patch.name ?? prior.name,
       { unit: (patch.unit ?? prior.unit) as import('@/platform/web/cloudProjectMetadataCreate').CloudProjectPlan['unit'],
         deadline: patch.deadline === undefined ? prior.deadline : patch.deadline,
         goal: patch.infinite ? null : patch.goal ?? prior.goal, personal_goal: patch.personal_goal ?? prior.personal_goal,
@@ -320,13 +328,12 @@ async function publishPlan(patch: ProjectUpdate) {
         combine_stage_mindmaps: patch.combine_stage_mindmaps ?? (patch.stages_enabled === false ? false : undefined) }, signal, undefined, patch.cover_image)
     if (!signal.aborted && patch.cover_image && updated.metadata.cover_reference)
       emit('cover', props.projectId, updated.metadata.cover_reference.blob_id, patch.cover_image)
-    if (patch.total !== undefined && !current.value?.entries.length) {
+    if (!updated.nativeMetadataHead && patch.total !== undefined && !current.value?.entries.length) {
       updated = await props.session.saveWebProgress(props.projectId, null, updated.cursor,
         current.value?.event_id ?? null, {total: patch.total}, signal, true)
     }
     if (signal.aborted || props.session.status !== 'unlocked') return
-    displayWebProject(updated)
-    emit('updated', updated)
+    await refreshPlan(updated)
     planDraft.value = null
   } catch {
     if (!signal.aborted) failed.value = true
@@ -573,6 +580,7 @@ async function openRecovery(): Promise<void> {
   planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
   gameWritable.value = false
   tradeFailed.value = false
+  nativeMetadata.value = null
   nativeStageBalance.value = false; progressSaved.value = false
   progressWritable.value = false; progressSaveFailed.value = false
   try {
@@ -604,6 +612,7 @@ async function openRecovery(): Promise<void> {
     const value = opened.project
     if (!active.signal.aborted && props.session.status === 'unlocked') {
       recovery.value = value
+      nativeMetadata.value = 'nativeMetadata' in opened ? opened.nativeMetadata ?? null : null
       nativeStageBalance.value = opened.stageBalance === true
       const remembered = hadRecovery ? priorSelection : props.workspace && (showProject.value || resource.value) ? null : rememberedStage()
       selectedStage.value = remembered === null || value.stages.some(stage => stage.id === remembered)
@@ -666,8 +675,8 @@ onMounted(async () => {
   const requested = props.initialAction
   await openRecovery()
   if (!requested || controller?.signal.aborted || props.session.status !== 'unlocked') return
-  const read = result.value
-  if (!read?.planHead || read.nativeBootstrap || !writable.value.stage || requested.cursor !== read.cursor
+  const read = planRead.value
+  if (!read || !canEditPlan.value || !writable.value.stage || requested.cursor !== read.cursor
     || read.metadata.status === 'завершен' || read.metadata.name === 'Общий проект') {
     failed.value = true
     return
@@ -695,7 +704,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     <button v-if="workspace && error" class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
     <ProjectEditDialog v-if="snapshotDetail" :open="!!planDraft" cloud-plan global-streak-enabled
       :project="{ ...snapshotDetail.project, cover_image: coverImage ?? null }" :game-mode-enabled="!!result?.game" :submitting="publishing"
-      :balance-editable="progressWritable && !current?.entries.length"
+      :balance-editable="!planRead?.nativeMetadataHead && progressWritable && !current?.entries.length"
       :api-error="duplicateName ? t('Проект с таким именем уже существует.') : planDraft && failed ? t('Не удалось сохранить изменения.') : null"
       @close="planDraft = null" @submit="publishPlan" />
     <StageDialog v-if="snapshotDetail" cloud :balance-editable="balanceEditable" :open="!!stageDraft"
@@ -741,9 +750,9 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
                 :busy="sharingProgress" :disabled="entity.infinite"
                 @copy="exportProgress(entity, 'clipboard', selectedStage ? detail.project.name : undefined)"
                 @save="exportProgress(entity, 'download', selectedStage ? detail.project.name : undefined)" />
-              <button v-if="entity.status !== 'завершен' && !selectedStage && result?.planHead && !result.nativeBootstrap && writable.stage" class="nf-button nf-button--secondary" type="button" data-testid="edit-project" :disabled="publishing || progressSaving" @click="editPlan"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
+              <button v-if="entity.status !== 'завершен' && !selectedStage && canEditPlan && writable.stage" class="nf-button nf-button--secondary" type="button" data-testid="edit-project" :disabled="publishing || progressSaving" @click="editPlan"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
               <button v-if="entity.status !== 'завершен' && selectedStageInfo && writable.stage" class="nf-button nf-button--secondary" type="button" data-testid="edit-stage" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo.id) : editStage(false)"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
-              <button v-if="!selectedStage && entity.status !== 'завершен' && result?.planHead && !result.nativeBootstrap" class="nf-button nf-button--secondary"
+              <button v-if="!selectedStage && entity.status !== 'завершен' && canEditPlan" class="nf-button nf-button--secondary"
                 type="button" data-testid="archive-project" :disabled="publishing || progressSaving || !writable.stage"
                 @click="changeStatus(entity.status === 'в архиве' ? 'активен' : 'в архиве')">
                 <IonIcon :icon="entity.status === 'в архиве' ? refreshOutline : archiveOutline" />
@@ -751,7 +760,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
               </button>
               <button v-if="entity.status !== 'завершен'" class="nf-button" type="button" data-testid="complete-project"
                 :title="!canComplete ? t('Чтобы завершить проект, сначала достигните его цели.') : undefined"
-                :disabled="!canComplete || publishing || progressSaving || !writable.stage || !result?.planHead || (!selectedStage && result.nativeBootstrap)"
+                :disabled="!canComplete || publishing || progressSaving || !writable.stage || (selectedStage ? !result?.planHead : !canEditPlan)"
                 @click="changeStatus('завершен')"><IonIcon :icon="checkmarkCircleOutline" />{{ t('Завершить') }}</button>
               <button class="nf-button project-delete-button" type="button" disabled :title="t('Недоступно')">
                 <IonIcon :icon="trashOutline" />{{ t('Удалить проект') }}

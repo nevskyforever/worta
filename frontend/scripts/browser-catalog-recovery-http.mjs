@@ -91,6 +91,14 @@ try {
     return card
   }
 
+  async function returnFromNewProject(card, name) {
+    const panel = card.getByTestId('cloud-project-read')
+    await panel.locator('.detail-header h1').filter({hasText:name}).waitFor()
+    assert.equal(await panel.locator('.detail-header h1').innerText(), name)
+    await card.getByTestId('cloud-project-back').click()
+    await card.getByTestId('server-cloud-project-catalog').waitFor()
+  }
+
   async function createProject() {
     const card = await unlock(page, true)
     await card.getByTestId('cloud-sync-setup').click()
@@ -113,6 +121,7 @@ try {
       await form.locator('.cover-editor__thumbnail').waitFor()
     }
     await form.locator('button[type="submit"]').click()
+    await returnFromNewProject(card, fixture.expectedProjectName)
     const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, { exact: true })
     await tile.waitFor()
     const id = await tile.evaluate(el => el.closest('[data-cloud-project-id]').dataset.cloudProjectId)
@@ -225,6 +234,7 @@ try {
     const form = page.locator('.project-create-modal')
     await form.locator('#project-name').fill('Companion project')
     await form.locator('button[type="submit"]').click()
+    await returnFromNewProject(card, 'Companion project')
     await card.locator('[data-cloud-project-id]').getByText('Companion project', {exact:true}).waitFor({timeout:8000})
       .catch(async () => { throw new Error(await card.innerText()) })
     const panel = await open(card, fixture.mixedAccount)
@@ -273,6 +283,22 @@ try {
     await panel.getByText('Desktop note', {exact:true}).waitFor({timeout:6000})
     await panel.locator('[data-panel="maps"]').click()
     await mapFrame(panel).locator('me-tpc').filter({hasText:'Desktop map'}).waitFor()
+  } else if (fixture.nativePlan) {
+    const panel = await open(await unlock(page), fixture.nativePlan)
+    await panel.getByTestId('edit-project').click()
+    const edit = page.locator('#project-edit-form')
+    await edit.locator('#edit-project-name').fill('Из браузера')
+    const reply = page.waitForResponse(r => r.url().includes('/workspace/push?'))
+    await page.locator('button[form="project-edit-form"]').click()
+    assert.equal((await reply).status(),200)
+    await edit.waitFor({state:'hidden'})
+    await panel.getByTestId('edit-project').click()
+    assert.equal(await edit.locator('#edit-project-name').inputValue(), 'Из браузера')
+    await context.close()
+    page = await launch(profile + '-return', {width:390,height:844})
+    const reopened = await open(await unlock(page), fixture.nativePlan)
+    await reopened.getByTestId('edit-project').click()
+    assert.equal(await page.locator('#edit-project-name').inputValue(), 'Из браузера')
   } else if (fixture.catalogReply) {
     const card = await unlock(page)
     await card.locator('.project-folder').filter({hasText:'Из Desktop'}).locator('[data-cloud-project-id]').waitFor()
@@ -288,6 +314,7 @@ try {
     const form = page.locator('.project-create-modal')
     await form.locator('#project-name').fill(fixture.expectedProjectName)
     await form.locator('button[type="submit"]').click()
+    await returnFromNewProject(card, fixture.expectedProjectName)
     const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, {exact:true})
     await tile.waitFor({timeout:8000}).catch(async () => { throw new Error(await card.innerText()) })
     const id = await tile.evaluate(el => el.closest('[data-cloud-project-id]').dataset.cloudProjectId)
@@ -359,10 +386,21 @@ try {
     await card.getByTestId('new-project').click()
     await page.locator('#project-name').fill('Сборник')
     await page.locator('.project-create-modal button[type=submit]').click()
+    await returnFromNewProject(card, 'Сборник')
     await card.locator('[data-cloud-project-id]').getByText('Сборник',{exact:true}).waitFor()
     const first = await card.locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id')
     const last = await card.locator('[data-cloud-project-id]').last().getAttribute('data-cloud-project-id')
     assert.notEqual(first,last)
+    const sort = card.locator('#project-sort')
+    assert.deepEqual(await sort.locator('option').evaluateAll(options => options.map(o => o.value)),
+      ['manual','progress','updated','deadline','name'])
+    await sort.selectOption('updated')
+    assert.equal(await card.locator('[data-cloud-project-id]').first().innerText().then(text => text.includes('Сборник')),true)
+    await sort.selectOption('manual')
+    await card.locator('#project-status-filter').selectOption('завершен')
+    await card.getByRole('button', {name:/Сбросить фильтры|Reset filters/}).click({timeout:3000})
+      .catch(async e => { throw new Error(await card.innerText(), {cause:e}) })
+    assert.equal(await card.locator('[data-cloud-project-id]').count(),2)
     const receipt = page.waitForResponse(r => r.url().includes('/account/push?'))
     await card.locator('.project-card__drag-handle').last().dragTo(card.locator('.project-card').first(), {steps:12})
     assert.equal((await receipt).status(),200)
@@ -558,6 +596,11 @@ try {
     await card.locator('.notes-back-link').click()
     await page.setViewportSize({width:390, height:844})
     await page.locator('a[href="/cloud"]:visible').first().click()
+    await card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, {exact:true}).waitFor()
+    await card.locator('#project-search').fill('черновик')
+    await card.locator('[data-cloud-project-id]').waitFor()
+    await card.locator('.clear-search').click()
+    assert.equal(await card.locator('#project-search').inputValue(), '')
     panel = await open(card, id)
     await panel.getByText('Черновик', {exact:true}).first().click()
     await panel.locator('.history-table tbody tr').filter({hasText:'150'}).waitFor()
@@ -617,6 +660,7 @@ try {
     assert.equal(await dialog.locator('#project-name').inputValue(), secondName)
     await dialog.locator('#project-goal').fill('65432')
     await dialog.locator('button[type="submit"]').click()
+    await returnFromNewProject(card, secondName)
     const secondTile = card.locator('[data-cloud-project-id]').getByText(secondName, { exact: true })
     await secondTile.waitFor().catch(async error => {
       throw new Error(`Second project did not appear. Form: ${await card.innerText()}; catalog: ${await card.getByTestId('server-cloud-project-catalog').innerText()}`, { cause: error })

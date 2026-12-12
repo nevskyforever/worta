@@ -23,24 +23,7 @@ from test_cloud_c18_document_acceptance import heads as document_heads, receive 
 from nfprogress.core.sqlite.connection import register_remote_apply_authorization_guard
 
 
-def test_web_catalog_recovery_http(cloud_client, tmp_path):
-    client, engine = cloud_client
-    user = str(create_user(engine))
-    token = login(client).json()["access_token"]
-    headers = _headers(token)
-    db, identity = provision(tmp_path, "catalog-recovery", user, True)
-    document(tmp_path, db, identity, user, 'init')
-    with sqlite3.connect(db) as connection:
-        register_remote_apply_authorization_guard(connection)
-        connection.execute("UPDATE projects SET status='активен' WHERE id=?", (PROJECT_ID,))
-        connection.execute("UPDATE projects SET payload_json=json_set(payload_json,'$.stages_enabled',json('true')) WHERE id=?", (PROJECT_ID,))
-    stage = json.loads((ROOT / "frontend/src/cloud/__fixtures__/stageCodecV1.json").read_text())["event"]["stage"]
-    with sqlite3.connect(db) as connection:
-        details = dict(stage, name="Stage S1", work_method="app")
-        connection.execute("INSERT INTO stages(id,project_id,name,goal,infinite,unit,status,created_at,payload_json) VALUES(?,?,?,?,?,?,?,?,?)",
-            ("S1", PROJECT_ID, details["name"], details["goal"], int(details["infinite"]), details["unit"], details["status"], details["created_at"], json.dumps(details)))
-        connection.execute("INSERT INTO stage_order VALUES(?,?,?)", ("S1", PROJECT_ID, 0))
-    content(tmp_path, db, identity, user, "create", note_id="native-note", stage_id="S1", content_format="plain")
+def publish_metadata(client, tmp_path, db, identity, user, token, headers):
     assert client.put(f"/api/v1/sync/devices/{identity['device_id']}", headers=headers).status_code == 200
     boot = bootstrap(tmp_path, db, identity, "bootstrap_prepare")["bootstrap_id"]
     assert client.post(f"/api/v1/cloud/projects/{PROJECT_ID}/bootstrap", headers=headers,
@@ -59,6 +42,46 @@ def test_web_catalog_recovery_http(cloud_client, tmp_path):
     native(tmp_path, db, identity, user, "begin")
     publish(client, tmp_path, token, db, identity, user, amk)
     assert sync(client, tmp_path, token, db, identity, user, amk)["view"]["state"] == "active"
+    return amk
+
+
+@pytest.mark.parametrize('browser', ['chromium', 'webkit'])
+def test_web_edit_desktop_project(cloud_client, tmp_path, monkeypatch, browser):
+    monkeypatch.setenv('WORTA_TEST_BROWSER', browser)
+    client, engine = cloud_client
+    user = str(create_user(engine))
+    token = login(client).json()['access_token']
+    headers = _headers(token)
+    db, identity = provision(tmp_path, 'native-plan', user, True)
+    with sqlite3.connect(db) as connection:
+        register_remote_apply_authorization_guard(connection)
+        connection.execute("UPDATE projects SET status='активен',goal=1234,infinite=0 WHERE id=?", (PROJECT_ID,))
+    amk = publish_metadata(client, tmp_path, db, identity, user, token, headers)
+    run_browser(client, tmp_path, {'nativePlan': PROJECT_ID, 'amk': amk})
+    assert sync(client, tmp_path, token, db, identity, user, amk)['view']['state'] == 'active'
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT name,goal FROM projects WHERE id=?", (PROJECT_ID,)).fetchone() == ('Из браузера', 1234)
+
+
+def test_web_catalog_recovery_http(cloud_client, tmp_path):
+    client, engine = cloud_client
+    user = str(create_user(engine))
+    token = login(client).json()["access_token"]
+    headers = _headers(token)
+    db, identity = provision(tmp_path, "catalog-recovery", user, True)
+    document(tmp_path, db, identity, user, 'init')
+    with sqlite3.connect(db) as connection:
+        register_remote_apply_authorization_guard(connection)
+        connection.execute("UPDATE projects SET status='активен' WHERE id=?", (PROJECT_ID,))
+        connection.execute("UPDATE projects SET payload_json=json_set(payload_json,'$.stages_enabled',json('true')) WHERE id=?", (PROJECT_ID,))
+    stage = json.loads((ROOT / "frontend/src/cloud/__fixtures__/stageCodecV1.json").read_text())["event"]["stage"]
+    with sqlite3.connect(db) as connection:
+        details = dict(stage, name="Stage S1", work_method="app")
+        connection.execute("INSERT INTO stages(id,project_id,name,goal,infinite,unit,status,created_at,payload_json) VALUES(?,?,?,?,?,?,?,?,?)",
+            ("S1", PROJECT_ID, details["name"], details["goal"], int(details["infinite"]), details["unit"], details["status"], details["created_at"], json.dumps(details)))
+        connection.execute("INSERT INTO stage_order VALUES(?,?,?)", ("S1", PROJECT_ID, 0))
+    content(tmp_path, db, identity, user, "create", note_id="native-note", stage_id="S1", content_format="plain")
+    amk = publish_metadata(client, tmp_path, db, identity, user, token, headers)
 
     structural(tmp_path, db, identity, user, "begin")
     assert len(publish_pending(client, tmp_path, token, db, identity, user, amk)) == 1

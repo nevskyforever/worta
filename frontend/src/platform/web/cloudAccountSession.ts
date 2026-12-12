@@ -443,10 +443,16 @@ export class BrowserCloudAccountSession {
     plan: CloudProjectPlan, signal: AbortSignal, status?: 'в архиве' | 'активен' | 'завершен', cover?: string | null) {
     const operation = this.unlockedSync(signal)
     const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
-    const parent = current.planHead?.header
+    const head = current.nativeMetadataHead ?? current.planHead
+    const parent = head?.header
+    if (current.nativeBootstrap && !current.nativeMetadataHead) throw new BrowserCloudReadError('unsupported_history')
+    if (current.nativeMetadataHead && !current.planHead) {
+      const recovered = await this.readRecoveryProject(projectId, operation.signal)
+      if (recovered.cursor !== current.cursor) throw new BrowserCloudReadError('server_changed')
+    }
     const settings = projectPlan(plan)
     const metadata = { ...current.metadata, ...settings, ...(status ? { status } : {}), infinite: settings.goal === null, name: name.trim() }
-    if (current.nativeBootstrap || !parent || !current.planHead || !metadata.name || new TextEncoder().encode(metadata.name).length > 512)
+    if (!parent || !head || !metadata.name || new TextEncoder().encode(metadata.name).length > 512)
       throw new BrowserCloudReadError('unsupported_history')
     if (cover !== undefined) {
       if (current.cursor === cursor + 1 && parent.event_id === eventId) {
@@ -467,7 +473,7 @@ export class BrowserCloudAccountSession {
         throw new BrowserCloudReadError('unsupported_history')
     }
     const matches = (read: BrowserCloudProjectRead) => read.cursor === cursor + 1
-      && read.planHead?.header.event_id === eventId && read.planHead.header.device_id === operation.scope.deviceId
+      && (read.nativeMetadataHead ?? read.planHead)?.header.event_id === eventId && (read.nativeMetadataHead ?? read.planHead)?.header.device_id === operation.scope.deviceId
       && canonical(read.metadata) === canonical(metadata)
     if (matches(current)) return current
     if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
@@ -479,7 +485,7 @@ export class BrowserCloudAccountSession {
       device_id: operation.scope.deviceId, updated_at: canonicalizeSyncTimestamp(new Date().toISOString()) }
     const object = await operation.lease.use(amk => sealProjectMetadataEvent(amk, { version: withCover ? 2 : 1, header, metadata, deleted_at: null }))
     try {
-      const pin = { cursor, epoch: current.planHead.epoch, parentId: parent.event_id, cover: withCover }
+      const pin = { cursor, epoch: head.epoch, parentId: parent.event_id, cover: withCover }
       await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [{
         event: { entity_id: projectId, entity_type: 'project_metadata', project_id: projectId, event_id: eventId,
           operation: 'upsert', revision: header.revision, updated_at: header.updated_at, deleted_at: null }, object,

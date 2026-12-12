@@ -12,7 +12,7 @@ from test_cloud_c18_document_acceptance import support
 from test_cloud_c18_map_gate import map_capabilities
 
 
-def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
+def workspace_sender(cloud_client):
     client, engine = cloud_client
     create_user(engine)
     token = login(client).json()['access_token']
@@ -36,6 +36,11 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
             'expected_cursor': cursor, 'expected_epoch': 2, **params,
         })
 
+    return client, headers, device, api, boot, send
+
+
+def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
+    client, headers, device, api, boot, send = workspace_sender(cloud_client)
     note = _event(operation='event')
     gate = api + 'workspace/materials'
     assert client.get(gate).status_code == 401
@@ -204,3 +209,18 @@ def test_web_catalog_is_scoped_and_pinned(cloud_client):
     assert send(event, dict(next_event, entity_id='other'), cursor=1).status_code == 409
     assert send(dict(next_event, revision=3), cursor=1).status_code == 409
     assert send(next_event, cursor=1).status_code == 200
+
+
+def test_desktop_plan_requires_origin_genesis_and_current_parent(cloud_client):
+    *_, send = workspace_sender(cloud_client)
+    browser = str(uuid4())
+    genesis = _event(entity_id='project-1', entity_type='project_metadata')
+    assert send(genesis, 0).status_code == 200
+    update = _event(entity_id='project-1', entity_type='project_metadata', revision=2)
+    scope = dict(structure_version=1, workspace_parent=genesis['event_id'])
+    assert send(update, 1, **scope).status_code == 409
+    assert send(update, 1, sender=browser, structure_version=1, workspace_parent=str(uuid4())).status_code == 409
+    assert send(update, 0, sender=browser, **scope).status_code == 409
+    assert send(dict(update, revision=3), 1, sender=browser, **scope).status_code == 409
+    assert send(update, 1, sender=browser, **scope).status_code == 200
+    assert send(update, 1, sender=browser, **scope).json()['results'][0]['duplicate']
