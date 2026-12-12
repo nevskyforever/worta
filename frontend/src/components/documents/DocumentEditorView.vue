@@ -411,7 +411,10 @@ async function importExternal() {
   }
 }
 async function decideLocalFile(choice: 'compare' | 'cloud' | 'import' | 'unlink') {
-  try { await resolveExternal(choice) }
+  try {
+    await resolveExternal(choice)
+    if (choice === 'import') editorRef.value?.setContent(content.value, false)
+  }
   catch (error) {
     const code=String(error)
     status.value=t(code.includes('head_stale') ? 'Версия WORTA изменилась после сравнения' : code.includes('hash_stale') ? 'Word изменился после сравнения' : code.includes('source_missing') ? 'Локальный файл не найден. Переподключите его.' : 'Локальный источник требует повторной проверки')

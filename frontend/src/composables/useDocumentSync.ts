@@ -125,9 +125,15 @@ export function useDocumentSync(scope: DocumentScope) {
     status.value = documentState.value.sync_state === 'synced' ? 'Файл Word связан' : 'Word отличается от WORTA. Выберите действие.'
   }
   async function resolveExternal(choice: 'compare' | 'cloud' | 'import' | 'unlink') {
-    documentState.value = await documentsApi.resolveExternal(scope, choice)
-    if (choice === 'import') { setContent(copyContent(documentState.value.content)); announceDataChange('projects') }
-    status.value = choice === 'unlink' ? 'Файл Word не подключён на этом устройстве' : 'Сохранено'
+    if (choice === 'import') {
+      window.clearTimeout(saveTimer)
+      saveTimer = undefined
+    }
+    return enqueuePersistence(async () => {
+      documentState.value = await documentsApi.resolveExternal(scope, choice)
+      if (choice === 'import') { setContent(copyContent(documentState.value.content)); announceDataChange('projects') }
+      status.value = choice === 'unlink' ? 'Файл Word не подключён на этом устройстве' : 'Сохранено'
+    })
   }
   async function downloadWordCopy() {
     const blob = await exportDocx(content.value); const url = URL.createObjectURL(blob); const anchor = document.createElement('a')

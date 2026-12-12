@@ -101,6 +101,22 @@ describe('DocumentEditorView custom editor integration', () => {
     wrapper.unmount()
   })
 
+  it('replaces visible editor text after importing the Word conflict version', async () => {
+    const wordContent: TiptapDocument = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Импорт из Word' }] }] }
+    const wrapper = mountEditor(projectFixture(), { ...documentFixture, docx_path: '/word.docx', sync_state: 'external_proposal' })
+    await flushPromises()
+    const beforeImport = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
+    beforeImport.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Старая локальная правка' }] }] }, true)
+    vi.mocked(documentsApi.resolveExternal).mockResolvedValueOnce({ ...documentFixture, content: wordContent, docx_path: '/word.docx', sync_state: 'synced' })
+    await wrapper.get('[data-action="import"]').trigger('click')
+    await flushPromises()
+    const api = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
+    expect(api.getJSON()).toMatchObject(wordContent)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(documentsApi.save).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
     vi.useFakeTimers()
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:copy') })
