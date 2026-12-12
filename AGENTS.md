@@ -40,6 +40,13 @@ Production Desktop targets:
   completion and resolve failures before continuing. This script publishes the
   qualified macOS archives and updates the existing hosting manifests after both
   builds pass; preserve all release and integrity gates.
+  Keep the release task active while either local macOS build is running. Continue
+  checking both build sessions through completion, including after long periods
+  without output or a tool-call interruption. Do not abandon tracking or report
+  the release task complete until both builds pass, the release artifacts and tag
+  are verified against the same source commit, and the Windows Actions workflow
+  has been dispatched. Stop only if the owner explicitly cancels the release or
+  a concrete environment blocker prevents further progress; report that blocker.
 * Before dispatching the Windows workflow, verify both published macOS archives
   with `scripts/verify-tauri-artifact.py` against their exact source commit.
   Create the annotated `v<version>` Git tag on the release commit, push that
@@ -59,6 +66,9 @@ Production Desktop targets:
 * After both macOS builds succeed, manually dispatch `.github/workflows/build.yml`
   from `main` to build Windows x64 and publish the release. Keep the release tag,
   source revision and macOS artifact provenance consistent.
+  Confirm the dispatch was accepted and provide its run link. The release task’s
+  completion boundary is the accepted Actions dispatch; follow the existing
+  local-first rule below and do not poll the remote run afterward.
 * Use the existing signing, update, and publication mechanisms. Do not create
   new release mechanisms without separate approval.
 * Every Desktop release description, in-app update description, and Telegram
