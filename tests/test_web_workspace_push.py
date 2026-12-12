@@ -33,6 +33,14 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
         })
 
     note = _event(operation='event')
+    gate = api + 'workspace/materials'
+    assert client.get(gate).status_code == 401
+    assert client.get(gate, headers=headers).json() == {'version': 1, 'stage': True, 'note': False, 'map': False, 'document': False}
+    browser = str(uuid4())
+    manuscript = _event(entity_type='document', entity_id='draft', operation='event')
+    assert send(manuscript, 0, sender=browser, material_version=1).status_code == 409
+    assert send(note, 0, sender=browser, material_version=1).status_code == 409
+    assert send(note, 0, sender=browser, structure_version=1).status_code == 422
     assert send(note, 0).status_code == 409
     assert send(note, 0, expected_epoch=-1).status_code == 422
     assert client.put(api + 'note-reader-capabilities', headers=headers, json=capabilities(device)).status_code == 204
@@ -40,6 +48,12 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
     support(client, headers, device)
     stage = _event(entity_id='S1', entity_type='stage')
     order = _event(entity_id='stage_order', entity_type='stage_order')
+    metadata = _event(entity_id='project-1', entity_type='project_metadata', revision=2)
+    assert send(metadata, 0, stage, sender=browser, structure_version=1).status_code == 422
+    assert send(metadata, 0, stage, order, sender=browser).status_code == 422
+    assert send(metadata, 0, stage, dict(order, project_id='other'), sender=browser, structure_version=1).status_code == 422
+    assert send(metadata, 0, stage, order, sender=browser, structure_version=1).status_code == 409
+    assert send(stage, 0, order, sender=browser, structure_version=1).status_code == 409
     assert send(stage, 0, order, sender=str(uuid4())).status_code == 409
     assert send(stage, 0, dict(order, project_id='other')).status_code == 422
     assert send(_event(entity_type='progress', operation='event'), 0).status_code == 422
@@ -63,3 +77,15 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
         assert 'workspace_parent_changed' in send(update, cursor + 1, workspace_parent=str(uuid4())).text
         assert send(update, cursor + 1, workspace_parent=event['event_id']).status_code == 200
         cursor += 2
+
+    assert client.get(gate, headers=headers).json() == {'version': 1, 'stage': True, 'note': True, 'map': True, 'document': True}
+    assert send(stage, cursor, sender=browser, material_version=1).status_code == 422
+    assert send(stage, cursor, order, sender=browser, material_version=1).status_code == 422
+    assert send(manuscript, cursor, sender=browser, material_version=2).status_code == 422
+    assert send(manuscript, cursor, sender=browser).status_code == 409
+    assert send(manuscript, cursor, sender=browser, material_version=1).status_code == 200
+    assert send(manuscript, cursor, sender=browser, material_version=1).json()['results'][0]['duplicate']
+    assert send(dict(manuscript, event_id=str(uuid4())), cursor, sender=browser, material_version=1).status_code == 409
+    assert client.get(api + 'pull', headers=headers, params={
+        'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': browser, 'since': 0,
+    }).status_code == 409

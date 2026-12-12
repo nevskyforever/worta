@@ -141,7 +141,7 @@ try {
       throw new Error(`Second project did not appear. Form: ${await form.innerText()}; catalog: ${await card.getByTestId('server-cloud-project-catalog').innerText()}`, { cause: error })
     })
     const secondId = await secondTile.getAttribute('data-cloud-project-id')
-    const verifyEmpty = async () => {
+    const verifyEmpty = async (edit = false) => {
       const panel = await open(card, id)
       const metadata = panel.getByTestId('cloud-project-metadata')
       await metadata.getByRole('heading', { name: fixture.expectedProjectName }).waitFor()
@@ -150,11 +150,30 @@ try {
       await card.getByTestId('cloud-project-switch').selectOption(secondId)
       await card.getByTestId('cloud-project-metadata').getByRole('heading', { name: secondName }).waitFor()
       await card.getByTestId('cloud-project-metadata').getByText('65432', { exact: true }).waitFor()
+      if (edit) {
+        await panel.getByTestId('edit-project').click()
+        const plan = panel.getByTestId('project-plan')
+        await plan.locator('input[type="number"]').last().fill('321')
+        await plan.locator('button[type="submit"]').click()
+        await plan.waitFor({state:'detached',timeout:10000})
+      }
+      await card.getByTestId('cloud-project-metadata').getByText('321', {exact:true}).waitFor()
+      if (edit) {
+        for (const [action, title] of [['create-stage', 'First stage'], ['edit-stage', 'First revision'], ['create-stage', 'Second stage']]) {
+          await panel.getByTestId(action).click()
+          const stage = panel.getByTestId('stage-editor')
+          await stage.locator('input').first().fill(title)
+          await stage.locator('button[type="submit"]').click()
+          await stage.waitFor({state:'detached',timeout:10000})
+        }
+      }
+      await panel.getByText('First revision', {exact:true}).waitFor()
+      await panel.getByText('Second stage', {exact:true}).waitFor()
       await card.getByTestId('cloud-project-back').click()
       assert.equal(await card.locator(`[data-cloud-project-id="${secondId}"]`).evaluate(button => button === document.activeElement), true)
       assert.ok(!(await card.getByTestId('server-cloud-project-catalog').innerText()).includes(id))
     }
-    await verifyEmpty()
+    await verifyEmpty(true)
     await context.close()
     page = await launch(`${profile}-fresh`, { width: 390, height: 844 })
     card = await unlock(page)
@@ -166,10 +185,98 @@ try {
       await page.waitForURL('**/login')
       await verify(page)
     }
+    if (fixture.reload) {
+      const panel = page.getByTestId('cloud-project-read')
+      await panel.getByTestId('edit-document').click()
+      const original = panel.getByTestId('material-editor')
+      await original.locator('input').first().fill('Revised title')
+      await original.locator('.tiptap strong').waitFor()
+      assert.equal(await original.locator('.tiptap a').count(), 0)
+      await original.getByTestId('material-save').click()
+      await original.waitFor({state:'detached', timeout:15000})
+      await panel.getByTestId('cloud-project-notes-select').click()
+      for (const kind of ['document', 'map']) {
+        await panel.locator(`[data-panel="${kind === 'document' ? 'texts' : 'maps'}"]`).click()
+        for (const title of ['Web draft', 'Web revision']) {
+          await panel.getByTestId('edit-' + kind).click()
+          const editor = panel.getByTestId('material-editor')
+          await editor.locator('input').first().fill(title)
+          if (kind === 'document') await editor.locator('.tiptap').fill(title)
+          if (kind === 'document' && title === 'Web draft') {
+            // Lose a successful response. Only a retry of the identical sealed event may succeed.
+            const endpoint = '**/workspace/push?*'
+            const sent = page.waitForRequest(endpoint)
+            await page.evaluate(() => {
+              const original = window.fetch
+              window.fetch = async (...args) => {
+                const response = await original(...args)
+                if (response.ok && response.url.includes('/workspace/push?')) {
+                  window.fetch = original
+                  throw new TypeError('Response lost')
+                }
+                return response
+              }
+            })
+            await editor.getByTestId('material-save').click()
+            await editor.getByRole('alert').waitFor({timeout: 10000})
+            assert.equal(await editor.locator('input').first().inputValue(), title)
+            const sealed = (await sent).postData()
+            assert.ok(sealed && !sealed.includes(title))
+            const retry = page.waitForRequest(endpoint)
+            await editor.getByTestId('material-save').click()
+            assert.equal((await retry).postData(), sealed)
+          } else await editor.getByTestId('material-save').click()
+          await editor.waitFor({state: 'detached', timeout: 15000})
+        }
+      }
+      for (const [action, title] of [['create-stage', 'Web stage'], ['edit-stage', 'Revised stage']]) {
+        await panel.getByTestId(action).click()
+        const form = panel.getByTestId('stage-editor')
+        await form.locator('input').first().fill(title)
+        await form.locator('input[type="date"]').fill('2030-01-01')
+        await form.locator('input[type="number"]').first().fill('321')
+        await form.locator('input[type="number"]').last().fill('12345')
+        await form.locator('button[type="submit"]').click()
+        await form.waitFor({state: 'detached', timeout: 15000})
+        await panel.getByRole('button', {name: title, exact: true}).waitFor()
+      }
+      await panel.locator('[data-panel="notes"]').click()
+      for (const [action, title] of [['create-note', 'Web note'], ['edit-note', 'Updated note']]) {
+        await panel.getByTestId(action).click()
+        const form = panel.getByTestId('material-editor')
+        await form.locator('input').first().fill(title)
+        if (action === 'create-note') {
+          await form.getByTestId('add-item').click()
+          await form.locator('.branch input').last().fill('Check outline')
+          await form.locator('.branch input[type="checkbox"]').check()
+        } else {
+          assert.equal(await form.locator('.branch input').last().inputValue(), 'Check outline')
+          assert.ok(await form.locator('.branch input[type="checkbox"]').isChecked())
+        }
+        await form.locator('textarea').fill(title + ' body')
+        await form.getByTestId('material-save').click()
+        await form.waitFor({state: 'detached', timeout: 15000})
+        await panel.locator('.cloud-reader__note-text').filter({hasText:title + ' body'}).waitFor()
+      }
+      fixture.stages.push(await panel.getByRole('button', {name: 'Revised stage', exact: true}).getAttribute('data-stage-id'))
+    }
     // Read the same server history without the first browser's IndexedDB or device identity.
     await context.close()
     page = await launch(`${profile}-fresh`, { width: 390, height: 844 })
     await verify(page)
+    if (fixture.reload) {
+      const panel = page.getByTestId('cloud-project-read')
+      await panel.getByRole('button', {name:'Revised stage', exact:true}).click()
+      await panel.locator('[data-panel="notes"]').click()
+      await panel.locator('.cloud-reader__note-text').filter({hasText:'Updated note body'}).waitFor()
+      await panel.getByTestId('cloud-project-notes-select').click()
+      await panel.locator('[data-panel="texts"]').click()
+      await panel.locator('[data-document-id]').click()
+      await panel.locator('.tiptap').getByText('Web revision', { exact: true }).waitFor()
+      await panel.locator('[data-panel="maps"]').click()
+      await panel.getByTestId('edit-map').click()
+      assert.equal(await panel.getByTestId('material-editor').locator('input').first().inputValue(), 'Web revision')
+    }
   }
 
   console.log(JSON.stringify({ pass: true, reopen: true }))

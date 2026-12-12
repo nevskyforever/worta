@@ -172,7 +172,10 @@ export class BrowserLegacyNoteApplyRuntime {
   async prepareDormantOrdinary(scope:BrowserSyncScope,sequence:number):Promise<VerifiedLegacyNotePlan>{return this.prepareRoute(scope,sequence,true)}
   /** Content peers use the existing causal engine; own Content requires C3/R2 receipt authority. */
   async prepareContentOrdinary(scope:BrowserSyncScope,sequence:number):Promise<VerifiedNoteCausalPlan>{return await this.contentAuthority.prepareEcho(scope,sequence)??this.prepareRoute(scope,sequence,false,true)}
-  private async prepareRoute(scope:BrowserSyncScope,sequence:number,dormant:boolean,content=false):Promise<VerifiedLegacyNotePlan>{
+  async prepareOnline(scope: BrowserSyncScope, sequence: number) {
+    return this.prepareRoute(scope, sequence, false, true, true)
+  }
+  private async prepareRoute(scope:BrowserSyncScope,sequence:number,dormant:boolean,content=false,online=false):Promise<VerifiedLegacyNotePlan>{
     scope=snapshotBrowserSyncScope(scope);if(!Number.isSafeInteger(sequence)||sequence<1)fail('missing_history')
     const {lease,current}=await this.guard(scope),inventory=await this.load(scope,sequence,dormant||content),row=inventory.rows.find(r=>r.server_sequence===sequence)!,binding=inventory.binding
     if(binding.remote_state!=='active'||!(binding.mode==='import_remote'&&binding.phase==='captured'||binding.mode==='upload_existing'&&binding.phase==='completing'))fail('ineligible_lineage')
@@ -184,6 +187,8 @@ export class BrowserLegacyNoteApplyRuntime {
       // A claimed Note still permits authenticated historical read-only replay.
       // New inbound mutations/forks remain blocked; no I2 can become a group member.
       if(inventory.history.some(h=>h.record_kind==='candidate'&&h.record_version===3)||inventory.intents.some(i=>i.record_version===2&&i.project_id===binding.project_id&&i.note_id===reference.entity_id)&&!['note_proven','content_note_proven'].includes(row.state))fail('unsupported_local_source')
+      if (online && (reference.device_id!==scope.deviceId || inventory.intents.length || inventory.allHistory.some(h=>h.record_kind==='group'))) fail('unsupported_local_source')
+      if (!online && reference.device_id===scope.deviceId && content && row.state!=='content_note_proven') fail('self_echo_unavailable')
       const prerequisite=dormant||content?await prepareNotePrerequisite(scope,row,binding,amk,current,this.transaction):undefined
       let plaintext:NoteSyncPlaintext;try{plaintext=prerequisite?prerequisite.plaintext:await openRetainedNote(scope,amk,row)}catch(e){if(row.state!=='received')fail('corrupt_record');throw e}const h=plaintext.header
       const records=inventory.history,candidates=records.filter((r):r is BrowserNoteCandidate=>r.record_kind==='candidate'),groups=records.filter((r):r is BrowserNoteConflictGroup=>r.record_kind==='group'),versions=records.filter((r):r is BrowserNoteLocalVersion=>r.record_kind==='local_version')
@@ -221,7 +226,7 @@ export class BrowserLegacyNoteApplyRuntime {
         const later=inventory.rows.find(r=>r.event_id===out.event_id)
         if(later?.state==='received'&&later.server_sequence>sequence){await authenticateOwnResolutionReservation(scope,later,inventory,amk);reservations.add(out.event_id)}
       }
-      const outgoing=outgoingAll.filter(o=>!reservations.has(o.event_id))
+      const outgoing=outgoingAll.filter(o=>!reservations.has(o.event_id)&&!(online&&o.event_id===row.event_id))
       if(outgoing.some(r=>!candidates.some(c=>c.event_id===r.event_id)))fail('candidate_history_unavailable')
       let head=planCausalHead(scope,binding,records,candidates,applied,outgoing)
       if((dormant||content&&row.state!=='content_note_proven'&&row.state!=='content_note_conflict_preserved')&&candidates.some(c=>c.event_id===h.event_id))fail('conflicting_record') // One immutable event authority; no cross-route overwrite or synthetic replay proof.
@@ -248,7 +253,8 @@ export class BrowserLegacyNoteApplyRuntime {
         const group=groups.find(g=>g.group_id===(proof as BrowserNoteConflictProof).group_id),member=group?.members.find(m=>m.event_id===row.event_id)
         if(!group||!member||member.source!=='remote'||member.server_sequence!==sequence||member.conflict_generation!==proof.conflict_generation||proof.bootstrap_id!==binding.bootstrap_id||proof.wire_digest!==wireDigest||!same(proof.header,h)||proof.mutation!==plaintext.mutation||await noteOutcomeDigest(proof)!==proof.outcome_digest)fail('corrupt_record');replay=true
       }else{
-        const own=reference.device_id===scope.deviceId,linear=head&&candidates.find(c=>c.event_id===head!.linear_head_event_id)
+        const own=!online&&reference.device_id===scope.deviceId,linear=head&&candidates.find(c=>c.event_id===head!.linear_head_event_id)
+        if (online && (plaintext.mutation==='delete' || (linear?.event_id ?? null)!==h.parent_event_id)) fail('note_conflict_unproven')
         if(own)verifyOwnCausalAdmission(scope,inventory,row,h,linear,candidates)
         if(linear){const prior=await openHistoryCandidate(scope,linear,amk)
           if(content&&['id','project_id','stage_id','source_type','source_map_id','source_node_id','content_format'].some(k=>!same((prior.note as unknown as Record<string,unknown>)[k],(plaintext.note as unknown as Record<string,unknown>)[k])))fail('unsupported_local_source')

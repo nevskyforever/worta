@@ -9,7 +9,7 @@ export const NOTE_HISTORY_STORE='legacyNoteHistory'
 interface Base {record_version:1;account_id:string;device_id:string;project_id:string;note_id:string;bootstrap_id:string;record_kind:'candidate'|'head'|'group'|'local_version';record_id:string}
 interface NoteCandidateFields extends Omit<Base,'record_version'> {
  record_kind:'candidate';event_id:string;source_device_id:string;protocol_version:2|3
- origin:'initial_capture'|'initial_backfill'|'peer'|'local_sealed';mutation_generation:number|null
+ origin:'initial_capture'|'initial_backfill'|'peer'|'online'|'local_sealed';mutation_generation:number|null
  header:NoteSyncHeader;wire_item:string;wire_digest:string;record_digest:string
  projection:LocalNoteRecord|null;projection_digest:string|null
 }
@@ -38,8 +38,8 @@ export function validateNoteHistoryRecord(value:unknown,scope:BrowserSyncScope):
  const r=value as Exclude<BrowserNoteHistoryRecord,BrowserContentCandidate3>
  if(!r||![1,2].includes(r.record_version)||r.record_version===2&&r.record_kind!=='candidate'||r.account_id!==scope.accountId||r.device_id!==scope.deviceId||!canonicalNoteUuid(r.bootstrap_id))bad();localId(r.project_id);localId(r.note_id)
  if(r.record_kind==='candidate'){
-  if(!localExact(r,[...base,'event_id','source_device_id','protocol_version','origin','mutation_generation','header','wire_item','wire_digest','record_digest','projection','projection_digest',...(r.record_version===2?['transport_kind','server_sequence','transport_proof']:[])])||r.record_id!==r.event_id||!canonicalNoteUuid(r.event_id)||!canonicalNoteUuid(r.source_device_id)||![2,3].includes(r.protocol_version)||!['initial_capture','initial_backfill','peer','local_sealed'].includes(r.origin)||!noteHistoryHash(r.wire_digest)||!noteHistoryHash(r.record_digest))bad()
-  if(r.origin==='peer'?r.source_device_id===scope.deviceId||r.mutation_generation!==null:r.source_device_id!==scope.deviceId||(r.origin==='local_sealed'?!localSafe(r.mutation_generation,1):r.mutation_generation!==1))bad()
+  if(!localExact(r,[...base,'event_id','source_device_id','protocol_version','origin','mutation_generation','header','wire_item','wire_digest','record_digest','projection','projection_digest',...(r.record_version===2?['transport_kind','server_sequence','transport_proof']:[])])||r.record_id!==r.event_id||!canonicalNoteUuid(r.event_id)||!canonicalNoteUuid(r.source_device_id)||![2,3].includes(r.protocol_version)||!['initial_capture','initial_backfill','peer','online','local_sealed'].includes(r.origin)||!noteHistoryHash(r.wire_digest)||!noteHistoryHash(r.record_digest))bad()
+  if(r.origin==='online'?r.record_version!==2||r.source_device_id!==scope.deviceId||r.mutation_generation!==null||r.transport_proof?.outcome!=='applied':r.origin==='peer'?r.source_device_id===scope.deviceId||r.mutation_generation!==null:r.source_device_id!==scope.deviceId||(r.origin==='local_sealed'?!localSafe(r.mutation_generation,1):r.mutation_generation!==1))bad()
   const h=r.header
   if(!localExact(h,['event_id','parent_event_id','project_id','entity_id','entity_type','operation','revision','updated_at','deleted_at'])||h.event_id!==r.event_id||h.project_id!==r.project_id||h.entity_id!==r.note_id||h.entity_type!=='note'||!localSafe(h.revision,1)||(h.revision===1)!==(h.parent_event_id===null)||h.parent_event_id!==null&&!canonicalNoteUuid(h.parent_event_id)||h.parent_event_id===h.event_id)bad()
   if(['initial_capture','initial_backfill'].includes(r.origin)&&(h.revision!==1||h.parent_event_id!==null||h.operation!=='upsert'))bad()
@@ -47,7 +47,7 @@ export function validateNoteHistoryRecord(value:unknown,scope:BrowserSyncScope):
   const retained=wire as {event:NoteSyncHeader&{device_id?:string;server_sequence?:number};object:unknown},event=retained.event
   if(r.record_version===2){
    const p=r.transport_proof
-   if(r.transport_kind!=='content_note_v1'||r.protocol_version!==3||r.origin!=='peer'||!localSafe(r.server_sequence,1)||event.device_id!==r.source_device_id||event.server_sequence!==r.server_sequence||(event.operation as string)!=='event'||event.deleted_at!==null||!p||!localExact(p,['proof_kind','logical_digest','wire_digest','dependency_digest','outcome','source_revision','local_note_digest','proof_digest'])||p.proof_kind!=='content_note_v1_prerequisite'||!['applied','conflict_preserved'].includes(p.outcome)||![p.logical_digest,p.wire_digest,p.dependency_digest,p.proof_digest].every(noteHistoryHash)||p.wire_digest!==r.wire_digest)bad()
+   if(r.transport_kind!=='content_note_v1'||r.protocol_version!==3||!['peer','online'].includes(r.origin)||!localSafe(r.server_sequence,1)||event.device_id!==r.source_device_id||event.server_sequence!==r.server_sequence||(event.operation as string)!=='event'||event.deleted_at!==null||!p||!localExact(p,['proof_kind','logical_digest','wire_digest','dependency_digest','outcome','source_revision','local_note_digest','proof_digest'])||p.proof_kind!=='content_note_v1_prerequisite'||!['applied','conflict_preserved'].includes(p.outcome)||![p.logical_digest,p.wire_digest,p.dependency_digest,p.proof_digest].every(noteHistoryHash)||p.wire_digest!==r.wire_digest)bad()
    if(p.outcome==='applied'){if(!localSafe(p.source_revision,1)||!noteHistoryHash(p.local_note_digest)||p.local_note_digest!==r.projection_digest||r.projection?.source_revision!==p.source_revision)bad()}else if(r.projection!==null||r.projection_digest!==null||p.source_revision!==null||p.local_note_digest!==null||h.revision<2)bad()
    const {device_id:_device,server_sequence:_seq,...descriptor}=event
    validateBrowserSealedBody(JSON.stringify({protocol_version:3,encrypted_sync_version:3,device_id:r.source_device_id,items:[{event:descriptor,object:retained.object}]}),{...scope,deviceId:r.source_device_id})

@@ -293,8 +293,9 @@ function assertOwnEcho(outbound: BrowserOutboxRecord, incoming: WireItem): void 
     // The server can serialize the same UTC instant with different fractional precision.
     const metadataGenesis = project.entity_type === 'project_metadata'
       && project.operation === 'upsert' && project.revision === 1
-    const progressEvent = project.entity_type === 'progress' && project.operation === 'event'
-    return outbound.protocol_version === 3 && project.deleted_at === null && (metadataGenesis || progressEvent)
+    const workspaceEvent = ['progress', 'document', 'map', 'note'].includes(project.entity_type ?? '') && project.operation === 'event'
+      || ['stage', 'stage_order'].includes(project.entity_type ?? '') && project.operation === 'upsert'
+    return outbound.protocol_version === 3 && project.deleted_at === null && (metadataGenesis || workspaceEvent)
       ? { ...event, updated_at: canonicalizeSyncTimestamp(project.updated_at!) }
       : event
   }

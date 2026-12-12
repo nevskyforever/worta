@@ -1,3 +1,4 @@
+import { materialPublication } from './materialPublication'
 import { requireContentStageDependency } from './contentStageDependency'
 import type { AccountMasterKey } from '@/crypto'
 import type { MapEvent } from '@/cloud/mapCodec'
@@ -32,7 +33,8 @@ export async function prepareMapEvent(scope: BrowserSyncScope, input: MapGenesis
   const wire = JSON.parse(input.wire_item), descriptor = wire.event
   if (!Number.isSafeInteger(input.server_sequence) || input.server_sequence < 1 || descriptor.server_sequence !== input.server_sequence
     || descriptor.entity_type !== 'map' || descriptor.operation !== 'event' || !Number.isSafeInteger(descriptor.revision) || descriptor.revision < 1
-    || descriptor.deleted_at !== null || descriptor.device_id === scope.deviceId) reject()
+    || descriptor.deleted_at !== null) reject()
+  await materialPublication(scope, inventory, input.wire_item)
   const nonce = decodeBase64Url(wire.object.nonce), ciphertext = decodeBase64Url(wire.object.ciphertext)
   let event: MapEvent
   try {

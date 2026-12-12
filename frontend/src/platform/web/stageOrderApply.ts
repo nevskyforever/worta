@@ -1,3 +1,4 @@
+import { materialPublication } from './materialPublication'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp';
 import type { NormalUserAuthRuntime } from '@/auth/userAuth';
 import type { AuthoritativeAccountBinding } from '@/auth/accountBinding';
@@ -28,12 +29,13 @@ async function open(scope: BrowserSyncScope, row: BrowserInboxRecord, amk: Accou
     ciphertext.fill(0);
   }
 }
-async function proofFor(scope: BrowserSyncScope, row: BrowserInboxRecord, e: StructuralEvent): Promise<BrowserStageOrderProof> {
+async function proofFor(scope: BrowserSyncScope, v: BrowserPrefixInventory, row: BrowserInboxRecord, e: StructuralEvent): Promise<BrowserStageOrderProof> {
   const h = e.header, w = JSON.parse(row.wire_item).event;
   if (h.entity_type !== 'stage_order' || h.entity_id !== 'stage_order' || !['create', 'update'].includes(h.operation))
     fail('unsupported_local_source');
-  if (h.device_id === scope.deviceId)
-    fail('self_echo_unavailable');
+  if (h.device_id === scope.deviceId) {
+    try { await materialPublication(scope, v, row.wire_item) } catch { fail('self_echo_unavailable') }
+  }
   if (h.account_id !== scope.canonicalUserId || h.project_id !== w.project_id || h.entity_id !== w.entity_id || h.device_id !== w.device_id || h.event_id !== row.event_id || h.revision !== w.revision || h.updated_at !== canonicalizeSyncTimestamp(w.updated_at) || e.deleted_at !== w.deleted_at || w.operation !== 'upsert')
     fail();
   return validateStageOrderProof({ record_version: 1, owner_kind: 'stage_order', entity_id: 'stage_order', account_id: scope.accountId, project_id: h.project_id, bootstrap_id: h.bootstrap_id, event_id: h.event_id, source_device_id: h.device_id, server_sequence: row.server_sequence, operation: h.operation, revision: h.revision, generation: h.generation, parent_event_ids: h.parent_event_ids, metadata_event_id: h.metadata_event_id, codec_version: e.version, protocol_version: 3, wire_digest: await structuralWireDigest(row), reference: w, stage_dependencies: Object.keys(e.stage_heads!).sort().map(stage_id => ({ stage_id, event_ids: e.stage_heads![stage_id]! })) }, scope);
@@ -102,12 +104,12 @@ export async function prepareStageOrderPrefix(scope: BrowserSyncScope, v: Browse
       let valid = true;
       try {
         const row = v.rows.map(r => validateBrowserInboxRecord(r, scope)).find(r => r.event_id === p.event_id);
-        if (!row || row.state !== 'stage_order_proven' || !same(row.stage_order_proof, p) || p.source_device_id === scope.deviceId || await structuralWireDigest(row) !== p.wire_digest)
+        if (!row || row.state !== 'stage_order_proven' || !same(row.stage_order_proof, p) || await structuralWireDigest(row) !== p.wire_digest)
           fail();
         const fresh = !replayHistory && p.server_sequence > v.cursor.proven_prefix;
-        if (force || fresh) {
+        if (force || fresh || p.source_device_id === scope.deviceId) {
           const verifiedMeta = await prepareMetadataPrefix(scope, v, amk, current, true);
-          if (!same(await proofFor(scope, row, await open(scope, row, amk)), p))
+          if (!same(await proofFor(scope, v, row, await open(scope, row, amk)), p))
             fail();
           await dependencies(scope, v, p, amk, current, verifiedMeta, fresh);
         }
@@ -168,7 +170,7 @@ export class BrowserStageOrderRuntime {
     if (!row || sequence > v.cursor.pull_cursor || !['received', 'stage_order_proven'].includes(row.state))
       fail('missing_history');
     return lease.use(async (amk) => {
-      const event = await open(scope, row, amk), proof = await proofFor(scope, row, event), meta = await prepareMetadataPrefix(scope, v, amk, current, true), replay = row.state === 'stage_order_proven';
+      const event = await open(scope, row, amk), proof = await proofFor(scope, v, row, event), meta = await prepareMetadataPrefix(scope, v, amk, current, true), replay = row.state === 'stage_order_proven';
       await dependencies(scope, v, proof, amk, current, meta, !replay);
       const raw = v.owners.find(h => (h as HeadIdentity).owner_kind === 'stage_order' && (h as HeadIdentity).owner_id === proof.project_id), old = raw ? validateStageOrderHead(raw, scope) : null;
       const cert = await prepareStageOrderPrefix(scope, v, amk, current, meta, true, true);

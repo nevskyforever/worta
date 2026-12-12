@@ -1,3 +1,4 @@
+import { materialPublication } from './materialPublication'
 import { encryptObjectBytes, decryptObjectBytes, type AccountMasterKey } from '@/crypto'
 import { encodeBase64Url, decodeBase64Url } from '@/api/base64url'
 import { canonical } from '@/cloud/projectMetadataCodec'
@@ -17,7 +18,7 @@ export async function commitDocumentEvent(transaction: BrowserSyncTransaction, s
   const plan = inspectPreparedDocumentGenesis(token, scope, expected), h = plan.event.header
   const ledger: DocumentGenesisLedger = { account_id: scope.accountId, device_id: scope.deviceId, project_id: h.project_id,
     entity_id: h.entity_id, event_id: h.event_id, server_sequence: plan.serverSequence, outcome: 'applied', wire_item: plan.wireItem }
-  const bytes = new TextEncoder().encode(canonical({ document: plan.projection, event_id: h.event_id, server_sequence: plan.serverSequence }))
+  const bytes = new TextEncoder().encode(canonical({ ...await materialPublication(scope, expected, plan.wireItem), document: plan.projection, event_id: h.event_id, server_sequence: plan.serverSequence }))
   let projection: DocumentProjection
   try {
     const sealed = await encryptObjectBytes(amk, { userId: scope.canonicalUserId, projectId: h.project_id, entityId: h.entity_id, entityType: 'document' }, bytes)
@@ -84,7 +85,7 @@ export async function authenticateDocumentProjection(scope: BrowserSyncScope, to
   let bytes: Uint8Array | undefined
   try {
     bytes = await decryptObjectBytes(amk, { userId: scope.canonicalUserId, projectId: h.project_id, entityId: h.entity_id, entityType: 'document' }, { ...projection.envelope, nonce, ciphertext })
-    if (new TextDecoder('utf-8', { fatal: true }).decode(bytes) !== canonical({ document: plan.projection, event_id: h.event_id, server_sequence: plan.serverSequence })) fail()
+    if (new TextDecoder('utf-8', { fatal: true }).decode(bytes) !== canonical({ ...await materialPublication(scope, inventory, plan.wireItem), document: plan.projection, event_id: h.event_id, server_sequence: plan.serverSequence })) fail()
     inspectPreparedDocumentGenesis(token, scope, inventory)
     return structuredClone(plan.projection)
   } finally { nonce.fill(0); ciphertext.fill(0); bytes?.fill(0) }

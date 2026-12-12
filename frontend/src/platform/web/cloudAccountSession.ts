@@ -1,3 +1,6 @@
+import { sealWebStage } from './webStructure'
+import type { StageEdit } from './stageAuthor'
+import type { MaterialEdit } from './materialAuthor'
 import type { BrowserProjectGame } from './gameApply'
 import type { AccountGameBase, ProjectGameEvent } from '@/cloud/gameCodec'
 import type { ProjectGameState } from '@/cloud/gameProjectTransition'
@@ -36,6 +39,8 @@ import type { NativeLocalProject, NativeLegacyNote } from './localAuthorityRecor
 import type { BrowserLocalStagesRuntime } from './localStages'
 import type { BrowserLocalDocumentsRuntime } from './localDocuments'
 import type { BrowserSyncScope } from './syncDurability'
+import { projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
+import { canonical, sealProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import { readBrowserCloudProject, BrowserCloudReadError, type BrowserCloudProjectRead } from './cloudRead'
 import { generateAccountMasterKey, generateRecoveryKey } from '@/crypto/keys'
 import { wrapAmkWithPassphrase, wrapAmkWithRecoveryKey } from '@/crypto/wrapping'
@@ -156,7 +161,7 @@ export class BrowserCloudAccountSession {
   }
 
   /** Online, bounded read-only recovery. No writer capability or ACK is granted. */
-  async readRecoveryProject(projectId: string, signal: AbortSignal): Promise<{ project: NativeLocalProject; notes: NativeLegacyNote[]; stages: ReplayStageView[]; documents: PortableDocument[]; maps: BrowserProjectMap[]; progress: BrowserProgressView[]; accountGame: AccountGameBase | null; games: {event:ProjectGameEvent;state:ProjectGameState;history:ProjectGameEvent[]}[] }> {
+  async readRecoveryProject(projectId: string, signal: AbortSignal): Promise<{ cursor: number; project: NativeLocalProject; notes: NativeLegacyNote[]; stages: ReplayStageView[]; documents: PortableDocument[]; maps: BrowserProjectMap[]; progress: BrowserProgressView[]; accountGame: AccountGameBase | null; games: {event:ProjectGameEvent;state:ProjectGameState;history:ProjectGameEvent[]}[] }> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
     const keys = this.keys, bindings = this.bindings, lease = identity && keys?.leaseForAccount(identity.local_account_id)
@@ -192,6 +197,7 @@ export class BrowserCloudAccountSession {
       const maps = (await storage.authenticateMaps(this.auth, bindings, keys)).filter(map => map.project_id === projectId)
       const documents = (await storage.authenticateDocuments(this.auth, bindings, keys)).filter(document => document.project_id === projectId)
       const result = await local.withDecryptedSnapshot(scope, source.token, async value => ({
+        cursor: snapshot.manifest!.receive_cursor,
         progress: progressChains.filter(chain => chain.stage_id !== null || !stages.length || stages.every(stage => progressChains.some(progress => progress.stage_id === stage.id))).map(chain => {
           const settings = chain.stage_id === null ? value.project : stages.find(stage => stage.id === chain.stage_id)?.settings
           if (!settings) throw new BrowserCloudReadError('unsupported_history')
@@ -236,6 +242,116 @@ export class BrowserCloudAccountSession {
     }
     check()
     return { scope, lease, check, request, signal: operationSignal, storage, bindings }
+  }
+
+  async saveWebStage(edit: StageEdit, signal: AbortSignal) {
+    const operation = this.unlockedSync(signal)
+    edit = structuredClone(edit)
+    const current = await this.readCloudProject(edit.projectId, operation.signal, 'recovery')
+    const matches = (read: BrowserCloudProjectRead) => {
+      const row = read.structure?.stages.find(value => value.header.entity_id === edit.stageId)
+      return row?.header.event_id === edit.eventId && row.header.device_id === operation.scope.deviceId
+        && row.stage?.name === edit.name.trim() && row.stage.goal === edit.goal && row.stage.deadline === edit.deadline
+        && row.stage.personal_goal === edit.personalGoal && (!edit.create || read.structure?.order?.header.event_id === edit.orderEventId)
+    }
+    if (matches(current)) return current
+    if (!current.planHead || current.cursor !== edit.cursor || !(await this.materialCapabilities(operation.signal)).stage)
+      throw new BrowserCloudReadError('server_changed')
+    const { header, epoch } = current.planHead
+    const { items, parentId } = await operation.lease.use(amk => sealWebStage(amk, operation.scope.deviceId,
+      header, current.metadata, current.structure, edit))
+    try {
+      if (edit.cursor + items.length > 200) throw new BrowserCloudReadError('history_limit')
+      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, items,
+        { cursor: edit.cursor, epoch, parentId }, operation.signal))
+    } finally {
+      for (const {object} of items) { object.nonce.fill(0); object.ciphertext.fill(0) }
+    }
+    const verified = await this.readCloudProject(edit.projectId, operation.signal, 'recovery')
+    operation.check()
+    if (verified.cursor !== edit.cursor + items.length || !matches(verified)) throw new BrowserCloudReadError('server_changed')
+    return verified
+  }
+
+  async updateWebProject(projectId: string, cursor: number, eventId: string, name: string,
+    plan: CloudProjectPlan, signal: AbortSignal) {
+    const operation = this.unlockedSync(signal)
+    const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
+    const parent = current.planHead?.header
+    const settings = projectPlan(plan)
+    const metadata = { ...current.metadata, ...settings, infinite: settings.goal === null, name: name.trim() }
+    if (!parent || !current.planHead || !metadata.name || new TextEncoder().encode(metadata.name).length > 512)
+      throw new BrowserCloudReadError('unsupported_history')
+    const matches = (read: BrowserCloudProjectRead) => read.cursor === cursor + 1
+      && read.planHead?.header.event_id === eventId && read.planHead.header.device_id === operation.scope.deviceId
+      && canonical(read.metadata) === canonical(metadata)
+    if (matches(current)) return current
+    if (cursor >= 200) throw new BrowserCloudReadError('history_limit')
+    if (current.cursor !== cursor) throw new BrowserCloudReadError('server_changed')
+    const gate = await this.materialCapabilities(operation.signal)
+    if (!gate.stage) throw new BrowserCloudReadError('unsupported_history')
+    const header = { ...parent, operation: 'update' as const, event_id: eventId,
+      parent_event_ids: [parent.event_id], revision: parent.revision + 1, generation: parent.generation + 1,
+      device_id: operation.scope.deviceId, updated_at: canonicalizeSyncTimestamp(new Date().toISOString()) }
+    const object = await operation.lease.use(amk => sealProjectMetadataEvent(amk, { version: 1, header, metadata, deleted_at: null }))
+    try {
+      const pin = { cursor, epoch: current.planHead.epoch, parentId: parent.event_id }
+      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [{
+        event: { entity_id: projectId, entity_type: 'project_metadata', project_id: projectId, event_id: eventId,
+          operation: 'upsert', revision: header.revision, updated_at: header.updated_at, deleted_at: null }, object,
+      }], pin, operation.signal))
+    } finally { object.nonce.fill(0); object.ciphertext.fill(0) }
+    const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
+    operation.check()
+    if (!matches(verified)) throw new BrowserCloudReadError('server_changed')
+    return verified
+  }
+
+  async materialCapabilities(signal: AbortSignal) {
+    const operation = this.unlockedSync(signal)
+    return operation.request(token => encryptedSyncV3Api.materialCapabilities(token, operation.signal))
+  }
+
+  async saveStage(edit: StageEdit, signal: AbortSignal) {
+    const operation = this.unlockedSync(signal), keys = this.keys!
+    edit = structuredClone(edit)
+    const current = () => { try { operation.check(); return true } catch { return false } }
+    const storage = await openBrowserReplayStorage(operation.scope, operation.signal, current)
+    try { await storage.publishStage(this.auth, keys, edit) } finally { await storage.close() }
+    const result = await this.readRecoveryProject(edit.projectId, operation.signal)
+    const verified = await openBrowserReplayStorage(operation.scope, operation.signal, current)
+    try {
+      const snapshot = await verified.read()
+      const expected = edit.create ? [edit.eventId, edit.orderEventId] : [edit.eventId]
+      if (result.cursor !== snapshot.manifest?.applied_cursor || expected.some((id, index) => {
+        const row = snapshot.rows.find(value => value.event_id === id)
+        return !row || row.state !== (index ? 'stage_order_proven' : 'stage_proven')
+          || row.server_sequence !== edit.cursor + index + 1 || JSON.parse(row.wire_item).event.device_id !== operation.scope.deviceId
+      })) throw new BrowserCloudReadError('unsupported_history')
+    } finally { await verified.close() }
+    const stage = result.stages.find(value => value.id === edit.stageId)
+    if (!current() || stage?.name !== edit.name.trim() || stage.settings?.goal !== edit.goal
+      || stage.portable?.deadline !== edit.deadline || stage.portable.personal_goal !== edit.personalGoal
+      || result.cursor !== edit.cursor + (edit.create ? 2 : 1)) throw new BrowserCloudReadError('unsupported_history')
+    return result
+  }
+
+  async saveMaterial(edit: MaterialEdit, signal: AbortSignal) {
+    const operation = this.unlockedSync(signal), keys = this.keys!
+    edit = structuredClone(edit)
+    const current = () => { try { operation.check(); return true } catch { return false } }
+    const storage = await openBrowserReplayStorage(operation.scope, operation.signal, current)
+    try { await storage.publishMaterial(this.auth, keys, edit) } finally { await storage.close() }
+    const result = await this.readRecoveryProject(edit.projectId, operation.signal)
+    const verified = await openBrowserReplayStorage(operation.scope, operation.signal, current)
+    try {
+      const snapshot = await verified.read()
+      const row = snapshot.rows.find(value => value.event_id === edit.eventId)
+      if (!current() || !row || row.state !== (edit.kind === 'note' ? 'content_note_proven' : edit.kind + '_proven') || row.server_sequence !== edit.cursor + 1
+        || result.cursor !== snapshot.manifest?.applied_cursor || JSON.parse(row.wire_item).event.device_id !== operation.scope.deviceId)
+        throw new BrowserCloudReadError('unsupported_history')
+    } finally { await verified.close() }
+    return result
   }
 
   async progressWriteReady(signal: AbortSignal): Promise<boolean> {

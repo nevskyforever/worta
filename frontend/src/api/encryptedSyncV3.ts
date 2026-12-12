@@ -87,6 +87,7 @@ export function encodeV3MetadataPush(deviceId: string, items: readonly V3Metadat
 export function encodeV3MapPush(deviceId: string, items: readonly V3MetadataPushItem[]): string {
   return encodeV3ProjectPush(deviceId, items, true)
 }
+export function encodeV3NotePush(deviceId:string,items:readonly V3MetadataPushItem[]):string{return encodeV3ProjectPush(deviceId,items,'note')}
 export function encodeV3DocumentPush(deviceId:string,items:readonly V3MetadataPushItem[]):string{return encodeV3ProjectPush(deviceId,items,'document')}
 function encodeV3ProjectPush(deviceId: string, items: readonly V3MetadataPushItem[], maps: boolean | 'note' | 'document' | 'progress' | 'project_game'): string {
   if (!UUID.test(deviceId) || !items.length || items.length > 100) fail()
@@ -214,13 +215,22 @@ export const encryptedSyncV3Api = {
   }),
   pushMaps:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>apiRequest<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3MapPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   pushProgress:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>apiRequest<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3ProgressPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  async materialCapabilities(token: string, signal: AbortSignal) {
+    const value = await apiRequest<unknown>('/api/v3/sync/encrypted/workspace/materials', { headers: headers(token), signal })
+    if (!exact(value, ['version', 'map', 'document', 'stage', 'note'])) fail()
+    const gate = value as {version: unknown; document: unknown; map: unknown; stage: unknown; note: unknown}
+    return { note: gate.version === 1 && gate.note === true, stage: gate.version === 1 && gate.stage === true, document: gate.version === 1 && gate.document === true, map: gate.version === 1 && gate.map === true }
+  },
   async pushWorkspace(token: string, deviceId: string, items: readonly V3MetadataPushItem[],
     snapshot: { cursor: number; epoch: number; parentId: string | null }, signal: AbortSignal): Promise<V3PushResponse> {
     const { cursor, epoch, parentId } = snapshot
     const first = items[0]?.event ?? fail()
     if (!safe(cursor, 0) || !safe(epoch, 0) || (parentId !== null && !UUID.test(parentId))) fail()
     const pair = first.entity_type === 'stage' && first.revision === 1
-    if (items.length !== (pair ? 2 : 1) || pair && (items[1]?.event.entity_type !== 'stage_order'
+    const initial = first.entity_type === 'project_metadata' && first.revision > 1
+      && items[1]?.event.entity_type === 'stage' && items[2]?.event.entity_type === 'stage_order'
+      && items.slice(1).every(item => item.event.project_id === first.project_id && item.event.revision === 1)
+    if (items.length !== (initial ? 3 : pair ? 2 : 1) || pair && (items[1]?.event.entity_type !== 'stage_order'
       || items[1].event.project_id !== first.project_id)) fail()
     const family = first.entity_type
     const framed = family === 'map' || family === 'document' || family === 'note'
@@ -228,6 +238,8 @@ export const encryptedSyncV3Api = {
     const rawBody = encodeV3ProjectPush(deviceId, items, framed ? family === 'map' ? true : family : false)
     const query = new URLSearchParams({ expected_cursor: String(cursor), expected_epoch: String(epoch) })
     if (parentId !== null) query.set('workspace_parent', parentId)
+    if (family === 'stage' || family === 'stage_order' || family === 'project_metadata' && first.revision > 1) query.set('structure_version', '1')
+    if (framed) query.set('material_version', '1')
     const ids = items.map(item => item.event.event_id)
     const result = parsePush(await apiRequest<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,
       { method: 'POST', headers: headers(token), rawBody, signal }), ids)

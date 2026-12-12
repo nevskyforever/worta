@@ -13,6 +13,7 @@ const props = defineProps<{
   zoom?: number
   typewriterMode?: boolean
   readOnly?: boolean
+  cloud?: boolean
 }>()
 const emit = defineEmits<{
   update: [content: TiptapDocument]
@@ -52,7 +53,7 @@ const contentLayerStyle = computed(() => ({
 const editor = useEditor({
   content: props.initialContent,
   editable: !props.readOnly,
-  extensions: createDocumentEditorExtensions(props.readOnly),
+  extensions: createDocumentEditorExtensions(props.readOnly, props.cloud),
   editorProps: {
     attributes: {
       class: 'nf-editor-content',

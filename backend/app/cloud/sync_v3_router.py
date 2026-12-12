@@ -111,20 +111,36 @@ async def encrypted_push(http_request: Request,
     return await _push(http_request, current, session, web_progress=web_progress)
 
 
+@router.get('/workspace/materials')
+def material_capabilities(current: AuthenticatedUser = Depends(get_current_accepted_user),
+                          session: Session = Depends(get_cloud_session)) -> dict:
+    service = SyncService()
+    return {'version': 1, 'stage': service.stage_write_ready(session, current.user.id),
+            'note': service.content_note_gate(session, current.user.id)[0],
+            'document': service.document_gate(session, current.user.id)[0],
+            'map': service.map_gate(session, current.user.id)[0]}
+
+
 @router.post('/workspace/push', response_model=V3EncryptedSyncPushResponse, openapi_extra={
     'requestBody': {'required': True, 'content': {'application/json': {'schema': _PUSH_SCHEMA}}},
 })
 async def workspace_push(http_request: Request,
                          expected_cursor: int = Query(ge=0, le=9_007_199_254_740_991),
                          expected_epoch: int = Query(ge=0, le=9_007_199_254_740_991),
+                         structure_version: int | None = Query(default=None),
+                         material_version: int | None = Query(default=None),
                          workspace_parent: UUID | None = Query(default=None),
                          current: AuthenticatedUser = Depends(get_current_accepted_user),
                          session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
-    return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent))
+    if material_version not in (None, 1) or structure_version not in (None, 1):
+        raise _error(SyncProtocolError('workspace_parameters_invalid', 'Unsupported material version.', 422))
+    return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent),
+                       material=material_version == 1, structure=structure_version == 1)
 
 
 async def _push(http_request: Request, current: AuthenticatedUser, session: Session, *,
                 web_progress: tuple[int, int, UUID] | None = None,
+                material: bool = False, structure: bool = False,
                 workspace: tuple[int, int, UUID | None] | None = None) -> V3EncryptedSyncPushResponse:
     body = await _read_encrypted_push_body(http_request)
     try:
@@ -134,7 +150,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
     try:
         results, cursor = await run_in_threadpool(
             SyncService().push_encrypted, session, current.user.id, request.device_id,
-            request.items, transport_version=3, web_progress=web_progress, workspace=workspace,
+            request.items, transport_version=3, web_progress=web_progress, workspace=workspace, material=material, structure=structure,
         )
     except SyncProtocolError as error:
         raise _error(error) from None

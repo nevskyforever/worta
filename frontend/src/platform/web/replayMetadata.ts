@@ -156,7 +156,7 @@ export async function assertReplayHistoryAdmissible(snapshot: ReplaySnapshot, sc
 /** Force the genuine owner certificates over every retained applied row. */
 export async function reauthenticateReplayOwners(scope: BrowserSyncScope, snapshot: ReplaySnapshot, amk: AccountMasterKey,
   current: () => boolean, structural = true, notes: ReadonlySet<number> = new Set()): Promise<void> {
-  const inventory = { rows: snapshot.rows.filter(row => ['project_metadata', 'stage', 'stage_order'].includes(JSON.parse(row.wire_item).event.entity_type)), bindings: snapshot.bindings, owners: snapshot.owners, out: [], receipts: [], history: [],
+  const inventory = { rows: snapshot.rows.filter(row => ['project_metadata', 'stage', 'stage_order'].includes(JSON.parse(row.wire_item).event.entity_type)), bindings: snapshot.bindings, owners: snapshot.owners, out: snapshot.author?.out ?? [], receipts: snapshot.author?.receipts ?? [], history: [],
     cursor: { pull_cursor: snapshot.manifest!.receive_cursor, ack_cursor: 0, proven_prefix: 0, next_local_ordinal: 1 } }
   const meta = await prepareMetadataPrefix(scope, inventory, amk, current, true)
   const certificates = new Map<string, ReadonlySet<number>>([['applied', verifiedMetadataSequences(meta, scope, inventory)]])

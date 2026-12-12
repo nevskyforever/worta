@@ -9,7 +9,7 @@ type CloudReader = Pick<BrowserCloudAccountSession, 'readCloudProject' | 'readRe
 export async function readCloudWorkspaceProject(reader: CloudReader, projectId: string, signal: AbortSignal) {
   const metadata = await reader.readCloudProject(projectId, signal, 'recovery').catch(() => null)
   signal.throwIfAborted()
-  if (metadata?.empty) return { kind: 'empty' as const, metadata }
+  if (metadata?.empty || metadata?.structure && metadata.planHead) return { kind: 'webProject' as const, metadata }
   const project = await reader.readRecoveryProject(projectId, signal)
   return { kind: 'project' as const, project }
 }
@@ -37,14 +37,15 @@ const formatting: Record<string, RegExp> = {
   textAlign: /^(?:left|right|center|justify)$/,
 }
 
-export function cloudDocumentForReading(document: PortableDocument): TiptapDocument {
+export function cloudDocumentForReading(document: PortableDocument, inertLinks = false): TiptapDocument {
   // The recovery owner has already checked the portable document schema.
   // Construct a display copy without link actions or arbitrary DOM attributes.
   function nodeForReading(node: Record<string, unknown>): Record<string, unknown> {
     const result: Record<string, unknown> = { type: node.type }
     if (typeof node.text === 'string') result.text = node.text
     if (Array.isArray(node.content)) result.content = node.content.map(nodeForReading)
-    if (Array.isArray(node.marks)) result.marks = node.marks.filter(mark => mark.type !== 'link').map(nodeForReading)
+    if (Array.isArray(node.marks)) result.marks = node.marks.filter(mark => inertLinks || mark.type !== 'link').map(nodeForReading)
+    if (inertLinks && node.type === 'link') return { type: 'link', attrs: node.attrs }
     if (node.attrs && typeof node.attrs === 'object') {
       result.attrs = Object.fromEntries(Object.entries(node.attrs).filter(([key, value]) =>
         (key === 'level' || key === 'start') && Number.isSafeInteger(value)

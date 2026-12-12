@@ -26,7 +26,7 @@ import {openBrowserCanonicalObject} from './canonicalReaders'
 import {openNoteTransport} from './noteTransport'
 import {bindMixedV10Recovery,bindPostFMetadataRecovery} from './v10MixedRecovery'
 
-type Route='game'|'progress'|'map'|'document'|'metadata'|'stage'|'stage_order'|'legacy'|'content'|'content_self_echo'|'resolution'|'continuation'
+type Route='online_note'|'game'|'progress'|'map'|'document'|'metadata'|'stage'|'stage_order'|'legacy'|'content'|'content_self_echo'|'resolution'|'continuation'
 export interface RecoveryBlocker {
  sequence:number;kind:'missing_sequence'|'dependency_unavailable'|'unsupported_route'|'unsupported_generation'|'unresolved_fork'|'unqualified_family'|'budget_exhausted'
  retryable:boolean
@@ -147,14 +147,14 @@ export class BrowserV10Recovery {
       continue
      }
      if(e.entity_type==='map'){
-      if(!this.mapOwner||own||hasResolution(v)){block('unsupported_route');break}
+      if(!this.mapOwner||hasResolution(v)){block('unsupported_route');break}
       const outcome=await step(this.mapOwner.apply(row.server_sequence))
       if(outcome!=='applied')fail('stale_source')
       result.applied.push({sequence:row.server_sequence,route:'map',status:'applied'})
       continue
      }
      if(e.entity_type==='document'){
-      if(!this.documentOwner||own||hasResolution(v)){block('unsupported_route');break}
+      if(!this.documentOwner||hasResolution(v)){block('unsupported_route');break}
       const outcome=await step(this.documentOwner.apply(row.server_sequence))
       if(outcome!=='applied')fail('stale_source')
       result.applied.push({sequence:row.server_sequence,route:'document',status:'applied'})
@@ -184,7 +184,10 @@ export class BrowserV10Recovery {
        if(hasResolution(v)&&!this.ownerTransaction){block('unsupported_generation');break} // Dormant legacy contract stays frozen.
        route='resolution'
       }else if(own){
-       route='content_self_echo'
+       route=!hasResolution(v)&&v.receipts.some(raw=>{
+        const receipt=raw as {event_id:string;record_version:number}
+        return receipt.event_id===row.event_id&&receipt.record_version===1
+       })?'online_note':'content_self_echo'
       }else{
        const h=(classified as NoteSyncPlaintext).header
        if(hasResolution(v)){
@@ -194,7 +197,7 @@ export class BrowserV10Recovery {
        }else route=e.operation==='event'?'content':'legacy'
       }
      }else{
-      if(own){block('unsupported_route');break}
+      if(own && !['stage','stage_order'].includes(e.entity_type)){block('unsupported_route');break}
       if(hasResolution(v)){block('unsupported_route');break}
       if(e.entity_type==='project_metadata')route='metadata'
       else if(e.entity_type==='stage')route='stage'
@@ -212,6 +215,8 @@ export class BrowserV10Recovery {
       let status:'applied'|'conflict_preserved'='applied'
       if(route==='resolution'){
        const p=await step(hasResolution(v)?planner.prepareSuccessor(s,row.server_sequence):planner.prepare(s,row.server_sequence));await commit(resolution.prepare(p.token),t=>resolution.commit(t))
+      }else if(route==='online_note'){
+       await commit(legacy.prepareOnline(s,row.server_sequence),t=>legacy.commit(t))
       }else if(route==='content_self_echo'){
        const token=await step(contentAuthority.prepareEcho(s,row.server_sequence))
        if(!token)fail('unsupported_local_source')

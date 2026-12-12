@@ -1,3 +1,4 @@
+import { materialPublication } from './materialPublication'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp';
 import type { NormalUserAuthRuntime } from '@/auth/userAuth';
 import type { AuthoritativeAccountBinding } from '@/auth/accountBinding';
@@ -11,7 +12,7 @@ import { prepareMetadataPrefix, verifiedMetadataSequences, type VerifiedMetadata
 import { validateBrowserMetadataHead } from './metadataApplyRecords';
 import { stageOwnerId, validateStageProof, validateStageHead, type BrowserStageProof, type BrowserStageHead } from './stageRecords';
 import { validateBrowserProjectBinding } from './projectBindings';
-import { immutableWireIdentity, snapshotBrowserSyncScope, validateBrowserInboxRecord, readBrowserSyncCursor, type BrowserSyncScope, type BrowserSyncTransaction, type BrowserInboxRecord } from './syncDurability';
+import { validateBrowserStoredUploadPair, immutableWireIdentity, snapshotBrowserSyncScope, validateBrowserInboxRecord, readBrowserSyncCursor, type BrowserSyncScope, type BrowserSyncTransaction, type BrowserInboxRecord } from './syncDurability';
 import { PREFIX_STORES, type BrowserPrefixInventory } from './provenPrefixRecords';
 const same = (a: unknown, b: unknown) => immutableWireIdentity(a) === immutableWireIdentity(b);
 function fail(code: 'closed' | 'corrupt_record' | 'stale_authority' | 'ineligible_lineage' | 'missing_history' | 'metadata_conflict' | 'self_echo_unavailable' | 'unsupported_local_source' | 'stage_tombstone_child_manifest_incomplete' = 'corrupt_record'): never {
@@ -52,15 +53,16 @@ async function open(scope: BrowserSyncScope, row: BrowserInboxRecord, amk: Accou
     ciphertext.fill(0);
   }
 }
-async function proofFor(scope: BrowserSyncScope, row: BrowserInboxRecord, e: StructuralEvent): Promise<BrowserStageProof> {
+async function proofFor(scope: BrowserSyncScope, v: BrowserPrefixInventory, row: BrowserInboxRecord, e: StructuralEvent): Promise<BrowserStageProof> {
   const h = e.header, w = JSON.parse(row.wire_item).event;
   if (h.entity_type !== 'stage' || !['create', 'update', 'delete'].includes(h.operation))
     fail('unsupported_local_source');
   // Native receiver validation: a tombstone carries no value and equals its header time.
   if (h.operation === 'delete' && (e.stage !== null || e.deleted_at !== h.updated_at))
     fail();
-  if (h.device_id === scope.deviceId)
-    fail('self_echo_unavailable');
+  if (h.device_id === scope.deviceId) {
+    try { await materialPublication(scope, v, row.wire_item) } catch { fail('self_echo_unavailable') }
+  }
   if (h.account_id !== scope.canonicalUserId || h.project_id !== w.project_id || h.entity_id !== w.entity_id || h.device_id !== w.device_id || h.event_id !== row.event_id || h.revision !== w.revision || h.updated_at !== canonicalizeSyncTimestamp(w.updated_at) || (h.operation === 'delete' ? e.deleted_at !== canonicalizeSyncTimestamp(w.deleted_at) : e.deleted_at !== w.deleted_at) || w.operation !== (h.operation === 'delete' ? 'delete' : 'upsert'))
     fail();
   return validateStageProof({ record_version: 1, owner_kind: 'stage', account_id: scope.accountId, project_id: h.project_id, stage_id: h.entity_id, bootstrap_id: h.bootstrap_id, event_id: h.event_id, source_device_id: h.device_id, server_sequence: row.server_sequence, operation: h.operation, revision: h.revision, generation: h.generation, parent_event_ids: h.parent_event_ids, metadata_event_id: h.metadata_event_id, codec_version: e.version, protocol_version: 3, wire_digest: await structuralWireDigest(row), reference: w }, scope);
@@ -80,15 +82,13 @@ export function structuralMetadataDependency(scope: BrowserSyncScope, v: Browser
   const head = validateBrowserMetadataHead(raw, scope), ref = head.history.find(r => r.event_id === p.metadata_event_id), tip = head.history.find(r => r.event_id === head.tip_event_ids[0]);
   if (head.bootstrap_id !== p.bootstrap_id || !ref || ref.operation === 'delete' || !verifiedMetadataSequences(cert, scope, v).has(ref.server_sequence) || active && (!tip || head.tip_event_ids.length !== 1 || tip.operation === 'delete'))
     fail('missing_history');
-  if (v.out.some(r => JSON.parse((r as {
-    raw_body: string;
-  }).raw_body).items.some((i: {
-    event: {
-      entity_type: string;
-      project_id: string;
-      entity_id: string;
-    };
-  }) => i.event.entity_type === entityType && i.event.project_id === p.project_id && i.event.entity_id === p.stage_id)))
+  if (v.out.some(raw => {
+    const item = raw as { raw_body: string; event_id: string }
+    const event = JSON.parse(item.raw_body).items[0].event
+    if (event.entity_type !== entityType || event.project_id !== p.project_id || event.entity_id !== p.stage_id) return false
+    const receipt = v.receipts.find(value => (value as {event_id:string}).event_id === item.event_id)
+    return !receipt || validateBrowserStoredUploadPair(raw, receipt, scope).state !== 'accepted'
+  }))
     fail('metadata_conflict');
 }
 export interface VerifiedStagePrefix {
@@ -123,9 +123,9 @@ export async function prepareStagePrefix(scope: BrowserSyncScope, v: BrowserPref
       for (const p of h.history) {
         structuralMetadataDependency(scope, v, p, meta, decrypt);
         const row = v.rows.map(r => validateBrowserInboxRecord(r, scope)).find(r => r.event_id === p.event_id);
-        if (!row || row.state !== 'stage_proven' || !same(row.stage_proof, p) || p.source_device_id === scope.deviceId || await structuralWireDigest(row) !== p.wire_digest)
+        if (!row || row.state !== 'stage_proven' || !same(row.stage_proof, p) || await structuralWireDigest(row) !== p.wire_digest)
           fail();
-        if (decrypt && !same(await proofFor(scope, row, await open(scope, row, amk)), p))
+        if ((decrypt || p.source_device_id === scope.deviceId) && !same(await proofFor(scope, v, row, await open(scope, row, amk)), p))
           fail();
       }
     }
@@ -183,7 +183,7 @@ export class BrowserStageRuntime {
       fail('missing_history');
     const incoming = row!;
     return lease.use(async (amk) => {
-      const proof = await proofFor(scope, incoming, await open(scope, incoming, amk)), meta = await prepareMetadataPrefix(scope, v, amk, current, true);
+      const proof = await proofFor(scope, v, incoming, await open(scope, incoming, amk)), meta = await prepareMetadataPrefix(scope, v, amk, current, true);
       structuralMetadataDependency(scope, v, proof, meta, incoming.state !== 'stage_proven');
       const raw = v.owners.find(h => (h as {
         owner_kind: string;

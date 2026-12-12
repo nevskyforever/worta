@@ -541,6 +541,11 @@ class SyncService:
                 and device.map_codec_version == 1 and device.map_reader_version == 1
                 and device.map_compression_zero)
 
+    def stage_write_ready(self, session: Session, user_id: object) -> bool:
+        devices = session.scalars(select(SyncDevice).where(SyncDevice.user_id == user_id)).all()
+        mode, _ = self.capabilities(session, user_id)
+        return bool(devices) and mode == 3 and all(device.reader_transport_version == 3 for device in devices)
+
     def map_gate(self, session: Session, user_id: object) -> tuple[bool, int]:
         devices = session.scalars(select(SyncDevice).where(SyncDevice.user_id == user_id)).all()
         missing = sum(not self.map_reader_ready(device) for device in devices)
@@ -778,6 +783,7 @@ class SyncService:
     def push_encrypted(self, session: Session, user_id: object, device_id: object,
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
+                       material: bool = False, structure: bool = False,
                        workspace: tuple[int, int, object | None] | None = None,
                        web_progress: tuple[int, int, object] | None = None) -> tuple[list[SyncPushResult], int]:
         try:
@@ -786,8 +792,24 @@ class SyncService:
                 if isinstance(item.event, AccountSyncEventEnvelope) and item.event.canonical_user_id != user_id:
                     raise SyncProtocolError('account_scope_rejected', 'Account scope does not match authenticated identity.', 403)
             self._validate_encrypted_batch(items, transport_version=transport_version)
+            if material and (workspace is None or len(items) != 1
+                             or items[0].event.entity_type not in ('document', 'map', 'note')
+                             or items[0].event.operation != 'event'):
+                raise SyncProtocolError('workspace_scope_invalid', 'Expected one encrypted material.', 422)
+            # The first stage also enables stages in the encrypted project settings.
+            first_stage = (structure and len(items) == 3
+                           and [row.event.entity_type for row in items] == ['project_metadata', 'stage', 'stage_order']
+                           and all(row.event.project_id == items[0].event.project_id and row.event.revision == 1
+                                   for row in items[1:]))
+            if structure and (workspace is None or material or not items or any(
+                    (item.event.entity_type not in ('stage', 'stage_order') and not (
+                        (len(items) == 1 or first_stage) and item.event.entity_type == 'project_metadata'
+                        and item.event.revision > 1 and item.event.entity_id == item.event.project_id))
+                    or item.event.operation != 'upsert'
+                    for item in items)):
+                raise SyncProtocolError('workspace_scope_invalid', 'Expected a stage or project edit.', 422)
             if workspace is not None:
-                if transport_version != 3 or metadata_cover or web_progress is not None or len(items) not in (1, 2):
+                if transport_version != 3 or metadata_cover or web_progress is not None or (not first_stage and len(items) not in (1, 2)):
                     raise SyncProtocolError('workspace_scope_invalid', 'Expected one workspace edit.', 422)
                 event = items[0].event
                 creates_stage = event.entity_type == 'stage' and event.revision == 1
@@ -807,7 +829,10 @@ class SyncService:
                 state = self._sync.ensure_user_state(session, user_id, lock=True)
                 # Online Web Progress does not enroll a reader, grant pull/ACK,
                 # or change the device set that the ordinary gates protect.
-                if web_progress is None:
+                # A scoped online material write has the same account lock,
+                # active project, mode, reader and snapshot checks as below.
+                # It never grants device registration, pull or ACK authority.
+                if web_progress is None and not material and not structure:
                     device = self._registered_device(session, user_id, device_id)
                     device.last_seen_at = utc_now()
                 if metadata_cover and (transport_version != 3 or any(item.event.entity_type != 'project_metadata' for item in items)
@@ -828,6 +853,8 @@ class SyncService:
                 if any(item.event.entity_type == 'note' and item.event.operation == 'event' for item in items):
                     if not self.content_note_gate(session, user_id)[0]:
                         raise SyncProtocolError('content_note_readers_not_ready', 'Registered devices must support Note readers.', 409)
+                if structure and not self.stage_write_ready(session, user_id):
+                    raise SyncProtocolError('stage_readers_not_ready', 'Stage readers are unavailable.', 409)
                 if workspace is not None:
                     existing_count = sum(self._sync.event(session, user_id, item.event.event_id) is not None
                                          for item in items)
@@ -858,12 +885,25 @@ class SyncService:
                         parent_id = None if creates_stage and event.entity_type == 'stage' else workspace[2]
                         if project is None or project.bootstrap_state != 'active':
                             raise SyncProtocolError('cloud_project_not_enabled', 'Cloud project is not active.', 409)
+                        if structure and event.entity_type == 'project_metadata':
+                            genesis = session.scalar(select(SyncEvent).where(
+                                SyncEvent.user_id == user_id, SyncEvent.project_id == event.project_id,
+                            ).order_by(SyncEvent.server_sequence).limit(1))
+                            if (not genesis or project.initial_event_count != 1
+                                    or project.initial_max_server_sequence != genesis.server_sequence
+                                    or genesis.entity_type != 'project_metadata' or genesis.revision != 1
+                                    or genesis.device_id != project.bootstrap_device_id):
+                                raise SyncProtocolError('workspace_parent_changed', 'Missing project bootstrap.', 409)
+                        if first_stage and event.entity_type != 'project_metadata':
+                            parent_id = None
                         latest = session.scalar(select(SyncEvent).where(
                             SyncEvent.user_id == user_id,
                             SyncEvent.project_id == event.project_id,
                             SyncEvent.entity_type == event.entity_type,
                             SyncEvent.entity_id == event.entity_id,
                         ).order_by(SyncEvent.server_sequence.desc()).limit(1))
+                        if structure and not first_stage and latest is None and (event.entity_type != 'stage' or not creates_stage):
+                            raise SyncProtocolError('workspace_parent_changed', 'Missing stage history.', 409)
                         if (parent_id != (latest.event_id if latest else None)
                                 or event.revision != (latest.revision + 1 if latest else 1)):
                             raise SyncProtocolError('workspace_parent_changed', 'Workspace parent changed.', 409)

@@ -1,3 +1,4 @@
+import { materialPublication } from './materialPublication'
 import { encryptObjectBytes, decryptObjectBytes, type AccountMasterKey } from '@/crypto'
 import { encodeBase64Url, decodeBase64Url } from '@/api/base64url'
 import { canonical } from '@/cloud/projectMetadataCodec'
@@ -17,7 +18,7 @@ export async function commitMapEvent(transaction: BrowserSyncTransaction, scope:
   const plan = inspectPreparedMapEvent(token, scope, expected), h = plan.event.header
   const ledger: MapGenesisLedger = { account_id: scope.accountId, device_id: scope.deviceId, project_id: h.project_id,
     entity_id: h.entity_id, event_id: h.event_id, server_sequence: plan.serverSequence, outcome: 'applied', wire_item: plan.wireItem }
-  const bytes = new TextEncoder().encode(canonical({ map: plan.projection, event_id: h.event_id, server_sequence: plan.serverSequence }))
+  const bytes = new TextEncoder().encode(canonical({ ...await materialPublication(scope, expected, plan.wireItem), map: plan.projection, event_id: h.event_id, server_sequence: plan.serverSequence }))
   let projection: MapProjection
   try {
     const sealed = await encryptObjectBytes(amk, { userId: scope.canonicalUserId, projectId: h.project_id, entityId: h.entity_id, entityType: 'map' }, bytes)
@@ -84,7 +85,7 @@ export async function authenticateMapProjection(scope: BrowserSyncScope, token: 
   let bytes: Uint8Array | undefined
   try {
     bytes = await decryptObjectBytes(amk, { userId: scope.canonicalUserId, projectId: h.project_id, entityId: h.entity_id, entityType: 'map' }, { ...projection.envelope, nonce, ciphertext })
-    if (new TextDecoder('utf-8', { fatal: true }).decode(bytes) !== canonical({ map: plan.projection, event_id: h.event_id, server_sequence: plan.serverSequence })) fail()
+    if (new TextDecoder('utf-8', { fatal: true }).decode(bytes) !== canonical({ ...await materialPublication(scope, inventory, plan.wireItem), map: plan.projection, event_id: h.event_id, server_sequence: plan.serverSequence })) fail()
     inspectPreparedMapEvent(token, scope, inventory)
     return structuredClone(plan.projection)
   } finally { nonce.fill(0); ciphertext.fill(0); bytes?.fill(0) }

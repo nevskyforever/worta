@@ -401,29 +401,34 @@ export function scheduleReplaySnapshot(tx: IDBTransaction, s: BrowserSyncScope, 
       const authorActive=counts.some(r=>r.result.length),author={out:counts[0]!.result,receipts:counts[1]!.result,intents:counts[2]!.result}
       const authority=inspectContentAuthorityInventory(s,{...author,history:future,rows,bindings:imported,localNotes:notes,cursor:checkpoint})
       const authored=authority.candidates.sort((a,b)=>a.header.revision-b.header.revision),authorMutations=authored.length+authority.intents.filter(i=>i.record_version===2).length
-      const progressOut = authority.out.filter(row => JSON.parse(row.raw_body).items[0].event.entity_type === 'progress')
-      const progressIds = new Set(progressOut.map(row => row.event_id))
+      const framedOut = authority.out.filter(row => {
+        const event = JSON.parse(row.raw_body).items[0].event
+        if (event.entity_type === 'note') return event.operation === 'event' && !closed && !authored.length
+          && !author.intents.length && !future.some(r => r.record_kind === 'group')
+        return ['progress', 'document', 'map', 'stage', 'stage_order'].includes(event.entity_type)
+      })
+      const framedIds = new Set(framedOut.map(row => row.event_id))
       for (const row of rows) {
         const descriptor = JSON.parse(row.wire_item).event
-        if (descriptor.entity_type !== 'progress' || descriptor.device_id !== s.deviceId) continue
-        const outbound = progressOut.find(value => value.event_id === row.event_id)
+        if (!(framedIds.has(row.event_id) || ['progress', 'document', 'map', 'stage', 'stage_order'].includes(descriptor.entity_type)) || descriptor.device_id !== s.deviceId) continue
+        const outbound = framedOut.find(value => value.event_id === row.event_id)
         const receipt = author.receipts.find((value: {event_id: string}) => value.event_id === row.event_id)
         const evidence = validateBrowserRetainedHistory(s, descriptor, outbound, receipt, row)
         if (!evidence.outbox || !evidence.receipt || !evidence.inbox) fail()
       }
-      const resolutionsOut=authority.out.filter(o=>!progressIds.has(o.event_id)&&!authored.some(c=>c.event_id===o.event_id))
-      if (progressOut.length) {
+      const resolutionsOut=authority.out.filter(o=>!framedIds.has(o.event_id)&&!authored.some(c=>c.event_id===o.event_id))
+      if (framedOut.length) {
         const allocated = [...authority.out, ...authority.intents].sort((a, b) => a.local_ordinal - b.local_ordinal)
         if (allocated.some((row, index) => row.local_ordinal !== index + 1)
           || checkpoint.next_local_ordinal !== allocated.length + 1) fail()
       }
-      const noteAuthorActive = authority.out.length !== progressOut.length || author.intents.length > 0
+      const noteAuthorActive = authority.out.length !== framedOut.length || author.intents.length > 0
       for(const o of resolutionsOut){const e=JSON.parse(o.raw_body).items[0].event,root=resolutions.find(r=>r.event_id===o.event_id),group=future.find(g=>g.record_kind==='group'&&g.project_id===e.project_id&&g.note_id===e.entity_id&&e.revision===g.tip_revision+1)
         if(o.protocol_version!==3||e.entity_type!=='note'||e.operation!=='event'||!group||!root&&future.some(t=>t.record_kind==='group_transition'&&t.group_id===(group as any).group_id)||root&&root.source_device_id!==s.deviceId)fail()
         const row=rows.find(r=>r.event_id===o.event_id)
         if(row){const w=JSON.parse(row.wire_item),{device_id,server_sequence,...event}=w.event,receipt=author.receipts.find((r:any)=>r.event_id===o.event_id) as any;if(device_id!==s.deviceId||!receipt||receipt.record_version!==1||receipt.server_sequence!==server_sequence||!replaySame({event,object:w.object},JSON.parse(o.raw_body).items[0]))fail()}
       }
-      if(authorActive&&(version!==6||authority.out.length!==authored.length+resolutionsOut.length+progressOut.length||!closed&&(authored.length||author.intents.length)||authority.intents.some(i=>i.record_version!==2)||authored.some(c=>!closed||c.header.revision<=closed.header.revision||c.project_id!==closed.project_id||c.note_id!==closed.note_id||c.bootstrap_id!==closed.bootstrap_id)))fail()
+      if(authorActive&&(version!==6||authority.out.length!==authored.length+resolutionsOut.length+framedOut.length||!closed&&(authored.length||author.intents.length)||authority.intents.some(i=>i.record_version!==2)||authored.some(c=>!closed||c.header.revision<=closed.header.revision||c.project_id!==closed.project_id||c.note_id!==closed.note_id||c.bootstrap_id!==closed.bootstrap_id)))fail()
 
 
       const successors = closed ? rows.filter(r => r.server_sequence > closed.server_sequence) : []
@@ -516,7 +521,7 @@ export function scheduleReplaySnapshot(tx: IDBTransaction, s: BrowserSyncScope, 
             || (!contentGenesis && (isInitial ? !!previous || p.header.revision !== 1 || p.mutation !== 'create' || p.header.parent_event_id !== null
               : !previous || replayNoteOutcome(previous).mutation === 'delete' || !['update', 'delete'].includes(p.mutation)
                 || p.header.revision !== replayNoteOutcome(previous).header.revision + 1 || p.header.parent_event_id !== previous.event_id))
-            || !candidate || candidate.record_version !== (row.state === 'content_note_proven' ? 2 : 1) || candidate.origin !== 'peer' || candidate.bootstrap_id !== seed.bootstrap_id
+            || !candidate || candidate.record_version !== (row.state === 'content_note_proven' ? 2 : 1) || candidate.origin !== (sourceDevice === s.deviceId && framedIds.has(row.event_id) ? 'online' : 'peer') || candidate.bootstrap_id !== seed.bootstrap_id
             || candidate.source_device_id !== sourceDevice || sourceSequence !== row.server_sequence
             || !replaySame(JSON.parse(candidate.wire_item), row.state === 'content_note_proven' ? retained : { event, object: retained.object })
             || !replaySame(candidate.header, p.header) || candidate.projection === null || candidate.projection_digest !== p.local_note_digest
@@ -586,10 +591,18 @@ export function scheduleReplaySnapshot(tx: IDBTransaction, s: BrowserSyncScope, 
         for (const proof of head.history) {
           const row = rows.find(value => value.event_id === proof.event_id)
           if (!row || !replaySame(replayAppliedProof(row), proof) || !['create', 'update'].includes(proof.operation)
-            || proof.protocol_version !== 3 || proof.source_device_id === s.deviceId) fail()
+            || proof.protocol_version !== 3 || proof.source_device_id === s.deviceId && !framedIds.has(proof.event_id)) fail()
         }
         const genesis = head.history.find(proof => proof.operation === 'create')
-        if (!genesis || genesis.source_device_id !== manifest!.anchor.registry.projects.find(record => record.project_id === project)?.origin_device_id) fail()
+        const registry = manifest!.anchor.registry.projects.find(record => record.project_id === project)
+        if (!genesis || !registry) fail()
+        if (genesis.source_device_id !== registry.origin_device_id) {
+          const following = rows.find(row => row.server_sequence === genesis.server_sequence + 1)
+          const order = following && JSON.parse(following.wire_item).event
+          if (head.owner_kind !== 'stage' || genesis.server_sequence <= (registry.initial_max_server_sequence ?? Infinity)
+            || order?.entity_type !== 'stage_order' || order.project_id !== project || order.device_id !== genesis.source_device_id
+            || order.operation !== 'upsert' || order.revision < 2) fail()
+        }
       }
       bytes += new TextEncoder().encode(JSON.stringify({ manifest, imported, heads, sources, notes, history: future,author,documents:documentReads.map(request=>request.result),games:gameReads.map(request=>request.result),progress:progressReads.map(request=>request.result),maps:mapReads.map(request=>request.result) })).length + REPLAY_LIMITS.controlReserveBytes
       if (manifest && (ciphertextBytes !== manifest.ciphertext_bytes || bytes > REPLAY_LIMITS.inventoryBytes)) fail()
@@ -700,7 +713,13 @@ export function assertReplayAuthorTransition(before:ReplaySnapshot,after:ReplayS
       ||!source||!updated||updated.source_revision!==source.source_revision+1||!replaySame(after.notes?.find(n=>n.note_id===i.note_id),i.snapshot)
       ||!replaySame(before.sources?.filter(n=>n!==source),after.sources?.filter(n=>n!==updated))
       ||!replaySame(before.notes?.filter(n=>n.note_id!==i.note_id),after.notes?.filter(n=>n.note_id!==i.note_id)))fail()
-  }else if(b.out.length===a.out.length+1){
+  }else if(b.out.length===a.out.length+1 || b.out.length===a.out.length+2){
+    if (b.out.length===a.out.length+2) {
+      const pair = b.out.filter(o => !a.out.some(v => replaySame(o,v))) as {raw_body:string;local_ordinal:number}[]
+      const [stage, order] = pair.sort((x,y)=>x.local_ordinal-y.local_ordinal).map(o=>JSON.parse(o.raw_body).items[0].event)
+      if (pair.length!==2 || stage.entity_type!=='stage' || stage.revision!==1 || order.entity_type!=='stage_order'
+        || stage.project_id!==order.project_id || !replaySame(old,next)) fail()
+    }
     const candidates=next.filter(r=>r.record_kind==='candidate'&&r.record_version===3&&!old.some(v=>replaySame(v,r)))
     if(!candidates.length){
       if(!replaySame(old,next)||!replaySame(a.receipts,b.receipts)||!replaySame(a.intents,b.intents)||!replaySame(before.sources,after.sources)||!replaySame(before.notes,after.notes)||a.out.some(o=>!b.out.some(v=>replaySame(o,v))))fail()

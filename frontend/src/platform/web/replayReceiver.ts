@@ -118,12 +118,12 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
           const heads = new Map<string, { event_id: string; revision: number }>()
           for (const row of previous.rows) {
             const event = JSON.parse(row.wire_item).event
-            if (event.entity_type === 'note' && row.state === 'content_note_proven') heads.set(JSON.stringify([event.project_id, event.entity_id]), event)
+            if (event.entity_type === 'note' && (row.state === 'content_note_proven' || row.state === 'note_proven')) heads.set(JSON.stringify([event.project_id, event.entity_id]), event)
           }
           let documentHead: DocumentEvent['header'] | undefined
           for (const item of page.items) {
             const event = item.event as V3Descriptor & { scope?: string }
-            if ('scope' in event && String(event.entity_type) !== 'account_game' || event.device_id === scope.deviceId && event.entity_type !== 'progress') fail('unsupported_history_family')
+            if ('scope' in event && String(event.entity_type) !== 'account_game' || event.device_id === scope.deviceId && !['progress', 'document', 'map', 'stage', 'stage_order', 'note'].includes(event.entity_type)) fail('unsupported_history_family')
             if (event.device_id === scope.deviceId) {
               const echo: BrowserReceivedInboxRecord = { record_version: 1, account_id: scope.accountId,
                 device_id: scope.deviceId, event_id: event.event_id, server_sequence: event.server_sequence,
@@ -149,7 +149,7 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
             if (['project_game','account_game'].includes(event.entity_type) && ['event','upsert'].includes(event.operation)) {
               await authenticateCanonicalWires([item]);continue
             }
-            if (event.entity_type === 'progress' && event.operation === 'event') {
+            if ((event.entity_type === 'progress' || event.device_id === scope.deviceId && event.entity_type !== 'note') && event.operation === 'event') {
               await authenticateCanonicalWires([item])
               continue
             }
@@ -252,8 +252,8 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
               const decoded = await openBrowserCanonicalObject(amk, { accountId: scope.canonicalUserId, projectId: event.project_id,
                 entityId: event.entity_id, entityType: 'note', eventId: event.event_id }, { ...object, nonce, ciphertext }) as ContentNoteEvent
               const header = decoded.event.header
-              if (!head || decoded.device_id !== event.device_id || decoded.event.version !== 1 || decoded.event.mutation !== 'update'
-                || header.parent_event_id !== head.event_id || header.revision !== head.revision + 1 || header.revision !== event.revision
+              if (decoded.device_id !== event.device_id || decoded.event.version !== 1 || decoded.event.mutation !== (head ? 'update' : 'create')
+                || header.parent_event_id !== (head?.event_id ?? null) || header.revision !== (head?.revision ?? 0) + 1 || header.revision !== event.revision
                 || canonicalizeSyncTimestamp(header.updated_at) !== canonicalizeSyncTimestamp(event.updated_at)) fail('invalid_history')
               heads.set(key, event)
             } finally { nonce.fill(0); ciphertext.fill(0) }

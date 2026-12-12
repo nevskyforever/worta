@@ -11,7 +11,7 @@ import { BrowserReplayError } from './replayRecords'
 import type { ReplaySnapshot } from './replayInventory'
 import type { BrowserSyncScope } from './syncDurability'
 
-export interface ReplayStageView { id: string; name: string; settings?: import('./progressView').ProgressSettings }
+export interface ReplayStageView { portable?: import('@/cloud/stageCodec').StagePortable; id: string; name: string; settings?: import('./progressView').ProgressSettings }
 
 /** Read names and order only from the exact owner-certified encrypted snapshot. */
 export async function readReplayStages(scope: BrowserSyncScope, snapshot: ReplaySnapshot, projectId: string,
@@ -19,7 +19,7 @@ export async function readReplayStages(scope: BrowserSyncScope, snapshot: Replay
   if (!snapshot.manifest || snapshot.manifest.applied_cursor !== snapshot.manifest.receive_cursor)
     throw new BrowserReplayError('unsupported_history')
   const inventory = { rows: snapshot.rows.filter(row => ['project_metadata', 'stage', 'stage_order'].includes(JSON.parse(row.wire_item).event.entity_type)),
-    bindings: snapshot.bindings, owners: snapshot.owners, out: [], receipts: [], history: [],
+    bindings: snapshot.bindings, owners: snapshot.owners, out: snapshot.author?.out ?? [], receipts: snapshot.author?.receipts ?? [], history: [],
     cursor: { pull_cursor: snapshot.manifest.receive_cursor, ack_cursor: 0, proven_prefix: 0, next_local_ordinal: 1 } }
   const meta = await prepareMetadataPrefix(scope, inventory, amk, current, true)
   const stages = stageSequences(await prepareStagePrefix(scope, inventory, amk, current, meta, true), scope, inventory)
@@ -46,7 +46,7 @@ export async function readReplayStages(scope: BrowserSyncScope, snapshot: Replay
     if (!head || head.tip_event_ids.length !== 1) throw new BrowserReplayError('unsupported_history')
     const event = await open(head.tip_event_ids[0]!)
     if (!event.stage) throw new BrowserReplayError('unsupported_history')
-    result.push({ id, name: event.stage.name, settings: { unit: event.stage.unit as import('@/cloud/progressCodec').ProgressFact['unit'], goal: event.stage.goal, infinite: event.stage.infinite, created_at: event.stage.created_at } })
+    result.push({ id, portable: event.stage, name: event.stage.name, settings: { unit: event.stage.unit as import('@/cloud/progressCodec').ProgressFact['unit'], goal: event.stage.goal, infinite: event.stage.infinite, created_at: event.stage.created_at } })
   }
   if (!current()) throw new BrowserReplayError('session_closed')
   return result

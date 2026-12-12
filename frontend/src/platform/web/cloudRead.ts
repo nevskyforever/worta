@@ -1,3 +1,4 @@
+import { appendWebStage, type WebStructure } from './webStructure'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
 import { encryptedSyncV3Api, isAccountItem, parseV3Pull } from '@/api/encryptedSyncV3'
@@ -15,11 +16,13 @@ export class BrowserCloudReadError extends Error {
   constructor(readonly code: string) { super(`browser_cloud_read_${code}`) }
 }
 export interface BrowserCloudProjectRead {
-  readonly kind: 'metadata_only'
+  readonly kind: 'metadata_only' | 'structure'
+  readonly structure?: WebStructure
   readonly projectId: string
   readonly metadata: ProjectMetadata
   readonly cursor: number
   readonly empty?: true
+  readonly planHead?: { header: ProjectMetadataEvent['header']; epoch: number }
   readonly ready: false
   readonly declarationAllowed: false
   readonly writerAuthorized: false
@@ -68,9 +71,11 @@ export async function readBrowserCloudProject(input: {
     if (selected.state !== 'active') fail('project_bootstrap_not_active')
     // Bound memory and full-account history work before fetching ciphertext.
     if (registry.current_cursor > 200) fail('history_limit')
+    const structures = new Map<string, WebStructure>()
+    const firstSequences = new Map<string, number>()
     const histories = new Map<string, ProjectMetadataEvent[]>()
     const ids = new Set<string>()
-    let cursor = 0, bytes = 0, selectedSequence = 0
+    let cursor = 0, bytes = 0
     await lease.use(async amk => {
       let more = true
       while (more) {
@@ -87,9 +92,20 @@ export async function readBrowserCloudProject(input: {
             // Fail the account read before selecting any project's projection.
             if (isAccountItem(item)) fail('unsupported_history_family')
             const e = item.event
-            if (e.entity_type !== 'project_metadata') fail('unsupported_history_family')
             const binding = registry.projects.find(project => project.project_id === e.project_id)
             if (!binding || binding.state !== 'active') fail('project_bootstrap_not_active')
+            if (e.entity_type !== 'project_metadata') {
+              const metadata = histories.get(e.project_id)?.at(-1)
+              if (input.delivery !== 'recovery' || !metadata?.metadata?.stages_enabled || metadata.version !== 1
+                || binding.initial_event_count !== 1 || (e.entity_type !== 'stage' && e.entity_type !== 'stage_order'))
+                fail('unsupported_history_family')
+              const structure = structures.get(e.project_id) ?? { stages: [], order: null }
+              await appendWebStage(amk, structure, metadata.header, e, item.object)
+              check()
+              structures.set(e.project_id, structure)
+              ids.add(e.event_id); cursor = e.server_sequence
+              continue
+            }
             const event = await openBrowserCanonicalObject(amk, { accountId: context.userId,
               projectId: e.project_id, entityId: e.entity_id, entityType: e.entity_type, eventId: e.event_id }, item.object) as ProjectMetadataEvent
             check()
@@ -102,7 +118,7 @@ export async function readBrowserCloudProject(input: {
             // Encrypted cover blob material/authentication remains a separate concern.
             const history = histories.get(e.project_id) ?? []
             history.push(event); histories.set(e.project_id, history)
-            if (e.project_id === projectId) selectedSequence = e.server_sequence
+            if (!firstSequences.has(e.project_id)) firstSequences.set(e.project_id, e.server_sequence)
             ids.add(e.event_id); cursor = e.server_sequence
           }
           if (page.next_cursor !== cursor || page.has_more && cursor >= registry.current_cursor) fail('server_changed')
@@ -114,6 +130,13 @@ export async function readBrowserCloudProject(input: {
     })
     check()
     if (cursor !== registry.current_cursor) fail('history_incomplete')
+    for (const [id, value] of structures) {
+      const first = histories.get(id)?.[0]?.header
+      const binding = registry.projects.find(project => project.project_id === id)
+      if (!first || first.operation !== 'create' || first.device_id !== binding?.origin_device_id
+        || binding.initial_max_server_sequence !== firstSequences.get(id) || !histories.get(id)?.at(-1)?.metadata?.stages_enabled
+        || !value.order || value.order.stage_ids?.length !== value.stages.length) fail('unsupported_history_family')
+    }
     const snapshots = new Map<string, ReturnType<typeof metadataImportSnapshot>>()
     for (const [id, history] of histories) {
       const bootstrap = registry.projects.find(project => project.project_id === id)!
@@ -129,15 +152,19 @@ export async function readBrowserCloudProject(input: {
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
     check()
     // Only the complete, stable account feed can prove that this bootstrap
-    // consists of a single Metadata Create and contains no project content.
+    // began with a single Metadata Create and has a linear metadata history.
     const history = histories.get(projectId)!
     const header = history[0]?.header
-    const empty = input.delivery === 'recovery' && history.length === 1 && header?.operation === 'create'
+    const structure = structures.get(projectId)
+    const webProject = input.delivery === 'recovery' && history.every((event, i) => !i || event.header.operation === 'update'
+      && event.header.parent_event_ids[0] === history[i-1]!.header.event_id) && header?.operation === 'create'
       && header.device_id === selected.origin_device_id && header.revision === 1 && header.generation === 1
       && header.parent_event_ids.length === 0 && selected.initial_event_count === 1
-      && selected.initial_max_server_sequence === selectedSequence
-    return { kind: 'metadata_only', projectId, metadata: structuredClone(snapshot.metadata), cursor,
-      ...(empty ? { empty: true as const } : {}),
+      && selected.initial_max_server_sequence === firstSequences.get(projectId)
+    return { kind: structure ? 'structure' : 'metadata_only', ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor,
+      ...(webProject ? { ...(!structure ? {empty: true as const} : {}), ...(history.at(-1)!.version === 1 ? {
+        planHead: { header: structuredClone(history.at(-1)!.header), epoch: mode.cutover_epoch },
+      } : {}) } : {}),
       ready: false, declarationAllowed: false, writerAuthorized: false }
   } catch (error) {
     check()

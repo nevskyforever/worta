@@ -1,4 +1,5 @@
 """Real Web UI opens one encrypted cloud project from the catalog."""
+from datetime import datetime, timezone
 import json
 import os
 import socket
@@ -95,6 +96,9 @@ def test_web_catalog_recovery_http(cloud_client, tmp_path):
     with sqlite3.connect(db) as connection:
         expected_content = json.loads(connection.execute("SELECT payload_json FROM notes WHERE id='native-note'").fetchone()[0])["content"]
 
+    from test_cloud_c18_map_gate import map_capabilities
+    assert client.put('/api/v3/sync/encrypted/map-reader-capabilities', headers=headers,
+                      json=map_capabilities(identity['device_id'])).status_code == 204
     support_documents(client, headers, identity['device_id'])
     manuscript = 'Formatted manuscript from Desktop'
     text_node = {'type': 'text', 'text': manuscript, 'marks': [{'type': 'bold'},
@@ -125,6 +129,39 @@ def test_web_catalog_recovery_http(cloud_client, tmp_path):
     document(tmp_path, db, identity, user, 'begin')
     assert len(emit_documents(client, tmp_path, token, db, identity, user, amk)) == 1
     run_browser(client, tmp_path, {**browser_project, "manuscript": updated_manuscript, "reload": True})
+
+    # Consume the exact Web ciphertext with the native owners in server order.
+    from test_cloud_c18_map_acceptance import maps
+    with sqlite3.connect(db) as connection:
+        cursor = connection.execute('SELECT pull_cursor FROM cloud_sync_state').fetchone()[0]
+    page = client.get('/api/v3/sync/encrypted/pull', headers=headers, params={
+        'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': identity['device_id'], 'since': cursor,
+    }).json()
+    assert [item['event']['entity_type'] for item in page['items']] == ['document'] * 4 + ['map'] * 2 + ['stage', 'stage_order', 'stage', 'note', 'note']
+    for item in page['items'][:6]:
+        row = dict(item['event'])
+        kind = row['entity_type']
+        opened = _crypto_bridge(tmp_path, dict(action=kind + '_open', canonical_user_id=user, amk=amk, item=item))
+        row['source_device_id'] = row.pop('device_id')
+        row['envelope'] = item['object']
+        row['updated_at'] = datetime.fromisoformat(row['updated_at']).astimezone(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+        command = dict(account_id=identity['local_account_id'], device_id=identity['device_id'], canonical_user_id=user,
+                       expected_cursor=cursor, next_cursor=row['server_sequence'], has_more=False, items=[row])
+        owner = document if kind == 'document' else maps
+        assert owner(tmp_path, db, identity, user, 'receive', command=command, opened=opened) == 'applied'
+        cursor = row['server_sequence']
+    with sqlite3.connect(db) as connection:
+        manuscript = connection.execute('SELECT content_json FROM documents WHERE project_id=? AND stage_id IS NULL', (PROJECT_ID,)).fetchone()
+        assert 'Web revision' in manuscript[0]
+        stage_document = connection.execute("SELECT content_json FROM documents WHERE project_id=? AND stage_id='S1'", (PROJECT_ID,)).fetchone()
+        assert updated_manuscript in stage_document[0] and 'https://example.invalid/private' in stage_document[0]
+        mindmap = connection.execute('SELECT snapshot_json FROM cloud_map_projection WHERE project_id=?', (PROJECT_ID,)).fetchone()
+        assert json.loads(mindmap[0])['data']['nodeData']['topic'] == 'Web revision'
+    pull_structure(client, tmp_path, token, db, identity, user, amk, limit=3)
+    receive(client, tmp_path, token, db, identity, user, amk)
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT name,goal FROM stages WHERE id != 'S1'").fetchall() == [('Revised stage', 12345)]
+        assert any(json.loads(row[0]).get("content") == "Updated note body" for row in connection.execute("SELECT payload_json FROM notes"))
 
 
 def test_web_created_empty_project_reopens_in_fresh_browser(cloud_client, tmp_path):

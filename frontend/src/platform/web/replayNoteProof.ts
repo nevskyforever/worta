@@ -1,3 +1,4 @@
+import { materialPublication } from './materialPublication'
 import { authenticateContinuationHistory, verifyContinuationSources } from './resolutionHistorical'
 import { authenticateResolutionHistory } from './resolutionAuthentication'
 import { verifyStoredContentNoteProof } from './contentNoteProof'
@@ -40,7 +41,10 @@ export async function reauthenticateReplayNotes(scope: BrowserSyncScope, snapsho
     if (row.state === 'content_note_proven') await verifyStoredContentNoteProof(scope, amk, row, replayOrdinaryHistory(snapshot.noteHistory ?? []))
     else await verifyStoredNoteProof(scope, amk, row)
     const candidate = snapshot.noteHistory?.find((record): record is BrowserNoteCandidate => record.record_kind === 'candidate' && record.event_id === row.event_id)
-    if (!candidate || candidate.record_version !== (row.state === 'content_note_proven' ? 2 : 1) || candidate.origin !== 'peer'
+    if (proof.reference.device_id === scope.deviceId) await materialPublication(scope, {
+      rows: snapshot.rows, out: snapshot.author?.out ?? [], receipts: snapshot.author?.receipts ?? [],
+    }, row.wire_item)
+    if (!candidate || candidate.record_version !== (row.state === 'content_note_proven' ? 2 : 1) || candidate.origin !== (proof.reference.device_id === scope.deviceId ? 'online' : 'peer')
       || await noteProofDigest(candidate.projection) !== proof.local_note_digest) throw new BrowserReplayError('note_proof_reauthentication_failed')
     await openHistoryCandidate(scope, candidate, amk)
     sequences.add(row.server_sequence)

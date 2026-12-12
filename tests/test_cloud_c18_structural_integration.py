@@ -38,9 +38,9 @@ def publish_pending(client,tmp,token,path,identity,user,amk,lose_response=False,
     return [row['event'] for row in pending]
 
 
-def pull_structure(client,tmp,token,path,identity,user,amk):
+def pull_structure(client,tmp,token,path,identity,user,amk,limit=100):
     with sqlite3.connect(path) as db:cursor=db.execute('SELECT pull_cursor FROM cloud_sync_state').fetchone()[0]
-    response=client.get('/api/v3/sync/encrypted/pull',headers=_headers(token),params=dict(device_id=identity['device_id'],since=cursor,limit=100,protocol_version=3,encrypted_sync_version=3));assert response.status_code==200,response.text
+    response=client.get('/api/v3/sync/encrypted/pull',headers=_headers(token),params=dict(device_id=identity['device_id'],since=cursor,limit=limit,protocol_version=3,encrypted_sync_version=3));assert response.status_code==200,response.text
     page=response.json();rows=[]
     for item in page['items']:
         row=dict(item['event']);row['source_device_id']=row.pop('device_id');row['envelope']=item['object']

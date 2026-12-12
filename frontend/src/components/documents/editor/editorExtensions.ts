@@ -1,4 +1,4 @@
-import { Extension } from '@tiptap/core'
+import { Extension, Mark } from '@tiptap/core'
 import Color from '@tiptap/extension-color'
 import FontFamily from '@tiptap/extension-font-family'
 import Highlight from '@tiptap/extension-highlight'
@@ -17,11 +17,20 @@ const InsertTab = Extension.create({
   },
 })
 
-export function createDocumentEditorExtensions(readOnly = false) {
+// Preserve authenticated links as inert marks while editing cloud text.
+const CloudLink = Mark.create({
+  name: 'link',
+  addAttributes: () => ({ href: {}, target: {}, rel: {}, class: {} }),
+  renderHTML: () => ['span', 0],
+})
+
+export function createDocumentEditorExtensions(readOnly = false, cloud = false) {
   return [
     StarterKit.configure({
+      ...(cloud ? { link: false as const } : {}),
       heading: { levels: [1, 2, 3, 4, 5, 6] },
     }),
+    ...(cloud ? [CloudLink] : []),
     TextStyle,
     FontFamily,
     FontSize,
