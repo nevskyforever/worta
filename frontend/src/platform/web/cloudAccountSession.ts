@@ -294,6 +294,8 @@ export class BrowserCloudAccountSession {
       const row = read.structure?.stages.find(value => value.header.entity_id === edit.stageId)
       return row?.header.event_id === edit.eventId && row.header.device_id === operation.scope.deviceId
         && row.stage?.name === edit.name.trim() && row.stage.goal === edit.goal && row.stage.deadline === edit.deadline
+        && (!edit.options || (row.stage.work_method === edit.options.work_method
+          && row.stage.streak_enabled === edit.options.streak_enabled && row.stage.auto_freeze === edit.options.auto_freeze))
         && row.stage.personal_goal === edit.personalGoal && (!edit.create || read.structure?.order?.header.event_id === edit.orderEventId)
     }
     if (matches(current)) return current
@@ -383,6 +385,8 @@ export class BrowserCloudAccountSession {
     } finally { await verified.close() }
     const stage = result.stages.find(value => value.id === edit.stageId)
     if (!current() || stage?.name !== edit.name.trim() || stage.settings?.goal !== edit.goal
+      || (edit.options && (stage.portable?.work_method !== edit.options.work_method
+        || stage.portable.streak_enabled !== edit.options.streak_enabled || stage.portable.auto_freeze !== edit.options.auto_freeze))
       || stage.portable?.deadline !== edit.deadline || stage.portable.personal_goal !== edit.personalGoal
       || result.cursor !== edit.cursor + (edit.create ? 2 : 1)) throw new BrowserCloudReadError('unsupported_history')
     return result

@@ -10,6 +10,7 @@ import { replaySame } from './replayRecords'
 
 export interface StageEdit {
   projectId: string; cursor: number; stageId: string; eventId: string; orderEventId: string
+  options?: Pick<StagePortable, 'work_method' | 'streak_enabled' | 'auto_freeze'>
   name: string; goal: number | null; deadline: string | null; personalGoal: number; updatedAt: string; create: boolean
 }
 
@@ -46,7 +47,7 @@ export async function planStage(scope: BrowserSyncScope, snapshot: ReplaySnapsho
       generation: (parent?.generation ?? 0) + 1, revision: (parent?.revision ?? 0) + 1 }
   }
   const events: StructuralEvent[] = [{ version: 1, header: header('stage', stageId, edit.eventId, source),
-    stage: { ...template, name: name.trim(), goal, infinite: goal === null, deadline: edit.deadline, personal_goal: edit.personalGoal }, stage_ids: null, stage_heads: null, deleted_at: null }]
+    stage: { ...template, ...edit.options, name: name.trim(), goal, infinite: goal === null, deadline: edit.deadline, personal_goal: edit.personalGoal }, stage_ids: null, stage_heads: null, deleted_at: null }]
   if (edit.create) {
     const heads = Object.fromEntries(snapshot.owners.flatMap(head => head.owner_kind === 'stage' && head.project_id === projectId
       ? [[head.stage_id, head.tip_event_ids]] : []))

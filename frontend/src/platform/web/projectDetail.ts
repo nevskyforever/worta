@@ -38,7 +38,7 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
       personal_goal: daily, added_today: added, plan_daily_goal: plan, planning_date: day,
       today_goal: plan && !unknown.includes(id) ? Math.min(goal ?? target, target) : null,
       work_method: data.work_method === 'sync' || data.work_method === 'app' ? data.work_method : 'manual',
-      streak_enabled: false, streak_length: 0, max_streak: 0, streak_status: null, auto_freeze: false,
+      streak_enabled: data.streak_enabled === true, streak_length: 0, max_streak: 0, streak_status: null, auto_freeze: data.auto_freeze === true,
       notes_updated_at: null, mindmap_updated_at: null, completed_at: null, project_notes: [], mindmap: null,
       combine_stage_mindmaps: false, cover_image: null, folder_id: null, sync_available: false,
     }

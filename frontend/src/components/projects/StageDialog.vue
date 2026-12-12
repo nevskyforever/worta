@@ -16,6 +16,7 @@ import {
 
 const props = withDefaults(
   defineProps<{
+    cloud?: boolean
     open: boolean
     projectUnit: UnitCode
     planningDate?: string
@@ -340,6 +341,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <span>{{ t('Текущее значение') }}</span>
           <input
             id="stage-total"
+            :readonly="cloud"
             v-model="form.total"
             type="number"
             min="0"
@@ -380,7 +382,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <span>{{ t('Метод работы с проектом') }}</span>
           <select id="stage-work-method" v-model="form.workMethod">
             <option value="manual">{{ t('Ручное добавление записей') }}</option>
-            <option value="sync">{{ t('Синхронизация') }}</option>
+            <option v-if="!cloud || stage?.work_method === 'sync'" value="sync">{{ t('Синхронизация') }}</option>
             <option value="app">{{ t('В приложении') }}</option>
           </select>
           <small>{{ form.workMethod === 'manual' ? t('Записи добавляются вручную. Текст и синхронизация предложат сменить метод.') : form.workMethod === 'sync' ? t('Прогресс обновляется только из подключённого внешнего файла.') : t('Прогресс добавляется только по тексту во встроенном редакторе.') }}</small>
@@ -402,7 +404,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
             <input id="stage-auto-freeze" v-model="form.autoFreeze" name="auto_freeze" type="checkbox" />
             <span><strong>{{ t('Использовать заморозку автоматически') }}</strong></span>
           </label>
-          <label v-if="canRecalculatePlan" class="workspace-check">
+          <label v-if="!cloud && canRecalculatePlan" class="workspace-check">
             <input v-model="form.recalculatePlan" type="checkbox" @change="updateDeadline" />
             <span><strong>{{ t('Пересчитать цели на день с сегодняшнего дня') }}</strong></span>
           </label>
@@ -426,6 +428,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
   </IonModal>
 </template>
 
+<style src="./workspaceDialog.css"></style>
 <style>
 .workspace-stage-modal { --height: min(43rem, calc(100dvh - 2rem)); }
 .stage-unit-note {

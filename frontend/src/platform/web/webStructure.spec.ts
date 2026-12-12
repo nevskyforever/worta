@@ -11,6 +11,7 @@ it('authenticates the first stage, its exact order and its metadata dependency',
   const device = crypto.randomUUID()
   const edit = { stageId: crypto.randomUUID(), projectId: header.project_id, cursor: 1, create: true,
     eventId: crypto.randomUUID(), orderEventId: crypto.randomUUID(), name: 'Этап', goal: 100,
+    options: { work_method: 'manual', auto_freeze: true, streak_enabled: false },
     deadline: null, personalGoal: 10, updatedAt: header.updated_at }
   const { items, parentId } = await sealWebStage(amk, device, header, metadata!, undefined, edit)
   expect(parentId).toBe(header.event_id)
@@ -33,5 +34,6 @@ it('authenticates the first stage, its exact order and its metadata dependency',
   const item = changed.items[0]!
   item.object.ciphertext[0]! ^= 1
   await expect(appendWebStage(amk, view, project.header, { ...item.event, device_id: device, server_sequence: 5 }, item.object)).rejects.toThrow()
+  expect(view.stages[0]?.stage).toMatchObject(edit.options)
   expect(view.stages[0]?.stage?.name).toBe(edit.name)
 })

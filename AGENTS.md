@@ -343,6 +343,12 @@ for independent GitHub Actions acceptance:
 
 ## Desktop and Web interface parity — mandatory
 
+* Owner decision (2026-12-13). For every Web element, screen and feature,
+  inspect its production Desktop counterpart and bring Web into parity.
+  Verify each control, layout, state, shortcut, navigation path, action and
+  persisted result against Desktop. Check the surrounding screen as well as
+  the component. Record the comparison, checks and any remaining differences
+  in the task report. A passing build alone cannot establish parity.
 * Owner decision (2026-12-12). Desktop and Web must have identical user
   interfaces, navigation, layouts, dialogs, controls and interaction flows.
   The only feature exception is work with local files, including local file

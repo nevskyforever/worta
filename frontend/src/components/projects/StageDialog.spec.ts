@@ -28,6 +28,22 @@ describe('StageDialog', () => {
     expect(wrapper.get('h2').text()).toBe(heading)
   })
 
+  it('uses the stage form in Web and sends the selected portable settings', async () => {
+    const wrapper = mount(StageDialog, {
+      props: { open: true, cloud: true, projectUnit: 'symbols', globalStreakEnabled: true },
+      global: { plugins: [createPinia()], stubs: ionicStubs },
+    })
+    expect(wrapper.find('#stage-work-method option[value="sync"]').exists()).toBe(false)
+    expect(wrapper.get('#stage-total').attributes('readonly')).toBeDefined()
+    await wrapper.get('#stage-name').setValue('Глава')
+    await wrapper.get('#stage-work-method').setValue('app')
+    await wrapper.get('#stage-streak-enabled').setValue(false)
+    await wrapper.get('#stage-form').trigger('submit')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
+      name: 'Глава', work_method: 'app', streak_enabled: false, goal: 10000,
+    })
+  })
+
   it('keeps deadline and daily goal calculations live for a stage', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-08-26T12:00:00'))

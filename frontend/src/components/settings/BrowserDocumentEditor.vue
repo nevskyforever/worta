@@ -1,0 +1,102 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref } from 'vue'
+import DocumentEditorFrame from '@/components/documents/DocumentEditorFrame.vue'
+import { useLocaleStore } from '@/stores/locale'
+import { countTextSymbols } from '@/utils/countTextSymbols'
+import { convertProjectUnit } from '@/utils/projectPlanning'
+import { UNIT_FACTORS } from '@/core/projects/units'
+import type { MaterialEdit } from '@/platform/web/materialAuthor'
+import type { Project } from '@/types/api'
+import type { TiptapDocument } from '@/types/documents'
+
+const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
+const props = defineProps<{
+  initial: Extract<MaterialEdit, { kind: 'document' }>
+  title: string
+  entity: Project
+  persist: (edit: MaterialEdit) => Promise<boolean | undefined>
+  recordable: boolean
+  busy: boolean
+  failed: boolean
+}>()
+const emit = defineEmits<{ dirty: [value: boolean]; back: []; record: [total: number] }>()
+const locale = useLocaleStore()
+const t = locale.translate
+const zoom = ref(100)
+const typewriter = ref(false)
+const content = ref(props.initial.content as TiptapDocument)
+const symbols = computed(() => countTextSymbols(content.value))
+const units = computed(() => props.entity.unit === 'author_list'
+  ? symbols.value / UNIT_FACTORS.author_list
+  : convertProjectUnit(symbols.value, 'symbols', props.entity.unit))
+const digits = computed(() => props.entity.unit === 'symbols' ? 0 : 2)
+const progress = computed(() => {
+  const { goal, unit, total } = props.entity
+  return `${locale.formatNumber(units.value, digits.value)} / ${goal === null ? t('Без лимита') : locale.formatNumber(goal, digits.value)} ${locale.formatUnit(unit, goal ?? total)}`
+})
+const today = computed(() => props.entity.today_goal ?? 0)
+const baseline = computed(() => Math.max(0, props.entity.total - props.entity.added_today))
+const percent = computed(() => units.value >= today.value ? 100 :
+  Math.max(0, (units.value - baseline.value) * 100 / Math.max(1e-9, today.value - baseline.value)))
+const changed = ref(false)
+const saved = ref(false)
+let timer: number | undefined
+let revision = 0
+let disposed = false
+let pending: { revision: number; edit: MaterialEdit } | undefined
+function update(value: TiptapDocument) {
+  content.value = value
+  revision++
+  saved.value = false
+  changed.value = true
+  emit('dirty', true)
+  window.clearTimeout(timer)
+  timer = window.setTimeout(() => void flush(), 700)
+}
+async function flush(): Promise<boolean> {
+  if (disposed || props.busy) return false
+  if (!changed.value) return true
+  window.clearTimeout(timer)
+  // Retry the exact event if the response was lost after a successful write.
+  pending ??= { revision, edit: JSON.parse(JSON.stringify({ ...props.initial, content: content.value })) }
+  const submitted = pending.revision
+  const ok = await props.persist(pending.edit)
+  await nextTick()
+  if (!ok || disposed) return false
+  pending = undefined
+  if (revision !== submitted) {
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => void flush(), 700)
+    return false
+  }
+  changed.value = false
+  saved.value = true
+  emit('dirty', false)
+  return true
+}
+async function back() {
+  if (await flush()) emit('back')
+}
+async function record() {
+  if (await flush()) emit('record', units.value)
+}
+onBeforeUnmount(() => { disposed = true; window.clearTimeout(timer) })
+</script>
+
+<template>
+  <DocumentEditorFrame :stage-id="initial.stageId" :title="title" :project-entity="entity"
+    :processing="busy" :can-record-text="recordable && units !== entity.total"
+    :status="busy ? t('Сохраняем…') : failed ? t('Не удалось сохранить изменения.') : saved ? t('Сохранено') : ''"
+    :entity-progress-label="progress" :today-goal-completed="units >= today"
+    :today-goal-label="locale.formatNumber(today, digits) + ' ' + locale.formatUnit(entity.unit, today)"
+    :today-goal-progress-percent="percent" :zoom="zoom" :typewriter-mode="typewriter"
+    @zoom="zoom = Math.min(500, Math.max(70, $event))" @toggle="typewriter = !typewriter"
+    @back="back" @record="record" @keydown.ctrl.s.prevent="flush" @keydown.meta.s.prevent="flush"
+    @keydown.esc="back">
+    <template #actions>
+      <button v-if="failed && changed" class="nf-button" type="button" @click="flush">{{ t('Повторить') }}</button>
+    </template>
+    <NFDocumentEditor cloud class="document-editor-view__custom-editor" :initial-content="content"
+      :translate="t" :zoom="zoom" :typewriter-mode="typewriter" @update="update" />
+  </DocumentEditorFrame>
+</template>

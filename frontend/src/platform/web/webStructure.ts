@@ -79,7 +79,7 @@ export async function sealWebStage(amk: AccountMasterKey, deviceId: string, pare
   }
   const stage = { ...(prior?.stage ?? { unit: metadata.unit, status: 'активен', work_method: 'app',
     auto_freeze: false, streak_enabled: true, created_at: edit.updatedAt, completed_at: null }),
-    name: edit.name.trim(), deadline: edit.deadline, personal_goal: edit.personalGoal, goal: edit.goal, infinite: edit.goal === null }
+    ...edit.options, name: edit.name.trim(), deadline: edit.deadline, personal_goal: edit.personalGoal, goal: edit.goal, infinite: edit.goal === null }
   await add({ version: 1, header: header('stage', edit.stageId, edit.eventId, prior?.header),
     stage, stage_ids: null, stage_heads: null, deleted_at: null })
   if (edit.create) {
