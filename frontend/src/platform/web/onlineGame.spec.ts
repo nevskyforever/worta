@@ -40,3 +40,18 @@ it('applies Desktop level, inflation and inventory limits to the canonical shop 
   const sale = inventoryTrade(bought, device_id, perfume, 'sell')
   expect(applyOnlineGame(bought, sale, descriptor(sale), account_id).state.coins).toBe('137500.000000')
 })
+
+it('records a whole quantity in one verified inventory transition', () => {
+  const {account_id, device_id} = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  for (const count of [0, -1, 1.5, 9, 1001])
+    expect(() => inventoryTrade(game, device_id, 0, 'buy', count)).toThrow('trade_unavailable')
+  const buy = inventoryTrade(game, device_id, 0, 'buy', 3)
+  const bought = applyOnlineGame(game, buy, descriptor(buy), account_id)
+  expect(bought.state.coins).toBe('163.000000')
+  expect(() => inventoryTrade(bought, device_id, 0, 'sell', 4)).toThrow('trade_unavailable')
+  const sale = inventoryTrade(bought, device_id, 0, 'sell', 3)
+  const sold = applyOnlineGame(bought, sale, descriptor(sale), account_id)
+  expect(sold.state.coins).toBe('228.400000')
+  expect(sold.state.inventory).toEqual(game.state.inventory)
+})

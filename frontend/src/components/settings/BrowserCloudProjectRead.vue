@@ -4,6 +4,8 @@ import type { StageEdit } from '@/platform/web/stageAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
+import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
+import type { ShopCatalog } from '@/types/game'
 import { shopCatalog, shopOffer } from '@/platform/web/onlineGame'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
@@ -178,11 +180,17 @@ function displayWebProject(read: BrowserCloudProjectRead) {
     project: { ...metadata, id: read.projectId, created_at: null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
-const shopCategories = [...new Set(shopCatalog.map(item => item[0]))]
-const shopCategory = ref(shopCategories[0]!)
-const offers = computed(() => {
+const shop = computed<ShopCatalog>(() => {
   const state = result.value?.game?.state
-  return state ? shopCatalog.map((_, index) => shopOffer(state, index)).filter(item => item.category === shopCategory.value) : []
+  const offers = state ? shopCatalog.map((_, index) => shopOffer(state, index)) : []
+  const categories = [...new Set(offers.map(item => item.category))].map(category => ({
+    name: category, key: category, items: offers.filter(item => item.category === category).map(item => ({
+      id: String(item.index), key: item.name, name: item.name, category, count: item.count, level: item.level,
+      description: null, price: item.buy, sell_price: item.sell, buy: true, can_buy: item.canBuy,
+      maximum_quantity: shopCatalog[item.index]![4], sellable: true, usable: false,
+    })),
+  }))
+  return { categories, custom_awards: { items: [] } }
 })
 const gameWritable = ref(false)
 const tradeFailed = ref(false)
@@ -283,13 +291,13 @@ function beginEdit(kind: 'document' | 'map') {
     : { ...context, kind, data: selectedMap.value?.data ?? {
       nodeData: { id: crypto.randomUUID(), topic: selectedStageInfo.value?.name ?? recovery.value.project.name, children: [] } } }
 }
-async function tradeItem(index: number, trade: 'buy' | 'sell') {
-  if (!controller || publishing.value || !result.value?.game || editing.value) return
+async function tradeItem(index: number, trade: 'buy' | 'sell' | 'start', quantity = 1) {
+  if (!controller || publishing.value || !result.value || (trade === 'start') === !!result.value.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
   tradeFailed.value = false
   try {
-    const updated = await props.session.tradeGame(props.projectId, result.value.cursor, index, trade, signal)
+    const updated = await props.session.tradeGame(props.projectId, result.value.cursor, index, trade, signal, quantity)
     if (signal.aborted || props.session.status !== 'unlocked') return
     displayWebProject(updated)
     emit('updated', updated)
@@ -363,7 +371,7 @@ async function openRecovery(): Promise<void> {
         if (opened.metadata.planHead) {
           const gate = await props.session.materialCapabilities(active.signal).catch(() => null)
           if (gate && !active.signal.aborted) writable.value = gate
-          if (opened.metadata.game && !active.signal.aborted) {
+          if (!active.signal.aborted && props.session.gameWriteReady) {
             const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
             if (!active.signal.aborted && props.session.status === 'unlocked') gameWritable.value = ready
           }
@@ -450,9 +458,9 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </form>
       <button v-else-if="workspace && result.planHead && !result.nativeBootstrap && writable.stage" type="button" class="nf-button" data-testid="edit-project" @click="editPlan">{{ t('Параметры проекта') }}</button>
       <button v-if="workspace && result.planHead && !planDraft" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
-      <StatePanel v-if="result.empty && showProject" data-testid="cloud-project-empty" :title="emptyProject[locale.language]" />
+      <p v-if="result.empty && showProject" class="cloud-reader__notice" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</p>
       <p v-else-if="!result.planHead && !result.materials">{{ words.partial }}</p>
-      <dl v-if="showProject">
+      <dl v-if="showProject" class="project-facts">
         <dt>{{ t('Цель') }}</dt><dd>{{ result.metadata.goal ?? t('Без лимита') }}</dd>
         <dt>{{ t('Единица прогресса') }}</dt><dd>{{ t(unitLabels[result.metadata.unit] ?? 'Нет данных') }}</dd>
         <dt>{{ t('Цель на день') }}</dt><dd>{{ result.metadata.personal_goal }}</dd>
@@ -484,16 +492,20 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <p v-if="result && showNotes && !writable.note">{{ t('Для публикации заметок все подключённые устройства должны поддерживать новый формат заметок.') }}</p>
       <p v-if="result && panel === 'maps' && !writable.map">{{ t('Для публикации карт все зарегистрированные устройства должны поддерживать синхронизацию карт.') }}</p>
       <template v-if="showProject">
-        <section v-if="workspace && settings" class="cloud-reader__panel">
+        <section v-if="workspace && settings && (!result || selectedStageInfo)" class="cloud-reader__panel">
           <h4 v-if="selectedStageInfo">{{ selectedStageInfo.name }}</h4>
           <p>{{ t('Цель') }}: {{ settings.infinite || settings.goal == null ? t('Без лимита') : locale.formatNumber(settings.goal, 2) }}</p>
           <p v-if="unitLabels[settings.unit]">{{ t('Единица прогресса') }}: {{ t(unitLabels[settings.unit]!) }}</p>
         </section>
         </template>
       <template v-if="showProject || panel === 'game'">
-        <StatePanel v-if="panel === 'game' && !recovery.accountGame && !recovery.games?.some(value => value.event.header.stage_id === selectedStage)"
+        <section v-if="panel === 'game' && gameWritable && result && !recovery.accountGame" class="cloud-reader__panel" data-testid="game-empty">
+          <button class="nf-button" type="button" data-testid="start-game" :disabled="publishing" @click="tradeItem(0, 'start')">{{ t('Игровой режим') }} · {{ t('Начать') }}</button>
+          <p v-if="tradeFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
+        </section>
+        <StatePanel v-else-if="panel === 'game' && !recovery.accountGame && !recovery.games?.some(value => value.event.header.stage_id === selectedStage)"
           data-testid="game-empty" :title="t('Игровой режим')" :message="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
-        <h3 v-if="recovery.accountGame || recovery.games?.length">{{ t('Игровой режим') }}</h3>
+        <h3 v-if="!gameOnly && (recovery.accountGame || recovery.games?.length)">{{ t('Игровой режим') }}</h3>
         <nav v-if="panel === 'game' && recovery.accountGame" class="game-tabs" :aria-label="t('Разделы игрового режима')">
           <button v-for="(label, key) in gameTabs" :key="key" type="button" :class="{active: gameTab === key}"
             :data-game-tab="key" :aria-pressed="gameTab === key" @click="gameTab = key">{{ t(label) }}</button>
@@ -501,20 +513,18 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab" />
         <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
         <section v-if="gameWritable && result?.game && recovery.accountGame && (showProject || gameTab === 'shop')" class="cloud-reader__panel" data-testid="game-shop">
-          <h4>{{ t('Магазин') }}</h4>
           <p v-if="tradeFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}
             <button type="button" class="nf-button" @click="openRecovery">{{ t('Обновить') }}</button>
           </p>
-          <select v-model="shopCategory" :aria-label="t('Магазин')" data-testid="shop-category">
-            <option v-for="category in shopCategories" :key="category" :value="category">{{ t(category) }}</option>
-          </select>
-          <div v-for="item in offers" :key="item.index" class="shop-row">
-            <span>{{ t(item.name) }} × {{ item.count }} · {{ t('Уровень') }} {{ item.level }}</span>
-            <button type="button" class="nf-button" :disabled="tradeFailed || publishing || !!editing || !item.canBuy"
-              @click="tradeItem(item.index, 'buy')">{{ t('Купить') }} · {{ locale.formatNumber(item.buy, 2) }}</button>
-            <button type="button" class="nf-button" :disabled="tradeFailed || publishing || !!editing || !item.count"
-              @click="tradeItem(item.index, 'sell')">{{ t('Продать') }} · {{ locale.formatNumber(item.sell, 2) }}</button>
-          </div>
+          <InventoryShopPanel :shop="shop" :inventory="shop" :busy="publishing" view="shop" :can-open-credit="false">
+            <template #actions="{ item, quantity }">
+              <button type="button" class="nf-button"
+                :disabled="tradeFailed || publishing || !!editing || !item.can_buy || item.count + quantity > (item.maximum_quantity ?? Infinity) || Math.round(item.price! * quantity * 10) > Number(recovery.accountGame!.coins) * 10"
+                @click="tradeItem(Number(item.id), 'buy', quantity)">{{ t('Купить') }}</button>
+              <button type="button" class="nf-button nf-button--secondary" :disabled="tradeFailed || publishing || !!editing || item.count < quantity"
+                @click="tradeItem(Number(item.id), 'sell', quantity)">{{ t('Продать') }} · {{ locale.formatNumber(item.sell_price!, 2) }}</button>
+            </template>
+          </InventoryShopPanel>
         </section>
         <BrowserProjectGameRead v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
       </template>
@@ -530,7 +540,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <button v-else-if="writable.document" class="nf-button cloud-reader__refresh" type="button" data-testid="edit-document" @click="beginEdit('document')">
           {{ t(stageDocuments.length ? 'Изменить' : 'Создать') }}
         </button>
-        <StatePanel v-if="!stageDocuments.length" :title="t('Нет данных')" />
+        <p v-if="!stageDocuments.length" class="cloud-reader__notice">{{ t('Нет данных') }}</p>
         <div v-else class="cloud-reader__stages">
           <button v-for="document in stageDocuments" :key="document.id" class="nf-button nf-button--secondary" type="button" :data-document-id="document.id" :aria-pressed="selectedDocument === document.id" @click="selectedDocument = document.id">{{ document.title }}</button>
         </div>
@@ -542,7 +552,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </section>
       <button v-if="writable.map && panel === 'maps'" class="nf-button cloud-reader__refresh" type="button"
         data-testid="edit-map" @click="beginEdit('map')">{{ t(projectMap ? 'Изменить' : 'Создать') }}</button>
-      <StatePanel v-if="workspace && panel === 'maps' && !projectMap" :title="t('Нет данных')" />
+      <p v-if="workspace && panel === 'maps' && !projectMap" class="cloud-reader__notice">{{ t('Нет данных') }}</p>
       <section v-if="(!workspace || panel === 'maps') && projectMap" data-testid="cloud-map-read">
         <h4>{{ t('Карта') }}</h4>
         <MindMapEditor :key="selectedMap?.event_id" :map="projectMap" secure-read-only :persist="refuseMapWrite" :import-x-mind="refuseMapWrite" />
@@ -554,7 +564,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <section v-if="workspace && showNotes" class="cloud-reader__panel">
         <h4>{{ recoveryLabels[locale.language].heading }}</h4>
         <button v-if="writable.note" type="button" class="nf-button" data-testid="create-note" @click="beginNote()">+ {{ t('Новая заметка') }}</button>
-        <StatePanel v-if="!stageNotes.length"  :title="t('Заметок пока нет')" />
+        <p v-if="!stageNotes.length" class="cloud-reader__notice">{{ t('Заметок пока нет') }}</p>
         <div v-else class="cloud-reader__notes">
           <NoteCard v-for="note in stageNotes" :key="note.id" :note="cloudNoteCard(note)" reading>
             <iframe v-if="note.content_format === 'html'" data-testid="cloud-note-html" :title="note.title" sandbox="" referrerpolicy="no-referrer" :srcdoc="noteHtmlDocument(note.content)" />
@@ -579,11 +589,21 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 
 <style scoped src="@/components/game/game-tabs.css"></style>
 <style scoped>
-.shop-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); }
-.shop-row span { flex: 1 1 16rem; }
 .cloud-reader { display: grid; gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }
 .cloud-reader h3, .cloud-reader h4, .cloud-reader h5, .cloud-reader p { margin: 0; }
-.cloud-reader h3 { font: clamp(1.5rem, 4vw, 2.4rem) var(--nf-font-serif); }
+.cloud-reader h3 { font: 1.5rem var(--nf-font-serif); }
+[data-testid="cloud-project-read"] { display: grid; min-width: 0; gap: var(--nf-space-4); }
+[data-testid="cloud-project-metadata"].cloud-reader { display: flex; flex-wrap: wrap; align-items: center; }
+.cloud-reader h3 { flex: 1 1 16rem; }
+.cloud-reader :is(.project-facts, form, [data-testid="cloud-project-empty"]) { flex-basis: 100%; }
+.project-facts { margin: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .5rem 1rem; padding: 1rem; background: var(--nf-color-surface); border-radius: 1rem; border: 1px solid var(--nf-color-border); }
+.project-facts dt { grid-row: 1; color: var(--nf-color-text-muted); font-size: .875rem; }
+.project-facts dd { margin: 0; font-weight: 600; }
+@media (max-width: 900px) {
+  .project-facts { grid-template-columns: 1fr 1fr; }
+  .project-facts dt { grid-row: auto; }
+}
+.cloud-reader__panel > button { justify-self: start; }
 .cloud-reader__refresh { justify-self: start; }
 .cloud-reader__notice { color: var(--nf-color-text-muted); }
 .cloud-reader__stages { display: flex; flex-wrap: wrap; gap: var(--nf-space-2); }

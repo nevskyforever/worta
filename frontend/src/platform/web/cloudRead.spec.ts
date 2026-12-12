@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { sealWebStage } from './webStructure'
 import { sealStructuralEvent } from '@/cloud/stageCodec'
 import { encodeBase64Url } from '@/api/base64url'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
@@ -134,8 +135,25 @@ it('opens verified Web metadata beside an unpublished native project and a Deskt
   }))
   const view = await read('recovery')
   expect(view.structure?.order?.stage_ids).toEqual([])
-  expect(view.planHead).toBeUndefined()
+  expect(view.planHead?.header.event_id).toBe(h.event_id)
+  expect(view.linearAccount).toBeUndefined()
   expect(view.writerAuthorized).toBe(false)
+  const device = crypto.randomUUID()
+  const stageId = crypto.randomUUID()
+  const batch = await sealWebStage(amk, device, h, view.metadata, view.structure, {
+    stageId, projectId: h.project_id, cursor: high, create: true, eventId: crypto.randomUUID(),
+    orderEventId: crypto.randomUUID(), name: 'Этап', goal: 100, deadline: null, personalGoal: 10, updatedAt: h.updated_at,
+  })
+  expect(batch.orderParent).toBe(order.event_id)
+  expect(batch.parentId).toBe(h.event_id)
+  expect(batch.items.map(item => item.event.revision)).toEqual([2, 1, 2])
+  const registry = await cloudProjectsApi.listBootstraps('test')
+  for (const item of batch.items) rows.push({ ...item, event: { ...item.event, device_id: device, server_sequence: ++high } })
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue({ ...registry, current_cursor: high })
+  const updated = await read('recovery')
+  expect(updated.metadata.stages_enabled).toBe(true)
+  expect(updated.structure?.order?.stage_ids).toEqual([stageId])
+  expect(updated.linearAccount).toBeUndefined()
   rows[1]!.event.device_id = crypto.randomUUID()
   await expect(read('recovery')).rejects.toThrow()
 })

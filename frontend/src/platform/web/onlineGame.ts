@@ -70,9 +70,32 @@ export function applyOnlineGame(previous: OnlineGame | undefined, event: Account
   return { head: h, state: transitionGame(event, previous?.state, source) as AccountGameBase }
 }
 
-export function inventoryTrade(game: OnlineGame, device: string, index: number, operation: 'buy' | 'sell'): AccountGameEvent {
+export function createGameProfile(account: string, device: string): AccountGameEvent {
+  const id = crypto.randomUUID()
+  const zero = '0.000000'
+  return {
+    version: 1,
+    header: { scope: 'account', entity_type: 'account_game', account_id: account, device_id: device,
+      event_id: id, entity_id: 'game:' + id, rule: 'legacy-game-v1', revision: 1,
+      parents: [], updated_at: canonicalizeSyncTimestamp(new Date().toISOString()) },
+    action: { kind: 'genesis', base: {
+      coins: zero, experience: zero, level: 1, available_skill_points: 0, skill_points_awarded_for_level: 1,
+      skills: { productivity: 0, profitability: 0, endurance: 0 }, inspiration: zero,
+      inventory: [], completion_claims: [], health: '100.000000', max_health: '100.000000',
+      coin_coefficient: '1.000000', experience_coefficient: '1.000000', health_recovery_coefficient: zero,
+      writing_bonus: zero, productive_actions: 0, creative_event_pending: 'none',
+      global_streak: { enabled: true, freezes: 0, history: [], last_reward_day: null,
+        lost_day: null, lost_length: 0, maximum: 0 },
+    } },
+  }
+}
+
+export function inventoryTrade(game: OnlineGame, device: string, index: number, operation: 'buy' | 'sell', quantity = 1): AccountGameEvent {
   const offer = shopOffer(game.state, index)
-  if (operation === 'buy' ? !offer.canBuy : !offer.count) throw new Error('trade_unavailable')
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000
+    || (operation === 'buy' ? !offer.canBuy || offer.count + quantity > shopCatalog[index]![4]
+      || money(offer.buy * quantity) > Number(game.state.coins) : offer.count < quantity))
+    throw new Error('trade_unavailable')
   const {category, name: item_id, count: before} = offer
   const price = offer[operation]
   const id = crypto.randomUUID()
@@ -80,9 +103,9 @@ export function inventoryTrade(game: OnlineGame, device: string, index: number, 
     version: 1,
     header: { ...game.head, event_id: id, entity_id: 'game:' + id, device_id: device, rule: 'native-game-v1',
       revision: game.head.revision + 1, parents: [game.head.event_id], updated_at: canonicalizeSyncTimestamp(new Date().toISOString()) },
-    action: { kind: 'inventory', operation, category, item_id, count: 1, unit_price: price.toFixed(6),
-      before_count: before, after_count: before + (operation === 'buy' ? 1 : -1),
-      coins_delta: (operation === 'buy' ? -price : price).toFixed(6) },
+    action: { kind: 'inventory', operation, category, item_id, count: quantity, unit_price: price.toFixed(6),
+      before_count: before, after_count: before + (operation === 'buy' ? quantity : -quantity),
+      coins_delta: ((operation === 'buy' ? -price : price) * quantity).toFixed(6) },
   }
   transitionGame(event, game.state)
   return event

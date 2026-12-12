@@ -542,7 +542,7 @@ watch(status, next => {
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
       <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail">
-        <div class="web-projects__actions">
+        <div v-if="section !== 'game'" class="web-projects__actions">
           <button ref="projectBack" type="button" class="nf-button nf-button--secondary" data-testid="cloud-project-back" @click="showProjects">{{ t('Назад') }}</button>
           <select v-if="cloudProjects && cloudProjects.cloud_project_ids.length > 1" data-testid="cloud-project-switch" :value="selectedCloudProject" :aria-label="t('Выберите проект')"
             @change="selectedCloudProject = ($event.target as HTMLSelectElement).value">
@@ -551,7 +551,7 @@ watch(status, next => {
             </option>
           </select>
         </div>
-        <BrowserCloudProjectRead :key="selectedCloudProject" :project-id="selectedCloudProject" :session="session" auto-open-recovery workspace :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
+        <BrowserCloudProjectRead :key="selectedCloudProject" :project-id="selectedCloudProject" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
@@ -682,9 +682,12 @@ watch(status, next => {
 .browser-cloud-account__catalog-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .browser-cloud-account__catalog h3, .browser-cloud-account__catalog p { margin: 0; }
 .web-projects { display: grid; gap: var(--nf-space-4); }
-.web-projects__header h2 { margin: 0; font: clamp(1.8rem, 5vw, 3rem) var(--nf-font-serif); }
+.web-projects__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--nf-space-3); }
+.web-projects__header h2 { margin: 0; }
+.web-projects__header .nf-button--text { font-size: .875rem; }
 .web-projects__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); min-width: 0; }
-.web-projects__actions select { max-width: 100%; }
+.web-projects__actions select { max-width: 100%; padding: .6rem 1rem; color: inherit; background: var(--nf-color-surface); border: 1px solid var(--nf-color-border); border-radius: .65rem; }
+.web-projects__detail { grid-template-columns: minmax(0, 1fr); }
 .web-projects__catalog, .web-projects__detail { flex-basis: 100%; display: grid; justify-items: start; gap: var(--nf-space-4); }
 .web-projects__detail :deep([data-testid="cloud-project-read"]) { width: 100%; }
 .web-projects__catalog .project-toolbar { width: 100%; margin-top: 0; }

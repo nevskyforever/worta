@@ -167,13 +167,14 @@ try {
     await panel.getByTestId('cloud-game-inventory').waitFor()
     await panel.locator('[data-game-tab="shop"]').click()
     const shop = panel.getByTestId('game-shop')
-    const category = shop.getByTestId('shop-category')
+    const category = shop.locator('select')
     for (const [value, count] of [['Предметы', 12], ['Парфюм', 3], ['Зелья', 21]]) {
       await category.selectOption({value}, {timeout:8000})
-      assert.equal(await shop.locator('.shop-row').count(), count)
+      assert.equal(await shop.locator('.item-card').count(), count)
     }
     await shop.locator('button').first().click({timeout:8000})
     await panel.getByTestId('cloud-game-coins').filter({hasText:'51'}).waitFor({timeout:8000})
+    await page.locator('a[href="/cloud?section=texts"]:visible').first().click()
     await panel.getByRole('button', {name:'Web chapter', exact:true}).click({timeout:8000})
     await panel.locator('[data-panel="texts"]').click()
     await panel.locator('[data-document-id]').click()
@@ -221,6 +222,18 @@ try {
     await fresh.locator('textarea').fill('Revised chapter note')
     await fresh.getByTestId('material-save').click()
     await fresh.getByText('Revised chapter note', {exact:true}).waitFor()
+    if (fixture.startGame) {
+      await page.locator('a[href="/cloud?section=game"]:visible').first().click()
+      await fresh.getByTestId('start-game').click({timeout:8000})
+      await fresh.getByTestId('cloud-game-coins').waitFor({timeout:8000}).catch(async () => { throw new Error(await fresh.innerText()) })
+      await context.close()
+      page = await launch(profile + '-game')
+      const reopened = await open(await unlock(page), id)
+      await reopened.locator('[data-panel="game"]').click()
+      await reopened.locator('[data-game-tab="shop"]').click({timeout:8000})
+      await reopened.getByTestId('game-shop').waitFor()
+      assert.equal(await reopened.getByTestId('start-game').count(), 0)
+    }
   } else if (fixture.webCreate) {
     let card = await unlock(page, true)
     await card.getByTestId('cloud-sync-setup').click()
@@ -256,8 +269,11 @@ try {
       await metadata.getByTestId('cloud-project-empty').waitFor()
       for (const section of ['texts', 'notes', 'maps', 'game']) {
         await page.locator(`a[href="/cloud?section=${section}"]:visible`).first().click()
-        await panel.locator(`[data-panel="${section}"][aria-pressed="true"]`).waitFor()
-        if (section === 'game') await panel.getByTestId('game-empty').waitFor()
+        if (section === 'game') {
+          await panel.getByTestId('game-empty').waitFor()
+          assert.equal(await panel.getByTestId('cloud-project-metadata').count(), 0)
+          await page.locator('a[href="/cloud?section=texts"]:visible').first().click()
+        } else await panel.locator(`[data-panel="${section}"][aria-pressed="true"]`).waitFor()
         if (section === 'texts') await panel.getByTestId('cloud-document-list').waitFor()
       }
       await panel.locator('[data-panel="project"]').click()

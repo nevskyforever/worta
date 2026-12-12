@@ -53,7 +53,8 @@ export async function sealWebStage(amk: AccountMasterKey, deviceId: string, pare
   if (edit.create === !!prior || !edit.name.trim() || edit.projectId !== parent.project_id
     || edit.goal !== null && edit.goal <= 0) invalid()
   const items: V3MetadataPushItem[] = []
-  const first = !structure
+  const first = !structure || !metadata.stages_enabled
+  if (first && structure && (structure.stages.length || !structure.order || !edit.create)) invalid()
   const base = { account_id: parent.account_id, project_id: parent.project_id, bootstrap_id: parent.bootstrap_id,
     updated_at: edit.updatedAt, device_id: deviceId }
   const metadataId = first ? crypto.randomUUID() : parent.event_id
@@ -88,5 +89,5 @@ export async function sealWebStage(amk: AccountMasterKey, deviceId: string, pare
       stage: null, stage_ids: [...stages.map(value => value.header.entity_id), edit.stageId],
       stage_heads: { ...heads, [edit.stageId]: [edit.eventId] }, deleted_at: null })
   }
-  return { items, parentId: first ? parent.event_id : (edit.create ? structure.order : prior)?.header.event_id ?? invalid() }
+  return { items, orderParent: first ? structure?.order?.header.event_id : undefined, parentId: first ? parent.event_id : (edit.create ? structure.order : prior)?.header.event_id ?? invalid() }
 }

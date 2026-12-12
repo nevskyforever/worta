@@ -198,7 +198,8 @@ def run_browser(client, tmp_path, fixture):
         api_socket.close()
 
 
-def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch):
+@pytest.mark.parametrize('start_in_web', [True, False])
+def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_web):
     from test_cloud_c18_catalog_integration import native as invoke
     from test_cloud_c18_map_gate import map_capabilities
     client, engine = cloud_client
@@ -217,6 +218,12 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch):
     assert client.put(api + 'map-reader-capabilities', headers=headers, json=map_capabilities(device)).status_code == 204
     support_documents(client, headers, device)
     amk = list(os.urandom(32))
+    if start_in_web:
+        import test_cloud_c18_game_acceptance as games
+        games.support(client, headers, device)
+        assert client.put(api + 'game-reader-capabilities', headers=headers, json=games.declaration(device)).status_code == 204
+        run_browser(client, tmp_path, {'onlineProject': True, 'startGame': True, 'amk': amk, 'expectedProjectName': 'Web novel'})
+        return
     run_browser(client, tmp_path, {'onlineProject': True, 'amk': amk, 'expectedProjectName': 'Web novel'})
     page = client.get(api + 'pull', headers=headers, params={
         'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': device, 'since': 0,

@@ -1,5 +1,5 @@
 import { ONLINE_EVENT_LIMIT } from './cloudRead'
-import { inventoryTrade } from './onlineGame'
+import { createGameProfile, inventoryTrade } from './onlineGame'
 import { frameGameEvent } from '@/cloud/gameCodec'
 import { encryptAccountObject } from '@/crypto/accountObjectCrypto'
 import { transitionGame } from '@/cloud/gameProjectTransition'
@@ -255,14 +255,15 @@ export class BrowserCloudAccountSession {
     return (await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready
   }
 
-  async tradeGame(projectId: string, cursor: number, index: number, trade: 'buy' | 'sell', signal: AbortSignal) {
+  async tradeGame(projectId: string, cursor: number, index: number, trade: 'buy' | 'sell' | 'start', signal: AbortSignal, quantity = 1) {
     const { request, scope, lease, signal: active, check } = this.unlockedSync(signal)
     const current = await this.readCloudProject(projectId, active, 'recovery')
-    if (!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
+    if ((trade === 'start') === !!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
       throw new BrowserCloudReadError('server_changed')
-    const event = inventoryTrade(current.game, scope.deviceId, index, trade)
-    const expected = transitionGame(event, current.game.state)
+    const event = trade === 'start' ? createGameProfile(scope.canonicalUserId, scope.deviceId)
+      : inventoryTrade(current.game!, scope.deviceId, index, trade, quantity)
+    const expected = transitionGame(event, current.game?.state)
     const h = event.header
     const frame = frameGameEvent(event)
     try {
@@ -272,7 +273,7 @@ export class BrowserCloudAccountSession {
       await request(token => encryptedSyncV3Api.tradeGame(token, scope.deviceId, { object, event: {
         canonical_user_id: h.account_id, event_id: h.event_id, entity_type: 'account_game', entity_id: h.entity_id,
         updated_at: h.updated_at, scope: 'account', revision: h.revision, operation: 'upsert', deleted_at: null,
-      } }, cursor, current.planHead!.epoch, h.parents[0]!, active))
+      } }, cursor, current.planHead!.epoch, h.parents[0] ?? null, active))
     } finally { frame.fill(0) }
     const verified = await this.readCloudProject(projectId, active, 'recovery')
     check()
@@ -295,12 +296,12 @@ export class BrowserCloudAccountSession {
     if (!current.planHead || current.nativeBootstrap && !current.structure || current.cursor !== edit.cursor || !(await this.materialCapabilities(operation.signal)).stage)
       throw new BrowserCloudReadError('server_changed')
     const { header, epoch } = current.planHead
-    const { items, parentId } = await operation.lease.use(amk => sealWebStage(amk, operation.scope.deviceId,
+    const { items, parentId, orderParent } = await operation.lease.use(amk => sealWebStage(amk, operation.scope.deviceId,
       header, current.metadata, current.structure, edit))
     try {
       if (edit.cursor + items.length > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
       await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, items,
-        { cursor: edit.cursor, epoch, parentId }, operation.signal))
+        { cursor: edit.cursor, epoch, parentId, orderParent }, operation.signal))
     } finally {
       for (const {object} of items) { object.nonce.fill(0); object.ciphertext.fill(0) }
     }
@@ -552,8 +553,9 @@ export class BrowserCloudAccountSession {
       // Check the whole account before adding a new lineage. Never enroll a
       // metadata-only browser into an already qualified set of Desktop readers.
       if (registry.projects.length) {
-        const read = await this.readCloudProject(registry.projects[0]!.project_id, operation.signal, 'recovery')
-        if (!read.linearAccount || read.cursor !== registry.current_cursor) throw new BrowserCloudReadError('unsupported_history')
+        const anchor = registry.projects.find(row => row.initial_event_count === 1) ?? registry.projects[0]!
+        const read = await this.readCloudProject(anchor.project_id, operation.signal, 'recovery')
+        if ((!read.linearAccount && !read.planHead) || read.cursor !== registry.current_cursor) throw new BrowserCloudReadError('unsupported_history')
       }
       const value = await operation.lease.use(amk => createCloudProjectMetadata({ ...scope, accountId: scope.canonicalUserId }, name, amk, plan, true))
       check()

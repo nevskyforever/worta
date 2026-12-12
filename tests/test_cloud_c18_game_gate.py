@@ -138,6 +138,9 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     push = '/api/v3/sync/encrypted/push'
     denied = client.post(push, headers=headers, json=request)
     assert denied.status_code == 409 and denied.json()['detail']['code'] == 'game_readers_not_ready', denied.text
+    denied_start = client.post(account_push, headers=headers, json=account_request,
+                               params=dict(web_game_version=2, expected_cursor=0, expected_epoch=2))
+    assert denied_start.status_code == 409 and denied_start.json()['detail']['code'] == 'game_readers_not_ready'
     denied_account = client.post(account_push, headers=headers, json=account_request)
     assert denied_account.status_code == 409 and denied_account.json()['detail']['code'] == 'game_readers_not_ready', denied_account.text
     with engine.connect() as db:
@@ -173,6 +176,12 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     edit = deepcopy(account_request)
     edit['device_id'] = browser_id
     edit['items'][0]['event'].update(event_id=action_id, entity_id=f'game:{action_id}', revision=2)
+    restart = deepcopy(edit)
+    restart['items'][0]['event']['revision'] = 1
+    start = dict(web_game_version=2, expected_cursor=3, expected_epoch=2)
+    duplicate = client.post(account_push, headers=headers, params=start, json=restart)
+    assert duplicate.status_code == 409 and duplicate.json()['detail']['code'] == 'web_game_parent_changed'
+    assert client.post(account_push, headers=headers, params={**start, 'game_parent': reward_id}, json=edit).status_code == 422
     snapshot = dict(expected_cursor=3, expected_epoch=2, game_parent=reward_id)
     for invalid in [dict(expected_cursor=2), dict(expected_epoch=1), dict(game_parent=str(uuid4()))]:
         assert client.post(account_push, headers=headers, params={**snapshot, **invalid}, json=edit).status_code == 409

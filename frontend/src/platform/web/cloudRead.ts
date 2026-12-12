@@ -246,14 +246,13 @@ export async function readBrowserCloudProject(input: {
         && snapshots.get(id)?.head === chain!.at(-1)!.header.event_id
     }
     const linearAccount = input.delivery === 'recovery' && registry.projects.every(row => linear(row.project_id))
-    // A native registration may have no events yet. Show verified siblings
-    // without extending plan or write authority to the incomplete account.
+    // Scoped writes pin a verified project head and the entire account cursor.
+    // A native reservation with no events cannot be selected or receive ACKs.
     const hasWeb = registry.projects.some(row => row.initial_event_count === 1)
     const preview = input.delivery === 'recovery' && hasWeb && linear(projectId)
       && registry.projects.every(row => linear(row.project_id) || (
         row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
         && !histories.has(row.project_id)))
-    const webAccount = linearAccount && hasWeb
     const structure = structures.get(projectId)
     const contents = materials.get(projectId)
     if ((contents || structure) && !linearAccount && !preview) fail('unsupported_history_family')
@@ -264,7 +263,7 @@ export async function readBrowserCloudProject(input: {
         ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const } : {}),
         ...(!contents && !structure ? {empty: true as const} : {}),
       } : {}),
-      ...(webAccount && (!structure || snapshot.metadata.stages_enabled) ? {
+      ...(preview ? {
         planHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
       } : {}),
       ready: false, declarationAllowed: false, writerAuthorized: false }

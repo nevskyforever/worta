@@ -222,14 +222,15 @@ export const encryptedSyncV3Api = {
     return { note: gate.version === 1 && gate.note === true, stage: gate.version === 1 && gate.stage === true, document: gate.version === 1 && gate.document === true, map: gate.version === 1 && gate.map === true }
   },
   async pushWorkspace(token: string, deviceId: string, items: readonly V3MetadataPushItem[],
-    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string }, signal: AbortSignal): Promise<V3PushResponse> {
+    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; orderParent?: string }, signal: AbortSignal): Promise<V3PushResponse> {
     const { cursor, epoch, parentId } = snapshot
     const first = items[0]?.event ?? fail()
     if (!safe(cursor, 0) || !safe(epoch, 0) || (parentId !== null && !UUID.test(parentId))) fail()
     const pair = first.entity_type === 'stage' && first.revision === 1
     const initial = first.entity_type === 'project_metadata' && first.revision > 1
       && items[1]?.event.entity_type === 'stage' && items[2]?.event.entity_type === 'stage_order'
-      && items.slice(1).every(item => item.event.project_id === first.project_id && item.event.revision === 1)
+      && items[1].event.revision === 1 && (items[2].event.revision === 1) === !snapshot.orderParent
+      && items.slice(1).every(item => item.event.project_id === first.project_id)
     if (items.length !== (initial ? 3 : pair ? 2 : 1) || pair && (items[1]?.event.entity_type !== 'stage_order'
       || items[1].event.project_id !== first.project_id)) fail()
     const family = first.entity_type
@@ -242,6 +243,10 @@ export const encryptedSyncV3Api = {
       query.set('workspace_bootstrap', snapshot.bootstrapId)
     }
     if (parentId !== null) query.set('workspace_parent', parentId)
+    if (snapshot.orderParent) {
+      if (!initial || !UUID.test(snapshot.orderParent)) fail()
+      query.set('order_parent', snapshot.orderParent)
+    }
     if (family === 'stage' || family === 'stage_order' || family === 'project_metadata' && first.revision > 1) query.set('structure_version', '1')
     if (framed) query.set('material_version', '1')
     const ids = items.map(item => item.event.event_id)
@@ -278,9 +283,11 @@ export const encryptedSyncV3Api = {
     return result
   }),
   async tradeGame(token: string, deviceId: string, item: AccountPushItem, cursor: number, epoch: number,
-    parent: string, signal: AbortSignal) {
-    if (!UUID.test(parent) || !safe(cursor, 1) || !safe(epoch, 0) || item.event.entity_type !== 'account_game') fail()
-    const query = new URLSearchParams({web_game_version: "1", game_parent: parent, expected_cursor: String(cursor), expected_epoch: String(epoch)})
+    parent: string | null, signal: AbortSignal) {
+    if ((parent === null ? item.event.revision !== 1 : !UUID.test(parent))
+      || !safe(cursor, 1) || !safe(epoch, 0) || item.event.entity_type !== 'account_game') fail()
+    const query = new URLSearchParams({web_game_version: parent === null ? '2' : '1', expected_cursor: String(cursor), expected_epoch: String(epoch)})
+    if (parent !== null) query.set('game_parent', parent)
     const raw = await apiRequest<unknown>('/api/v3/sync/encrypted/account/push?' + query, {
       method: 'POST', headers: headers(token), rawBody: encodeAccountPush(deviceId, [item]), signal,
     })

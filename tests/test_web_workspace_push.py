@@ -113,3 +113,16 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
     assert client.get(api + 'pull', headers=headers, params={
         'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': browser, 'since': 0,
     }).status_code == 409
+
+    # Desktop has already published the empty order for this Web project.
+    empty = dict(order, project_id='online', event_id=str(uuid4()))
+    assert send(empty, cursor + 1).status_code == 200
+    enable = dict(project, revision=2, event_id=str(uuid4()))
+    chapter = dict(stage, project_id='online', event_id=str(uuid4()))
+    ordered = dict(empty, revision=2, event_id=str(uuid4()))
+    pin = dict(sender=browser, structure_version=1, workspace_parent=project['event_id'])
+    assert send(enable, cursor + 2, chapter, ordered, **pin).status_code == 422
+    assert send(enable, cursor + 2, chapter, ordered, order_parent=str(uuid4()), **pin).status_code == 409
+    updated = send(enable, cursor + 2, chapter, ordered, order_parent=empty['event_id'], **pin)
+    assert updated.status_code == 200, updated.text
+    assert [row['server_sequence'] for row in updated.json()['results']] == [cursor + 3, cursor + 4, cursor + 5]

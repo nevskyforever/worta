@@ -815,10 +815,11 @@ class SyncService:
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
                        material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
+                       order_parent: object | None = None,
                        workspace: tuple[int, int, object | None] | None = None,
                        web_progress: tuple[int, int, object] | None = None,
                        web_document: tuple[int, int, object | None] | None = None,
-                       web_game: tuple[int, int, object] | None = None,
+                       web_game: tuple[int, int, object | None] | None = None,
                        web_metadata: tuple[int, int, object | None, object | None] | None = None,
                        web_stage: tuple[int, int, object, object | None] | None = None) -> tuple[list[SyncPushResult], int]:
         try:
@@ -840,8 +841,11 @@ class SyncService:
             # The first stage also enables stages in the encrypted project settings.
             first_stage = (structure and len(items) == 3
                            and [row.event.entity_type for row in items] == ['project_metadata', 'stage', 'stage_order']
-                           and all(row.event.project_id == items[0].event.project_id and row.event.revision == 1
-                                   for row in items[1:]))
+                           and items[1].event.revision == 1
+                           and (items[2].event.revision == 1) == (order_parent is None)
+                           and all(row.event.project_id == items[0].event.project_id for row in items[1:]))
+            if order_parent is not None and not first_stage:
+                raise SyncProtocolError('workspace_scope_invalid', 'Unexpected order parent.', 422)
             if structure and (workspace is None or material or not items or any(
                     (item.event.entity_type not in ('stage', 'stage_order') and not (
                         (len(items) == 1 or first_stage) and item.event.entity_type == 'project_metadata'
@@ -1015,7 +1019,7 @@ class SyncService:
                                     or genesis.device_id != project.bootstrap_device_id):
                                 raise SyncProtocolError('workspace_parent_changed', 'Missing project bootstrap.', 409)
                         if first_stage and event.entity_type != 'project_metadata':
-                            parent_id = None
+                            parent_id = order_parent if event.entity_type == 'stage_order' else None
                         latest = session.scalar(select(SyncEvent).where(
                             SyncEvent.user_id == user_id,
                             SyncEvent.project_id == event.project_id,
@@ -1062,7 +1066,11 @@ class SyncService:
                             SyncEvent.project_id.is_(None),
                             SyncEvent.entity_type == 'account_game',
                         ).order_by(SyncEvent.revision.desc(), SyncEvent.server_sequence.desc()).limit(1))
-                        if latest is None or latest.event_id != parent_id or latest.revision + 1 != event.revision:
+                        if (parent_id is None and (latest is not None or event.revision != 1
+                                                   or event.entity_id != f'game:{event.event_id}'
+                                                   or event.operation != 'upsert' or event.deleted_at is not None)
+                                or parent_id is not None and (latest is None or latest.event_id != parent_id
+                                                              or latest.revision + 1 != event.revision)):
                             raise SyncProtocolError('web_game_parent_changed', 'Web Game parent changed.', 409)
                     if web_document is not None:
                         expected, epoch, parent_id = web_document

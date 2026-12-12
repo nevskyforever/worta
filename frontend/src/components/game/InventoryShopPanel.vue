@@ -157,7 +157,10 @@ function canPurchase(item: GameItem): boolean {
         <p v-if="item.level && item.level > 1" class="meta">
           {{ t('Требуемый уровень') }}: {{ item.level }}
         </p>
-        <div v-if="!readOnly" class="button-row">
+        <div v-if="!readOnly && $slots.actions" class="button-row">
+          <slot name="actions" :item="item" :quantity="payload(item).count" />
+        </div>
+        <div v-else-if="!readOnly" class="button-row">
           <button
             v-if="item.buy && (view === 'shop' || view === 'inventory')"
             class="nf-button"

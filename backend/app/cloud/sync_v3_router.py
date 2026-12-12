@@ -159,11 +159,12 @@ async def workspace_push(http_request: Request,
                          material_version: int | None = Query(default=None),
                          workspace_bootstrap: UUID | None = Query(default=None),
                          workspace_parent: UUID | None = Query(default=None),
+                         order_parent: UUID | None = Query(default=None),
                          current: AuthenticatedUser = Depends(get_current_accepted_user),
                          session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
     if material_version not in (None, 1) or structure_version not in (None, 1):
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Unsupported material version.', 422))
-    return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent),
+    return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent), order_parent=order_parent,
                        material=material_version == 1, structure=structure_version == 1, workspace_bootstrap=workspace_bootstrap)
 
 
@@ -173,6 +174,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
                 web_metadata: tuple[int, int, UUID | None, UUID | None] | None = None,
                 web_stage: tuple[int, int, UUID, UUID | None] | None = None,
                 material: bool = False, structure: bool = False, workspace_bootstrap: UUID | None = None,
+                order_parent: UUID | None = None,
                 workspace: tuple[int, int, UUID | None] | None = None) -> V3EncryptedSyncPushResponse:
     body = await _read_encrypted_push_body(http_request)
     try:
@@ -184,7 +186,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
             SyncService().push_encrypted, session, current.user.id, request.device_id,
             request.items, transport_version=3, web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
             web_stage=web_stage,
-            workspace_bootstrap=workspace_bootstrap, workspace=workspace, material=material, structure=structure,
+            workspace_bootstrap=workspace_bootstrap, order_parent=order_parent, workspace=workspace, material=material, structure=structure,
         )
     except SyncProtocolError as error:
         raise _error(error) from None
@@ -309,7 +311,9 @@ async def account_push(http_request: Request,
                        session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
     web_game = None
     if any(value is not None for value in (web_game_version, expected_cursor, expected_epoch, game_parent)):
-        if web_game_version not in (None, 1) or expected_cursor is None or expected_epoch is None or game_parent is None:
+        # Version 2 creates the first account profile only. Existing trades require a parent.
+        if (web_game_version not in (None, 1, 2) or expected_cursor is None or expected_epoch is None
+                or (game_parent is None) != (web_game_version == 2)):
             raise _error(SyncProtocolError('web_game_parameters_invalid', 'Invalid Web Game parameters.', 422))
         web_game = (expected_cursor, expected_epoch, game_parent)
     body = await _read_encrypted_push_body(http_request)
