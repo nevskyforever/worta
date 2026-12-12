@@ -13,6 +13,19 @@ const InsertTab = Extension.create({
   addKeyboardShortcuts() {
     return {
       Tab: () => this.editor.commands.insertContent({ type: 'text', text: '\t' }),
+      Enter: () => {
+        const { $from, empty } = this.editor.state.selection
+        if (!empty || $from.parent.type.name !== 'paragraph') return false
+
+        const leadingTabs = $from.parent.textContent.slice(0, $from.parentOffset).match(/^(\t+)/)?.[1]
+        if (!leadingTabs) return false
+
+        if (!this.editor.commands.splitBlock()) return false
+        return this.editor.commands.insertContentAt(this.editor.state.selection.from, {
+          type: 'text',
+          text: leadingTabs,
+        })
+      },
     }
   },
 })

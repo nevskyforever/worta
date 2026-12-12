@@ -27,6 +27,7 @@ const viewportPaddingX = ref(0)
 const viewportPaddingY = ref(0)
 const contentHeight = ref(1)
 const trackingStarted = ref(false)
+let layoutFrame: number | undefined
 let resizeObserver: ResizeObserver | undefined
 let trackingFrame: number | undefined
 
@@ -134,8 +135,12 @@ onMounted(() => {
     updateLayoutMetrics()
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        updateLayoutMetrics()
-        if (props.typewriterMode) scheduleTypewriterPositioning()
+        if (layoutFrame !== undefined) return
+        layoutFrame = window.requestAnimationFrame(() => {
+          layoutFrame = undefined
+          updateLayoutMetrics()
+          if (props.typewriterMode) scheduleTypewriterPositioning()
+        })
       })
       if (viewport.value) resizeObserver.observe(viewport.value)
       if (contentLayer.value) resizeObserver.observe(contentLayer.value)
@@ -145,6 +150,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
+  if (layoutFrame !== undefined) window.cancelAnimationFrame(layoutFrame)
   if (trackingFrame !== undefined) window.cancelAnimationFrame(trackingFrame)
 })
 
@@ -185,7 +191,7 @@ defineExpose({ focus, getEditor, getJSON, getScrollContainer, getSelection, setC
   <section class="nf-document-editor">
     <NFEditorToolbar v-if="editor && !readOnly" :editor="editor" :translate="translate" />
     <div ref="viewport" class="nf-document-editor__viewport">
-      <div class="nf-document-editor__page" :style="pageStyle">
+      <div class="nf-document-editor__page" :style="pageStyle" @click.self="cloud && !readOnly && editor?.commands.focus('end')">
         <div ref="contentLayer" class="nf-document-editor__content-layer" :style="contentLayerStyle">
           <EditorContent v-if="editor" :editor="editor" class="nf-document-editor__content" />
         </div>

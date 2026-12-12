@@ -108,3 +108,29 @@ export function parseMindMapEvents(payload: unknown): MindMapBridgeEvent[] {
     return []
   }
 }
+
+// Reattach presentation fields withheld from the iframe by stable entity ID.
+// Never copy back a deleted node or overwrite a label edited in the frame.
+export function cloudMapForSave(data: JsonObject, original: JsonObject | null): JsonObject {
+  const result = JSON.parse(JSON.stringify(data)) as JsonObject
+  const byId = new Map<string, JsonObject>()
+  const walk = (value: JsonValue, visit: (item: JsonObject) => void): void => {
+    if (!value || typeof value !== 'object') return
+    if (!Array.isArray(value)) visit(value)
+    for (const child of Object.values(value)) walk(child, visit)
+  }
+  const source = original ? JSON.parse(JSON.stringify(original)) as JsonObject : null
+  if (source) walk(source, item => {
+    if (typeof item.id === 'string') byId.set(item.id, item)
+  })
+  walk(result, item => {
+    if (typeof item.topic === 'string' && !item.children) item.children = []
+    const prior = item === result ? source : typeof item.id === 'string' && byId.get(item.id)
+    if (!prior) return
+    for (const key of ['hyperLink', 'image', 'style', 'theme', 'branchColor']) {
+      if (key in prior && (!(key in item) || key === 'theme')) item[key] = prior[key]!
+    }
+    if (typeof prior.label === 'string' && item.label === safeCloudMapDisplay({ label: prior.label }).label) item.label = prior.label
+  })
+  return result
+}

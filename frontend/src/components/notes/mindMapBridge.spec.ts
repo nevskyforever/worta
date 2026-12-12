@@ -1,3 +1,4 @@
+import { reactive } from 'vue'
 import { describe, expect, it } from 'vitest'
 
 import { parseMindMapData, parseMindMapEvents, safeCloudMapDisplay } from './mindMapBridge'
@@ -37,4 +38,19 @@ it('isolates cloud Map labels/resources without rewriting the authenticated sour
   expect((view.nodeData as Record<string, unknown>).topic).toBe('<b>literal user text</b>')
   expect(JSON.stringify(view)).not.toMatch(/javascript:|foreign\.invalid|"style"|"theme"/)
   expect((view.arrows as { label: string }[])[0]!.label).toBe('&lt;img src=x onerror=alert(1)&gt;')
+})
+
+it('preserves hidden cloud presentation data without resurrecting deleted branches', async () => {
+  const { cloudMapForSave } = await import('./mindMapBridge')
+  const original = {
+    nodeData: { id: 'root', topic: 'Title', children: [{ id: 'child', topic: 'Deleted', children: [] }],
+      hyperLink: 'https://example.org', style: { color: 'red' } },
+    arrows: [{ id: 'arrow', label: '<text>' }],
+  }
+  const visible = safeCloudMapDisplay(original)
+  visible.nodeData = { id: 'root', topic: 'Updated' }
+  expect(structuredClone(cloudMapForSave(visible, reactive(original)))).toEqual({
+    ...original, nodeData: { ...original.nodeData, topic: 'Updated', children: [] },
+  })
+  expect(visible.nodeData).not.toHaveProperty('hyperLink')
 })

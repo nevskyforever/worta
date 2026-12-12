@@ -90,3 +90,29 @@ describe('normal-user authentication runtime', () => {
     expect(auth.state).toBe('unauthenticated')
   })
 })
+
+it('renews remembered access once and refuses a cookie belonging to another account', async () => {
+  const { browserAuthApi } = await import('@/api/userAuth')
+  const first = user('00000000-0000-0000-0000-000000000101', 'one')
+  const second = user('00000000-0000-0000-0000-000000000102', 'two')
+  const auth = new NormalUserAuthRuntime(transport([first, first, second]))
+  const issue = vi.spyOn(browserAuthApi, 'restore').mockResolvedValue({
+    access_token: 'access', refresh_token: null, access_expires_in: 60,
+  })
+  vi.useFakeTimers()
+  try {
+    const context = await auth.loginBrowser()
+    vi.advanceTimersByTime(60000)
+    const send = vi.fn(async () => true)
+    await Promise.all([auth.authorized(send), auth.authorized(send)])
+    expect(issue).toHaveBeenCalledTimes(2)
+    expect(auth.isCurrent(context)).toBe(true)
+    vi.advanceTimersByTime(60000)
+    await expect(auth.authorized(send)).rejects.toThrow()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(auth.isCurrent(context)).toBe(false)
+  } finally {
+    issue.mockRestore()
+    vi.useRealTimers()
+  }
+})

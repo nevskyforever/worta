@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteUpdate, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import AppShell from '@/layouts/AppShell.vue'
 import BrowserCloudAccountCard from '@/components/settings/BrowserCloudAccountCard.vue'
 import { webAccountSession } from '@/platform/web/webAccountSession'
@@ -15,6 +15,10 @@ const section = computed(() => {
   return value === 'texts' || value === 'notes' || value === 'maps' || value === 'game' ? value : 'project'
 })
 const accountCard = ref<InstanceType<typeof BrowserCloudAccountCard> | null>(null)
+
+const canLeave = () => session.status !== 'unlocked' || (accountCard.value?.canLeave() ?? true)
+onBeforeRouteUpdate(canLeave)
+onBeforeRouteLeave(canLeave)
 
 function syncRoute(status: typeof session.status): void {
   const target = status === 'unlocked' ? 'web-workspace' : 'web-login'
@@ -44,9 +48,13 @@ function syncRoute(status: typeof session.status): void {
 .web-account:not(.web-account--workspace) :deep([data-status]) { text-align: center; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs) { display: grid; gap: 1rem; align-items: stretch; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs label) { min-width: 0; gap: .45rem; }
-.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs input) { width: 100%; min-height: 3rem; padding: .7rem .85rem; border: 1px solid var(--nf-color-border); border-radius: .65rem; background: var(--nf-color-surface); color: var(--nf-color-text); }
+.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs input:not([type=checkbox])) { width: 100%; min-height: 3rem; padding: .7rem .85rem; border: 1px solid var(--nf-color-border); border-radius: .65rem; background: var(--nf-color-surface); color: var(--nf-color-text); }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs input:focus-visible) { outline: 2px solid var(--nf-color-primary); outline-offset: 2px; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs button) { min-height: 3rem; margin-top: .25rem; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs a) { justify-self: center; }
 .web-account--workspace { max-width: 90rem; padding: clamp(1rem, 4vw, 3rem); }
+.web-account:not(.web-account--workspace) :deep(div.browser-cloud-account__inputs) { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; }
+.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs) { width: 100%; }
+.web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs label.browser-preference) { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.web-account :deep(.browser-preference input) { width: 1.1rem; height: 1.1rem; accent-color: var(--nf-color-primary); }
 </style>

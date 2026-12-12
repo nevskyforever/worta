@@ -511,3 +511,26 @@ def test_access_jwt_requires_expected_claims_issuer_audience_and_algorithm(cloud
         assert client.get('/api/v1/account/me', headers={'Authorization': f'Bearer {forged}'}).status_code == 401
     unsigned = jwt.encode(claims, key='', algorithm='none')
     assert client.get('/api/v1/account/me', headers={'Authorization': f'Bearer {unsigned}'}).status_code == 401
+
+
+def test_browser_session_cookie_rotation_and_logout(cloud_client):
+    client, engine = cloud_client
+    create_user(engine)
+    base = '/api/v1/auth/browser/'
+    headers = {'X-Worta-Browser': '1'}
+    body = {'username': 'Arthur', 'password': 'correct horse battery staple'}
+    assert client.post(base + 'login', json=body).status_code == 403
+    response = client.post(base + 'login', json=body, headers=headers)
+    assert response.status_code == 200 and 'refresh_token' not in response.json()
+    cookie = response.headers['set-cookie']
+    assert all(value in cookie.lower() for value in ('httponly', 'secure', 'samesite=strict', 'path=/', 'max-age='))
+    headers['Cookie'] = cookie.split(';')[0]
+    assert client.post(base + 'restore', headers={**headers, 'Sec-Fetch-Site': 'cross-site'}).status_code == 403
+    restored = client.post(base + 'restore', headers=headers)
+    assert restored.status_code == 200 and 'refresh_token' not in restored.json()
+    assert restored.headers['set-cookie'] != cookie
+    headers['Cookie'] = restored.headers['set-cookie'].split(';')[0]
+    token = restored.json()['access_token']
+    assert client.post('/api/v1/auth/logout', headers={'Authorization': f'Bearer {token}'}).status_code == 204
+    assert client.post(base + 'restore', headers=headers).status_code == 401
+    assert 'Max-Age=0' in client.post(base + 'forget', headers=headers).headers['set-cookie']

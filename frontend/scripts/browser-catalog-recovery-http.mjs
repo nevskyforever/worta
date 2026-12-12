@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createServer, preview } from 'vite'
@@ -11,18 +12,24 @@ let vite, context
 try {
   // Fixtures with a native AMK import the provisioning helpers from source.
   const options = { proxy: { '/api': backend }, host: '127.0.0.1', port: 0, strictPort: true }
+  if (fixture.webCreate) {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-subj', '/CN=127.0.0.1', '-keyout', profile + '.key', '-out', profile + '.crt'], { stdio: 'ignore' })
+    options.https = { key: await readFile(profile + '.key'), cert: await readFile(profile + '.crt') }
+  }
   if (process.env.WORTA_TEST_DIST === '1' && !fixture.amk) {
     vite = await preview({ logLevel: 'error', preview: options })
   } else {
     vite = await createServer({ logLevel: 'error', server: options })
     await vite.listen()
   }
-  const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
+  const origin = `http${options.https ? "s" : ""}://127.0.0.1:${vite.httpServer.address().port}`
   const launch = async (profilePath, viewport = { width: 1920, height: 980 }) => {
     const browser = process.env.WORTA_TEST_BROWSER === 'webkit' ? webkit : chromium
-    context = await browser.launchPersistentContext(profilePath, { headless: true, viewport })
+    context = await browser.launchPersistentContext(profilePath, { headless: true, viewport, ignoreHTTPSErrors: !!options.https })
     const page = await context.newPage()
     page.on('pageerror', error => pageErrors.push(error.name))
+    page.setDefaultTimeout(10000)
     await page.goto(origin)
     await page.waitForURL('**/login')
     return page
@@ -49,7 +56,7 @@ try {
     if (process.env.WORTA_TEST_SCREENSHOTS) {
       await page.locator('.state-panel[aria-busy="true"]').waitFor({ state: 'detached' })
       await page.evaluate(() => document.fonts.ready.then(() => undefined))
-      await page.screenshot({ path: `${process.env.WORTA_TEST_SCREENSHOTS}/${name}.png`, animations: 'disabled' })
+      await page.screenshot({ path: `${process.env.WORTA_TEST_SCREENSHOTS}/${name}.png`, animations: 'disabled', mask: [page.locator('textarea[readonly]')] })
     }
   }
 
@@ -60,6 +67,7 @@ try {
     assert.ok(await brand.evaluate(el => getComputedStyle(el, '::before').backgroundImage.includes('icon-192.webp')))
     assert.equal(await card.locator('form').evaluate(el => getComputedStyle(el).display), 'grid')
     assert.ok(await card.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth + 1))
+    if (provision) { await card.getByRole('checkbox').check(); await capture('login') }
     await card.locator('input[autocomplete="username"]').fill('Arthur')
     await card.locator('input[autocomplete="current-password"]').fill('correct horse battery staple')
     await card.locator('form button[type="submit"]').click()
@@ -69,6 +77,11 @@ try {
         await input.fill('test-encryption-password')
       }
       await card.locator('form button[type="submit"]').click()
+    }
+    if (provision) {
+      await card.getByRole('checkbox').check()
+      assert.ok(await card.locator('input[autocomplete="off"]').evaluate(el =>
+        Math.abs(el.getBoundingClientRect().x + el.offsetWidth / 2 - innerWidth / 2) <= 2))
     }
     await card.locator('input[autocomplete="off"]').fill('test-encryption-password')
     await card.locator('form button[type="submit"]').click()
@@ -85,6 +98,24 @@ try {
     assert.equal(await card.locator('[data-testid="server-cloud-project-catalog"]').count(), 0)
     assert.equal(await card.getByTestId('cloud-project-back').evaluate(button => button === document.activeElement), true)
     return panel
+  }
+
+  const mapFrame = panel => panel.frameLocator('.mindmap-editor__frame')
+  const renameRoot = async (panel, title) => {
+    const frame = mapFrame(panel)
+    await frame.locator('me-tpc').first().click()
+    await panel.page().keyboard.press('Space')
+    await frame.locator('#input-box').fill(title)
+    const published = panel.page().waitForResponse(r => r.url().includes('/workspace/push?') && r.ok())
+    await frame.locator('#input-box').press('Enter')
+    await published
+    await panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }).waitFor()
+    await frame.locator('me-tpc').filter({hasText:title}).first().waitFor()
+  }
+  const saveText = async editor => {
+    const id = await editor.getAttribute('data-event-id')
+    await editor.getByTestId('material-save').click()
+    await editor.page().locator('[data-event-id="' + id + '"]').waitFor({state:'detached', timeout:15000})
   }
 
   const verify = async (pageToUse) => {
@@ -122,15 +153,15 @@ try {
     if (fixture.manuscript) {
       await chooseSection('texts')
       assert.equal(await panel.locator('.cloud-reader__notes').count(), 0)
-      await panel.locator('[data-document-id]').press('Enter')
-      const editor = panel.locator('.tiptap[contenteditable="false"]')
+      const editor = panel.locator('.tiptap[contenteditable="true"]')
       await editor.locator('strong').getByText(fixture.manuscript, { exact: true }).waitFor()
       assert.equal(await editor.locator('a, img, iframe').count(), 0)
       if (fixture.reload) {
-        await panel.getByTestId('cloud-project-refresh').click()
+        await chooseSection('notes')
+        await chooseSection('texts')
         await editor.locator('strong').getByText(fixture.manuscript, { exact: true }).waitFor()
       }
-      await editor.press('Tab')
+      await editor.press('Shift+Tab')
       assert.equal(await editor.evaluate(element => element === document.activeElement), false)
     }
     assert.equal(await panel.getByRole('alert').count(), 0)
@@ -155,7 +186,6 @@ try {
     await panel.getByText('Updated note body', {exact:true}).waitFor({timeout:5000})
     await panel.getByTestId('cloud-project-notes-select').click()
     await panel.locator('[data-panel="texts"]').click()
-    await panel.locator('[data-document-id]').click()
     await panel.locator('.tiptap').getByText('Web revision').waitFor({timeout:5000})
   } else if (fixture.writingReward) {
     const panel = await open(await unlock(page), fixture.writingReward)
@@ -191,13 +221,11 @@ try {
     await page.locator('a[href="/cloud?section=texts"]:visible').first().click()
     await panel.getByRole('button', {name:/Web chapter$/}).click({timeout:8000})
     await panel.locator('[data-panel="texts"]').click()
-    await panel.locator('[data-document-id]').click()
     await panel.locator('.tiptap').getByText('From Desktop').waitFor({timeout:6000})
     await panel.locator('[data-panel="notes"]').click()
     await panel.getByText('Desktop note', {exact:true}).waitFor({timeout:6000})
     await panel.locator('[data-panel="maps"]').click()
-    await panel.getByTestId('edit-map').click()
-    assert.equal(await panel.getByTestId('material-editor').locator('input').first().inputValue(), 'Desktop map')
+    await mapFrame(panel).locator('me-tpc').filter({hasText:'Desktop map'}).waitFor()
   } else if (fixture.onlineProject) {
     const card = await unlock(page)
     await card.getByTestId('new-project').click()
@@ -213,22 +241,21 @@ try {
     await stage.locator('input').first().fill('Web chapter')
     await stage.locator('button[type="submit"]').click()
     await stage.waitFor({state:'detached',timeout:8000})
-    for (const [section, action] of [['texts','edit-document'],['maps','edit-map'],['notes','create-note']]) {
+    for (const section of ['texts','maps','notes']) {
       await panel.locator('[data-panel="' + section + '"]').click()
-      await panel.getByTestId(action).click({timeout:6000})
+      if (section === 'maps') { await renameRoot(panel, 'Web maps'); continue }
+      if (section === 'notes') await panel.getByTestId('create-note').click({timeout:6000})
       const editor = panel.getByTestId('material-editor')
       await editor.locator('input').first().fill('Web ' + section)
       if (section === 'texts') await editor.locator('.tiptap').fill('From Chromium')
       if (section === 'notes') await editor.locator('textarea').fill('Chapter note')
-      await editor.getByTestId('material-save').click()
-      await editor.waitFor({state:'detached',timeout:8000})
+      await saveText(editor)
     }
     await context.close()
     page = await launch(profile + '-fresh')
     const fresh = await open(await unlock(page), id)
     await fresh.getByRole('button', {name:/Web chapter$/}).click({timeout:8000})
     await fresh.locator('[data-panel="texts"]').click()
-    await fresh.locator('[data-document-id]').click()
     await fresh.locator('.tiptap').getByText('From Chromium').waitFor()
     await fresh.locator('[data-panel="notes"]').click()
     await fresh.getByText('Chapter note', {exact:true}).waitFor()
@@ -294,7 +321,8 @@ try {
           assert.equal(await panel.getByTestId('cloud-project-metadata').count(), 0)
           await page.locator('a[href="/cloud?section=texts"]:visible').first().click()
         } else await panel.locator(`[data-panel="${section}"][aria-pressed="true"]`).waitFor()
-        if (section === 'texts') await panel.getByTestId('cloud-document-list').waitFor()
+        if (section === 'texts') await panel.locator('.tiptap[contenteditable=true]').waitFor()
+        if (section === 'maps') await panel.frameLocator('iframe').locator('me-tpc').first().waitFor()
       }
       await panel.locator('[data-panel="project"]').click()
       assert.equal(await panel.getByRole('alert').count(), 0)
@@ -343,6 +371,37 @@ try {
         assert.match((await download).suggestedFilename(), /[.]png$/i)
         await page.locator('.sidebar-toggle').click()
       }
+      await panel.locator('.stage-open-button').filter({ hasText: 'First revision' }).click()
+      await panel.locator('[data-panel="texts"]').click()
+      const editor = panel.getByTestId('material-editor')
+      if (edit) {
+        await editor.locator('.tiptap').click()
+        await page.keyboard.type('Test manuscript')
+        await capture('text-editor')
+        await saveText(editor)
+      }
+      await editor.locator('.tiptap').getByText('Test manuscript').waitFor()
+      await panel.locator('[data-panel="maps"]').click()
+      const frame = mapFrame(panel)
+      const topics = frame.locator('me-tpc')
+      if (edit) {
+        await topics.first().click()
+        await page.keyboard.press('Tab')
+        await topics.nth(1).waitFor()
+        await page.keyboard.press('Enter')
+        await panel.locator('.mindmap-editor__status').filter({ hasText: 'Все изменения сохранены' }).waitFor()
+        await topics.first().click({button:'right'})
+        await frame.locator('.context-menu').waitFor()
+        await capture('map-menu')
+        const published = page.waitForResponse(r => r.url().includes('/workspace/push?') && r.ok())
+        await frame.locator('.context-menu').getByText('Добавить дочерний элемент', {exact:false}).first().click()
+        await topics.nth(2).waitFor()
+        await page.keyboard.press('Enter')
+        await published
+        await panel.locator('.mindmap-editor__status').filter({ hasText: 'Все изменения сохранены' }).waitFor()
+      }
+      await topics.nth(2).waitFor()
+      await panel.locator('[data-panel="project"]').click()
       await card.getByTestId('cloud-project-back').click()
       assert.equal(await card.locator(`[data-cloud-project-id="${secondId}"]`).evaluate(button => button === document.activeElement), true)
       assert.ok(!(await card.getByTestId('server-cloud-project-catalog').innerText()).includes(id))
@@ -374,11 +433,25 @@ try {
     await page.locator('a.navigation-link[href="/cloud"]').click()
     await card.getByTestId('server-cloud-project-catalog').waitFor()
     await capture('projects')
+    const cookies = await context.cookies()
+    assert.ok(cookies.some(cookie => cookie.name === '__Host-worta-session' && cookie.secure && cookie.httpOnly))
+    await page.reload()
+    await card.getByTestId('server-cloud-project-catalog').waitFor()
     await goTo('game')
     await card.getByTestId('game-empty').waitFor({ timeout: 8000 })
     await card.locator('.state-panel[aria-busy="true"]').waitFor({ state: 'detached' })
     // This fixture has no device declaring game reader support.
     assert.equal(await card.getByTestId('start-game').count(), 0)
+    await card.getByTestId('cloud-account-lock').click()
+    await card.locator('input[autocomplete=off]').waitFor()
+    await page.reload()
+    await card.locator('input[autocomplete=off]').waitFor()
+    await capture('unlock')
+    await card.getByRole('button', {name:'Выйти из аккаунта'}).click()
+    await card.locator('input[autocomplete=username]').waitFor()
+    await page.reload()
+    await card.locator('input[autocomplete=username]').waitFor()
+    assert.ok(!(await context.cookies()).some(cookie => cookie.name === '__Host-worta-session'))
     await context.close()
     page = await launch(`${profile}-fresh`, { width: 390, height: 844 })
     card = await unlock(page)
@@ -392,19 +465,18 @@ try {
     }
     if (fixture.reload) {
       const panel = page.getByTestId('cloud-project-read')
-      await panel.getByTestId('edit-document').click()
       const original = panel.getByTestId('material-editor')
       await original.locator('input').first().fill('Revised title')
       await original.locator('.tiptap strong').waitFor()
       assert.equal(await original.locator('.tiptap a').count(), 0)
-      await original.getByTestId('material-save').click()
-      await original.waitFor({state:'detached', timeout:15000})
+      await saveText(original)
       await panel.getByTestId('cloud-project-notes-select').click()
       for (const kind of ['document', 'map']) {
         await panel.locator(`[data-panel="${kind === 'document' ? 'texts' : 'maps'}"]`).click()
         for (const title of ['Web draft', 'Web revision']) {
-          await panel.getByTestId('edit-' + kind).click()
+          if (kind === 'map') { await renameRoot(panel, title); continue }
           const editor = panel.getByTestId('material-editor')
+          const eventId = await editor.getAttribute('data-event-id')
           await editor.locator('input').first().fill(title)
           if (kind === 'document') await editor.locator('.tiptap').fill(title)
           if (kind === 'document' && title === 'Web draft') {
@@ -431,9 +503,10 @@ try {
             await editor.getByTestId('material-save').click()
             assert.equal((await retry).postData(), sealed)
           } else await editor.getByTestId('material-save').click()
-          await editor.waitFor({state: 'detached', timeout: 15000})
+          await page.locator('[data-event-id="' + eventId + '"]').waitFor({state: 'detached', timeout: 15000})
         }
       }
+      await panel.locator('[data-panel="notes"]').click()
       for (const [action, title] of [['create-stage', 'Web stage'], ['edit-stage', 'Revised stage']]) {
         await panel.getByTestId(action).click()
         const form = panel.getByTestId('stage-editor')
@@ -476,11 +549,9 @@ try {
       await panel.locator('.cloud-reader__note-text').filter({hasText:'Updated note body'}).waitFor()
       await panel.getByTestId('cloud-project-notes-select').click()
       await panel.locator('[data-panel="texts"]').click()
-      await panel.locator('[data-document-id]').click()
       await panel.locator('.tiptap').getByText('Web revision', { exact: true }).waitFor()
       await panel.locator('[data-panel="maps"]').click()
-      await panel.getByTestId('edit-map').click()
-      assert.equal(await panel.getByTestId('material-editor').locator('input').first().inputValue(), 'Web revision')
+      await mapFrame(panel).locator('me-tpc').filter({hasText:'Web revision'}).waitFor()
     }
   }
 

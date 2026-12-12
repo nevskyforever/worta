@@ -19,7 +19,8 @@ interface Pending{event:MapEvent;frame:number[];nonce:number[]|null;ciphertext:n
 interface Incoming{event_id:string;server_sequence:number;source_device_id:string;project_id:string;entity_id:string;revision:number;updated_at:string;nonce:number[];ciphertext:number[]}
 export class MapSyncError extends Error{constructor(readonly code:string){super(code)}}
 const now=()=>canonicalizeSyncTimestamp(new Date().toISOString())
-export const MAP_READER_SUPPORT={frame_version:1,codec_id:9,codec_version:1,reader_version:1,compression_zero:true} as const
+import { MAP_READER_SUPPORT } from './materialReaders'
+export { MAP_READER_SUPPORT }
 const native=<T>(scope:MetadataScope,request:unknown):Promise<T>=>invoke<T>('map_sync_command',{scope,request})
 /** Capability advertising never captures data. Only beginMaps is publication consent. */
 export class MapSyncRuntime extends ProjectMetadataMigrationRuntime{

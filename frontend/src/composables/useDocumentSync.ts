@@ -38,13 +38,19 @@ export function useDocumentSync(scope: DocumentScope) {
     return queued
   }
   async function writeLinkedWord(next = content.value) {
-    if (!documentState.value?.docx_path || documentState.value.expected_heads !== undefined
-      || ['external_proposal','external_import_pending','external_write_pending'].includes(documentState.value.sync_state)) return
+    const linked = documentState.value
+    if (!linked?.docx_path || ['external_proposal','external_import_pending','external_write_pending'].includes(linked.sync_state)) return
+    if (linked.expected_heads !== undefined) {
+      if (currentPlatform() === 'tauri' && linked.sync_state === 'local_changed') {
+        documentState.value = await documentsApi.pollBinding(scope)
+      }
+      return
+    }
     documentState.value = currentPlatform() === 'tauri'
       ? await documentsApi.writeDocxContent(scope, next)
       : await documentsApi.writeDocx(scope, await blobToBase64(await exportDocx(next)))
   }
-  function save(announce = true, requestedContent?: TiptapDocument): Promise<void> {
+  function save(announce = true, requestedContent?: TiptapDocument, writeWord = true): Promise<void> {
     window.clearTimeout(saveTimer)
     saveTimer = undefined
     const requestedSnapshot = requestedContent ? copyContent(requestedContent) : undefined
@@ -58,9 +64,10 @@ export function useDocumentSync(scope: DocumentScope) {
       // the user initiated the action.
       const snapshot = requestedSnapshot ?? copyContent(content.value)
       documentState.value = await (documentState.value?.expected_heads===undefined?documentsApi.save(scope,snapshot):documentsApi.save(scope,snapshot,documentState.value.expected_heads))
-      await writeLinkedWord(snapshot)
+      if (writeWord) await writeLinkedWord(snapshot)
       if (announce) announceDataChange('projects')
-      status.value = 'Сохранено'
+      status.value = documentState.value?.sync_state === 'external_proposal'
+        ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
     })
   }
   function saveAndRecord(requestedContent = content.value): Promise<DocumentProgressResult> {
@@ -73,7 +80,8 @@ export function useDocumentSync(scope: DocumentScope) {
       const result = await (documentState.value?.expected_heads===undefined?documentsApi.recordProgress(scope,snapshot):documentsApi.recordProgress(scope,snapshot,documentState.value.expected_heads))
       if (result.document) documentState.value = result.document
       await writeLinkedWord(snapshot)
-      status.value = 'Сохранено'
+      status.value = documentState.value?.sync_state === 'external_proposal'
+        ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
       return result
     })
   }
@@ -89,9 +97,15 @@ export function useDocumentSync(scope: DocumentScope) {
   async function checkExternal(): Promise<ExternalDocumentChange | undefined> {
     if (!documentState.value?.docx_path) return
     if (currentPlatform() === 'tauri' && documentState.value.expected_heads !== undefined) {
-      try { documentState.value = await documentsApi.pollBinding(scope) }
-      catch { status.value = 'Локальный источник требует повторной проверки'; return }
-      if (documentState.value.sync_state === 'external_proposal') status.value = 'Word отличается от WORTA. Выберите действие.'
+      await enqueuePersistence(async () => {
+        if (!documentState.value?.docx_path) return
+        const previous = documentState.value.sync_state
+        try { documentState.value = await documentsApi.pollBinding(scope) }
+        catch { status.value = 'Локальный источник требует повторной проверки'; return }
+        const next = documentState.value.sync_state
+        if (next === 'external_proposal' && next !== previous) status.value = 'Word отличается от WORTA. Выберите действие.'
+        if (next === 'synced' && next !== previous) status.value = 'Сохранено'
+      })
       return // Native durable proposal is resolved only by an explicit button.
     }
     const external = await documentsApi.external(scope)
@@ -118,10 +132,26 @@ export function useDocumentSync(scope: DocumentScope) {
     documentState.value = await documentsApi.link(scope, path)
     status.value = documentState.value.sync_state === 'synced' ? 'Файл Word связан' : 'Word отличается от WORTA. Выберите действие.'
   }
+  async function createLinkedWord(path: string, snapshot: TiptapDocument) {
+    await save(true, snapshot, false)
+    const { invoke } = await import('@tauri-apps/api/core')
+    documentState.value = await invoke<ProjectDocument>('create_and_bind_word', { command: { projectId: scope.projectId, stageId: scope.stageId ?? null, path } })
+    status.value = documentState.value.sync_state === 'synced' ? 'Файл Word связан' : 'Word отличается от WORTA. Выберите действие.'
+  }
   async function resolveExternal(choice: 'compare' | 'cloud' | 'import' | 'unlink') {
-    documentState.value = await documentsApi.resolveExternal(scope, choice)
-    if (choice === 'import') { setContent(copyContent(documentState.value.content)); announceDataChange('projects') }
-    status.value = choice === 'unlink' ? 'Файл Word не подключён на этом устройстве' : 'Сохранено'
+    if (choice === 'cloud' && saveTimer !== undefined) await save(false, undefined, false)
+    if (choice === 'import') {
+      window.clearTimeout(saveTimer)
+      saveTimer = undefined
+    }
+    return enqueuePersistence(async () => {
+      documentState.value = await documentsApi.resolveExternal(scope, choice)
+      if (choice === 'import') { setContent(copyContent(documentState.value.content)); announceDataChange('projects') }
+      status.value = choice === 'unlink' ? 'Файл Word не подключён на этом устройстве'
+        : documentState.value.sync_state === 'external_proposal' ? 'Word отличается от WORTA. Выберите действие.'
+        : documentState.value.sync_state === 'external_import_pending' ? 'Импорт Word ожидает подтверждения синхронизации'
+        : 'Сохранено'
+    })
   }
   async function downloadWordCopy() {
     const blob = await exportDocx(content.value); const url = URL.createObjectURL(blob); const anchor = document.createElement('a')
@@ -142,5 +172,5 @@ export function useDocumentSync(scope: DocumentScope) {
     window.clearInterval(watchTimer)
     void save().catch(() => { status.value = 'Не удалось сохранить' })
   })
-  return { content, documentState, status, save, saveAndRecord, setContent, scheduleSave, link, resolveExternal, writeLinkedWord, checkExternal, acknowledgeExternal, downloadWordCopy }
+  return { content, documentState, status, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, writeLinkedWord, checkExternal, acknowledgeExternal, downloadWordCopy }
 }

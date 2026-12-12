@@ -193,6 +193,7 @@ function isAlignmentActive(alignment: EditorAlignment): boolean {
 
 <style scoped>
 .nf-editor-toolbar {
+  position: relative;
   display: flex;
   box-sizing: border-box;
   flex: 0 0 auto;

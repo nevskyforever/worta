@@ -4,7 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import type { Editor } from '@tiptap/core'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { pickDesktopWordFile, pickDesktopWordSavePath } from '@/platform/files'
-import { currentPlatform, isDeveloperModeAvailable } from '@/platform/runtime'
+import { currentPlatform } from '@/platform/runtime'
 import { useDocumentSync, type ConflictChoice } from '@/composables/useDocumentSync'
 import { exportDocx } from '@/services/documentDocx'
 import type { DocumentScope, TiptapDocument } from '@/types/documents'
@@ -15,6 +15,7 @@ import { UNIT_FACTORS } from '@/core/projects/units'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
 import { progressChangeNotification } from '@/utils/progressNotifications'
 import { progressGameMessages } from '@/utils/gameNotifications'
+import WordBindingDialog from './WordBindingDialog.vue'
 import LocalWordBindingPanel from './LocalWordBindingPanel.vue'
 import DocumentConflictResolver from './DocumentConflictResolver.vue'
 import NFDocumentEditor from './editor/NFDocumentEditor.vue'
@@ -43,6 +44,7 @@ type DocumentEditorExpose = {
 const editorRef = shallowRef<DocumentEditorExpose | null>(null)
 const editorShell = ref<HTMLElement | null>(null)
 const showConflict = ref(false)
+const showWordBindingDialog = ref(false)
 const pendingConflictResolve = ref<((choice: ConflictChoice) => void) | null>(null)
 const editorContent = ref<TiptapDocument>({ type: 'doc', content: [{ type: 'paragraph' }] })
 const projectEntity = ref<Project | null>(null)
@@ -89,7 +91,7 @@ const canLinkWord = currentPlatform() === 'tauri'
 const saving = ref(false)
 const recording = ref(false)
 const processing = computed(() => saving.value || recording.value)
-const { content, documentState, status, save, saveAndRecord, setContent, scheduleSave, link, resolveExternal, checkExternal, acknowledgeExternal, downloadWordCopy } = useDocumentSync(props.scope)
+const { content, documentState, status, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, checkExternal, acknowledgeExternal, downloadWordCopy } = useDocumentSync(props.scope)
 let externalTimer: number | undefined
 let stopCloseListener: (() => void) | undefined
 let stopProjectDataChanges: (() => void) | undefined
@@ -366,7 +368,7 @@ function closeEditor() {
   void router.push({ name: 'project-detail', params: { projectId: props.scope.projectId } })
 }
 function handleEscape(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || showConflict.value || processing.value) return
+  if (event.key !== 'Escape' || showConflict.value || showWordBindingDialog.value || processing.value) return
   event.preventDefault()
   closeEditor()
 }
@@ -404,13 +406,32 @@ async function importExternal() {
   }
 }
 async function decideLocalFile(choice: 'compare' | 'cloud' | 'import' | 'unlink') {
-  try { await resolveExternal(choice) }
+  try {
+    await resolveExternal(choice)
+    if (choice === 'import') editorRef.value?.setContent(content.value, false)
+  }
   catch (error) {
     const code=String(error)
+    if (choice !== 'compare' && (code.includes('head_stale') || code.includes('hash_stale'))) {
+      // Refresh an obsolete proposal without applying the original decision
+      // to versions that were not part of that comparison.
+      try {
+        await resolveExternal('compare')
+        return
+      } catch { /* Keep the original error visible. */ }
+    }
     status.value=t(code.includes('head_stale') ? 'Версия WORTA изменилась после сравнения' : code.includes('hash_stale') ? 'Word изменился после сравнения' : code.includes('source_missing') ? 'Локальный файл не найден. Переподключите его.' : 'Локальный источник требует повторной проверки')
   }
 }
-async function linkWord() {
+function linkWord() {
+  if (!processing.value) showWordBindingDialog.value = true
+}
+async function chooseWordBinding(choice: 'existing' | 'new') {
+  showWordBindingDialog.value = false
+  if (choice === 'new') await createWordLink()
+  else await selectExistingWord()
+}
+async function selectExistingWord() {
   try {
     const path = await pickDesktopWordFile(t('Связать с файлом Word'), 'Word')
     if (!path) return
@@ -418,6 +439,20 @@ async function linkWord() {
     status.value = t(status.value)
   } catch (error) {
     status.value = t(error instanceof Error ? error.message : 'Произошла непредвиденная ошибка.')
+  }
+}
+async function createWordLink() {
+  if (processing.value) return
+  saving.value = true
+  try {
+    const path = await pickDesktopWordSavePath(t('Создать') + ' Word', `${props.title}.docx`)
+    if (!path) return
+    await createLinkedWord(path, editorRef.value?.getJSON() ?? editorContent.value)
+    status.value = t(status.value)
+  } catch (error) {
+    status.value = t(error instanceof Error ? error.message : 'Произошла непредвиденная ошибка.')
+  } finally {
+    saving.value = false
   }
 }
 async function exportWord() {
@@ -509,7 +544,7 @@ onBeforeRouteLeave(async () => { saveEditorPosition(); await flushAndRecord() })
       </div>
 
     </header>
-    <LocalWordBindingPanel v-if="showWordBindingPanel" :attached="linked" :state="documentState?.sync_state" :external-content="documentState?.external_content" :show-conflict-actions="isDeveloperModeAvailable()" @reattach="linkWord" @decision="decideLocalFile" @cancel="status=''" />
+    <LocalWordBindingPanel v-if="showWordBindingPanel" :attached="linked" :state="documentState?.sync_state" :external-content="documentState?.external_content" :show-conflict-actions="true" @reattach="linkWord" @decision="decideLocalFile" @cancel="status=''" />
     <div class="document-editor-view__workspace">
       <div ref="editorShell" class="document-editor-view__editor-shell">
         <NFDocumentEditor
@@ -550,6 +585,7 @@ onBeforeRouteLeave(async () => { saveEditorPosition(); await flushAndRecord() })
         <NFEditorStatusControls :zoom="zoom" :typewriter-mode="typewriterMode" :translate="t" @toggle-typewriter="toggleTypewriterMode" @zoom="setZoom" />
       </footer>
     </div>
+    <WordBindingDialog v-if="showWordBindingDialog" @choose="chooseWordBinding" @cancel="showWordBindingDialog = false" />
     <DocumentConflictResolver v-if="showConflict" @resolve="resolveConflict" />
   </section>
 </template>

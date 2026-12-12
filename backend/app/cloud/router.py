@@ -23,6 +23,8 @@ from .schemas import (AccountLimitsResponse, AccountResponse, AuthenticatedLegal
                       decode_canonical_base64url,
                       encode_canonical_base64url,
                       VerificationTokenRequest)
+from .tokens import SESSION_LIFETIME
+from .services import IssuedTokens
 from .services import (AccountEmailService, AuthenticationError,
                        AuthenticationService, RecoveryTokenError,
                        LimitsService, LimitsUnavailableError, RegistrationService,
@@ -220,6 +222,48 @@ def login(payload: LoginRequest, session: Session = Depends(get_cloud_session),
         raise _authentication_failure() from None
     return TokenResponse(access_token=result.access_token, refresh_token=result.refresh_token,
                          access_expires_in=result.access_expires_in)
+
+
+BROWSER_COOKIE = '__Host-worta-session'
+
+
+def _browser_request(request: Request) -> None:
+    if (request.headers.get('x-worta-browser') != '1'
+            or request.headers.get('sec-fetch-site', 'same-origin') != 'same-origin'):
+        raise HTTPException(status_code=403)
+
+
+def _browser_session(response: Response, result: IssuedTokens) -> dict:
+    response.headers['Cache-Control'] = 'no-store'
+    response.set_cookie(BROWSER_COOKIE, result.refresh_token, secure=True, httponly=True,
+                        samesite='strict', path='/', max_age=int(SESSION_LIFETIME.total_seconds()))
+    return dict(access_token=result.access_token, access_expires_in=result.access_expires_in)
+
+
+@router.post('/auth/browser/login', dependencies=[Depends(_browser_request)])
+def browser_login(payload: LoginRequest, response: Response, session: Session = Depends(get_cloud_session),
+                  service: AuthenticationService = Depends(get_authentication_service)) -> dict:
+    try:
+        return _browser_session(response, service.login(session, username=payload.username, password=payload.password))
+    except AuthenticationError:
+        raise _authentication_failure() from None
+
+
+@router.post('/auth/browser/restore', dependencies=[Depends(_browser_request)])
+def browser_restore(request: Request, response: Response, session: Session = Depends(get_cloud_session),
+                    service: AuthenticationService = Depends(get_authentication_service)) -> dict:
+    token = request.cookies.get(BROWSER_COOKIE)
+    if not token:
+        raise _authentication_failure()
+    try:
+        return _browser_session(response, service.refresh(session, token))
+    except AuthenticationError:
+        raise _authentication_failure() from None
+
+
+@router.post('/auth/browser/forget', status_code=204, dependencies=[Depends(_browser_request)])
+def browser_forget(response: Response) -> None:
+    response.delete_cookie(BROWSER_COOKIE, secure=True, httponly=True, samesite='strict', path='/')
 
 
 @router.post('/auth/refresh', response_model=TokenResponse)

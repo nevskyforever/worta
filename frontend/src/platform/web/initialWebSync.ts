@@ -1,3 +1,4 @@
+import { NOTE_READER_SUPPORT, MAP_READER_SUPPORT, DOCUMENT_READER_SUPPORT } from '@/cloud/materialReaders'
 import { ApiError } from '@/api/client'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
@@ -67,4 +68,36 @@ export async function prepareInitialWebSync(
   if (mode.writer_transport_version !== 2) throw new TypeError('web_sync_mode_changed')
   await request(token => encryptedSyncV3Api.cutover(token, mode.cutover_epoch, scope.deviceId, signal))
   if ((await capabilities()).writer_transport_version !== 3) throw new TypeError('web_sync_mode_changed')
+}
+
+// Older Web setup registered only the metadata reader. Prove both installed
+// decoders before declaring support for this device. Never enroll a recovery
+// browser or assert support on behalf of another device.
+export async function declareMaterialReaders(scope: BrowserSyncScope, request: AuthorizedRequest) {
+  const { frameDocumentEvent, unframeDocumentEvent } = await import('@/cloud/documentCodec')
+  const { frameMapEvent, unframeMapEvent } = await import('@/cloud/mapCodec')
+  const { canonicalizeSyncTimestamp } = await import('@/cloud/syncTimestamp')
+  const header = {
+    account_id: scope.canonicalUserId, device_id: scope.deviceId, project_id: crypto.randomUUID(),
+    bootstrap_id: crypto.randomUUID(), metadata_event_id: crypto.randomUUID(), stage_id: null,
+    stage_event_ids: [], generation: 1, revision: 1, operation: 'create' as const, parents: [],
+    updated_at: canonicalizeSyncTimestamp(new Date().toISOString()),
+  }
+  const base = { version: 1, mutation: 'upsert', deleted_at: null } as const
+  const id = crypto.randomUUID()
+  const doc = await unframeDocumentEvent(await frameDocumentEvent({
+    ...base, header: { ...header, entity_id: id, event_id: crypto.randomUUID() },
+    document: { id, project_id: header.project_id, stage_id: null, title: 'Probe',
+      content_json: { type: 'doc', content: [{ type: 'paragraph' }] }, content_format: 'tiptap-json/v1',
+      extensions: {}, created_at: header.updated_at },
+  }))
+  const map = await unframeMapEvent(await frameMapEvent({
+    ...base, header: { ...header, entity_id: 'project-map', event_id: crypto.randomUUID() },
+    map: { data: { nodeData: { id, topic: 'Probe', children: [] } }, annotations: {} },
+  }))
+  if (doc.document?.id !== id || (map.map?.data.nodeData as { id?: string })?.id !== id)
+    throw new TypeError('web_reader_probe_failed')
+  await request(token => encryptedSyncV3Api.noteReaderCapabilities(token, scope.deviceId, NOTE_READER_SUPPORT))
+  await request(token => encryptedSyncV3Api.documentReaderCapabilities(token, scope.deviceId, DOCUMENT_READER_SUPPORT))
+  await request(token => encryptedSyncV3Api.mapReaderCapabilities(token, scope.deviceId, MAP_READER_SUPPORT))
 }

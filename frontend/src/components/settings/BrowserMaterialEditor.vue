@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
 import { useLocaleStore } from '@/stores/locale'
 import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import type { TiptapDocument } from '@/types/documents'
 
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
-const props = defineProps<{ initial: MaterialEdit; saving: boolean; failed: boolean }>()
-const emit = defineEmits<{ save: [value: MaterialEdit]; cancel: [] }>()
+const props = defineProps<{ inline?: boolean; initial: MaterialEdit; saving: boolean; failed: boolean }>()
+const emit = defineEmits<{ save: [value: MaterialEdit]; cancel: []; changed: [] }>()
 const t = useLocaleStore().translate
 const draft = ref<MaterialEdit>(JSON.parse(JSON.stringify(props.initial)))
-type Branch = { id: string; topic: string; children: Branch[] }
+
 function addItem() {
   if (draft.value.kind === 'note') draft.value.checklist.push({ id: crypto.randomUUID(), text: '', checked: false })
 }
@@ -17,28 +17,8 @@ function updateTags(event: Event) {
   if (draft.value.kind === 'note') draft.value.tags = [...new Set((event.target as HTMLInputElement).value
     .split(',').map(tag => tag.trim()).filter(Boolean))]
 }
-const branches = computed(() => {
-  const rows: { node: Branch; depth: number; parent?: Branch }[] = []
-  function visit(node: Branch, depth: number, parent?: Branch) {
-    rows.push({ node, depth, parent })
-    for (const child of node.children) visit(child, depth + 1, node)
-  }
-  if (draft.value.kind === 'map') visit(draft.value.data.nodeData as Branch, 0)
-  return rows
-})
-function mayRemove(node: Branch) {
-  if (draft.value.kind !== 'map' || node.children.length) return false
-  // Referenced nodes and summary indexes must stay intact.
-  return ['arrows', 'summaries', 'nfprogressFloatingLinks'].every(key => {
-    const values = draft.value.kind === 'map' && draft.value.data[key]
-    return !Array.isArray(values) || !values.length
-  })
-}
-function add(node: Branch) {
-  node.children.push({ id: crypto.randomUUID(), topic: t('Новая тема'), children: [] })
-}
 function update(content: TiptapDocument) {
-  if (draft.value.kind === 'document') draft.value.content = content
+  if (draft.value.kind === 'document') { draft.value.content = content; emit('changed') }
 }
 function save() {
   if (!props.saving) emit('save', JSON.parse(JSON.stringify(draft.value)))
@@ -46,10 +26,10 @@ function save() {
 </script>
 
 <template>
-  <section class="material-editor" data-testid="material-editor">
+  <section :data-event-id="initial.eventId" class="material-editor" data-testid="material-editor" @keydown.ctrl.s.prevent="save" @keydown.meta.s.prevent="save">
     <div class="material-fields" :inert="saving">
       <template v-if="draft.kind === 'document'">
-        <label>{{ t('Название') }} <input v-model="draft.title" maxlength="4096" /></label>
+        <label>{{ t('Название') }} <input v-model="draft.title" @input="emit('changed')" maxlength="4096" /></label>
         <NFDocumentEditor cloud :initial-content="draft.content as TiptapDocument" :translate="t" @update="update" />
       </template>
       <template v-else-if="draft.kind === 'note'">
@@ -64,23 +44,13 @@ function save() {
         <button type="button" data-testid="add-item" class="nf-button nf-button--secondary" @click="addItem">+ {{ t('Добавить пункт') }}</button>
         <label>{{ t('Текст') }} <textarea v-model="draft.content" rows="12" /></label>
       </template>
-      <template v-else>
-        <h4>{{ t('Карта') }}</h4>
-        <div v-for="{ node, depth, parent } in branches" :key="node.id" class="branch"
-          :style="{ marginInlineStart: Math.min(depth * 1.2, 8) + 'rem' }">
-          <button v-if="parent && mayRemove(node)" type="button" class="nf-button nf-button--secondary"
-            @click="parent.children.splice(parent.children.indexOf(node), 1)">{{ t('Удалить') }}</button>
-          <input v-model="node.topic" :aria-label="t('Название')" />
-          <button type="button" class="nf-button nf-button--secondary" @click="add(node)">+ {{ t('Новая тема') }}</button>
-        </div>
-      </template>
     </div>
     <p v-if="failed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
     <div class="branch">
       <button class="nf-button" type="button" data-testid="material-save" :disabled="saving" @click="save">
         {{ t(failed ? 'Повторить' : 'Сохранить') }}
       </button>
-      <button class="nf-button nf-button--secondary" type="button" :disabled="saving" @click="emit('cancel')">{{ t('Отмена') }}</button>
+      <button v-if="!inline" class="nf-button nf-button--secondary" type="button" :disabled="saving" @click="emit('cancel')">{{ t('Отмена') }}</button>
     </div>
   </section>
 </template>

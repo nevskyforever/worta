@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cloudMapForSave } from '@/components/notes/mindMapBridge'
 import BrowserMaterialEditor from './BrowserMaterialEditor.vue'
 import type { StageEdit } from '@/platform/web/stageAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
@@ -125,10 +126,10 @@ const missingGame = {
 const panels = { project: 'Обзор', texts: 'Тексты', maps: 'Карта', notes: 'Заметки', game: 'Игра' } as const
 const panel = ref(props.section ?? 'project')
 function navigate(section: keyof typeof panels) {
-  panel.value = section
+  if (!props.section) panel.value = section
   emit('navigate', section)
 }
-watch(() => props.section, section => { panel.value = section ?? 'project' })
+watch(() => props.section, section => { panel.value = section ?? 'project'; dirty.value = false })
 const showProject = computed(() => panel.value === 'project')
 const showTexts = computed(() => !props.workspace || panel.value === 'texts')
 const showNotes = computed(() => panel.value === 'notes')
@@ -141,8 +142,8 @@ const selectedMap = computed(() => recovery.value?.maps?.find(map => map.project
 const mapAnnotations = computed(() => Object.entries(selectedMap.value?.annotations ?? {}).map(([node, value]) => ({ node, ...(value as { title: string; tags: string[]; checklist: { id: string; text: string; checked: boolean }[] }) })))
 const projectMap = computed<MindMapResponse | null>(() => {
   const value = selectedMap.value
-  return value ? { project_id: props.projectId, stage_id: selectedStage.value, name: selectedStageInfo.value?.name ?? recovery.value!.project.name, data: value.data as JsonObject,
-    combined: false, read_only: true, has_empty_completed_stage_map: false } : null
+  return (value || canEditMap.value) ? { project_id: props.projectId, stage_id: selectedStage.value, name: selectedStageInfo.value?.name ?? recovery.value!.project.name, data: (value?.data ?? blankMap.value) as JsonObject,
+    combined: false, read_only: !canEditMap.value, has_empty_completed_stage_map: false } : null
 })
 const refuseMapWrite = async (): Promise<never> => { throw new Error('read_only') }
 const activeDocument = computed(() => stageDocuments.value.find(document => document.id === selectedDocument.value))
@@ -165,6 +166,22 @@ function rememberedStage(): string | null | undefined {
 function rememberStage(): void {
   try { const key = selectionKey(); if (key) window.localStorage.setItem(key, JSON.stringify(selectedStage.value)) }
   catch { /* Reading remains available when optional browser preferences are blocked. */ }
+}
+const dirty = ref(false)
+function canLeave() {
+  return !publishing.value && (!dirty.value || window.confirm(t('Есть несохранённые изменения.')))
+}
+defineExpose({ canLeave })
+function warnUnsaved(event: BeforeUnloadEvent) {
+  if (dirty.value) { event.preventDefault(); event.returnValue = true }
+}
+onMounted(() => window.addEventListener('beforeunload', warnUnsaved))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnUnsaved))
+function changeStage(id: string | null) {
+  if (id !== selectedStage.value && canLeave()) {
+    dirty.value = false
+    selectStage(id)
+  }
 }
 function selectStage(id: string | null): void {
   if (id !== selectedStage.value) selectedDocument.value = null
@@ -295,18 +312,27 @@ function beginNote(note?: typeof stageNotes.value[number]) {
 }
 const needsDocumentStage = computed(() => !!result.value?.planHead && !result.value.nativeBootstrap
   && !!recovery.value?.stages.length && selectedStage.value === null && !stageDocuments.value.length)
-function beginEdit(kind: 'document' | 'map') {
-  if (kind === 'document' && needsDocumentStage.value) return
-  if (!writable.value[kind] || !recovery.value || editing.value || progressSaving.value) return
-  const context = { projectId: props.projectId, stageId: selectedStage.value,
-    cursor: recovery.value.cursor, eventId: crypto.randomUUID() }
+const canEditMap = computed(() => !!props.workspace && panel.value === 'maps' && writable.value.map && !!recovery.value)
+const blankMap = computed(() => ({ nodeData: { id: crypto.randomUUID(),
+  topic: selectedStageInfo.value?.name ?? recovery.value?.project.name ?? '', children: [] } }))
+const mapEventId = computed(() => {
+  if (!recovery.value || !canEditMap.value) return null
+  return { cursor: recovery.value.cursor, stageId: selectedStage.value, eventId: crypto.randomUUID() }
+})
+const inlineDocument = computed<MaterialEdit | null>(() => {
+  if (!props.workspace || !showTexts.value || needsDocumentStage.value || !writable.value.document || !recovery.value) return null
   const doc = stageDocuments.value[0]
-  failed.value = false
-  editing.value = kind === 'document'
-    ? { ...context, kind, title: doc?.title ?? t('Текст'), content: doc ? cloudDocumentForReading(doc, true)
-      : { type: 'doc', content: [{ type: 'paragraph' }] } }
-    : { ...context, kind, data: selectedMap.value?.data ?? {
-      nodeData: { id: crypto.randomUUID(), topic: selectedStageInfo.value?.name ?? recovery.value.project.name, children: [] } } }
+  return { kind: 'document', projectId: props.projectId, stageId: selectedStage.value,
+    cursor: recovery.value.cursor, eventId: crypto.randomUUID(), title: doc?.title ?? t('Текст'),
+    content: doc ? cloudDocumentForReading(doc, true) : { type: 'doc', content: [{ type: 'paragraph' }] } }
+})
+async function persistMap(data: JsonObject, scope: { projectId: string; stageId?: string | null }) {
+  if (!mapEventId.value || !recovery.value || props.projectId !== scope.projectId || scope.stageId !== selectedStage.value)
+    return refuseMapWrite()
+  const map = projectMap.value!
+  const saved = await publish({ kind: 'map', projectId: props.projectId, ...mapEventId.value, data: cloudMapForSave(data, map.data) })
+  if (!saved) throw new Error(t('Не удалось сохранить изменения.'))
+  return { ...map, data }
 }
 async function tradeItem(index: number, trade: 'buy' | 'sell' | 'start', quantity = 1) {
   if (!controller || publishing.value || !result.value || (trade === 'start') === !!result.value.game || editing.value) return
@@ -323,7 +349,7 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'start', quantit
   } finally { publishing.value = false }
 }
 async function publish(edit: MaterialEdit) {
-  if (!controller || controller.signal.aborted || publishing.value || editing.value?.eventId !== edit.eventId) return
+  if (!controller || controller.signal.aborted || publishing.value || (edit.kind !== 'map' && (editing.value ?? inlineDocument.value)?.eventId !== edit.eventId)) return
   const signal = controller.signal
   publishing.value = true
   failed.value = false
@@ -333,15 +359,18 @@ async function publish(edit: MaterialEdit) {
       if (signal.aborted || props.session.status !== 'unlocked') return
       displayWebProject(updated)
       emit('updated', updated)
+      if (edit.kind === 'document') dirty.value = false
       if (edit.kind === 'document') selectedDocument.value = updated.materials?.documents.find(doc => doc.stage_id === edit.stageId)?.id ?? null
       editing.value = null
-      return
+      return true
     }
     const updated = await props.session.saveMaterial(edit, signal)
     if (signal.aborted || props.session.status !== 'unlocked') return
     recovery.value = updated
+    if (edit.kind === 'document') dirty.value = false
     if (edit.kind === 'document') selectedDocument.value = updated.documents.find(doc => doc.stage_id === edit.stageId)?.id ?? null
     editing.value = null
+    return true
   } catch {
     if (!signal.aborted) failed.value = true
   } finally { publishing.value = false }
@@ -464,7 +493,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <button type="button" class="nf-button nf-button--secondary" :disabled="publishing" @click="stageDraft = null">{{ t('Отмена') }}</button>
       </div>
     </form>
-    <article v-else-if="result && !editing && !gameOnly && (!detail || planDraft)" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
+    <article v-else-if="result && !inlineDocument && !canEditMap && !editing && !gameOnly && (!detail || planDraft)" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
       <h3>{{ result.metadata.name }}</h3>
       <form v-if="planDraft" data-testid="project-plan" class="cloud-reader__panel" @submit.prevent="publishPlan">
         <label>{{ t('Название') }} <input v-model="planDraft.name" required maxlength="512" :disabled="publishing" /></label>
@@ -502,16 +531,16 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <button v-if="workspace && !detail && (!result || gameOnly || !result.planHead)" class="nf-button nf-button--secondary cloud-reader__refresh" type="button" data-testid="cloud-project-refresh" @click="openRecovery">{{ t('Обновить') }}</button>
       <p v-if="workspace && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
       <nav v-if="!gameOnly && !detail && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
-        <button class="nf-button nf-button--secondary" type="button" :aria-pressed="selectedStage === null" data-testid="cloud-project-notes-select" @click="selectStage(null)">{{ stageLabels[locale.language].project }}</button>
-        <button v-for="stage in recovery.stages" :key="stage.id" class="nf-button nf-button--secondary" type="button" :data-stage-id="stage.id" :aria-pressed="selectedStage === stage.id" @click="selectStage(stage.id)">{{ stage.name }}</button>
-        <button v-if="writable.stage && (!result?.nativeBootstrap || result.structure)" class="nf-button" data-testid="create-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage() : editStage(true)">+ {{ t('Добавить этап') }}</button>
-        <button v-if="writable.stage && selectedStageInfo" class="nf-button nf-button--secondary" data-testid="edit-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo?.id) : editStage(false)">{{ t('Изменить') }}</button>
+        <button class="nf-button nf-button--secondary" type="button" :aria-pressed="selectedStage === null" data-testid="cloud-project-notes-select" @click="changeStage(null)">{{ stageLabels[locale.language].project }}</button>
+        <button v-for="stage in recovery.stages" :key="stage.id" class="nf-button nf-button--secondary" type="button" :data-stage-id="stage.id" :aria-pressed="selectedStage === stage.id" @click="changeStage(stage.id)">{{ stage.name }}</button>
+        <button v-if="!inlineDocument && !canEditMap && writable.stage && (!result?.nativeBootstrap || result.structure)" class="nf-button" data-testid="create-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage() : editStage(true)">+ {{ t('Добавить этап') }}</button>
+        <button v-if="!inlineDocument && !canEditMap && writable.stage && selectedStageInfo" class="nf-button nf-button--secondary" data-testid="edit-stage" type="button" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo?.id) : editStage(false)">{{ t('Изменить') }}</button>
       </nav>
       <p v-if="result && showTexts && !writable.document">{{ t('Для публикации документов все зарегистрированные устройства должны поддерживать синхронизацию документов.') }}</p>
       <p v-if="result && showNotes && !writable.note">{{ t('Для публикации заметок все подключённые устройства должны поддерживать новый формат заметок.') }}</p>
       <p v-if="result && panel === 'maps' && !writable.map">{{ t('Для публикации карт все зарегистрированные устройства должны поддерживать синхронизацию карт.') }}</p>
       <div v-if="detail && entity" data-testid="cloud-project-metadata">
-        <button v-if="selectedStage" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-notes-select" @click="selectStage(null)">← {{ detail.project.name }}</button>
+        <button v-if="selectedStage" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-notes-select" @click="changeStage(null)">← {{ detail.project.name }}</button>
         <div :data-testid="current ? 'cloud-progress-read' : undefined">
           <ProjectOverview :project="detail.project" :detail-entity="entity" cloud :is-shared-project="detail.project.name === 'Общий проект'"
             :unknown-total="detail.unknown.includes(entity.id)">
@@ -584,28 +613,28 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           :writable="progressWritable && (value.stage_id !== null || !recovery.stages.length)" :busy="progressSaving"
           @save="saveProgress(value, $event)" />
       </template>
-      <section v-if="showTexts && (stageDocuments.length || panel === 'texts')" class="cloud-reader__panel" data-testid="cloud-document-list">
+      <section v-if="inlineDocument" class="cloud-reader__panel" data-testid="cloud-document-read">
+        <BrowserMaterialEditor inline :key="inlineDocument.eventId" :initial="inlineDocument" :saving="publishing"
+          :failed="failed" @changed="dirty = true" @save="publish" />
+      </section>
+      <section v-else-if="showTexts && (stageDocuments.length || panel === 'texts')" class="cloud-reader__panel" data-testid="cloud-document-list">
         <h4>{{ panel === 'texts' ? t('Тексты') : documentLabels[locale.language] }}</h4>
         <p v-if="needsDocumentStage">{{ t('У проекта с этапами нет отдельного текста.') }}</p>
-        <button v-else-if="writable.document" class="nf-button cloud-reader__refresh" type="button" data-testid="edit-document" @click="beginEdit('document')">
-          {{ t(stageDocuments.length ? 'Изменить' : 'Создать') }}
-        </button>
         <p v-if="!stageDocuments.length" class="cloud-reader__notice">{{ t('Нет данных') }}</p>
         <div v-else class="cloud-reader__stages">
           <button v-for="document in stageDocuments" :key="document.id" class="nf-button nf-button--secondary" type="button" :data-document-id="document.id" :aria-pressed="selectedDocument === document.id" @click="selectedDocument = document.id">{{ document.title }}</button>
         </div>
       </section>
-      <section v-if="showTexts && activeDocument" class="cloud-reader__panel" data-testid="cloud-document-read">
+      <section v-if="!inlineDocument && showTexts && activeDocument" class="cloud-reader__panel" data-testid="cloud-document-read">
         <h5>{{ activeDocument.title }}</h5>
         <NFDocumentEditor v-if="workspace && documentForReading" :key="activeDocument.id" :initial-content="documentForReading" :translate="t" read-only />
         <p v-else data-testid="cloud-document-text" style="white-space: pre-wrap">{{ documentText(activeDocument.content_json) }}</p>
       </section>
-      <button v-if="writable.map && panel === 'maps'" class="nf-button cloud-reader__refresh" type="button"
-        data-testid="edit-map" @click="beginEdit('map')">{{ t(projectMap ? 'Изменить' : 'Создать') }}</button>
       <p v-if="workspace && panel === 'maps' && !projectMap" class="cloud-reader__notice">{{ t('Нет данных') }}</p>
       <section v-if="(!workspace || panel === 'maps') && projectMap" data-testid="cloud-map-read">
         <h4>{{ t('Карта') }}</h4>
-        <MindMapEditor :key="selectedMap?.event_id" :map="projectMap" secure-read-only :persist="refuseMapWrite" :import-x-mind="refuseMapWrite" />
+        <MindMapEditor v-if="canEditMap" :key="selectedStage ?? projectId" cloud :map="projectMap" @changed="dirty = $event" :persist="persistMap" :import-x-mind="refuseMapWrite" />
+        <MindMapEditor v-else :key="selectedMap?.event_id" :map="projectMap" secure-read-only :persist="refuseMapWrite" :import-x-mind="refuseMapWrite" />
         <ul data-testid="cloud-map-annotations"><li v-for="annotation in mapAnnotations" :key="annotation.node">
           <strong>{{ annotation.title }}</strong><span v-for="tag in annotation.tags" :key="tag"> {{ tag }}</span>
           <ul><li v-for="item in annotation.checklist" :key="item.id">{{ item.checked ? '☑' : '☐' }} {{ item.text }}</li></ul>
@@ -640,7 +669,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 <style scoped src="@/components/game/game-tabs.css"></style>
 <style scoped>
 .project-actions { margin-block: var(--nf-space-5) 3.5rem; }
-.cloud-reader { display: grid; gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }
+.cloud-reader { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }
 .cloud-reader h3, .cloud-reader h4, .cloud-reader h5, .cloud-reader p { margin: 0; }
 .cloud-reader h3 { font: 1.5rem var(--nf-font-serif); }
 [data-testid="cloud-project-read"] { display: grid; min-width: 0; gap: var(--nf-space-4); }

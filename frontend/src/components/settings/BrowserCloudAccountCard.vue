@@ -10,7 +10,7 @@ import { progressMicros } from '@/cloud/progressCodec'
 import { progressPercentage } from '@/core/projects/calculations'
 import type { UnitCode } from '@/types/api'
 import { RouterLink } from 'vue-router'
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import type { CloudProjectsResponse } from '@/api/cloudProjects'
 import { confirmationFor } from '@/api/legalDocuments'
@@ -66,6 +66,18 @@ const emit = defineEmits<{ statusChange: [status: BrowserCloudAccountSession['st
 const session = props.session ?? new BrowserCloudAccountSession()
 const status = ref(session.status)
 const username = ref('')
+const remember = ref(false)
+const trust = ref(false)
+onMounted(async () => {
+  if (!props.session || status.value !== 'logged_out' || localStorage.getItem('worta.remember') !== '1') return
+  busy.value = true
+  try { await session.restore(locale.language) }
+  catch (cause) {
+    if (cause instanceof KeyNotProvisionedError) needsProvisioning.value = true
+    else if (cause instanceof ApiError && cause.status === 401) localStorage.removeItem('worta.remember')
+    else error.value = safeError(cause, 'login')
+  } finally { refresh(); busy.value = false }
+})
 const accountPasswordInput = ref<HTMLInputElement | null>(null)
 const encryptionPasswordInput = ref<HTMLInputElement | null>(null)
 const connectedUsername = ref<string | null>(null)
@@ -183,6 +195,13 @@ watch([selectedCloudProject, status, () => props.section], () => {
   }
 })
 
+const reader = ref<{ canLeave(): boolean } | null>(null)
+function canLeave() { return reader.value?.canLeave() ?? true }
+function switchProject(event: Event) {
+  const select = event.target as HTMLSelectElement
+  if (canLeave()) void openProject(select.value)
+  else select.value = selectedCloudProject.value ?? ''
+}
 async function openProject(id: string, documentId?: string): Promise<void> {
   initialDocument.value = documentId
   selectedCloudProject.value = id
@@ -192,13 +211,13 @@ async function openProject(id: string, documentId?: string): Promise<void> {
 
 async function showProjects(): Promise<void> {
   const id = selectedCloudProject.value
-  if (!id) return
+  if (!id || !canLeave()) return
   initialDocument.value = undefined
   selectedCloudProject.value = null
   await nextTick()
   projectTiles.get(id)?.focus()
 }
-defineExpose({ showProjects })
+defineExpose({ showProjects, canLeave })
 const cloudCatalogOpen = ref(false)
 const cloudCatalogBusy = ref(false)
 const cloudCatalogError = ref<string | null>(null)
@@ -400,6 +419,7 @@ function safeError(value: unknown, action: 'login' | 'unlock'): string {
 
 async function act(action: 'login' | 'unlock' | 'lock' | 'logout', operation: () => Promise<unknown>): Promise<void> {
   if (busy.value) return
+  if ((action === 'lock' || action === 'logout') && !canLeave()) return
   if ((action === 'lock' || action === 'logout') && workspaceOpen.value && !workspace.value?.canLeave()) return
   if (action === 'lock' || action === 'logout') { resetSyncSetup(); resetCloudCreate(); workspaceOpen.value = false; selectedCloudProject.value = null }
   busy.value = true
@@ -427,7 +447,8 @@ async function signIn(): Promise<void> {
   error.value = null
   needsProvisioning.value = false
   try {
-    await session.login(username.value, password, locale.language)
+    if (remember.value) await session.login(username.value, password, locale.language, true)
+    else await session.login(username.value, password, locale.language)
   } catch (cause) {
     if (cause instanceof KeyNotProvisionedError) {
       needsProvisioning.value = true
@@ -481,10 +502,10 @@ function unlock(): Promise<void> {
   if (!input || !input.value) return Promise.resolve()
   const password = input.value
   input.value = ''
-  return act('unlock', () => session.unlock(password))
+  return act('unlock', () => trust.value ? session.unlock(password, 'save') : session.unlock(password))
 }
-function lock(): Promise<void> { return act('lock', () => session.lock()) }
-function logout(): Promise<void> { clearCloudCatalog(); return act('logout', () => session.logout()) }
+function lock(): Promise<void> { trust.value = false; return act('lock', () => session.lock()) }
+function logout(): Promise<void> { trust.value = remember.value = false; return act('logout', () => session.logout()) }
 function toggleWorkspace(): void {
   if (workspaceOpen.value && !workspace.value?.canLeave()) return
   workspaceOpen.value = !workspaceOpen.value
@@ -543,15 +564,16 @@ watch(status, next => {
     <p :data-status="status" :hidden="workspacePage && status === 'unlocked'" aria-live="polite">
       <template v-if="status === 'logged_out'">{{ t('Войдите в аккаунт') }}</template>
       <template v-else-if="status === 'legal_required'">{{ words.legalRequired }}</template>
-      <template v-else-if="status === 'authenticated'">{{ t('Подключён аккаунт') }}</template>
+      <template v-else-if="status === 'authenticated'">{{ t('Подключён аккаунт') }}<template v-if="connectedUsername"> · <strong>{{ connectedUsername }}</strong></template></template>
       <template v-else-if="status === 'locked'">{{ t('Ключ шифрования заблокирован. Введите пароль шифрования.') }}</template>
       <template v-else>{{ words.unlocked }}</template>
     </p>
-    <p v-if="connectedUsername && !workspacePage">{{ t('Подключён аккаунт') }}: <strong>{{ connectedUsername }}</strong></p>
+    <p v-if="connectedUsername && !workspacePage && status !== 'authenticated'" style="text-align: center">{{ t('Подключён аккаунт') }}: <strong>{{ connectedUsername }}</strong></p>
     <p v-if="error" role="alert">{{ error }}</p>
     <form v-if="status === 'logged_out'" class="browser-cloud-account__inputs" @submit.prevent="signIn">
       <label>{{ t('Имя пользователя или e-mail') }} <input v-model="username" autocomplete="username" /></label>
       <label>{{ t('Пароль аккаунта') }} <input ref="accountPasswordInput" type="password" autocomplete="current-password" required /></label>
+      <label v-if="props.session" class="browser-preference"><input v-model="remember" type="checkbox" /> {{ t('Запомнить меня') }}</label>
       <button class="nf-button" type="submit" :disabled="busy || !username">{{ t('Войти в облачный аккаунт') }}</button>
       <RouterLink v-if="props.session" :to="{ name: 'web-password-reset' }">{{ t('Восстановление пароля') }}</RouterLink>
     </form>
@@ -596,13 +618,13 @@ watch(status, next => {
         <div v-if="section !== 'game'" class="web-projects__actions">
           <button ref="projectBack" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-back" @click="showProjects">← {{ t('Все проекты') }}</button>
           <select v-if="cloudProjects && cloudProjects.cloud_project_ids.length > 1" data-testid="cloud-project-switch" :value="selectedCloudProject" :aria-label="t('Выберите проект')"
-            @change="openProject(($event.target as HTMLSelectElement).value)">
+            @change="switchProject">
             <option v-for="(id, index) in cloudProjects.cloud_project_ids" :key="id" :value="id">
               {{ cloudProjectMetadata[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}` }}
             </option>
           </select>
         </div>
-        <BrowserCloudProjectRead :key="selectedCloudProject" :project-id="selectedCloudProject" :initial-document="initialDocument" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
+        <BrowserCloudProjectRead ref="reader" :key="selectedCloudProject" :project-id="selectedCloudProject" :initial-document="initialDocument" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
@@ -717,6 +739,7 @@ watch(status, next => {
       </form>
       <form v-else-if="status !== 'unlocked'" class="browser-cloud-account__inputs" @submit.prevent="unlock">
         <label>{{ t('Пароль шифрования') }} <input ref="encryptionPasswordInput" type="password" autocomplete="off" required /></label>
+      <label v-if="props.session" class="browser-preference"><input v-model="trust" type="checkbox" /> {{ t('Доверять этому устройству') }}</label>
         <button class="nf-button" type="submit" :disabled="busy">{{ t('Разблокировать') }}</button>
       </form>
       <section v-if="recoveryKey" class="browser-cloud-account__catalog" aria-live="polite">

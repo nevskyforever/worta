@@ -139,7 +139,7 @@ export class RuntimeKeyContext {
     await this.lock()
   }
 
-  async unlockWithPassphrase(localAccountId: string, passphrase: string): Promise<AuthoritativeKeyContextLease> {
+  async unlockWithPassphrase(localAccountId: string, passphrase: string, device?: (context: string) => import('@/crypto/wrapping').DeviceWrapping): Promise<AuthoritativeKeyContextLease> {
     const invalidation = this.beginLock()
     await invalidation.drained
     const binding = await this.bindings.ensureForCurrentUser(localAccountId)
@@ -150,7 +150,7 @@ export class RuntimeKeyContext {
     }
     if (!fetched.value.provisioned) throw new KeyNotProvisionedError()
     const contextId = await keyContextId(fetched.context.userId, fetched.value.password)
-    const masterKey = await unwrapAmkWithPassphrase(passphrase, passwordRecord(fetched.value.password))
+    const masterKey = await unwrapAmkWithPassphrase(passphrase, passwordRecord(fetched.value.password), device?.(contextId))
     if (this.epoch !== invalidation.epoch || this.active !== null
       || !this.auth.isCurrent(fetched.context)) {
       masterKey.fill(0)

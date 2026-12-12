@@ -16,7 +16,8 @@ export interface ContentNoteMigrationView {
 }
 export interface ContentNoteConflict {group_id:string;note_id:string;generation:number;local:unknown;versions:Array<{event_id:string;operation:string;revision:number;note:{title?:string;content?:string;deleted_at?:string}}> }
 interface Pending {event_id:string;frame:number[];nonce:number[]|null;ciphertext:number[]|null}
-export const NOTE_READER_SUPPORT={reader_transport_version:3,frame_version:1,codec8_version:1,compression_zero:true,ordinary_reader_version:1,resolution_reader_version:2} as const
+import { NOTE_READER_SUPPORT } from './materialReaders'
+export { NOTE_READER_SUPPORT }
 
 /** Reader support may be advertised automatically. Source capture remains explicit. */
 export class ContentNoteRuntime extends ContentNoteReader {

@@ -1,3 +1,5 @@
+import { browserAuthApi } from '@/api/userAuth'
+import { deviceTrust, forgetDevice } from './deviceTrust'
 import { ONLINE_EVENT_LIMIT } from './cloudRead'
 import { createGameProfile, inventoryTrade } from './onlineGame'
 import { frameGameEvent } from '@/cloud/gameCodec'
@@ -30,7 +32,7 @@ import { progressPreparationInventory } from './progressApply'
 import { inspectPreparedProgressEvent, prepareProgressEvent } from './progressPrepare'
 import { openBrowserReplayStorage } from './replayStorage'
 import type { ProgressFact } from '@/cloud/progressCodec'
-import { prepareInitialWebSync } from './initialWebSync'
+import { declareMaterialReaders, prepareInitialWebSync } from './initialWebSync'
 import { cloudProjectsApi, type CloudProjectsResponse } from '@/api/cloudProjects'
 import { legalDocumentsApi, type LegalDocument, type LegalDocumentConfirmation,
   type LegalDocumentStatus } from '@/api/legalDocuments'
@@ -91,7 +93,9 @@ export class BrowserCloudAccountSession {
   private disposed = false
   private legalStatus: LegalDocumentStatus | null = null
   private readonly revocations = new EventTarget()
-  private readonly onPageHide = () => { void this.logout().catch(() => undefined) }
+  private remembered = false
+  private closeTab() { return this.remembered ? this.auth.detach() : this.auth.logout() }
+  private readonly onPageHide = () => { void this.closeTab().catch(() => undefined) }
 
   constructor(options: BrowserAccountSessionOptions = {}) {
     this.auth = options.auth ?? new NormalUserAuthRuntime()
@@ -347,7 +351,17 @@ export class BrowserCloudAccountSession {
 
   async materialCapabilities(signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
-    return operation.request(token => encryptedSyncV3Api.materialCapabilities(token, operation.signal))
+    const check = () => operation.request(token => encryptedSyncV3Api.materialCapabilities(token, operation.signal))
+    const gate = await check()
+    if (!gate.stage || (gate.document && gate.map)) return gate
+    try {
+      await declareMaterialReaders(operation.scope, operation.request)
+      return await check()
+    } catch (error) {
+      operation.check()
+      if (error instanceof ApiError && error.code === 'sync_device_not_registered') return gate
+      throw error
+    }
   }
 
   async saveStage(edit: StageEdit, signal: AbortSignal) {
@@ -763,14 +777,30 @@ export class BrowserCloudAccountSession {
     return { ...this.identity }
   }
 
-  async login(username: string, password: string, language: SupportedLanguage = 'ru'): Promise<BrowserIdentity | null> {
+  async restore(language: SupportedLanguage) {
     this.assertWebRuntime()
-    const context = await this.auth.login(username, password)
+    this.remembered = true
+    return this.authorizeLogin(await this.auth.loginBrowser(), language)
+  }
+
+  async login(username: string, password: string, language: SupportedLanguage = 'ru', remember = false): Promise<BrowserIdentity | null> {
+    this.assertWebRuntime()
+    this.remembered = remember
+    const context = remember ? await this.auth.loginBrowser({ username, password }) : await this.auth.login(username, password)
+    if (remember) localStorage.setItem('worta.remember', '1')
+    else if (typeof localStorage !== 'undefined' && localStorage.getItem('worta.remember')) {
+      localStorage.removeItem('worta.remember')
+      await browserAuthApi.forget()
+    }
+    return this.authorizeLogin(context, language)
+  }
+
+  private async authorizeLogin(context: AuthContextSnapshot, language: SupportedLanguage) {
     try {
       const legal = await this.auth.authorized(token => this.legalTransport.status(token, language))
       this.legalStatus = legal.value
       if (legal.value.missing_required_document_ids.length) return null
-      return await this.finishLogin(context)
+      return await this.openIdentity(context)
     } catch (error) {
       if (!(error instanceof KeyNotProvisionedError) && this.auth.isCurrent(context)) {
         await this.auth.logout().catch(() => undefined)
@@ -795,20 +825,34 @@ export class BrowserCloudAccountSession {
     }
     this.legalStatus = result.value
     if (result.value.missing_required_document_ids.length) throw new Error('Legal acceptance remains incomplete.')
-    return await this.finishLogin(context)
+    return await this.openIdentity(context)
   }
 
-  async unlock(passphrase: string): Promise<AuthoritativeKeyContextLease> {
+  private async openIdentity(context: AuthContextSnapshot) {
+    const identity = await this.finishLogin(context)
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('worta.trust') === '1') {
+      try { await this.unlock('', 'restore') }
+      catch (error) {
+        if (!this.auth.isCurrent(context)) throw error
+        // Missing or expired device keys fall back to manual unlock.
+      }
+    }
+    return identity
+  }
+
+  async unlock(passphrase: string, trust?: 'save' | 'restore'): Promise<AuthoritativeKeyContextLease> {
     this.assertWebRuntime()
     const context = this.auth.requireContext()
     await this.openFor(context)
     const keys = this.keys, identity = this.identity, generation = this.generation
     if (!keys || !identity) throw new BrowserPersistenceError('closed')
-    const lease = await keys.unlockWithPassphrase(identity.local_account_id, passphrase)
+    const lease = await keys.unlockWithPassphrase(identity.local_account_id, passphrase,
+      trust ? deviceTrust(trust === 'restore') : undefined)
     if (!this.auth.isCurrent(context) || generation !== this.generation || !lease.isCurrent()) {
       await keys.lock()
       throw new StaleAuthContextError()
     }
+    if (trust === 'save') localStorage.setItem('worta.trust', '1')
     this.everUnlocked = true
     return lease
   }
@@ -867,17 +911,27 @@ export class BrowserCloudAccountSession {
 
   async lock(): Promise<void> {
     await this.revoke(false)
+    await this.clearTrust()
     if (this.auth.state === 'authenticated') this.everUnlocked = true
   }
 
   async logout(): Promise<void> {
-    await this.auth.logout()
+    const remember = this.remembered
+    this.remembered = false
+    if (typeof localStorage !== 'undefined') localStorage.removeItem('worta.remember')
+    await Promise.all([this.auth.logout(), this.clearTrust(), remember && browserAuthApi.forget()])
+  }
+
+  private async clearTrust() {
+    if (typeof localStorage === 'undefined' || !localStorage.getItem('worta.trust')) return
+    localStorage.removeItem('worta.trust')
+    await forgetDevice()
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
     if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
-    try { await this.logout() } finally { this.unsubscribe(); await this.revoke(true) }
+    try { await this.closeTab() } finally { this.unsubscribe(); await this.revoke(true) }
   }
 }

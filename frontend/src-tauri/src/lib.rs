@@ -291,6 +291,13 @@ fn poll_external_binding(scope: documents::DocumentScope) -> Result<serde_json::
 }
 
 #[tauri::command]
+fn create_and_bind_word(
+    command: documents::DocumentFileCommand,
+) -> Result<serde_json::Value, String> {
+    documents::create_and_bind_word(command)
+}
+
+#[tauri::command]
 fn bind_document_file(
     command: documents::DocumentFileCommand,
 ) -> Result<serde_json::Value, String> {
@@ -7735,6 +7742,7 @@ pub fn run() {
             record_document_progress,
             rename_document,
             delete_document,
+            create_and_bind_word,
             bind_document_file,
             resolve_external_binding,
             poll_external_binding,

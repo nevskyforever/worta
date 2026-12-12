@@ -584,14 +584,16 @@ pub fn save_document(command: DocumentSaveCommand) -> Result<Value, String> {
         tx.commit().map_err(|e| e.to_string())?;
         return Ok(document);
     }
-    tx.execute(
-        "INSERT INTO documents(id,scope_key,project_id,stage_id,title,content_json,content_format,created_at,updated_at,revision,extensions_json) VALUES(?1,?2,?3,?4,?5,?6,'tiptap-json/v1',?7,?7,0,'{}') ON CONFLICT(scope_key) DO UPDATE SET content_json=excluded.content_json,updated_at=excluded.updated_at,revision=documents.revision+1,title=excluded.title",
+    let changed = tx.execute(
+        "INSERT INTO documents(id,scope_key,project_id,stage_id,title,content_json,content_format,created_at,updated_at,revision,extensions_json) VALUES(?1,?2,?3,?4,?5,?6,'tiptap-json/v1',?7,?7,0,'{}') ON CONFLICT(scope_key) DO UPDATE SET content_json=excluded.content_json,updated_at=excluded.updated_at,revision=documents.revision+1,title=excluded.title WHERE documents.content_json IS NOT excluded.content_json OR documents.title IS NOT excluded.title",
         params![document_id, scope, command.project_id, command.stage_id, title, command.content.to_string(), timestamp],
     ).map_err(|error| error.to_string())?;
-    tx.execute(
-        "UPDATE document_bindings SET sync_state='local_changed',expected_external_hash=NULL WHERE document_id=?1",
-        [&document_id],
-    ).map_err(|error| error.to_string())?;
+    if changed != 0 {
+        tx.execute(
+            "UPDATE document_bindings SET sync_state='local_changed',expected_external_hash=NULL WHERE document_id=?1 AND sync_state NOT IN ('external_proposal','external_import_pending','external_write_pending')",
+            [&document_id],
+        ).map_err(|error| error.to_string())?;
+    }
     let document = document_row(&tx, &command.project_id, command.stage_id.as_deref())?
         .ok_or_else(|| "Документ не сохранён.".to_string())?;
     tx.commit().map_err(|error| error.to_string())?;
@@ -660,15 +662,7 @@ pub fn record_document_progress(command: DocumentProgressCommand) -> Result<Valu
     Ok(serde_json::json!({
         "changed": !entry.is_null(),
         "symbols": symbol_count,
-        "progress": (!entry.is_null()).then(|| {
-            let mut progress = progress_result(project, entry);
-            match feedback {
-                Ok(Some(game)) => progress["game"] = serde_json::json!(game),
-                Err(warning) => progress["warning"] = serde_json::json!(warning),
-                Ok(None) => {}
-            }
-            progress
-        }),
+        "progress": (!entry.is_null()).then(|| progress_result_with_feedback(project, entry, feedback)),
         "document": document,
     }))
 }
@@ -836,6 +830,62 @@ fn require_existing_connected_binding_document(
         return Err("document_binding_requires_saved_document".into());
     }
     Ok(())
+}
+
+fn create_new_word_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let temporary = path.with_file_name(format!(
+        ".worta-word-{}-{}.tmp",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos()
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|e| e.to_string())?;
+    let result = (|| {
+        file.write_all(bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|e| e.to_string())?;
+        // Linking publishes the complete file exclusively, including against a concurrent creator.
+        fs::hard_link(&temporary, path).map_err(|e| format!("Не удалось создать файл: {e}"))
+    })();
+    drop(file);
+    let _ = fs::remove_file(&temporary);
+    result
+}
+
+pub fn create_and_bind_word(command: DocumentFileCommand) -> Result<Value, String> {
+    let (connection, _) = open()?;
+    validate_scope(
+        &connection,
+        &command.project_id,
+        command.stage_id.as_deref(),
+    )?;
+    let document = document_row(
+        &connection,
+        &command.project_id,
+        command.stage_id.as_deref(),
+    )?
+    .ok_or_else(|| "document_binding_requires_saved_document".to_string())?;
+    let content = &document["content"];
+    validate_content(content)?;
+    let path = canonical_existing_or_parent(&command.path)?;
+    if path
+        .extension()
+        .and_then(|v| v.to_str())
+        .map(|v| v.eq_ignore_ascii_case("docx"))
+        != Some(true)
+    {
+        return Err("Поддерживаются только документы Word .docx.".into());
+    }
+    let bytes = build_docx(content)?;
+    create_new_word_file(&path, &bytes)?;
+    drop(connection);
+    bind_document_file(command)
 }
 
 pub fn bind_document_file(command: DocumentFileCommand) -> Result<Value, String> {
@@ -1117,7 +1167,7 @@ pub fn import_word(command: WordImportCommand) -> Result<WordImportResult, Strin
         let total = normalize_total(symbols as f64, unit)?;
         let previous = payload.get("total").and_then(Value::as_f64).unwrap_or(0.0);
         if (total - previous).abs() >= 0.009 {
-            let (project, entry) = record_sync_progress(
+            let (project, entry, feedback) = record_sync_progress(
                 &mut connection,
                 project_id,
                 command.stage_id.as_deref(),
@@ -1128,7 +1178,7 @@ pub fn import_word(command: WordImportCommand) -> Result<WordImportResult, Strin
             )?;
             (
                 Some(project.clone()),
-                Some(progress_result(project, entry)),
+                Some(progress_result_with_feedback(project, entry, feedback)),
                 true,
             )
         } else {
@@ -1723,7 +1773,7 @@ pub fn run_sync(command: SyncScopeCommand) -> Result<SyncRunResult, String> {
     let previous = payload.get("total").and_then(Value::as_f64).unwrap_or(0.0);
     let changed = (total - previous).abs() >= 0.009;
     let progress = if changed && previous_hash.as_deref() != Some(hash.as_str()) {
-        let (_, entry) = record_sync_progress(
+        let (project, entry, feedback) = record_sync_progress(
             &mut connection,
             &command.project_id,
             command.stage_id.as_deref(),
@@ -1740,10 +1790,7 @@ pub fn run_sync(command: SyncScopeCommand) -> Result<SyncRunResult, String> {
                 )
                 .map_err(|error| error.to_string())?;
         }
-        Some(progress_result(
-            crate::project_payload(&mut connection, &command.project_id)?,
-            entry,
-        ))
+        Some(progress_result_with_feedback(project, entry, feedback))
     } else {
         let state = if internal_changed {
             "local_changed"
@@ -1791,7 +1838,7 @@ fn record_source_total(
     hash: &str,
     legacy_id: Option<&str>,
 ) -> Result<SyncRunResult, String> {
-    let (project, entry, _) = record_document_or_sync_progress(
+    let (project, entry, feedback) = record_document_or_sync_progress(
         db,
         &scope.project_id,
         scope.stage_id.as_deref(),
@@ -1806,7 +1853,8 @@ fn record_source_total(
         changed: !entry.is_null(),
         symbols,
         sync: sync_summary(db, &scope.project_id, scope.stage_id.as_deref())?,
-        progress: (!entry.is_null()).then(|| progress_result(project, entry)),
+        progress: (!entry.is_null())
+            .then(|| progress_result_with_feedback(project, entry, feedback)),
     })
 }
 
@@ -1831,6 +1879,20 @@ fn progress_result(project: Value, entry: Value) -> Value {
         "game": Value::Null,
         "warning": Value::Null,
     })
+}
+
+fn progress_result_with_feedback(
+    project: Value,
+    entry: Value,
+    feedback: Result<Option<crate::game::GameCommandResponse>, String>,
+) -> Value {
+    let mut progress = progress_result(project, entry);
+    match feedback {
+        Ok(Some(game)) => progress["game"] = serde_json::json!(game),
+        Err(warning) => progress["warning"] = serde_json::json!(warning),
+        Ok(None) => {}
+    }
+    progress
 }
 
 fn run_all_sync_filtered(project_filter: Option<&str>) -> Result<SyncBatchResult, String> {
@@ -2278,6 +2340,13 @@ fn unsafe_zip_name(name: &str) -> bool {
         })
 }
 
+fn word_property_enabled(event: &quick_xml::events::BytesStart<'_>) -> bool {
+    !matches!(
+        attr(event, "val").as_deref(),
+        Some("false" | "0" | "off" | "none")
+    )
+}
+
 fn parse_docx(bytes: &[u8]) -> Result<(Value, usize), String> {
     let mut archive = zip_safety(bytes)?;
     let mut xml = Vec::new();
@@ -2322,6 +2391,15 @@ fn parse_docx(bytes: &[u8]) -> Result<(Value, usize), String> {
                         run_text.clear();
                         run_marks.clear();
                     }
+                    "b" | "i" | "u" | "strike" if word_property_enabled(&event) => {
+                        let name = match local_name(event.name().as_ref()) {
+                            "b" => "bold",
+                            "i" => "italic",
+                            "u" => "underline",
+                            _ => "strike",
+                        };
+                        run_marks.push(serde_json::json!({"type":name}));
+                    }
                     "pStyle" => {
                         if let Some(value) = attr(&event, "val") {
                             heading = value
@@ -2341,10 +2419,18 @@ fn parse_docx(bytes: &[u8]) -> Result<(Value, usize), String> {
             Event::Empty(event) => match local_name(event.name().as_ref()) {
                 "br" => paragraph_content.push(serde_json::json!({"type":"hardBreak"})),
                 "tab" => run_text.push('\t'),
-                "b" => run_marks.push(serde_json::json!({"type":"bold"})),
-                "i" => run_marks.push(serde_json::json!({"type":"italic"})),
-                "u" => run_marks.push(serde_json::json!({"type":"underline"})),
-                "strike" => run_marks.push(serde_json::json!({"type":"strike"})),
+                "b" if word_property_enabled(&event) => {
+                    run_marks.push(serde_json::json!({"type":"bold"}))
+                }
+                "i" if word_property_enabled(&event) => {
+                    run_marks.push(serde_json::json!({"type":"italic"}))
+                }
+                "u" if word_property_enabled(&event) => {
+                    run_marks.push(serde_json::json!({"type":"underline"}))
+                }
+                "strike" if word_property_enabled(&event) => {
+                    run_marks.push(serde_json::json!({"type":"strike"}))
+                }
                 "pStyle" => {
                     if let Some(value) = attr(&event, "val") {
                         heading = value
@@ -2984,6 +3070,42 @@ mod tests {
         })
     }
 
+    #[test]
+    fn new_word_file_never_overwrites_an_existing_target() {
+        let root = std::env::temp_dir().join(format!("worta-new-word-{}", now().replace(':', "-")));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("new.docx");
+        create_new_word_file(&path, b"first").unwrap();
+        assert!(create_new_word_file(&path, b"replacement").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn docx_import_respects_explicitly_disabled_run_properties() {
+        for value in ["false", "0", "off", "none"] {
+            let xml = format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:b w:val="{value}"/><w:i w:val="{value}"></w:i><w:strike w:val="{value}"/><w:u w:val="{value}"/></w:rPr><w:t>Plain</w:t></w:r><w:r><w:rPr><w:b/><w:i w:val="true"/><w:strike w:val="1"/><w:u w:val="single"/></w:rPr><w:t>Styled</w:t></w:r></w:p></w:body></w:document>"#
+            );
+            let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            writer
+                .start_file("word/document.xml", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(xml.as_bytes()).unwrap();
+            let bytes = writer.finish().unwrap().into_inner();
+            let (document, _) = parse_docx(&bytes).unwrap();
+            assert!(document["content"][0]["content"][0].get("marks").is_none());
+            assert_eq!(
+                document["content"][0]["content"][1]["marks"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                4
+            );
+        }
+    }
+
     fn insert_app_project(connection: &rusqlite::Connection, project_id: &str) {
         connection
             .execute(
@@ -3424,6 +3546,11 @@ mod tests {
             db.execute("INSERT INTO projects(id,name,goal,infinite,unit,status,payload_json) VALUES('book','Book',100,0,'symbols','активен',?1)", [project.to_string()]).map_err(|e| e.to_string())?;
             db.execute("INSERT INTO project_order VALUES('book',0)", [])
                 .map_err(|e| e.to_string())?;
+            db.execute(
+                "INSERT OR REPLACE INTO settings(key,value_json) VALUES('game_mode','true')",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
             db.execute("INSERT INTO project_bindings(id,project_id,binding_type,external_path,source_id,payload_json) VALUES('legacy','book','scrivener',?1,'CHAPTER','{}')", [&path]).map_err(|e| e.to_string())?;
             drop(db);
 
@@ -3438,6 +3565,26 @@ mod tests {
             let batch = run_project_syncs("book".into())?;
             assert_eq!((batch.checked, batch.changed, batch.failed), (1, 1, 0));
             assert_eq!(batch.items[0].symbols, Some(11));
+            let game = &batch.items[0].progress.as_ref().unwrap()["game"];
+            assert_eq!(game["ok"], serde_json::json!(true));
+            assert!(game["state"]["profile"]["experience"].as_f64().unwrap() > 0.0);
+            let history =
+                crate::game::GameApplicationService::notifications().map_err(|e| e.to_string())?;
+            let unread = history["unread"].as_array().unwrap();
+            let notice = unread
+                .iter()
+                .find(|item| item["reward"]["kind"] == "writing")
+                .unwrap();
+            let notice_id = notice["id"].as_str().unwrap().to_owned();
+            let (db, _) = open()?;
+            db.execute(
+                "UPDATE settings SET value_json='false' WHERE key='game_mode'",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+            drop(db);
+            crate::game::GameApplicationService::mark_notification(notice_id.clone(), false)
+                .map_err(|e| e.to_string())?;
             let repeat = run_sync(scope())?;
             assert!(!repeat.changed);
             assert!(repeat.sync.last_synced_at.is_some());
@@ -3446,12 +3593,31 @@ mod tests {
                 .unwrap()
                 .to_owned();
             let (mut db, _) = open()?;
+            db.execute(
+                "UPDATE settings SET value_json='true' WHERE key='game_mode'",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
             crate::delete_progress_in_connection(&mut db, "book".into(), entry, None)?;
             drop(db);
             let restored = run_sync(scope())?;
             assert!(restored.changed);
             assert_eq!(restored.symbols, 11);
             assert!(!run_sync(scope())?.changed);
+            let history =
+                crate::game::GameApplicationService::notifications().map_err(|e| e.to_string())?;
+            assert!(history["unread"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["id"].as_str() != Some(&notice_id)));
+            let archived = history["read"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"].as_str() == Some(&notice_id))
+                .unwrap();
+            assert_eq!(archived["reward"], notice["reward"]);
             assert!(!remove_sync(scope())?.configured);
             let (db, _) = open()?;
             assert_eq!(
@@ -3940,7 +4106,14 @@ fn record_sync_progress(
     source_hash: &str,
     created_at: &str,
     proposal: Option<&Value>,
-) -> Result<(Value, Value), String> {
+) -> Result<
+    (
+        Value,
+        Value,
+        Result<Option<crate::game::GameCommandResponse>, String>,
+    ),
+    String,
+> {
     record_document_or_sync_progress(
         connection,
         project_id,
@@ -3952,7 +4125,6 @@ fn record_sync_progress(
         None,
         None,
     )
-    .map(|(project, entry, _)| (project, entry))
 }
 
 fn record_document_or_sync_progress(
@@ -3980,8 +4152,7 @@ fn record_document_or_sync_progress(
         external_reattach::assert_progress_proposal(&tx, project_id, stage_id, proposal)?;
     }
     let document_id = document_id_for_scope(&tx, project_id, stage_id)?;
-    let local_document =
-        document_revision.is_some() && crate::daily_goals::local_project(&tx, project_id)?;
+    let local_progress = proposal.is_none() && crate::daily_goals::local_project(&tx, project_id)?;
     if let Some(revision) = document_revision {
         let current: i64 = tx
             .query_row(
@@ -4013,10 +4184,9 @@ fn record_document_or_sync_progress(
     };
     // Compare a local Scrivener source with the recorded total. The same
     // file can restore that total after the user deletes a progress entry.
-    let standalone_scrivener = proposal.is_none()
+    let standalone_scrivener = local_progress
         && document_revision.is_none()
-        && binding_type.as_deref() == Some("scrivener")
-        && crate::daily_goals::local_project(&tx, project_id)?;
+        && binding_type.as_deref() == Some("scrivener");
     if !standalone_scrivener && proposal.is_none() && last.as_deref() == Some(source_hash) {
         tx.commit().map_err(|e| e.to_string())?;
         return Ok((
@@ -4061,7 +4231,7 @@ fn record_document_or_sync_progress(
         delta / goal_symbols * 100.0
     };
     let mut entry = serde_json::json!({"id":entry_id,"new_total":total,"new_total_symbols":total*factor,"added":total-previous,"added_symbols":delta,"added_progress":added_progress,"created_at":created_at});
-    let day = local_document
+    let day = local_progress
         .then(|| crate::streaks::logical_writing_day_at(&tx, created_at))
         .transpose()?;
     if let Some(day) = &day {
@@ -4076,7 +4246,7 @@ fn record_document_or_sync_progress(
     entries.push(entry.clone());
     next["progress_entries"] = Value::Array(entries);
     next["total"] = total.into();
-    if local_document || standalone_scrivener {
+    if local_progress {
         next["progress"] = serde_json::json!(if goal > 0.0 {
             total / goal * 100.0
         } else {

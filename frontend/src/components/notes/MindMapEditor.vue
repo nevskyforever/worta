@@ -18,6 +18,7 @@ import type { JsonObject, MindMapResponse, NotesScope, XMindImportResponse } fro
 
 const props = defineProps<{
   secureReadOnly?: boolean
+  cloud?: boolean
   map: MindMapResponse
   persist: (data: JsonObject, scope: NotesScope, expectedHeads?: JsonObject) => Promise<MindMapResponse>
   importXMind: (file: File, scope: NotesScope) => Promise<XMindImportResponse>
@@ -25,6 +26,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  changed: [dirty: boolean]
   saved: [payload: MindMapResponse]
   escape: []
 }>()
@@ -63,7 +65,7 @@ const editorSource = computed(
 function initialPayload(): MindMapInitialization {
   return {
     data: props.map.data
-      ? (props.secureReadOnly ? safeCloudMapDisplay(props.map.data) : JSON.parse(JSON.stringify(props.map.data)) as JsonObject)
+      ? (props.secureReadOnly || props.cloud ? safeCloudMapDisplay(props.map.data) : JSON.parse(JSON.stringify(props.map.data)) as JsonObject)
       : null,
     editorLabel: t('Редактор карты'),
     emptyStageMapText: t(sharedSource.value ? 'Карта не была создана при работе над источником.' : 'Карта не была создана при работе над этапом.'),
@@ -103,6 +105,9 @@ function iframeLoaded(): void {
   }
   try {
     bridge.initialize(initialPayload())
+    // The renderer fills defaults during initialization. Opening a blank cloud
+    // map must not publish these as a user edit.
+    if (props.cloud) lastSavedSerialized = JSON.stringify(parseMindMapData(bridge.getDataString()))
     initialized = true
     frame.value?.contentWindow?.addEventListener('keydown', handleFrameKeydown, true)
     pollTimer = window.setInterval(pollEvents, 150)
@@ -137,6 +142,7 @@ function pollEvents(): void {
         : t('Карта готова.')
       if (props.focusNodeId) bridge.focusNode(props.focusNodeId)
     } else if (event.type === 'changed') {
+      emit('changed', true)
       statusMessage.value = t('Есть несохранённые изменения.')
     } else if (event.type === 'save') {
       const data = parseMindMapData(event.payload)
@@ -153,7 +159,10 @@ function pollEvents(): void {
 function queueSave(data: JsonObject): void {
   const serialized = JSON.stringify(data)
   if (serialized === lastSavedSerialized && !pendingData) {
-    statusMessage.value = t('Все изменения сохранены.')
+    if (!saveLoopRunning) {
+      emit('changed', false)
+      statusMessage.value = t('Все изменения сохранены.')
+    }
     return
   }
   pendingData = data
@@ -171,9 +180,11 @@ async function flushSaves(): Promise<void> {
       statusMessage.value = t('Сохраняем карту…')
       try {
         const result = await props.persist(current, persistenceScope, renderedHeads)
-        lastSavedSerialized = JSON.stringify(result.data ?? current)
+        lastSavedSerialized = JSON.stringify(props.cloud ? current : result.data ?? current)
         renderedHeads = result.expected_heads ? JSON.parse(JSON.stringify(result.expected_heads)) as JsonObject : undefined
         emit('saved', result)
+        if (!pendingData && frame.value && mindMapBridge(frame.value)?.getDataString() === lastSavedSerialized)
+          emit('changed', false)
         statusMessage.value = pendingData
           ? t('Сохраняем карту…')
           : t('Все изменения сохранены.')
@@ -293,7 +304,7 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow })
       </div>
       <div class="mindmap-editor__actions">
         <input
-          ref="fileInput"
+          v-if="!cloud" ref="fileInput"
           class="mindmap-editor__file-input"
           type="file"
           accept=".xmind,application/zip"
@@ -303,7 +314,7 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow })
           class="nf-button nf-button--secondary"
           type="button"
           :disabled="!ready || saving || importing || map.read_only"
-          @click="chooseImportFile"
+          v-if="!cloud" @click="chooseImportFile"
         >
           {{ t('Импорт из XMind…') }}
         </button>

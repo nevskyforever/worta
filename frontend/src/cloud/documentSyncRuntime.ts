@@ -19,7 +19,8 @@ interface Pending{event:DocumentEvent;frame:number[];nonce:number[]|null;ciphert
 interface Incoming{event_id:string;server_sequence:number;source_device_id:string;project_id:string;entity_id:string;revision:number;updated_at:string;nonce:number[];ciphertext:number[]}
 export class DocumentSyncError extends Error{constructor(readonly code:string){super(code)}}
 const now=()=>canonicalizeSyncTimestamp(new Date().toISOString())
-export const DOCUMENT_READER_SUPPORT={frame_version:1,codec_id:10,codec_version:1,reader_version:1,compression_zero:true} as const
+import { DOCUMENT_READER_SUPPORT } from './materialReaders'
+export { DOCUMENT_READER_SUPPORT }
 const native=<T>(scope:MetadataScope,request:unknown):Promise<T>=>invoke<T>('document_sync_command',{scope,request})
 /** Capability advertising never captures data. Only beginDocuments is publication consent. */
 export class DocumentSyncRuntime extends ProjectMetadataMigrationRuntime{

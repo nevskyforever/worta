@@ -36,3 +36,18 @@ export const userAuthApi = {
 }
 
 export type UserAuthTransport = typeof userAuthApi
+
+export type BrowserTokens = Omit<UserAuthTokens, 'refresh_token'> & { refresh_token: null }
+
+async function browserSession(action: 'login' | 'restore', body?: { username: string; password: string }): Promise<BrowserTokens> {
+  const request = () => apiRequest<Omit<UserAuthTokens, 'refresh_token'>>('/api/v1/auth/browser/' + action,
+    { method: 'POST', headers: { 'X-Worta-Browser': '1' }, body })
+  const response = navigator.locks ? await navigator.locks.request('worta-session', request) : await request()
+  return { access_token: response.access_token, access_expires_in: response.access_expires_in, refresh_token: null }
+}
+
+export const browserAuthApi = {
+  login: (username: string, password: string) => browserSession('login', { username, password }),
+  restore: () => browserSession('restore'),
+  forget: () => apiRequest<void>('/api/v1/auth/browser/forget', { method: 'POST', headers: { 'X-Worta-Browser': '1' } }),
+}

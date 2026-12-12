@@ -13,7 +13,7 @@ import { CryptoError } from './errors'
 import { assertSupportedKdfRecord, createArgon2idKdfRecord, deriveKek } from './kdf'
 import { asAccountMasterKey, asRecoveryKey } from './keys'
 import { getSodium } from './sodium'
-import type { AccountMasterKey, PasswordWrappedAmkRecord, RecoveryKey, RecoveryWrappedAmkRecord } from './types'
+import type { KeyEncryptionKey, AccountMasterKey, PasswordWrappedAmkRecord, RecoveryKey, RecoveryWrappedAmkRecord } from './types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -93,11 +93,23 @@ export async function wrapAmkWithPassphrase(amk: AccountMasterKey, passphrase: s
   }
 }
 
-export async function unwrapAmkWithPassphrase(passphrase: string, record: PasswordWrappedAmkRecord): Promise<AccountMasterKey> {
+export interface DeviceWrapping {
+  load?: () => Promise<KeyEncryptionKey>
+  save?: (key: KeyEncryptionKey) => Promise<void>
+}
+
+export async function unwrapAmkWithPassphrase(passphrase: string, record: PasswordWrappedAmkRecord, device?: DeviceWrapping): Promise<AccountMasterKey> {
   await validatePasswordRecord(record)
-  const kek = await deriveKek(passphrase, record.kdf)
+  const kek = device?.load ? await device.load() : await deriveKek(passphrase, record.kdf)
   try {
-    return await decryptAmk(record.ciphertext, record.nonce, kek, PASSWORD_WRAP_AAD_DOMAIN)
+    const master = await decryptAmk(record.ciphertext, record.nonce, kek, PASSWORD_WRAP_AAD_DOMAIN)
+    try {
+      await device?.save?.(kek)
+      return master
+    } catch (error) {
+      master.fill(0)
+      throw error
+    }
   } finally {
     const sodium = await getSodium()
     sodium.memzero(kek)
