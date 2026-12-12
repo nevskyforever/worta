@@ -14,6 +14,7 @@ import { UNIT_FACTORS } from '@/core/projects/units'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
 import { progressChangeNotification } from '@/utils/progressNotifications'
 import { progressGameMessages } from '@/utils/gameNotifications'
+import WordBindingDialog from './WordBindingDialog.vue'
 import LocalWordBindingPanel from './LocalWordBindingPanel.vue'
 import DocumentConflictResolver from './DocumentConflictResolver.vue'
 import NFDocumentEditor from './editor/NFDocumentEditor.vue'
@@ -42,6 +43,7 @@ type DocumentEditorExpose = {
 const editorRef = shallowRef<DocumentEditorExpose | null>(null)
 const editorShell = ref<HTMLElement | null>(null)
 const showConflict = ref(false)
+const showWordBindingDialog = ref(false)
 const pendingConflictResolve = ref<((choice: ConflictChoice) => void) | null>(null)
 const editorContent = ref<TiptapDocument>({ type: 'doc', content: [{ type: 'paragraph' }] })
 const projectEntity = ref<Project | null>(null)
@@ -371,7 +373,7 @@ function closeEditor() {
   void router.push({ name: 'project-detail', params: { projectId: props.scope.projectId } })
 }
 function handleEscape(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || showConflict.value || processing.value) return
+  if (event.key !== 'Escape' || showConflict.value || showWordBindingDialog.value || processing.value) return
   event.preventDefault()
   closeEditor()
 }
@@ -415,7 +417,15 @@ async function decideLocalFile(choice: 'compare' | 'cloud' | 'import' | 'unlink'
     status.value=t(code.includes('head_stale') ? 'Версия WORTA изменилась после сравнения' : code.includes('hash_stale') ? 'Word изменился после сравнения' : code.includes('source_missing') ? 'Локальный файл не найден. Переподключите его.' : 'Локальный источник требует повторной проверки')
   }
 }
-async function linkWord() {
+function linkWord() {
+  if (!processing.value) showWordBindingDialog.value = true
+}
+async function chooseWordBinding(choice: 'existing' | 'new') {
+  showWordBindingDialog.value = false
+  if (choice === 'new') await createWordLink()
+  else await selectExistingWord()
+}
+async function selectExistingWord() {
   try {
     const path = await pickDesktopWordFile(t('Связать с файлом Word'), 'Word')
     if (!path) return
@@ -522,7 +532,6 @@ onBeforeRouteLeave(async () => { saveEditorPosition(); await flushAndRecord() })
           :aria-label="t('Связать с файлом Word')"
           @click="linkWord"
         >{{ t(linked ? 'Файл Word связан' : 'Связать с файлом Word') }}</button>
-        <button v-if="canLinkWord" class="nf-button nf-button--secondary" type="button" :disabled="processing" data-action="create-word" @click="createWordLink">{{ t('Создать') }} Word</button>
         <button class="nf-button nf-button--secondary" type="button" title="Импортировать документ Word" aria-label="Импортировать документ Word" @click="importWord">Импорт DOCX</button>
         <button class="nf-button nf-button--secondary" type="button" title="Экспортировать документ Word" aria-label="Экспортировать документ Word" @click="exportWord">Экспорт DOCX</button>
 
@@ -570,6 +579,7 @@ onBeforeRouteLeave(async () => { saveEditorPosition(); await flushAndRecord() })
         <NFEditorStatusControls :zoom="zoom" :typewriter-mode="typewriterMode" :translate="t" @toggle-typewriter="toggleTypewriterMode" @zoom="setZoom" />
       </footer>
     </div>
+    <WordBindingDialog v-if="showWordBindingDialog" @choose="chooseWordBinding" @cancel="showWordBindingDialog = false" />
     <DocumentConflictResolver v-if="showConflict" @resolve="resolveConflict" />
   </section>
 </template>

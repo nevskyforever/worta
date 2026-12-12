@@ -91,6 +91,8 @@ describe('DocumentEditorView custom editor integration', () => {
     await flushPromises()
     vi.mocked(pickDesktopWordSavePath).mockResolvedValueOnce('/new.docx')
     invoke.mockResolvedValueOnce({ ...documentFixture, docx_path: '/new.docx', sync_state: 'synced' })
+    expect(wrapper.find('[data-action="create-word"]').exists()).toBe(false)
+    await wrapper.get('button[aria-label="Связать с файлом Word"]').trigger('click')
     await wrapper.get('[data-action="create-word"]').trigger('click')
     await flushPromises()
     expect(documentsApi.save).toHaveBeenCalled()
@@ -140,6 +142,8 @@ describe('DocumentEditorView custom editor integration', () => {
       ...documentFixture, docx_path: path, sync_state: 'external_proposal',
     })
     await wrapper.get('button[aria-label="Связать с файлом Word"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-action="existing-word"]').trigger('click')
     await flushPromises()
     expect(documentsApi.link).toHaveBeenCalledWith({ projectId: 'project-id' }, path)
     expect(wrapper.get('.local-word-binding').text()).toContain('Word отличается от WORTA')
