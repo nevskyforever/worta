@@ -214,6 +214,12 @@
   },
   {
     "children": [],
+    "content": "<html><body>\n<h2>Trankladen im Web</h2>\n<p>Öffne ein Webprojekt und wähle Projekt. Wenn Desktop dein Spielprofil veröffentlicht hat und der Verlauf unterstützt wird, erscheint der Laden unter den Charakterwerten. Um einen Trank zu kaufen oder zu verkaufen, brauchst du eine Verbindung und alle Geräte müssen das Spielformat unterstützen.</p>\n<p>Warte, bis der Kontostand aktualisiert ist, und synchronisiere auf Desktop. Öffne bei Verbindungsabbruch das Projekt erneut und prüfe vor einem weiteren Kauf dein Inventar.</p>\n</body></html>",
+    "key": "web_game_shop",
+    "title": "Trankladen im Web"
+  },
+  {
+    "children": [],
     "content": "<html><body>\n<h2>Projektkarten im Web</h2>\n<p>Melde dich an, entsperre den Schlüssel und wähle ein Projekt oder eine Phase. Öffne die Karte. Eine Verbindung und ein geprüfter Verlauf sind erforderlich. Beim Sperren wird die Karte ausgeblendet.</p>\n<p>Öffne das Projekt erneut, um Änderungen aus Desktop zu sehen.</p>\n<p>In neuen Webprojekten kannst du in den Projekteinstellungen den Plan ändern oder die erste Phase hinzufügen. In kompatiblen Web- und Desktop-Projekten kannst du Texte, Karten und Notizen für das Projekt oder eine Phase erstellen und ändern. Speichern ist nur möglich, wenn der Server die Formatunterstützung aller registrierten Geräte bestätigt. Verbinde das Projekt auf dem Desktop mit demselben Konto und synchronisiere es, um Änderungen aus dem Web zu erhalten. Notizen lassen sich anheften und mit Tags und Checklisten ergänzen. Ändere Knotentexte oder füge Unterknoten hinzu. Externe Bilder und Links bleiben geschlossen. Klicke auf Speichern und warte auf die Serverbestätigung. Bei Fehlern lass den Tab offen.</p>\n</body></html>",
     "key": "web_map_reading",
     "title": "Lesen einer Cloud-Projektkarte im Web"

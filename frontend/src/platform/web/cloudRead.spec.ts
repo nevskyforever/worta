@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { encodeBase64Url } from '@/api/base64url'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
 import { encryptedSyncV3Api, type V3PullItem } from '@/api/encryptedSyncV3'
@@ -19,7 +20,7 @@ async function item(event: ProjectMetadataEvent, seq: number): Promise<V3PullIte
     entity_id: event.header.entity_id, entity_type: 'project_metadata', operation: event.header.operation === 'delete' ? 'delete' : 'upsert',
     revision: event.header.revision, updated_at: event.header.updated_at, deleted_at: event.deleted_at, server_sequence: seq }, object: await sealProjectMetadataEvent(amk, event) }
 }
-const read = () => readBrowserCloudProject({ auth, deviceId: base.header.device_id, projectId: 'project', signal: new AbortController().signal,
+const read = (delivery?: 'recovery') => readBrowserCloudProject({ delivery, auth, deviceId: base.header.device_id, projectId: 'project', signal: new AbortController().signal,
   current: () => active, lease: { localAccountId: 'local', canonicalUserId: base.header.account_id, authEpoch: auth.requireContext().authEpoch,
     keyEpoch: 1, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
 beforeEach(async () => {
@@ -76,4 +77,37 @@ describe('read-only server Metadata preview', () => {
     vi.mocked(encryptedSyncV3Api.pull).mockRejectedValue(new ApiError(409, code, 'test'))
     await expect(read()).rejects.toMatchObject({ code })
   })
+})
+
+it('authenticates a resolved fork and updates beyond the second page', async () => {
+  let parents = [base.header.event_id]
+  let revision = 2
+  for (let seq = 2; seq <= 205; seq++) {
+    const event = structuredClone(base)
+    event.header = { ...base.header, event_id: crypto.randomUUID(), revision, generation: revision,
+      operation: seq === 4 ? 'resolution' : 'update', parent_event_ids: parents }
+    event.metadata!.name = 'Version ' + seq
+    rows.push(await item(event, seq))
+    if (seq === 2) continue
+    parents = seq === 3 ? [rows[1]!.event.event_id, event.header.event_id].sort() : [event.header.event_id]
+    revision++
+  }
+  high = rows.length
+  vi.mocked(encryptedSyncV3Api.pull).mockImplementation(async (_token, _device, since, limit = 100) => ({
+    protocol_version: 3, encrypted_sync_version: 3, items: structuredClone(rows.slice(since, since + limit)),
+    next_cursor: Math.min(since + limit, high), has_more: since + limit < high,
+  }))
+  expect((await read()).metadata.name).toBe('Version 205')
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue({current_cursor: high, projects: [{
+    project_id: 'project', bootstrap_id: base.header.bootstrap_id, origin_device_id: base.header.device_id,
+    state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
+  }]})
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async (_token, since, limit) => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: Math.min(since + limit, high), has_more: since + limit < high,
+    items: rows.slice(since, since + limit).map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  expect((await read('recovery')).planHead?.header.event_id).toBe(rows[204]!.event.event_id)
+  rows[200]!.object.ciphertext[0]! ^= 1
+  await expect(read()).rejects.toThrow()
 })

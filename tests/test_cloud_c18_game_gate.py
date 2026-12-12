@@ -169,6 +169,18 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
         from sqlalchemy import inspect
         columns = {c['name'] for c in inspect(db).get_columns('sync_events')}
         assert not columns.intersection({'coins','experience','reward','inventory','quest','bank','frame','action','payload'})
+    browser_id, action_id = str(uuid4()), str(uuid4())
+    edit = deepcopy(account_request)
+    edit['device_id'] = browser_id
+    edit['items'][0]['event'].update(event_id=action_id, entity_id=f'game:{action_id}', revision=2)
+    snapshot = dict(expected_cursor=3, expected_epoch=2, game_parent=reward_id)
+    for invalid in [dict(expected_cursor=2), dict(expected_epoch=1), dict(game_parent=str(uuid4()))]:
+        assert client.post(account_push, headers=headers, params={**snapshot, **invalid}, json=edit).status_code == 409
+    for duplicate in [False, True]:
+        result = client.post(account_push, headers=headers, params=snapshot, json=edit)
+        assert result.status_code == 200, result.text
+        assert result.json()['results'] == [dict(event_id=action_id, server_sequence=4, duplicate=duplicate)]
+    assert client.post(account_push, headers=headers, json=edit).status_code != 200
     # Downgrade refuses to remove the ability to read retained Game history.
     config = Config(str(ROOT / 'alembic.ini'))
     with pytest.raises(RuntimeError, match='Game history'):

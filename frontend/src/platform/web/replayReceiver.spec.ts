@@ -194,7 +194,7 @@ describe('Online-Only ciphertext receiver, without apply proofs', () => {
     expect(pull).toHaveBeenCalledOnce(); expect(store.commitPage).not.toHaveBeenCalled()
   })
   it.each(['limit', 'mode', 'lineage', 'key_binding'] as const)('rejects %s before opening storage', async kind => {
-    if (kind === 'limit') anchor.registry.current_cursor = 201
+    if (kind === 'limit') anchor.registry.current_cursor = 4097
     if (kind === 'mode') anchor.transport.writer_transport_version = 2
     if (kind === 'lineage') anchor.registry.projects[0]!.state = 'legacy'
     if (kind === 'key_binding') lease = { ...lease, localAccountId: crypto.randomUUID() }

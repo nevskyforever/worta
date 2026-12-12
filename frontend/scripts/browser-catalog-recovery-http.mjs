@@ -135,8 +135,23 @@ try {
     await panel.locator('[data-panel="texts"]').click()
     await panel.locator('[data-document-id]').click()
     await panel.locator('.tiptap').getByText('Web revision').waitFor({timeout:5000})
+  } else if (fixture.writingReward) {
+    const panel = await open(await unlock(page), fixture.writingReward)
+    await panel.getByRole('button', {name:'Web chapter', exact:true}).click({timeout:8000})
+    const rewards = panel.locator('[data-game-event]')
+    await rewards.first().waitFor({timeout:8000})
+    if (await rewards.count() !== 1) throw new Error('Expected exactly one writing reward')
+    const coins = await panel.getByTestId('cloud-game-coins').innerText()
+    if (Number(coins.replace(/\s/g,'').replace(',','.')) !== fixture.balance) throw new Error('Wrong reward balance')
+  } else if (fixture.gameAfterSale) {
+    const panel = await open(await unlock(page), fixture.gameAfterSale)
+    await panel.getByTestId('cloud-game-coins').filter({hasText:/72[.,]8/}).waitFor({timeout:8000})
+    if (!await panel.getByTestId('game-shop').locator('button').nth(1).isDisabled()) throw new Error('Sold potion still available')
   } else if (fixture.desktopReply) {
     const panel = await open(await unlock(page), fixture.desktopReply)
+    const shop = panel.getByTestId('game-shop')
+    await shop.locator('button').first().click({timeout:8000})
+    await panel.getByTestId('cloud-game-coins').filter({hasText:'51'}).waitFor({timeout:8000})
     await panel.getByRole('button', {name:'Web chapter', exact:true}).click({timeout:8000})
     await panel.locator('[data-panel="texts"]').click()
     await panel.locator('[data-document-id]').click()

@@ -1,3 +1,4 @@
+import { REPLAY_LIMITS } from './replayRecords'
 import type { BrowserStageProof } from './stageRecords';
 import { validateStageProof } from './stageRecords';
 import { BrowserPersistenceError } from './persistence';
@@ -42,7 +43,7 @@ export function validateStageOrderProof(value: unknown, scope: BrowserSyncScope)
 }
 export function validateStageOrderHead(value: unknown, scope: BrowserSyncScope): BrowserStageOrderHead {
   const h = value as BrowserStageOrderHead;
-  if (!h || Object.keys(h).sort().join(',') !== 'account_id,bootstrap_id,device_id,history,owner_id,owner_kind,project_id,record_version,tip_event_ids' || h.record_version !== 1 || h.owner_kind !== 'stage_order' || h.account_id !== scope.accountId || h.device_id !== scope.deviceId || h.owner_id !== h.project_id || !Array.isArray(h.history) || h.history.length < 1 || h.history.length > 200 || !Array.isArray(h.tip_event_ids) || h.tip_event_ids.length !== 1)
+  if (!h || Object.keys(h).sort().join(',') !== 'account_id,bootstrap_id,device_id,history,owner_id,owner_kind,project_id,record_version,tip_event_ids' || h.record_version !== 1 || h.owner_kind !== 'stage_order' || h.account_id !== scope.accountId || h.device_id !== scope.deviceId || h.owner_id !== h.project_id || !Array.isArray(h.history) || h.history.length < 1 || h.history.length > REPLAY_LIMITS.events || !Array.isArray(h.tip_event_ids) || h.tip_event_ids.length !== 1)
     bad();
   const history = h.history.map(p => validateStageOrderProof(p, scope)), causal = [...history].sort((a, b) => a.revision - b.revision);
   if (history.some((p, i) => p.project_id !== h.project_id || p.bootstrap_id !== h.bootstrap_id || i > 0 && history[i - 1]!.event_id >= p.event_id) || causal.some((p, i) => p.revision !== i + 1 || p.generation !== i + 1 || i === 0 && p.operation !== 'create' || i > 0 && (!same(p.parent_event_ids, [causal[i - 1]!.event_id]) || p.server_sequence <= causal[i - 1]!.server_sequence)) || h.tip_event_ids[0] !== causal.at(-1)!.event_id)

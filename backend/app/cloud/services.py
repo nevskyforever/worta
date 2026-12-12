@@ -785,6 +785,7 @@ class SyncService:
                        transport_version: int = 1, metadata_cover: bool = False,
                        material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
                        workspace: tuple[int, int, object | None] | None = None,
+                       web_game: tuple[int, int, object] | None = None,
                        web_progress: tuple[int, int, object] | None = None) -> tuple[list[SyncPushResult], int]:
         try:
             from .schemas import AccountSyncEventEnvelope
@@ -792,6 +793,11 @@ class SyncService:
                 if isinstance(item.event, AccountSyncEventEnvelope) and item.event.canonical_user_id != user_id:
                     raise SyncProtocolError('account_scope_rejected', 'Account scope does not match authenticated identity.', 403)
             self._validate_encrypted_batch(items, transport_version=transport_version)
+            if web_game is not None and (transport_version != 3 or workspace is not None or web_progress is not None
+                    or metadata_cover or material or structure or len(items) != 1
+                    or not isinstance(items[0].event, AccountSyncEventEnvelope)
+                    or items[0].event.entity_type != 'account_game' or items[0].event.revision < 2):
+                raise SyncProtocolError('workspace_scope_invalid', 'Expected one account game update.', 422)
             creating = workspace_bootstrap is not None
             if creating and (workspace is None or workspace[2] is not None or material or structure
                              or len(items) != 1 or items[0].event.entity_type != 'project_metadata'
@@ -841,7 +847,7 @@ class SyncService:
                 # A scoped online material write has the same account lock,
                 # active project, mode, reader and snapshot checks as below.
                 # It never grants device registration, pull or ACK authority.
-                if web_progress is None and not material and not structure and not creating:
+                if web_game is None and web_progress is None and not material and not structure and not creating:
                     device = self._registered_device(session, user_id, device_id)
                     device.last_seen_at = utc_now()
                 if metadata_cover and (transport_version != 3 or any(item.event.entity_type != 'project_metadata' for item in items)
@@ -914,6 +920,15 @@ class SyncService:
                             raise SyncProtocolError('sync_event_id_conflict', 'Event ID was reused with different encrypted object.')
                         results.append(SyncPushResult(event.event_id, existing.server_sequence, True))
                         continue
+                    if web_game is not None:
+                        if (state.current_sequence, state.cutover_epoch) != web_game[:2]:
+                            raise SyncProtocolError('workspace_snapshot_changed', 'Game snapshot changed.', 409)
+                        latest = session.scalar(select(SyncEvent).where(
+                            SyncEvent.user_id == user_id, SyncEvent.entity_type == 'account_game',
+                            SyncEvent.project_id.is_(None),
+                        ).order_by(SyncEvent.server_sequence.desc()).limit(1))
+                        if latest is None or latest.event_id != web_game[2] or event.revision != latest.revision + 1:
+                            raise SyncProtocolError('workspace_parent_changed', 'Game parent changed.', 409)
                     project = self._projects.get(session, user_id, event.project_id) if event.project_id is not None else None
                     if event.project_id is not None and project is None:
                         raise SyncProtocolError('cloud_project_not_enabled', 'Cloud project is not enabled.')

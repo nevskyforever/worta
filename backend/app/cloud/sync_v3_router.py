@@ -269,6 +269,9 @@ def ack(request: V3EncryptedSyncAckRequest,
     'requestBody': {'required': True, 'content': {'application/json': {'schema': _ACCOUNT_PUSH_SCHEMA}}},
 })
 async def account_push(http_request: Request,
+                       game_parent: UUID | None = Query(default=None),
+                       expected_cursor: int | None = Query(default=None, ge=1),
+                       expected_epoch: int | None = Query(default=None, ge=0),
                        current: AuthenticatedUser = Depends(get_current_accepted_user),
                        session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
     body = await _read_encrypted_push_body(http_request)
@@ -276,9 +279,14 @@ async def account_push(http_request: Request,
         request = AccountEncryptedPushRequest.model_validate_json(body)
     except ValidationError as error:
         raise RequestValidationError(error.errors()) from None
+    snapshot = None
+    if any(v is not None for v in (game_parent, expected_cursor, expected_epoch)):
+        if game_parent is None or expected_cursor is None or expected_epoch is None:
+            raise _error(SyncProtocolError('workspace_parameters_invalid', 'Incomplete game snapshot.', 422))
+        snapshot = (expected_cursor, expected_epoch, game_parent)
     try:
         results, cursor = await run_in_threadpool(SyncService().push_encrypted, session,
-            current.user.id, request.device_id, request.items, transport_version=3)
+            current.user.id, request.device_id, request.items, transport_version=3, web_game=snapshot)
     except SyncProtocolError as error:
         raise _error(error) from None
     return V3EncryptedSyncPushResponse(results=[SyncPushResult(event_id=row.event_id,

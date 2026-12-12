@@ -103,7 +103,14 @@ fn completion_header(
     );
     Ok(h)
 }
-fn capture_growth(db:&Connection,scope:&metadata::MetadataScope,source:&Value,before:&Value,now:&str)->Result<Option<Value>> {
+fn capture_growth(
+    db: &Connection,
+    scope: &metadata::MetadataScope,
+    source: &Value,
+    before: &Value,
+    original_payload: &str,
+    now: &str,
+) -> Result<Option<Value>> {
     let parents=game_sync::tips(db,&scope.account_id,"account")?;
     if parents.len()!=1{return Err("game_noncommutative_conflict".into());}
     let base=game_sync::rebuild_chain(db,&scope.account_id,"account",&parents[0])?;
@@ -118,7 +125,9 @@ fn capture_growth(db:&Connection,scope:&metadata::MetadataScope,source:&Value,be
     db.execute("DELETE FROM cloud_game_tips WHERE account_id=?1 AND owner_key='account'",[&scope.account_id]).map_err(sql)?;
     db.execute("INSERT INTO cloud_game_tips VALUES(?1,'account',?2)",params![scope.account_id,id]).map_err(sql)?;
     db.execute("UPDATE cloud_game_projection SET head_event_id=?1,snapshot_json=?2,generation=?3 WHERE account_id=?4 AND owner_key='account'",params![id,canonical(&next),e["header"]["revision"].as_i64(),scope.account_id]).map_err(sql)?;
-    db.execute("INSERT INTO cloud_game_write_intents(account_id,event_id,payload_json,prior_payload_json) VALUES(?1,?2,?3,?4)",params![scope.account_id,id,out.to_string(),before.to_string()]).map_err(sql)?;
+    // Reward and streak are separate ledger events but the consumer writes
+    // game_state only once. The guard must match the actual pre-reward row.
+    db.execute("INSERT INTO cloud_game_write_intents(account_id,event_id,payload_json,prior_payload_json) VALUES(?1,?2,?3,?4)",params![scope.account_id,id,out.to_string(),original_payload]).map_err(sql)?;
     Ok(Some(out))
 }
 
@@ -471,7 +480,11 @@ pub fn capture_domain(
             db.execute("INSERT INTO cloud_game_projection VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,owner_key) DO UPDATE SET head_event_id=excluded.head_event_id,snapshot_json=excluded.snapshot_json,generation=excluded.generation",params![a,owner,id,canonical(value),revision]).map_err(sql)?;
         }
         db.execute("INSERT INTO cloud_game_write_intents(account_id,event_id,payload_json,prior_payload_json) VALUES(?1,?2,?3,?4)",params![a,rid,after.to_string(),before_raw]).map_err(sql)?;
-        if kind=="ProgressAdded" {if let Some(grown)=capture_growth(db,&scope,&g,after,now)?{*after=grown;}}
+        if kind == "ProgressAdded" {
+            if let Some(grown) = capture_growth(db, &scope, &g, after, before_raw, now)? {
+                *after = grown;
+            }
+        }
         Ok(())
     })();
     if result.is_err() {
@@ -632,6 +645,12 @@ mod tests {
         let state=game_projection::account_base(&serde_json::from_str::<Value>(&raw).unwrap()).unwrap();
         assert_eq!(state["global_streak"]["history"].as_array().unwrap().len(),1);
         assert_eq!(state["coins"],"60.000000");assert_eq!(state["experience"],"500.000000");
+        let blocked: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cloud_game_migrations WHERE lifecycle='blocked')",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert!(!blocked, "streak and writing reward must match one authorized state write");
         println!("WORTA_GROWTH_PARITY:{}",canonical(&state));
         let append:Vec<u8>=db.query_row("SELECT canonical_frame FROM cloud_progress_events WHERE revision=2",[],|r|r.get(0)).unwrap();let parsed=progress_codec::decode(&append).unwrap();
         let ap=&parsed.header;let cipher=vec![0;append.len()+16];

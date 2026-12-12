@@ -1,3 +1,8 @@
+import { ONLINE_EVENT_LIMIT } from './cloudRead'
+import { potionTrade } from './onlineGame'
+import { frameGameEvent } from '@/cloud/gameCodec'
+import { encryptAccountObject } from '@/crypto/accountObjectCrypto'
+import { transitionGame } from '@/cloud/gameProjectTransition'
 import { ApiError } from '@/api/client'
 import { sealWebStage } from './webStructure'
 import type { StageEdit } from './stageAuthor'
@@ -173,7 +178,7 @@ export class BrowserCloudAccountSession {
       current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context),
     }, async storage => {
       await storage.importRecoveryProject(projectId, this.auth, bindings, keys, 'recovery')
-      for (let i = 0; i <= 200; i++) {
+      for (let i = 0; i <= ONLINE_EVENT_LIMIT; i++) {
         const result = await storage.recoverV10(this.auth, bindings, keys, 'recovery')
         if (result.blocker && result.blocker.kind !== 'budget_exhausted') {
           const blocked = (await storage.read()).rows.find(row => row.server_sequence === result.blocker!.sequence)
@@ -181,7 +186,7 @@ export class BrowserCloudAccountSession {
           throw new BrowserCloudReadError('unsupported_history')
         }
         if (!result.more) break
-        if (i === 200) throw new BrowserCloudReadError('history_limit')
+        if (i === ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
       }
       const snapshot = await storage.read()
       if (!snapshot.manifest || snapshot.manifest.applied_cursor !== snapshot.manifest.receive_cursor)
@@ -245,6 +250,37 @@ export class BrowserCloudAccountSession {
     return { scope, lease, check, request, signal: operationSignal, storage, bindings }
   }
 
+  async gameWriteReady(signal: AbortSignal) {
+    const { request } = this.unlockedSync(signal)
+    return (await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready
+  }
+
+  async tradeGame(projectId: string, cursor: number, index: number, trade: 'buy' | 'sell', signal: AbortSignal) {
+    const { request, scope, lease, signal: active, check } = this.unlockedSync(signal)
+    const current = await this.readCloudProject(projectId, active, 'recovery')
+    if (!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
+      || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
+      throw new BrowserCloudReadError('server_changed')
+    const event = potionTrade(current.game, scope.deviceId, index, trade)
+    const expected = transitionGame(event, current.game.state)
+    const h = event.header
+    const frame = frameGameEvent(event)
+    try {
+      const object = await lease.use(key => encryptAccountObject(key, { userId: h.account_id, scope: 'account',
+        entityType: 'account_game', entityId: h.entity_id }, frame))
+      check()
+      await request(token => encryptedSyncV3Api.tradeGame(token, scope.deviceId, { object, event: {
+        canonical_user_id: h.account_id, event_id: h.event_id, entity_type: 'account_game', entity_id: h.entity_id,
+        updated_at: h.updated_at, scope: 'account', revision: h.revision, operation: 'upsert', deleted_at: null,
+      } }, cursor, current.planHead!.epoch, h.parents[0]!, active))
+    } finally { frame.fill(0) }
+    const verified = await this.readCloudProject(projectId, active, 'recovery')
+    check()
+    if (verified.cursor !== cursor + 1 || !replaySame(verified.game?.head, h) || !replaySame(verified.game?.state, expected))
+      throw new BrowserCloudReadError('server_changed')
+    return verified
+  }
+
   async saveWebStage(edit: StageEdit, signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
     edit = structuredClone(edit)
@@ -262,7 +298,7 @@ export class BrowserCloudAccountSession {
     const { items, parentId } = await operation.lease.use(amk => sealWebStage(amk, operation.scope.deviceId,
       header, current.metadata, current.structure, edit))
     try {
-      if (edit.cursor + items.length > 200) throw new BrowserCloudReadError('history_limit')
+      if (edit.cursor + items.length > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
       await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, items,
         { cursor: edit.cursor, epoch, parentId }, operation.signal))
     } finally {
@@ -287,7 +323,7 @@ export class BrowserCloudAccountSession {
       && read.planHead?.header.event_id === eventId && read.planHead.header.device_id === operation.scope.deviceId
       && canonical(read.metadata) === canonical(metadata)
     if (matches(current)) return current
-    if (cursor >= 200) throw new BrowserCloudReadError('history_limit')
+    if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
     if (current.cursor !== cursor) throw new BrowserCloudReadError('server_changed')
     const gate = await this.materialCapabilities(operation.signal)
     if (!gate.stage) throw new BrowserCloudReadError('unsupported_history')
@@ -359,7 +395,7 @@ export class BrowserCloudAccountSession {
     }
     operation.check()
     if (confirmed(current)) return current
-    if (!current.planHead || current.cursor !== edit.cursor || edit.cursor >= 200
+    if (!current.planHead || current.cursor !== edit.cursor || edit.cursor >= ONLINE_EVENT_LIMIT
       || !(await this.materialCapabilities(operation.signal))[edit.kind]) throw new BrowserCloudReadError('server_changed')
     const {item, parentId} = await operation.lease.use(amk => sealWebMaterial(operation.scope, current, edit, amk))
     try {
@@ -512,7 +548,7 @@ export class BrowserCloudAccountSession {
     if (!this.pendingCreate) {
       const registry = await request(token => cloudProjectsApi.listBootstraps(token, operation.signal))
       const mode = await request(token => encryptedSyncV2Api.capabilities(token, operation.signal))
-      if (mode.writer_transport_version !== 3 || registry.current_cursor >= 200) throw new BrowserCloudReadError('history_limit')
+      if (mode.writer_transport_version !== 3 || registry.current_cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
       // Check the whole account before adding a new lineage. Never enroll a
       // metadata-only browser into an already qualified set of Desktop readers.
       if (registry.projects.length) {

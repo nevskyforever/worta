@@ -214,6 +214,12 @@
   },
   {
     "children": [],
+    "content": "<html><body>\n<h2>Loja de poções na Web</h2>\n<p>Abra um projeto Web e escolha Projeto. Se o Desktop publicou seu perfil de jogo e o histórico é compatível, a loja aparece abaixo dos atributos do personagem. Comprar ou vender uma poção exige conexão e suporte ao formato do jogo em todos os dispositivos.</p>\n<p>Aguarde a atualização do saldo e sincronize no Desktop. Se a conexão cair, reabra o projeto e confira o inventário antes de comprar novamente.</p>\n</body></html>",
+    "key": "web_game_shop",
+    "title": "Loja de poções na Web"
+  },
+  {
+    "children": [],
     "content": "<html><body>\n<h2>Mapas do projeto na Web</h2>\n<p>Entre, desbloqueie a chave e escolha um projeto ou etapa. Abra o mapa. É preciso ter conexão e histórico verificado. Bloquear a chave oculta o mapa.</p>\n<p>Reabra o projeto para ver as alterações do Desktop.</p>\n<p>Em um novo projeto Web, altere o plano nas configurações ou adicione a primeira etapa. Em projetos compatíveis da Web e do Desktop, crie e edite textos, mapas e notas do projeto ou da etapa. Só é possível salvar quando o servidor confirma o suporte aos formatos em todos os dispositivos registrados. Para receber alterações da Web, conecte o projeto à mesma conta no Desktop e sincronize. Fixe notas e adicione etiquetas e listas de tarefas. Altere o texto dos nós ou adicione nós filhos. Imagens e links externos não são abertos. Clique em Salvar e aguarde a confirmação do servidor. Em caso de erro, mantenha a aba aberta.</p>\n</body></html>",
     "key": "web_map_reading",
     "title": "Lendo um mapa de projeto de nuvem na Web"

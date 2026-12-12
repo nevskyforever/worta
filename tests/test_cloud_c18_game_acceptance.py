@@ -349,6 +349,9 @@ def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_cl
     owner = next(o for o in progress(tmp_path,a,ia,user,'view')['owners'] if o['stage_id']=='S1')
     assert 'entry' in progress(tmp_path,a,ia,user,'manual',stage_id='S1',expected=owner['tips'],total=1000)
     assert game(tmp_path,a,ia,user,'process')['processed']==1
+    # A writing reward and global streak share one guarded game_state update.
+    with sqlite3.connect(a) as db:
+        assert db.execute("SELECT COUNT(*) FROM cloud_game_migrations WHERE lifecycle='blocked'").fetchone()[0] == 0
     emit_progress(client,tmp_path,token,a,ia,user,amk)
     emit_game(client,tmp_path,token,a,ia,user,amk)
     for path,identity in ((a,ia),(b,ib)):
@@ -357,7 +360,7 @@ def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_cl
     assert 'error' not in completed,completed
     assert game(tmp_path,a,ia,user,'process')['processed']==1
     publish_pending(client,tmp_path,token,a,ia,user,amk)
-    emit_game(client,tmp_path,token,a,ia,user,amk,lose=True)
+    assert len(emit_game(client,tmp_path,token,a,ia,user,amk,lose=True)) == 2
     for path,identity in ((a,ia),(b,ib)):
         receive_mixed(client,tmp_path,token,path,identity,user,amk,game_first=True)
         assert game(tmp_path,path,identity,user,'process')['processed']==0
@@ -441,8 +444,17 @@ def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_cl
         rejected=progress(tmp_path,path,identity,user,'manual',stage_id='S1',expected=owner['tips'],total=60)
         assert rejected['error']=='stage_tombstone_child_manifest_incomplete',rejected
         assert command(tmp_path,path,identity,user,'pending',sealed=False)==[]
+        with sqlite3.connect(path) as db:
+            # Reaching the stage target also publishes exactly one growth
+            # action (v1), separate from the earlier overdue loss (v2).
+            growth = db.execute("""
+                SELECT count(*) FROM cloud_game_events
+                WHERE json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.action.kind')='global_streak'
+                  AND json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.version')=1
+            """).fetchone()[0]
+            assert growth == 1
     with engine.connect() as db:
-        assert db.execute(text("SELECT count(*) FROM sync_events WHERE entity_type IN ('project_game','account_game')")).scalar() == 23
+        assert db.execute(text("SELECT count(*) FROM sync_events WHERE entity_type IN ('project_game','account_game')")).scalar() == 23 + growth
         columns = {r[0] for r in db.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='sync_events'"))}
         assert not columns.intersection({'coins','experience','inventory','reward_id','game_action','total_symbols'})
 

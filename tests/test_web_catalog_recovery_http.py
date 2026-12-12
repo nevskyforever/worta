@@ -281,4 +281,40 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch):
     receive(*sync_args)
     fresh = tmp_path / 'return-to-web'
     fresh.mkdir()
+    import test_cloud_c18_game_acceptance as games
+    monkeypatch.setattr(games, 'PROJECT_ID', project)
+    games.support(client, headers, device)
+    assert client.put(api + 'game-reader-capabilities', headers=headers, json=games.declaration(device)).status_code == 204
+    import test_cloud_c18_progress_acceptance as progress
+    monkeypatch.setattr(progress, 'PROJECT_ID', project)
+    progress.progress(*args, 'begin')
+    assert progress.emit(*sync_args)
+    assert all(result == 'applied' for result in progress.receive(*sync_args))
+    gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+    gamer.update(coins=80, exp=1000)
+    assert games.game(*args, 'init', source=dict(gamer=gamer, project_game_state={}, global_streak={})) is True
+    games.command(*args, 'begin', now=games.NOW)
+    assert games.emit_game(*sync_args)
+    games.receive_mixed(*sync_args)
     run_browser(client, fresh, {'desktopReply': project})
+    games.receive_mixed(*sync_args)
+    assert games.game(*args, 'state')['gamer']['coins'] == 51
+    games.game(*args, 'inventory', category='Зелья', item_id='Микро зелье здоровья', count=1, operation='sell')
+    assert games.emit_game(*sync_args)
+    games.receive_mixed(*sync_args)
+    coins = games.game(*args, 'state')['gamer']['coins']
+    assert coins == 72.8
+    reopened = tmp_path / 'game-after-sale'
+    reopened.mkdir()
+    run_browser(client, reopened, {'gameAfterSale': project})
+    recorded = progress.progress(*args, 'document_progress', stage_id=stage)
+    assert recorded.get('changed') is True, recorded
+    assert games.game(*args, 'process')['processed'] == 1
+    assert progress.emit(*sync_args)
+    assert games.emit_game(*sync_args)
+    games.receive_mixed(*sync_args)
+    balance = games.game(*args, 'state')['gamer']['coins']
+    assert balance > coins
+    reward = tmp_path / 'writing-reward'
+    reward.mkdir()
+    run_browser(client, reward, {'writingReward': project, 'balance': balance})

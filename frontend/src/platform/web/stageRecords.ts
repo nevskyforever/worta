@@ -1,3 +1,4 @@
+import { REPLAY_LIMITS } from './replayRecords'
 import {validateStageOrderHead} from './stageOrderRecords';
 import type { V3Descriptor } from '@/api/encryptedSyncV3';
 import { validateBrowserMetadataHead, wireTimestamp } from './metadataApplyRecords';
@@ -66,7 +67,7 @@ export function validateStageHead(value: unknown, scope: BrowserSyncScope): Brow
   if (!exact(value, ['record_version', 'owner_kind', 'owner_id', 'account_id', 'device_id', 'project_id', 'stage_id', 'bootstrap_id', 'tip_event_ids', 'history']))
     bad();
   const h = value as unknown as BrowserStageHead;
-  if (h.record_version !== 1 || h.owner_kind !== 'stage' || h.account_id !== scope.accountId || h.device_id !== scope.deviceId || h.owner_id !== stageOwnerId(h.project_id, h.stage_id) || !uuid(h.bootstrap_id) || !Array.isArray(h.history) || h.history.length < 1 || h.history.length > 200 || !Array.isArray(h.tip_event_ids) || h.tip_event_ids.length !== 1)
+  if (h.record_version !== 1 || h.owner_kind !== 'stage' || h.account_id !== scope.accountId || h.device_id !== scope.deviceId || h.owner_id !== stageOwnerId(h.project_id, h.stage_id) || !uuid(h.bootstrap_id) || !Array.isArray(h.history) || h.history.length < 1 || h.history.length > REPLAY_LIMITS.events || !Array.isArray(h.tip_event_ids) || h.tip_event_ids.length !== 1)
     bad();
   const history = h.history.map(p => validateStageProof(p, scope));
   if (history.some((p, i) => p.project_id !== h.project_id || p.stage_id !== h.stage_id || p.bootstrap_id !== h.bootstrap_id || i > 0 && history[i - 1]!.event_id >= p.event_id))

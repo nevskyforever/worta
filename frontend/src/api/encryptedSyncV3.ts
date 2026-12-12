@@ -277,6 +277,16 @@ export const encryptedSyncV3Api = {
     if(typeof result.ready!=='boolean'||!safe(result.missing_devices,0))fail()
     return result
   }),
+  async tradeGame(token: string, deviceId: string, item: AccountPushItem, cursor: number, epoch: number,
+    parent: string, signal: AbortSignal) {
+    if (!UUID.test(parent) || !safe(cursor, 1) || !safe(epoch, 0) || item.event.entity_type !== 'account_game') fail()
+    const query = new URLSearchParams({game_parent: parent, expected_cursor: String(cursor), expected_epoch: String(epoch)})
+    const raw = await apiRequest<unknown>('/api/v3/sync/encrypted/account/push?' + query, {
+      method: 'POST', headers: headers(token), rawBody: encodeAccountPush(deviceId, [item]), signal,
+    })
+    const response = parsePush(raw, [item.event.event_id])
+    if (response.results[0]?.server_sequence !== cursor + 1) fail()
+  },
   pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[]):Promise<V3PushResponse> => apiRequest<unknown>('/api/v3/sync/encrypted/account/push',{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   readerReady: (token: string, deviceId: string, initialWebSetup?: boolean, signal?: AbortSignal): Promise<void> => {
     if (!UUID.test(deviceId)) fail()

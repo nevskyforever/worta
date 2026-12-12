@@ -1,3 +1,4 @@
+import { REPLAY_LIMITS } from './replayRecords'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { timestamp } from '@/cloud/projectMetadataCodec'
 import type { V3Descriptor } from '@/api/encryptedSyncV3'
@@ -47,7 +48,7 @@ export function validateBrowserMetadataHead(value: unknown, scope: BrowserSyncSc
   const h = value as unknown as BrowserMetadataHead
   if (h.record_version !== 1 || h.account_id !== scope.accountId || h.device_id !== scope.deviceId || h.owner_kind !== 'project_metadata'
     || !(typeof h.bootstrap_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(h.bootstrap_id)) || typeof h.owner_id !== 'string' || !h.owner_id.length || h.owner_id.length > 512
-    || !sortedIds(h.tip_event_ids, 64) || !h.tip_event_ids.length || !Array.isArray(h.history) || !h.history.length || h.history.length > 200) fail()
+    || !sortedIds(h.tip_event_ids, 64) || !h.tip_event_ids.length || !Array.isArray(h.history) || !h.history.length || h.history.length > REPLAY_LIMITS.events) fail()
   const history = h.history.map(p => validateBrowserMetadataProof(p, scope)), ids = history.map(p => p.event_id)
   if (ids.some((id, i) => i > 0 && ids[i - 1]! >= id) || history.some(p => p.project_id !== h.owner_id || p.bootstrap_id !== h.bootstrap_id)) fail()
   const tips = new Set(ids)

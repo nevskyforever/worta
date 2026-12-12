@@ -1,3 +1,11 @@
+import { REPLAY_LIMITS } from './replayRecords'
+import { applyOnlineGame, type OnlineGame } from './onlineGame'
+import { OnlineProgress, type OnlineProjectGame } from './onlineProgress'
+import type { ProgressEvent } from '@/cloud/progressCodec'
+import type { BrowserProjectProgress } from './progressApply'
+import { gameActionId } from '@/cloud/gameProjectTransition'
+import type { AccountDescriptor } from '@/api/encryptedSyncV3'
+import type { AccountGameEvent, ProjectGameEvent } from '@/cloud/gameCodec'
 import { appendWebMaterial, emptyMaterials, type WebMaterials } from './webMaterials'
 import { appendWebStage, type WebStructure } from './webStructure'
 import { cloudProjectsApi } from '@/api/cloudProjects'
@@ -16,7 +24,11 @@ import { openBrowserCanonicalObject } from './canonicalReaders'
 export class BrowserCloudReadError extends Error {
   constructor(readonly code: string) { super(`browser_cloud_read_${code}`) }
 }
+export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
 export interface BrowserCloudProjectRead {
+  readonly game?: OnlineGame
+  readonly games?: OnlineProjectGame[]
+  readonly progress?: BrowserProjectProgress[]
   readonly kind: 'metadata_only' | 'structure' | 'materials'
   readonly materials?: WebMaterials
   readonly linearAccount?: true
@@ -74,7 +86,7 @@ export async function readBrowserCloudProject(input: {
     if (!selected) fail('project_not_authorized')
     if (selected.state !== 'active') fail('project_bootstrap_not_active')
     // Bound memory and full-account history work before fetching ciphertext.
-    if (registry.current_cursor > 200) fail('history_limit')
+    if (registry.current_cursor > ONLINE_EVENT_LIMIT) fail('history_limit')
     const initialSequenceMatches = (id: string) => {
       const row = registry.projects.find(value => value.project_id === id)
       if (!row || row.state !== 'active') return false
@@ -84,8 +96,12 @@ export async function readBrowserCloudProject(input: {
     const materials = new Map<string, WebMaterials>()
     const structures = new Map<string, WebStructure>()
     const firstSequences = new Map<string, number>()
+    const activity = new OnlineProgress()
+    const accountEvents: {event: AccountGameEvent; descriptor: AccountDescriptor}[] = []
+    const tips = new Map<string, Set<string>>()
     const histories = new Map<string, ProjectMetadataEvent[]>()
     const ids = new Set<string>()
+    let game: OnlineGame | undefined
     let cursor = 0, bytes = 0
     await lease.use(async amk => {
       let more = true
@@ -99,9 +115,19 @@ export async function readBrowserCloudProject(input: {
             if (item.event.server_sequence !== cursor + 1 || ids.has(item.event.event_id)) fail('history_gap_or_duplicate')
             if (item.event.server_sequence > registry.current_cursor) fail('server_changed')
             bytes += item.object.ciphertext.length
-            if (bytes > 32 * 1024 * 1024) fail('history_limit')
+            if (bytes > REPLAY_LIMITS.ciphertextBytes) fail('history_limit')
             // Fail the account read before selecting any project's projection.
-            if (isAccountItem(item)) fail('unsupported_history_family')
+            if (isAccountItem(item)) {
+              const d = item.event
+              if (input.delivery !== 'recovery' || d.entity_type !== 'account_game') fail('unsupported_history_family')
+              const event = await openBrowserCanonicalObject(amk, { accountId: context.userId, projectId: null,
+                entityId: d.entity_id, entityType: d.entity_type, eventId: d.event_id }, item.object) as AccountGameEvent
+              check()
+              accountEvents.push({event, descriptor: d})
+              ids.add(d.event_id)
+              cursor = d.server_sequence
+              continue
+            }
             const e = item.event
             const binding = registry.projects.find(project => project.project_id === e.project_id)
             if (!binding || binding.state !== 'active') fail('project_bootstrap_not_active')
@@ -111,7 +137,12 @@ export async function readBrowserCloudProject(input: {
                 || !initialSequenceMatches(e.project_id)
                 || histories.get(e.project_id)?.[0]?.header.device_id !== binding.origin_device_id)
                 fail('unsupported_history_family')
-              if (e.entity_type === 'stage' || e.entity_type === 'stage_order') {
+              if (tips.get(e.project_id)?.size !== 1) fail('metadata_conflict')
+              if (e.entity_type === 'project_game' || e.entity_type === 'progress') {
+                const event = await openBrowserCanonicalObject(amk, {accountId: context.userId, projectId: e.project_id,
+                  entityId: e.entity_id, entityType: e.entity_type, eventId: e.event_id}, item.object) as ProjectGameEvent | ProgressEvent
+                await activity.append(event, e, metadata, structures.get(e.project_id))
+              } else if (e.entity_type === 'stage' || e.entity_type === 'stage_order') {
                 if (!metadata.metadata.stages_enabled) fail('unsupported_history_family')
                 const structure = structures.get(e.project_id) ?? { stages: [], order: null }
                 await appendWebStage(amk, structure, metadata.header, e, item.object)
@@ -137,6 +168,10 @@ export async function readBrowserCloudProject(input: {
             // Cover metadata (reference) is part of authenticated project metadata and is readable here.
             // Encrypted cover blob material/authentication remains a separate concern.
             const history = histories.get(e.project_id) ?? []
+            const heads = tips.get(e.project_id) ?? new Set<string>()
+            for (const id of h.parent_event_ids) heads.delete(id)
+            heads.add(h.event_id)
+            tips.set(e.project_id, heads)
             history.push(event); histories.set(e.project_id, history)
             if (!firstSequences.has(e.project_id)) firstSequences.set(e.project_id, e.server_sequence)
             ids.add(e.event_id); cursor = e.server_sequence
@@ -166,6 +201,32 @@ export async function readBrowserCloudProject(input: {
     }
     const snapshot = snapshots.get(projectId)
     if (!snapshot?.metadata) fail('metadata_missing')
+    // Account rewards may arrive before the corresponding project action.
+    const activityView = activity.view(projectId)
+    for (const {event, descriptor} of accountEvents) {
+      check()
+      const a = event.action
+      let source: ProjectGameEvent | undefined
+      if (a.kind === 'reward') {
+        source = activity.actions.get(a.project_action_id)
+        if (!source || event.header.event_id !== await gameActionId(context.userId, 'reward', a.project_action_id))
+          fail('unsupported_history_family')
+      } else if (a.kind === 'freeze') {
+        if (a.project_id !== null || a.project_action_id !== null || !a.before || !a.after
+          || event.header.event_id !== await gameActionId(context.userId, 'global_freeze', [a.writing_day,a.before,a.before_count]))
+          fail('unsupported_history_family')
+      } else if (a.kind === 'global_streak' && event.version === 2) {
+        if (event.header.event_id !== await gameActionId(context.userId, 'global_streak_loss', a.before))
+          fail('unsupported_history_family')
+      } else if (a.kind === 'global_streak') {
+        source = activity.actions.get(a.project_action_ids[0]!)
+        if (event.version !== 1 || a.project_action_ids.length !== 1 || source?.action.kind !== 'writing'
+          || source.action.fact.writing_day !== a.writing_day
+          || event.header.event_id !== await gameActionId(context.userId, 'global_streak', [a.writing_day,a.project_action_ids]))
+          fail('unsupported_history_family')
+      }
+      game = applyOnlineGame(game, event, descriptor, context.userId, source)
+    }
     const after = await readRegistry()
     const afterMode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
@@ -181,7 +242,8 @@ export async function readBrowserCloudProject(input: {
       return !!first && initialSequenceMatches(id) && first.operation === 'create'
         && first.device_id === binding?.origin_device_id && first.revision === 1 && first.generation === 1
         && first.parent_event_ids.length === 0 && chain!.every((event, i) => event.version === 1
-          && (!i || event.header.operation === 'update' && event.header.parent_event_ids[0] === chain![i-1]!.header.event_id))
+          && (!i || event.header.operation === 'update' || event.header.operation === 'resolution'))
+        && snapshots.get(id)?.head === chain!.at(-1)!.header.event_id
     }
     const linearAccount = input.delivery === 'recovery' && registry.projects.every(row => linear(row.project_id))
     const webAccount = linearAccount && registry.projects.some(row => row.initial_event_count === 1)
@@ -191,7 +253,7 @@ export async function readBrowserCloudProject(input: {
     return { kind: contents ? 'materials' : structure ? 'structure' : 'metadata_only',
       ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor,
       ...(linearAccount ? {linearAccount: true as const} : {}),
-      ...(webAccount ? { materials: contents ?? emptyMaterials(),
+      ...(webAccount ? { game, ...activityView, materials: contents ?? emptyMaterials(),
         ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const } : {}),
         ...(!contents && !structure ? {empty: true as const} : {}),
         planHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },

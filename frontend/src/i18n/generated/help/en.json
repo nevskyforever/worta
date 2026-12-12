@@ -214,6 +214,12 @@
   },
   {
     "children": [],
+    "content": "<html><body>\n<h2>Potion shop on the Web</h2>\n<p>Open a Web project and choose Project. If Desktop published your game profile and its history is supported, the shop appears below your character stats. Buying or selling one potion requires a connection and game format support on all devices.</p>\n<p>Wait for the balance to update and sync on Desktop. If disconnected, reopen the project and check your inventory before buying again.</p>\n</body></html>",
+    "key": "web_game_shop",
+    "title": "Potion shop on the Web"
+  },
+  {
+    "children": [],
     "content": "<html><body>\n<h2>Project maps on the Web</h2>\n<p>Sign in, unlock your key and choose a project or stage. Open Map. An internet connection and verified history are required. Locking the key hides the map.</p>\n<p>Reopen the project to see changes from Desktop.</p>\n<p>In a new Web project, use Project settings to change your plan or Add stage to create the first stage. In compatible Web and Desktop projects, create and edit texts, maps and notes for the project or a stage. Saving is only available when the server verifies format support on all registered devices. To receive Web changes, connect the project to the same account on Desktop and sync. Notes support tags, pinning and checklists. Edit node text or add child nodes. External images and links stay closed. Click Save and wait for server confirmation. Keep the tab open if saving fails.</p>\n</body></html>",
     "key": "web_map_reading",
     "title": "Reading a cloud project map on the Web"

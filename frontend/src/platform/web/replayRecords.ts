@@ -5,7 +5,7 @@ import { validateAccountRegistry } from './accountRegistry'
 import { BrowserPersistenceError } from './persistence'
 import { immutableWireIdentity, validateBrowserInboundPage, type BrowserSyncScope } from './syncDurability'
 
-export const REPLAY_LIMITS = Object.freeze({ events: 200, ciphertextBytes: 32 * 1024 * 1024, inventoryBytes: 32 * 1024 * 1024, controlReserveBytes: 4096, page: 100 })
+export const REPLAY_LIMITS = Object.freeze({ events: 4096, ciphertextBytes: 32 * 1024 * 1024, inventoryBytes: 32 * 1024 * 1024, controlReserveBytes: 4096, page: 100 })
 export class BrowserReplayError extends Error {
   constructor(readonly code: string) { super(`browser_replay_${code}`) }
 }

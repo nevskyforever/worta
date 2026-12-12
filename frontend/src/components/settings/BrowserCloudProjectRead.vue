@@ -3,6 +3,8 @@ import BrowserMaterialEditor from './BrowserMaterialEditor.vue'
 import type { StageEdit } from '@/platform/web/stageAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { MaterialEdit } from '@/platform/web/materialAuthor'
+import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
+import { potions, salePrice } from '@/platform/web/onlineGame'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
 import BrowserProgressRead from './BrowserProgressRead.vue'
@@ -157,11 +159,17 @@ function displayWebProject(read: BrowserCloudProjectRead) {
     id: header.entity_id, name: stage!.name, portable: stage!, settings: { ...stage!,
       unit: stage!.unit as import('@/platform/web/progressView').ProgressSettings['unit'] },
   }))
+  const progress = (read.progress ?? []).filter(chain => chain.stage_id !== null || !stages.length).map(chain => {
+    const settings = chain.stage_id === null ? metadata : stages.find(stage => stage.id === chain.stage_id)!.settings
+    return presentProgress(chain, { ...settings, created_at: null } as ProgressSettings, new Date().toLocaleDateString('en-CA'))
+  })
   recovery.value = { cursor: read.cursor, stages, notes: materials.notes, documents: materials.documents,
-    maps: materials.maps, games: [], progress: [], accountGame: null,
+    maps: materials.maps, games: read.games ?? [], progress, accountGame: read.game?.state ?? null,
     project: { ...metadata, id: read.projectId, created_at: null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
+const gameWritable = ref(false)
+const tradeFailed = ref(false)
 const writable = ref({ stage: false, document: false, map: false, note: false })
 const editing = ref<MaterialEdit | null>(null)
 const publishing = ref(false)
@@ -259,6 +267,20 @@ function beginEdit(kind: 'document' | 'map') {
     : { ...context, kind, data: selectedMap.value?.data ?? {
       nodeData: { id: crypto.randomUUID(), topic: selectedStageInfo.value?.name ?? recovery.value.project.name, children: [] } } }
 }
+async function tradePotion(index: number, trade: 'buy' | 'sell') {
+  if (!controller || publishing.value || !result.value?.game || editing.value) return
+  const signal = controller.signal
+  publishing.value = true
+  tradeFailed.value = false
+  try {
+    const updated = await props.session.tradeGame(props.projectId, result.value.cursor, index, trade, signal)
+    if (signal.aborted || props.session.status !== 'unlocked') return
+    displayWebProject(updated)
+    emit('updated', updated)
+  } catch {
+    if (!signal.aborted) tradeFailed.value = true
+  } finally { publishing.value = false }
+}
 async function publish(edit: MaterialEdit) {
   if (!controller || controller.signal.aborted || publishing.value || editing.value?.eventId !== edit.eventId) return
   const signal = controller.signal
@@ -312,6 +334,8 @@ async function openRecovery(): Promise<void> {
   controller?.abort(); const active = new AbortController(); controller = active
   result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = true; busy.value = true
   planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
+  gameWritable.value = false
+  tradeFailed.value = false
   progressWritable.value = false; progressSaveFailed.value = false
   try {
     const opened = props.workspace
@@ -323,6 +347,10 @@ async function openRecovery(): Promise<void> {
         if (opened.metadata.planHead) {
           const gate = await props.session.materialCapabilities(active.signal).catch(() => null)
           if (gate && !active.signal.aborted) writable.value = gate
+          if (opened.metadata.game && !active.signal.aborted) {
+            const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
+            if (!active.signal.aborted && props.session.status === 'unlocked') gameWritable.value = ready
+          }
         }
       }
       return
@@ -445,7 +473,21 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <p>{{ t('Цель') }}: {{ settings.infinite || settings.goal == null ? t('Без лимита') : locale.formatNumber(settings.goal, 2) }}</p>
           <p v-if="unitLabels[settings.unit]">{{ t('Единица прогресса') }}: {{ t(unitLabels[settings.unit]!) }}</p>
         </section>
+        <h3 v-if="recovery.accountGame || recovery.games?.length">{{ t('Игровой режим') }}</h3>
         <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" />
+        <section v-if="gameWritable && result?.game && recovery.accountGame" class="cloud-reader__panel" data-testid="game-shop">
+          <h4>{{ t('Магазин') }}</h4>
+          <p v-if="tradeFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}
+            <button type="button" class="nf-button" @click="openRecovery">{{ t('Обновить') }}</button>
+          </p>
+          <div v-for="([name, price, level], index) in potions" :key="name" class="potion-row">
+            <span>{{ t(name) }} · {{ t('Уровень') }} {{ level }}</span>
+            <button type="button" class="nf-button" :disabled="tradeFailed || publishing || !!editing || recovery.accountGame.level < level || Number(recovery.accountGame.coins) < price"
+              @click="tradePotion(index, 'buy')">{{ t('Купить') }} · {{ locale.formatNumber(price, 2) }}</button>
+            <button type="button" class="nf-button" :disabled="tradeFailed || publishing || !!editing || !recovery.accountGame.inventory.some(item => item.category === 'Зелья' && item.item_id === name && item.count > 0)"
+              @click="tradePotion(index, 'sell')">{{ t('Продать') }} · {{ locale.formatNumber(salePrice(price), 2) }}</button>
+          </div>
+        </section>
         <BrowserProjectGameRead v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         <p v-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
         <BrowserProgressRead v-for="value in recovery.progress?.filter(value => value.stage_id === selectedStage)" :key="value.event_id" :value="value"
@@ -506,6 +548,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 </template>
 
 <style scoped>
+.potion-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); }
+.potion-row span { flex: 1 1 16rem; }
 .cloud-reader { display: grid; gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }
 .cloud-reader h3, .cloud-reader h4, .cloud-reader h5, .cloud-reader p { margin: 0; }
 .cloud-reader h3 { font: clamp(1.5rem, 4vw, 2.4rem) var(--nf-font-serif); }
