@@ -9,6 +9,7 @@ const props = withDefaults(defineProps<{
   open: boolean
   initialName?: string
   submitting?: boolean
+  apiError?: string
 }>(), {
   initialName: '',
   submitting: false,
@@ -36,6 +37,7 @@ function submit(): void {
     input.value?.focus()
     return
   }
+  error.value = ''
   emit('submit', value)
 }
 
@@ -68,7 +70,7 @@ watch(() => props.open, async (open) => {
 
     <IonContent class="dialog-content">
       <form class="folder-dialog-form" @submit.prevent="submit">
-        <p v-if="error" class="form-error-summary" role="alert">{{ error }}</p>
+        <p v-if="error || apiError" class="form-error-summary" role="alert">{{ error || apiError }}</p>
         <label class="form-field" for="folder-name">
           <span>{{ t('Название') }}</span>
           <input id="folder-name" ref="input" v-model="name" maxlength="120" autocomplete="off" :disabled="submitting" />

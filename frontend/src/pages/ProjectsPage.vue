@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useProjectPointerDrag } from '@/components/projects/useProjectPointerDrag'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -106,16 +107,6 @@ const cardVersions = ref<Record<string, number>>({})
 const previousCardSignatures = new Map<string, string>()
 const pendingCardAnimations = new Set<string>()
 const projectDragMimeType = 'application/x-nfprogress-project-id'
-const projectContent = ref<{ $el?: HTMLElement } | null>(null)
-const pointerProjectDrag = ref<{
-  projectId: string
-  pointerId: number
-  startX: number
-  startY: number
-  clientY: number
-  active: boolean
-} | null>(null)
-let pointerAutoScrollFrame: number | undefined
 let projectViewActive = false
 let debounceTimer: ReturnType<typeof setTimeout> | undefined
 let preferencesController: AbortController | undefined
@@ -557,89 +548,14 @@ async function dropProjectIntoFolder(event: DragEvent, targetFolderId: string | 
   if (sourceId) await moveProjectToFolder(sourceId, targetFolderId)
 }
 
-function clearProjectPointerDrag(): void {
-  if (pointerAutoScrollFrame !== undefined) {
-    window.cancelAnimationFrame(pointerAutoScrollFrame)
-    pointerAutoScrollFrame = undefined
-  }
-  pointerProjectDrag.value = null
-  window.removeEventListener('pointermove', moveProjectPointer)
-  window.removeEventListener('pointerup', finishProjectPointer)
-  window.removeEventListener('pointercancel', finishProjectPointer)
-}
-
-function scrollWhileDraggingProject(): void {
-  const drag = pointerProjectDrag.value
-  if (!drag?.active) {
-    pointerAutoScrollFrame = undefined
-    return
-  }
-  const edgeSize = 96
-  let distance = 0
-  if (drag.clientY < edgeSize) distance = drag.clientY - edgeSize
-  if (drag.clientY > window.innerHeight - edgeSize) distance = drag.clientY - (window.innerHeight - edgeSize)
-  if (distance) {
-    const contentElement = projectContent.value?.$el
-    const scrollElement = contentElement?.shadowRoot?.querySelector<HTMLElement>('.inner-scroll')
-      ?? document.scrollingElement
-    scrollElement?.scrollBy(0, Math.round(distance / edgeSize * 18))
-  }
-  pointerAutoScrollFrame = window.requestAnimationFrame(scrollWhileDraggingProject)
-}
-
-function startPointerAutoScroll(): void {
-  if (pointerAutoScrollFrame === undefined) {
-    pointerAutoScrollFrame = window.requestAnimationFrame(scrollWhileDraggingProject)
-  }
-}
-
-function moveProjectPointer(event: PointerEvent): void {
-  const drag = pointerProjectDrag.value
-  if (!drag || event.pointerId !== drag.pointerId) return
-  drag.clientY = event.clientY
-  if (!drag.active && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 8) return
-  drag.active = true
-  startPointerAutoScroll()
-  event.preventDefault()
-}
-
-function finishProjectPointer(event: PointerEvent): void {
-  const drag = pointerProjectDrag.value
-  if (!drag || event.pointerId !== drag.pointerId) return
-  clearProjectPointerDrag()
-  if (!drag.active) return
-  const targetId = document.elementFromPoint(event.clientX, event.clientY)
-    ?.closest<HTMLElement>('[data-project-id]')?.dataset.projectId
-  const targetProject = store.projects.find((project) => project.id === targetId)
-  window.addEventListener('click', (clickEvent) => {
-    clickEvent.preventDefault()
-    clickEvent.stopImmediatePropagation()
-  }, { capture: true, once: true })
-  if (targetProject) {
-    const targetFolderId = targetProject.folder_id
-    if (canReorderProjects.value) void reorderProject(drag.projectId, targetProject, targetFolderId)
-    else void moveProjectToFolder(drag.projectId, targetFolderId)
-    return
-  }
-  const folderElement = document.elementFromPoint(event.clientX, event.clientY)
-    ?.closest<HTMLElement>('[data-folder-id]')
-  if (!folderElement) return
-  void moveProjectToFolder(drag.projectId, folderElement.dataset.folderId || null)
-}
+const {start, clearProjectPointerDrag} = useProjectPointerDrag((id, folder, target) => {
+  const project = store.projects.find(item => item.id === target)
+  if (project && canReorderProjects.value) void reorderProject(id, project, folder)
+  else void moveProjectToFolder(id, folder)
+})
 
 function startProjectPointer(event: PointerEvent, project: Project): void {
-  if (!canDragProjects.value || event.button !== 0) return
-  pointerProjectDrag.value = {
-    projectId: project.id,
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    clientY: event.clientY,
-    active: false,
-  }
-  window.addEventListener('pointermove', moveProjectPointer, { passive: false })
-  window.addEventListener('pointerup', finishProjectPointer)
-  window.addEventListener('pointercancel', finishProjectPointer)
+  if (canDragProjects.value) start(event, project.id)
 }
 
 watch(search, (value) => {
@@ -707,7 +623,7 @@ onBeforeUnmount(() => {
 
 <template>
   <IonPage>
-    <IonContent ref="projectContent" :fullscreen="true" class="projects-content">
+    <IonContent :fullscreen="true" class="projects-content">
       <div class="projects-workspace">
         <header class="page-header">
           <div>
@@ -908,6 +824,7 @@ onBeforeUnmount(() => {
   </IonPage>
 </template>
 
+<style scoped src="@/components/projects/project-folders.css"></style>
 <style scoped src="@/components/projects/project-catalog.css"></style>
 <style scoped>
 .projects-content {
@@ -981,17 +898,7 @@ onBeforeUnmount(() => {
   font-size: 1.15rem;
 }
 
-.project-folders { display: grid; gap: var(--nf-space-6); }
-.project-folder { min-width: 0; }
-.project-folder__header { display: flex; gap: var(--nf-space-3); align-items: center; justify-content: space-between; margin: 0 0 var(--nf-space-3); }
-.project-folder__title { display: flex; gap: var(--nf-space-2); align-items: center; margin: 0; font-family: var(--nf-font-serif); font-size: 1.35rem; }
-.project-folder__title ion-icon { color: var(--nf-color-primary); font-size: 1.25rem; }
-.project-folder__header div { display: flex; gap: var(--nf-space-2); }
-.project-folder__header button { padding: .35rem .55rem; border: 0; background: transparent; color: var(--nf-color-primary); font: inherit; font-size: .8rem; font-weight: 700; cursor: pointer; }
-.project-folder__header .project-folder__toggle { display: grid; width: 2rem; height: 2rem; padding: 0; place-items: center; border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-sm); }
-.project-folder__toggle ion-icon { font-size: 1.1rem; }
-.project-folder__header .project-folder__delete { color: var(--nf-color-danger); }
-.project-folder__empty { margin: 0; padding: var(--nf-space-5); border: 1px dashed var(--nf-color-border); border-radius: var(--nf-radius-md); color: var(--nf-color-text-muted); text-align: center; }
+
 .project-card--sortable { user-select: none; }
 
 .project-grid--updating {

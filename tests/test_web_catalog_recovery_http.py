@@ -184,6 +184,14 @@ def test_web_progress_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
     run_browser(client, tmp_path, {"webCreate": True, "progressRoundtrip": True, "expectedProjectName": "Прогресс"})
 
 
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_web_folder_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
+    client, engine = cloud_client
+    create_user(engine)
+    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
+    run_browser(client, tmp_path, {"webCreate": True, "folderRoundtrip": True, "expectedProjectName": "Роман"})
+
+
 def run_browser(client, tmp_path, fixture):
     fixture_path = tmp_path / "catalog-recovery-browser.json"
     fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
@@ -208,7 +216,7 @@ def run_browser(client, tmp_path, fixture):
         api_socket.close()
 
 
-@pytest.mark.parametrize('start_in_web', [True, False, 'map'])
+@pytest.mark.parametrize('start_in_web', [True, False, 'map', 'catalog'])
 def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_web):
     from test_cloud_c18_catalog_integration import native as invoke
     from test_cloud_c18_map_gate import map_capabilities
@@ -234,13 +242,17 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=games.declaration(device)).status_code == 204
         run_browser(client, tmp_path, {'onlineProject': True, 'startGame': True, 'amk': amk, 'expectedProjectName': 'Web novel'})
         return
+    catalog_roundtrip = start_in_web == 'catalog'
     map_roundtrip = start_in_web == 'map'
     run_browser(client, tmp_path, {'onlineProject': True, 'amk': amk, 'expectedProjectName': 'Web novel',
-                                   'mapRoundtrip': map_roundtrip})
+                                   'mapRoundtrip': map_roundtrip, 'catalogRoundtrip': catalog_roundtrip})
     page = client.get(api + 'pull', headers=headers, params={
         'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': device, 'since': 0,
     }).json()['items']
-    if map_roundtrip:
+    if catalog_roundtrip:
+        assert [row['event']['entity_type'] for row in page] == [
+            'project_metadata', 'folder', 'folder_order', 'folder_membership', 'project_order', 'folder_membership']
+    elif map_roundtrip:
         assert [row['event']['entity_type'] for row in page] == ['project_metadata', 'map', 'map']
     else:
         assert [row['event']['entity_type'] for row in page] == [
@@ -253,9 +265,22 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     def decode(action, item):
         return _crypto_bridge(tmp_path, dict(action=action + '_open', canonical_user_id=user, amk=amk, item=item))
 
-    genesis = decode('metadata', page[0 if map_roundtrip else 1])['decoded']
+    genesis = decode('metadata', page[0 if map_roundtrip or catalog_roundtrip else 1])['decoded']
     bridge('bootstrap_import', 'authority', bootstrap_id=genesis['header']['bootstrap_id'], remote_high_water=len(page),
            display_name='Web novel', authenticated_metadata=genesis['metadata'])
+    if catalog_roundtrip:
+        from test_cloud_c18_catalog_integration import pull, push
+        pull(tmp_path, client, token, db, identity, user, amk)
+        with sqlite3.connect(db) as connection:
+            folder, name = connection.execute('SELECT f.id,f.name FROM project_folders f JOIN project_folder_members m '
+                                              'ON m.folder_id=f.id WHERE m.project_id=?', (project,)).fetchone()
+        assert name == 'Проза'
+        assert invoke(tmp_path, db, identity, user, step='normal', entity_type='folder',
+                      entity_id=folder, payload={'name':'Из Desktop'})
+        push(tmp_path, client, token, db, identity, user, amk)
+        (tmp_path / 'catalog-reply').mkdir()
+        run_browser(client, tmp_path / 'catalog-reply', {'catalogReply': True, 'expectedProjectName': 'Web novel'})
+        return
     for cursor, item in enumerate(page):
         row = dict(item['event'])
         kind = row['entity_type']

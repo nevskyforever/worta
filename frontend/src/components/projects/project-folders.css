@@ -1,0 +1,11 @@
+.project-folders { display: grid; gap: var(--nf-space-6); }
+.project-folder { min-width: 0; }
+.project-folder__header { display: flex; gap: var(--nf-space-3); align-items: center; justify-content: space-between; margin: 0 0 var(--nf-space-3); }
+.project-folder__title { display: flex; gap: var(--nf-space-2); align-items: center; margin: 0; font-family: var(--nf-font-serif); font-size: 1.35rem; }
+.project-folder__title ion-icon { color: var(--nf-color-primary); font-size: 1.25rem; }
+.project-folder__header div { display: flex; gap: var(--nf-space-2); }
+.project-folder__header button { padding: .35rem .55rem; border: 0; background: transparent; color: var(--nf-color-primary); font: inherit; font-size: .8rem; font-weight: 700; cursor: pointer; }
+.project-folder__header .project-folder__toggle { display: grid; width: 2rem; height: 2rem; padding: 0; place-items: center; border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-sm); }
+.project-folder__toggle ion-icon { font-size: 1.1rem; }
+.project-folder__header .project-folder__delete { color: var(--nf-color-danger); }
+.project-folder__empty { margin: 0; padding: var(--nf-space-5); border: 1px dashed var(--nf-color-border); border-radius: var(--nf-radius-md); color: var(--nf-color-text-muted); text-align: center; }

@@ -1,3 +1,5 @@
+import { readCatalog, type WebCatalog } from './webCatalog'
+import type { CatalogEvent } from '@/cloud/accountCatalogCodec'
 import type { GameNotification } from '@/types/game'
 import { REPLAY_LIMITS } from './replayRecords'
 import { applyOnlineGame, type OnlineGame } from './onlineGame'
@@ -27,6 +29,8 @@ export class BrowserCloudReadError extends Error {
 }
 export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
 export interface BrowserCloudProjectRead {
+  readonly catalogEpoch?: number
+  readonly catalog?: WebCatalog
   readonly game?: OnlineGame
   readonly notifications?: GameNotification[]
   readonly games?: OnlineProjectGame[]
@@ -51,12 +55,16 @@ function fail(code: string): never { throw new BrowserCloudReadError(code) }
 /** Explicit read-only Metadata view, not sync apply/replay or capability evidence.
  * Reads the entire bounded account feed from zero. Unsupported families stop the
  * whole request; nothing is skipped, persisted, ACKed or declared. */
-export async function readBrowserCloudProject(input: {
+export type EmptyCatalogRead = { projectId: null; catalog: WebCatalog; cursor: number; catalogEpoch: number; linearAccount: true }
+type ReadInput = {
   auth: NormalUserAuthRuntime; lease: AuthoritativeKeyContextLease; deviceId: string
-  projectId: string; signal: AbortSignal; current: () => boolean
+  projectId: string | null; signal: AbortSignal; current: () => boolean
   delivery?: 'recovery'
   stageBalance?: boolean
-}): Promise<BrowserCloudProjectRead> {
+}
+export function readBrowserCloudProject(input: ReadInput & {projectId:string}): Promise<BrowserCloudProjectRead>
+export function readBrowserCloudProject(input: ReadInput & {projectId:null}): Promise<EmptyCatalogRead>
+export async function readBrowserCloudProject(input: ReadInput): Promise<BrowserCloudProjectRead | EmptyCatalogRead> {
   const { auth, lease, deviceId, projectId, signal, current } = input
   const context = auth.requireContext()
   const check = () => {
@@ -87,8 +95,8 @@ export async function readBrowserCloudProject(input: {
     }
     const registry = await readRegistry()
     const selected = registry.projects.find(project => project.project_id === projectId)
-    if (!selected) fail('project_not_authorized')
-    if (selected.state !== 'active') fail('project_bootstrap_not_active')
+    if (projectId === null ? registry.projects.length || !input.delivery : !selected) fail('project_not_authorized')
+    if (selected && selected.state !== 'active') fail('project_bootstrap_not_active')
     // Bound memory and full-account history work before fetching ciphertext.
     if (registry.current_cursor > ONLINE_EVENT_LIMIT) fail('history_limit')
     const initialSequenceMatches = (id: string) => {
@@ -102,6 +110,7 @@ export async function readBrowserCloudProject(input: {
     const firstSequences = new Map<string, number>()
     const activity = new OnlineProgress()
     const notifications: GameNotification[] = []
+    const catalogEvents: {event: CatalogEvent; descriptor: AccountDescriptor}[] = []
     const accountEvents: {event: AccountGameEvent; descriptor: AccountDescriptor}[] = []
     const tips = new Map<string, Set<string>>()
     const histories = new Map<string, ProjectMetadataEvent[]>()
@@ -124,11 +133,12 @@ export async function readBrowserCloudProject(input: {
             // Fail the account read before selecting any project's projection.
             if (isAccountItem(item)) {
               const d = item.event
-              if (input.delivery !== 'recovery' || d.entity_type !== 'account_game') fail('unsupported_history_family')
+              if (input.delivery !== 'recovery') fail('unsupported_history_family')
               const event = await openBrowserCanonicalObject(amk, { accountId: context.userId, projectId: null,
-                entityId: d.entity_id, entityType: d.entity_type, eventId: d.event_id }, item.object) as AccountGameEvent
+                entityId: d.entity_id, entityType: d.entity_type, eventId: d.event_id }, item.object) as AccountGameEvent | CatalogEvent
               check()
-              accountEvents.push({event, descriptor: d})
+              if (d.entity_type === 'account_game') accountEvents.push({event: event as AccountGameEvent, descriptor: d})
+              else catalogEvents.push({event: event as CatalogEvent, descriptor: d})
               ids.add(d.event_id)
               cursor = d.server_sequence
               continue
@@ -209,10 +219,6 @@ export async function readBrowserCloudProject(input: {
       catch { fail('metadata_dependency_or_deleted') }
       if (!snapshots.get(id)?.head) fail('metadata_conflict')
     }
-    const snapshot = snapshots.get(projectId)
-    if (!snapshot?.metadata) fail('metadata_missing')
-    // Account rewards may arrive before the corresponding project action.
-    const activityView = activity.view(projectId)
     for (const {event, descriptor} of accountEvents) {
       check()
       const a = event.action
@@ -246,6 +252,15 @@ export async function readBrowserCloudProject(input: {
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
     check()
+    if (projectId === null) {
+      if (accountEvents.length) fail('unsupported_history_family')
+      return { projectId, catalog: readCatalog(catalogEvents, histories), cursor, catalogEpoch: mode.cutover_epoch, linearAccount: true }
+    }
+    if (!selected) fail('project_not_authorized')
+    const snapshot = snapshots.get(projectId)
+    if (!snapshot?.metadata) fail('metadata_missing')
+    // Account rewards may arrive before the corresponding project action.
+    const activityView = activity.view(projectId)
     // Web capture starts with one Metadata Create. A native capture without
     // legacy notes starts with zero events, then publishes the same metadata.
     // Keep native-only accounts on the established replay/receipt path.
@@ -276,7 +291,7 @@ export async function readBrowserCloudProject(input: {
       ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor,
       ...(input.delivery === 'recovery' ? { notifications: notifications.reverse().sort((a,b) =>
         (b.created_at ?? '').localeCompare(a.created_at ?? '')) } : {}),
-      ...(linearAccount ? {linearAccount: true as const} : {}),
+      ...(linearAccount ? {linearAccount: true as const, catalogEpoch: mode.cutover_epoch, catalog: readCatalog(catalogEvents, histories)} : {}),
       ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
         ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const } : {}),
         ...(!contents && !structure ? {empty: true as const} : {}),

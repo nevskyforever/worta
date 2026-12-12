@@ -94,6 +94,12 @@ try {
   async function createProject() {
     const card = await unlock(page, true)
     await card.getByTestId('cloud-sync-setup').click()
+    if (fixture.folderRoundtrip) {
+      await card.getByTestId('new-folder').click()
+      await page.locator('#folder-name').fill('Проза')
+      await page.locator('.folder-dialog-form button[type=submit]').click()
+      await card.locator('.project-folder__title').filter({hasText:'Проза'}).waitFor()
+    }
     await card.getByTestId('new-project').click()
     const form = page.locator('.project-create-modal')
     await form.locator('#project-name').fill(fixture.expectedProjectName)
@@ -267,6 +273,9 @@ try {
     await panel.getByText('Desktop note', {exact:true}).waitFor({timeout:6000})
     await panel.locator('[data-panel="maps"]').click()
     await mapFrame(panel).locator('me-tpc').filter({hasText:'Desktop map'}).waitFor()
+  } else if (fixture.catalogReply) {
+    const card = await unlock(page)
+    await card.locator('.project-folder').filter({hasText:'Из Desktop'}).locator('[data-cloud-project-id]').waitFor()
   } else if (fixture.mapReply) {
     const panel = await open(await unlock(page), fixture.mapReply)
     await panel.locator('[data-panel="notes"]').click()
@@ -282,8 +291,19 @@ try {
     const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, {exact:true})
     await tile.waitFor({timeout:8000}).catch(async () => { throw new Error(await card.innerText()) })
     const id = await tile.evaluate(el => el.closest('[data-cloud-project-id]').dataset.cloudProjectId)
+    if (fixture.catalogRoundtrip) {
+      await card.getByTestId('new-folder').click()
+      await page.locator('#folder-name').fill('Проза')
+      await page.locator('.folder-dialog-form button[type=submit]').click()
+      await card.locator('.project-folder__title').filter({hasText:'Проза'}).waitFor()
+      await tile.click({button:'right'})
+      await page.getByRole('menuitem').filter({hasText:'Проза'}).click()
+      await card.locator('.project-folder').filter({hasText:'Проза'}).locator('[data-cloud-project-id]').waitFor()
+    }
     const panel = await open(card, id)
-    if (fixture.mapRoundtrip) {
+    if (fixture.catalogRoundtrip) {
+      await panel.getByTestId('edit-project').waitFor()
+    } else if (fixture.mapRoundtrip) {
       await panel.locator('[data-panel="notes"]').click()
       await panel.locator('.workspace-tabs button:last-child').click()
       await checkFloatingNote(panel)
@@ -334,6 +354,52 @@ try {
         assert.equal(await reopened.getByTestId('start-game').count(), 0)
       }
     }
+  } else if (fixture.folderRoundtrip) {
+    let { card, id } = await createProject()
+    await card.getByTestId('new-project').click()
+    await page.locator('#project-name').fill('Сборник')
+    await page.locator('.project-create-modal button[type=submit]').click()
+    await card.locator('[data-cloud-project-id]').getByText('Сборник',{exact:true}).waitFor()
+    const first = await card.locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id')
+    const last = await card.locator('[data-cloud-project-id]').last().getAttribute('data-cloud-project-id')
+    assert.notEqual(first,last)
+    const receipt = page.waitForResponse(r => r.url().includes('/account/push?'))
+    await card.locator('.project-card__drag-handle').last().dragTo(card.locator('.project-card').first(), {steps:12})
+    assert.equal((await receipt).status(),200)
+    await card.locator('.project-card__drag-handle:enabled').first().waitFor()
+    assert.equal(await card.locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id'),last)
+    const submitFolder = async name => {
+      await page.locator('#folder-name').fill(name)
+      await page.locator('.folder-dialog-form button[type=submit]').click()
+      await card.locator('.project-folder__title').filter({hasText:name}).waitFor()
+    }
+    await card.locator('.project-folder__title').filter({hasText:'Проза'}).waitFor()
+    const tile = () => card.locator(`[data-cloud-project-id="${id}"]`)
+    await tile().click({button:'right'})
+    await page.getByRole('menuitem').filter({hasText:'Проза'}).click()
+    const folder = () => card.locator('.project-folder').filter({has:page.locator('.project-folder__delete')})
+    await folder().locator('[data-cloud-project-id]').waitFor()
+    await folder().locator('.project-folder__header button').nth(1).click()
+    await submitFolder('Книги')
+    await folder().locator('.project-folder__toggle').click()
+    await tile().waitFor({state:'hidden'})
+    await context.close()
+    page = await launch(profile + '-folder')
+    card = await unlock(page)
+    await folder().getByText('Книги').waitFor()
+    await folder().locator('[data-cloud-project-id]').waitFor()
+    const unfiled = card.locator('[data-folder-id=""] .project-card__drag-handle')
+    const moved = page.waitForResponse(r => r.url().includes('/account/push?'))
+    await unfiled.dragTo(folder().locator('.project-card'), {steps:12})
+    assert.equal((await moved).status(),200)
+    await folder().locator('[data-cloud-project-id]').nth(1).waitFor()
+    assert.equal(await folder().locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id'),id)
+    page.once('dialog', d => d.accept())
+    await folder().locator('.project-folder__delete').click()
+    await folder().waitFor({state:'detached'})
+    await tile().waitFor()
+    assert.equal(await card.locator('[data-cloud-project-id]').count(),2)
+    assert.equal(await card.locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id'),id)
   } else if (fixture.progressRoundtrip) {
     let { card, id } = await createProject()
     await card.locator(`[data-cloud-project-id="${id}"]`).click({button:'right'})

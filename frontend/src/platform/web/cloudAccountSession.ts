@@ -1,3 +1,4 @@
+import { sealCatalogEdit, type CatalogEdit } from './webCatalog'
 import { encryptedCoversApi } from '@/api/encryptedCovers'
 import { encryptProjectCover } from '@/cloud/projectCoverCrypto'
 import { createCoverReference, authenticateCoverReference, type ProjectCoverReference } from '@/cloud/projectCoverReference'
@@ -316,6 +317,36 @@ export class BrowserCloudAccountSession {
     const verified = await this.readCloudProject(projectId, active, 'recovery')
     check()
     if (verified.cursor !== cursor + 1 || !replaySame(verified.game?.head, h) || !replaySame(verified.game?.state, expected))
+      throw new BrowserCloudReadError('server_changed')
+    return verified
+  }
+
+  async readEmptyCatalog(signal: AbortSignal) {
+    const operation = this.unlockedSync(signal)
+    return readBrowserCloudProject({ auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
+      projectId: null, delivery: 'recovery', signal: operation.signal,
+      current: () => { operation.check(); return true } })
+  }
+
+  async changeCatalog(projectId: string | null, cursor: number, edit: CatalogEdit, signal: AbortSignal) {
+    const operation = this.unlockedSync(signal)
+    const current = projectId === null ? await this.readEmptyCatalog(operation.signal) : await this.readCloudProject(projectId, operation.signal, 'recovery')
+    const {catalog, catalogEpoch} = current
+    if (!catalog || catalogEpoch === undefined || current.cursor !== cursor || !current.linearAccount)
+      throw new BrowserCloudReadError('server_changed')
+    const {items, pending} = await operation.lease.use(amk => sealCatalogEdit(amk, operation.scope.canonicalUserId,
+      operation.scope.deviceId, catalog, edit))
+    try {
+      if (cursor + items.length > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
+      await operation.request(token => encryptedSyncV3Api.pushCatalog(token, operation.scope.deviceId, items,
+        cursor, catalogEpoch, operation.signal))
+    } finally {
+      for (const {object} of items) { object.nonce.fill(0); object.ciphertext.fill(0) }
+    }
+    const verified = projectId === null ? await this.readEmptyCatalog(operation.signal) : await this.readCloudProject(projectId, operation.signal, 'recovery')
+    operation.check()
+    if (!verified.catalog || verified.catalogEpoch !== catalogEpoch || verified.cursor !== cursor + items.length || pending.some(event =>
+      !replaySame(verified.catalog!.heads.get(event.header.entity_type + ':' + event.header.entity_id), event)))
       throw new BrowserCloudReadError('server_changed')
     return verified
   }
@@ -744,6 +775,9 @@ export class BrowserCloudAccountSession {
         const anchor = registry.projects.find(row => row.initial_event_count === 1) ?? registry.projects[0]!
         const read = await this.readCloudProject(anchor.project_id, operation.signal, 'recovery')
         if ((!read.linearAccount && !read.planHead) || read.cursor !== registry.current_cursor) throw new BrowserCloudReadError('unsupported_history')
+      } else if (registry.current_cursor) {
+        const read = await this.readEmptyCatalog(operation.signal)
+        if (read.cursor !== registry.current_cursor || read.catalogEpoch !== mode.cutover_epoch) throw new BrowserCloudReadError('server_changed')
       }
       const value = await operation.lease.use(amk => createCloudProjectMetadata({ ...scope, accountId: scope.canonicalUserId }, name, amk, plan, true))
       check()

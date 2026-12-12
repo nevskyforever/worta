@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { useProjectPointerDrag } from '@/components/projects/useProjectPointerDrag'
 import ContextActionMenu, { type ContextAction } from '@/components/ui/ContextActionMenu.vue'
 import { IonIcon } from '@ionic/vue'
 import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
 import { todayIsoDate } from '@/utils/projectPlanning'
 import ProjectResourceHubPage from '@/pages/ProjectResourceHubPage.vue'
-import { searchOutline, refreshOutline } from 'ionicons/icons'
+import FolderDialog from '@/components/projects/FolderDialog.vue'
+import { catalogView, type CatalogEdit } from '@/platform/web/webCatalog'
+import { searchOutline, refreshOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
 import { progressMicros } from '@/cloud/progressCodec'
@@ -190,6 +193,75 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
     overdue: metadata.status === 'активен' && !!metadata.deadline && metadata.deadline < new Date().toLocaleDateString('en-CA'),
   }
 }
+const emptyCatalog = ref<import('@/platform/web/cloudRead').EmptyCatalogRead | null>(null)
+const catalogSource = computed(() => cloudProjects.value?.cloud_project_count === 0 ? emptyCatalog.value : Object.values(cloudProjectMetadata.value)
+  .filter((row): row is CloudProjectMetadata => !!row?.catalog && !!row.linearAccount)
+  .sort((a,b) => b.cursor - a.cursor)[0])
+const catalog = computed(() => catalogSource.value?.catalog ? catalogView(catalogSource.value.catalog) : null)
+const folders = computed(() => catalog.value?.folders ?? [])
+const newFolderId = () => crypto.randomUUID()
+const folderDraft = ref<{id:string; name:string} | null>(null)
+const catalogSaving = ref(false)
+const catalogFailure = ref(false)
+const collapsed = ref(new Set<string>())
+function isFolderCollapsed(id: string | null) { return !!id && collapsed.value.has(id) }
+function toggleFolder(id: string) {
+  if (collapsed.value.has(id)) collapsed.value.delete(id)
+  else collapsed.value.add(id)
+}
+async function writeCatalog(edit: CatalogEdit) {
+  const source = catalogSource.value
+  const signal = cloudCatalogController?.signal
+  if (!source || !signal || signal.aborted || catalogSaving.value) return
+  catalogSaving.value = true
+  catalogFailure.value = false
+  try {
+    const verified = await session.changeCatalog(source.projectId, source.cursor, edit, signal)
+    if (signal.aborted || session.status !== 'unlocked') return
+    if (verified.projectId === null) emptyCatalog.value = verified
+    else cloudProjectMetadata.value[verified.projectId] = verified
+    folderDraft.value = null
+  } catch {
+    if (!signal.aborted) catalogFailure.value = true
+  } finally { catalogSaving.value = false }
+}
+function deleteFolder(folder: {id:string; name:string}) {
+  if (window.confirm(t('Удалить папку «{name}»? Проекты останутся без папки.', {name:folder.name})))
+    void writeCatalog({kind:'folder', id:folder.id, name:null})
+}
+function dropProject(id: string, folder: string | null, other?: string) {
+  if (!catalog.value || catalogSaving.value || !catalog.value.order.includes(id)) return
+  const move = folder !== (catalog.value.membership.get(id) ?? null) ? {id, folder} : undefined
+  if (sort.value !== 'manual' || !other || other === id) {
+    if (move) void writeCatalog({kind:'folder_membership', ...move})
+    return
+  }
+  const visible = projectGroups.value.flatMap(group => group.projects.map(item => item.id))
+  const from = visible.indexOf(id), to = visible.indexOf(other)
+  if (from < 0 || to < 0) return
+  visible.splice(from,1)
+  visible.splice(to,0,id)
+  // Reorder only visible slots, preserving filtered-out projects.
+  const selected = new Set(visible)
+  let index = 0
+  const ids = catalog.value.order.map(item => selected.has(item) ? visible[index++]! : item)
+  void writeCatalog({kind:'project_order', ids, move})
+}
+const { start: startMove, clearProjectPointerDrag } = useProjectPointerDrag(dropProject)
+const canDrag = computed(() => !!catalog.value && !catalogSaving.value && (sort.value === 'manual' || !!folders.value.length))
+let draggedId: string | undefined
+function dragCard(event: DragEvent, id: string) {
+  if (!canDrag.value || !event.dataTransfer) return event.preventDefault()
+  draggedId = id
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('application/x-nfprogress-project-id', id)
+  event.dataTransfer.setData('text/plain', id)
+}
+function dropCard(event: DragEvent, folder: string | null) {
+  const id = draggedId
+  draggedId = undefined
+  if (id && canDrag.value) dropProject(id, folder, (event.target as HTMLElement).closest<HTMLElement>('[data-project-id]')?.dataset.projectId)
+}
 const visibleProjects = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   const items = (cloudProjects.value?.cloud_project_ids ?? []).map((id, index) => ({
@@ -198,6 +270,10 @@ const visibleProjects = computed(() => {
   })).filter(item => (item.name.toLocaleLowerCase().includes(query)
       || (props.section === 'texts' && cloudProjectMetadata.value[item.id]?.materials?.documents.some(doc => doc.title.toLocaleLowerCase().includes(query))))
     && (statusFilter.value === 'all' || item.metadata?.status === statusFilter.value))
+  if (sort.value === 'manual' && catalog.value) {
+    const ranks = new Map(catalog.value.order.map((id,i) => [id, i]))
+    items.sort((a,b) => (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity))
+  }
   if (sort.value === 'name') items.sort((a, b) => a.name.localeCompare(b.name))
   if (sort.value === 'deadline') items.sort((a, b) => (a.metadata?.deadline ?? '9999-12-31').localeCompare(b.metadata?.deadline ?? '9999-12-31'))
   return items
@@ -232,26 +308,40 @@ watch([resourceKind, cloudProjects, status], ([kind, projects, state]) => {
     void openProject(id)
   }
 })
+const projectGroups = computed(() => [{id:null, name:t('Без папки')}, ...folders.value].map(group => ({
+  ...group, projects:visibleProjects.value.filter(item => (catalog.value?.membership.get(item.id) ?? null) === group.id),
+})).filter(group => group.id || group.projects.length))
 const projectContext = ref<{ id: string; x: number; y: number } | null>(null)
 const initialAction = ref<{ action: string; cursor: number }>()
 const projectActions = computed<ContextAction[]>(() => {
   const read = projectContext.value && cloudProjectMetadata.value[projectContext.value.id]
-  if (!read?.planHead || read.nativeBootstrap || read.metadata.status === 'завершен'
-    || read.metadata.name === 'Общий проект') return []
-  const actions = [
-    { id: 'edit', label: t('Изменить') },
-    { id: 'archive', label: t(read.metadata.status === 'в архиве' ? 'Вернуть в активные' : 'В архив') },
-  ]
-  const total = cardData(read)?.project.total
-  if (total != null && !read.metadata.infinite && read.metadata.goal != null && total >= read.metadata.goal)
-    actions.push({ id: 'complete', label: t('Завершить') })
+  if (!read?.planHead) return []
+  const actions: ContextAction[] = []
+  if (!read.nativeBootstrap && read.metadata.status !== 'завершен' && read.metadata.name !== 'Общий проект') {
+    actions.push({id:'edit', label:t('Изменить')},
+      {id:'archive', label:t(read.metadata.status === 'в архиве' ? 'Вернуть в активные' : 'В архив')})
+    const total = cardData(read)?.project.total
+    if (total != null && !read.metadata.infinite && read.metadata.goal != null && total >= read.metadata.goal)
+      actions.push({id:'complete', label:t('Завершить')})
+  }
+  const current = catalog.value?.membership.get(read.projectId)
+  const available = folders.value.filter(folder => folder.id !== current)
+  if (available.length === 1) actions.push({id:'folder:' + available[0]!.id,
+    label:t('В папку «{name}»', {name:available[0]!.name}), separator:!!actions.length})
+  if (available.length > 1) actions.push({id:'folder-menu', label:t('В папку'), separator:!!actions.length,
+    children:available.map(f => ({id:'folder:' + f.id,label:f.name}))})
+  if (current) actions.push({id:'folder:',label:t('Убрать из папки')})
   return actions
 })
 function selectProjectAction(action: ContextAction) {
   const id = projectContext.value?.id
-  if (!id || !projectActions.value.some(item => item.id === action.id)) return
+  if (!id || !projectActions.value.some(item => item.id === action.id || item.children?.some(child => child.id === action.id))) return
   const read = cloudProjectMetadata.value[id]
   projectContext.value = null
+  if (action.id.startsWith('folder:')) {
+    void writeCatalog({kind:'folder_membership', id, folder:action.id.slice(7) || null})
+    return
+  }
   if (read) void openProject(id, undefined, { action: action.id, cursor: read.cursor })
 }
 watch([status, () => props.section, selectedCloudProject], () => { projectContext.value = null })
@@ -294,6 +384,12 @@ function refresh(): void {
 }
 
 function clearCloudCatalog(): void {
+  clearProjectPointerDrag()
+  draggedId = undefined
+  folderDraft.value = null
+  emptyCatalog.value = null
+  collapsed.value.clear()
+  catalogFailure.value = false
   initialDocument.value = undefined
   selectedCloudProject.value = null
   cloudCatalogGeneration += 1
@@ -581,6 +677,21 @@ function toggleWorkspace(): void {
   workspaceOpen.value = !workspaceOpen.value
 }
 
+watch(folderDraft, () => { catalogFailure.value = false })
+watch([status, cloudProjects, syncMode], async ([state, projects, mode], _, onCleanup) => {
+  emptyCatalog.value = null
+  if (state !== 'unlocked' || mode !== 3 || projects?.cloud_project_count !== 0 || !cloudCatalogController) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  const signal = AbortSignal.any([controller.signal, cloudCatalogController.signal])
+  try {
+    const read = await session.readEmptyCatalog(signal)
+    if (!signal.aborted) emptyCatalog.value = read
+  } catch {
+    if (!signal.aborted) cloudCatalogError.value = words.value.connectionFailed
+  }
+})
+
 watch([status, cloudProjects], ([nextStatus, projects]) => {
   if (nextStatus === 'unlocked' && projects?.cloud_project_ids.length && cloudCatalogOpen.value && cloudCatalogController) {
     void loadCloudProjectMetadata(projects.cloud_project_ids, cloudCatalogController, cloudCatalogGeneration)
@@ -627,6 +738,8 @@ watch(status, next => {
         <button v-if="status === 'unlocked' && syncMode === 3 && section === 'project' && !selectedCloudProject" type="button"
           class="nf-button" data-testid="new-project" :disabled="busy || cloudCreateBusy"
           @click="cloudCreateSaved = false; cloudCreateError = null; planOpen = true">+ {{ t('Новый проект') }}</button>
+        <button v-if="catalog && section === 'project' && !selectedCloudProject" type="button" class="nf-button nf-button--secondary"
+          data-testid="new-folder" :disabled="catalogSaving" @click="folderDraft = {id:newFolderId(), name:''}">{{ t('Новая папка') }}</button>
         <button class="nf-button nf-button--quiet" type="button" data-testid="cloud-account-lock" :disabled="busy" @click="lock">{{ t('Заблокировать ключ') }}</button>
         <button class="nf-button nf-button--quiet" type="button" :disabled="busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
       </div>
@@ -737,8 +850,8 @@ watch(status, next => {
         </div>
         <StatePanel v-if="cloudCatalogBusy" :title="t('Загружаем с сервера…')" loading />
         <p v-else-if="cloudCatalogError" role="alert">{{ cloudCatalogError }}</p>
-        <StatePanel v-else-if="cloudProjects?.cloud_project_count === 0" :title="words.noCloudProjects" />
-        <StatePanel v-else-if="!visibleProjects.length" :title="t('Нет данных')" />
+        <StatePanel v-else-if="cloudProjects?.cloud_project_count === 0 && !folders.length" :title="words.noCloudProjects" />
+        <StatePanel v-else-if="!visibleProjects.length && !folders.length" :title="t('Нет данных')" />
         <div v-else-if="section === 'texts'" class="text-list">
           <template v-for="{ id, name } in visibleProjects" :key="id">
             <button v-if="!cloudProjectMetadata[id]?.materials?.documents.length" type="button" @click="openProject(id)">
@@ -749,10 +862,32 @@ watch(status, next => {
             </button>
           </template>
         </div>
-        <ul v-else class="project-grid">
-          <li v-for="{ id, card, name } in visibleProjects" :key="id" class="project-card"
+        <div v-else class="project-folders">
+          <section v-for="group in projectGroups" :key="group.id ?? 'unfiled'" class="project-folder" @dragover="draggedId && $event.preventDefault()" @drop.prevent="dropCard($event,group.id)" :data-folder-id="group.id ?? ''">
+            <header v-if="folders.length" class="project-folder__header">
+              <h2 class="project-folder__title">
+                <IonIcon :icon="folderOpenOutline" aria-hidden="true" />
+                <span>{{ group.name }}</span>
+              </h2>
+              <div v-if="group.id">
+                <button
+                  class="project-folder__toggle"
+                  type="button"
+                  :aria-label="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
+                  :title="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
+                  @click="toggleFolder(group.id)"
+                >
+                  <IonIcon :icon="isFolderCollapsed(group.id) ? chevronForwardOutline : chevronDownOutline" aria-hidden="true" />
+                </button>
+                <button type="button" @click="folderDraft = {id:group.id, name:group.name}">{{ t('Переименовать') }}</button>
+                <button type="button" class="project-folder__delete" @click="deleteFolder(folders.find((folder) => folder.id === group.id)!)">{{ t('Удалить папку') }}</button>
+              </div>
+            </header>
+            <ul v-if="!isFolderCollapsed(group.id)" class="project-grid">
+          <li v-for="{ id, card, name } in group.projects" :key="id" class="project-card"
+            :data-project-id="id" :draggable="canDrag" @dragstart="dragCard($event,id)" @dragend="draggedId = undefined"
             @contextmenu.prevent="projectContext = { id, x: $event.clientX, y: $event.clientY }"
-            :class="[card && `project-card--${card.project.status.replaceAll(' ', '-')}`, { 'project-card--with-cover': card?.project.cover_image }]">
+            :class="[card && `project-card--${card.project.status.replaceAll(' ', '-')}`, { 'project-card--with-cover': card?.project.cover_image, 'project-card--sortable': catalog && (sort === 'manual' || folders.length) }]">
             <button :ref="element => registerProjectTile(id, element)" type="button"
               class="project-card__link" :class="{ 'project-card__link--with-cover': card?.project.cover_image }" :data-cloud-project-id="id" @click="openProject(id)">
               <img v-if="card?.project.cover_image" class="project-card__cover" :src="card.project.cover_image" alt="" />
@@ -764,8 +899,17 @@ watch(status, next => {
                 <small v-else>{{ t(cloudProjectMetadataError[id] ? 'Повторить загрузку' : 'Загружаем с сервера…') }}</small>
               </span>
             </button>
+            <button v-if="catalog && (sort === 'manual' || folders.length)" class="project-card__drag-handle"
+              type="button" :title="t('Свободный порядок')" :aria-label="t('Свободный порядок') + ': ' + name" :disabled="catalogSaving"
+              @pointerdown.stop.prevent="startMove($event,id)" @contextmenu.stop><span aria-hidden="true">⠿</span></button>
           </li>
-        </ul>
+            </ul>
+            <p v-if="!isFolderCollapsed(group.id) && !group.projects.length" class="project-folder__empty">{{ t('Перетащите проект за правый верхний угол карточки или добавьте его через контекстное меню правой кнопки мыши.') }}</p>
+          </section>
+        </div>
+        <p v-if="catalogFailure" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
+        <FolderDialog :api-error="catalogFailure ? t('Не удалось сохранить изменения.') : ''" :open="!!folderDraft" :initial-name="folderDraft?.name" :submitting="catalogSaving"
+          @close="folderDraft = null" @submit="folderDraft && writeCatalog({kind:'folder', id:folderDraft.id, name:$event})" />
         <ContextActionMenu :open="!!projectActions.length" :actions="projectActions" :label="t('Действия проекта')"
           :x="projectContext?.x ?? 0" :y="projectContext?.y ?? 0" @close="projectContext = null" @select="selectProjectAction" />
       </section>
@@ -823,6 +967,7 @@ watch(status, next => {
   </section>
 </template>
 
+<style scoped src="@/components/projects/project-folders.css"></style>
 <style scoped src="@/components/projects/project-card.css"></style>
 <style scoped src="@/components/projects/project-catalog.css"></style>
 <style scoped>

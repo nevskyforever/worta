@@ -319,6 +319,15 @@ export const encryptedSyncV3Api = {
     if(typeof result.ready!=='boolean'||!safe(result.missing_devices,0))fail()
     return result
   }),
+  async pushCatalog(token: string, deviceId: string, items: AccountPushItem[], cursor: number, epoch: number, signal: AbortSignal) {
+    const query = new URLSearchParams({catalog_version:'1', expected_cursor:String(cursor), expected_epoch:String(epoch)})
+    const raw = await apiRequest<unknown>('/api/v3/sync/encrypted/account/push?' + query, {
+      method:'POST', headers:headers(token), rawBody:encodeAccountPush(deviceId, items), signal,
+    })
+    const response = parsePush(raw, items.map(item => item.event.event_id))
+    if (response.current_cursor !== cursor + items.length || response.results.some((row,i) =>
+      row.server_sequence !== cursor + i + 1 || row.event_id !== items[i]!.event.event_id)) fail()
+  },
   async tradeGame(token: string, deviceId: string, item: AccountPushItem, cursor: number, epoch: number,
     parent: string | null, signal: AbortSignal) {
     if ((parent === null ? item.event.revision !== 1 : !UUID.test(parent))

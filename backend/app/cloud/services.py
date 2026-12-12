@@ -820,6 +820,7 @@ class SyncService:
                        workspace: tuple[int, int, object | None] | None = None,
                        web_progress: tuple[int, int, object] | None = None,
                        web_document: tuple[int, int, object | None] | None = None,
+                       catalog_snapshot: tuple[int, int] | None = None,
                        web_game: tuple[int, int, object | None] | None = None,
                        web_metadata: tuple[int, int, object | None, object | None] | None = None,
                        web_stage: tuple[int, int, object, object | None] | None = None) -> tuple[list[SyncPushResult], int]:
@@ -916,8 +917,17 @@ class SyncService:
             if web_progress is not None and (transport_version != 3 or metadata_cover or len(items) != 1
                                              or items[0].event.entity_type != 'progress'):
                 raise SyncProtocolError('web_progress_scope_invalid', 'Web Progress accepts one Progress event.', 422)
-            if sum(scope is not None for scope in (web_progress, web_game, web_document, web_metadata, web_stage, workspace)) > 1:
+            if sum(scope is not None for scope in (catalog_snapshot, web_progress, web_game, web_document, web_metadata, web_stage, workspace)) > 1:
                 raise SyncProtocolError('web_write_scope_invalid', 'Web write scopes cannot be combined.', 422)
+            if catalog_snapshot is not None:
+                owners = {(item.event.entity_type, item.event.entity_id) for item in items}
+                if (transport_version != 3 or len(owners) != len(items) or metadata_cover or material or structure
+                        or any(not isinstance(item.event, AccountSyncEventEnvelope)
+                               or item.event.entity_type not in ('folder', 'folder_order', 'folder_membership', 'project_order')
+                               or (item.event.entity_type.endswith('_order') and (
+                                   item.event.entity_id != item.event.entity_type or item.event.operation != 'upsert'))
+                               for item in items)):
+                    raise SyncProtocolError('catalog_scope_invalid', 'Invalid catalog batch.', 422)
             if web_game is not None and (transport_version != 3 or metadata_cover or web_progress is not None
                                         or len(items) != 1 or items[0].event.entity_type != 'account_game'):
                 raise SyncProtocolError('web_game_scope_invalid', 'Web Game accepts one account Game event.', 422)
@@ -948,7 +958,7 @@ class SyncService:
                 # Scoped Web writes do not enroll a reader, grant pull/ACK,
                 # or change the device set that the ordinary gates protect.
                 if (not material and not structure and not creating and not workspace_progress
-                        and all(scope is None for scope in (web_progress, web_game, web_document, web_metadata, web_stage))):
+                        and all(scope is None for scope in (catalog_snapshot, web_progress, web_game, web_document, web_metadata, web_stage))):
                     device = self._registered_device(session, user_id, device_id)
                     device.last_seen_at = utc_now()
                 if workspace_cover and not self.cover_gate(session, user_id)[0]:
@@ -1009,6 +1019,24 @@ class SyncService:
                             project.initial_max_server_sequence = state.current_sequence + 1
                             project.bootstrap_completed_at = utc_now()
                             session.flush()
+                if catalog_snapshot is not None:
+                    duplicates = sum(self._sync.event(session, user_id, item.event.event_id) is not None for item in items)
+                    if duplicates not in (0, len(items)) or (not duplicates and
+                            (state.current_sequence, state.cutover_epoch) != catalog_snapshot):
+                        raise SyncProtocolError('catalog_snapshot_changed', 'Catalog snapshot changed.', 409)
+                    if not duplicates:
+                        for item in items:
+                            event = item.event
+                            prior = session.scalar(select(SyncEvent).where(
+                                SyncEvent.user_id == user_id, SyncEvent.project_id.is_(None),
+                                SyncEvent.entity_type == event.entity_type, SyncEvent.entity_id == event.entity_id,
+                            ).order_by(SyncEvent.server_sequence.desc()).limit(1))
+                            if event.revision != (prior.revision + 1 if prior else 1):
+                                raise SyncProtocolError('catalog_parent_changed', 'Catalog revision changed.', 409)
+                            if event.entity_type == 'folder_membership':
+                                owner = self._projects.get(session, user_id, event.entity_id)
+                                if not owner or owner.bootstrap_state != 'active':
+                                    raise SyncProtocolError('catalog_owner_missing', 'Project unavailable.', 409)
                 if web_stage is not None:
                     self._check_web_stage(session, user_id, state, items, web_stage)
                 results: list[SyncPushResult] = []

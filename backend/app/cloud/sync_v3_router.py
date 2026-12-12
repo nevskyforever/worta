@@ -343,6 +343,7 @@ def ack(request: V3EncryptedSyncAckRequest,
     'requestBody': {'required': True, 'content': {'application/json': {'schema': _ACCOUNT_PUSH_SCHEMA}}},
 })
 async def account_push(http_request: Request,
+                       catalog_version: int | None = Query(default=None),
                        web_game_version: int | None = Query(default=None),
                        expected_cursor: int | None = Query(default=None, ge=0, le=9_007_199_254_740_991),
                        expected_epoch: int | None = Query(default=None, ge=0, le=9_007_199_254_740_991),
@@ -350,7 +351,13 @@ async def account_push(http_request: Request,
                        current: AuthenticatedUser = Depends(get_current_accepted_user),
                        session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
     web_game = None
-    if any(value is not None for value in (web_game_version, expected_cursor, expected_epoch, game_parent)):
+    catalog_snapshot = None
+    if catalog_version is not None:
+        if (catalog_version != 1 or expected_cursor is None or expected_epoch is None
+                or web_game_version is not None or game_parent is not None):
+            raise _error(SyncProtocolError('catalog_parameters_invalid', 'Invalid catalog snapshot.', 422))
+        catalog_snapshot = (expected_cursor, expected_epoch)
+    elif any(value is not None for value in (web_game_version, expected_cursor, expected_epoch, game_parent)):
         # Version 2 creates the first account profile only. Existing trades require a parent.
         if (web_game_version not in (None, 1, 2) or expected_cursor is None or expected_epoch is None
                 or (game_parent is None) != (web_game_version == 2)):
@@ -363,7 +370,8 @@ async def account_push(http_request: Request,
         raise RequestValidationError(error.errors()) from None
     try:
         results, cursor = await run_in_threadpool(SyncService().push_encrypted, session,
-            current.user.id, request.device_id, request.items, transport_version=3, web_game=web_game)
+            current.user.id, request.device_id, request.items, transport_version=3, web_game=web_game,
+            catalog_snapshot=catalog_snapshot)
     except SyncProtocolError as error:
         raise _error(error) from None
     return V3EncryptedSyncPushResponse(results=[SyncPushResult(event_id=row.event_id,

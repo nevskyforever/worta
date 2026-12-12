@@ -171,3 +171,36 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
         command.downgrade(config, 'game_loss_v2')
     command.upgrade(config, 'head')
     assert client.post(receipts, headers=headers, json=selection).json() == [balance['event_id']]
+
+
+def test_web_catalog_is_scoped_and_pinned(cloud_client):
+    client, engine = cloud_client
+    user = create_user(engine)
+    token = login(client).json()['access_token']
+    headers = _headers(token)
+    device = _device(client, token)
+    api = '/api/v3/sync/encrypted/'
+    assert client.post('/api/v2/sync/encrypted/cutover', headers=headers, json={'expected_cutover_epoch': 0}).status_code == 200
+    assert client.post(api + 'reader-ready', headers=headers, json=dict(device_id=device, reader_transport_version=3)).status_code == 204
+    assert client.post(api + 'cutover', headers=headers, json={'expected_cutover_epoch': 1}).status_code == 200
+    browser = str(uuid4())
+    event = _event(scope='account', canonical_user_id=str(user), entity_type='folder', entity_id='drafts')
+    event.pop('project_id')
+
+    def send(*events, cursor=0, **extra):
+        body = dict(protocol_version=3, encrypted_sync_version=3, device_id=browser,
+                    items=[dict(event=value, object=dict(_object(), crypto_version=2, aad_version=2)) for value in events])
+        return client.post(api + 'account/push', headers=headers, json=body,
+                           params=dict(catalog_version=1, expected_cursor=cursor, expected_epoch=2, **extra))
+
+    assert send(event, web_game_version=2).status_code == 422
+    assert send(dict(event, canonical_user_id=str(uuid4()))).status_code == 403
+    assert send(dict(event, entity_type='account_game', entity_id='game:' + event['event_id'])).status_code == 422
+    assert send(dict(event, entity_type='folder_membership')).status_code == 409
+    assert send(event).status_code == 200
+    assert send(event).json()['results'][0]['duplicate']
+    next_event = dict(event, event_id=str(uuid4()), revision=2)
+    assert send(next_event).status_code == 409
+    assert send(event, dict(next_event, entity_id='other'), cursor=1).status_code == 409
+    assert send(dict(next_event, revision=3), cursor=1).status_code == 409
+    assert send(next_event, cursor=1).status_code == 200
