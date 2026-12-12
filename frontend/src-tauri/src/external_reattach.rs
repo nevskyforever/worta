@@ -54,6 +54,9 @@ fn semantic(value: &Value) -> Value {
 fn same_content(a: &Value, b: &Value) -> bool {
     semantic(a) == semantic(b)
 }
+fn matches_written_version(e: &Value, head: &Value, hash: &str) -> bool {
+    e["action"] == "write" && e["output_hash"].as_str() == Some(hash) && &e["head"] == head
+}
 fn err<T>(code: &str) -> Result<T, String> {
     Err(code.into())
 }
@@ -133,6 +136,14 @@ pub(super) fn compare(
         .map_err(|e| e.to_string())?;
     let id = document_id_for_scope(&tx, p, s)?;
     let head = evidence(&tx, p, &id)?;
+    if let Ok(mut e) = local_evidence(&tx, &id) {
+        if matches_written_version(&e, &head, &source.hash) {
+            e["external_hash"] = serde_json::json!(source.hash);
+            store(&tx, &id, &e, "synced", &source.hash)?;
+            tx.commit().map_err(|e| e.to_string())?;
+            return document_row(db, p, s)?.ok_or_else(|| "document_missing".into());
+        }
+    }
     let state = if same_content(&parsed, &head["document"]["content_json"]) {
         "synced"
     } else {
@@ -223,6 +234,16 @@ pub(super) fn resolve(
             if evidence(&tx, p, &id)? != e["head"] {
                 return err("external_head_stale");
             }
+            let current_path: String = tx
+                .query_row(
+                    "SELECT external_path FROM document_bindings WHERE document_id=?1 AND binding_type='word'",
+                    [&id],
+                    |row| row.get(0),
+                )
+                .map_err(|_| "external_binding_stale")?;
+            if current_path != selected || local_evidence(&tx, &id)? != e {
+                return err("external_binding_stale");
+            }
             if read_stable_source(&path)?.hash != source.hash {
                 return err("external_hash_stale");
             }
@@ -241,35 +262,38 @@ pub(super) fn resolve(
 }
 /// Polling may complete proven crash recovery, but never imports or writes.
 pub(super) fn poll(db: &mut Connection, p: &str, s: Option<&str>) -> Result<Value, String> {
-    let id = document_id_for_scope(db, p, s)?;
-    let mut e = local_evidence(db, &id)?;
-    let path: String = db
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let id = document_id_for_scope(&tx, p, s)?;
+    let mut e = local_evidence(&tx, &id)?;
+    let (path, state): (String, String) = tx
         .query_row(
-            "SELECT external_path FROM document_bindings WHERE document_id=?1",
+            "SELECT external_path,sync_state FROM document_bindings WHERE document_id=?1",
             [&id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|_| "external_reattach_required")?;
     let source = match read_stable_source(Path::new(&path)) {
         Ok(v) => v,
         Err(_) => {
-            db.execute(
+            tx.execute(
                 "UPDATE document_bindings SET sync_state='missing_external' WHERE document_id=?1",
                 [&id],
             )
             .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
             return err("external_source_missing");
         }
     };
     let parsed = parse_docx(&source.bytes)?.0;
-    let head = evidence(db, p, &id)?;
-    if e["action"] == "write"
-        && e["output_hash"].as_str() == Some(&source.hash)
-        && head == e["head"]
-        && same_content(&parsed, &head["document"]["content_json"])
-    {
+    let head = evidence(&tx, p, &id)?;
+    if matches_written_version(&e, &head, &source.hash) {
+        let hash_changed = e["external_hash"].as_str() != Some(&source.hash);
         e["external_hash"] = serde_json::json!(source.hash);
-        store(db, &id, &e, "synced", &source.hash)?;
+        if state != "synced" || hash_changed {
+            store(&tx, &id, &e, "synced", &source.hash)?;
+        }
     } else if e["action"] == "import"
         && e["external_hash"].as_str() == Some(&source.hash)
         && e["semantic_hash"].as_str() == Some(sha256(parsed.to_string().as_bytes()).as_str())
@@ -277,15 +301,31 @@ pub(super) fn poll(db: &mut Connection, p: &str, s: Option<&str>) -> Result<Valu
     {
         e["head"] = head;
         e["action"] = serde_json::json!("compare");
-        store(db, &id, &e, "synced", &source.hash)?;
-    } else if e["external_hash"].as_str() != Some(&source.hash) || e["head"] != head {
-        db.execute(
-            "UPDATE document_bindings SET sync_state='external_proposal' WHERE document_id=?1",
-            [&id],
-        )
-        .map_err(|e| e.to_string())?;
+        store(&tx, &id, &e, "synced", &source.hash)?;
+    } else if !matches!(
+        state.as_str(),
+        "external_proposal" | "external_import_pending" | "external_write_pending"
+    ) && (state != "synced"
+        || e["external_hash"].as_str() != Some(&source.hash)
+        || e["head"] != head)
+    {
+        // The first detection must capture both versions, not just show the
+        // panel. Once shown, retain that comparison until an explicit retry.
+        let next = if same_content(&parsed, &head["document"]["content_json"]) {
+            "synced"
+        } else {
+            "external_proposal"
+        };
+        e = serde_json::json!({"head":head,"external_hash":source.hash,"semantic_hash":sha256(parsed.to_string().as_bytes()),"action":"compare"});
+        store(&tx, &id, &e, next, &source.hash)?;
     }
-    document_row(db, p, s)?.ok_or_else(|| "document_missing".into())
+    let mut row = document_row(&tx, p, s)?.ok_or("document_missing")?;
+    if row["sync_state"] == "external_proposal" && e["external_hash"].as_str() == Some(&source.hash)
+    {
+        row["external_content"] = parsed;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(row)
 }
 
 fn progress_evidence(db: &Connection, p: &str, s: Option<&str>) -> Result<Value, String> {
@@ -495,6 +535,53 @@ mod tests {
         );
         assert_eq!(fs::read(word).unwrap(), bytes);
         assert!(local_evidence(&db, "d").unwrap().get("head").is_some());
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+    #[test]
+    fn external_reattach_poll_proposal_can_keep_worta_and_stays_resolved() {
+        let (mut db, path, word, mut content) = fixture("keep-worta");
+        content["content"][0]["attrs"]["editorOnly"] = serde_json::json!(true);
+        db.execute(
+            "UPDATE documents SET content_json=?1",
+            [content.to_string()],
+        )
+        .unwrap();
+        let other = serde_json::json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Word edit"}]}]});
+        let other_bytes = build_docx(&other).unwrap();
+        fs::write(&word, &other_bytes).unwrap();
+        let proposal = poll(&mut db, "p", None).unwrap();
+        assert_eq!(proposal["sync_state"], "external_proposal");
+        assert_eq!(
+            proposal["external_content"],
+            parse_docx(&other_bytes).unwrap().0
+        );
+        assert_eq!(fs::read(&word).unwrap(), other_bytes);
+
+        assert_eq!(
+            resolve(&mut db, "p", None, "cloud").unwrap()["sync_state"],
+            "synced"
+        );
+        let bytes = fs::read(&word).unwrap();
+        assert_ne!(bytes, other_bytes);
+        assert!(!same_content(&parse_docx(&bytes).unwrap().0, &content));
+        drop(db);
+
+        let mut db = crate::sqlite::open_database(&path).unwrap();
+        assert_eq!(
+            compare(&mut db, "p", None, &word).unwrap()["sync_state"],
+            "synced"
+        );
+        let reopened = poll(&mut db, "p", None).unwrap();
+        assert_eq!(reopened["sync_state"], "synced");
+        assert_eq!(reopened["content"], content);
+        assert_eq!(fs::read(&word).unwrap(), bytes);
+
+        fs::write(&word, &other_bytes).unwrap();
+        assert_eq!(
+            poll(&mut db, "p", None).unwrap()["sync_state"],
+            "external_proposal"
+        );
         drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

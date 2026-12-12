@@ -584,14 +584,16 @@ pub fn save_document(command: DocumentSaveCommand) -> Result<Value, String> {
         tx.commit().map_err(|e| e.to_string())?;
         return Ok(document);
     }
-    tx.execute(
-        "INSERT INTO documents(id,scope_key,project_id,stage_id,title,content_json,content_format,created_at,updated_at,revision,extensions_json) VALUES(?1,?2,?3,?4,?5,?6,'tiptap-json/v1',?7,?7,0,'{}') ON CONFLICT(scope_key) DO UPDATE SET content_json=excluded.content_json,updated_at=excluded.updated_at,revision=documents.revision+1,title=excluded.title",
+    let changed = tx.execute(
+        "INSERT INTO documents(id,scope_key,project_id,stage_id,title,content_json,content_format,created_at,updated_at,revision,extensions_json) VALUES(?1,?2,?3,?4,?5,?6,'tiptap-json/v1',?7,?7,0,'{}') ON CONFLICT(scope_key) DO UPDATE SET content_json=excluded.content_json,updated_at=excluded.updated_at,revision=documents.revision+1,title=excluded.title WHERE documents.content_json IS NOT excluded.content_json OR documents.title IS NOT excluded.title",
         params![document_id, scope, command.project_id, command.stage_id, title, command.content.to_string(), timestamp],
     ).map_err(|error| error.to_string())?;
-    tx.execute(
-        "UPDATE document_bindings SET sync_state='local_changed',expected_external_hash=NULL WHERE document_id=?1",
-        [&document_id],
-    ).map_err(|error| error.to_string())?;
+    if changed != 0 {
+        tx.execute(
+            "UPDATE document_bindings SET sync_state='local_changed',expected_external_hash=NULL WHERE document_id=?1 AND sync_state NOT IN ('external_proposal','external_import_pending','external_write_pending')",
+            [&document_id],
+        ).map_err(|error| error.to_string())?;
+    }
     let document = document_row(&tx, &command.project_id, command.stage_id.as_deref())?
         .ok_or_else(|| "Документ не сохранён.".to_string())?;
     tx.commit().map_err(|error| error.to_string())?;

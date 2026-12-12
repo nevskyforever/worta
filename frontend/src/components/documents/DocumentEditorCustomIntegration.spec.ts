@@ -40,6 +40,7 @@ vi.mock('@/api/documents', () => ({
     link: vi.fn(),
     recordProgress: vi.fn(),
     resolveExternal: vi.fn(),
+    pollBinding: vi.fn(),
     save: vi.fn(),
     writeDocx: vi.fn(),
     writeDocxContent: vi.fn(),
@@ -135,11 +136,39 @@ describe('DocumentEditorView custom editor integration', () => {
     vi.mocked(documentsApi.save).mockReset()
     vi.mocked(documentsApi.recordProgress).mockReset()
     vi.mocked(documentsApi.resolveExternal).mockReset()
+    vi.mocked(documentsApi.pollBinding).mockReset()
     vi.mocked(documentsApi.external).mockReset()
     vi.mocked(documentsApi.acceptWord).mockReset()
     vi.mocked(documentsApi.parseWord).mockReset()
     vi.mocked(documentsApi.writeDocxContent).mockReset()
     vi.mocked(projectsApi.get).mockReset()
+  })
+
+  it('keeps the native Word conflict panel closed after an in-flight poll and resolution', async () => {
+    const synced = {
+      ...documentFixture,
+      docx_path: '/word.docx',
+      expected_heads: {},
+      sync_state: 'synced',
+    }
+    const proposal = { ...synced, sync_state: 'external_proposal' }
+    let finishPoll!: (document: typeof proposal) => void
+    vi.mocked(documentsApi.pollBinding)
+      .mockImplementationOnce(() => new Promise(resolve => { finishPoll = resolve }))
+      .mockResolvedValue(synced)
+    vi.mocked(documentsApi.resolveExternal).mockResolvedValue(synced)
+    const wrapper = mountEditor(projectFixture(), proposal)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(5000)
+    await wrapper.get('[data-action="cloud"]').trigger('click')
+    expect(documentsApi.resolveExternal).not.toHaveBeenCalled()
+    finishPoll(proposal)
+    await flushPromises()
+    expect(documentsApi.resolveExternal).toHaveBeenCalledWith({ projectId: 'project-id' }, 'cloud')
+    expect(wrapper.find('.local-word-binding').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(wrapper.find('.local-word-binding').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   afterEach(() => {

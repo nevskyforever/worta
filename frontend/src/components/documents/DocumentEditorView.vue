@@ -417,6 +417,14 @@ async function decideLocalFile(choice: 'compare' | 'cloud' | 'import' | 'unlink'
   }
   catch (error) {
     const code=String(error)
+    if (choice !== 'compare' && (code.includes('head_stale') || code.includes('hash_stale'))) {
+      // Refresh an obsolete proposal without applying the original decision
+      // to versions that were not part of that comparison.
+      try {
+        await resolveExternal('compare')
+        return
+      } catch { /* Keep the original error visible. */ }
+    }
     status.value=t(code.includes('head_stale') ? 'Версия WORTA изменилась после сравнения' : code.includes('hash_stale') ? 'Word изменился после сравнения' : code.includes('source_missing') ? 'Локальный файл не найден. Переподключите его.' : 'Локальный источник требует повторной проверки')
   }
 }
