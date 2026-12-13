@@ -1,5 +1,4 @@
-import { cloudProjectsApi } from '@/api/cloudProjects'
-import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
+import { readSyncState } from './syncState'
 import { encryptedSyncV3Api, isAccountItem, parseV3Pull } from '@/api/encryptedSyncV3'
 import { CryptoError } from '@/crypto'
 import { ApiError, ApiResponseTooLargeError } from '@/api/client'
@@ -56,13 +55,13 @@ export async function readBrowserCloudProject(input: {
   }
   try {
     check()
-    const mode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
-    if (mode.writer_transport_version !== 3) fail('transport_v3_required')
-    const readRegistry = async () => {
-      const value = await request(token => cloudProjectsApi.listBootstraps(token, signal))
+    const validated = (value: unknown) => {
       try { return validateAccountRegistry(value) } catch { return fail('invalid_server_registry') }
     }
-    const registry = await readRegistry()
+    const { mode, registry: initial } = await readSyncState(request, signal)
+    check()
+    if (mode.writer_transport_version !== 3) fail('transport_v3_required')
+    const registry = validated(initial)
     const selected = registry.projects.find(project => project.project_id === projectId)
     if (!selected) fail('project_not_authorized')
     if (selected.state !== 'active') fail('project_bootstrap_not_active')
@@ -123,8 +122,8 @@ export async function readBrowserCloudProject(input: {
     }
     const snapshot = snapshots.get(projectId)
     if (!snapshot?.metadata) fail('metadata_missing')
-    const after = await readRegistry()
-    const afterMode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
+    const { mode: afterMode, registry: final } = await readSyncState(request, signal)
+    const after = validated(final)
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
     check()

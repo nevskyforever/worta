@@ -28,8 +28,7 @@ import { composeReplayMetadata, composeReplayOrderedContent, type ReplayMetadata
 import { seedReplayNoteSource, type ReplaySourceSeedResult } from './replaySourceSeed'
 import { prepareBrowserRemoteProjectImport } from './projectBindings'
 import { BrowserLocalAuthority } from './localAuthority'
-import { cloudProjectsApi } from '@/api/cloudProjects'
-import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
+import { readSyncState } from './syncState'
 import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import type { LocalProjectRecord } from './localAuthorityRecords'
 import { BrowserPersistenceError, persistenceError, runBrowserTransaction } from './persistence'
@@ -143,6 +142,12 @@ function openDatabase(signal: AbortSignal, current: () => boolean): Promise<IDBD
 
 /** Separate reconstructible encrypted replay cache; only the approved real owners may add proofs. */
 class BrowserReplayStorage {
+  private async serverAnchor(auth: NormalUserAuthRuntime) {
+    const { registry, mode } = await readSyncState(async send => (await auth.authorized(send)).value, this.signal)
+    this.check()
+    return replayAnchor(registry, mode)
+  }
+
   private closed = false
   private readonly active = new Set<IDBTransaction>()
   private readonly cancel = () => { void this.close() }
@@ -333,9 +338,8 @@ class BrowserReplayStorage {
         || before.rows.some(row => row.state !== 'received')) throw new BrowserPersistenceError('stale_authority')
       const server = async () => {
         check()
-        const registry = await auth.authorized(token => cloudProjectsApi.listBootstraps(token, this.signal)); check()
-        const mode = await auth.authorized(token => encryptedSyncV2Api.capabilities(token, this.signal)); check()
-        if (!replaySame(replayAnchor(registry.value, mode.value), manifest.anchor)) throw new BrowserPersistenceError('stale_authority')
+        const serverAnchor = await this.serverAnchor(auth); check()
+        if (!replaySame(serverAnchor, manifest.anchor)) throw new BrowserPersistenceError('stale_authority')
         const tail = await auth.authorized(token => delivery === 'recovery'
           ? encryptedSyncV3Api.recoveryRaw(token, manifest.anchor.registry.current_cursor, 1, manifest.anchor.registry.current_cursor, manifest.anchor.transport.cutover_epoch, this.signal)
           : encryptedSyncV3Api.pullRaw(token, this.scope.deviceId, manifest.anchor.registry.current_cursor, 1, this.signal)); check()
@@ -439,9 +443,8 @@ class BrowserReplayStorage {
     const context=auth.requireContext(),lease=keys.leaseForAccount(this.scope.accountId),before=await this.read()
     const check=()=>{this.check();if(!auth.isCurrent(context)||!lease?.isCurrent()||context.userId!==this.scope.canonicalUserId)throw new BrowserPersistenceError('closed')}
     check();await this.contentAuthorOwner(auth,bindings,keys).authority.authenticate(this.scope);check()
-    const registry=await auth.authorized(token=>cloudProjectsApi.listBootstraps(token,this.signal));check()
-    const mode=await auth.authorized(token=>encryptedSyncV2Api.capabilities(token,this.signal));check()
-    const anchor=replayAnchor(registry.value,mode.value),previous=before.manifest!
+    const anchor = await this.serverAnchor(auth); check()
+    const previous = before.manifest!
     if(previous&&replaySame(anchor,previous.anchor)&&(before.rows.at(-1)?.state==='content_note_self_echo_proven'||before.rows.at(-1)?.state==='note_resolution_proven'&&JSON.parse(before.rows.at(-1)!.wire_item).event.device_id===this.scope.deviceId)){
       await this.applyOrderedContentUpdate(auth,bindings,keys);check()
       return {committed_cursor:previous.receive_cursor,new_events:0,replayed_events:1,has_more:false}
@@ -509,9 +512,8 @@ class BrowserReplayStorage {
         const server = async () => {
           this.check()
           if (!auth.isCurrent(context) || !lease?.isCurrent()) throw new BrowserPersistenceError('closed')
-          const registry = await auth.authorized(token => cloudProjectsApi.listBootstraps(token, this.signal))
-          const mode = await auth.authorized(token => encryptedSyncV2Api.capabilities(token, this.signal))
-          if (!replaySame(replayAnchor(registry.value, mode.value), manifest.anchor)) throw new BrowserPersistenceError('stale_authority')
+          const serverAnchor = await this.serverAnchor(auth)
+          if (!replaySame(serverAnchor, manifest.anchor)) throw new BrowserPersistenceError('stale_authority')
           const tail = await auth.authorized(token => delivery === 'recovery'
             ? encryptedSyncV3Api.recoveryRaw(token, manifest.anchor.registry.current_cursor, 1, manifest.anchor.registry.current_cursor, manifest.anchor.transport.cutover_epoch, this.signal)
             : encryptedSyncV3Api.pullRaw(token, this.scope.deviceId, manifest.anchor.registry.current_cursor, 1, this.signal))
@@ -608,8 +610,8 @@ class BrowserReplayStorage {
     if(!lease||!current())throw new BrowserPersistenceError('closed')
     const server=async()=>{
       if(!current())throw new BrowserPersistenceError('closed')
-      const registry=await auth.authorized(token=>cloudProjectsApi.listBootstraps(token,this.signal)),mode=await auth.authorized(token=>encryptedSyncV2Api.capabilities(token,this.signal))
-      if(!replaySame(replayAnchor(registry.value,mode.value),manifest.anchor))throw new BrowserPersistenceError('stale_authority')
+      const serverAnchor = await this.serverAnchor(auth)
+      if(!replaySame(serverAnchor,manifest.anchor))throw new BrowserPersistenceError('stale_authority')
       let since=0,more=true
       while(more){
         const raw=await auth.authorized(token=>encryptedSyncV3Api.recoveryRaw(token,since,REPLAY_LIMITS.page,manifest.anchor.registry.current_cursor,manifest.anchor.transport.cutover_epoch,this.signal))
@@ -645,8 +647,8 @@ class BrowserReplayStorage {
     if(!lease||!current())throw new BrowserPersistenceError('closed')
     const server=async()=>{
       if(!current())throw new BrowserPersistenceError('closed')
-      const registry=await auth.authorized(token=>cloudProjectsApi.listBootstraps(token,this.signal)),mode=await auth.authorized(token=>encryptedSyncV2Api.capabilities(token,this.signal))
-      if(!replaySame(replayAnchor(registry.value,mode.value),manifest.anchor))throw new BrowserPersistenceError('stale_authority')
+      const serverAnchor = await this.serverAnchor(auth)
+      if(!replaySame(serverAnchor,manifest.anchor))throw new BrowserPersistenceError('stale_authority')
       let since=0,more=true
       while(more){
         const raw=await auth.authorized(token=>encryptedSyncV3Api.recoveryRaw(token,since,REPLAY_LIMITS.page,manifest.anchor.registry.current_cursor,manifest.anchor.transport.cutover_epoch,this.signal))
@@ -680,8 +682,8 @@ class BrowserReplayStorage {
     if(!lease||!current())throw new BrowserPersistenceError('closed')
     const server=async()=>{
       if(!current())throw new BrowserPersistenceError('closed')
-      const registry=await auth.authorized(token=>cloudProjectsApi.listBootstraps(token,this.signal)),mode=await auth.authorized(token=>encryptedSyncV2Api.capabilities(token,this.signal))
-      if(!replaySame(replayAnchor(registry.value,mode.value),manifest.anchor))throw new BrowserPersistenceError('stale_authority')
+      const serverAnchor = await this.serverAnchor(auth)
+      if(!replaySame(serverAnchor,manifest.anchor))throw new BrowserPersistenceError('stale_authority')
       let since=0,more=true
       while(more){
         const raw=await auth.authorized(token=>encryptedSyncV3Api.recoveryRaw(token,since,REPLAY_LIMITS.page,manifest.anchor.registry.current_cursor,manifest.anchor.transport.cutover_epoch,this.signal))
@@ -718,8 +720,8 @@ class BrowserReplayStorage {
     if(!lease||!current())throw new BrowserPersistenceError('closed')
     const server=async()=>{
       if(!current())throw new BrowserPersistenceError('closed')
-      const registry=await auth.authorized(token=>cloudProjectsApi.listBootstraps(token,this.signal)),mode=await auth.authorized(token=>encryptedSyncV2Api.capabilities(token,this.signal))
-      if(!replaySame(replayAnchor(registry.value,mode.value),manifest.anchor))throw new BrowserPersistenceError('stale_authority')
+      const serverAnchor = await this.serverAnchor(auth)
+      if(!replaySame(serverAnchor,manifest.anchor))throw new BrowserPersistenceError('stale_authority')
       let since=0,more=true
       while(more){
         const raw=await auth.authorized(token=>encryptedSyncV3Api.recoveryRaw(token,since,REPLAY_LIMITS.page,manifest.anchor.registry.current_cursor,manifest.anchor.transport.cutover_epoch,this.signal))

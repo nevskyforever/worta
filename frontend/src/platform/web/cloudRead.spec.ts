@@ -35,6 +35,31 @@ beforeEach(async () => {
   vi.spyOn(encryptedSyncV3Api, 'pull').mockImplementation(async () => ({ protocol_version: 3, encrypted_sync_version: 3, items: structuredClone(rows), next_cursor: high, has_more: false }))
 })
 describe('read-only server Metadata preview', () => {
+  it('starts both checks together and waits for a new pair after replay', async () => {
+    const order: string[] = []
+    const calls = [vi.mocked(encryptedSyncV2Api.capabilities), vi.mocked(cloudProjectsApi.listBootstraps)] as const
+    const mode = calls[0].getMockImplementation()!
+    const registry = calls[1].getMockImplementation()!
+    calls[0].mockImplementation(async (...args) => {
+      order.push('mode')
+      const result = await mode(...args)
+      order.push('mode done')
+      return result
+    })
+    calls[1].mockImplementation(async (...args) => {
+      order.push('registry')
+      return registry(...args)
+    })
+    await read()
+    expect(order).toEqual(['mode', 'registry', 'mode done', 'mode', 'registry', 'mode done'])
+    expect(encryptedSyncV3Api.pull).toHaveBeenCalledOnce()
+  })
+  it('rejects a cutover during replay even when the registry stays unchanged', async () => {
+    vi.mocked(encryptedSyncV2Api.capabilities)
+      .mockResolvedValueOnce({ supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 2 })
+      .mockResolvedValueOnce({ supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 3 })
+    await expect(read()).rejects.toMatchObject({code: 'server_changed'})
+  })
   it('authenticates real AEAD and reuses the shared history reducer without writes/declarations', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
     expect(await read()).toMatchObject({ kind: 'metadata_only', projectId: 'project', metadata: base.metadata, cursor: 1, ready: false, writerAuthorized: false })
