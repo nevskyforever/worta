@@ -127,15 +127,63 @@ describe('desktop cloud session owner', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  function activeOwners(instance: CloudSessionRuntime) {
+    const empty = async () => ({ owners: [] })
+    vi.mocked(instance.projectMetadataAuthority).mockResolvedValue({ state: 'active' } as never)
+    vi.mocked(instance.projectStructuralAuthority).mockResolvedValue({ state: 'active' } as never)
+    Object.assign(instance, {
+      projectCoverAuthority: async () => ({ active: true }), projectProgressAuthority: empty,
+      projectDocumentAuthority: empty, projectMapAuthority: empty, projectNoteAuthority: async () => ({ state: 'active' }),
+      catalogAuthority: async () => ({ state: 'active' }), gameAuthority: async () => ({ owners: [{ state: 'active' }] }),
+    })
+  }
+
+  it('runs the same full exchange on unlock and manual sync, including capture and confirmation', async () => {
+    const instance = runtime()
+    activeOwners(instance)
+    const connected = registry({ local: [bootstrapRecord()] })
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: connected })
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(connected)
+    const maps = vi.fn().mockResolvedValueOnce({ owners: [{ state: 'local' }] }).mockResolvedValue({ owners: [{ state: 'active' }] })
+    const capture = vi.fn()
+    const settings = vi.fn()
+    const game = vi.fn().mockResolvedValue({ owners: [{ state: 'active' }] })
+    Object.assign(instance, { projectMapAuthority: maps, beginMapMigration: capture, syncPreferences: settings, gameAuthority: game })
+    configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Project' }, { id: 'local-only', name: 'Local' }])
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await store.login('user', 'password')
+    expect(instance.retry).not.toHaveBeenCalled()
+    await store.unlock('key')
+    expect(store.syncingAll).toBe(true)
+    await vi.waitFor(() => expect(store.syncingAll).toBe(false))
+    expect(store.status).toBe('completed')
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(capture).toHaveBeenCalledExactlyOnceWith(PROJECT)
+    expect(game).toHaveBeenCalled()
+    expect(settings).toHaveBeenCalledTimes(1)
+    expect(instance.projectMetadataAuthority).toHaveBeenCalledExactlyOnceWith(PROJECT)
+    await store.syncAll()
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    expect(settings).toHaveBeenCalledTimes(2)
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
+    await store.dispose()
+  })
+
   async function noteSetup() {
     const instance = runtime()
+    activeOwners(instance)
     const connected = registry({ local: [bootstrapRecord()] })
     vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: connected })
     vi.mocked(instance.reconcileProjects).mockResolvedValue(connected)
     configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Project' }, { id: 'local-only', name: 'Local' }])
     configureCloudSessionRuntimeFactoryForTests(() => instance)
     const store = useCloudSessionStore(); store.initialize(); await store.login('user', 'password'); await store.unlock('key')
-    await vi.waitFor(() => expect(store.status).toBe('completed'))
+    await vi.waitFor(() => expect(store.syncingAll).toBe(false))
+    expect(store.status).toBe('completed')
+    vi.mocked(instance.declareMetadataReaderReady).mockClear()
     vi.mocked(instance.retry).mockClear()
     return { instance, store, repository: new SQLiteNotesRepository(), connected }
   }

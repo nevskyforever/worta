@@ -82,7 +82,7 @@ fn rows(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<S
 pub(crate) fn tips(db: &Connection, a: &str, p: &str, id: &str) -> Result<Vec<String>> {
     rows(db,"SELECT event_id FROM cloud_map_tips WHERE account_id=?1 AND project_id=?2 AND entity_id=?3 ORDER BY event_id",params![a,p,id])
 }
-fn owner(db: &Connection, p: &str, s: Option<&str>) -> Result<Value> {
+fn owner_json(db: &Connection, p: &str, s: Option<&str>) -> Result<String> {
     let raw: String = if let Some(s) = s {
         db.query_row(
             "SELECT payload_json FROM stages WHERE project_id=?1 AND id=?2",
@@ -94,7 +94,10 @@ fn owner(db: &Connection, p: &str, s: Option<&str>) -> Result<Value> {
             r.get(0)
         })?
     };
-    parse(&raw)
+    Ok(raw)
+}
+fn owner(db: &Connection, p: &str, s: Option<&str>) -> Result<Value> {
+    parse(&owner_json(db, p, s)?)
 }
 fn note_rows(db: &Connection, p: &str, s: Option<&str>) -> Result<Vec<Value>> {
     rows(
@@ -371,20 +374,22 @@ fn pending_owner(db: &Connection, a: &str, p: &str, id: &str) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_map_events e JOIN cloud_sync_outbox o ON o.account_id=e.account_id AND o.event_id=e.event_id WHERE e.account_id=?1 AND e.project_id=?2 AND e.entity_id=?3 AND o.lifecycle IN ('unsealed','sealed','accepted') AND e.state IN ('unsealed','sealed','waiting'))",params![a,p,id],|r|r.get(0))?)
 }
 /// A complete local mutation plan allows exact guards without a second Note authority.
-fn projection(db: &Connection, p: &str, s: Option<&str>, map: &Value, now: &str) -> Result<Value> {
-    let mut o = owner(db, p, s)?;
-    o["mindmap"] = if map.is_null() {
-        Value::Null
-    } else {
-        map["data"].clone()
-    };
-    o["map_note_annotations"] = if map.is_null() {
-        json!({})
-    } else {
-        map["annotations"].clone()
-    };
-    o["mindmap_updated_at"] = json!(now);
-    o["notes_updated_at"] = json!(now);
+struct MapProjection {
+    owner: String,
+    encoded: String,
+    notes: Vec<Value>,
+    removed: Vec<Value>,
+}
+fn projection(db: &Connection, p: &str, s: Option<&str>, map: &Value, now: &str) -> Result<MapProjection> {
+    // SQLite guards compare nested JSON text. Re-serializing the whole owner
+    // can reorder progress entry keys, even when no progress changed.
+    let annotations = if map.is_null() { json!({}) } else { map["annotations"].clone() };
+    let owner: String = db.query_row(
+        "SELECT json_set(?1,'$.mindmap',json(?2),'$.map_note_annotations',json(?3),
+         '$.mindmap_updated_at',?4,'$.notes_updated_at',?4)",
+        params![owner_json(db, p, s)?, map["data"].to_string(), annotations.to_string(), now],
+        |r| r.get(0),
+    )?;
     let existing = note_rows(db, p, s)?;
     let mut out = Vec::new();
     let mut ids = HashSet::new();
@@ -426,16 +431,21 @@ fn projection(db: &Connection, p: &str, s: Option<&str>, map: &Value, now: &str)
         .into_iter()
         .filter(|n| n["source_type"] == "mindmap" && !ids.contains(n["id"].as_str().unwrap_or("")))
         .collect::<Vec<_>>();
-    Ok(json!({"owner_payload":o,"notes":out,"removed_notes":removed}))
+    let encoded = db.query_row(
+        "SELECT json_object('owner_payload',json(?1),'notes',json(?2),'removed_notes',json(?3))",
+        params![owner, json!(out).to_string(), json!(removed).to_string()],
+        |r| r.get(0),
+    )?;
+    Ok(MapProjection { owner, encoded, notes: out, removed })
 }
 fn write_projection(
     tx: &Transaction<'_>,
     p: &str,
     s: Option<&str>,
-    plan: &Value,
+    plan: &MapProjection,
     now: &str,
 ) -> Result<()> {
-    let owner = plan["owner_payload"].to_string();
+    let owner = &plan.owner;
     if let Some(s) = s {
         tx.execute(
             "UPDATE stages SET payload_json=?1,updated_at=?2 WHERE project_id=?3 AND id=?4",
@@ -447,13 +457,13 @@ fn write_projection(
             params![owner, now, p],
         )?;
     }
-    for n in plan["removed_notes"].as_array().unwrap() {
+    for n in &plan.removed {
         tx.execute(
             "DELETE FROM notes WHERE id=?1 AND project_id=?2 AND stage_id IS ?3",
             params![n["id"].as_str(), p, s],
         )?;
     }
-    for n in plan["notes"].as_array().unwrap() {
+    for n in &plan.notes {
         tx.execute("INSERT INTO notes(id,project_id,stage_id,updated_at,payload_json) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,payload_json=excluded.payload_json",params![n["id"].as_str(),p,s,now,n.to_string()])?;
     }
     Ok(())
@@ -465,9 +475,9 @@ fn draft(
     s: Option<&str>,
     map: &Value,
     now: &str,
-) -> Result<Value> {
+) -> Result<MapProjection> {
     let plan = projection(tx, p, s, map, now)?;
-    tx.execute("INSERT INTO cloud_map_local_drafts VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(account_id,project_id,entity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,projection_json=excluded.projection_json,updated_at=excluded.updated_at",params![a,p,codec::entity_id(s),map.to_string(),plan.to_string(),now])?;
+    tx.execute("INSERT INTO cloud_map_local_drafts VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(account_id,project_id,entity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,projection_json=excluded.projection_json,updated_at=excluded.updated_at",params![a,p,codec::entity_id(s),map.to_string(),plan.encoded,now])?;
     Ok(plan)
 }
 pub(crate) fn begin(
@@ -852,7 +862,7 @@ struct ApplyPlan {
     nonce: Vec<u8>,
     ciphertext: Vec<u8>,
     outcome: String,
-    projection: Option<Value>,
+    projection: Option<MapProjection>,
     new_tips: Vec<String>,
     own: bool,
 }
@@ -895,7 +905,7 @@ pub(crate) fn apply(
   if !unchanged && (!own||conflict) {tx.execute("INSERT OR IGNORE INTO cloud_map_local_candidates VALUES(?1,?2,?3,?4,?5)",params![a,h.event_id,h.project_id,h.entity_id,src.to_string()])?;}
   let mut new_tips=Vec::new();for tip in old{if !covered(tx,a,&h.event_id,&tip)?{new_tips.push(tip)}}new_tips.push(h.event_id.clone());new_tips.sort();new_tips.dedup();
   let plan=if conflict || own&&decision.is_none()&&local.as_ref().is_ok_and(|local|local!=&e.map){None}else{match projection(tx,&h.project_id,h.stage_id.as_deref(),&e.map,&h.updated_at){Ok(p)=>Some(p),Err(blocker)=>{tx.execute("UPDATE cloud_map_events SET state='waiting',blocker=?1 WHERE account_id=?2 AND event_id=?3",params![blocker.to_string(),a,h.event_id])?;tx.execute("UPDATE cloud_sync_inbox SET state='orphan',error_code=?1 WHERE account_id=?2 AND event_id=?3",params![blocker.to_string(),a,h.event_id])?;return Ok((vec![],None))}}};
-  let auth=plan.as_ref().map(|plan|sqlite::OwnedRemoteApplyAuthorization{event_id:h.event_id.clone(),account_id:a.clone(),project_id:h.project_id.clone(),entity_id:h.entity_id.clone(),operation:"upsert".into(),payload_json:Some(plan.to_string()),prior_payload_json:Some(src.to_string())}).into_iter().collect();
+  let auth=plan.as_ref().map(|plan|sqlite::OwnedRemoteApplyAuthorization{event_id:h.event_id.clone(),account_id:a.clone(),project_id:h.project_id.clone(),entity_id:h.entity_id.clone(),operation:"upsert".into(),payload_json:Some(plan.encoded.clone()),prior_payload_json:Some(src.to_string())}).into_iter().collect();
   Ok((auth,Some(ApplyPlan{event:e.clone(),seq,nonce:nonce.to_vec(),ciphertext:ciphertext.to_vec(),outcome:if conflict{"conflict_preserved"}else{"applied"}.into(),projection:plan,new_tips,own})))
  },|tx,plan|->Result<String>{let a=&scope.account_id;let Some(plan)=plan else{let outcome:Option<String>=tx.query_row("SELECT outcome FROM cloud_map_apply_ledger WHERE account_id=?1 AND event_id=?2",params![a,e.header.event_id],|r|r.get(0)).optional()?;return Ok(outcome.unwrap_or("waiting".into()))};let h=&plan.event.header;
   if let Some(projection)=&plan.projection{write_projection(tx,&h.project_id,h.stage_id.as_deref(),projection,&h.updated_at)?;tx.execute("DELETE FROM cloud_sync_remote_apply_authorizations WHERE event_id=?1",[&h.event_id])?;}
@@ -1000,11 +1010,11 @@ pub(crate) fn import_choice(
     keep_local: bool,
     now: &str,
 ) -> Result<String> {
-    db.execute_planned_many_once(|tx|->Result<(Vec<sqlite::OwnedRemoteApplyAuthorization>,(codec::Event,Value,Value,String))>{metadata::assert_runtime_scope(tx,&scope.account_id,&scope.canonical_user_id,&scope.device_id)?;let a=&scope.account_id;let id=codec::entity_id(d.stage_id.as_deref());let parents=tips(tx,a,&d.project_id,&id)?;if parents!=d.expected_tips||parents.len()!=1||parents.first()!=Some(&d.selected_event_id)||source(tx,&d.project_id,d.stage_id.as_deref())?!=d.expected_local{return fail("map_import_stale")}
+    db.execute_planned_many_once(|tx|->Result<(Vec<sqlite::OwnedRemoteApplyAuthorization>,(codec::Event,Value,MapProjection,String))>{metadata::assert_runtime_scope(tx,&scope.account_id,&scope.canonical_user_id,&scope.device_id)?;let a=&scope.account_id;let id=codec::entity_id(d.stage_id.as_deref());let parents=tips(tx,a,&d.project_id,&id)?;if parents!=d.expected_tips||parents.len()!=1||parents.first()!=Some(&d.selected_event_id)||source(tx,&d.project_id,d.stage_id.as_deref())?!=d.expected_local{return fail("map_import_stale")}
  let raw:Vec<u8>=tx.query_row("SELECT canonical_frame FROM cloud_map_events WHERE account_id=?1 AND event_id=?2 AND state IN ('applied','conflict_preserved')",params![a,d.selected_event_id],|r|r.get(0))?;let e=codec::decode(&raw)?;codec::dependencies_ready(tx,a,&scope.canonical_user_id,&e.header.device_id,&e)?;
  let chosen=if keep_local{current(tx,&d.project_id,d.stage_id.as_deref(),now)?}else{e.map.clone()};let plan=projection(tx,&d.project_id,d.stage_id.as_deref(),&chosen,now)?;let choice=metadata::new_event_id()?;
  tx.execute("INSERT INTO cloud_map_import_decisions VALUES(?1,?2,?3,?4,?5)",params![a,d.selected_event_id,choice,d.expected_local.to_string(),if keep_local{"local"}else{"remote"}])?;
- let auth=sqlite::OwnedRemoteApplyAuthorization{event_id:e.header.event_id.clone(),account_id:a.clone(),project_id:d.project_id.clone(),entity_id:id,operation:"upsert".into(),payload_json:Some(plan.to_string()),prior_payload_json:Some(d.expected_local.to_string())};Ok((vec![auth],(e,chosen,plan,choice)))
+ let auth=sqlite::OwnedRemoteApplyAuthorization{event_id:e.header.event_id.clone(),account_id:a.clone(),project_id:d.project_id.clone(),entity_id:id,operation:"upsert".into(),payload_json:Some(plan.encoded.clone()),prior_payload_json:Some(d.expected_local.to_string())};Ok((vec![auth],(e,chosen,plan,choice)))
  },|tx,(e,chosen,plan,choice)|->Result<String>{let h=&e.header;let a=&scope.account_id;write_projection(tx,&h.project_id,h.stage_id.as_deref(),&plan,now)?;tx.execute("DELETE FROM cloud_sync_remote_apply_authorizations WHERE event_id=?1",[&h.event_id])?;
  tx.execute("INSERT INTO cloud_map_projection VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,project_id,entity_id) DO UPDATE SET head_event_id=excluded.head_event_id,snapshot_json=excluded.snapshot_json",params![a,h.project_id,h.entity_id,h.event_id,e.map.to_string()])?;tx.execute("UPDATE cloud_map_migrations SET lifecycle='active' WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",params![a,h.project_id,h.entity_id])?;
  if keep_local {let local=event(header(tx,a,&h.project_id,h.stage_id.as_deref(),vec![h.event_id.clone()],now)?,chosen.clone());draft(tx,a,&h.project_id,h.stage_id.as_deref(),&chosen,now)?;queue(tx,a,&local)?;}else{tx.execute("DELETE FROM cloud_map_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",params![a,h.project_id,h.entity_id])?;}
@@ -1255,6 +1265,28 @@ mod tests {
         assert_eq!(receive(&path, &e, 2), "applied");
         (sqlite::open_database(&path).unwrap(), path, e)
     }
+    #[test]
+    fn map_capture_preserves_guarded_progress_json() {
+        let (mut db, path) = seed(true);
+        let entries = r#"[{"total":13,"added_symbols":2,"id":"old"}]"#;
+        db.execute("UPDATE projects SET payload_json=json_set(payload_json,'$.progress_entries',json(?1)) WHERE id='P1'", [entries]).unwrap();
+        db.execute("INSERT INTO cloud_progress_migrations VALUES(?1,'P1','progress',NULL,'active','test',NULL)", [A]).unwrap();
+        let view = begin(&mut db, &scope(), "P1", NOW).unwrap();
+        assert_eq!(view["owners"][0]["state"], "publication_pending");
+        let pending = pending(&db, A, &scope().device_id, false).unwrap();
+        let event: codec::Event = serde_json::from_value(pending[0]["event"].clone()).unwrap();
+        seal(&mut db, A, &event.header.event_id, &codec::encode(&event).unwrap(), &[1; 24], &[2; 32]).unwrap();
+        drop(db);
+        assert_eq!(receive(&path, &event, 2), "applied");
+        let db = sqlite::open_database(&path).unwrap();
+        assert!(ack_proven(&db, A, 2).unwrap());
+        let saved: String = db.query_row("SELECT json_extract(payload_json,'$.progress_entries') FROM projects WHERE id='P1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(saved, entries);
+        assert!(db.execute("UPDATE projects SET payload_json=json_set(payload_json,'$.progress_entries',json('[]')) WHERE id='P1'", []).is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn map_explicit_capture_exactly_once_restart_lost_response_and_writer() {
         let (mut db, path) = seed(true);

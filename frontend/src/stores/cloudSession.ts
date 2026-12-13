@@ -1,6 +1,6 @@
 import { desktopNotifications } from '@/cloud/desktopNotifications'
 import { useNotificationsStore } from '@/stores/notifications'
-import { phaseJournal, startCycle, reportStage, syncActivity } from '@/cloud/syncActivity'
+import { phaseCode, phaseJournal, startCycle, reportStage, syncActivity } from '@/cloud/syncActivity'
 import { desktopSession } from '@/auth/desktopSession'
 import type { CoverAuthorityStatus } from '@/cloud/projectMetadataMigrationRuntime'
 import type {ProgressAuthorityView,ProgressDecision} from '@/cloud/progressSyncRuntime'
@@ -330,7 +330,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       recoveryTimer = null
       if (!current(epoch) || generation !== recoveryGeneration || !unlocked || !authenticated.value
         || !canRunCycle.value || readyNoteProjects.size === 0) return
-      void retry(undefined, generation).catch(() => undefined)
+      if (incompleteSync.value) {
+        if (busy.value || syncingAll.value) scheduleRecovery(epoch, generation)
+        else void syncAll()
+      } else void retry(undefined, generation).catch(() => undefined)
     }, delay)
   }
 
@@ -487,6 +490,11 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     blockedEvents.value = result.blocked.map(() => 'Есть зашифрованное событие, требующее отдельного безопасного решения.')
     hasRemainingWork.value = result.hasRemainingWork
     lastCycleAt.value = new Date().toISOString()
+    if (incompleteSync.value && !syncingAll.value && !result.blocked.length && !result.errors.length) {
+      hasRemainingWork.value = true
+      status.value = 'remaining_work'
+      return
+    }
     if (result.blocked.length > 0) status.value = 'blocked'
     else if (result.errors.length > 0) status.value = 'retryable_error'
     else if (result.hasRemainingWork) status.value = 'remaining_work'
@@ -581,13 +589,12 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       await applyRegistry(result.registry, epoch)
       if (!current(epoch)) return
       unlocked = true
-      void syncPreferences()
       status.value = result.registry.readyForNormalCycle ? 'ready' : 'blocked'
       if (result.registry.readyForNormalCycle && result.registry.local.some(project => project.phase === 'ready')) {
-        // The normal C21 cycle revalidates authentication, key lease and registry.
-        // Its failure is presented by runCycle; do not hold the unlock UI open.
-        void retry().catch(() => undefined)
-      }
+        // Release the unlock form before starting the same exchange as the Sync button.
+        busy.value = false
+        void syncAll()
+      } else void syncPreferences()
     } catch (error) {
       setFailure(error, epoch)
       throw error
@@ -1043,17 +1050,28 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   const syncProgress = ref({ phase: '', projectName: '', project: 0, count: 0, step: 0, total: 0 })
   const syncingAll = ref(false)
+  let fullSyncEpoch: number | undefined
   const incompleteSync = ref(false)
 
   async function syncAll(): Promise<void> {
-    if (syncingAll.value || busy.value || !unlocked) return
+    if (fullSyncEpoch === lifecycleEpoch || busy.value || !unlocked) return
     const epoch = lifecycleEpoch
     const runtime = requireRuntime()
     syncActivity.value = { stage: '', cycle: 0, started: Date.now() }
-    const logPhase = phaseJournal()
+    fullSyncEpoch = epoch
+    const correlation = diagnostics.record('sync', 'sync_phase', 'requested')
+    const logPhase = phaseJournal(correlation)
+    const started = Date.now()
+    function pendingPhase(label: string, project = 0) {
+      if (!current(epoch)) throw new StaleAuthContextError()
+      incompleteSync.value = true
+      diagnostics.record('sync', 'sync_phase', 'blocker', correlation,
+        { target_type: phaseCode(label), project_index: project }, 'warning')
+    }
     let count = 0
     let ids: string[] = []
     function phase(label: string, project = 0, step = 0) {
+      if (!current(epoch)) throw new StaleAuthContextError()
       logPhase(label, project, step)
       const projectName = project ? projects.value.find(p => p.projectId === ids[project - 1])?.name ?? '' : ''
       syncProgress.value = { phase: label, projectName, project, count, step, total: count ? count * 7 + (runtime.notificationHistory ? 4 : 3) : 0 }
@@ -1070,6 +1088,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       check()
       try { await action() } catch (error) {
         if (isAuthenticationFailure(error) || error instanceof StaleAuthContextError) throw error
+        diagnostics.record('sync', 'sync_phase', 'failed', correlation, {
+          target_type: phaseCode(syncProgress.value.phase), project_index: syncProgress.value.project, ...safeError(error),
+        }, 'error')
         failure ??= error
       }
     }
@@ -1079,7 +1100,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       phase('Настройки')
       await syncPreferences()
       check()
-      if (!canRunCycle.value || !selected().length) return
+      if (['error', 'conflict'].includes(preferenceState.value)) pendingPhase('Настройки')
+      if (!canRunCycle.value) { pendingPhase('Проекты'); return }
+      if (!selected().length) return
       phase('Проекты')
       const mode = await runtime.metadataTransportMode()
       check()
@@ -1120,7 +1143,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           await adoptMetadata(id, view.head_event_id, view.local)
         }
         check(id)
-        if (metadataAuthority.value[id]?.state !== 'active') { incompleteSync.value = true; return }
+        if (metadataAuthority.value[id]?.state !== 'active') { pendingPhase('Параметры проекта', index + 1); return }
         phase('Этапы', index + 1, count + index)
         await inspectStructure(id)
         check(id)
@@ -1237,20 +1260,23 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         check()
         useNotificationsStore().setGameHistory(result)
       })
+      check()
       if (failure) throw failure
-      if (catalogAuthority.value?.state !== 'active' || gameAuthority.value?.blockers?.length
-        || gameAuthority.value?.owners.some(o => o.state !== 'active')
-        || ['error', 'conflict'].includes(preferenceState.value)) incompleteSync.value = true
-      for (const id of ids) {
+      if (catalogAuthority.value?.state !== 'active') pendingPhase('Список проектов')
+      if (gameAuthority.value?.blockers?.length || gameAuthority.value?.owners.some(o => o.state !== 'active'))
+        pendingPhase('Синхронизация игрового прогресса')
+      for (const [index, id] of ids.entries()) {
         const cover = coverAuthority.value[id]
         const notes = noteAuthority.value[id]
         const emptyNotes = notes?.state === 'candidate_captured' && notes.candidates.length === 0
-        if (structuralAuthority.value[id]?.state !== 'active' || (!emptyNotes && notes?.state !== 'active')
-          || cover?.pending || cover?.blockers?.length || (cover?.has_local_cover && !cover.active) || documentAuthority.value[id]?.blocker
-          || [progressAuthority, documentAuthority, mapAuthority].some(group =>
-            group.value[id]?.owners.some(o => o.state !== 'active'))) incompleteSync.value = true
+        if (structuralAuthority.value[id]?.state !== 'active') pendingPhase('Этапы', index + 1)
+        if (!emptyNotes && notes?.state !== 'active') pendingPhase('Заметки', index + 1)
+        if (cover?.pending || cover?.blockers?.length || (cover?.has_local_cover && !cover.active)) pendingPhase('Обложка', index + 1)
+        if (documentAuthority.value[id]?.blocker || documentAuthority.value[id]?.owners.some(o => o.state !== 'active'))
+          pendingPhase('Тексты', index + 1)
+        if (progressAuthority.value[id]?.owners.some(o => o.state !== 'active')) pendingPhase('Прогресс', index + 1)
+        if (mapAuthority.value[id]?.owners.some(o => o.state !== 'active')) pendingPhase('Карты', index + 1)
       }
-      if (incompleteSync.value && status.value === 'completed') status.value = 'remaining_work'
     } catch (error) {
       if (current(epoch) && unlocked) {
         incompleteSync.value = true
@@ -1258,8 +1284,20 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       }
     } finally {
       logPhase()
-      syncProgress.value = { phase: '', projectName: '', project: 0, count: 0, step: 0, total: 0 }
-      syncingAll.value = false
+      const cancelled = !current(epoch) || !unlocked
+      if (!cancelled) {
+        incompleteSync.value ||= status.value !== 'completed'
+        hasRemainingWork.value = incompleteSync.value
+        if (incompleteSync.value && status.value === 'completed') status.value = 'remaining_work'
+      }
+      diagnostics.record('sync', 'sync_phase', cancelled ? 'cancelled' : incompleteSync.value ? 'failed' : 'succeeded',
+        correlation, { count, cycle: syncActivity.value.cycle, duration_ms: Date.now() - started },
+        !cancelled && incompleteSync.value ? 'warning' : 'info')
+      if (fullSyncEpoch === epoch) {
+        fullSyncEpoch = undefined
+        syncProgress.value = { phase: '', projectName: '', project: 0, count: 0, step: 0, total: 0 }
+        syncingAll.value = false
+      }
     }
   }
 

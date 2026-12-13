@@ -21,16 +21,17 @@ const kinds: Record<string, string> = {
   'Подтверждение': 'confirm', 'Уведомления': 'notifications',
 }
 
-export function phaseJournal() {
+export function phaseCode(label: string) { return 'phase_' + kinds[label] }
+
+export function phaseJournal(correlation?: string) {
   let start = Date.now()
   let previous: string | undefined
-  let correlation: string | undefined
   return (label?: string, project = 0, step = 0) => {
     const now = Date.now()
     if (previous) diagnostics.record('sync', 'sync_phase', 'phase_end', correlation,
       { target_type: previous, duration_ms: now - start, cycle: syncActivity.value.cycle })
     start = now
-    previous = label && 'phase_' + kinds[label]
+    previous = label && phaseCode(label)
     if (previous) correlation = diagnostics.record('sync', 'sync_phase', 'started', correlation,
       { target_type: previous, project_index: project, step: step + 1 })
   }
