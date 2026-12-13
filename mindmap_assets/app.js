@@ -345,11 +345,13 @@ function migrateFloatingData(data) {
   return data;
 }
 
-function nextFreePosition() {
+function nextFreePosition(kind) {
   const index = mind.freeNodes.length;
+  // Leave room above the root for a wrapped note, even when adding stage branches.
+  const clearance = kind === 'note' ? Math.min(160, mind.container.clientHeight / (2 * mind.scaleVal) - 16) : 80;
   return {
     x: Math.max(160, mind.nodes.offsetWidth / 2 + 180 + index * 24),
-    y: Math.max(100, mind.nodes.offsetHeight / 2 - 80 + index * 44),
+    y: Math.max(100, mind.nodes.offsetHeight / 2 - clearance + index * 44),
   };
 }
 
@@ -359,7 +361,7 @@ function addNativeFreeElement(kind, position = null) {
     id: `nfprogress-free-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     topic: kind === 'note' ? floatingNoteName : floatingNodeName,
     children: [],
-    position: position || nextFreePosition(),
+    position: position || nextFreePosition(kind),
     nfprogressFreeRoot: true,
   };
   if (kind === 'note') node.nfprogressNote = true;
@@ -443,18 +445,22 @@ function installNativeFreeBehavior() {
     const start = { x: event.clientX, y: event.clientY };
     const origin = { ...node.position };
     let moved = false;
+    let position = origin;
     let dropTarget = null;
     const clearDropTarget = () => {
       dropTarget?.classList.remove('nfprogress-drop-target');
       dropTarget = null;
     };
     const move = (moveEvent) => {
+      if (moveEvent.pointerId !== event.pointerId) return;
       const dx = (moveEvent.clientX - start.x) / mind.scaleVal;
       const dy = (moveEvent.clientY - start.y) / mind.scaleVal;
       moved = moved || Math.abs(dx) > 2 || Math.abs(dy) > 2;
-      node.position = { x: origin.x + dx, y: origin.y + dy };
-      main.style.left = `${node.position.x}px`;
-      main.style.top = `${node.position.y}px`;
+      if (!moved) return;
+      // Autosave can run before pointerup. Only preview the drag in the DOM.
+      position = { x: origin.x + dx, y: origin.y + dy };
+      main.style.left = `${position.x}px`;
+      main.style.top = `${position.y}px`;
       clearDropTarget();
       main.style.visibility = 'hidden';
       const hit = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
@@ -475,15 +481,28 @@ function installNativeFreeBehavior() {
       mind.linkDiv();
     };
     const finish = (upEvent) => {
+      if (upEvent.type !== 'blur' && upEvent.pointerId !== event.pointerId) return;
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', finish);
+      document.removeEventListener('pointercancel', finish);
+      window.removeEventListener('blur', finish);
       const target = dropTarget?.nodeObj;
       clearDropTarget();
-      if (moved && target && attachFreeBranch(node, target)) return;
-      if (moved) mind.bus.fire('operation', { name: 'moveFreeNode', obj: node });
+      if (!moved) return;
+      if (upEvent.type !== 'pointerup') {
+        main.style.left = `${origin.x}px`;
+        main.style.top = `${origin.y}px`;
+        mind.linkDiv();
+        return;
+      }
+      node.position = position;
+      if (target && attachFreeBranch(node, target)) return;
+      mind.bus.fire('operation', { name: 'moveFreeNode', obj: node });
     };
     document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', finish, { once: true });
+    document.addEventListener('pointerup', finish);
+    document.addEventListener('pointercancel', finish);
+    window.addEventListener('blur', finish);
   }, true);
 }
 

@@ -232,14 +232,21 @@ try {
     const revised = frame.locator('me-tpc').filter({hasText:'Изменено в списке'}).first()
     await revised.waitFor()
     if (fixture.progressRoundtrip) {
-      // Leave space for the stage branches when this map is combined later.
+      // Cancelling a touch drag must neither move the note nor leave a live pointer handler.
       const bounds = await revised.boundingBox()
       const x = bounds.x + bounds.width/2, y = bounds.y + bounds.height/2
+      const touch = { pointerId: 71, pointerType: 'touch', button: 0, clientX: 100, clientY: 100 }
+      await revised.dispatchEvent('pointerdown', touch)
+      await revised.dispatchEvent('pointermove', {...touch, clientY: 170})
+      assert.ok((await revised.boundingBox()).y > bounds.y + 60)
+      await revised.dispatchEvent('pointercancel', touch)
+      await revised.dispatchEvent('pointermove', {...touch, clientY: 140})
+      assert.equal((await revised.boundingBox()).y, bounds.y)
       await page.mouse.move(x, y)
       await page.mouse.down()
-      await page.mouse.move(x, y - 120, {steps: 10})
+      await page.mouse.move(x - 45, y, {steps: 10})
       await page.mouse.up()
-      assert.ok((await revised.boundingBox()).y < bounds.y - 100)
+      assert.ok((await revised.boundingBox()).x < bounds.x - 40)
       await panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }).waitFor()
       await revised.click()
       assert.equal(await revised.evaluate(el => document.activeElement?.contains(el) && document.hasFocus()), true)
