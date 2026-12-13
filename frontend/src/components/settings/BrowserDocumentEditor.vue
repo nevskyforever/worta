@@ -3,6 +3,7 @@ import { documentViewsKey } from './documentViewState'
 import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import DocumentEditorFrame from '@/components/documents/DocumentEditorFrame.vue'
 import { useLocaleStore } from '@/stores/locale'
+import { documentGoal } from '@/components/documents/documentGoal'
 import { countTextSymbols } from '@/utils/countTextSymbols'
 import { convertProjectUnit } from '@/utils/projectPlanning'
 import { UNIT_FACTORS } from '@/core/projects/units'
@@ -17,6 +18,7 @@ const props = defineProps<{
   entity: Project
   persist: (edit: MaterialEdit) => Promise<boolean | undefined>
   recorded?: boolean
+  exists: boolean
   recordable: boolean
   busy: boolean
   failed: boolean
@@ -55,9 +57,8 @@ const progress = computed(() => {
   return `${locale.formatNumber(units.value, digits.value)} / ${goal === null ? t('Без лимита') : locale.formatNumber(goal, digits.value)} ${locale.formatUnit(unit, goal ?? total)}`
 })
 const today = computed(() => props.entity.today_goal ?? 0)
-const baseline = computed(() => Math.max(0, props.entity.total - props.entity.added_today))
-const percent = computed(() => units.value >= today.value ? 100 :
-  Math.max(0, (units.value - baseline.value) * 100 / Math.max(1e-9, today.value - baseline.value)))
+const hasDocument = computed(() => props.exists || symbols.value > 0)
+const todayProgress = computed(() => documentGoal(props.entity, hasDocument.value ? units.value : null))
 const changed = ref(false)
 const saved = ref(false)
 let timer: number | undefined
@@ -120,11 +121,11 @@ onBeforeUnmount(() => {
 
 <template>
   <DocumentEditorFrame :stage-id="initial.stageId" :title="title" :project-entity="entity"
-    :processing="busy" :can-record-text="recordable && symbols > 0 && Math.abs(units - entity.total) >= 0.009"
+    :processing="busy" :can-record-text="recordable && hasDocument && Math.abs(units - entity.total) >= 0.009"
     :status="busy ? t('Сохраняем…') : failed ? t('Не удалось сохранить изменения.') : recorded ? t('Запись прогресса добавлена.') : saved ? t('Сохранено') : ''"
-    :entity-progress-label="progress" :today-goal-completed="units >= today"
+    :entity-progress-label="progress" :today-goal-completed="todayProgress.completed"
     :today-goal-label="locale.formatNumber(today, digits) + ' ' + locale.formatUnit(entity.unit, today)"
-    :today-goal-progress-percent="percent" :zoom="zoom" :typewriter-mode="typewriter"
+    :today-goal-progress-percent="todayProgress.percent" :zoom="zoom" :typewriter-mode="typewriter"
     @zoom="zoom = Math.min(500, Math.max(70, $event))" @toggle="typewriter = !typewriter"
     @back="back" @record="record" @keydown.ctrl.s.prevent="flush" @keydown.meta.s.prevent="flush">
     <template #actions>

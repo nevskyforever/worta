@@ -219,6 +219,14 @@ def test_web_shop_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
 
 
 @pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_web_cleared_document_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
+    client, engine = cloud_client
+    create_user(engine)
+    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
+    run_browser(client, tmp_path, {"webCreate": True, "clearDocument": True, "expectedProjectName": "Черновик"})
+
+
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
 def test_web_progress_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
     from dataclasses import replace
     client, engine = cloud_client

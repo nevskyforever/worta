@@ -49,7 +49,8 @@ export function workspaceProgress(read: BrowserCloudProjectRead, deviceId: strin
   if (action.document) {
     const doc = read.materials?.documents.find(value => value.stage_id === stageId)
     const symbols = countTextSymbols(doc?.content_json)
-    if (!doc || !symbols || action.total !== (unit === 'author_list'
+    // A confirmed empty manuscript may reduce an existing total to zero.
+    if (!doc || doc.content_json.type !== 'doc' || action.total !== (unit === 'author_list'
       ? symbols / UNIT_FACTORS.author_list : convertUnits(symbols, 'symbols', unit))) invalid()
   }
   const total = symbolTotal(action.total, unit)

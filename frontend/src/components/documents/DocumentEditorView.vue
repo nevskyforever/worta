@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { documentGoal } from './documentGoal'
 import { countTextSymbols } from '@/utils/countTextSymbols'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Editor } from '@tiptap/core'
@@ -127,41 +128,13 @@ const entityProgressLabel = computed(() => {
   const documentValue = textUnits.value ?? 0
   return `${locale.formatNumber(documentValue, entityFractionDigits.value)} / ${goalLabel} ${locale.formatUnit(entity.unit, unitValue)}`
 })
-const todayGoalCurrentValue = computed(() => {
-  const entity = projectEntity.value
-  if (!entity) return 0
-  const unsavedChange = hasRecordableDocument.value
-    ? (textUnits.value ?? entity.total) - entity.total
-    : 0
-  return Math.max(0, entity.added_today + unsavedChange)
-})
-const todayGoalRequired = computed(() => {
-  const entity = projectEntity.value
-  if (!entity) return null
-  if (!canLinkWord) return entity.plan_daily_goal
-  if (entity.today_goal === null) return null
-  return entity.today_goal - Math.max(0, entity.total - entity.added_today)
-})
-const todayGoalCompleted = computed(() => {
-  const target = todayGoalRequired.value
-  if (target === null) return false
-  if (canLinkWord) {
-    const entity = projectEntity.value
-    const projectedTotal = hasRecordableDocument.value ? textUnits.value : entity?.total
-    return projectedTotal != null && projectedTotal + 1e-9 >= (entity?.today_goal ?? Infinity)
-  }
-  return todayGoalCurrentValue.value >= target
-})
+const todayProgress = computed(() => documentGoal(
+  projectEntity.value, hasRecordableDocument.value ? textUnits.value : null, canLinkWord,
+))
 const todayGoalLabel = computed(() => {
   const entity = projectEntity.value
   if (!entity || entity.today_goal === null) return ''
   return `${locale.formatNumber(entity.today_goal, entityFractionDigits.value)} ${locale.formatUnit(entity.unit, entity.today_goal)}`
-})
-const todayGoalProgressPercent = computed(() => {
-  const target = todayGoalRequired.value
-  if (canLinkWord && todayGoalCompleted.value) return 100
-  if (target === null || target <= 0) return 0
-  return Math.min(100, Math.max(0, (todayGoalCurrentValue.value / target) * 100))
 })
 const canRecordText = computed(() => Boolean(
   projectEntity.value
@@ -523,8 +496,8 @@ onBeforeRouteLeave(async () => { saveEditorPosition(); await flushAndRecord() })
 <template>
   <DocumentEditorFrame ref="frame" :stage-id="scope.stageId" :shared-source="sharedSource" :title="title"
     :status="status" :processing="processing" :can-record-text="canRecordText" :project-entity="projectEntity"
-    :entity-progress-label="entityProgressLabel" :today-goal-completed="todayGoalCompleted"
-    :today-goal-label="todayGoalLabel" :today-goal-progress-percent="todayGoalProgressPercent"
+    :entity-progress-label="entityProgressLabel" :today-goal-completed="todayProgress.completed"
+    :today-goal-label="todayGoalLabel" :today-goal-progress-percent="todayProgress.percent"
     :zoom="zoom" :typewriter-mode="typewriterMode" @back="closeEditor" @record="onRecordClick"
     @toggle="toggleTypewriterMode" @zoom="setZoom">
     <template #actions>

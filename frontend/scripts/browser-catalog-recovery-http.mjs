@@ -116,6 +116,7 @@ try {
       await form.locator('[name=no_deadline]').uncheck()
       assert.equal(await form.locator('#project-personal-goal').inputValue(), '2000')
     }
+    if (fixture.clearDocument) await form.locator('#project-work-method').selectOption('app')
     if (fixture.progressRoundtrip) {
       await form.locator('#project-work-method').selectOption('app')
       await form.locator('#project-total').fill('4')
@@ -604,6 +605,37 @@ try {
     await fresh.locator('[data-game-tab="inventory"]').click()
     await fresh.locator('.count-badge').nth(1).waitFor()
     assert.deepEqual(await fresh.locator('.count-badge').allTextContents(), ['×1', '×1'])
+  } else if (fixture.clearDocument) {
+    const { card, id } = await createProject()
+    const panel = await open(card, id)
+    await panel.locator('[data-panel="texts"]').click()
+    const editor = panel.locator('.tiptap')
+    const record = panel.locator('.document-editor-view__actions button').first()
+    await editor.waitFor()
+    assert.equal(await record.isDisabled(), true)
+    for (const text of ['глава', '']) {
+      await editor.click()
+      if (text) await page.keyboard.insertText(text)
+      else {
+        await page.keyboard.press('ControlOrMeta+a')
+        await page.keyboard.press('Backspace')
+      }
+      await panel.locator('.document-editor-view__actions button:enabled').first().waitFor()
+      const pushed = page.waitForResponse(r => r.url().includes('progress_version=1') && r.request().method() === 'POST' && r.ok())
+      await Promise.all([record.click(), pushed]).catch(async cause => {
+        throw new Error('Document length ' + text.length + ' ' + await panel.innerText(), {cause})
+      })
+      await panel.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Запись прогресса добавлена|Progress recording added/}).waitFor()
+      assert.equal(await record.isDisabled(), true)
+    }
+    await context.close()
+    page = await launch(profile + '-cleared', {width:390,height:844})
+    const fresh = await open(await unlock(page), id)
+    const row = fresh.locator('.history-table tr').filter({has:fresh.page().locator('.negative-value')})
+    assert.equal(await row.locator('.negative-value').innerText(), '-5')
+    assert.equal(await row.locator('td').nth(2).innerText(), '0')
+    await fresh.locator('[data-panel="texts"]').click()
+    assert.equal((await fresh.locator('.tiptap').innerText()).trim(), '')
   } else if (fixture.progressRoundtrip) {
     let { card, id } = await createProject()
     await card.locator(`[data-cloud-project-id="${id}"]`).click({button:'right'})

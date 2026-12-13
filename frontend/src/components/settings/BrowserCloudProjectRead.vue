@@ -882,7 +882,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           @save="saveProgress(value, $event)" />
       </template>
       <section v-if="inlineDocument && entity" data-testid="cloud-document-read">
-        <BrowserDocumentEditor :key="selectedStage ?? projectId" :initial="inlineDocument" :entity="entity"
+        <BrowserDocumentEditor :key="selectedStage ?? projectId" :initial="inlineDocument" :entity="entity" :exists="stageDocuments.length > 0"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
           :persist="publish" :busy="publishing || progressSaving" :failed="failed || progressSaveFailed"
           :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method === 'app'"
