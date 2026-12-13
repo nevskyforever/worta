@@ -15,7 +15,10 @@ export async function cloudNotifications(operation: Operation, load: Load, mark:
     ?? registry.projects.find(row => row.state === 'active')
   if (!project) return { unread: [], read: [], unread_count: 0 }
   const feed = await load(project.project_id, operation.signal, 'recovery')
-  const items = feed.notifications ?? []
+  return notificationStatus(operation, feed.notifications ?? [], mark)
+}
+
+export async function notificationStatus(operation: Operation, items: GameNotification[], mark: string[]): Promise<GameNotifications> {
   const receipts = async (ids: string[], write: boolean) => operation.request(token =>
     encryptedSyncV3Api.notificationReceipts(token, ids, write, operation.signal))
   const known = new Set(items.map(item => item.id))

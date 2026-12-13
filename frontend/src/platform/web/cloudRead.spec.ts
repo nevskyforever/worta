@@ -13,7 +13,7 @@ import { ApiError } from '@/api/client'
 import { generateAccountMasterKey, type AccountMasterKey } from '@/crypto'
 import { sealProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
-import { readBrowserCloudProject, readDesktopNotificationFeed } from './cloudRead'
+import { readBrowserCatalog, readBrowserCloudProject, readDesktopNotificationFeed } from './cloudRead'
 const base = vectors[0]!.event as ProjectMetadataEvent
 let amk: AccountMasterKey, active: boolean
 let auth: NormalUserAuthRuntime
@@ -43,6 +43,31 @@ beforeEach(async () => {
   vi.spyOn(encryptedSyncV3Api, 'pull').mockImplementation(async () => ({ protocol_version: 3, encrypted_sync_version: 3, items: structuredClone(rows), next_cursor: high, has_more: false }))
 })
 describe('read-only server Metadata preview', () => {
+  it('starts both checks together and waits for a new pair after replay', async () => {
+    const order: string[] = []
+    const calls = [vi.mocked(encryptedSyncV2Api.capabilities), vi.mocked(cloudProjectsApi.listBootstraps)] as const
+    const mode = calls[0].getMockImplementation()!
+    const registry = calls[1].getMockImplementation()!
+    calls[0].mockImplementation(async (...args) => {
+      order.push('mode')
+      const result = await mode(...args)
+      order.push('mode done')
+      return result
+    })
+    calls[1].mockImplementation(async (...args) => {
+      order.push('registry')
+      return registry(...args)
+    })
+    await read()
+    expect(order).toEqual(['mode', 'registry', 'mode done', 'mode', 'registry', 'mode done'])
+    expect(encryptedSyncV3Api.pull).toHaveBeenCalledOnce()
+  })
+  it('rejects a cutover during replay even when the registry stays unchanged', async () => {
+    vi.mocked(encryptedSyncV2Api.capabilities)
+      .mockResolvedValueOnce({ supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 2 })
+      .mockResolvedValueOnce({ supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 3 })
+    await expect(read()).rejects.toMatchObject({code: 'server_changed'})
+  })
   it('authenticates real AEAD and reuses the shared history reducer without writes/declarations', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
     expect(await read()).toMatchObject({ kind: 'metadata_only', projectId: 'project', metadata: base.metadata, cursor: 1, ready: false, writerAuthorized: false })
@@ -224,4 +249,34 @@ it('opens an authenticated Desktop note cohort preceding metadata and rejects in
   object.ciphertext[0]! ^= 1
   await expect(open()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
   await expect(feed()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+})
+
+it('replays a catalog once, isolates missing tiles and rejects a corrupted account page', async () => {
+  const other = structuredClone(base)
+  other.header = { ...base.header, project_id: 'second', entity_id: 'second', event_id: crypto.randomUUID(),
+    bootstrap_id: crypto.randomUUID(), updated_at: '2026-10-12T10:00:00.000000Z' }
+  other.metadata!.name = 'Second'
+  rows.push(await item(other, 2))
+  high = rows.length
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue({current_cursor: high, projects: [base, other].map(({header}, i) => ({
+    project_id: header.project_id, bootstrap_id: header.bootstrap_id, origin_device_id: header.device_id,
+    state: 'active' as const, initial_event_count: 1, initial_max_server_sequence: i + 1,
+  }))})
+  const history = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: high, has_more: false,
+    items: rows.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  const catalog = () => readBrowserCatalog({auth, deviceId: base.header.device_id, projectIds: ['missing','project','second'],
+    signal: new AbortController().signal, current: () => active, lease: {
+      localAccountId: 'local', canonicalUserId: base.header.account_id, authEpoch: auth.requireContext().authEpoch,
+      keyEpoch: 1, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
+  const results = await catalog()
+  expect(history).toHaveBeenCalledOnce()
+  expect(cloudProjectsApi.listBootstraps).toHaveBeenCalledTimes(2)
+  expect(results.get('missing')).toMatchObject({code: 'project_not_authorized'})
+  expect(results.get('project')).toMatchObject({metadata:base.metadata, updatedAt: base.header.updated_at})
+  expect(results.get('second')).toMatchObject({metadata:other.metadata, updatedAt: other.header.updated_at})
+  rows[1]!.object.ciphertext[0]! ^= 1
+  await expect(catalog()).rejects.toMatchObject({code: 'invalid_encrypted_history'})
 })

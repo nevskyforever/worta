@@ -1146,7 +1146,6 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
       if (!signal.aborted && props.session.status === 'unlocked') {
         displayWebProject(updated)
         progressSaved.value = 'total' in action
-        window.dispatchEvent(new Event('worta-notifications'))
         const entry = recovery.value?.progress?.find(chain => chain.stage_id === stageId)?.entries.at(-1)
         const owner = stageId === null ? snapshotDetail.value?.project
           : snapshotDetail.value?.project.stages.find(stage => stage.id === stageId)

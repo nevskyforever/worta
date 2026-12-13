@@ -12,8 +12,7 @@ import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, ProjectGameEvent } from '@/cloud/gameCodec'
 import { appendInitialDesktopNote, appendWebMaterial, emptyMaterials, resourceDates, type WebMaterials } from './webMaterials'
 import { appendWebStage, type WebStructure } from './webStructure'
-import { cloudProjectsApi } from '@/api/cloudProjects'
-import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
+import { readSyncState } from './syncState'
 import { encryptedSyncV3Api, isAccountItem, parseV3Pull } from '@/api/encryptedSyncV3'
 import { ApiError, ApiResponseTooLargeError } from '@/api/client'
 import type { NormalUserAuthRuntime } from '@/auth/userAuth'
@@ -100,7 +99,19 @@ export async function readDesktopNotificationFeed(input: Pick<ReadInput, 'auth' 
   return { notifications: view.notifications }
 }
 
-async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean): Promise<BrowserCloudProjectRead | EmptyCatalogRead> {
+type CatalogInput = Omit<ReadInput, 'projectId' | 'stageBalance' | 'proposedName' | 'delivery' | 'cacheTransport'>
+  & { projectIds: readonly string[] }
+type CatalogViews = Map<string, BrowserCloudProjectRead | BrowserCloudReadError>
+
+// The history is account-wide. Decrypt it only once for a single catalog
+// render. No projection survives here for a subsequent refresh or write.
+export function readBrowserCatalog(input: CatalogInput): Promise<CatalogViews> {
+  return readVerifiedHistory({ ...input, projectId: null, delivery: 'recovery', cacheTransport: true }, false, input.projectIds)
+}
+
+function readVerifiedHistory(input: ReadInput, notificationOnly: boolean): Promise<BrowserCloudProjectRead | EmptyCatalogRead>
+function readVerifiedHistory(input: ReadInput, notificationOnly: false, batch: readonly string[]): Promise<CatalogViews>
+async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, batch?: readonly string[]): Promise<BrowserCloudProjectRead | EmptyCatalogRead | CatalogViews> {
   const { auth, lease, deviceId, projectId, signal, current } = input
   const context = auth.requireContext()
   const check = () => {
@@ -123,21 +134,29 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
   }
   try {
     check()
-    const mode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
-    if (mode.writer_transport_version !== 3) fail('transport_v3_required')
-    const readRegistry = async () => {
-      const value = await request(token => cloudProjectsApi.listBootstraps(token, signal))
+    const validated = (value: unknown) => {
       try { return validateAccountRegistry(value) } catch { return fail('invalid_server_registry') }
     }
-    const registry = await readRegistry()
-    const selected = registry.projects.find(project => project.project_id === projectId)
-    if (projectId === null ? registry.projects.length || !input.delivery : !selected) fail('project_not_authorized')
-    if (selected && selected.state !== 'active') fail('project_bootstrap_not_active')
+    const { mode, registry: initial } = await readSyncState(request, signal)
+    check()
+    if (mode.writer_transport_version !== 3) fail('transport_v3_required')
+    const registry = validated(initial)
+    const bindings = new Map(registry.projects.map(row => [row.project_id, row]))
+    const select = (id: string) => {
+      const row = bindings.get(id)
+      if (!row) fail('project_not_authorized')
+      if (row.state !== 'active') fail('project_bootstrap_not_active')
+      return row
+    }
+    if (batch) {
+      if (!batch.some(id => bindings.get(id)?.state === 'active')) fail('project_not_authorized')
+    } else if (projectId !== null) select(projectId)
+    else if (registry.projects.length || !input.delivery) fail('project_not_authorized')
     // Bound memory and full-account history work before fetching ciphertext.
     if (registry.current_cursor > ONLINE_EVENT_LIMIT) fail('history_limit')
     const desktopNotes = new Map<string, { count: number; last: number }>()
     const initialSequenceMatches = (id: string) => {
-      const row = registry.projects.find(value => value.project_id === id)
+      const row = bindings.get(id)
       if (!row || row.state !== 'active') return false
       const canReadNative = notificationOnly || row.origin_device_id !== deviceId
       const cohort = desktopNotes.get(id)
@@ -148,7 +167,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
     }
     const materials = new Map<string, WebMaterials>()
     const structures = new Map<string, WebStructure>()
-    let updatedAt = ''
+    const updates = new Map<string, string>()
     const firstSequences = new Map<string, number>()
     const activity = new OnlineProgress()
     const notifications: GameNotification[] = []
@@ -190,11 +209,11 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
               continue
             }
             const e = item.event
-            if (e.project_id === projectId && e.entity_type !== 'project_game') {
+            if ((batch || e.project_id === projectId) && e.entity_type !== 'project_game') {
               const time = canonicalizeSyncTimestamp(e.updated_at)
-              if (time > updatedAt) updatedAt = time
+              if (time > (updates.get(e.project_id) ?? '')) updates.set(e.project_id, time)
             }
-            const binding = registry.projects.find(project => project.project_id === e.project_id)
+            const binding = bindings.get(e.project_id)
             if (!binding || binding.state !== 'active') fail('project_bootstrap_not_active')
             // A Desktop bootstrap can contain authenticated legacy notes before Metadata Create.
             if (e.entity_type === 'note' && e.operation === 'upsert' && !histories.has(e.project_id)) {
@@ -271,7 +290,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
     if (cursor !== registry.current_cursor) fail('history_incomplete')
     for (const [id, value] of structures) {
       const first = histories.get(id)?.[0]?.header
-      const binding = registry.projects.find(project => project.project_id === id)
+      const binding = bindings.get(id)
       if (!first || first.operation !== 'create' || first.device_id !== binding?.origin_device_id
         || !initialSequenceMatches(id) || (value.stages.length > 0 && !histories.get(id)?.at(-1)?.metadata?.stages_enabled)
         || !value.order || value.order.stage_ids?.length !== value.stages.length) fail('unsupported_history_family')
@@ -281,7 +300,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
     }
     const snapshots = new Map<string, ReturnType<typeof metadataImportSnapshot>>()
     for (const [id, history] of histories) {
-      const bootstrap = registry.projects.find(project => project.project_id === id)!
+      const bootstrap = bindings.get(id)!
       try { snapshots.set(id, metadataImportSnapshot(history, bootstrap.bootstrap_id!, id)) }
       catch { fail('metadata_dependency_or_deleted') }
       if (!snapshots.get(id)?.head) fail('metadata_conflict')
@@ -327,30 +346,25 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
           text: '', reward: { kind: 'writing', coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
       }
     }
-    const after = await readRegistry()
-    const afterMode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
+    const { mode: afterMode, registry: final } = await readSyncState(request, signal)
+    const after = validated(final)
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
     check()
-    if (projectId === null) {
+    if (!batch && projectId === null) {
       return { projectId, ...(game ? {game} : {}), catalog: readCatalog(catalogEvents, histories), cursor, catalogEpoch: mode.cutover_epoch, linearAccount: true }
     }
-    if (!selected) fail('project_not_authorized')
     // Check the authenticated heads in this exact save snapshot. The tile
     // list can still be loading or stale after an edit on another device.
     const proposed = input.proposedName
     if (proposed && [...snapshots].some(([id, value]) =>
       id !== proposed.exceptId && value?.metadata?.name === proposed.name.trim())) fail('duplicate_project_name')
-    const snapshot = snapshots.get(projectId)
-    if (!snapshot?.metadata) fail('metadata_missing')
-    // Account rewards may arrive before the corresponding project action.
-    const activityView = activity.view(projectId)
     // Web capture starts with one Metadata Create. A native capture without
     // legacy notes starts with zero events, then publishes the same metadata.
     // The creation event must always come from the registered origin.
     const linear = (id: string) => {
       const chain = histories.get(id)
-      const binding = registry.projects.find(row => row.project_id === id)
+      const binding = bindings.get(id)
       const first = chain?.[0]?.header
       return !!first && initialSequenceMatches(id) && first.operation === 'create'
         && first.device_id === binding?.origin_device_id && first.revision === 1 && first.generation === 1
@@ -361,7 +375,6 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
     const linearAccount = input.delivery === 'recovery' && registry.projects.every(row => linear(row.project_id))
     // Scoped writes pin a verified project head and the entire account cursor.
     // A native reservation with no events cannot be selected or receive ACKs.
-    const native = selected.initial_event_count === 0 || desktopNotes.has(projectId)
     const hasWeb = registry.projects.some(row => row.initial_event_count === 1 && !desktopNotes.has(row.project_id))
     // A browser edit of Desktop metadata is an online-only update. The
     // single-origin native importer cannot consume it (including self echoes).
@@ -376,36 +389,56 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
           && header.parent_event_ids[0] === prior.event_id && header.revision === prior.revision + 1
           && header.generation === prior.generation + 1
       }))
-    const preview = input.delivery === 'recovery' && (hasWeb || multiDevice || (linearAccount && desktopNotes.size > 0) || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId)
-      && registry.projects.every(row => linear(row.project_id) || (
-        row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
-        && !histories.has(row.project_id)))
-    const structure = structures.get(projectId)
-    const contents = materials.get(projectId)
-    if ((contents || structure) && !linearAccount && !preview) fail('unsupported_history_family')
-    return { kind: contents ? 'materials' : structure ? 'structure' : 'metadata_only',
-      ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor, updatedAt,
-      ...(input.delivery === 'recovery' ? { notifications: notifications.reverse().sort((a,b) =>
-        (b.created_at ?? '').localeCompare(a.created_at ?? '')) } : {}),
-      ...(linearAccount ? {linearAccount: true as const, catalogEpoch: mode.cutover_epoch, catalog: readCatalog(catalogEvents, histories)} : {}),
-      ...(linearAccount && native ? {
-        nativeMetadataHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
-      } : {}),
-      ...(contents && (linearAccount || preview) ? { resourceDates: resourceDates(contents.heads) } : {}),
-      // List authenticated documents without declaring a native history ready for scoped writes.
-      ...(contents && (linearAccount || preview) ? { documentIndex: contents.documents.map(({ id, stage_id }) => ({
-        id, stage_id, updated_at: contents.heads.find(head => head.entity_type === 'document' && head.entity_id === id)?.updated_at ?? null,
-      })) } : {}),
-      ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
-        // A native reservation may be published years after the actual creation.
-        ...(native ? { nativeBootstrap: true as const }
-          : { createdAt: histories.get(projectId)![0]!.header.updated_at }),
-        ...(!contents && !structure ? {empty: true as const} : {}),
-      } : {}),
-      ...(preview ? {
-        planHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
-      } : {}),
-      ready: false, declarationAllowed: false, writerAuthorized: false }
+    const canPreview = linearAccount || registry.projects.every(row => linear(row.project_id) || (
+      row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
+      && !histories.has(row.project_id)))
+    const catalog = linearAccount ? readCatalog(catalogEvents, histories) : undefined
+    const feed = notifications.reverse().sort((a,b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+    const projectView = (projectId: string): BrowserCloudProjectRead => {
+      const selected = select(projectId)
+      const snapshot = snapshots.get(projectId)
+      if (!snapshot?.metadata) fail('metadata_missing')
+      // Account rewards may arrive before the corresponding project action.
+      const activityView = activity.view(projectId)
+      const native = selected.initial_event_count === 0 || desktopNotes.has(projectId)
+      const preview = input.delivery === 'recovery' && (hasWeb || multiDevice || (linearAccount && desktopNotes.size > 0)
+        || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId) && canPreview
+      const structure = structures.get(projectId)
+      const contents = materials.get(projectId)
+      if ((contents || structure) && !linearAccount && !preview) fail('unsupported_history_family')
+      return { kind: contents ? 'materials' : structure ? 'structure' : 'metadata_only',
+        ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor, updatedAt: updates.get(projectId) ?? '',
+        ...(input.delivery === 'recovery' ? { notifications: feed } : {}),
+        ...(linearAccount ? {linearAccount: true as const, catalogEpoch: mode.cutover_epoch, catalog: catalog!} : {}),
+        ...(linearAccount && native ? {
+          nativeMetadataHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
+        } : {}),
+        ...(contents && (linearAccount || preview) ? { resourceDates: resourceDates(contents.heads) } : {}),
+        // List authenticated documents without declaring a native history ready for scoped writes.
+        ...(contents && (linearAccount || preview) ? { documentIndex: contents.documents.map(({ id, stage_id }) => ({
+          id, stage_id, updated_at: contents.heads.find(head => head.entity_type === 'document' && head.entity_id === id)?.updated_at ?? null,
+        })) } : {}),
+        ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
+          // A native reservation may be published years after the actual creation.
+          ...(native ? { nativeBootstrap: true as const }
+            : { createdAt: histories.get(projectId)![0]!.header.updated_at }),
+          ...(!contents && !structure ? {empty: true as const} : {}),
+        } : {}),
+        ...(preview ? {
+          planHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
+        } : {}),
+        ready: false, declarationAllowed: false, writerAuthorized: false }
+    }
+    if (!batch) return projectView(projectId!)
+    const views: CatalogViews = new Map()
+    for (const id of batch) {
+      try { views.set(id, projectView(id)) }
+      catch (error) {
+        if (!(error instanceof BrowserCloudReadError)) throw error
+        views.set(id, error)
+      }
+    }
+    return views
   } catch (error) {
     check()
     // A malformed response must never make the next online retry sticky.

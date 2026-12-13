@@ -9,8 +9,7 @@ import { readReplayStages } from './replayStageView'
 import { validateStageHead } from './stageRecords'
 import { validateStageOrderHead } from './stageOrderRecords'
 import type { StructuralEvent } from '@/cloud/stageCodec'
-import { cloudProjectsApi } from '@/api/cloudProjects'
-import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
+import { readSyncState } from './syncState'
 import { encryptedSyncV3Api, type V3Descriptor } from '@/api/encryptedSyncV3'
 import { ApiError, ApiResponseTooLargeError } from '@/api/client'
 import type { NormalUserAuthRuntime } from '@/auth/userAuth'
@@ -70,9 +69,12 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
   let storage: Awaited<ReturnType<typeof openBrowserReplayStorage>> | undefined
   try {
     check()
-    const mode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
-    const registry = await request(token => cloudProjectsApi.listBootstraps(token, signal))
-    const anchor = replayAnchor(registry, mode)
+    const readAnchor = async () => {
+      const { registry, mode } = await readSyncState(request, signal)
+      check()
+      return replayAnchor(registry, mode)
+    }
+    const anchor = await readAnchor()
     storage = await (input.openStorage ?? openBrowserReplayStorage)(scope, signal, () => {
       try { check(); return true } catch { return false }
     })
@@ -100,9 +102,7 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
           }
           offset = page.next_cursor
         }
-        const afterRegistry = await request(token => cloudProjectsApi.listBootstraps(token, signal))
-        const afterMode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
-        if (!replaySame(replayAnchor(afterRegistry, afterMode), anchor) || !replaySame(await storage.read(), previous)) fail('server_changed')
+        if (!replaySame(await readAnchor(), anchor) || !replaySame(await storage.read(), previous)) fail('server_changed')
         // Admit bounded peer Content continuations or one verified StageOrder update.
         // Owner application still produces the authoritative proofs.
         const raw = await request(token => encryptedSyncV3Api.recoveryRaw(token, prior.receive_cursor, REPLAY_LIMITS.page,
@@ -260,9 +260,7 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
           }
         }); check()
         const server = async () => {
-          const freshRegistry = await request(token => cloudProjectsApi.listBootstraps(token, signal))
-          const freshMode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
-          if (!replaySame(replayAnchor(freshRegistry, freshMode), anchor)) fail('server_changed')
+          if (!replaySame(await readAnchor(), anchor)) fail('server_changed')
           const fresh = await request(token => encryptedSyncV3Api.recoveryRaw(token, prior.receive_cursor, REPLAY_LIMITS.page,
             anchor.registry.current_cursor, anchor.transport.cutover_epoch, signal))
           if (!replaySame(JSON.parse(fresh), JSON.parse(raw))) fail('server_changed')
@@ -306,9 +304,7 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
       since = page.next_cursor; more = page.has_more
     }
     if (since !== anchor.registry.current_cursor || snapshot.manifest!.receive_cursor !== since) fail('history_incomplete')
-    const afterRegistry = await request(token => cloudProjectsApi.listBootstraps(token, signal))
-    const afterMode = await request(token => encryptedSyncV2Api.capabilities(token, signal))
-    if (!replaySame(replayAnchor(afterRegistry, afterMode), anchor)) fail('server_changed')
+    if (!replaySame(await readAnchor(), anchor)) fail('server_changed')
     check(); snapshot = await storage.finish(snapshot); check()
     const result = await consume(storage, snapshot); check(); return result
   } catch (error) {

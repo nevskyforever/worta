@@ -10,7 +10,7 @@ import { encryptProjectCover } from '@/cloud/projectCoverCrypto'
 import { createCoverReference, authenticateCoverReference, type ProjectCoverReference } from '@/cloud/projectCoverReference'
 import { blobToDataUrl, projectCoverDataUrlToBytes } from '@/components/projects/projectCoverPreparation'
 import { planCompletion, planWriting, sealAction, sealCredit } from './writingReward'
-import { cloudNotifications } from '@/cloud/notificationHistory'
+import { cloudNotifications, notificationStatus } from '@/cloud/notificationHistory'
 import type { GameNotifications } from '@/types/game'
 import { browserAuthApi } from '@/api/userAuth'
 import { deviceTrust, forgetDevice } from './deviceTrust'
@@ -63,7 +63,7 @@ import type { BrowserLocalDocumentsRuntime } from './localDocuments'
 import type { BrowserSyncScope } from './syncDurability'
 import { createCloudProjectMetadata, projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
 import { canonical, sealProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
-import { readBrowserCloudProject, BrowserCloudReadError, FolderRevisionConflict, MaterialRevisionConflict, type BrowserCloudProjectRead, type EmptyCatalogRead } from './cloudRead'
+import { readBrowserCatalog, readBrowserCloudProject, BrowserCloudReadError, FolderRevisionConflict, MaterialRevisionConflict, type BrowserCloudProjectRead, type EmptyCatalogRead } from './cloudRead'
 import { generateAccountMasterKey, generateRecoveryKey } from '@/crypto/keys'
 import { wrapAmkWithPassphrase, wrapAmkWithRecoveryKey } from '@/crypto/wrapping'
 import { encodeBase64Url } from '@/api/base64url'
@@ -190,6 +190,15 @@ export class BrowserCloudAccountSession {
         return url
       } finally { jpeg.fill(0) }
     })
+  }
+
+  async readCatalogProjects(projectIds: readonly string[], signal: AbortSignal) {
+    const operation = this.unlockedSync(signal)
+    return this.journal.run('sync', 'load', () => readBrowserCatalog({
+      auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
+      projectIds: [...projectIds], signal: operation.signal,
+      current: () => !this.disposed && operation.lease.isCurrent(),
+    }))
   }
 
   async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery' | 'cached-recovery', stageBalance = false,
@@ -340,8 +349,13 @@ export class BrowserCloudAccountSession {
     return (await check()).ready
   }
 
+  // The synchronous refresh listener can consume the just-verified feed.
+  // Never send plaintext with the DOM event or retain it for another refresh.
+  private progressFeed?: BrowserCloudProjectRead['notifications']
+
   async notifications(signal: AbortSignal, mark: string[] = []): Promise<GameNotifications> {
     const operation = this.unlockedSync(signal)
+    if (!mark.length && this.progressFeed) return notificationStatus(operation, this.progressFeed, [])
     return cloudNotifications(operation, (id, active, delivery) => this.readCloudProject(id, active, mark.length ? delivery : 'cached-recovery'), mark)
   }
 
@@ -912,12 +926,19 @@ export class BrowserCloudAccountSession {
     action: ProgressAction, signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
     action = structuredClone(action)
-    const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
+    // Only read-only requests may overlap. Declare a missing reader only
+    // after verifying the project, cursor and progress parent.
+    const [current, ready, preferences] = await Promise.all([
+      this.readCloudProject(projectId, operation.signal, 'recovery'),
+      operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal)),
+      'remove' in action ? undefined : this.preferences(operation.signal),
+    ])
+    operation.check()
     const head = current.planHead
     if (!head || current.cursor !== cursor || (current.progress?.find(chain => chain.stage_id === stageId)?.event_id ?? null) !== parentId
-      || !await this.progressWriteReady(operation.signal)) throw new BrowserCloudReadError('server_changed')
+      || (!ready && !await this.progressWriteReady(operation.signal))) throw new BrowserCloudReadError('server_changed')
     if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
-    const settings = 'remove' in action ? undefined : (await this.preferences(operation.signal)).values
+    const settings = preferences?.values
     const event = workspaceProgress(current, operation.scope.deviceId, stageId, action, crypto.randomUUID(),
       undefined, settings?.start_day_time)
     const plan = settings?.game_mode === false ? null
@@ -948,6 +969,11 @@ export class BrowserCloudAccountSession {
       || !replaySame(verified.progressHeads?.find(row => row.header.stage_id === stageId), plan?.facts.at(-1) ?? event)
       || plan && (!replaySame(verified.game?.head, plan.credits.at(-1)!.header) || !replaySame(verified.game?.state, plan.state)))
       throw new BrowserCloudReadError('server_changed')
+    if (typeof window !== 'undefined') {
+      this.progressFeed = verified.notifications
+      try { window.dispatchEvent(new Event('worta-notifications')) }
+      finally { this.progressFeed = undefined }
+    }
     return verified
   }
 
