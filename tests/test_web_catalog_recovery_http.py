@@ -315,7 +315,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': device, 'since': 0,
     }).json()['items']
     if opening:
-        assert [row['event']['entity_type'] for row in page] == ['project_metadata', 'progress']
+        assert [row['event']['entity_type'] for row in page] == ['project_metadata', 'progress'] * 2
     elif growth:
         assert [row['event']['entity_type'] for row in page] == ['project_metadata']
     elif catalog_roundtrip:
@@ -353,7 +353,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         (tmp_path / 'catalog-reply').mkdir()
         run_browser(client, tmp_path / 'catalog-reply', {'catalogReply': True, 'expectedProjectName': 'Web novel'})
         return
-    for cursor, item in enumerate(page[:1] if opening else page):
+    for cursor, item in enumerate(page):
         row = dict(item['event'])
         kind = row['entity_type']
         owner = {'project_metadata': 'metadata_authority', 'stage': 'structural', 'stage_order': 'structural',
@@ -368,13 +368,15 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
             bridge(owner, 'persist', command=command)
             bridge(owner, 'apply', event_id=row['event_id'], opened=opened)
             bridge(owner, 'advance')
+        elif kind == 'progress':
+            assert bridge(owner, 'receive', command=command, opened=opened) == 'applied'
+            total, _, entries = progress.totals(db)
+            assert total == (321 if cursor == 1 else 654) and entries == []
         else:
             bridge(owner, 'receive', command=command, opened=opened)
     if opening:
-        monkeypatch.setattr(progress, 'PROJECT_ID', project)
-        assert progress.receive(client, tmp_path, token, db, identity, user, amk) == ['applied']
-        total, _, entries = progress.totals(db)
-        assert total == 321 and entries == []
+        with sqlite3.connect(db) as connection:
+            assert connection.execute('SELECT name FROM projects WHERE id=?', (project,)).fetchone() == ('New title',)
         return
     if growth:
         import test_cloud_c18_game_acceptance as games

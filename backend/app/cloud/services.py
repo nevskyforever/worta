@@ -917,7 +917,11 @@ class SyncService:
                 if creating and (progress.project_id != edit_items[0].event.project_id
                                  or progress.entity_id != 'project' or progress.revision != 1):
                     raise SyncProtocolError('workspace_scope_invalid', 'Expected project opening balance.', 422)
-                if structure:
+                if structure and progress.entity_id == 'project':
+                    if (len(edit_items) != 1 or edit_items[0].event.entity_type != 'project_metadata'
+                            or edit_items[0].event.revision < 2 or edit_items[0].event.project_id != progress.project_id):
+                        raise SyncProtocolError('workspace_scope_invalid', 'Expected matching project edit.', 422)
+                elif structure:
                     stages = [row.event for row in edit_items if row.event.entity_type == 'stage']
                     if (len(stages) != 1 or progress.project_id != stages[0].project_id
                             or progress.entity_id != 'stage:' + stages[0].entity_id

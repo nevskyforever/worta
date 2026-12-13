@@ -309,9 +309,11 @@ async function refreshPlan(updated: BrowserCloudProjectRead) {
   if (props.session.status === 'unlocked' && !disposed) emit('updated', updated)
 }
 const planDraft = ref<string | null>(null)
+let balanceEventId: string
 function editPlan() {
   if (!canEditPlan.value || !writable.value.stage) return
   duplicateName.value = false
+  balanceEventId = crypto.randomUUID()
   planDraft.value = crypto.randomUUID()
   failed.value = false
 }
@@ -375,19 +377,16 @@ async function publishPlan(patch: ProjectUpdate, eventId = planDraft.value) {
   if (duplicateName.value) return
   publishing.value = true; failed.value = false
   try {
-    let updated = await props.session.updateWebProject(props.projectId, planRead.value.cursor, eventId, patch.name ?? prior.name,
+    const updated = await props.session.updateWebProject(props.projectId, planRead.value.cursor, eventId, patch.name ?? prior.name,
       { unit: (patch.unit ?? prior.unit) as import('@/platform/web/cloudProjectMetadataCreate').CloudProjectPlan['unit'],
         deadline: patch.deadline === undefined ? prior.deadline : patch.deadline,
         goal: patch.infinite ? null : patch.goal ?? prior.goal, personal_goal: patch.personal_goal ?? prior.personal_goal,
         work_method: patch.work_method === 'sync' ? undefined : patch.work_method, stages_enabled: patch.stages_enabled,
         streak_enabled: patch.streak_enabled, auto_freeze: patch.auto_freeze,
-        combine_stage_mindmaps: patch.combine_stage_mindmaps ?? (patch.stages_enabled === false ? false : undefined) }, signal, undefined, patch.cover_image)
+        combine_stage_mindmaps: patch.combine_stage_mindmaps ?? (patch.stages_enabled === false ? false : undefined) }, signal, undefined, patch.cover_image,
+      patch.total === undefined ? undefined : { total: patch.total, eventId: balanceEventId })
     if (!signal.aborted && patch.cover_image && updated.metadata.cover_reference)
       emit('cover', props.projectId, updated.metadata.cover_reference.blob_id, patch.cover_image)
-    if (!updated.nativeMetadataHead && patch.total !== undefined && !current.value?.entries.length) {
-      updated = await props.session.saveWebProgress(props.projectId, null, updated.cursor,
-        current.value?.event_id ?? null, {total: patch.total}, signal, true)
-    }
     if (signal.aborted || props.session.status !== 'unlocked') return
     await refreshPlan(updated)
     planDraft.value = null

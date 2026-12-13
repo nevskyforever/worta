@@ -525,6 +525,30 @@ try {
     const panel = await open(card, id)
     if (fixture.opening || fixture.catalogRoundtrip || fixture.growth) {
       await panel.getByTestId('edit-project').waitFor()
+      if (fixture.opening) {
+        await panel.getByTestId('edit-project').click()
+        const edit = page.locator('#project-edit-form')
+        assert.equal(await edit.locator('#edit-project-total').inputValue(), '321')
+        await edit.locator('#edit-project-total').fill('654')
+        await edit.locator('#edit-project-name').fill('New title')
+        await page.evaluate(() => {
+          const fetch = window.fetch
+          window.fetch = async (...args) => {
+            const response = await fetch(...args)
+            if (response.ok && response.url.includes('/workspace/push?')) {
+              window.fetch = fetch
+              throw new TypeError('Edit confirmation lost')
+            }
+            return response
+          }
+        })
+        const submit = page.locator('button[form="project-edit-form"]')
+        await submit.click()
+        await edit.locator('.workspace-form-error').waitFor()
+        await submit.click()
+        await edit.waitFor({state:'hidden'})
+        await panel.getByRole('heading', {name:'New title'}).waitFor()
+      }
     } else if (fixture.mapRoundtrip) {
       await panel.locator('[data-panel="notes"]').click()
       await panel.locator('.workspace-tabs button:last-child').click()
@@ -995,11 +1019,29 @@ try {
     await capture('edit-project')
     assert.equal(await edit.locator('#edit-project-total').inputValue(), '4')
     await edit.locator('#edit-project-goal').fill('51000')
+    await edit.locator('#edit-project-total').fill('7')
+    let staleBalance, wrongOwner
+    await page.route('**/workspace/push?*', async route => {
+      const url = new URL(route.request().url())
+      url.searchParams.set('progress_parent', '11111111-1111-4111-8111-111111111111')
+      staleBalance = (await route.fetch({url:url.href})).status()
+      const body = route.request().postDataJSON()
+      if (body.items[1]) {
+        body.items[1].event.project_id = 'other'
+        wrongOwner = (await route.fetch({postData:body})).status()
+      }
+      await route.continue()
+    }, {times:1})
+    const update = page.waitForResponse('**/workspace/push?*')
     await page.locator('button[form="project-edit-form"]').click()
+    const edited = await update
+    assert.deepEqual(edited.request().postDataJSON().items.map(i => i.event.entity_type), ['project_metadata','progress'])
+    assert.deepEqual([staleBalance, wrongOwner, edited.status()], [409,422,200])
     await edit.waitFor({state:'hidden'})
     await page.keyboard.press('Control+e')
     await edit.waitFor()
     assert.equal(await edit.locator('#edit-project-goal').inputValue(), '51000')
+    assert.equal(await edit.locator('#edit-project-total').inputValue(), '7')
     await edit.locator('#edit-project-name').fill('Отмена')
     await page.locator('.workspace-dialog-modal ion-footer button').first().click()
     await edit.waitFor({state:'hidden'})
