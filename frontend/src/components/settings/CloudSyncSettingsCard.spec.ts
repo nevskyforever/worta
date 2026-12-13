@@ -185,3 +185,31 @@ describe('CloudSyncSettingsCard', () => {
     wrapper.unmount()
   })
 })
+
+it('shows only project and phase during sync, and sends remember consent', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const instance = runtime()
+  configureCloudSessionRuntimeFactoryForTests(() => instance)
+  const cloud = useCloudSessionStore(); cloud.initialize()
+  const wrapper = mount(CloudSyncSettingsCard, {
+    global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+  })
+  await wrapper.get('input[autocomplete="username"]').setValue('normal-user')
+  await wrapper.get('input[autocomplete="current-password"]').setValue('account-password')
+  await wrapper.get('.remember input').setValue(true)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(instance.login).toHaveBeenCalledWith('normal-user', 'account-password', true)
+  cloud.syncingAll = true
+  cloud.syncProgress = { projectName:'Роман', project:1, count:3, phase:'Карты', step:5, total:25 }
+  await flushPromises()
+  const progress = wrapper.get('[data-testid="sync-progress"]')
+  expect(progress.text()).toContain('Роман')
+  expect(progress.text()).toContain('Карты')
+  expect(progress.text()).not.toContain('Цикл')
+  expect((progress.get('progress').element as HTMLProgressElement).value).toBe(5)
+  cloud.syncProgress = { ...cloud.syncProgress, project:0, phase:'Уведомления' }
+  await flushPromises()
+  expect(progress.text()).toBe('Уведомления')
+  wrapper.unmount()
+})

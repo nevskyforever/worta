@@ -116,3 +116,36 @@ it('renews remembered access once and refuses a cookie belonging to another acco
     vi.useRealTimers()
   }
 })
+
+it('restores a desktop login with a rotated refresh credential and clears it on logout', async () => {
+  const account = user('00000000-0000-0000-0000-000000000101', 'writer')
+  const api = transport([account, account, account])
+  let saved: { userId: string; token: string } | null = null
+  const vault = {
+    enabled: () => !!saved, load: async () => saved,
+    save: async (userId: string, token: string) => { saved = { userId, token } },
+    clear: async () => { saved = null },
+  }
+  await new NormalUserAuthRuntime(api, vault).login('writer', 'secret', true)
+  expect(saved).toEqual({ userId: account.id, token: 'refresh-0' })
+  const restored = new NormalUserAuthRuntime(api, vault)
+  expect(await restored.restoreDesktop()).toMatchObject({ userId: account.id })
+  expect(saved).toEqual({ userId: account.id, token: 'refresh-r-1' })
+  expect(api.login).toHaveBeenCalledTimes(1)
+  await restored.logout()
+  expect(await new NormalUserAuthRuntime(api, vault).restoreDesktop()).toBeNull()
+  await restored.login('writer', 'secret')
+  expect(saved).toBeNull()
+})
+
+it('rejects a desktop replacement belonging to a different account', async () => {
+  const vault = {
+    enabled: () => true, load: async () => ({userId:'previous',token:'saved'}),
+    save: vi.fn(), clear: vi.fn(),
+  }
+  const auth = new NormalUserAuthRuntime(transport([user('00000000-0000-0000-0000-000000000101','other')]), vault)
+  await expect(auth.restoreDesktop()).rejects.toThrow()
+  expect(vault.save).not.toHaveBeenCalled()
+  expect(vault.clear).toHaveBeenCalledOnce()
+  expect(auth.state).toBe('unauthenticated')
+})

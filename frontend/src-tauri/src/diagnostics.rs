@@ -19,6 +19,7 @@ const SUBSYSTEMS: &[&str] = &[
     "developer",
 ];
 const OPERATIONS: &[&str] = &[
+    "sync_phase",
     "runtime_start",
     "sync_cycle",
     "retry",
@@ -57,6 +58,7 @@ const OPERATIONS: &[&str] = &[
     "clear",
 ];
 const EVENT_CODES: &[&str] = &[
+    "phase_end",
     "requested",
     "started",
     "succeeded",
@@ -74,6 +76,57 @@ const EVENT_CODES: &[&str] = &[
     "ack_result",
 ];
 const SAFE_CODES: &[&str] = &[
+    "v3_preflight",
+    "v3_register_device",
+    "v3_declare_note_readers",
+    "v3_declare_progress_readers",
+    "v3_declare_game_readers",
+    "v3_declare_document_readers",
+    "v3_declare_map_readers",
+    "v3_seal_notes",
+    "v3_seal_metadata",
+    "v3_seal_structure",
+    "v3_seal_catalog",
+    "v3_seal_content_notes",
+    "v3_seal_progress",
+    "v3_seal_game",
+    "v3_seal_documents",
+    "v3_seal_maps",
+    "v3_upload_notes",
+    "v3_upload_resolutions",
+    "v3_upload_metadata",
+    "v3_upload_structure",
+    "v3_upload_catalog",
+    "v3_upload_content_notes",
+    "v3_upload_progress",
+    "v3_upload_game",
+    "v3_upload_documents",
+    "v3_upload_maps",
+    "v3_pull_v3",
+    "v3_apply_notes",
+    "v3_apply_metadata",
+    "v3_apply_structure",
+    "v3_apply_content_notes",
+    "v3_apply_account",
+    "v3_apply_maps",
+    "v3_apply_documents",
+    "v3_apply_progress",
+    "v3_apply_game",
+    "v3_ack_v3",
+    "phase_prepare",
+    "phase_preferences",
+    "phase_transport",
+    "phase_metadata",
+    "phase_structure",
+    "phase_cover",
+    "phase_progress",
+    "phase_documents",
+    "phase_maps",
+    "phase_notes",
+    "phase_catalog",
+    "phase_game",
+    "phase_confirm",
+    "phase_notifications",
     "compression_unsupported",
     "compression_invalid_stream",
     "compression_input_limit",
@@ -296,8 +349,10 @@ fn sanitize(db: &Connection, raw: &Value) -> Option<Value> {
     if let Some(input) = raw["context"].as_object() {
         for (k, v) in input {
             let keep = match k.as_str() {
-                "count" | "applied" | "conflicts" | "orphans" | "pending" | "duration_ms"
-                | "http_status" => v.as_u64().is_some_and(|n| n <= 1_000_000_000),
+                "project_index" | "step" | "cycle" | "count" | "applied" | "conflicts"
+                | "orphans" | "pending" | "duration_ms" | "http_status" => {
+                    v.as_u64().is_some_and(|n| n <= 1_000_000_000)
+                }
                 "retry" | "supported" => v.is_boolean(),
                 "status" | "error_code" | "error_class" | "target_type" => allowed(v, SAFE_CODES),
                 _ => false,

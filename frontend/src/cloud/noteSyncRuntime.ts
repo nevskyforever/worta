@@ -1,3 +1,4 @@
+import { desktopSession } from '@/auth/desktopSession'
 import { syncDesktopPreferences, PreferenceConflict, type PreferenceChoice } from './desktopPreferences'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import {ProgressSyncRuntime,type ProgressAuthorityView,type ProgressDecision} from './progressSyncRuntime'
@@ -132,7 +133,7 @@ export class NoteSyncRuntime {
   private disposed = false
 
   constructor(dependencies: NoteSyncRuntimeDependencies = {}) {
-    this.auth = dependencies.auth ?? new NormalUserAuthRuntime()
+    this.auth = dependencies.auth ?? new NormalUserAuthRuntime(undefined, desktopSession)
     this.identityRepository = dependencies.identityRepository ?? new SQLiteCloudIdentityRepository()
     const bindingRepository = dependencies.bindingRepository ?? new SQLiteCloudAccountBindingRepository()
     this.bindings = dependencies.bindings ?? new AuthoritativeAccountBinding(this.auth, bindingRepository)
@@ -150,9 +151,16 @@ export class NoteSyncRuntime {
     this.catalog = composition.catalog
   }
 
-  async login(username: string, password: string): Promise<NoteSyncRuntimeLoginResult> {
+  async restoreDesktop(): Promise<NoteSyncRuntimeLoginResult | null> {
     this.assertNotDisposed()
-    const context = await this.auth.login(username, password)
+    const context = await this.auth.restoreDesktop()
+    if (!context) return null
+    return { context, identity: await this.provisionFor(context) }
+  }
+
+  async login(username: string, password: string, remember = false): Promise<NoteSyncRuntimeLoginResult> {
+    this.assertNotDisposed()
+    const context = await this.auth.login(username, password, remember)
     const identity = await this.provisionFor(context)
     return { context, identity }
   }

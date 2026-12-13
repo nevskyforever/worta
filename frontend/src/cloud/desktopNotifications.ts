@@ -4,7 +4,7 @@ import type { GameNotifications } from '@/types/game'
 // Never send native notification identifiers to the server. They may contain
 // local domain event keys and belong to the offline profile.
 export function desktopNotifications(load: (signal: AbortSignal, mark: string[]) => Promise<GameNotifications>) {
-  return async (signal: AbortSignal, mark: string[] = []): Promise<GameNotifications> => {
+  return async (signal: AbortSignal, mark: string[] = [], strict = false): Promise<GameNotifications> => {
     const remoteIds = mark.filter(id => id.startsWith('cloud:')).map(id => id.slice(6))
     const localIds = mark.filter(id => !id.startsWith('cloud:')).map(id => id.startsWith('local:') ? id.slice(6) : id)
     let local = await gameApi.notifications(signal)
@@ -16,7 +16,7 @@ export function desktopNotifications(load: (signal: AbortSignal, mark: string[])
     try {
       remote = await load(signal, remoteIds)
     } catch (error) {
-      if (remoteIds.length || signal.aborted) throw error
+      if (strict || remoteIds.length || signal.aborted) throw error
       remote = { read: [], unread: [], unread_count: 0 }
     }
     const merge = (section: 'read' | 'unread') => [

@@ -1,3 +1,7 @@
+import { desktopNotifications } from '@/cloud/desktopNotifications'
+import { useNotificationsStore } from '@/stores/notifications'
+import { phaseJournal, startCycle, reportStage, syncActivity } from '@/cloud/syncActivity'
+import { desktopSession } from '@/auth/desktopSession'
 import type { CoverAuthorityStatus } from '@/cloud/projectMetadataMigrationRuntime'
 import type {ProgressAuthorityView,ProgressDecision} from '@/cloud/progressSyncRuntime'
 import type {GameAuthorityView,GameDecision,GameCompensation} from '@/cloud/gameSyncRuntime'
@@ -94,7 +98,8 @@ export interface CloudSessionRuntime {
   beginProgressMigration?(projectId:string):Promise<ProgressAuthorityView>
   chooseProgressHistory?(decision:ProgressDecision):Promise<string>
 
-  login(username: string, password: string): Promise<{ context: { username: string; canAdminister?: boolean } }>
+  restoreDesktop?(): Promise<{ context: { username: string; canAdminister?: boolean } } | null>
+  login(username: string, password: string, remember?: boolean): Promise<{ context: { username: string; canAdminister?: boolean } }>
   cryptoRecord(): Promise<CurrentUserCryptoRecord>
   beginCryptoProvisioning(encryptionPassword: string): Promise<PendingAccountCryptoProvisioning>
   submitCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord>
@@ -363,10 +368,13 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       // Login awaits registration and reports failures through the existing status.
       void noteListener.catch(() => undefined)
     }
-    if (status.value === 'unavailable') status.value = 'logged_out'
+    if (status.value === 'unavailable') {
+      status.value = 'logged_out'
+      if (runtime.restoreDesktop && desktopSession.enabled()) void login('', '', false, true).catch(() => undefined)
+    }
   }
 
-  async function login(accountUsername: string, accountPassword: string): Promise<void> {
+  async function login(accountUsername: string, accountPassword: string, remember = false, restoring = false): Promise<void> {
     cancelPreferences()
     const activeRuntime = requireRuntime()
     const epoch = ++lifecycleEpoch
@@ -381,7 +389,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     try {
       if (noteListener) await noteListener
       if (!current(epoch)) return
-      const result = await activeRuntime.login(accountUsername, accountPassword)
+      const result = restoring ? await activeRuntime.restoreDesktop!()
+        : remember ? await activeRuntime.login(accountUsername, accountPassword, true)
+          : await activeRuntime.login(accountUsername, accountPassword)
+      if (!result) return
       if (!current(epoch)) return
       canAdminister.value = result.context.canAdminister === true
       username.value = result.context.username
@@ -391,6 +402,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       status.value = record.provisioned ? 'key_locked' : 'provisioning'
     } catch (error) {
       setFailure(error, epoch)
+      if (current(epoch) && !authenticated.value) status.value = 'logged_out'
       throw error
     } finally {
       if (current(epoch)) busy.value = false
@@ -486,6 +498,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     if (syncFlight?.epoch === epoch) return syncFlight.promise
     const recoveryToken = recoveryGeneration
     const previousProject = projectFlight?.epoch === epoch ? projectFlight.promise : null
+    startCycle(syncingAll.value)
     status.value = 'syncing'
     errorMessage.value = null
     let promise!: Promise<void>
@@ -500,7 +513,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
         const result = await diagnostics.run('sync', 'sync_cycle', async correlation => {
           const result = await operation()
-          diagnostics.record('sync', 'sync_cycle', 'sync_result', correlation, { count: result.blocked.length, pending: result.errors.length, retry: result.hasRemainingWork }, result.blocked.length || result.errors.length ? 'warning' : 'info')
+          diagnostics.record('sync', 'sync_cycle', 'sync_result', correlation, { duration_ms: Date.now() - syncActivity.value.started, cycle: syncActivity.value.cycle, count: result.blocked.length, pending: result.errors.length, retry: result.hasRemainingWork }, result.blocked.length || result.errors.length ? 'warning' : 'info')
           if (result.transport_version === 3) {
             diagnostics.record('sync', 'sync_cycle', 'pull_result', correlation, { count: result.cycle.pulled.reduce((sum, page) => sum + page.new_events, 0) })
             diagnostics.record('sync', 'sync_cycle', 'upload_result', correlation, { count: result.cycle.noteUploaded + result.cycle.resolutionUploaded + result.cycle.metadataUploaded })
@@ -548,7 +561,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
         throw error
       } finally {
-        if (syncFlight?.promise === promise) syncFlight = null
+        if (syncFlight?.promise === promise) { syncFlight = null; reportStage('') }
       }
     })
     syncFlight = { epoch, promise }
@@ -1028,6 +1041,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     })
   }
 
+  const syncProgress = ref({ phase: '', projectName: '', project: 0, count: 0, step: 0, total: 0 })
   const syncingAll = ref(false)
   const incompleteSync = ref(false)
 
@@ -1035,6 +1049,16 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     if (syncingAll.value || busy.value || !unlocked) return
     const epoch = lifecycleEpoch
     const runtime = requireRuntime()
+    syncActivity.value = { stage: '', cycle: 0, started: Date.now() }
+    const logPhase = phaseJournal()
+    let count = 0
+    let ids: string[] = []
+    function phase(label: string, project = 0, step = 0) {
+      logPhase(label, project, step)
+      const projectName = project ? projects.value.find(p => p.projectId === ids[project - 1])?.name ?? '' : ''
+      syncProgress.value = { phase: label, projectName, project, count, step, total: count ? count * 7 + (runtime.notificationHistory ? 4 : 3) : 0 }
+    }
+    phase('Синхронизация')
     syncingAll.value = true
     incompleteSync.value = false
     const selected = () => projects.value.filter(p => p.origin === 'local' && p.status === 'initial_sync_completed')
@@ -1052,9 +1076,11 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     try {
       await retry()
       check()
+      phase('Настройки')
       await syncPreferences()
       check()
       if (!canRunCycle.value || !selected().length) return
+      phase('Проекты')
       const mode = await runtime.metadataTransportMode()
       check()
       if (mode === 1) await prepareMetadataTransport()
@@ -1065,9 +1091,11 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       check()
       await retry()
       check()
-      const ids = selected().filter(p => p.mode !== 'import_remote').map(p => p.projectId)
+      ids = selected().filter(p => p.mode !== 'import_remote').map(p => p.projectId)
+      count = ids.length
       // Publish names first so a failure in one content type cannot hide other projects.
-      for (const id of ids) await attempt(async () => {
+      for (const [index, id] of ids.entries()) await attempt(async () => {
+        phase('Параметры проекта', index + 1, index)
         check(id)
         await inspectProjectMetadata(id)
         check(id)
@@ -1080,10 +1108,12 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
         if (metadataAuthority.value[id]?.state !== 'active') incompleteSync.value = true
       })
-      for (const id of ids) {
+      for (const [index, id] of ids.entries()) {
+        const base = count + index * 6
         if (metadataAuthority.value[id]?.state !== 'active') continue
         await attempt(async () => {
           check(id)
+          phase('Этапы', index + 1, base)
           await inspectStructure(id)
           check(id)
           if (structuralAuthority.value[id]?.state === 'structural_local') await beginStructure(id)
@@ -1092,50 +1122,63 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
             check(id)
             await retry()
             check(id)
+            if (status.value === 'blocked' || status.value === 'retryable_error') { incompleteSync.value = true; break }
             await inspectStructure(id)
           }
         })
         await attempt(async () => {
           check(id)
+          phase('Обложка', index + 1, base + 1)
           await inspectCover(id)
           check(id)
           const cover = coverAuthority.value[id]
           if (cover?.has_local_cover && !cover.active && !cover.pending) await beginCover(id)
         })
-        for (const [inspect, view, begin] of [
-          [inspectProgress, progressAuthority, beginProgress],
-          [inspectDocuments, documentAuthority, beginDocuments],
-          [inspectMaps, mapAuthority, beginMaps],
+        for (const [label, offset, inspect, view, begin] of [
+          ['Прогресс', 2, inspectProgress, progressAuthority, beginProgress],
+          ['Тексты', 3, inspectDocuments, documentAuthority, beginDocuments],
+          ['Карты', 4, inspectMaps, mapAuthority, beginMaps],
         ] as const) await attempt(async () => {
           check(id)
+          phase(label, index + 1, base + offset)
           await inspect(id)
           check(id)
           if (view.value[id]?.owners.some(owner => owner.state === 'local')) await begin(id)
         })
         await attempt(async () => {
           check(id)
+          phase('Заметки', index + 1, base + 5)
           await inspectNotes(id)
           check(id)
           if (noteAuthority.value[id]?.state === 'content_local') await beginNotes(id)
         })
       }
       await attempt(async () => {
+        phase('Список проектов', 0, count * 7)
         await inspectCatalog()
         check()
         if (catalogAuthority.value?.state === 'catalog_local') await beginCatalog()
       })
       await attempt(async () => {
+        phase('Синхронизация игрового прогресса', 0, count * 7 + 1)
         await inspectGame()
         check()
         if (!gameAuthority.value?.owners.length || gameAuthority.value.owners.some(o => o.state === 'local')) await beginGame()
       })
       check()
+      phase('Подтверждение', 0, count * 7 + 2)
       await retry()
       check()
       for (let pass = 0; pass < 12 && status.value === 'remaining_work'; pass++) {
         await retry()
         check()
       }
+      if (runtime.notificationHistory) await attempt(async () => {
+        phase('Уведомления', 0, count * 7 + 3)
+        const result = await desktopNotifications(notificationHistory)(new AbortController().signal, [], true)
+        check()
+        useNotificationsStore().setGameHistory(result)
+      })
       if (failure) throw failure
       if (catalogAuthority.value?.state !== 'active' || gameAuthority.value?.blockers?.length
         || gameAuthority.value?.owners.some(o => o.state !== 'active')
@@ -1154,6 +1197,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         setFailure(error, epoch)
       }
     } finally {
+      logPhase()
+      syncProgress.value = { phase: '', projectName: '', project: 0, count: 0, step: 0, total: 0 }
       syncingAll.value = false
     }
   }
@@ -1238,7 +1283,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     documentAuthority,inspectDocuments,beginDocuments,chooseDocumentVersion,moveDocument,deleteDocument,
     mapAuthority,inspectMaps,beginMaps,chooseMapVersion,
     noteAuthority,noteConflicts,inspectNotes,beginNotes,chooseNoteVersion,
-    syncAll, syncingAll, incompleteSync, retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
+    syncAll, syncingAll, syncProgress, incompleteSync, retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
     beginMetadataMigration, adoptMetadata, decideMetadata, lock, logout, dispose,
   }
 })

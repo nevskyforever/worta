@@ -274,7 +274,7 @@
   },
   {
     "children": [],
-    "content": "<html><body><h2>Sync selected projects</h2><p>In desktop settings, unlock the key, select projects and click Sync. This starts syncing settings, structure, covers, progress, notes, maps, documents and the game profile. Wait for completion and refresh the web list. For conflicts, open technical details. Local files stay on the device.</p></body></html>",
+    "content": "<html><body><h2>Sync selected projects</h2><p>In desktop settings, unlock the key, select projects and click Sync. This starts syncing settings, structure, covers, progress, notes, maps, documents and the game profile. Wait for completion and refresh the web list. Local files stay on the device.</p><p>On a personal device, select Remember me at sign-in. Unlock the key separately after restarting. Signing out clears the saved session. Sync shows the project and data type. Details are saved in the diagnostic log. In the admin panel, Limit is also available for your own account. Leave it blank to restore the global limit.</p></body></html>",
     "key": "cloud_selected_sync",
     "title": "Sync selected projects"
   }

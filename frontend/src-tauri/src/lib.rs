@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State};
 
 mod account_binding;
+mod remembered_session;
 mod account_catalog;
 mod account_sync;
 #[cfg(test)]
@@ -7772,6 +7773,7 @@ pub fn run() {
 
     let app = builder
         .invoke_handler(tauri::generate_handler![
+            remembered_session::desktop_session,
             runtime_info,
             request_profile_transfer,
             take_profile_transfer_result,

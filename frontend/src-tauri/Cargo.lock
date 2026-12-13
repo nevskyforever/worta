@@ -2382,6 +2382,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rustls",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",
@@ -2393,6 +2394,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

@@ -1,3 +1,4 @@
+import { reportStage } from './syncActivity'
 import type { ContentNoteReader } from './contentNoteReader'
 import { syncStageErrorCode } from './syncNetworkFailure'
 import { diagnostics } from '@/diagnostics/service'
@@ -84,14 +85,22 @@ export class NoteSyncV3Cycle {
     const stage = async (name: string, action: () => Promise<void>): Promise<boolean> => {
       if (abort) return false
       stages.push(name)
+      reportStage(name)
+      const started = Date.now()
+      const timer = setTimeout(() => diagnostics.record('sync', 'sync_phase', 'started', undefined,
+        { target_type: 'v3_' + name, duration_ms: Date.now() - started }), 5000)
       try { await action(); return true }
       catch (error) {
         const code = syncStageErrorCode(error)
+        diagnostics.record('sync', 'sync_phase', 'failed', undefined,
+          { target_type: 'v3_' + name, error_code: code, duration_ms: Date.now() - started }, 'error')
         errors.push({ stage: name, code })
         hasRemainingWork = true
         abort ||= code === 'request_timeout' || error instanceof StaleAuthContextError
           || (error instanceof Error && 'code' in error && error.code === 'sync_transport_mode_incompatible')
         return false
+      } finally {
+        clearTimeout(timer)
       }
     }
     const mode = async (): Promise<void> => {

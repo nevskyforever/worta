@@ -1,3 +1,4 @@
+import type { desktopSession } from './desktopSession'
 import { ApiError } from '@/api/client'
 import { browserAuthApi, type BrowserTokens, userAuthApi, type CurrentUserAccount, type UserAuthTokens, type UserAuthTransport } from '@/api/userAuth'
 
@@ -38,7 +39,7 @@ export class NormalUserAuthRuntime {
   private renewal: Promise<void> | null = null
   private readonly listeners = new Set<InvalidationListener>()
 
-  constructor(private readonly transport: UserAuthTransport = userAuthApi) {}
+  constructor(private readonly transport: UserAuthTransport = userAuthApi, private readonly vault?: typeof desktopSession) {}
 
   get state(): 'authenticated' | 'unauthenticated' {
     return this.tokens !== null && this.user !== null ? 'authenticated' : 'unauthenticated'
@@ -70,8 +71,36 @@ export class NormalUserAuthRuntime {
     return this.requireContext()
   }
 
-  async login(username: string, password: string): Promise<AuthContextSnapshot> {
-    return this.start(() => this.transport.login(username, password))
+  async login(username: string, password: string, remember = false): Promise<AuthContextSnapshot> {
+    const context = await this.start(() => this.transport.login(username, password))
+    if (this.vault) {
+      try {
+        if (remember && this.tokens?.refresh_token) await this.vault.save(context.userId, this.tokens.refresh_token)
+        else await this.vault.clear()
+      } catch {
+        await this.logout().catch(() => undefined)
+        throw new Error('session_storage_unavailable')
+      }
+    }
+    return context
+  }
+
+  async restoreDesktop(): Promise<AuthContextSnapshot | null> {
+    const epoch = this.epoch
+    const saved = await this.vault?.load()
+    if (!saved || epoch !== this.epoch || this.state === 'authenticated') return null
+    try {
+      const context = await this.start(() => this.transport.refresh(saved.token))
+      if (context.userId !== saved.userId || !this.tokens?.refresh_token) {
+        await this.logout()
+        throw new AuthenticationRequiredError()
+      }
+      await this.vault!.save(context.userId, this.tokens.refresh_token)
+      return context
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) await this.vault?.clear()
+      throw error
+    }
   }
 
   loginBrowser(credentials?: { username: string; password: string }) {
@@ -110,7 +139,9 @@ export class NormalUserAuthRuntime {
       const user = await this.transport.me(replacement.access_token)
       if (this.epoch !== expectedEpoch || this.tokens !== current) throw new StaleAuthContextError()
       await this.invalidate()
-      return this.activate(replacement, user, current.refresh_token === null)
+      const context = this.activate(replacement, user, current.refresh_token === null)
+      if (replacement.refresh_token && this.vault?.enabled()) await this.vault.save(user.id, replacement.refresh_token)
+      return context
     } catch (error) {
       if (!(error instanceof StaleAuthContextError)
         && this.epoch === expectedEpoch && this.tokens === current) {
@@ -123,7 +154,7 @@ export class NormalUserAuthRuntime {
   async logout(): Promise<void> {
     const current = this.tokens
     await this.invalidate()
-    if (current) await this.transport.logout(current.access_token)
+    await Promise.all([this.vault?.clear(), current && this.transport.logout(current.access_token)])
   }
 
   requireContext(): AuthContextSnapshot {
@@ -137,23 +168,25 @@ export class NormalUserAuthRuntime {
       && context.userId === this.user?.id
   }
 
-  private async renewBrowserSession(context: AuthContextSnapshot) {
-    const tokens = await browserAuthApi.restore()
+  private async renewSession(context: AuthContextSnapshot) {
+    const previous = this.tokens!.refresh_token
+    const tokens = previous === null ? await browserAuthApi.restore() : await this.transport.refresh(previous)
     const user = await this.transport.me(tokens.access_token)
     if (!this.isCurrent(context)) throw new StaleAuthContextError()
-    if (!validTokens(tokens, true) || !validNormalUser(user) || user.id !== context.userId) {
+    if (!validTokens(tokens, previous === null) || !validNormalUser(user) || user.id !== context.userId) {
       await this.invalidate()
       throw new AuthenticationRequiredError()
     }
     this.renewAt = Date.now() + tokens.access_expires_in * 1000 * 0.9
     this.tokens = tokens
+    if (tokens.refresh_token && this.vault?.enabled()) await this.vault.save(user.id, tokens.refresh_token)
   }
 
   async authorized<T>(request: (accessToken: string) => Promise<T>): Promise<{ value: T; context: AuthContextSnapshot }> {
     const context = this.requireContext()
     try {
-      if (this.tokens?.refresh_token === null && Date.now() >= this.renewAt) {
-        this.renewal ??= this.renewBrowserSession(context).finally(() => {
+      if ((this.tokens?.refresh_token === null || this.vault) && Date.now() >= this.renewAt) {
+        this.renewal ??= this.renewSession(context).finally(() => {
           if (this.isCurrent(context)) this.renewal = null
         })
         await this.renewal

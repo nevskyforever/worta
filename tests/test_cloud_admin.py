@@ -66,6 +66,19 @@ def test_admin_lifecycle_capacity_revocation_and_protection(cloud_client):
     assert client.post(f'/api/v1/admin/users/{admin_id}/sessions/revoke', headers=headers).json()['detail']['code'] == 'admin_account_protected'
 
 
+def test_admin_own_limit_applies_to_writer_session(cloud_client):
+    client, engine = cloud_client
+    admin_id = _admin(engine)
+    headers = _headers(client)
+    writer = {'Authorization': f"Bearer {login(client, 'Admin').json()['access_token']}"}
+    url = f'/api/v1/admin/users/{admin_id}/limits'
+    assert client.patch(url, json={'max_cloud_projects_override': 7}, headers=writer).status_code == 403
+    for limit, effective in [(7, 7), (0, 0), (None, 20)]:
+        result = client.patch(url, json={'max_cloud_projects_override': limit}, headers=headers)
+        assert result.json()['effective_max_cloud_projects'] == effective
+        assert client.get('/api/v1/cloud/projects', headers=writer).json()['max_cloud_projects'] == effective
+
+
 def test_admin_policy_limits_and_reservations(cloud_client):
     client, engine = cloud_client
     user_id = create_user(engine, username='Writer', email='writer@example.test')
