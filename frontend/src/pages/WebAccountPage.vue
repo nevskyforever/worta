@@ -109,7 +109,7 @@ function syncRoute(status: typeof session.status): void {
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs input:focus-visible) { outline: 2px solid var(--nf-color-primary); outline-offset: 2px; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs button) { min-height: 3rem; margin-top: .25rem; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs a) { justify-self: center; }
-.web-account--workspace:has(.projects-workspace, .game-workspace, .resource-hub, .texts, .notes-workspace, .document-editor-view) { max-width: none; padding: 0; }
+.web-account--workspace:has(.detail-workspace, .projects-workspace, .game-workspace, .resource-hub, .texts, .notes-workspace, .document-editor-view) { max-width: none; padding: 0; }
 .web-account--workspace { max-width: 90rem; padding: clamp(1rem, 4vw, 3rem); }
 .web-account:not(.web-account--workspace) :deep(div.browser-cloud-account__inputs) { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs) { width: 100%; }

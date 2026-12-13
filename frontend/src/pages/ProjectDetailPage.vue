@@ -858,17 +858,9 @@ onBeforeUnmount(() => {
 <style scoped src="@/components/projects/project-actions.css"></style>
 <style scoped>
 .detail-content { --background: var(--nf-color-canvas); }
-.detail-workspace { width: min(100%, 76rem); min-height: 100%; margin: 0 auto; padding: calc(var(--nf-space-6) + env(safe-area-inset-top)) clamp(1rem, 4vw, 4rem) var(--nf-space-7); }
 .project-sync-button { box-shadow: 0 8px 20px color-mix(in srgb, var(--nf-color-primary) 20%, transparent); }
 .action-announcements { min-height: 1.25rem; margin-top: var(--nf-space-3); }
 .action-announcements p { margin: 0; padding: var(--nf-space-3); border-radius: var(--nf-radius-sm); font-size: 0.85rem; }
 .action-error { background: color-mix(in srgb, var(--nf-color-danger) 10%, var(--nf-color-surface)); color: var(--nf-color-danger); }
 .action-success { background: color-mix(in srgb, var(--nf-color-success) 10%, var(--nf-color-surface)); color: var(--nf-color-success); }
-@media (max-width: 42rem) {
-  .project-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .project-delete-button { margin-left: 0; }
-}
-@media (max-width: 25rem) {
-  .project-actions { grid-template-columns: 1fr; }
-}
 </style>

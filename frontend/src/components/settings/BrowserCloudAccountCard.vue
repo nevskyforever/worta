@@ -907,7 +907,7 @@ watch(status, next => {
         :title="t('Игровой режим отключён')"
         :message="t('Включите игровой режим в настройках, чтобы получать опыт, монеты и испытания.')"
         :icon="sparklesOutline" />
-      <section v-else-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
+      <section v-else-if="workspacePage && selectedCloudProject" class="web-projects__detail">
         <BrowserCloudProjectRead @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-edit-cursor="initialEditCursor" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
@@ -1083,14 +1083,13 @@ watch(status, next => {
 .browser-cloud-account__catalog { flex-basis: 100%; display: grid; gap: .5rem; padding: 1rem; border: 1px solid var(--nf-color-border); border-radius: .5rem; }
 .browser-cloud-account__catalog-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .browser-cloud-account__catalog h3, .browser-cloud-account__catalog p { margin: 0; }
-.web-projects__detail.opened-project { max-width: 68rem; min-width: 0; margin-inline: auto; gap: var(--nf-space-5); }
 .web-projects.game-workspace { align-content: start; }
 .web-projects { grid-template-columns: minmax(0, 1fr); display: grid; gap: var(--nf-space-4); }
 .web-projects__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); min-width: 0; }
 .web-projects__resources { flex: 0 0 100%; min-width: 0; }
-.web-projects__detail { grid-template-columns: minmax(0, 1fr); }
+.web-projects__detail { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .web-projects__catalog, .web-projects__detail { flex-basis: 100%; display: grid; justify-items: start; gap: var(--nf-space-4); }
-.web-projects__detail :deep([data-testid="cloud-project-read"]) { width: 100%; }
+.web-projects__detail :deep([data-testid="cloud-project-read"]:not(.detail-workspace)) { width: 100%; }
 .web-summaries { width: 100%; }
 .web-projects__catalog .project-toolbar { width: 100%; }
 .projects-workspace, .projects-workspace .web-projects__catalog { gap: 0; }

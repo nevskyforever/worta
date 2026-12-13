@@ -162,7 +162,7 @@ const showTexts = computed(() => !props.workspace || panel.value === 'texts')
 const selectedDocument = ref<string | null>(null)
 const stageDocuments = computed(() => recovery.value?.documents?.filter(document => document.stage_id === selectedStage.value) ?? [])
 const selectedStageInfo = computed(() => recovery.value?.stages.find(stage => stage.id === selectedStage.value))
-const textSymbols = computed(() => Object.fromEntries(stageDocuments.value.map(doc =>
+const textSymbols = computed(() => Object.fromEntries((recovery.value?.documents ?? []).map(doc =>
   [doc.stage_id ?? props.projectId, countTextSymbols(doc.content_json)])))
 const selectedMap = computed(() => recovery.value?.maps?.find(map => map.project_id === props.projectId && map.stage_id === selectedStage.value))
 const mapAnnotations = computed(() => Object.entries(selectedMap.value?.annotations ?? {}).map(([node, value]) => ({ node, ...(value as { title: string; tags: string[]; checklist: { id: string; text: string; checked: boolean }[] }) })))
@@ -245,8 +245,23 @@ const displayedStreak = computed(() => {
 })
 const editingStage = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === stageDraft.value?.stageId))
 const current = computed(() => recovery.value?.progress?.find(chain => chain.stage_id === selectedStage.value))
-const canWriteProgress = computed(() => !['завершен', 'в архиве'].includes(entity.value?.status ?? '')
-  && !['завершен', 'в архиве'].includes(detail.value?.project.status ?? '') && progressWritable.value && (!!current.value || (!!result.value?.planHead && !result.value.nativeBootstrap)))
+// The project page selects a progress owner independently of detail navigation and statistics.
+const progressSelection = ref('')
+watch([snapshotDetail, selectedStage], ([snapshot, stageId]) => {
+  const stages = snapshot?.project.stages ?? []
+  if (stageId) progressSelection.value = stageId
+  else if (!stages.some(stage => stage.id === progressSelection.value)) {
+    progressSelection.value = stages.find(stage => stage.status !== 'завершен')?.id ?? stages[0]?.id ?? ''
+  }
+}, { immediate: true })
+const progressStage = computed(() => selectedStage.value ?? (progressSelection.value || null))
+const progressEntity = computed(() => progressStage.value === null ? snapshotDetail.value?.project
+  : snapshotDetail.value?.project.stages.find(stage => stage.id === progressStage.value))
+const progressChain = computed(() => recovery.value?.progress?.find(chain => chain.stage_id === progressStage.value))
+const canWriteProgress = computed(() => !!progressEntity.value
+  && !['завершен', 'в архиве'].includes(progressEntity.value.status)
+  && !['завершен', 'в архиве'].includes(snapshotDetail.value?.project.status ?? '') && progressWritable.value
+  && (!!progressChain.value || (!!result.value?.planHead && !result.value.nativeBootstrap)))
 const nativeStageBalance = ref(false)
 const balanceEditable = computed(() => (!!result.value?.planHead || nativeStageBalance.value) && progressWritable.value && (!editingStage.value
   || (!snapshotDetail.value?.unknown.includes(editingStage.value.id) && !editingStage.value.progress_entries.length)))
@@ -671,7 +686,7 @@ const progressWritable = ref(false)
 const progressSaving = ref(false)
 const progressSaveFailed = ref(false)
 const progressSaved = ref(false)
-watch([selectedStage, panel], () => { progressSaved.value = false; progressSaveFailed.value = false })
+watch([selectedStage, progressSelection, panel], () => { progressSaved.value = false; progressSaveFailed.value = false })
 let controller: AbortController | null = null
 let disposed = false
 const unsubscribe = props.session.onRevoked(() => {
@@ -803,14 +818,17 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
   try {
     if (result.value?.planHead) {
       const previous = result.value.game?.head.event_id
-      const updated = await props.session.saveWebProgress(props.projectId, selectedStage.value, result.value.cursor, progress?.event_id ?? null, action, signal)
+      const stageId = progress ? progress.stage_id : progressStage.value
+      const updated = await props.session.saveWebProgress(props.projectId, stageId, result.value.cursor, progress?.event_id ?? null, action, signal)
       if (!signal.aborted && props.session.status === 'unlocked') {
         displayWebProject(updated)
         progressSaved.value = 'total' in action
         window.dispatchEvent(new Event('worta-notifications'))
-        const entry = current.value?.entries.at(-1)
-        if (progressSaved.value && entry && entity.value) {
-          const notice = progressChangeNotification({ entry }, entity.value, t, locale.formatNumber, locale.formatUnit)
+        const entry = recovery.value?.progress?.find(chain => chain.stage_id === stageId)?.entries.at(-1)
+        const owner = stageId === null ? snapshotDetail.value?.project
+          : snapshotDetail.value?.project.stages.find(stage => stage.id === stageId)
+        if (progressSaved.value && entry && owner) {
+          const notice = progressChangeNotification({ entry }, owner, t, locale.formatNumber, locale.formatUnit)
           if (notice) notifications.show(notice.message, notice.kind)
           const head = updated.game?.head
           if (head && previous && head.event_id !== previous) {
@@ -855,7 +873,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 </script>
 
 <template>
-  <section data-testid="cloud-project-read" :data-project-id="projectId">
+  <section data-testid="cloud-project-read" :data-project-id="projectId"
+    :class="{ 'detail-workspace': workspace && showProject && !gameOnly }">
     <button v-if="workspace && showProject && !gameOnly" ref="projectBack" type="button" class="back-link"
       :data-testid="stageBack ? 'cloud-project-notes-select' : 'cloud-project-back'"
       @click="stageBack ? changeStage(null) : emit('back')">
@@ -912,7 +931,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <ProjectOverview :displayed-streak-entity="displayedStreak"
             :displayed-streak-scope="displayedStreak?.parent_project_id ? 'stage' : 'project'" :project="detail.project" :detail-entity="entity" cloud :is-shared-project="sharedProject"
             :unknown-total="detail.unknown.includes(entity.id)">
-            <nav class="cloud-reader__stages project-actions" :aria-label="t('Действия проекта')">
+            <nav class="project-actions" :aria-label="t('Действия проекта')">
               <button v-if="selectedStage || !recovery.stages.length" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="documentTextOutline" />{{ t('Заметки и карта') }}</button>
               <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
               <ProgressShareMenu v-if="!detail.unknown.includes(entity.id)"
@@ -947,11 +966,13 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             @save="exportProgress($event, 'download', detail.project.name)"
             :allow-add="writable.stage && (!result?.nativeBootstrap || !!result.structure)"
             @add="result ? editWebStage() : editStage(true)" @open="selectStage($event.id)" />
-          <ProgressWorkspace v-if="(current || !detail.unknown.includes(entity.id)) && (selectedStage || !recovery.stages.length)" :key="entity.id" :project="detail.project"
+          <ProgressWorkspace v-if="progressEntity && (progressChain || !detail.unknown.includes(progressEntity.id))"
+            v-model="progressSelection" :key="entity.id" :project="detail.project"
             :busy="progressSaving || publishing" :submitting="progressSaving" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
             :success="progressSaved ? t('Запись прогресса добавлена.') : null"
             :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"
-            @record="saveProgress(current, {total: $event.new_total})" @remove="current && saveProgress(current, { remove: $event })" />
+            @record="saveProgress(progressChain, {total: $event.new_total})"
+            @remove="progressChain && saveProgress(progressChain, { remove: $event })" />
         </div>
         <StatisticsWorkspace v-if="statistics || (!selectedStage && detail.project.stages.length)" v-model:entity-id="statsId" :statistics="statistics"
           :project="detail.project" :fixed-stage-id="selectedStage" />

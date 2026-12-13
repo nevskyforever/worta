@@ -273,7 +273,7 @@ onBeforeUnmount(() => {
           <span v-if="!stageOrderEditing" aria-hidden="true">✎</span>
           {{ stageOrderEditing ? t('Сохранить') : t('Изменить') }}
         </button>
-        <button v-if="!readOnly && (!cloud || (allowAdd && project.stages.length))" :data-testid="cloud ? 'create-stage' : undefined" class="nf-button nf-button--secondary" type="button" :disabled="busy || stageOrderEditing" @click="emit('add')">
+        <button v-if="!readOnly && (!cloud || allowAdd)" :data-testid="cloud && project.stages.length ? 'create-stage' : undefined" class="nf-button nf-button--secondary" type="button" :disabled="busy || stageOrderEditing" @click="emit('add')">
           <IonIcon :icon="addOutline" aria-hidden="true" />{{ addButtonLabel }}
         </button>
       </div>

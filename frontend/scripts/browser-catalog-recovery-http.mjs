@@ -188,21 +188,26 @@ try {
     const edit = frame.locator('#input-box')
     if (fixture.progressRoundtrip) {
       // Hold the first real acknowledgement until the next in-place edit is active.
-      let resume
-      const hold = new Promise(resolve => { resume = resolve })
-      await page.route('**/workspace/push?*', async route => {
-        const response = await route.fetch()
-        await hold
-        await route.fulfill({ response })
-      }, { times: 1 })
+      await page.evaluate(() => {
+        const original = window.fetch
+        const hold = new Promise(resolve => { window.releaseMapResponse = resolve })
+        window.fetch = async (...args) => {
+          const response = await original(...args)
+          if (response.url.includes('/workspace/push?')) {
+            window.fetch = original
+            await hold
+          }
+          return response
+        }
+      })
       try {
         await edit.fill('Черновая метка')
-        await Promise.all([page.waitForRequest('**/workspace/push?*'), edit.press('Enter')])
+        await Promise.all([page.waitForResponse('**/workspace/push?*'), edit.press('Enter')])
           .catch(async cause => { throw new Error(await panel.locator('.mindmap-editor').innerText(), {cause}) })
         await frame.locator('me-tpc').filter({hasText:'Черновая метка'}).first().click()
         await page.keyboard.press('Space')
         await edit.fill('Метка сюжета')
-      } finally { resume() }
+      } finally { await page.evaluate(() => { window.releaseMapResponse(); delete window.releaseMapResponse }) }
       await panel.locator('.mindmap-editor__status ion-spinner').waitFor({state:'detached'})
       assert.ok(await edit.evaluate(el => el.contains(document.activeElement)))
     } else await edit.fill('Метка сюжета')
@@ -1072,9 +1077,15 @@ try {
     await submit.click()
     await submit.waitFor({ state: 'hidden' })
     await panel.locator('.progress-entry-fields strong').filter({ hasText: '110' }).waitFor()
+    await panel.getByTestId('cloud-project-notes-select').click()
+    await panel.locator('#progress-entity option:checked').filter({hasText:'Черновик'}).waitFor({state:'attached'})
+    await panel.locator('.progress-entry-fields strong').filter({hasText:'110'}).waitFor()
     await panel.locator('#progress-new-total').fill('130')
     await panel.locator('.progress-entry-form button[type=submit]').click()
     await panel.locator('.history-table tbody tr').filter({ hasText: '130' }).waitFor()
+    await panel.locator('.history-table .positive-value').filter({ hasText: '+20' }).waitFor()
+    await panel.locator('.stage-open-button').filter({hasText:'Черновик'}).click()
+    await panel.getByTestId('cloud-project-notes-select').waitFor()
     await panel.locator('.history-table .positive-value').filter({ hasText: '+20' }).waitFor()
     page.once('dialog', dialog => dialog.accept())
     await recordText(150)
@@ -1130,6 +1141,34 @@ try {
     await card.locator('.clear-search').click()
     assert.equal(await card.locator('#project-search').inputValue(), '')
     panel = await open(card, id)
+    const checkProjectLayout = async (width, columns) => {
+      await page.setViewportSize({width, height:844})
+      const actions = panel.locator('.project-actions')
+      await actions.waitFor()
+      const layout = await actions.evaluate(nav => {
+        const style = getComputedStyle(nav)
+        return {
+          columns: style.display === 'grid' ? style.gridTemplateColumns.split(' ').length : 0,
+          fits: nav.scrollWidth <= nav.clientWidth + 1,
+          width: nav.closest('.detail-workspace').clientWidth,
+        }
+      })
+      assert.equal(layout.columns, columns)
+      assert.ok(layout.fits, JSON.stringify(layout))
+      assert.ok(layout.width <= Math.min(width, 1216))
+    }
+    await checkProjectLayout(390, 1)
+    const mobileShare = panel.locator('.project-actions .progress-share-menu')
+    await mobileShare.locator('button').first().click()
+    const menuBox = await mobileShare.locator('[role="menu"]').boundingBox()
+    const buttonBox = await mobileShare.locator('button').first().boundingBox()
+    const chevron = await mobileShare.locator('.progress-share-menu__chevron').boundingBox()
+    assert.ok(chevron.x >= buttonBox.x && chevron.x + chevron.width <= buttonBox.x + buttonBox.width)
+    assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= 390)
+    await mobileShare.locator('button').first().click()
+    await checkProjectLayout(600, 2)
+    await checkProjectLayout(1440, 0)
+    await checkProjectLayout(390, 1)
     await panel.getByText('Черновик', {exact:true}).first().click()
     await panel.locator('.history-table tbody tr').filter({hasText:'150'}).waitFor()
     assert.equal(await panel.locator('.history-table tbody tr').count(), 2)
@@ -1317,6 +1356,12 @@ try {
       }
       const third = panel.locator('.stage-card').filter({ hasText: 'Third stage' })
       if (edit) {
+        const ownerSelect = panel.locator('#progress-entity')
+        await ownerSelect.selectOption({label:'Third stage'})
+        assert.equal(await panel.locator('#progress-new-total').inputValue(), '16000')
+        await ownerSelect.selectOption({label:'Second stage'})
+        assert.equal(await panel.locator('#progress-new-total').inputValue(), '0')
+        assert.equal(await panel.getByTestId('cloud-project-back').count(), 1)
         await third.click({button:'right'})
         await page.getByRole('menuitem', {name:'Завершить'}).click()
       }
