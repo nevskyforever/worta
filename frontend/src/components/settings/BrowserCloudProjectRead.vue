@@ -624,6 +624,43 @@ async function open(): Promise<void> {
     error.value = cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError ? cause.code : 'connection_failed'
   } finally { if (controller === active) busy.value = false }
 }
+async function settleWritingDay(read: BrowserCloudProjectRead, signal: AbortSignal) {
+  const streak = read.game?.state.global_streak
+  if (signal.aborted || !gameWritable.value || !(showProject.value || props.gameOnly)
+    || !read.planHead || !streak || !streakLossAfter(streak, planningDay.value)) return
+  const updated = await props.session.refreshGameDay(props.projectId, read.cursor, signal)
+  if (signal.aborted || props.session.status !== 'unlocked') return
+  displayWebProject(updated)
+  emit('updated', updated)
+  window.dispatchEvent(new Event('worta-notifications'))
+}
+
+const pendingDayChange = ref(false)
+watch(planningDay, () => { pendingDayChange.value = true })
+watch(() => pendingDayChange.value && !busy.value && !publishing.value && !progressSaving.value
+  && !dirty.value && !planDraft.value && !stageDraft.value && !editing.value && !inlineDocument.value
+  && (showProject.value || props.gameOnly) && gameWritable.value, async ready => {
+  if (!ready || !controller || !result.value) return
+  pendingDayChange.value = false
+  const { signal } = controller
+  publishing.value = true
+  try {
+    await settleWritingDay(result.value, signal)
+  } catch (cause) {
+    if (!signal.aborted) reportRecoveryFailure(cause)
+  } finally {
+    publishing.value = false
+  }
+})
+
+function reportRecoveryFailure(cause: unknown) {
+  // A lost response can leave the local game and progress cursors behind the server.
+  gameWritable.value = false
+  progressWritable.value = false
+  if (props.session.status !== 'unlocked') { emit('invalidated'); return }
+  error.value = cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError || cause instanceof BrowserReplayError ? cause.code : 'unsafe_history'
+}
+
 async function openRecovery(): Promise<void> {
   if (disposed) return
   const priorDocument = selectedDocument.value ?? props.initialDocument ?? null, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
@@ -657,20 +694,7 @@ async function openRecovery(): Promise<void> {
           if (!active.signal.aborted && props.session.gameWriteReady) {
             const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
             if (!active.signal.aborted && props.session.status === 'unlocked') gameWritable.value = ready
-            const streak = opened.metadata.game?.state.global_streak
-            if (!active.signal.aborted && gameWritable.value && (showProject.value || props.gameOnly)
-              && streak && streakLossAfter(streak, planningDay.value)) {
-              // No writes from a stale cursor if the server response is lost.
-              gameWritable.value = false
-              progressWritable.value = false
-              const updated = await props.session.refreshGameDay(props.projectId, opened.metadata.cursor, active.signal)
-              if (active.signal.aborted || props.session.status !== 'unlocked') return
-              displayWebProject(updated)
-              gameWritable.value = true
-              progressWritable.value = !!progressReady
-              emit('updated', updated)
-              window.dispatchEvent(new Event('worta-notifications'))
-            }
+            await settleWritingDay(opened.metadata, active.signal)
           }
         }
       }
@@ -699,12 +723,11 @@ async function openRecovery(): Promise<void> {
     }
   } catch (cause) {
     if (active.signal.aborted) return
-    if (props.session.status !== 'unlocked') { emit('invalidated'); return }
-    error.value = cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError || cause instanceof BrowserReplayError ? cause.code : 'unsafe_history'
+    reportRecoveryFailure(cause)
   } finally { if (controller === active) busy.value = false }
 }
 async function saveProgress(progress: BrowserProgressView | undefined, action: ProgressAction) {
-  if (!controller || controller.signal.aborted || progressSaving.value || !progressWritable.value) return
+  if (!controller || controller.signal.aborted || publishing.value || progressSaving.value || !progressWritable.value) return
   const signal = controller.signal
   progressSaving.value = true; progressSaveFailed.value = false; progressSaved.value = false
   try {
@@ -858,7 +881,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :allow-add="writable.stage && (!result?.nativeBootstrap || !!result.structure)"
             @add="result ? editWebStage() : editStage(true)" @open="selectStage($event.id)" />
           <ProgressWorkspace v-if="(current || canWriteProgress || (entity.work_method === 'app' && stageDocuments.length && !detail.unknown.includes(entity.id))) && (selectedStage || !recovery.stages.length)" :key="entity.id" :project="detail.project"
-            :busy="progressSaving" :submitting="progressSaving" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
+            :busy="progressSaving || publishing" :submitting="progressSaving" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
             :success="progressSaved ? t('Запись прогресса добавлена.') : null"
             :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"
             @record="saveProgress(current, {total: $event.new_total})" @remove="current && saveProgress(current, { remove: $event })" />

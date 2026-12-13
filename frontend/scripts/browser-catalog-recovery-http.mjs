@@ -322,14 +322,22 @@ try {
     await panel.locator('.workspace-tabs button:last-child').click()
     await mapFrame(panel).locator('me-tpc').filter({hasText:'Desktop revision'}).first().waitFor()
   } else if (fixture.missedDay) {
-    await page.clock.setFixedTime(new Date(Date.now() + 3 * 86400000))
+    const stayOpen = process.env.WORTA_TEST_BROWSER === 'webkit'
+    const later = new Date(Date.now() + 3 * 86400000)
+    if (!stayOpen) await page.clock.setFixedTime(later)
     const card = await unlock(page)
     let settlements = 0
     page.on('request', request => {
       if (request.url().includes('account/push?web_game_version=1')) settlements++
     })
     await page.locator('a[href="/cloud?section=game"]:visible').first().click()
-    await card.getByTestId('cloud-account-streak').locator('strong').filter({hasText:/^0$/}).waitFor()
+    const streak = card.getByTestId('cloud-account-streak').locator('strong')
+    if (stayOpen) {
+      await streak.filter({hasText:/^1$/}).waitFor()
+      assert.equal(settlements, 0)
+      await page.clock.setFixedTime(later)
+    }
+    await streak.filter({hasText:/^0$/}).waitFor({timeout: 30000})
     assert.equal(await card.locator('.overview progress').nth(1).getAttribute('value'), '95')
     await page.locator('a[href="/cloud"]:visible').first().click()
     await page.locator('a[href="/cloud?section=game"]:visible').first().click()
