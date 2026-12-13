@@ -1196,7 +1196,13 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         phase('Синхронизация игрового прогресса', 0, count * 7 + 1)
         await inspectGame()
         check()
-        if (!gameAuthority.value?.owners.length || gameAuthority.value.owners.some(o => o.state === 'local')) { await runtime.beginGameMigration!(); pending = true }
+        const owners = gameAuthority.value?.owners ?? []
+        const retryLegacy = owners.length > 0 && owners.every(o => o.state === 'blocked'
+          && o.blocker === 'game_legacy_extension_unsupported' && o.tips.length === 0)
+        if (!owners.length || retryLegacy || owners.some(o => o.state === 'local')) {
+          await runtime.beginGameMigration!()
+          pending = true
+        }
       })
       check()
       phase('Подтверждение', 0, count * 7 + 2)

@@ -73,6 +73,15 @@ export function previewBank(p:BankProductRequest,coins:number) {
   return {amount,rate:credit?2:1,interest:profit,total:money(amount+profit),limit:credit?coins*10:null}
 }
 export function bankView(state:AccountGameBase):BankState {
+  const saved=state.legacy?.savings
+  if (saved) {
+    const [opened,principal,,rate,interest,withdrawn]=saved.open
+    return {credit_score:saved.score,credit_limit:0,max_credit_days:36500,credit_rate:2,deposit_rate:rate/1000,
+      can_open_credit:false,can_open_deposit:false,credit:null,credit_history_count:saved.credit.length,
+      deposit_history_count:saved.deposits.length,overdue_days_total:0,
+      deposit:{principal:principal/10,interest_rate:rate/1000,interest:interest/10,total:(principal+interest-withdrawn)/10,
+        available_interest:0,allow_interest_withdrawal:false,status:'OK',opened_at:opened,return_date:null}}
+  }
   const d=state.bank?.deposit,c=state.bank?.credit
   const dep=d?interest(d.principal/10,d.days,false):0
   const fee=c?interest(c.principal/10,c.days,true):0
@@ -89,6 +98,7 @@ export function bankView(state:AccountGameBase):BankState {
   }
 }
 export function applyBank(state:AccountGameBase,a:BankAction){
+  if(state.legacy?.savings) invalid()
   const bank:Bank=state.bank??{deposit:null,credit:null,history:[]}
   const {tenths:n,days,at,flag}=a
   let delta=0

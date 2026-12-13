@@ -762,6 +762,7 @@ fn transition_with_source(
                     "progress":"0.000000","completed":false,"writing_days":[]});
             }
             "bank" => {
+                if !state["legacy"]["savings"].is_null() { return Err("game_invalid_rule".into()); }
                 let delta = crate::game_bank::apply(&mut state, a)?;
                 change(&mut state, "coins", delta)?;
             }
@@ -771,7 +772,7 @@ fn transition_with_source(
                     .find(|row| row["fields"]["quest_id"] == a["id"]).ok_or("game_invalid_rule")?;
                 let key = text(a,"id")?;
                 let start = a["start"] == true;
-                if state["active_quests"].get(key).is_some() == start
+                if state["legacy"]["completed"].get(key).is_some() || state["active_quests"].get(key).is_some() == start
                     || start && state["level"].as_u64() < row["fields"]["level"].as_u64() {
                     return Err("game_invalid_rule".into());
                 }

@@ -94,7 +94,7 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("item_effects").is_some() {16} else if base.get("equipment").is_some() {15} else if base.get("ideas").is_some() {14} else if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("legacy").is_some() {18} else if base.get("item_effects").is_some() {16} else if base.get("equipment").is_some() {15} else if base.get("ideas").is_some() {14} else if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
 }
 
 pub(crate) fn draw_total(value:&Value) -> Result<i128> {
@@ -198,7 +198,8 @@ fn base(v: &Value, version: u64) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if version == 16 {
+    if version == 18 { keys.push("legacy"); crate::game_legacy::validate(v)?; }
+    if version == 16 || version == 18 && v.get("item_effects").is_some() {
         keys.push("item_effects");
         let p=&v["item_effects"];
         exact(p,&["potions","draws"])?;
@@ -484,7 +485,7 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
-        || ((e["version"] == 15 || e["version"] == 16) && !project && matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local")))
+        || ((e["version"] == 15 || e["version"] == 16 || e["version"] == 18) && !project && matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local")))
         || (e["version"] == 14 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
             || e["action"]["kind"]=="creative" && h["rule"]=="native-game-v1"))
         || (e["version"] == 13 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))

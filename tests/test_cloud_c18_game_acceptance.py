@@ -65,7 +65,7 @@ def emit_game(client, tmp, token, path, identity, user, amk, lose=False, expecte
             endpoint += '?native_game_version=3'
         elif item['event']['version'] == 4:
             endpoint += '?native_game_version=4'
-        elif item['event']['version'] in (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17):
+        elif item['event']['version'] in (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
             endpoint += f"?native_game_version={item['event']['version']}"
         response = client.post(endpoint, headers=_headers(token), json=body)
         assert response.status_code == expected_status, response.text
@@ -153,7 +153,7 @@ def receive_mixed(client, tmp, token, path, identity, user, amk, game_first=Fals
     return outcomes
 
 
-def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_client, tmp_path):
+def _game_pair(cloud_client, tmp_path):
     client, engine = cloud_client
     user = str(create_user(engine));token = login(client).json()['access_token'];headers = _headers(token)
     a, ia = provision(tmp_path, 'game-A', user, True);b, ib = provision(tmp_path, 'game-B', user, False)
@@ -191,6 +191,40 @@ def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_cl
     progress(tmp_path, a, ia, user, 'begin');emit_progress(client, tmp_path, token, a, ia, user, amk)
     for path, identity in ((a, ia), (b, ib)):
         assert receive_progress(client, tmp_path, token, path, identity, user, amk) == ['applied']
+    return client, engine, user, token, headers, a, ia, b, ib, amk, boot
+
+
+def test_legacy_bonus_snapshot_retries_and_restores_without_rewards(cloud_client, tmp_path):
+    client, _, user, token, headers, a, ia, b, ib, amk, boot = _game_pair(cloud_client, tmp_path)
+    for identity in (ia, ib):
+        caps = declaration(identity['device_id'])
+        caps['account']['legacy_buff_events'] = True
+        assert client.put('/api/v3/sync/encrypted/game-reader-capabilities',
+                          headers=headers, json=caps).status_code == 204
+    source = dict(gamer=json.loads((ROOT/'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text()))
+    bonus = dict(name='⭐️ Квестовая специализация: опыт', description='test bonus',
+                 source='Квест', stackable=True, target_cf='exp', value=0.465,
+                 buff_type='positive', duration_minutes=None, end_time=None,
+                 start_time={'__type__':'datetime','value':'2026-07-14T23:47:49.846175'})
+    source['gamer'].update(buffs=[{'__type__':'game_data.Buff','fields':bonus}], exp=1000, coins=80)
+    assert game(tmp_path, a, ia, user, 'init', source=source) is True
+    command(tmp_path, a, ia, user, 'begin', now=NOW)
+    command(tmp_path, a, ia, user, 'begin', now=NOW)
+    sent = emit_game(client, tmp_path, token, a, ia, user, amk, lose=True)
+    assert len(sent) == 2
+    assert any('native_game_version=18' in path for path, _ in sent)
+    for path, identity in ((a, ia), (b, ib)):
+        receive_mixed(client, tmp_path, token, path, identity, user, amk)
+        assert all(o['state']=='active' for o in command(tmp_path,path,identity,user,'view')['owners'])
+        gamer = game(tmp_path, path, identity, user, 'state')['gamer']
+        assert gamer['exp'] == 1000 and gamer['coins'] == 80
+        assert len(gamer['buffs']) == 1
+        assert gamer['buffs'][0]['fields'] == dict(bonus, start_time=bonus['start_time']['value'])
+    assert projections(a) == projections(b)
+
+
+def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_client, tmp_path):
+    client, engine, user, token, headers, a, ia, b, ib, amk, boot = _game_pair(cloud_client, tmp_path)
     source = dict(gamer=json.loads((ROOT/'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text()))
     source['gamer'].update(coins=80, exp=1000, complete_bonus_projects=['project:old-local'])
     source['gamer']['items'].setdefault('Зелья', {})['Микро зелье здоровья'] = 2

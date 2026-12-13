@@ -277,5 +277,11 @@
     "content": "<html><body><h2>Sincronizar proyectos seleccionados</h2><p>En los ajustes de escritorio, desbloquea la clave, selecciona proyectos y pulsa Sincronizar. Se inicia el envío de ajustes, estructura, portadas, progreso, notas, mapas, documentos y perfil de juego. Espera a que termine y actualiza la lista web. Los archivos locales permanecen en el dispositivo.</p><p>En un dispositivo personal, marca Recordarme al iniciar sesión. Desbloquea la clave por separado al reiniciar. Cerrar sesión borra la sesión guardada. Se muestran el proyecto y el tipo de datos. El registro de diagnóstico guarda los detalles. En el panel de administración puedes cambiar tu propio límite. Déjalo en blanco para usar el límite general.</p></body></html>",
     "key": "cloud_selected_sync",
     "title": "Sincronizar proyectos seleccionados"
+  },
+  {
+    "children": [],
+    "content": "<html><body><h2>Migración de bonificaciones del juego</h2><p>Actualiza la aplicación y abre la versión web en los dispositivos conectados. Inicia la sincronización en los ajustes de escritorio. Las bonificaciones permanentes se conservan y las temporales mantienen su vencimiento original. No se vuelven a otorgar efectos caducados ni recompensas recibidas. Los depósitos antiguos con retiradas de intereses son de solo lectura.</p></body></html>",
+    "key": "cloud_bonus_migration",
+    "title": "Migración de bonificaciones del juego"
   }
 ]

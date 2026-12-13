@@ -443,7 +443,7 @@ async def account_push(http_request: Request,
     web_game = None
     catalog_snapshot = None
     if native_game_version is not None:
-        if native_game_version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17) or any(value is not None for value in (
+        if native_game_version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18) or any(value is not None for value in (
                 catalog_version, web_game_version, expected_cursor, expected_epoch, game_parent)):
             raise _error(SyncProtocolError('game_parameters_invalid', 'Invalid Game parameters.', 422))
     elif catalog_version is not None:
@@ -480,6 +480,7 @@ async def account_push(http_request: Request,
             equipment_event=web_game_version == 15 or native_game_version == 15,
             item_effect_event=web_game_version == 16 or native_game_version == 16,
             route_token_event=web_game_version == 17 or native_game_version == 17,
+            legacy_buff_event=native_game_version == 18,
             catalog_snapshot=catalog_snapshot)
     except SyncProtocolError as error:
         raise _error(error) from None
@@ -578,9 +579,9 @@ def game_reader_capabilities(request: GameReaderCapabilities,
 def game_reader_gate(web_game_version: int | None = Query(default=None),
                      current: AuthenticatedUser = Depends(get_current_accepted_user),
                      session: Session = Depends(get_cloud_session)) -> ContentNoteCapabilityGate:
-    if web_game_version not in (None, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17):
+    if web_game_version not in (None, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
         raise _error(SyncProtocolError('web_game_parameters_invalid', 'Invalid Web Game parameters.', 422))
-    ready, missing = SyncService().game_gate(session, current.user.id, skills=web_game_version == 3, consumables=web_game_version == 4, cabinet=web_game_version == 5, creative_surge=web_game_version == 6, awards=web_game_version == 7, quests=web_game_version == 8, bank=web_game_version == 9, weekly=web_game_version == 10, sessions=web_game_version == 11, specialization=web_game_version == 12, daily=web_game_version == 13, creative=web_game_version == 14, equipment=web_game_version == 15, item_effect=web_game_version == 16, route_token=web_game_version == 17)
+    ready, missing = SyncService().game_gate(session, current.user.id, skills=web_game_version == 3, consumables=web_game_version == 4, cabinet=web_game_version == 5, creative_surge=web_game_version == 6, awards=web_game_version == 7, quests=web_game_version == 8, bank=web_game_version == 9, weekly=web_game_version == 10, sessions=web_game_version == 11, specialization=web_game_version == 12, daily=web_game_version == 13, creative=web_game_version == 14, equipment=web_game_version == 15, item_effect=web_game_version == 16, route_token=web_game_version == 17, legacy_buff=web_game_version == 18)
     if web_game_version == 1:
         return WebGameWriteGate(ready=ready, missing_devices=missing)
     return ContentNoteCapabilityGate(ready=ready, missing_devices=missing)

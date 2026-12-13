@@ -7,6 +7,23 @@ import { decryptAccountObject, encryptAccountObject } from '@/crypto/accountObje
 
 const examples = fixture.examples.map(v => ({ ...v, event: v.event as GameEvent }))
 describe('Game codec cross-language contract', () => {
+  it('preserves authenticated legacy bonuses and rejects downgrades and invalid effect data', () => {
+    const source = examples.find(item => item.name === 'account-genesis')!.event
+    if (source.action.kind !== 'genesis') throw new Error('genesis')
+    const base = source.action.base
+    const legacy = {buffs: [
+      ['⭐️ Квестовая специализация: опыт','2026-07-14T23:47:49.846175',null,'0.465000',null,'permanent'],
+      ['🧪⚡️ Супер бустер опыта','2026-09-04T04:06:31.149420','2026-09-11T05:06:31.149420','10.000000',60,'extended'],
+    ],coefficients:['1.000000','1.000000','0.000000'],completed:{},receipts:{},savings:null}
+    const event = {...source, version:18, action:{kind:'genesis',base:{...source.action.base,legacy}}} as GameEvent
+    expect(unframeGameEvent(frameGameEvent(event),'account')).toEqual(event)
+    expect(()=>validateGameEvent({...event,version:16})).toThrow()
+    for (const [index,patch] of [[0,'unknown'],[1,'not a date'],[2,'2026-07-01T10:00:00'],[3,'20.000000'],[4,0]] as const) {
+      const bad = structuredClone(legacy)
+      bad.buffs[1]![index] = patch
+      expect(()=>validateGameEvent({...event,action:{kind:'genesis',base:{...base,legacy:bad}}})).toThrow()
+    }
+  })
   it('requires explicit v5 and a canonical cabinet with unique earned milestones', () => {
     const source = examples.find(item => item.name === 'account-genesis')!.event
     if (source.action.kind !== 'genesis') throw new Error('genesis')

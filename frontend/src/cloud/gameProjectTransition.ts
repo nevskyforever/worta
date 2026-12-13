@@ -289,7 +289,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     const account = state as AccountGameBase
     const quest = questCatalog.get(a.id)
     const active = account.active_quests ?? {}
-    if (!quest || Object.hasOwn(active, a.id) === a.start || a.start && account.level < quest.level) fail()
+    if (!quest || account.legacy?.completed[a.id] || Object.hasOwn(active, a.id) === a.start || a.start && account.level < quest.level) fail()
     if (a.start) active[a.id] = a.started_at!
     else delete active[a.id]
     if (Object.keys(active).length) account.active_quests = active
@@ -348,7 +348,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(coins<0n||coins>1000000000000000000n)fail()
     account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
     // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.item_effects ? 16 : account.equipment ? 15 : account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    validateGameEvent({...e,version:account.legacy ? 18 : account.item_effects ? 16 : account.equipment ? 15 : account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id

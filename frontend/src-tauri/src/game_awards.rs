@@ -87,7 +87,16 @@ fn native(row: &Value) -> Result<Value> {
 }
 pub fn project(awards: &Value, stock: &Value) -> Result<Option<Value>> {
     let mut items = Vec::new();
-    for v in awards.as_array().ok_or(INVALID)? {
+    for original in awards.as_array().ok_or(INVALID)? {
+        let mut normalized = original.clone();
+        if let Some(f) = normalized["fields"].as_object_mut() {
+            for (key, default) in [("count",json!(0)),("level",json!(1)),("buff",Value::Null),
+                ("buffs",json!([])),("credit_allowed",json!(true)),("maximum_quantity_in_stock",Value::Null)] {
+                if f.get(key)==Some(&default) { f.remove(key); }
+            }
+            f.entry("apply_inflation").or_insert(json!(false));
+        }
+        let v = &normalized;
         let f = &v["fields"];
         let price = f["_price"].as_f64().ok_or(INVALID)?;
         let row = json!({"id":f["award_id"],"name":f["name"],"tenths":(price*10.0).round() as u64,"inflation":f["apply_inflation"]});

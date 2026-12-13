@@ -4,11 +4,11 @@ import type { GameQuest, GameQuests } from '@/types/game'
 export type QuestAction = {kind:'quest'; id:string; start:boolean}
 export const questCatalog = new Map(defaults.quests.map(({fields}) => [fields.quest_id, fields]))
 
-export function questView(active: Record<string, string> = {}): GameQuests {
+export function questView(active: Record<string, string> = {}, completed: Record<string,[string,string]> = {}): GameQuests {
   const items: GameQuest[] = Array.from(questCatalog.values(), q => ({
     id:q.quest_id, name:q.name, description:q.description, required_level:q.level,
-    status:active[q.quest_id] ? 'active' : 'available',
-    started_at:active[q.quest_id] ?? null, finished_at:null,
+    status:completed[q.quest_id] ? 'completed' : active[q.quest_id] ? 'active' : 'available',
+    started_at:active[q.quest_id] ?? completed[q.quest_id]?.[0] ?? null, finished_at:completed[q.quest_id]?.[1] ?? null,
     reward:{
       coins:q.reward_coins, experience:q.reward_exp, items:q.reward_items,
       buffs:q.reward_buffs.map(({fields:b}) => ({
@@ -20,6 +20,6 @@ export function questView(active: Record<string, string> = {}): GameQuests {
   }))
   return {items, by_status:{
     available:items.filter(row => row.status === 'available'),
-    active:items.filter(row => row.status === 'active'), completed:[],
+    active:items.filter(row => row.status === 'active'), completed:items.filter(row => row.status === 'completed'),
   }}
 }

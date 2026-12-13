@@ -32,6 +32,7 @@ mod game_codec;
 mod game_control;
 mod game_migration;
 mod game_projection;
+mod game_legacy;
 mod game_sync;
 mod game_transport;
 mod game_writer;

@@ -2,6 +2,7 @@
 import { questView, type QuestAction } from '@/cloud/gameQuests'
 import AwardsBankPanel from '@/components/game/AwardsBankPanel.vue'
 import { awardView, nextAwardId, type AwardAction } from '@/cloud/gameAwards'
+import { legacyBonus } from '@/cloud/gameLegacy'
 import { timedEffect } from '@/cloud/gameItemEffects'
 import { inventoryEffects } from '@/platform/web/inventoryEffects'
 import { itemPresentation } from '@/platform/web/itemPresentation'
@@ -75,7 +76,7 @@ watch(() => [props.sessionsWritable, session.value.active?.ends_at] as const, ([
   const timer=setTimeout(()=>emit('session',{kind:'session_finish'}), Math.max(0,delay)+50)
   cleanup(()=>clearTimeout(timer))
 },{immediate:true})
-const quests = computed(() => questView(props.value.active_quests))
+const quests = computed(() => questView(props.value.active_quests,props.value.legacy?.completed))
 const awards = computed(() => awardView(props.value))
 function saveAward(id: string | null, name: string, price: number, inflation: boolean) {
   emit('award', { kind:'award', operation:id ? 'update' : 'create', item:{
@@ -89,7 +90,7 @@ const bankPreview = ref<ReturnType<typeof previewBank> | null>(null)
 const notifications = useNotificationsStore()
 watch(() => props.value, () => { bankPreview.value = null })
 function bankAction(operation: BankOperation, amount = 0, days = 0, flag = false) {
-  if (!props.bankWritable) return
+  if (!props.bankWritable || props.value.legacy?.savings) return
   const cost = operation === 'repay' ? bank.value.credit?.remaining ?? 0
     : ['deposit','top_up','pay'].includes(operation) ? amount : 0
   if (cost > Number(props.value.coins)) {
@@ -181,7 +182,13 @@ const status = computed(() => streakView(props.value.global_streak, props.day).s
 const buffs = computed(() => {
   const view = inventoryEffects(props.value.inventory)
   const timed = props.value.item_effects?.potions.map(([name, at]) => timedEffect(name, at)!) ?? []
-  view.positive = [...timed, ...view.positive]
+  const saved = props.value.legacy?.buffs.map(legacyBonus) ?? []
+  const now = Date.now()
+  view.positive = [...saved, ...timed, ...view.positive].filter(effect => {
+    if (!effect.expires_at) return true
+    effect.remaining_seconds = Math.ceil((Date.parse(effect.expires_at) - now)/1000)
+    return effect.remaining_seconds > 0
+  })
   return view
 })
 const profile = computed(() => gameProfile(props.value))
@@ -217,7 +224,7 @@ const freezes = computed(() => ({
     </div>
     </template>
     <AwardsBankPanel v-if="view === 'bank'" view="bank" :awards="awards" :bank="bank"
-      :busy="!bankWritable" :preview="bankPreview"
+      :busy="!bankWritable || !!value.legacy?.savings" :preview="bankPreview"
       @preview-bank="bankPreview=previewBank($event,Number(value.coins))"
       @open-credit="(amount,days) => bankAction('credit',amount,days)"
       @open-deposit="(amount,days,interest) => bankAction('deposit',amount,days,interest)"
