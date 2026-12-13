@@ -17,6 +17,7 @@ import { catalogView, type CatalogEdit } from '@/platform/web/webCatalog'
 import { sparklesOutline, addOutline, alertCircleOutline, searchOutline, refreshOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
+import { projectDaySymbols } from '@/platform/web/writingDay'
 import { progressMicros } from '@/cloud/progressCodec'
 import { progressPercentage } from '@/core/projects/calculations'
 import type { UnitCode } from '@/types/api'
@@ -158,19 +159,14 @@ const globalStreak = computed(() => {
 // A missing encrypted stream must not turn a partial sum into an account total.
 const todaySymbols = computed(() => {
   const ids = cloudProjects.value?.cloud_project_ids
-  if (!ids?.length || cloudCatalogBusy.value) return
+  if (!ids || cloudCatalogBusy.value || cloudCatalogError.value) return
   const day = planningDay.value
   let total = 0n
   for (const id of ids) {
     const read = cloudProjectMetadata.value[id]
     if (!read?.progress) return
-    const staged = !!read.structure?.stages.length
-    for (const chain of read.progress) {
-      if (staged && chain.stage_id === null) continue
-      for (const entry of chain.entries) {
-        if (entry.writing_day === day) total += progressMicros(entry.delta)
-      }
-    }
+    const stages = read.structure?.stages.map(stage => stage.header.entity_id) ?? []
+    total += projectDaySymbols(read.progress, stages, day)
   }
   return Number(total) / 1e6
 })

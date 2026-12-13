@@ -4,6 +4,7 @@ import stageFixture from '@/cloud/__fixtures__/stageCodecV1.json'
 import type { StructuralEvent } from '@/cloud/stageCodec'
 import { transitionProgress } from '@/cloud/progressTransition'
 import type { BrowserCloudProjectRead } from './cloudRead'
+import { projectDaySymbols, writingDate } from './writingDay'
 import { symbolTotal, workspaceProgress } from './workspaceProgress'
 
 const id = () => crypto.randomUUID()
@@ -73,4 +74,15 @@ it('records a reduction to zero only against a confirmed empty document and prio
   expect(() => workspaceProgress(current, device, null, action, id())).toThrow()
   materials.documents = []
   expect(() => workspaceProgress(current, device, null, action, id())).toThrow()
+})
+
+it.each([
+  ['symbols', 1], ['A4', 1800], ['ficbook_pages', 4500], ['author_list', 40000],
+] as const)('counts %s as symbols on the correct side of the writing day boundary', (unit, factor) => {
+  const entries = [new Date(2026, 0, 1, 4, 29, 59), new Date(2026, 0, 1, 4, 30)].map((now, index) => ({
+    writing_day: writingDate(now, '04:30:00'), delta: symbolTotal(index + 1, unit),
+  }))
+  const chains = [{ stage_id: null, entries }]
+  expect(projectDaySymbols(chains, [], '2025-12-31')).toBe(BigInt(factor) * 1000000n)
+  expect(projectDaySymbols(chains, [], '2026-01-01')).toBe(BigInt(factor) * 2000000n)
 })

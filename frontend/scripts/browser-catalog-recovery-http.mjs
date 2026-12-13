@@ -146,6 +146,7 @@ try {
       await form.locator('[name=no_deadline]').uncheck()
       assert.equal(await form.locator('#project-personal-goal').inputValue(), '2000')
     }
+    if (fixture.folderRoundtrip) await form.locator('#project-total').fill('10')
     if (fixture.clearDocument) await form.locator('#project-work-method').selectOption('app')
     if (fixture.progressRoundtrip) {
       if (process.env.WORTA_TEST_SCREENSHOTS) {
@@ -770,6 +771,7 @@ try {
     let { card, id } = await createProject()
     await page.keyboard.press('Control+n')
     await page.locator('#project-name').fill('Сборник')
+    await page.locator('#project-total').fill('10')
     await page.locator('.project-create-modal button[type=submit]').click()
     await returnFromNewProject(card, 'Сборник')
     await card.locator('[data-cloud-project-id]').getByText('Сборник',{exact:true}).waitFor()
@@ -791,7 +793,7 @@ try {
     assert.equal((await receipt).status(),200)
     await card.locator('.project-card__drag-handle:enabled').first().waitFor()
     assert.equal(await card.locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id'),last)
-    // Both projects are at zero progress and have no deadline. Equal values
+    // Both projects have equal progress and have no deadline. Equal values
     // must keep the new manual order even when switching sort and filter.
     for (const criterion of ['progress', 'deadline', 'manual']) {
       await sort.selectOption(criterion)
@@ -849,6 +851,16 @@ try {
     await tile().waitFor()
     assert.equal(await card.locator('[data-cloud-project-id]').count(),2)
     assert.equal(await card.locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id'),id)
+    const summary = card.locator('.workspace-summary--today strong')
+    await summary.filter({hasText:/^0\D/}).waitFor()
+    for (const [projectId, value, delta] of [[id, '30', '+20'], [first === id ? last : first, '5', '-5']]) {
+      const detail = await open(card, projectId)
+      await detail.locator('#progress-new-total').fill(value)
+      await detail.locator('.progress-entry-form button[type=submit]').click()
+      await detail.locator('.history-table tbody tr').filter({hasText:delta}).waitFor()
+      await card.getByTestId('cloud-project-back').click()
+      await summary.filter({hasText:/^20\D/}).waitFor({timeout:5000})
+    }
   } else if (fixture.completion) {
     const { card, id } = await createProject()
     const panel = await open(card, id)

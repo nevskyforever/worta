@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { writingDate } from './writingDay'
+import { projectDaySymbols, writingDate } from './writingDay'
 import { expect, it } from 'vitest'
 import { generateAccountMasterKey } from '@/crypto'
 import { openPreferences, sealPreferences } from './webPreferences'
@@ -35,4 +35,15 @@ it('keeps canonical inventory categories separate from translated names', async 
     expect(await openPreferences(key, 'user', 1, envelope)).toEqual(snapshot)
   }
   await expect(sealPreferences(key, 'user', {revision: 1, values: {inventory_filter: 'Potions'}})).rejects.toThrow()
+})
+
+it('nets corrections across stages, then counts only positive projects on the writing day', () => {
+  const day = '2026-01-01'
+  const chain = (stage_id: string | null, delta: string) => ({
+    stage_id, entries: [{ writing_day: day, delta }, { writing_day: '2025-12-31', delta: '100.000000' }],
+  })
+  const rows = [chain(null, '-7.000000'), chain('a', '5.000001'), chain('b', '-2.000000')]
+  expect(projectDaySymbols(rows, ['a', 'b'], day)).toBe(3000001n)
+  expect(projectDaySymbols(rows, [], day)).toBe(0n)
+  expect(projectDaySymbols(rows, ['a'], day)).toBe(5000001n)
 })
