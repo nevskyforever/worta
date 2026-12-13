@@ -695,6 +695,28 @@ try {
     await page.unroute('**/api/v1/cloud/projects', offline)
     await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/v1/cloud/projects') && r.ok()), refresh.click()])
     await account.getByRole('alert').waitFor({state:'hidden'})
+    const journal = page.locator('section[aria-labelledby=diagnostics-title]')
+    const actions = journal.locator('.diagnostic-actions button')
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable:true, value:{
+        writeText: async value => { window.diagnosticCopy = value },
+      }})
+    })
+    await actions.nth(0).click()
+    await journal.getByRole('status').waitFor()
+    const copied = await page.evaluate(() => window.diagnosticCopy)
+    assert.ok(!copied.includes('Arthur') && !copied.includes('correct horse'))
+    const records = copied.trim().split('\n').map(line => JSON.parse(line))
+    assert.ok(records.some(item => item.operation === 'load' && item.code === 'failed'))
+    const download = page.waitForEvent('download')
+    await actions.nth(1).click()
+    const log = await download
+    assert.equal(log.suggestedFilename(), 'worta-diagnostics.jsonl')
+    const exported = (await readFile(await log.path(), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    assert.deepEqual(exported.slice(1), records.slice(1))
+    await actions.nth(2).click()
+    await journal.locator('p').filter({hasText: /: 0 · 0/}).waitFor()
+    assert.equal(await page.locator('.settings-message[role=status]').count(), 0)
     await page.locator('#settings-day-start').fill('04:30')
     await page.locator('#settings-motion').selectOption('reduced')
     await page.locator('#settings-theme').selectOption('dark')

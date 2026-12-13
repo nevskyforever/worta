@@ -96,6 +96,7 @@ describe('browser cloud legal gate', () => {
     list.mockResolvedValueOnce({ cloud_project_ids: ['server-owned-id'], cloud_project_count: 1, max_cloud_projects: 8 })
     await session.login('writer', 'password', 'ru')
     await expect(session.listCloudProjects()).resolves.toEqual({ cloud_project_ids: ['server-owned-id'], cloud_project_count: 1, max_cloud_projects: 8 })
+    expect((await session.diagnostics.stats()).count).toBe(3)
     expect(list).toHaveBeenCalledOnce()
     expect(list.mock.calls[0]![0]).toBe('access')
 
@@ -109,6 +110,7 @@ describe('browser cloud legal gate', () => {
     unsubscribe()
     release({ cloud_project_ids: ['stale-user-id'], cloud_project_count: 1, max_cloud_projects: 8 })
     await expect(pending).rejects.toBeInstanceOf(StaleAuthContextError)
+    expect((await session.diagnostics.stats()).count).toBe(0)
     await session.dispose()
   })
 

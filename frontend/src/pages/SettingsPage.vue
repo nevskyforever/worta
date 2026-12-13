@@ -266,7 +266,7 @@ onBeforeUnmount(() => controller.abort())
             <div v-if="cloudSettings" class="settings-card"><slot name="account" /></div>
             <BrowserCloudAccountCard v-if="!cloudSettings && currentPlatform() === 'web' && response?.platform !== 'desktop'" />
             <CloudSyncSettingsCard v-if="isDesktop && desktopCloudEnabled()" />
-            <DiagnosticsCard v-if="isDesktop" />
+            <DiagnosticsCard v-if="isDesktop || cloudSettings?.diagnostics" :journal="cloudSettings?.diagnostics" />
 
             <section class="settings-card" aria-labelledby="appearance-settings-title">
               <div class="settings-card__heading">

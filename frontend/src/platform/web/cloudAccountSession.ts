@@ -1,3 +1,5 @@
+import { BrowserDiagnostics } from '@/diagnostics/browser'
+import { Diagnostics } from '@/diagnostics/service'
 import { writingDate } from './writingDay'
 import {openPreferences, sealPreferences, type PreferenceSnapshot} from './webPreferences'
 import { sealCatalogEdit, type CatalogEdit } from './webCatalog'
@@ -87,6 +89,9 @@ export interface BrowserAccountSessionOptions {
 
 /** Test-Web account/key composition. It owns no Note transport or reader authority. */
 export class BrowserCloudAccountSession {
+  private journal = new Diagnostics(new BrowserDiagnostics())
+  get diagnostics() { return this.journal }
+
   private readonly auth: NormalUserAuthRuntime
   private readonly cryptoTransport: AccountCryptoTransport
   private readonly openStorage: typeof openBrowserPersistence
@@ -144,7 +149,8 @@ export class BrowserCloudAccountSession {
   async listCloudProjects(signal?: AbortSignal): Promise<CloudProjectsResponse> {
     this.assertWebRuntime()
     if (this.status === 'logged_out' || this.status === 'legal_required') throw new StaleAuthContextError()
-    const { value, context } = await this.auth.authorized(token => cloudProjectsApi.list(token, signal))
+    const { value, context } = await this.journal.run('projects', 'load', () =>
+      this.auth.authorized(token => cloudProjectsApi.list(token, signal)))
     if (!this.auth.isCurrent(context)) throw new StaleAuthContextError()
     if (!value || !Array.isArray(value.cloud_project_ids) || !Number.isSafeInteger(value.cloud_project_count)
       || !Number.isSafeInteger(value.max_cloud_projects) || value.cloud_project_count !== value.cloud_project_ids.length
@@ -179,9 +185,10 @@ export class BrowserCloudAccountSession {
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
     const lease = identity && this.keys?.leaseForAccount(identity.local_account_id)
     if (this.status !== 'unlocked' || !identity || !lease || !this.controller) throw new BrowserCloudReadError('key_locked')
-    return readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, delivery, stageBalance, proposedName,
-      signal: AbortSignal.any([signal, this.controller.signal]),
-      current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) })
+    const active = AbortSignal.any([signal, this.controller.signal])
+    return this.journal.run('sync', 'load', () => readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, delivery, stageBalance, proposedName,
+      signal: active,
+      current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) }))
   }
 
   /** Explicit ciphertext receipt only; no owner apply, project opening or background work. */
@@ -688,6 +695,12 @@ export class BrowserCloudAccountSession {
   }
 
   async saveWebMaterial(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map' | 'note'}>[] = []) {
+    return this.journal.run(first.kind === 'document' ? 'documents' : 'sync',
+      first.kind === 'map' ? 'map_writer' : first.kind === 'document' ? 'document_writer' : 'save',
+      () => this.commitMaterials(first, signal, extra))
+  }
+
+  private async commitMaterials(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map' | 'note'}>[]) {
     const operation = this.unlockedSync(signal)
     const edits = structuredClone([first, ...extra])
     const { projectId, cursor } = edits[0]!
@@ -1141,6 +1154,7 @@ export class BrowserCloudAccountSession {
 
   private async revoke(clearIdentity: boolean): Promise<void> {
     this.clearPendingCreate()
+    this.journal = new Diagnostics(new BrowserDiagnostics())
     this.generation += 1
     this.controller?.abort()
     this.controller = null
