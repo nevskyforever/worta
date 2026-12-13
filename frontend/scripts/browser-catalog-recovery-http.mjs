@@ -211,16 +211,23 @@ try {
       await panel.locator('.mindmap-editor__status ion-spinner').waitFor({state:'detached'})
       assert.ok(await edit.evaluate(el => el.contains(document.activeElement)))
     } else await edit.fill('Метка сюжета')
+    let denied = 0
+    const rejectMap = route => { denied++; return route.fulfill({ status: 503 }) }
     if (fixture.progressRoundtrip) {
       // Switching before the debounce must wait for an authenticated save.
-      await page.route('**/workspace/push?*', route => route.fulfill({ status: 503 }), { times: 1 })
+      await page.route('**/workspace/push?*', rejectMap)
     }
     await edit.press('Enter')
     const topic = frame.locator('me-tpc').filter({hasText:'Метка сюжета'}).first()
     await topic.waitFor()
     if (fixture.progressRoundtrip) {
       await panel.locator('#notes-tab').click()
-      await panel.locator('.mindmap-editor__error').waitFor()
+      await panel.locator('.mindmap-editor__error').waitFor({timeout:5000}).catch(async cause => {
+        throw new Error(JSON.stringify({denied, active: await panel.locator('#mindmap-tab').getAttribute('aria-selected'),
+          status: await panel.locator('.mindmap-editor__status').allTextContents()}), {cause})
+      })
+      await page.unroute('**/workspace/push?*', rejectMap)
+      assert.ok(denied > 0)
       assert.equal(await panel.locator('#mindmap-tab').getAttribute('aria-selected'), 'true')
       assert.ok(await topic.isVisible())
       await panel.locator('.mindmap-editor__actions button').last().click()
@@ -928,6 +935,14 @@ try {
       await panel.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Запись прогресса добавлена|Progress recording added/}).waitFor()
       assert.equal(await record.isDisabled(), true)
     }
+    const help = page.locator('a[href="/cloud?section=help"]:visible').first()
+    await page.route('**/workspace/push?*', route => route.fulfill({ status: 503 }), { times: 1 })
+    await editor.fill('Черновик перед переходом')
+    await help.click()
+    await panel.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Не удалось|Failed|Could not/i}).waitFor()
+    assert.equal(await editor.innerText(), 'Черновик перед переходом')
+    await help.click()
+    await page.waitForURL('**/cloud?section=help')
     await context.close()
     page = await launch(profile + '-cleared', {width:390,height:844})
     const fresh = await open(await unlock(page), id)
@@ -936,8 +951,9 @@ try {
     assert.equal(await row.locator('td').nth(2).innerText(), '0')
     await fresh.locator('[data-panel="texts"]').click()
     const reopened = fresh.locator('.tiptap')
-    assert.equal((await reopened.innerText()).trim(), '')
+    assert.equal((await reopened.innerText()).trim(), 'Черновик перед переходом')
     await reopened.click()
+    await page.keyboard.press('ControlOrMeta+a')
     const draft = 'Длинная рукопись. '.repeat(400)
     await page.keyboard.insertText(draft)
     await fresh.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
@@ -988,6 +1004,26 @@ try {
     await page.locator('.workspace-dialog-modal ion-footer button').first().click()
     await edit.waitFor({state:'hidden'})
     const shareMenu = panel.locator('.project-actions .progress-share-menu')
+    // Exercise native ClipboardItem encoding without replacing the user's clipboard.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        async write([item]) {
+          const image = await item.getType('image/png')
+          window.progressClipboard = { type: image.type, size: image.size,
+            header: Array.from(new Uint8Array(await image.slice(0, 8).arrayBuffer())) }
+        },
+      } })
+    })
+    await shareMenu.locator('button').first().click()
+    await shareMenu.getByRole('menuitem').first().click()
+    await page.getByText(/Картинка прогресса добавлена в буфер обмена|Progress picture added to clipboard/).first().waitFor({timeout: 5000})
+    const clipboard = await page.evaluate(() => {
+      delete navigator.clipboard
+      return window.progressClipboard
+    })
+    assert.equal(clipboard.type, 'image/png')
+    assert.ok(clipboard.size > 1024)
+    assert.deepEqual(clipboard.header, [137, 80, 78, 71, 13, 10, 26, 10])
     await shareMenu.locator('button').first().click()
     const download = page.waitForEvent('download')
     await shareMenu.locator('button').last().click()

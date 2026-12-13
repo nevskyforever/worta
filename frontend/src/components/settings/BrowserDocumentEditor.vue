@@ -82,7 +82,13 @@ function update(value: TiptapDocument) {
   window.clearTimeout(timer)
   timer = window.setTimeout(() => void flush(), 700)
 }
-async function flush(): Promise<boolean> {
+let saving: Promise<boolean> | undefined
+function flush(): Promise<boolean> {
+  // A route change can arrive while a debounced save is awaiting confirmation.
+  return saving ??= persistRevision().finally(() => { saving = undefined })
+}
+defineExpose({ flush })
+async function persistRevision(): Promise<boolean> {
   if (disposed || props.busy) return false
   if (!changed.value) return true
   window.clearTimeout(timer)

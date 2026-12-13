@@ -204,7 +204,10 @@ function canLeave() {
 }
 const projectBack = ref<HTMLButtonElement | null>(null)
 const notesPage = ref<InstanceType<typeof NotesPage> | null>(null)
+const manuscript = ref<InstanceType<typeof BrowserDocumentEditor> | null>(null)
 async function beforeNavigation() {
+  const editor = manuscript.value
+  if (editor) return await editor.flush() && editor === manuscript.value && !dirty.value
   const notes = notesPage.value
   if (notes && (!await notes.savePendingMap() || notes !== notesPage.value)) return false
   return canLeave()
@@ -1011,7 +1014,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           @save="saveProgress(value, $event)" />
       </template>
       <section v-if="inlineDocument && entity" data-testid="cloud-document-read">
-        <BrowserDocumentEditor :key="selectedStage ?? projectId" :initial="inlineDocument" :entity="entity" :exists="stageDocuments.length > 0"
+        <BrowserDocumentEditor ref="manuscript" :key="selectedStage ?? projectId" :initial="inlineDocument" :entity="entity" :exists="stageDocuments.length > 0"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
           :persist="publish" :busy="publishing || progressSaving" :failed="failed || progressSaveFailed"
           :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method === 'app'"

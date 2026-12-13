@@ -66,3 +66,39 @@ it('persists undo during a delayed cloud save and leaves the next edit focused',
     vi.useRealTimers()
   }
 })
+
+it('keeps a rejected autosave visible when the tab switch flushed the same edit', async () => {
+  const map = mindMapFixture()
+  const changed = { nodeData: { id: 'root', topic: 'Draft', children: [] } }
+  const payload = JSON.stringify(changed)
+  let reject!: (error: Error) => void
+  const persist = vi.fn(async () => ({ ...map, data: changed }))
+    .mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+  const wrapper = mount(MindMapEditor, {
+    props: { map, cloud: true, persist, importXMind: vi.fn() },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  try {
+    const frame = wrapper.find('iframe')
+    const events = [{ type: 'ready', payload: '' }]
+    const bridge = {
+      initialize: vi.fn(), getDataString: vi.fn(() => payload).mockReturnValueOnce(JSON.stringify(map.data)),
+      takeEvents: () => JSON.stringify(events.splice(0)),
+      saveNow: () => events.push({ type: 'save', payload }),
+    }
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+      nfprogressMindMap: bridge, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } })
+    await frame.trigger('load')
+    wrapper.vm.saveNow()
+    const switching = wrapper.vm.saveBeforeSwitch()
+    reject(new Error('503'))
+    expect(await switching).toBe(false)
+    expect(persist).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.mindmap-editor__error').exists()).toBe(true)
+    expect(await wrapper.vm.saveBeforeSwitch()).toBe(true)
+    expect(persist).toHaveBeenCalledTimes(2)
+  } finally {
+    wrapper.unmount()
+  }
+})

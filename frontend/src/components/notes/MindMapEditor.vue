@@ -200,6 +200,9 @@ async function flushSaves(): Promise<void> {
         errorMessage.value = null
         showSaveStatus()
       } catch (reason) {
+        // A tab switch may flush the same edit while autosave is in flight.
+        // Keep a failed save visible until an explicit retry or a newer edit.
+        if (props.cloud && JSON.stringify(pendingData) === JSON.stringify(current)) pendingData = null
         const code=typeof reason==='string'?reason:reason instanceof Error?reason.message:''
         if(code.startsWith('map_')){const status=presentStatus('error',code);errorMessage.value=`${t(status.description)} ${t(status.action)}`}
         else errorMessage.value = apiErrorMessage(reason)
