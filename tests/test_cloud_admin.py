@@ -167,7 +167,16 @@ def test_separate_workspace_and_admin_sessions(cloud_client):
             assert me['can_administer'] is True
             assert me['role'] == ('admin' if admin else 'user')
             assert client.get('/api/v1/admin/users', headers=headers).status_code == (200 if admin else 403)
-            assert client.get('/api/v1/cloud/projects', headers=headers).status_code == (403 if admin else 200)
+            projects = client.get('/api/v1/cloud/projects', headers=headers)
+            crypto = client.get('/api/v1/account/crypto', headers=headers)
+            assert projects.status_code == crypto.status_code == (403 if admin else 200)
+            if not admin:
+                assert crypto.json()['provisioned'] is False
+                assert projects.json() == {
+                    'cloud_project_ids': [], 'cloud_project_count': 0, 'max_cloud_projects': 20,
+                }
+            else:
+                assert client.get('/api/v1/admin/limits', headers=headers).json()['max_cloud_projects'] == 20
             if not attempt:
                 tokens = client.post('/api/v1/auth/refresh', json={'refresh_token': tokens['refresh_token']}).json()
 
