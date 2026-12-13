@@ -112,7 +112,6 @@ const cloudProjectMetadata = ref<Record<string, CloudProjectMetadata | null>>({}
 const cloudProjectMetadataLoading = ref<Record<string, boolean>>({})
 const cloudProjectMetadataError = ref<Record<string, string>>({})
 const selectedCloudProject = ref<string | null>(null)
-const projectBack = ref<HTMLButtonElement | null>(null)
 const projectTiles = new Map<string, HTMLButtonElement>()
 
 function registerProjectTile(id: string, element: unknown): void {
@@ -317,7 +316,7 @@ watch([selectedCloudProject, status, () => props.section], () => {
   }
 })
 
-const reader = ref<{ canLeave(): boolean; fromHub: boolean } | null>(null)
+const reader = ref<{ canLeave(): boolean; fromHub: boolean; focusBack(): void } | null>(null)
 // Desktop opens manuscripts under /projects, even when selected in the texts list.
 const projectResource = computed(() => props.section === 'texts' && !!selectedCloudProject.value
   || !!resourceKind.value && reader.value?.fromHub === false)
@@ -396,7 +395,7 @@ async function openProject(id: string, documentId?: string, action?: { action: s
   selectedCloudProject.value = id
   await nextTick()
   initialAction.value = undefined
-  projectBack.value?.focus()
+  reader.value?.focusBack?.()
 }
 
 async function showProjects(): Promise<void> {
@@ -845,9 +844,6 @@ watch(status, next => {
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
       <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
-        <div v-if="section === 'project'" class="web-projects__actions">
-          <button ref="projectBack" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-back" @click="showProjects">← {{ t('Все проекты') }}</button>
-        </div>
         <BrowserCloudProjectRead @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-action="initialAction" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">

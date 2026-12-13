@@ -199,6 +199,13 @@ try {
       assert.deepEqual(ids, fixture.stages)
       await panel.locator(`[data-stage-id="${fixture.stageId ?? fixture.stages[0]}"] .stage-open-button`).click()
     }
+    const returnFromNotes = async () => {
+      await panel.locator('.notes-back-link').click()
+      await panel.getByTestId('cloud-project-back').waitFor()
+      if (fixture.stages?.length) {
+        await panel.locator(`[data-stage-id="${fixture.stageId ?? fixture.stages[0]}"] .stage-open-button`).click()
+      }
+    }
     const chooseSection = async section => {
       await panel.locator('[data-panel="' + section + '"]').click()
       await pageToUse.waitForURL('**/cloud?section=' + section)
@@ -211,7 +218,7 @@ try {
     assert.equal(await panel.getByTestId('cloud-document-list').count(), 0)
     await panel.locator('.note-card').filter({ hasText: fixture.expectedContent }).waitFor()
     if (fixture.manuscript) {
-      await panel.locator('.notes-back-link').click()
+      await returnFromNotes()
       await chooseSection('texts')
       assert.equal(await panel.locator('.notes-grid').count(), 0)
       const editor = panel.locator('.tiptap[contenteditable="true"]')
@@ -220,7 +227,7 @@ try {
       if (fixture.reload) {
         await panel.locator('.document-editor-view__back').click()
         await chooseSection('notes')
-        await panel.locator('.notes-back-link').click()
+        await returnFromNotes()
         await chooseSection('texts')
         await editor.locator('strong').filter({ hasText: fixture.manuscript }).waitFor()
       }
@@ -778,7 +785,11 @@ try {
     assert.equal(await page.locator('.notification-center__item--unread').count(), 7)
     await page.locator('.notification-center__header button').click()
     await page.setViewportSize({width:1440, height:920})
+    assert.equal(await card.getByTestId('cloud-project-back').count(), 0)
+    assert.equal(await panel.locator('.back-link').count(), 1)
     await panel.getByTestId('cloud-project-notes-select').click()
+    await card.getByTestId('cloud-project-back').waitFor()
+    assert.equal(await panel.locator('.back-link').count(), 1)
     await panel.getByTestId('create-stage').click()
     await page.locator('#stage-name').fill('Второй этап')
     await page.locator('button[form="stage-form"]').click()

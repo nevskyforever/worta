@@ -855,15 +855,11 @@ onBeforeUnmount(() => {
   </IonPage>
 </template>
 
+<style scoped src="@/components/projects/project-actions.css"></style>
 <style scoped>
 .detail-content { --background: var(--nf-color-canvas); }
 .detail-workspace { width: min(100%, 76rem); min-height: 100%; margin: 0 auto; padding: calc(var(--nf-space-6) + env(safe-area-inset-top)) clamp(1rem, 4vw, 4rem) var(--nf-space-7); }
-.back-link { display: inline-flex; gap: var(--nf-space-2); align-items: center; min-height: 2.75rem; margin-bottom: var(--nf-space-5); padding: 0 var(--nf-space-2); border-radius: var(--nf-radius-sm); color: var(--nf-color-primary); font-weight: 700; text-decoration: none; }
-.project-actions { display: flex; flex-wrap: wrap; gap: var(--nf-space-2); margin-top: var(--nf-space-5); }
 .project-sync-button { box-shadow: 0 8px 20px color-mix(in srgb, var(--nf-color-primary) 20%, transparent); }
-.project-notes-button { color: var(--nf-color-text); text-decoration: none; }
-.project-delete-button { margin-left: auto; border-color: color-mix(in srgb, var(--nf-color-danger) 35%, transparent); background: transparent; color: var(--nf-color-danger); }
-.project-delete-button:hover:not(:disabled) { background: color-mix(in srgb, var(--nf-color-danger) 10%, transparent); }
 .action-announcements { min-height: 1.25rem; margin-top: var(--nf-space-3); }
 .action-announcements p { margin: 0; padding: var(--nf-space-3); border-radius: var(--nf-radius-sm); font-size: 0.85rem; }
 .action-error { background: color-mix(in srgb, var(--nf-color-danger) 10%, var(--nf-color-surface)); color: var(--nf-color-danger); }

@@ -151,7 +151,12 @@ function navigate(section: NonNullable<typeof props.section>) {
   if (!props.section) panel.value = section
   emit('navigate', section)
 }
-watch(() => props.section, section => { panel.value = section ?? 'project'; dirty.value = false })
+watch(() => props.section, (section, previous) => {
+  panel.value = section ?? 'project'
+  dirty.value = false
+  // NotesPage returns to the parent project after the route guard accepts navigation.
+  if (panel.value === 'project' && (previous === 'notes' || previous === 'maps')) selectStage(null)
+})
 const showProject = computed(() => panel.value === 'project')
 const showTexts = computed(() => !props.workspace || panel.value === 'texts')
 const selectedDocument = ref<string | null>(null)
@@ -197,7 +202,8 @@ const dirty = ref(false)
 function canLeave() {
   return !publishing.value && (!dirty.value || window.confirm(t('Есть несохранённые изменения.')))
 }
-defineExpose({ canLeave, fromHub })
+const projectBack = ref<HTMLButtonElement | null>(null)
+defineExpose({ canLeave, fromHub, focusBack: () => projectBack.value?.focus() })
 function warnUnsaved(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = true }
 }
@@ -220,6 +226,8 @@ const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDat
 const snapshotDetail = computed(() => props.workspace && recovery.value
   ? projectDetail(recovery.value, !!result.value?.planHead && !result.value.nativeBootstrap, new Date(planningDay.value + "T12:00:00")) : null)
 const detail = computed(() => showProject.value ? snapshotDetail.value : null)
+const stageBack = computed(() => !!(detail.value && selectedStage.value && !error.value && !busy.value))
+const sharedProject = computed(() => detail.value?.project.name === 'Общий проект')
 const entity = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === selectedStage.value) ?? snapshotDetail.value?.project)
 const displayedStreak = computed(() => {
   const project = detail.value?.project
@@ -742,6 +750,12 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 
 <template>
   <section data-testid="cloud-project-read" :data-project-id="projectId">
+    <button v-if="workspace && showProject && !gameOnly" ref="projectBack" type="button" class="back-link"
+      :data-testid="stageBack ? 'cloud-project-notes-select' : 'cloud-project-back'"
+      @click="stageBack ? changeStage(null) : emit('back')">
+      <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
+      {{ stageBack ? t('Вернуться к проекту') : t('Все проекты') }}
+    </button>
     <template v-if="!workspace">
       <button class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="open">{{ busy ? t('Загружаем с сервера…') : words.open }}</button>
       <button data-testid="cloud-notes-open" class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="openRecovery">{{ recoveryLabels[locale.language].open }}</button>
@@ -788,34 +802,33 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </nav>
       <p v-if="result && showTexts && !writable.document">{{ t('Для публикации документов все зарегистрированные устройства должны поддерживать синхронизацию документов.') }}</p>
       <div v-if="detail && entity" data-testid="cloud-project-metadata">
-        <button v-if="selectedStage" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-notes-select" @click="changeStage(null)"><IonIcon :icon="arrowBackOutline" />{{ t('Вернуться к проекту') }}</button>
         <div :data-testid="current ? 'cloud-progress-read' : undefined">
           <ProjectOverview :displayed-streak-entity="displayedStreak"
-            :displayed-streak-scope="displayedStreak?.parent_project_id ? 'stage' : 'project'" :project="detail.project" :detail-entity="entity" cloud :is-shared-project="detail.project.name === 'Общий проект'"
+            :displayed-streak-scope="displayedStreak?.parent_project_id ? 'stage' : 'project'" :project="detail.project" :detail-entity="entity" cloud :is-shared-project="sharedProject"
             :unknown-total="detail.unknown.includes(entity.id)">
             <nav class="cloud-reader__stages project-actions" :aria-label="t('Действия проекта')">
               <button v-if="selectedStage || !recovery.stages.length" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="documentTextOutline" />{{ t('Заметки и карта') }}</button>
-              <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
+              <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
               <ProgressShareMenu v-if="!detail.unknown.includes(entity.id)"
                 :label="t('Поделиться прогрессом «{name}»', { name: entity.name })"
                 :title="entity.infinite ? t('Для проекта без цели нельзя создать картинку прогресса') : undefined"
                 :busy="sharingProgress" :disabled="entity.infinite"
                 @copy="exportProgress(entity, 'clipboard', selectedStage ? detail.project.name : undefined)"
                 @save="exportProgress(entity, 'download', selectedStage ? detail.project.name : undefined)" />
-              <button v-if="entity.status !== 'завершен' && !selectedStage && canEditPlan && writable.stage" class="nf-button nf-button--secondary" type="button" data-shortcut="edit" data-testid="edit-project" :disabled="publishing || progressSaving" @click="editPlan"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
-              <button v-if="entity.status !== 'завершен' && selectedStageInfo && writable.stage" class="nf-button nf-button--secondary" type="button" data-shortcut="edit" data-testid="edit-stage" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo.id) : editStage(false)"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
-              <button v-if="!selectedStage && entity.status !== 'завершен' && canEditPlan" class="nf-button nf-button--secondary"
+              <button v-if="!sharedProject && entity.status !== 'завершен' && !selectedStage && canEditPlan && writable.stage" class="nf-button nf-button--secondary" type="button" data-shortcut="edit" data-testid="edit-project" :disabled="publishing || progressSaving" @click="editPlan"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
+              <button v-if="!sharedProject && entity.status !== 'завершен' && selectedStageInfo && writable.stage" class="nf-button nf-button--secondary" type="button" data-shortcut="edit" data-testid="edit-stage" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo.id) : editStage(false)"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
+              <button v-if="!sharedProject && !selectedStage && entity.status !== 'завершен' && canEditPlan" class="nf-button nf-button--secondary"
                 type="button" data-shortcut="archive" data-testid="archive-project" :disabled="publishing || progressSaving || !writable.stage"
                 @click="changeStatus(entity.status === 'в архиве' ? 'активен' : 'в архиве')">
                 <IonIcon :icon="entity.status === 'в архиве' ? refreshOutline : archiveOutline" />
                 {{ entity.status === 'в архиве' ? t('Вернуть в активные') : t('В архив') }}
               </button>
-              <button v-if="entity.status !== 'завершен'" class="nf-button" type="button" data-shortcut="complete" data-testid="complete-project"
+              <button v-if="!sharedProject && entity.status !== 'завершен'" class="nf-button" type="button" data-shortcut="complete" data-testid="complete-project"
                 :title="!canComplete ? t('Чтобы завершить проект, сначала достигните его цели.') : undefined"
                 :disabled="!canComplete || publishing || progressSaving || !writable.stage || (selectedStage ? !result?.planHead : !canEditPlan)"
                 @click="changeStatus('завершен')"><IonIcon :icon="checkmarkCircleOutline" />{{ t('Завершить') }}</button>
-              <button class="nf-button project-delete-button" type="button" disabled :title="t('Недоступно')">
-                <IonIcon :icon="trashOutline" />{{ t('Удалить проект') }}
+              <button v-if="!sharedProject || selectedStage" class="nf-button project-delete-button" type="button" disabled :title="t('Недоступно')">
+                <IonIcon :icon="trashOutline" />{{ t(sharedProject ? 'Удалить источник' : 'Удалить проект') }}
               </button>
             </nav>
           </ProjectOverview>
@@ -909,9 +922,10 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 </template>
 
 <style scoped src="@/components/game/game-tabs.css"></style>
+<style scoped src="@/components/projects/project-actions.css"></style>
 <style scoped>
-.project-delete-button { margin-left: auto; border-color: color-mix(in srgb, var(--nf-color-danger) 35%, transparent); background: transparent; color: var(--nf-color-danger); }
-.project-actions { margin-block: var(--nf-space-5) 3.5rem; }
+.back-link { justify-self: start; background: transparent; margin-bottom: calc(var(--nf-space-5) - var(--nf-space-4)); }
+.project-actions { margin-bottom: 3.5rem; }
 .cloud-reader { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }
 .cloud-reader h3, .cloud-reader h4, .cloud-reader h5, .cloud-reader p { margin: 0; }
 .cloud-reader h3 { font: 1.5rem var(--nf-font-serif); }
