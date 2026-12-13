@@ -1,3 +1,4 @@
+import { cachedTransport, clearReadCache } from './verifiedReadCache'
 import { readCatalog, type WebCatalog } from './webCatalog'
 import type { CatalogEvent } from '@/cloud/accountCatalogCodec'
 import type { GameNotification } from '@/types/game'
@@ -80,6 +81,7 @@ export type EmptyCatalogRead = { game?: OnlineGame; projectId: null; catalog: We
 type ReadInput = {
   auth: NormalUserAuthRuntime; lease: AuthoritativeKeyContextLease; deviceId: string
   projectId: string | null; signal: AbortSignal; current: () => boolean
+  cacheTransport?: boolean
   delivery?: 'recovery'
   stageBalance?: boolean
   proposedName?: { name: string; exceptId?: string }
@@ -160,10 +162,14 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
     await lease.use(async amk => {
       let more = true
       while (more) {
+        const fetchPage = () => request(token => encryptedSyncV3Api.recoveryRaw(token, cursor, 100,
+          registry.current_cursor, mode.cutover_epoch, signal))
         const page = input.delivery === 'recovery'
-          ? parseV3Pull(JSON.parse(await request(token => encryptedSyncV3Api.recoveryRaw(token, cursor, 100,
-            registry.current_cursor, mode.cutover_epoch, signal))), cursor, 100)
+          ? parseV3Pull(JSON.parse(await (input.cacheTransport
+            ? cachedTransport(amk, ['history', context.userId, mode.cutover_epoch, registry.current_cursor, cursor, 100], signal, fetchPage)
+            : fetchPage())), cursor, 100)
           : await request(token => encryptedSyncV3Api.pull(token, deviceId, cursor, 100, signal))
+        check()
         try {
           for (const item of page.items) {
             if (item.event.server_sequence !== cursor + 1 || ids.has(item.event.event_id)) fail('history_gap_or_duplicate')
@@ -402,6 +408,10 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean):
       ready: false, declarationAllowed: false, writerAuthorized: false }
   } catch (error) {
     check()
+    // A malformed response must never make the next online retry sticky.
+    if (input.cacheTransport && !(error instanceof ApiError)
+      && !(error instanceof BrowserCloudReadError && ['duplicate_project_name', 'server_changed', 'connection_failed'].includes(error.code)))
+      await clearReadCache()
     if (error instanceof BrowserCloudReadError) throw error
     if (error instanceof ApiError) {
       if (error.status === 0 && error.code === 'network_error') fail('connection_failed')

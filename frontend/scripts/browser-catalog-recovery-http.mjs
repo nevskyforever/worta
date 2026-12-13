@@ -438,6 +438,10 @@ try {
       const ids = await stages.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-stage-id')))
       assert.deepEqual(ids, fixture.stages)
       await panel.locator(`[data-stage-id="${fixture.stageId ?? fixture.stages[0]}"] .stage-open-button`).click()
+      await panel.getByTestId('cloud-project-notes-select').waitFor()
+      const heading = await panel.locator('.detail-header h1').boundingBox()
+      assert.ok(heading && heading.y >= 0 && heading.y < await pageToUse.evaluate(() => innerHeight),
+        'the selected stage must open inside the visible workspace')
     }
     const returnFromNotes = async () => {
       await panel.locator('.notes-back-link').click()

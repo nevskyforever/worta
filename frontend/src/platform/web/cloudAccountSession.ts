@@ -1,3 +1,4 @@
+import { cachedTransport, clearReadCache } from './verifiedReadCache'
 import { BrowserDiagnostics } from '@/diagnostics/browser'
 import { Diagnostics } from '@/diagnostics/service'
 import { writingDate } from './writingDay'
@@ -171,8 +172,15 @@ export class BrowserCloudAccountSession {
   /** Server read only. The result belongs to this active key/auth session. */
   async readProjectCover(projectId: string, reference: ProjectCoverReference, signal: AbortSignal): Promise<string> {
     const operation = this.unlockedSync(signal)
-    const envelope = await operation.request(token => encryptedCoversApi.download(token, projectId, reference.blob_id))
     return operation.lease.use(async amk => {
+      const raw = await cachedTransport(amk, ['cover', operation.scope.canonicalUserId, projectId, reference.blob_id], operation.signal, async () => {
+        const data = await operation.request(token => encryptedCoversApi.download(token, projectId, reference.blob_id))
+        return JSON.stringify([encodeBase64Url(data.nonce), encodeBase64Url(data.ciphertext)])
+      })
+      operation.check()
+      const [nonce, ciphertext] = JSON.parse(raw)
+      const envelope = { crypto_version: 1 as const, aad_version: 1 as const,
+        nonce: decodeBase64Url(nonce), ciphertext: decodeBase64Url(ciphertext) }
       const jpeg = await authenticateCoverReference(amk, {
         userId: operation.scope.canonicalUserId, projectId, blobId: reference.blob_id,
       }, reference, envelope)
@@ -184,14 +192,15 @@ export class BrowserCloudAccountSession {
     })
   }
 
-  async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery', stageBalance = false,
+  async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery' | 'cached-recovery', stageBalance = false,
     proposedName?: { name: string; exceptId?: string }): Promise<BrowserCloudProjectRead> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
     const lease = identity && this.keys?.leaseForAccount(identity.local_account_id)
     if (this.status !== 'unlocked' || !identity || !lease || !this.controller) throw new BrowserCloudReadError('key_locked')
     const active = AbortSignal.any([signal, this.controller.signal])
-    return this.journal.run('sync', 'load', () => readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, delivery, stageBalance, proposedName,
+    return this.journal.run('sync', 'load', () => readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, stageBalance, proposedName,
+      delivery: delivery === 'cached-recovery' ? 'recovery' : delivery, cacheTransport: delivery === 'cached-recovery',
       signal: active,
       current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) }))
   }
@@ -333,7 +342,7 @@ export class BrowserCloudAccountSession {
 
   async notifications(signal: AbortSignal, mark: string[] = []): Promise<GameNotifications> {
     const operation = this.unlockedSync(signal)
-    return cloudNotifications(operation, (id, active, delivery) => this.readCloudProject(id, active, delivery), mark)
+    return cloudNotifications(operation, (id, active, delivery) => this.readCloudProject(id, active, mark.length ? delivery : 'cached-recovery'), mark)
   }
 
   private readGameSource(projectId: string | null, signal: AbortSignal) {
@@ -1456,7 +1465,7 @@ export class BrowserCloudAccountSession {
     const remember = this.remembered
     this.remembered = false
     if (typeof localStorage !== 'undefined') localStorage.removeItem('worta.remember')
-    await Promise.all([this.auth.logout(), this.clearTrust(), remember && browserAuthApi.forget()])
+    await Promise.all([clearReadCache(), this.auth.logout(), this.clearTrust(), remember && browserAuthApi.forget()])
   }
 
   private async clearTrust() {

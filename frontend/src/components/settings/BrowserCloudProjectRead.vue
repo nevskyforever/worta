@@ -1421,6 +1421,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 
 <style scoped src="@/components/projects/project-actions.css"></style>
 <style scoped>
+.detail-workspace { min-height: 0; align-self: start; align-content: start; }
+.detail-workspace > .back-link { align-self: start; }
 .back-link { justify-self: start; background: transparent; margin-bottom: calc(var(--nf-space-5) - var(--nf-space-4)); }
 .project-actions { margin-bottom: 3.5rem; }
 .cloud-reader { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }

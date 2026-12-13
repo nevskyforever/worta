@@ -559,14 +559,16 @@ function clearCloudCatalog(): void {
   cloudCatalogOpen.value = false
 }
 
-async function loadCloudProjectMetadata(ids: string[], controller: AbortController, generation: number): Promise<void> {
+async function loadCloudProjectMetadata(ids: string[], controller: AbortController, generation: number, refresh = false): Promise<void> {
   if (typeof session.readCloudProject !== 'function') return
   const loading = { ...cloudProjectMetadataLoading.value }
   for (const id of ids) loading[id] = true
   cloudProjectMetadataLoading.value = loading
   await Promise.all(ids.map(async id => {
     try {
-      const value = await session.readCloudProject(id, controller.signal, props.workspacePage ? 'recovery' : undefined)
+      // Explicit inspection in settings must exercise the live history endpoint.
+      const delivery = refresh ? 'recovery' : 'cached-recovery'
+      const value = await session.readCloudProject(id, controller.signal, props.workspacePage ? delivery : undefined)
       if (generation !== cloudCatalogGeneration || controller.signal.aborted) return
       cloudProjectMetadata.value = { ...cloudProjectMetadata.value, [id]: value }
       const nextError = { ...cloudProjectMetadataError.value }
@@ -971,7 +973,7 @@ const accountProjects = computed(() => {
 })
 async function inspectProject(id: string) {
   if (!cloudCatalogController || refreshingProjects.value || !accountProjects.value?.some(row => row.projectId === id)) return
-  await loadCloudProjectMetadata([id], cloudCatalogController, cloudCatalogGeneration)
+  await loadCloudProjectMetadata([id], cloudCatalogController, cloudCatalogGeneration, true)
 }
 defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>

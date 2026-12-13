@@ -7,7 +7,7 @@ import type { NativeLegacyNote } from './localAuthorityRecords'
 type CloudReader = Pick<BrowserCloudAccountSession, 'readCloudProject' | 'readRecoveryProject'>
 
 export async function readCloudWorkspaceProject(reader: CloudReader, projectId: string, signal: AbortSignal) {
-  const metadata = await reader.readCloudProject(projectId, signal, 'recovery').catch(() => null)
+  const metadata = await reader.readCloudProject(projectId, signal, 'cached-recovery').catch(() => null)
   signal.throwIfAborted()
   if (metadata?.empty || metadata?.planHead || metadata?.materials) return { kind: 'webProject' as const, metadata }
   const project = await reader.readRecoveryProject(projectId, signal)
