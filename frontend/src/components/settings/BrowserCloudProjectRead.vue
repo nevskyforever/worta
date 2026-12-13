@@ -749,7 +749,13 @@ const progressWritable = ref(false)
 const progressSaving = ref(false)
 const progressSaveFailed = ref(false)
 const progressSaved = ref(false)
-watch([selectedStage, progressSelection, panel], () => { progressSaved.value = false; progressSaveFailed.value = false })
+const progressFeedback = ref<string | null>(null)
+const removingProgress = ref(false)
+function reportProgressRemoval() {
+  progressFeedback.value = t('Запись прогресса удалена, итог пересчитан.')
+  notifications.success(progressFeedback.value)
+}
+watch([selectedStage, progressSelection, panel], () => { progressSaved.value = false; progressFeedback.value = null; progressSaveFailed.value = false })
 let controller: AbortController | null = null
 let disposed = false
 const unsubscribe = props.session.onRevoked(() => {
@@ -820,7 +826,7 @@ async function openRecovery(): Promise<void> {
   consumablesWritable.value = false
   gameWriteFailed.value = false
   nativeMetadata.value = null
-  nativeStageBalance.value = false; progressSaved.value = false
+  nativeStageBalance.value = false; progressSaved.value = false; progressFeedback.value = null
   progressWritable.value = false; progressSaveFailed.value = false
   try {
     const opened = props.workspace
@@ -881,7 +887,8 @@ async function openRecovery(): Promise<void> {
 async function saveProgress(progress: BrowserProgressView | undefined, action: ProgressAction) {
   if (!controller || controller.signal.aborted || publishing.value || progressSaving.value || !progressWritable.value) return
   const signal = controller.signal
-  progressSaving.value = true; progressSaveFailed.value = false; progressSaved.value = false
+  removingProgress.value = 'remove' in action
+  progressSaving.value = true; progressSaveFailed.value = false; progressSaved.value = false; progressFeedback.value = null
   try {
     if (result.value?.planHead) {
       const previous = result.value.game?.head.event_id
@@ -894,9 +901,13 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
         const entry = recovery.value?.progress?.find(chain => chain.stage_id === stageId)?.entries.at(-1)
         const owner = stageId === null ? snapshotDetail.value?.project
           : snapshotDetail.value?.project.stages.find(stage => stage.id === stageId)
-        if (progressSaved.value && entry && owner) {
+        if ('remove' in action) reportProgressRemoval()
+        else if (entry && owner) {
           const notice = progressChangeNotification({ entry }, owner, t, locale.formatNumber, locale.formatUnit)
-          if (notice) notifications.show(notice.message, notice.kind)
+          if (notice) {
+            progressFeedback.value = notice.message
+            notifications.show(notice.message, notice.kind)
+          }
           const head = updated.game?.head
           if (head && previous && head.event_id !== previous) {
             for (const id of [...head.parents, head.event_id]) {
@@ -913,6 +924,7 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
     const updated = await props.session.saveProgress(props.projectId, progress.stage_id, progress.event_id, action, signal)
     if (!signal.aborted) {
       recovery.value = updated
+      if ('remove' in action) reportProgressRemoval()
       progressSaved.value = 'total' in action
     }
   } catch {
@@ -1035,8 +1047,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             @add="result ? editWebStage() : editStage(true)" @open="changeStage($event.id)" />
           <ProgressWorkspace v-if="progressEntity && (progressChain || !detail.unknown.includes(progressEntity.id))"
             v-model="progressSelection" :key="entity.id" :project="detail.project"
-            :busy="progressSaving || publishing" :submitting="progressSaving" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
-            :success="progressSaved ? t('Запись прогресса добавлена.') : null"
+            :busy="progressSaving || publishing" :submitting="progressSaving && !removingProgress" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
+            :success="progressFeedback"
             :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"
             @record="saveProgress(progressChain, {total: $event.new_total})"
             @remove="progressChain && saveProgress(progressChain, { remove: $event })" />

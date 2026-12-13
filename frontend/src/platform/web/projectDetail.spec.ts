@@ -15,6 +15,12 @@ const progress = stages.map(({id}, i) => presentProgress({
 const snapshot = { project, stages, progress, notes: [], documents: [], maps: [], games: [], accountGame: null, cursor: 1 }
 
 describe('cloud project detail', () => {
+  it('passes the authenticated head only to its own history', () => {
+    const {project} = projectDetail({...snapshot, progress:progress.slice(0,1)}, false)
+    expect(project.progress_heads).toBeUndefined()
+    expect(project.stages.map(stage => stage.progress_heads)).toEqual([['a'],undefined])
+  })
+
   it.each([
     ['symbols', 1], ['A4', 1800], ['author_list', 40000], ['ficbook_pages', 4500],
   ] as const)('matches Desktop statistics and day rollover for %s', (unit, factor) => {

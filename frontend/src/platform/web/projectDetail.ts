@@ -56,7 +56,8 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
       }
     }
     return {
-      id, name, goal, infinite, unit, total, deadline, progress_entries, stages, stages_enabled: data.stages_enabled === true || !!stages.length,
+      id, name, goal, infinite, unit, total, deadline, progress_entries,
+      progress_heads: chain ? [chain.event_id] : undefined, stages, stages_enabled: data.stages_enabled === true || !!stages.length,
       parent_project_id: parent, status,
       created_at: typeof data.created_at === 'string' ? data.created_at : null,
       updated_at: typeof data.updated_at === 'string' ? data.updated_at : null,
