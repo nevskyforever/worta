@@ -741,6 +741,7 @@ try {
           await panel.getByTestId(action).first().click()
           await page.locator('#stage-name').fill(title)
           await page.locator('#stage-goal').fill('16000')
+          if (title === 'Third stage') await page.locator('#stage-total').fill('16000')
           const submit = page.locator('button[form="stage-form"]')
           await submit.click()
           await submit.waitFor({state:'hidden'})
@@ -760,6 +761,19 @@ try {
             && cards.length === 3 && cards.every(card => card.offsetTop === cards[0].offsetTop)
         }, null, {timeout: 5000})
       }
+      const third = panel.locator('.stage-card').filter({ hasText: 'Third stage' })
+      if (edit) {
+        await third.click({button:'right'})
+        await page.getByRole('menuitem', {name:'Завершить'}).click()
+      }
+      await third.locator('.stage-completed').waitFor()
+      const stageSort = panel.locator('#stage-sort')
+      if (edit) {
+        const saved = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT')
+        await stageSort.selectOption('name')
+        assert.ok((await saved).ok())
+      }
+      await page.waitForFunction(() => document.getElementById('stage-sort')?.value === 'name')
       await capture(edit ? 'project' : 'mobile')
       if (edit) {
         const share = panel.locator('.project-actions .progress-share-menu')

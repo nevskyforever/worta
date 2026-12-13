@@ -38,7 +38,7 @@ import ProgressShareMenu from '@/components/projects/ProgressShareMenu.vue'
 import ProjectOverview from '@/components/projects/ProjectOverview.vue'
 import ProgressWorkspace from '@/components/projects/ProgressWorkspace.vue'
 import StatisticsWorkspace from '@/components/projects/StatisticsWorkspace.vue'
-import StageWorkspace from '@/components/projects/StageWorkspace.vue'
+import StageWorkspace, { type StageSort } from '@/components/projects/StageWorkspace.vue'
 import { projectDetail } from '@/platform/web/projectDetail'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import type { BrowserProgressView } from '@/platform/web/progressView'
@@ -289,23 +289,36 @@ function editPlan() {
   planDraft.value = crypto.randomUUID()
   failed.value = false
 }
-const canComplete = computed(() => {
-  const item = entity.value
+function eligibleForCompletion(item: typeof entity.value) {
   return !!item && !item.infinite && item.goal !== null && item.total >= item.goal
+    && !detail.value?.unknown.includes(item.id)
     && detail.value?.project.status !== 'завершен' && item.status !== 'завершен'
-})
-async function changeStatus(status: 'в архиве' | 'активен' | 'завершен') {
+}
+const canComplete = computed(() => eligibleForCompletion(entity.value))
+async function saveStageSort(value: StageSort) {
+  if (!preferences || value === (preferences.snapshot.value?.values.frontend_stage_sort ?? 'manual')) return
+  try { await preferences.update({frontend_stage_sort: value}) }
+  catch { if (!disposed) notifications.error(t('Не удалось сохранить изменения.')) }
+}
+async function changeStatus(status: 'в архиве' | 'активен' | 'завершен', contextStageId?: string) {
   const read = planRead.value
-  if (!controller || !read || !canEditPlan.value || publishing.value || progressSaving.value || !writable.value.stage
-    || (status === 'завершен' && (!canComplete.value || !window.confirm(t('Завершить') + '?')))) return
+  const stageId = contextStageId ?? selectedStage.value
+  if (!controller || !read || !canEditPlan.value || publishing.value || progressSaving.value || !writable.value.stage) return
+  if (status === 'завершен') {
+    const item = contextStageId ? detail.value?.project.stages.find(stage => stage.id === contextStageId) : entity.value
+    if (!eligibleForCompletion(item)) return
+    if (!contextStageId && !window.confirm(t(
+      'Завершить проект «{name}»? После этого он будет доступен только для просмотра.', {name: read.metadata.name},
+    ))) return
+  }
   const { signal } = controller
   publishing.value = true
   try {
     const { name, unit, goal, deadline, personal_goal } = read.metadata
     let updated
-    if (selectedStage.value) {
+    if (stageId) {
       if (status !== 'завершен') return
-      editWebStage(selectedStage.value)
+      editWebStage(stageId)
       if (!stageDraft.value) return
       const edit = { ...stageDraft.value, complete: true }
       stageDraft.value = null
@@ -316,6 +329,9 @@ async function changeStatus(status: 'в архиве' | 'активен' | 'за
     }
     if (!signal.aborted && props.session.status === 'unlocked') {
       await refreshPlan(updated)
+      if (!signal.aborted && !disposed) notifications.success(status === 'завершен'
+        ? stageId ? t('Этап завершён.') : t('Проект завершён.')
+        : status === 'в архиве' ? t('Проект перемещён в архив.') : t('Проект снова активен.'))
     }
   } catch {
     if (!signal.aborted) notifications.error(t('Не удалось сохранить изменения.'))
@@ -781,6 +797,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           </ProjectOverview>
           <p v-if="result?.empty" class="cloud-reader__notice" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</p>
           <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="!!recovery.accountGame?.global_streak.enabled" :busy="progressSaving || publishing"
+            :stage-sort="preferences?.snapshot.value?.values.frontend_stage_sort" @sort="saveStageSort"
+            :allow-complete="!!result?.planHead && canEditPlan && writable.stage" @complete="changeStatus('завершен', $event.id)"
             :allow-reorder="writable.stage && !!result?.planHead && !!result.structure?.order"
             @reorder="reorderStages" @edit="result ? editWebStage($event.id) : (selectStage($event.id), editStage(false))" :unknown-totals="detail.unknown"
             :sharing="sharingProgress" @copy="exportProgress($event, 'clipboard', detail.project.name)"

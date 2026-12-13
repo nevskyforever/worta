@@ -20,6 +20,7 @@ const props = withDefaults(defineProps<{
   streaksEnabled?: boolean
   cloud?: boolean
   allowAdd?: boolean
+  allowComplete?: boolean
   allowReorder?: boolean
   unknownTotals?: string[]
   stageSort?: StageSort
@@ -175,8 +176,11 @@ const contextActions = computed<ContextAction[]>(() => {
   if (!stage) return []
   const actions: ContextAction[] = []
   if (!readOnly.value && !sharedProject.value && stage.status !== 'завершен') actions.push({ id: 'edit', label: t('Изменить') })
+  if (canComplete(stage) && !sharedProject.value && (!props.cloud ||
+    (props.allowComplete && !props.busy && !readOnly.value && !props.unknownTotals?.includes(stage.id)))) {
+    actions.push({ id: 'complete', label: t('Завершить') })
+  }
   if (props.cloud) return actions
-  if (canComplete(stage) && !sharedProject.value) actions.push({ id: 'complete', label: t('Завершить') })
   if (stage.work_method !== 'app' && stage.status !== 'завершен') actions.push({ id: 'sync', label: t('Синхронизировать') })
   if (!readOnly.value) actions.push({ id: 'delete', label: removeButtonLabel.value, danger: true, separator: true })
   return actions
