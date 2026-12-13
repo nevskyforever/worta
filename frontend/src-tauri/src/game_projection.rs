@@ -162,6 +162,8 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "inspiration",
         "items",
         "complete_bonus_projects",
+        "custom_awards",
+        "custom_awards_inventory",
         "cabinet_relics",
         "manuscript_journeys",
         "productive_actions_since_event",
@@ -270,6 +272,9 @@ pub fn account_base(source: &Value) -> Result<Value> {
         _ => return unsupported(),
     };
     let mut base = json!({"coins":number(get("coins"))?,"experience":number(get("exp"))?,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    if let Some(awards) = crate::game_awards::project(get("custom_awards"), get("custom_awards_inventory"))? {
+        base["awards"] = awards;
+    }
     let relics = get("cabinet_relics").as_array().ok_or("game_legacy_extension_unsupported")?;
     let journeys = get("manuscript_journeys").as_object().ok_or("game_legacy_extension_unsupported")?;
     if !relics.is_empty() || !journeys.is_empty() {
@@ -371,6 +376,12 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
     let root = out.as_object_mut().ok_or("invalid_game_payload")?;
     let mut g = root.get("gamer").cloned().unwrap_or_else(defaults);
     let gmap = g.as_object_mut().ok_or("invalid_game_payload")?;
+    let (items, inventory) = match base.get("awards") {
+        Some(awards) => crate::game_awards::restore(awards)?,
+        None => (json!([]), json!({})),
+    };
+    gmap.insert("custom_awards".into(), items);
+    gmap.insert("custom_awards_inventory".into(), inventory);
     if let Some(cabinet) = base.get("cabinet") {
         let mut journeys = serde_json::Map::new();
         for row in cabinet["journeys"].as_array().ok_or("invalid_game_payload")? {

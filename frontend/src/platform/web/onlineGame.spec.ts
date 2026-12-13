@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import fixtures from '@/cloud/__fixtures__/gameCodecV1.json'
 import { frameGameEvent, unframeGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
-import { creativeSurge, spendSkill, applyOnlineGame, inventoryTrade, shopCatalog, shopOffer } from './onlineGame'
+import { accountAction, spendSkill, applyOnlineGame, inventoryTrade, shopCatalog, shopOffer } from './onlineGame'
 
 const genesis = fixtures.examples.find(item => item.name === 'account-genesis')!.event as AccountGameEvent
 const descriptor = ({ header: h }: AccountGameEvent) => ({
@@ -33,14 +33,14 @@ it('binds the surge to verified inspiration and rejects stacking or replay', () 
   const {account_id, device_id} = genesis.header
   const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
   game.state.inspiration = '29.999999'
-  expect(() => creativeSurge(game, device_id)).toThrow()
+  expect(() => accountAction(game, device_id)).toThrow()
   game.state.inspiration = '75.000000'
-  const event = creativeSurge(game, device_id)
+  const event = accountAction(game, device_id)
   const opened = unframeGameEvent(frameGameEvent(event), 'account') as AccountGameEvent
   const next = applyOnlineGame(game, opened, descriptor(event), account_id)
   expect(next.state.inspiration).toBe('45.000000')
   expect(next.state.writing_bonus).toBe('0.250000')
-  expect(() => creativeSurge(next, device_id)).toThrow()
+  expect(() => accountAction(next, device_id)).toThrow()
   expect(() => frameGameEvent({...event,version:1})).toThrow()
   expect(() => applyOnlineGame(next, opened, descriptor(event), account_id)).toThrow()
   game.state.inspiration = '76.000000'
@@ -125,4 +125,31 @@ it('matches the native calendar loss and cannot charge the same missed day again
   expect(next.state.global_streak).toMatchObject({ history: [], maximum: 1, lost_length: 1, lost_day: '2026-10-03' })
   expect(await missedWritingDay(next, device_id, '2026-10-04')).toBeUndefined()
   expect(() => applyOnlineGame(next, retry, descriptor(retry), account_id)).toThrow()
+})
+
+it('replays personal awards at the current price and rejects stale or excessive trades', () => {
+  const {account_id, device_id} = genesis.header
+  let game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  game.state.coins = '300.000000'
+  game.state.level = 2
+  const id = 'custom-1'
+  const item = {id, name:'Книга', tenths:1000, inflation:true}
+  const submit = (action: import('@/cloud/gameAwards').AwardAction) => {
+    const event = accountAction(game, device_id, action)
+    expect(() => frameGameEvent({...event,version:1})).toThrow()
+    const opened = unframeGameEvent(frameGameEvent(event), 'account') as AccountGameEvent
+    game = applyOnlineGame(game, opened, descriptor(event), account_id)
+    expect(() => applyOnlineGame(game, opened, descriptor(event), account_id)).toThrow()
+  }
+  submit({kind:'award', operation:'create', item})
+  expect(() => submit({kind:'award',operation:'create',item})).toThrow()
+  expect(() => submit({kind:'award',operation:'buy',id,count:3})).toThrow()
+  submit({kind:'award',operation:'buy',id,count:2})
+  expect(game.state.coins).toBe('70.000000')
+  submit({kind:'award',operation:'use',id,count:1})
+  expect(() => submit({kind:'award',operation:'sell',id,count:2})).toThrow()
+  submit({kind:'award',operation:'sell',id,count:1})
+  expect(game.state.coins).toBe('156.300000')
+  submit({kind:'award',operation:'delete',id})
+  expect(game.state.awards).toEqual({items:[],inventory:[{name:item.name,count:0}]})
 })

@@ -25,6 +25,27 @@ function mountPanel() {
 }
 
 describe('CustomAwardsPanel', () => {
+  it('retains a failed draft and clears only a confirmed change', async () => {
+    const wrapper = mountPanel()
+    const name = wrapper.get<HTMLInputElement>('.award-form input')
+    await name.setValue('Кофе')
+    await wrapper.get('.award-form').trigger('submit')
+    await wrapper.setProps({busy:true})
+    await wrapper.setProps({busy:false, awards:{items:[...awards.items]}})
+    expect(name.element.value).toBe('Кофе')
+    await wrapper.get('.award-form').trigger('submit')
+    const coffee = {...awards.items[0]!, id:'new', name:'Кофе', base_price:100, apply_inflation:false}
+    await wrapper.setProps({awards:{items:[coffee]}})
+    expect(name.element.value).toBe('')
+    await wrapper.get('.nf-button--quiet').trigger('click')
+    await wrapper.get('.award-card input').setValue('Чай')
+    await wrapper.get('.award-card button').trigger('click')
+    await wrapper.setProps({awards:{items:[coffee]}})
+    expect(wrapper.get<HTMLInputElement>('.award-card input').element.value).toBe('Чай')
+    await wrapper.setProps({awards:{items:[{...coffee,name:'Чай'}]}})
+    expect(wrapper.find('.award-card input').exists()).toBe(false)
+  })
+
   it('emits the base price and inflation opt-in when creating a reward', async () => {
     const wrapper = mountPanel()
     const fields = wrapper.findAll<HTMLInputElement>('.award-form input')

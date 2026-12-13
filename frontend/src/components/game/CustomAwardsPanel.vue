@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { useLocaleStore } from '@/stores/locale'
 import type { CustomAwardsState } from '@/types/game'
 
-defineProps<{
+const props = defineProps<{
   awards: CustomAwardsState
   busy: boolean
 }>()
@@ -36,9 +36,8 @@ function positiveCount(): number {
 }
 
 function createAward(): void {
-  if (!validAward.value) return
+  if (props.busy || !validAward.value) return
   emit('create', awardName.value.trim(), awardPrice.value, awardApplyInflation.value)
-  awardName.value = ''
 }
 
 function beginEditing(
@@ -56,8 +55,18 @@ function saveAward(): void {
     'update', editingAwardId.value, editingName.value.trim(), editingPrice.value,
     editingApplyInflation.value,
   )
-  editingAwardId.value = null
 }
+
+// A rejected write leaves the draft available for another attempt.
+watch(() => props.awards.items, (items, previous) => {
+  if (items.some(row => !previous.some(old => old.id === row.id)
+    && row.name === awardName.value.trim() && row.base_price === awardPrice.value
+    && row.apply_inflation === awardApplyInflation.value)) awardName.value = ''
+  if (items.some(row => row.id === editingAwardId.value && row.name === editingName.value.trim()
+    && row.base_price === editingPrice.value && row.apply_inflation === editingApplyInflation.value)) {
+    editingAwardId.value = null
+  }
+})
 
 function removeAward(awardId: string): void {
   if (window.confirm(t('Удалить награду из магазина? Купленные экземпляры сохранятся.'))) {
@@ -70,7 +79,7 @@ function removeAward(awardId: string): void {
   <form class="award-form" @submit.prevent="createAward">
     <label>
       <span>{{ t('Название награды') }}</span>
-      <input v-model="awardName" maxlength="300" required :disabled="busy" />
+      <input v-model="awardName" maxlength="200" required :disabled="busy" />
     </label>
     <label>
       <span>{{ t('Базовая цена') }}</span>
@@ -98,14 +107,14 @@ function removeAward(awardId: string): void {
       <template v-if="editingAwardId === award.id">
         <label>
           <span>{{ t('Название награды') }}</span>
-          <input v-model="editingName" maxlength="300" />
+          <input v-model="editingName" :disabled="busy" maxlength="200" />
         </label>
         <label>
           <span>{{ t('Базовая цена') }}</span>
-          <input v-model.number="editingPrice" type="number" min="0.1" step="0.1" />
+          <input v-model.number="editingPrice" :disabled="busy" type="number" min="0.1" step="0.1" />
         </label>
         <label class="inflation-field">
-          <input v-model="editingApplyInflation" type="checkbox" />
+          <input v-model="editingApplyInflation" :disabled="busy" type="checkbox" />
           <span>{{ t('Применить инфляцию') }}</span>
         </label>
         <div class="button-row">

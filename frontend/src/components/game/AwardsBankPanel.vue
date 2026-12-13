@@ -11,7 +11,7 @@ import type {
 
 defineProps<{
   awards: CustomAwardsState
-  bank: BankState
+  bank?: BankState
   preview: GameCommandResponse['result']
   busy: boolean
   view: 'awards' | 'bank'
@@ -62,7 +62,7 @@ const t = locale.translate
     />
 
     <BankPanel
-      v-else
+      v-else-if="bank"
       :bank="bank"
       :preview="preview"
       :busy="busy"

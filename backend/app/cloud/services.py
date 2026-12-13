@@ -631,7 +631,7 @@ class SyncService:
             for domain in ('project', 'account')
         )
 
-    def game_gate(self, session: Session, user_id: object, *, skills: bool = False, consumables: bool = False, cabinet: bool = False, creative_surge: bool = False) -> tuple[bool, int]:
+    def game_gate(self, session: Session, user_id: object, *, skills: bool = False, consumables: bool = False, cabinet: bool = False, creative_surge: bool = False, awards: bool = False) -> tuple[bool, int]:
         devices = session.scalars(select(SyncDevice).where(SyncDevice.user_id == user_id)).all()
         missing = sum(
             not self.game_reader_ready(device)
@@ -639,6 +639,7 @@ class SyncService:
             or (consumables and not device.account_game_consumable_events)
             or (cabinet and not device.account_game_cabinet_events)
             or (creative_surge and not device.account_game_creative_surge_events)
+            or (awards and not device.account_game_awards_events)
             for device in devices
         )
         mode, _ = self.capabilities(session, user_id)
@@ -654,6 +655,7 @@ class SyncService:
                 device.account_game_consumable_events = request.account.consumable_events
                 device.account_game_cabinet_events = request.account.cabinet_events
                 device.account_game_creative_surge_events = request.account.creative_surge_events
+                device.account_game_awards_events = request.account.awards_events
                 for domain in ('project', 'account'):
                     support = getattr(request, domain)
                     for field in ('frame_version', 'codec_version', 'reader_version', 'compression_zero'):
@@ -835,7 +837,7 @@ class SyncService:
                        web_document: tuple[int, int, object | None] | None = None,
                        catalog_snapshot: tuple[int, int] | None = None,
                        web_game: tuple[int, int, object | None] | None = None,
-                       skill_event: bool = False, consumable_event: bool = False, cabinet_event: bool = False, creative_surge_event: bool = False,
+                       skill_event: bool = False, consumable_event: bool = False, cabinet_event: bool = False, creative_surge_event: bool = False, awards_event: bool = False,
                        web_metadata: tuple[int, int, object | None, object | None] | None = None,
                        web_stage: tuple[int, int, object, object | None] | None = None) -> tuple[list[SyncPushResult], int]:
         try:
@@ -1029,7 +1031,7 @@ class SyncService:
                 # Its request schema admits Notes only; metadata uses v3.
                 if not (transport_version == 2 and state.writer_transport_version == 3):
                     self._require_transport_mode(state, transport_version)
-                if any(item.event.entity_type in ('project_game', 'account_game') for item in items) and not self.game_gate(session, user_id, skills=skill_event, consumables=consumable_event, cabinet=cabinet_event, creative_surge=creative_surge_event)[0]:
+                if any(item.event.entity_type in ('project_game', 'account_game') for item in items) and not self.game_gate(session, user_id, skills=skill_event, consumables=consumable_event, cabinet=cabinet_event, creative_surge=creative_surge_event, awards=awards_event)[0]:
                     raise SyncProtocolError('game_readers_not_ready', 'Registered devices must support both Game readers and their dependencies.', 409)
                 if any(item.event.entity_type in ('document', 'progress', 'project_game') for item in items) and not self.document_gate(session, user_id)[0]:
                     raise SyncProtocolError('document_readers_not_ready', 'Registered devices must support document readers.', 409)

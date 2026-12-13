@@ -551,6 +551,44 @@ try {
       await boost.locator('.status').waitFor()
       assert.ok(await boost.locator('button').isDisabled())
     }
+  } else if (fixture.awards) {
+    await page.clock.setFixedTime(new Date(Date.now() + 3*86400000))
+    const panel = await unlock(page)
+    await page.locator('a[href="/cloud?section=game"]:visible').first().click()
+    await panel.locator('[data-game-tab="awards"]').click()
+    const form = panel.locator('.award-form')
+    const row = name => panel.locator('.award-card').filter({hasText:name})
+    const book = row('Книга')
+    if (fixture.awards === 'edit') {
+      await row('Прогулка').getByText('×1').waitFor()
+      await form.locator('input').first().fill('Книга')
+      await form.locator('input[type=number]').first().fill('8')
+      const save = async button => {
+        const response = page.waitForResponse(r => r.url().includes('account/push?web_game_version=7'))
+        await button.click()
+        assert.ok((await response).ok())
+        await form.locator('input:enabled').first().waitFor()
+      }
+      await save(form.locator('button'))
+      await book.locator('.nf-button--quiet').click()
+      await panel.locator('.award-card input[type=number]').fill('10')
+      await save(panel.locator('.award-card').filter({has:page.locator('input')}).locator('button').first())
+      await form.locator('.count-field input').fill('3')
+      await save(book.locator('button').first())
+      await book.getByText('×3').waitFor()
+      await form.locator('.count-field input').fill('1')
+      await save(book.locator('button').nth(1))
+      await book.getByText('×2').waitFor()
+      await save(book.locator('button').nth(2))
+      await book.getByText('×1').waitFor()
+      page.once('dialog', d => d.accept())
+      await save(row('Прогулка').locator('.danger-button'))
+      await row('Прогулка').waitFor({state:'detached'})
+    } else {
+      await book.getByText('×0').waitFor()
+      await panel.getByTestId('cloud-game-coins').filter({hasText:/^263$/}).waitFor()
+    }
+    assert.equal(await panel.locator('.award-card').count(),1)
   } else if (fixture.consumeSurge) {
     await page.clock.setFixedTime(new Date(Date.now() + 3*86400000))
     const panel = await open(await unlock(page), fixture.consumeSurge)
@@ -1063,6 +1101,8 @@ try {
     await panel.locator('[data-game-tab="growth"]').focus()
     await page.keyboard.press(process.env.WORTA_TEST_BROWSER === 'webkit' ? 'Alt+Tab' : 'Tab')
     assert.equal(await panel.locator('[data-game-tab="cabinet"]').evaluate(el => el === document.activeElement), true)
+    await page.keyboard.press(process.env.WORTA_TEST_BROWSER === 'webkit' ? 'Alt+Tab' : 'Tab')
+    assert.equal(await panel.locator('[data-game-tab="awards"]').evaluate(el => el === document.activeElement), true)
     await page.keyboard.press('Tab')
     assert.equal(await growth.evaluate(el => el === document.activeElement), true)
     await panel.locator('#growth-panel-inspiration button:disabled').waitFor()

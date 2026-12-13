@@ -654,6 +654,10 @@ fn transition_with_source(
                     change(&mut state, field, debit)?;
                 }
             }
+            "award" => {
+                let delta = crate::game_awards::apply(&mut state, a)?;
+                change(&mut state, "coins", delta)?;
+            }
             "creative_surge" => {
                 if state["inspiration"] != a["before_inspiration"] || amount(&state["writing_bonus"])? != 0 {
                     return Err("game_invalid_rule".into());
@@ -1560,6 +1564,29 @@ mod tests {
                 .unwrap_or(0);
             assert_eq!(actual, left);
         }
+    }
+    #[test]
+    fn game_awards_require_authority_and_stock() {
+        let (g, mut event, parent) = loss_fixture();
+        let mut base = g["action"]["base"].clone();
+        base["coins"] = json!("50.000000");
+        let states = BTreeMap::from([(parent.clone(), base)]);
+        event["version"] = json!(7);
+        event["action"] = json!({"kind":"award","operation":"create","item":{"id":"custom-1","name":"Книга","tenths":250,"inflation":false}});
+        let next = transition(&event, &states).unwrap();
+        let stock = BTreeMap::from([(parent.clone(), next)]);
+        assert!(transition(&event, &stock).is_err());
+        event["action"] = json!({"kind":"award","operation":"sell","id":"custom-1","count":1});
+        assert!(transition(&event, &stock).is_err());
+        event["action"]["operation"] = json!("buy");
+        event["action"]["count"] = json!(3);
+        assert!(transition(&event, &stock).is_err());
+        event["action"]["count"] = json!(2);
+        let bought = transition(&event, &stock).unwrap();
+        assert_eq!(bought["coins"], "0.000000");
+        assert_eq!(bought["awards"]["inventory"][0]["count"], 2);
+        event["version"] = json!(1);
+        assert!(codec::validate(&event).is_err());
     }
     #[test]
     fn game_surge_requires_a_funded_parent_and_cannot_stack() {

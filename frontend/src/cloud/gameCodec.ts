@@ -1,3 +1,4 @@
+import { validateAwards, validateAwardAction, type Awards, type AwardAction } from './gameAwards'
 import cabinetCatalog from './cabinetCatalog.json'
 import { normalizeAuthenticatedFrame } from './frameCompression'
 import { canonical, timestamp } from './projectMetadataCodec'
@@ -27,6 +28,7 @@ export interface AccountGameBase {
   global_streak: StreakBase
   health: string; max_health: string; coin_coefficient: string; experience_coefficient: string; health_recovery_coefficient: string
   writing_bonus: string; productive_actions: number
+  awards?: Awards
   cabinet?: { relics: string[]; journeys: {owner: string; milestones: number[]}[] }
   creative_event_pending: 'absent' | 'none' | 'unexpected_idea'
 }
@@ -49,6 +51,7 @@ export type ProjectGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export type AccountGameAction =
+  | AwardAction
   | { kind: 'genesis' | 'adopt_local'; base: AccountGameBase }
   | { kind: 'reward'; reward_id: string; project_id: string; project_action_id: string; reward: GameReward }
   | { kind: 'creative_surge'; before_inspiration: string }
@@ -59,7 +62,7 @@ export type AccountGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -123,8 +126,10 @@ function validateCabinet(value: unknown) {
     previous = current
   }
 }
-function base(v: unknown, extended: boolean) {
-  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : [])])
+function base(v: unknown, version: unknown) {
+  const extended = version === 5 || version === 7 && !!v && Object.hasOwn(v,'cabinet')
+  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(version === 7 ? ['awards'] : [])])
+  if (version === 7) validateAwards(b.awards)
   if (extended) validateCabinet(b.cabinet)
   amount(b.coins); amount(b.experience)
   if (!integer(b.level, 99) || Number(b.level) < 1 || !integer(b.available_skill_points) || !integer(b.skill_points_awarded_for_level, 99) || Number(b.skill_points_awarded_for_level) < 1 || amount(b.inspiration) > 100000000n) fail()
@@ -143,12 +148,13 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   const e = exact(value, ['version', 'header', 'action']), raw = e.header as Record<string, unknown>
   const project = raw?.scope === 'project'
   const h = exact(raw, project ? [...COMMON, 'project_id', 'stage_id', 'bootstrap_id', 'metadata_event_id', 'stage_event_ids'] : [...COMMON, 'entity_type'])
-  if (!(e.version === 1 || e.version === 5 && h.scope === 'account'
+  if (!(e.version === 1 || (e.version === 5 || e.version === 7) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
     e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
     || e.version === 4 && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
+    || e.version === 7 && (e.action as Record<string, unknown>)?.kind === 'award'
     || e.version === 6 && (e.action as Record<string, unknown>)?.kind === 'creative_surge'
     || e.version === 3 && (e.action as Record<string, unknown>)?.kind === 'skill'
   )) || !uuid(h.account_id) || !uuid(h.device_id) || !uuid(h.event_id) || !identity(h.entity_id) || !timestamp(h.updated_at) || !integer(h.revision, Number.MAX_SAFE_INTEGER) || Number(h.revision) < 1 || !['legacy-game-v1', 'native-game-v1', 'python-game-v1'].includes(String(h.rule))) fail()
@@ -183,8 +189,12 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     }
   } else {
     switch (a.kind) {
-      case 'genesis': case 'adopt_local': exact(a, ['kind', 'base']); base(a.base, e.version === 5); break
+      case 'genesis': case 'adopt_local': exact(a, ['kind', 'base']); base(a.base, e.version); break
       case 'reward': exact(a, ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']); if (!identity(a.project_id) || !uuid(a.project_action_id) || a.reward_id !== `reward:${a.project_action_id}`) fail(); reward(a.reward); break
+      case 'award':
+        if (e.version !== 7) fail()
+        validateAwardAction(a)
+        break
       case 'creative_surge':
         exact(a, ['kind', 'before_inspiration'])
         if (e.version !== 6 || amount(a.before_inspiration) < 30_000_000n) fail()

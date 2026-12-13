@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AwardsBankPanel from '@/components/game/AwardsBankPanel.vue'
+import { awardView, nextAwardId, type AwardAction } from '@/cloud/gameAwards'
 import { itemPresentation } from '@/platform/web/itemPresentation'
 import { streakView } from '@/platform/web/streakView'
 import { computed } from 'vue'
@@ -13,14 +15,20 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 const inspiration = computed(() => ({
   abilities: [{
     key: 'creative_surge', name: 'Творческий импульс', description: '+25% к следующей записи.',
     cost: 30, bonus: 0.25, active: Number(props.value.writing_bonus) > 0,
   }],
 }))
-defineEmits<{ activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const emit = defineEmits<{ award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const awards = computed(() => awardView(props.value))
+function saveAward(id: string | null, name: string, price: number, inflation: boolean) {
+  emit('award', { kind:'award', operation:id ? 'update' : 'create', item:{
+    id:id ?? nextAwardId(props.value), name, tenths:Math.round(price*10), inflation,
+  } })
+}
 const locale=useLocaleStore(),t=locale.translate
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
 const inventory=computed<GameInventory>(()=>{
@@ -102,6 +110,13 @@ const freezes = computed(() => ({
       </article>
     </div>
     </template>
+    <AwardsBankPanel v-if="view === 'awards'" view="awards" :awards="awards" :preview="null" :busy="!awardsWritable"
+      @create-award="(name, price, inflation) => saveAward(null, name, price, inflation)"
+      @update-award="saveAward"
+      @delete-award="id => emit('award', {kind:'award',operation:'delete',id})"
+      @buy-award="(id,count) => emit('award', {kind:'award',operation:'buy',id,count})"
+      @sell-award="(id,count) => emit('award', {kind:'award',operation:'sell',id,count})"
+      @use-award="(id,count) => emit('award', {kind:'award',operation:'use',id,count})" />
     <CabinetPanel v-if="view === 'cabinet'" :manuscripts="manuscripts" />
     <GrowthPanel v-if="view === 'growth'" :skills="growthSkills" :level="value.level"
       :inspiration="inspiration" :inspiration-busy="!surgeWritable"

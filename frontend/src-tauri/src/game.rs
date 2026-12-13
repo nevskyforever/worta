@@ -4668,10 +4668,13 @@ impl GameApplicationService {
             ));
         }
         let price = checked_positive(request.price, "Цена награды")?;
-        Self::mutate(move |state, _rng, _now| {
+        let intent = crate::game_writer::AccountIntent::Award {
+            operation: "create".into(), id: String::new(), count: 0,
+        };
+        Self::mutate_portable(false, Some(intent), move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
             let awards = array_mut(gamer, "custom_awards");
-            let id = format!("custom-{}", awards.len() + 1);
+            let id = crate::game_awards::next_id(awards);
             awards.push(json!({"__type__":"game_data.Item","fields":{"award_id":id,"name":request.name,"_price":price,"apply_inflation":request.apply_inflation,"description":"Кастомная награда без эффекта","available_in_shop":true,"sellable":true,"item_type":"Награды"}}));
             object_map(gamer, "custom_awards_inventory")
                 .entry(request.name.clone())
@@ -4699,7 +4702,10 @@ impl GameApplicationService {
                 "Название награды не может быть пустым.".into(),
             ));
         }
-        Self::mutate(move |state, _rng, _now| {
+        let intent = crate::game_writer::AccountIntent::Award {
+            operation: "update".into(), id: request.award_id.clone(), count: 0,
+        };
+        Self::mutate_portable(false, Some(intent), move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
             let awards = array_mut(gamer, "custom_awards");
             let award = awards
@@ -4725,7 +4731,10 @@ impl GameApplicationService {
     }
 
     pub fn delete_custom_award(id: String) -> GameResult<GameCommandResponse> {
-        Self::mutate(move |state, _rng, _now| {
+        let intent = crate::game_writer::AccountIntent::Award {
+            operation: "delete".into(), id: id.clone(), count: 0,
+        };
+        Self::mutate_portable(false, Some(intent), move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
             let awards = array_mut(gamer, "custom_awards");
             let index = awards
@@ -4744,8 +4753,18 @@ impl GameApplicationService {
         count: i64,
         operation: &str,
     ) -> GameResult<GameCommandResponse> {
+        let mut db = crate::open_projects_database().map_err(GameError::Database)?;
+        Self::custom_inventory_sqlite(&mut db, id, count, operation)
+    }
+
+    pub(crate) fn custom_inventory_sqlite(
+        db: &mut Connection, id: String, count: i64, operation: &str,
+    ) -> GameResult<GameCommandResponse> {
         let count = checked_count(count)?;
-        Self::mutate(move |state, _rng, _now| {
+        let intent = crate::game_writer::AccountIntent::Award {
+            operation: operation.into(), id: id.clone(), count,
+        };
+        Self::mutate_portable_sqlite(db, false, Some(intent), move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
             let (name, price) = gamer
                 .get("custom_awards")

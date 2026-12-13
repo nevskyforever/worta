@@ -65,8 +65,8 @@ def emit_game(client, tmp, token, path, identity, user, amk, lose=False, expecte
             endpoint += '?native_game_version=3'
         elif item['event']['version'] == 4:
             endpoint += '?native_game_version=4'
-        elif item['event']['version'] == 5:
-            endpoint += '?native_game_version=5'
+        elif item['event']['version'] in (5, 6, 7):
+            endpoint += f"?native_game_version={item['event']['version']}"
         response = client.post(endpoint, headers=_headers(token), json=body)
         assert response.status_code == expected_status, response.text
         if expected_status != 200:

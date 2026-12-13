@@ -390,6 +390,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['consumable_events'] = True
         support['account']['cabinet_events'] = True
         support['account']['creative_surge_events'] = True
+        support['account']['awards_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -398,6 +399,11 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert all(result == 'applied' for result in progress.receive(*sync_args))
         gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
         if start_in_web == 'growth':
+            gamer['custom_awards'] = [{'__type__': 'game_data.Item', 'fields': {
+                'award_id':'custom-1','name':'Прогулка','_price':4.0,'apply_inflation':False,
+                'description':'Кастомная награда без эффекта','available_in_shop':True,
+                'sellable':True,'item_type':'Награды'}}]
+            gamer['custom_awards_inventory'] = {'Прогулка': 1}
             gamer['cabinet_relics'] = ['ink_candle', 'plot_map', 'turning_quill', 'final_lamp', 'first_binding']
             gamer['manuscript_journeys'] = {'project:' + project: [10, 25, 50, 75, 90, 100]}
         source = dict(gamer=gamer, project_game_state={}, global_streak={'global_streak_status': True})
@@ -409,8 +415,9 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         fresh.mkdir()
         finish = start_in_web == 'completion'
         run_browser(client, fresh, {'writeDay': project, 'finishWriting': finish, 'spendSkill': not finish})
-        games.receive_mixed(*sync_args)
+        outcomes = games.receive_mixed(*sync_args)
         state = games.game(*args, 'state')
+        assert 'global_streaks' in state['global_streak'], (outcomes, state['global_streak'])
         assert len(state['global_streak']['global_streaks']) == 1
         if finish:
             assert state['gamer']['coins'] == 1385
@@ -456,6 +463,22 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert state['gamer']['coins'] == 205.5 + 12.5 + 50 + 10
         assert state['gamer']['cabinet_relics'] == gamer['cabinet_relics']
         assert state['gamer']['manuscript_journeys'] == gamer['manuscript_journeys']
+        awards = tmp_path / 'awards'
+        awards.mkdir()
+        run_browser(client, awards, {'awards': 'edit'})
+        games.receive_mixed(*sync_args)
+        state = games.game(*args, 'state')['gamer']
+        assert state['coins'] == 278 - 30 + 7.5
+        assert state['custom_awards_inventory'] == {'Прогулка': 1, 'Книга': 1}
+        assert len(state['custom_awards']) == 1
+        assert state['custom_awards'][0]['fields']['_price'] == 10
+        games.game(*args, 'award', operation='sell', count=1, award_id='custom-2')
+        assert len(games.emit_game(*sync_args)) == 1
+        games.receive_mixed(*sync_args)
+        assert games.game(*args, 'state')['gamer']['coins'] == 263
+        returned = tmp_path / 'awards-return'
+        returned.mkdir()
+        run_browser(client, returned, {'awards': 'read'})
         return
     if map_roundtrip:
         import test_cloud_c18_map_acceptance as maps

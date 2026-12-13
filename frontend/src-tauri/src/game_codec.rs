@@ -94,10 +94,10 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
 }
 
-fn base(v: &Value, extended: bool) -> Result<()> {
+fn base(v: &Value, version: u64) -> Result<()> {
     let mut keys = vec![
             "coins",
             "experience",
@@ -118,7 +118,11 @@ fn base(v: &Value, extended: bool) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if extended {
+    if version == 7 {
+        keys.push("awards");
+        crate::game_awards::validate(&v["awards"])?;
+    }
+    if version == 5 || version == 7 && v.get("cabinet").is_some() {
         keys.push("cabinet");
         let cabinet = &v["cabinet"];
         exact(cabinet, &["relics", "journeys"])?;
@@ -306,6 +310,8 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
+        || (e["version"] == 7 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
+            || e["action"]["kind"] == "award" && h["rule"] == "native-game-v1"))
         || (e["version"] == 6 && !project
             && e["action"]["kind"] == "creative_surge" && h["rule"] == "native-game-v1")
         || e["version"] == 4
@@ -404,7 +410,7 @@ pub fn validate(e: &Value) -> Result<()> {
         }
         (false, "genesis" | "adopt_local") => {
             exact(a, &["kind", "base"])?;
-            base(&a["base"], e["version"] == 5)?;
+            base(&a["base"], e["version"].as_u64().ok_or("invalid_game_payload")?)?;
         }
         (true, "writing") => {
             exact(
@@ -556,6 +562,7 @@ pub fn validate(e: &Value) -> Result<()> {
             }
             reward(&a["reward"], false)?;
         }
+        (false, "award") if e["version"] == 7 => crate::game_awards::action(a)?,
         (false, "creative_surge") => {
             exact(a, &["kind", "before_inspiration"])?;
             if e["version"] != 6 || amount(&a["before_inspiration"], false)? < 30_000_000 {

@@ -13,7 +13,7 @@ import type { GameNotifications } from '@/types/game'
 import { browserAuthApi } from '@/api/userAuth'
 import { deviceTrust, forgetDevice } from './deviceTrust'
 import { ONLINE_EVENT_LIMIT } from './cloudRead'
-import { createGameProfile, creativeSurge, inventoryTrade, missedWritingDay, spendSkill } from './onlineGame'
+import { createGameProfile, accountAction, inventoryTrade, missedWritingDay, spendSkill } from './onlineGame'
 import { frameGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
 import { encryptAccountObject } from '@/crypto/accountObjectCrypto'
 import { transitionGame } from '@/cloud/gameProjectTransition'
@@ -338,7 +338,7 @@ export class BrowserCloudAccountSession {
     return this.commitAccountGame(current, event, active)
   }
 
-  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 = 3) {
+  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 = 3) {
     const { request, scope } = this.unlockedSync(signal)
     // A browser joining an existing Desktop workspace can be an unregistered writer.
     const check = () => request(token => encryptedSyncV3Api.gameReaderGate(token, version))
@@ -348,16 +348,17 @@ export class BrowserCloudAccountSession {
     return (await check()).ready
   }
 
-  async spendGrowthPoints(projectId: string, cursor: number, action: {skill: string} | 'creative_surge', signal: AbortSignal) {
-    const version = action === 'creative_surge' ? 6 : 3
+  async performGameAction(projectId: string, cursor: number, action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction, signal: AbortSignal) {
+    const version = action === 'creative_surge' ? 6 : 'skill' in action ? 3 : 7
     const { request, scope, signal: active } = this.unlockedSync(signal)
     const current = await this.readCloudProject(projectId, active, 'recovery')
     if (!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
       || (await this.preferences(active)).values.game_mode === false
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token, version))).ready)
       throw new BrowserCloudReadError('server_changed')
-    const event = action === 'creative_surge' ? creativeSurge(current.game, scope.deviceId)
-      : spendSkill(current.game, scope.deviceId, action.skill)
+    const event = action === 'creative_surge' ? accountAction(current.game, scope.deviceId)
+      : 'skill' in action ? spendSkill(current.game, scope.deviceId, action.skill)
+      : accountAction(current.game, scope.deviceId, action)
     return this.commitAccountGame(current, event, active)
   }
 
@@ -386,7 +387,7 @@ export class BrowserCloudAccountSession {
       await request(token => encryptedSyncV3Api.tradeGame(token, scope.deviceId, { object, event: {
         canonical_user_id: h.account_id, event_id: h.event_id, entity_type: 'account_game', entity_id: h.entity_id,
         updated_at: h.updated_at, scope: 'account', revision: h.revision, operation: 'upsert', deleted_at: null,
-      } }, cursor, current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 ? event.version : undefined))
+      } }, cursor, current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 ? event.version : undefined))
     } finally { frame.fill(0) }
     const verified = await this.readCloudProject(projectId, active, 'recovery')
     check()
