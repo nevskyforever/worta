@@ -94,9 +94,23 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
 }
 
+fn daily_id(v:&Value)->bool {
+    v.as_str().and_then(|id|id.split_once(':')).is_some_and(|(kind,difficulty)|
+        matches!(kind,"symbols"|"sessions"|"editing") && matches!(difficulty,"easy"|"normal"|"hard"))
+}
+fn daily_option(row:&Value)->Result<()> {
+    exact(row,&["date","option_id","type","difficulty","target","progress","completed","reward_coins","reward_exp"])?;
+    if !daily_id(&row["option_id"]) || !day(&row["date"]) || !row["completed"].is_boolean()
+        || !row["target"].as_u64().is_some_and(|n|(1..=1_000_000_000).contains(&n))
+        || row["option_id"]!=format!("{}:{}",row["type"].as_str().unwrap_or(""),row["difficulty"].as_str().unwrap_or("")) {
+        return bad();
+    }
+    for k in ["progress","reward_coins","reward_exp"] {amount(&row[k],false)?;}
+    Ok(())
+}
 fn specialty(v:&Value)->bool {
     matches!(v.as_str(),Some("marathoner"|"ritualist"|"finisher"|"explorer"|"editor"))
 }
@@ -160,7 +174,22 @@ fn base(v: &Value, version: u64) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if version == 12 {
+    if version==13 {
+        keys.push("daily");
+        let d=&v["daily"];
+        exact(d,&["current","options","history","focus"])?;
+        if !d["focus"].is_boolean() {return bad();}
+        let choices=d["options"].as_array().ok_or("invalid_game_payload")?;
+        let history=d["history"].as_array().ok_or("invalid_game_payload")?;
+        let mut ids=std::collections::BTreeSet::new();
+        if choices.len()>9 || history.len()>14 || history.iter().any(|id|!daily_id(id)) {return bad();}
+        for option in choices {
+            daily_option(option)?;
+            if !ids.insert(option["option_id"].as_str()) {return bad();}
+        }
+        if !d["current"].is_null() {daily_option(&d["current"])?;}
+    }
+    if version == 12 || version>12 && v.get("specialty").is_some() {
         keys.push("specialty");
         let s=&v["specialty"];
         exact(s,&["selected","changed","mastery","activated","effects"])?;
@@ -398,6 +427,8 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
+        || (e["version"] == 13 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
+            || matches!(e["action"]["kind"].as_str(),Some("daily"|"challenge_focus")) && h["rule"]=="native-game-v1"))
         || (e["version"] == 12 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
             || e["action"]["kind"]=="specialization" && h["rule"]=="native-game-v1"))
         || (e["version"] == 11 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
@@ -659,6 +690,11 @@ pub fn validate(e: &Value) -> Result<()> {
                 return bad();
             }
             reward(&a["reward"], false)?;
+        }
+        (false,"challenge_focus") if e["version"]==13 => exact(a,&["kind"])?,
+        (false,"daily") if e["version"]==13 => {
+            exact(a,&["kind","id"])?;
+            if !daily_id(&a["id"]) {return bad();}
         }
         (false,"specialization") if e["version"]==12 => {
             exact(a,&["kind","id","at","activate"])?;

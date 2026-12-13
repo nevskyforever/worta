@@ -67,7 +67,7 @@ export function applyOnlineGame(previous: OnlineGame | undefined, event: Account
     || h.entity_id !== descriptor.entity_id || h.event_id !== descriptor.event_id || h.device_id !== descriptor.device_id
     || h.updated_at !== canonicalizeSyncTimestamp(descriptor.updated_at) || h.revision !== descriptor.revision
     || h.revision !== (previous?.head.revision ?? 0) + 1 || h.parents[0] !== previous?.head.event_id
-    || (previous ? !['specialization','session_start','session_cancel','session_finish','session_spark','weekly','bank','quest', 'award', 'creative_surge', 'skill', 'inventory', 'reward', 'global_streak', 'freeze'].includes(event.action.kind) : event.action.kind !== 'genesis')) throw new Error('unsupported_game_history')
+    || (previous ? !['challenge_focus','daily','specialization','session_start','session_cancel','session_finish','session_spark','weekly','bank','quest', 'award', 'creative_surge', 'skill', 'inventory', 'reward', 'global_streak', 'freeze'].includes(event.action.kind) : event.action.kind !== 'genesis')) throw new Error('unsupported_game_history')
   return { head: h, state: transitionGame(event, previous?.state, source) as AccountGameBase }
 }
 
@@ -96,11 +96,11 @@ function weekStart(at: string) {
   date.setUTCDate(date.getUTCDate() - (date.getUTCDay()+6)%7)
   return date.toISOString().slice(0,10)
 }
-export function accountAction(game: OnlineGame, device: string, action?: import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest): AccountGameEvent {
+export function accountAction(game: OnlineGame, device: string, action?: import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').DailyRequest): AccountGameEvent {
   const id = crypto.randomUUID()
   const updated_at = canonicalizeSyncTimestamp(new Date().toISOString())
   const event: AccountGameEvent = {
-    version: action?.kind === "specialization" ? 12 : action?.kind.startsWith('session_') ? 11 : action?.kind === 'weekly' ? 10 : action?.kind === 'bank' ? 9 : action?.kind === 'quest' ? 8 : action ? 7 : 6,
+    version: action?.kind === 'challenge_focus' || action?.kind === 'daily' ? 13 : action?.kind === "specialization" ? 12 : action?.kind.startsWith('session_') ? 11 : action?.kind === 'weekly' ? 10 : action?.kind === 'bank' ? 9 : action?.kind === 'quest' ? 8 : action ? 7 : 6,
     header: { ...game.head, event_id: id, entity_id: 'game:' + id, device_id: device, rule: 'native-game-v1',
       revision: game.head.revision + 1, parents: [game.head.event_id], updated_at },
     action: action?.kind === 'specialization' ? {...action,at:updated_at.slice(0,19)+'Z'}

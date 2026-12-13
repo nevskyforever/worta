@@ -396,6 +396,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['weekly_events'] = True
         support['account']['sessions_events'] = True
         support['account']['specialization_events'] = True
+        support['account']['daily_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -403,6 +404,13 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert progress.emit(*sync_args)
         assert all(result == 'applied' for result in progress.receive(*sync_args))
         gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+        if start_in_web == 'completion':
+            gamer['inspiration'] = 60
+            choices = [dict(option_id=kind+':normal', type=kind, difficulty='normal', date='2026-12-13',
+                            target=target, progress=0, completed=False, reward_coins=240, reward_exp=1000)
+                       for kind,target in [('sessions',2),('symbols',3000)]]
+            gamer['daily_challenge_options'] = choices
+            gamer['daily_challenge'] = choices[0].copy()
         if start_in_web == 'growth':
             gamer['custom_awards'] = [{'__type__': 'game_data.Item', 'fields': {
                 'award_id':'custom-1','name':'Прогулка','_price':4.0,'apply_inflation':False,
@@ -425,12 +433,16 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert 'global_streaks' in state['global_streak'], (outcomes, state['global_streak'])
         assert len(state['global_streak']['global_streaks']) == 1
         if finish:
+            assert state['gamer']['daily_challenge']['option_id'] == 'symbols:normal'
+            assert state['gamer']['inspiration'] == 5
+            assert state['gamer']['challenge_reward_bonus'] == 0.25
             assert state['gamer']['specialization'] == 'ritualist'
             assert state['gamer']['specialization_ability_effects']['ritualist'] is True
-            assert state['gamer']['coins'] == 1385
+            # 60 inspiration adds 6% to 200 + 10 writing coins.
+            assert state['gamer']['coins'] == 1397.6
             assert state['gamer']['complete_bonus_projects'] == ['project:' + project]
             games.receive_mixed(*sync_args)
-            assert games.game(*args, 'state')['gamer']['coins'] == 1385
+            assert games.game(*args, 'state')['gamer']['coins'] == 1397.6
             return
         assert state['gamer']['coins'] == 307
         assert state['gamer']['inspiration'] == 10

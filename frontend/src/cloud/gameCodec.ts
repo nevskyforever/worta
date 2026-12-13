@@ -30,6 +30,7 @@ export interface AccountGameBase {
   global_streak: StreakBase
   health: string; max_health: string; coin_coefficient: string; experience_coefficient: string; health_recovery_coefficient: string
   writing_bonus: string; productive_actions: number
+  daily?: {focus:boolean;current:DailyOption|null;options:DailyOption[];history:string[]}
   specialty?: Specialty
   sessions?: GameSessions
   weekly?: { key:string; week_start:string; progress:string; completed:boolean; writing_days:string[] }
@@ -58,6 +59,7 @@ export type ProjectGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export type AccountGameAction =
+  | DailyRequest
   | SessionEvent
   | (SpecialtyRequest & {at:string})
   | {kind:'weekly';key:string;week_start:string}
@@ -74,7 +76,7 @@ export type AccountGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -138,6 +140,24 @@ function validateCabinet(value: unknown) {
     previous = current
   }
 }
+export type DailyRequest={kind:'daily';id:string} | {kind:'challenge_focus'}
+export interface DailyOption {
+  date:string; option_id:string; type:string; difficulty:string; target:number
+  progress:string; completed:boolean; reward_coins:string; reward_exp:string
+}
+function dailyId(v:unknown) {
+  return typeof v==='string' && /^(symbols|sessions|editing):(easy|normal|hard)$/.test(v)
+}
+function dailyOption(value:unknown) {
+  const row=exact(value,['date','option_id','type','difficulty','target','progress','completed','reward_coins','reward_exp'])
+  if (!day(row.date) || !dailyId(row.option_id) || typeof row.type!=='string' || typeof row.difficulty!=='string'
+      || row.option_id!==row.type+':'+row.difficulty || !integer(row.target,1_000_000_000) || !row.target
+      || typeof row.completed!=='boolean') fail()
+  amount(row.progress)
+  amount(row.reward_coins)
+  amount(row.reward_exp)
+  return row.option_id
+}
 export type SpecialtyRequest = {kind:'specialization'; id:string; activate:boolean}
 export interface Specialty {
   selected:string|null
@@ -195,16 +215,26 @@ function weekly(v: Record<string,unknown>) {
     || !day(v.week_start) || new Date(v.week_start).getUTCDay() !== 1) fail()
 }
 function base(v: unknown, version: unknown) {
-  const hasSessions = version === 11 || version === 12 && !!v && Object.hasOwn(v,'sessions')
-  const hasWeek = version === 10 || (version === 11 || version === 12) && !!v && Object.hasOwn(v,'weekly')
-  const bank = version === 9 || (version === 10 || (version === 11 || version === 12)) && !!v && Object.hasOwn(v,'bank')
-  const quests = version === 8 || (version === 9 || version === 10 || (version === 11 || version === 12)) && !!v && Object.hasOwn(v,'active_quests')
-  const awards = version === 7 || (version === 8 || version === 9 || version === 10 || (version === 11 || version === 12)) && !!v && Object.hasOwn(v,'awards')
-  const extended = version === 5 || (version === 7 || version === 8 || version === 9 || version === 10 || (version === 11 || version === 12)) && !!v && Object.hasOwn(v,'cabinet')
-  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(hasWeek ? ['weekly'] : []), ...(hasSessions ? ['sessions'] : []), ...(version === 12 ? ['specialty'] : [])])
+  const has = (first:number,key:string) => version===first ||
+    typeof version==='number' && version>first && !!v && Object.hasOwn(v,key)
+  const hasSpecialty=has(12,'specialty')
+  const hasSessions=has(11,'sessions')
+  const hasWeek=has(10,'weekly')
+  const bank=has(9,'bank')
+  const quests=has(8,'active_quests')
+  const awards=has(7,'awards')
+  const extended=has(5,'cabinet')
+  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(hasWeek ? ['weekly'] : []), ...(hasSessions ? ['sessions'] : []), ...(hasSpecialty ? ['specialty'] : []), ...(version===13 ? ['daily'] : [])])
   if (awards) validateAwards(b.awards)
   if (bank) validateBank(b.bank)
-  if (version === 12) validateSpecialty(b.specialty)
+  if (version===13) {
+    const d=exact(b.daily,['current','options','history','focus'])
+    if(typeof d.focus!=='boolean') fail()
+    if (d.current!==null) dailyOption(d.current)
+    if (!Array.isArray(d.options) || d.options.length>9 || new Set(d.options.map(dailyOption)).size!==d.options.length ||
+        !Array.isArray(d.history) || d.history.length>14 || !d.history.every(dailyId)) fail()
+  }
+  if (hasSpecialty) validateSpecialty(b.specialty)
   if (hasSessions) {
     const s = exact(b.sessions,['active','history','streak','spark'])
     if (!integer(s.streak,1_000_000) || typeof s.spark !== 'boolean'
@@ -242,12 +272,13 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   const e = exact(value, ['version', 'header', 'action']), raw = e.header as Record<string, unknown>
   const project = raw?.scope === 'project'
   const h = exact(raw, project ? [...COMMON, 'project_id', 'stage_id', 'bootstrap_id', 'metadata_event_id', 'stage_event_ids'] : [...COMMON, 'entity_type'])
-  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12) && h.scope === 'account'
+  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
     e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
     || e.version === 4 && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
+    || e.version === 13 && ['daily','challenge_focus'].includes(String((e.action as Record<string,unknown>)?.kind))
     || e.version === 12 && (e.action as Record<string,unknown>)?.kind === 'specialization'
     || e.version === 11 && ['session_start','session_cancel','session_finish','session_spark'].includes(String((e.action as Record<string,unknown>)?.kind))
     || e.version === 10 && (e.action as Record<string, unknown>)?.kind === 'weekly'
@@ -290,6 +321,14 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     switch (a.kind) {
       case 'genesis': case 'adopt_local': exact(a, ['kind', 'base']); base(a.base, e.version); break
       case 'reward': exact(a, ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']); if (!identity(a.project_id) || !uuid(a.project_action_id) || a.reward_id !== `reward:${a.project_action_id}`) fail(); reward(a.reward); break
+      case 'challenge_focus':
+        exact(a,['kind'])
+        if (e.version!==13) fail()
+        break
+      case 'daily':
+        exact(a,['kind','id'])
+        if (e.version!==13 || !dailyId(a.id)) fail()
+        break
       case 'specialization':
         exact(a,['kind','id','activate','at'])
         if (e.version!==12 || !specialtyKey(a.id) || !sessionTime(a.at) || typeof a.activate!=='boolean') fail()

@@ -4,12 +4,13 @@ import { computed } from 'vue'
 import { useLocaleStore } from '@/stores/locale'
 import type { DailyChallengeState, WeeklyChallengeState } from '@/types/game'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   daily: DailyChallengeState
   weekly: WeeklyChallengeState
   inspiration: number
+  dailyBusy?: boolean | undefined
   busy: boolean
-}>()
+}>(), {dailyBusy:undefined})
 
 const emit = defineEmits<{
   selectDaily: [optionId: string]
@@ -64,7 +65,7 @@ const canChangeDaily = computed(() => props.inspiration >= props.daily.change_co
             class="nf-button nf-button--secondary"
             type="button"
             :disabled="
-              busy ||
+              (dailyBusy ?? busy) ||
               option.option_id === daily.current?.option_id ||
               (daily.current !== null && !canChangeDaily)
             "

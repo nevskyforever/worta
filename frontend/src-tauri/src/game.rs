@@ -4313,7 +4313,7 @@ impl GameApplicationService {
     }
 
     pub fn select_daily(request: DailyChallengeRequest) -> GameResult<GameCommandResponse> {
-        Self::mutate(move |state, _rng, _now| {
+        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Daily),move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
             let options = gamer
                 .get("daily_challenge_options")
@@ -4398,6 +4398,7 @@ impl GameApplicationService {
         };
         let intent = match ability_id.as_str() {
             "creative_surge" => Some(crate::game_writer::AccountIntent::CreativeSurge),
+            "challenge_focus" => Some(crate::game_writer::AccountIntent::ChallengeFocus),
             "session_spark" => Some(crate::game_writer::AccountIntent::Session("session_spark")),
             _=>None,
         };

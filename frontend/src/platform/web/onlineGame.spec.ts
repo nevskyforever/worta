@@ -288,3 +288,38 @@ it('checks specialization level, ownership, change delay and single-use protecti
   const trade = inventoryTrade(game,device_id,0,'buy')
   expect(applyOnlineGame(game,trade,descriptor(trade),account_id).state.specialty).toEqual(game.state.specialty)
 })
+
+it('accepts only offered daily challenges before completion and charges once', () => {
+  const {account_id, device_id}=genesis.header
+  const game=applyOnlineGame(undefined,genesis,descriptor(genesis),account_id)
+  const choice={option_id:'symbols:normal',date:'2026-12-13',type:'symbols',difficulty:'normal',
+    completed:false,target:200,progress:'0.000000',reward_coins:'10.000000',reward_exp:'100.000000'}
+  const select={kind:'daily',id:choice.option_id} as const
+  game.state.daily={focus:false,current:null,options:[choice],history:[]}
+  game.state.inspiration='14.000000'
+  expect(()=>accountAction(game,device_id,select)).toThrow()
+  game.state.inspiration='30.000000'
+  expect(()=>accountAction(game,device_id,{...select,id:'editing:easy'})).toThrow()
+  const event=accountAction(game,device_id,select)
+  expect(()=>validateGameEvent({...event,action:{...select,reward:999}})).toThrow()
+  const next=applyOnlineGame(game,event,descriptor(event),account_id)
+  expect(next.state.inspiration).toBe('15.000000')
+  expect(next.state.daily?.current).toEqual(choice)
+  expect(()=>accountAction(next,device_id,select)).toThrow()
+  next.state.daily!.current={...choice,completed:true,option_id:'symbols:easy',difficulty:'easy'}
+  expect(()=>accountAction(next,device_id,select)).toThrow()
+})
+
+it('charges focus only once and keeps the selected challenge', () => {
+  const {account_id,device_id}=genesis.header
+  const game=applyOnlineGame(undefined,genesis,descriptor(genesis),account_id)
+  const action={kind:'challenge_focus'} as const
+  game.state.inspiration='39.000000'
+  expect(()=>accountAction(game,device_id,action)).toThrow()
+  game.state.inspiration='90.000000'
+  const event=accountAction(game,device_id,action)
+  const next=applyOnlineGame(game,event,descriptor(event),account_id)
+  expect(next.state.inspiration).toBe('50.000000')
+  expect(next.state.daily).toEqual({current:null,options:[],history:[],focus:true})
+  expect(()=>accountAction(next,device_id,action)).toThrow()
+})

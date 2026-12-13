@@ -25,7 +25,7 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ specialtyWritable?:boolean; sessionsWritable?:boolean; weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ dailyWritable?:boolean; specialtyWritable?:boolean; sessionsWritable?:boolean; weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 const inspiration = computed(() => ({
   abilities: [{
     key: 'creative_surge', name: 'Творческий импульс', description: '+25% к следующей записи.',
@@ -33,6 +33,9 @@ const inspiration = computed(() => ({
   }, {
     key:'session_spark', name:'Искра сессии', description:'+25% к следующей сессии.',
     cost:25, bonus:0.25, active:!!props.value.sessions?.spark, unavailable:!props.sessionsWritable,
+  }, {
+    key:'challenge_focus',name:'Фокус испытания',description:'+25% к следующему испытанию.',
+    cost:40,bonus:0.25,active:!!props.value.daily?.focus,unavailable:!props.dailyWritable,
   }],
 }))
 const weekly = computed(() => {
@@ -41,7 +44,7 @@ const weekly = computed(() => {
   return {catalog, current: selected && definition
     ? {...definition, ...selected, progress:Number(selected.progress)} : null}
 })
-const emit = defineEmits<{ specialize:[request:import('@/cloud/gameCodec').SpecialtyRequest]; session:[request:import('@/cloud/gameCodec').SessionRequest]; weekly:[key:string]; bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const emit = defineEmits<{ focusChallenge:[]; daily:[id:string]; specialize:[request:import('@/cloud/gameCodec').SpecialtyRequest]; session:[request:import('@/cloud/gameCodec').SessionRequest]; weekly:[key:string]; bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
 const session = computed<WritingSessionState>(() => {
   const values = props.value.sessions
   const active = values?.active
@@ -114,6 +117,23 @@ const manuscripts = computed(() => cabinetProjection(props.value.cabinet))
 const skills=[['productivity','Продуктивность'],['profitability','Доходность'],['endurance','Выносливость']] as const
 const coefficients=computed(()=>[['Монеты',props.value.coin_coefficient],['Опыт',props.value.experience_coefficient],['Восстановление',props.value.health_recovery_coefficient]] as const)
 // Same projection as game.rs::skills_projection.
+const dailyTypes:Record<string,[string,string]> = {
+  symbols:['Объём дня','Написать выбранный объём текста за день.'],
+  sessions:['Сессионный ритм','Завершить несколько успешных писательских сессий.'],
+  editing:['День редактора','Завершить успешные сессии с намерением отредактировать текст.'],
+}
+const difficulties:Record<string,string> = {easy:'Легко',normal:'Обычно',hard:'Сложно'}
+function dailyOption(row:import('@/cloud/gameCodec').DailyOption) {
+  const [name,description] = dailyTypes[row.type]!
+  return {...row,name,description,difficulty_name:difficulties[row.difficulty]!,
+    progress:Math.round(Number(row.progress)),
+    reward:{coins:Number(row.reward_coins),experience:Number(row.reward_exp),inspiration:10}}
+}
+const daily = computed(() => {
+  const d=props.value.daily
+  return {current:d?.current ? dailyOption(d.current) : null, options:d?.options.map(dailyOption) ?? [],
+    history:d?.history ?? [], change_cost:15}
+})
 const specializations = computed<SpecializationsState>(() => {
   const s = props.value.specialty
   const now = Date.now()
@@ -162,7 +182,7 @@ const profile = computed(() => {
     health: Number(account.health), max_health: Number(account.max_health),
     inspiration: Number(account.inspiration), max_inspiration: 100,
     writing_session_streak: account.sessions?.streak ?? 0, session_streak_shields:0, session_grade_boosts:0,
-    pending_bonuses: { writing: Number(account.writing_bonus), session: account.sessions?.spark ? 0.25 : 0 },
+    pending_bonuses: { challenge:account.daily?.focus ? 0.25 : 0, writing: Number(account.writing_bonus), session: account.sessions?.spark ? 0.25 : 0 },
   }
 })
 const freezes = computed(() => ({
@@ -218,9 +238,8 @@ const freezes = computed(() => ({
       @start="config=>emit('session',{kind:'session_start',config})"
       @cancel="emit('session',{kind:'session_cancel'})"
       @finish="emit('session',{kind:'session_finish'})" />
-    <!-- Only the default empty daily snapshot is admitted by game_projection.rs. -->
     <ChallengesPanel v-if="view === 'challenges'" :weekly="weekly" :busy="!weeklyWritable"
-      :daily="{current:null, options:[], history:[], change_cost:15}" :inspiration="Number(value.inspiration)"
+      :daily="daily" :daily-busy="!dailyWritable" @select-daily="$emit('daily',$event)" :inspiration="Number(value.inspiration)"
       @start-weekly="$emit('weekly',$event)" />
     <GrowthPanel v-if="view === 'growth'" :skills="growthSkills" :level="value.level"
       :specializations="specializations" :specialization-busy="!specialtyWritable"
@@ -230,7 +249,7 @@ const freezes = computed(() => ({
       @start-quest="id => emit('quest', {kind:'quest', id, start:true})"
       @abandon-quest="id => emit('quest', {kind:'quest', id, start:false})"
       :inspiration="inspiration" :inspiration-busy="!surgeWritable"
-      @activate-inspiration="$event === 'creative_surge' ? $emit('activateSurge') : $emit('session',{kind:'session_spark'})"
+      @activate-inspiration="$event === 'creative_surge' ? $emit('activateSurge') : $event === 'challenge_focus' ? $emit('focusChallenge') : $emit('session',{kind:'session_spark'})"
       :inspiration-points="profile.inspiration" :busy="!skillsWritable" @increase-skill="$emit('increaseSkill', $event)" />
     <template v-if="!view || view === 'all'">
     <h5>{{ t('Навыки') }}</h5>

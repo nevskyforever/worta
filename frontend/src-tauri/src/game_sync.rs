@@ -582,6 +582,16 @@ fn transition_with_source(
                 if writing && !state["sessions"]["active"].is_null() {
                     change(&mut state["sessions"]["active"], "progress", amount(&source["action"]["fact"]["delta"])?)?;
                 }
+                if writing && state["daily"]["current"]["type"]=="symbols" && state["daily"]["current"]["completed"]==false {
+                    let row=&mut state["daily"]["current"];
+                    change(row,"progress",amount(&source["action"]["fact"]["delta"])?)?;
+                    if amount(&row["progress"])? >= row["target"].as_u64().ok_or("invalid_game_payload")? as i128 * 1_000_000 {
+                        row["completed"]=json!(true);
+                        change(&mut state,"coins",100_000_000)?;
+                        change(&mut state,"experience",300_000_000)?;
+                        state["inspiration"]=decimal((float(&state["inspiration"])?+10.0).min(100.0))?;
+                    }
+                }
                 if writing && state["weekly"]["key"] == "symbols" && state["weekly"]["completed"] == false {
                     let weekly = &mut state["weekly"];
                     change(weekly, "progress", amount(&source["action"]["fact"]["delta"])?)?;
@@ -666,6 +676,26 @@ fn transition_with_source(
                     }
                     change(&mut state, field, debit)?;
                 }
+            }
+            "challenge_focus" => {
+                if state["daily"]["focus"]==true || float(&state["inspiration"])?<40.0 {
+                    return Err("game_invalid_rule".into());
+                }
+                if state.get("daily").is_none() {
+                    state["daily"]=json!({"current":null,"options":[],"history":[]});
+                }
+                state["daily"]["focus"]=json!(true);
+                change(&mut state,"inspiration",-40_000_000)?;
+            }
+            "daily" => {
+                let current=&state["daily"]["current"];
+                if current["completed"]==true || current["option_id"]==a["id"] || float(&state["inspiration"])?<15.0 {
+                    return Err("game_invalid_rule".into());
+                }
+                let row=state["daily"]["options"].as_array().and_then(|rows|rows.iter()
+                    .find(|row| row["option_id"]==a["id"])).ok_or("game_invalid_rule")?.clone();
+                state["daily"]["current"]=row;
+                change(&mut state,"inspiration",-15_000_000)?;
             }
             "specialization" => {
                 let mut native=crate::game_projection::materialize_account(&json!({}),&state)?;
@@ -1945,6 +1975,27 @@ mod tests {
             stable_action_id(a, "writing", &json!(["a", "bc"]))
         );
     }
+    #[test]
+    fn game_daily_symbols_reward_once() {
+        let (writing, reward) = pair();
+        let mut base = vectors().into_iter()
+            .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
+            .unwrap()["action"]["base"].clone();
+        base["daily"]=json!({"focus":false,"current":{"type":"symbols","difficulty":"normal","target":10000,
+            "date":"2026-09-28","option_id":"symbols:normal","progress":"9900.000000","completed":false,
+            "reward_coins":"500.000000","reward_exp":"5000.000000"},"options":[],"history":[]});
+        let parent = reward["header"]["parents"][0].as_str().unwrap().to_string();
+        let apply = |state: Value| transition_with_source(&reward, &BTreeMap::from([(parent.clone(),state)]), Some(&writing)).unwrap();
+        let after = apply(base.clone());
+        assert_eq!(after["daily"]["current"]["progress"],"10000.000000");
+        assert_eq!(after["daily"]["current"]["completed"],true);
+        assert_eq!(after["inspiration"],"10.000000");
+        base["daily"]["current"] = after["daily"]["current"].clone();
+        let done = apply(base);
+        assert_eq!(amount(&after["coins"]).unwrap()-amount(&done["coins"]).unwrap(),100_000_000);
+        assert_eq!(amount(&after["experience"]).unwrap()-amount(&done["experience"]).unwrap(),300_000_000);
+    }
+
     #[test]
     fn game_weekly_marathon_matches_desktop_once() {
         let (writing, reward) = pair();

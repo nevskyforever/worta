@@ -74,6 +74,14 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
   pointer-events: none;
 }
 
+/* Keep the specialization action on the right accessible after saving. */
+@media (min-width: 960px) {
+  :global(body:has(.active-ability) .notification-stack) {
+    left: max(var(--nf-space-4), env(safe-area-inset-left));
+    right: auto;
+  }
+}
+
 :global(body:has(.shopping-cart, .mindmap-editor) .notification-stack) {
   top: max(var(--nf-space-4), env(safe-area-inset-top));
   bottom: auto;

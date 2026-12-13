@@ -137,6 +137,23 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.global_streak=structuredClone(a.after)
     return account
   }
+  if (a.kind==='challenge_focus') {
+    const account=state as AccountGameBase
+    if (account.daily?.focus || amount(account.inspiration)<40) fail()
+    account.daily ??= {focus:false,current:null,options:[],history:[]}
+    account.daily.focus=true
+    account.inspiration=decimal(amount(account.inspiration)-40)
+    return account
+  }
+  if (a.kind==='daily') {
+    const account=state as AccountGameBase
+    const daily=account.daily
+    const option=daily?.options.find(v=>v.option_id===a.id)
+    if (!daily || !option || daily.current?.completed || daily.current?.option_id===a.id || amount(account.inspiration)<15) fail()
+    daily.current={...option}
+    account.inspiration=decimal(amount(account.inspiration)-15)
+    return account
+  }
   if (a.kind === 'specialization') {
     const account=state as AccountGameBase
     const s=account.specialty ??= {selected:null,changed:null,mastery:{},activated:{},effects:{}}
@@ -253,7 +270,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(coins<0n||coins>1000000000000000000n)fail()
     account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
     // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    validateGameEvent({...e,version:account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id
@@ -269,6 +286,17 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(e.header.rule==='native-game-v1'){
       const active=account.sessions?.active
       if (active) active.progress=decimal(amount(active.progress)+amount(source.action.fact.delta))
+      const daily=account.daily?.current
+      if (daily?.type==='symbols' && !daily.completed) {
+        const progress=progressMicros(daily.progress)+progressMicros(source.action.fact.delta)
+        daily.progress=decimal(Number(progress)/1e6)
+        if (progress>=BigInt(daily.target)*1_000_000n) {
+          daily.completed=true
+          change('coins',100_000_000n)
+          change('experience',300_000_000n)
+          account.inspiration=decimal(Math.min(100,amount(account.inspiration)+10))
+        }
+      }
       const weekly = account.weekly
       if (weekly?.key === 'symbols' && !weekly.completed) {
         const progress = progressMicros(weekly.progress) + progressMicros(source.action.fact.delta)

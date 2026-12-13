@@ -164,6 +164,7 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "complete_bonus_projects",
         "specialization","specialization_changed_at","specialization_mastery",
         "specialization_ability_ready_at","specialization_ability_effects",
+        "daily_challenge","daily_challenge_options","daily_challenge_history","challenge_reward_bonus",
         "writing_session_streak",
         "writing_session_history",
         "session_reward_bonus",
@@ -280,6 +281,18 @@ pub fn account_base(source: &Value) -> Result<Value> {
         _ => return unsupported(),
     };
     let mut base = json!({"coins":number(get("coins"))?,"experience":number(get("exp"))?,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    let mut current=get("daily_challenge").clone();
+    let mut options=get("daily_challenge_options").clone();
+    let history=get("daily_challenge_history");
+    let focus=number(get("challenge_reward_bonus"))?;
+    if !matches!(focus.as_str(),"0.000000"|"0.250000"){return unsupported();}
+    if focus=="0.250000" || !current.is_null() || options!=json!([]) || history!=&json!([]) {
+        for row in options.as_array_mut().ok_or("invalid_game_payload")?.iter_mut().chain(std::iter::once(&mut current)) {
+            if row.is_null() {continue;}
+            for k in ["progress","reward_coins","reward_exp"] {row[k]=json!(number(&row[k])?);}
+        }
+        base["daily"]=json!({"current":current,"options":options,"history":history,"focus":focus=="0.250000"});
+    }
     let specialty=json!({"selected":get("specialization"),"changed":get("specialization_changed_at"),
         "mastery":get("specialization_mastery"),"activated":get("specialization_ability_ready_at"),
         "effects":get("specialization_ability_effects")});
@@ -496,6 +509,18 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
     }
     let d = defaults();
     let sessions=&base["sessions"];
+    if let Some(d)=base.get("daily") {
+        let mut options=d["options"].clone();
+        let mut current=d["current"].clone();
+        for row in options.as_array_mut().ok_or("invalid_game_payload")?.iter_mut().chain(std::iter::once(&mut current)) {
+            if row.is_null() {continue;}
+            for k in ["progress","reward_coins","reward_exp"] {row[k]=numeric(&row[k])?;}
+        }
+        gmap.insert("challenge_reward_bonus".into(),json!(if d["focus"]==true {0.25} else {0.0}));
+        gmap.insert("daily_challenge".into(),current);
+        gmap.insert("daily_challenge_options".into(),options);
+        gmap.insert("daily_challenge_history".into(),d["history"].clone());
+    }
     if let Some(s)=base.get("specialty") {
         for (src,dest) in [("selected","specialization"),("changed","specialization_changed_at"),
             ("mastery","specialization_mastery"),("activated","specialization_ability_ready_at"),
