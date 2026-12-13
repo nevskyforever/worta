@@ -34,3 +34,21 @@
   color: var(--nf-color-primary);
   font-weight: 750;
 }
+
+.active-game-panel {
+  outline: none;
+}
+
+.active-game-panel:focus-visible {
+  outline: 3px solid var(--nf-color-focus);
+}
+
+@media (max-width: 44rem) {
+  .game-tabs {
+    width: auto;
+    max-width: none;
+    margin-inline: calc(-1 * clamp(1rem, 3vw, 3.5rem));
+    border-inline: 0;
+    border-radius: 0;
+  }
+}

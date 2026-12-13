@@ -144,8 +144,7 @@ watch(clock, () => {
     <div class="resource-grid">
       <article class="level-card resource-card">
         <p>{{ t('Уровень') }}</p>
-        <strong v-if="cloud" data-testid="cloud-game-level">{{ profile.level }}</strong>
-        <strong v-else><AnimatedNumber :value="profile.level" /></strong>
+        <strong :data-testid="cloud ? 'cloud-game-level' : undefined"><AnimatedNumber :value="profile.level" /></strong>
         <progress
           :value="levelProgress"
           max="100"
@@ -160,8 +159,7 @@ watch(clock, () => {
 
       <article class="resource-card">
         <p>{{ t('Монеты') }}</p>
-        <strong v-if="cloud" data-testid="cloud-game-coins">{{ locale.formatNumber(profile.coins, 2) }}</strong>
-        <strong v-else><AnimatedNumber :value="profile.coins" /></strong>
+        <strong :data-testid="cloud ? 'cloud-game-coins' : undefined"><AnimatedNumber :value="profile.coins" :digits="cloud ? 2 : 0" /></strong>
         <small v-if="bank?.credit">
           {{ t('Кредит') }}: {{ locale.formatNumber(bank.credit.remaining) }}
         </small>

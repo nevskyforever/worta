@@ -319,6 +319,10 @@ try {
     const rewards = panel.locator('[data-game-event]')
     await rewards.first().waitFor({timeout:8000})
     if (await rewards.count() !== 1) throw new Error('Expected exactly one writing reward')
+    await page.waitForFunction(expected => {
+      const value = document.querySelector('[data-testid="cloud-game-coins"]')?.textContent
+      return value && Number(value.replace(/\s/g,'').replace(',','.')) === expected
+    }, fixture.balance)
     const coins = await panel.getByTestId('cloud-game-coins').innerText()
     if (Number(coins.replace(/\s/g,'').replace(',','.')) !== fixture.balance) throw new Error('Wrong reward balance')
   } else if (fixture.gameAfterSale) {
@@ -718,7 +722,7 @@ try {
     await game()
     const coins = card.getByTestId('cloud-game-coins')
     // 200 for writing and 250 for reaching level two.
-    await coins.waitFor()
+    await coins.filter({ hasText: /^450$/ }).waitFor()
     const balance = async () => Number((await coins.innerText()).replace(/\s/g, '').replace(',', '.'))
     assert.equal(await balance(), 450)
     assert.equal(await panel.getByTestId('cloud-account-streak').count(), 0)
@@ -726,6 +730,10 @@ try {
     assert.equal(await panel.getByTestId('cloud-game-level').innerText(), '2')
     assert.equal(await panel.locator('.overview .freeze-panel button').isDisabled(), true)
     await panel.locator('[data-game-tab="growth"]').click()
+    const growth = panel.locator('#game-panel-growth[role=tabpanel]')
+    assert.equal(await growth.getAttribute('aria-labelledby'), 'game-tab-growth')
+    await page.keyboard.press('Tab')
+    assert.equal(await growth.evaluate(el => el === document.activeElement), true)
     await panel.locator('#growth-panel-skills').waitFor()
     assert.equal(await panel.locator('#growth-panel-skills .notice strong').innerText(), '2')
     assert.equal(await panel.locator('#growth-panel-skills .feature-card button:disabled').count(), 3)
@@ -788,6 +796,10 @@ try {
     await fresh.locator('[data-game-tab="inventory"]').click()
     const restored = fresh.getByTestId('cloud-game-inventory')
     await restored.locator('.empty-copy').waitFor()
+    assert.ok(await fresh.locator('.game-tabs').evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return box.left >= -1 && box.right <= innerWidth + 1 && el.scrollWidth >= el.clientWidth
+    }))
     assert.equal(await restored.locator('select').inputValue(), 'Парфюм')
     await restored.locator('select').selectOption('Зелья')
     await fresh.locator('.count-badge').nth(1).waitFor()

@@ -22,7 +22,7 @@ import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
 import { streakLossAfter } from '@/cloud/gameCodec'
 import BrowserGameShop from './BrowserGameShop.vue'
-import { readSavedGameTab, saveGameTab } from '@/components/game/gameTab'
+import { gameTabs, initialGameTab, saveGameTab } from '@/components/game/gameTab'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
 import BrowserProgressRead from './BrowserProgressRead.vue'
@@ -133,9 +133,8 @@ function documentText(node: Record<string, unknown>): string {
 const unitLabels: Record<string, string> = {
   symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
 }
-const gameTabs = { overview: 'Обзор', inventory: 'Инвентарь', shop: 'Магазин', growth: 'Развитие' }
-const savedTab = readSavedGameTab()
-const gameTab = ref(savedTab && Object.hasOwn(gameTabs, savedTab) ? savedTab : 'overview')
+const onlineTabs = gameTabs.filter(item => ['overview', 'inventory', 'shop', 'growth'].includes(item.key))
+const gameTab = ref(initialGameTab(onlineTabs))
 watch(gameTab, saveGameTab)
 const missingGame = {
   ru: 'Чтобы открыть игру, опубликуйте игровой профиль из настольного приложения и обновите проект.',
@@ -915,11 +914,12 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           data-testid="game-empty" :title="t('Игровой режим')" :message="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
         <h3 v-if="!gameOnly && (recovery.accountGame || recovery.games?.length)">{{ t('Игровой режим') }}</h3>
         <nav v-if="panel === 'game' && recovery.accountGame" class="game-tabs" role="tablist" :aria-label="t('Разделы игрового режима')">
-          <button v-for="(label, key) in gameTabs" :key="key" type="button" :class="{active: gameTab === key}"
+          <button v-for="{ label, key } in onlineTabs" :key="key" type="button" :class="{active: gameTab === key}"
             role="tab" :id="`game-tab-${key}`" :aria-controls="`game-panel-${key}`"
             :data-game-tab="key" :aria-selected="gameTab === key" @click="gameTab = key">{{ t(label) }}</button>
         </nav>
-        <div :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
+        <div :class="{ 'active-game-panel': gameOnly }" :tabindex="gameOnly ? 0 : undefined"
+          :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
           :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
           <BrowserAccountGameRead :hide-streak="!streakEnabled" :day="planningDay" v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"

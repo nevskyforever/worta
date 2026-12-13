@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { readSavedGameTab, saveGameTab } from '@/components/game/gameTab'
+import { gameTabs, type GameTab, initialGameTab, saveGameTab } from '@/components/game/gameTab'
 import GameHeader from '@/components/game/GameHeader.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonContent, IonPage, onIonViewWillEnter } from '@ionic/vue'
@@ -35,17 +35,6 @@ import type {
   WritingSessionStart,
 } from '@/types/game'
 
-type GameTab =
-  | 'overview'
-  | 'sessions'
-  | 'challenges'
-  | 'inventory'
-  | 'shop'
-  | 'growth'
-  | 'cabinet'
-  | 'awards'
-  | 'bank'
-
 const locale = useLocaleStore()
 const notifications = useNotificationsStore()
 const t = locale.translate
@@ -53,10 +42,7 @@ const state = ref<GameState | null>(null)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-const savedGameTab = readSavedGameTab()
-const tab = ref<GameTab>([
-  'overview', 'sessions', 'challenges', 'inventory', 'shop', 'growth', 'cabinet', 'awards', 'bank',
-].includes(savedGameTab ?? '') ? savedGameTab as GameTab : 'overview')
+const tab = ref<GameTab>(initialGameTab())
 const bankPreview = ref<GameCommandResponse['result']>(null)
 const inventoryCategory = ref('')
 const lotteryDraws = ref<LotteryDraw[]>([])
@@ -99,18 +85,6 @@ function applyDeveloperState(event: Event): void {
   const stateEvent = event as CustomEvent<GameState>
   if (stateEvent.detail) applyState(stateEvent.detail)
 }
-
-const tabs: ReadonlyArray<{ key: GameTab; label: string }> = [
-  { key: 'overview', label: 'Обзор' },
-  { key: 'sessions', label: 'Сессии' },
-  { key: 'challenges', label: 'Испытания' },
-  { key: 'inventory', label: 'Инвентарь' },
-  { key: 'shop', label: 'Магазин' },
-  { key: 'growth', label: 'Развитие' },
-  { key: 'cabinet', label: 'Кабинет' },
-  { key: 'awards', label: 'Награды' },
-  { key: 'bank', label: 'Банк' },
-]
 
 function applyState(nextState: GameState): void {
   state.value = nextState
@@ -553,7 +527,7 @@ onBeforeUnmount(() => {
 
           <nav class="game-tabs" role="tablist" :aria-label="t('Разделы игрового режима')">
             <button
-              v-for="item in tabs"
+              v-for="item in gameTabs"
               :key="item.key"
               :id="`game-tab-${item.key}`"
               type="button"
@@ -707,23 +681,5 @@ onBeforeUnmount(() => {
 .feedback--error {
   background: color-mix(in srgb, var(--nf-color-danger) 12%, var(--nf-color-surface));
   color: var(--nf-color-danger);
-}
-
-.active-game-panel {
-  outline: none;
-}
-
-.active-game-panel:focus-visible {
-  outline: 3px solid var(--nf-color-focus);
-}
-
-@media (max-width: 44rem) {
-  .game-tabs {
-    width: auto;
-    max-width: none;
-    margin-inline: calc(-1 * clamp(1rem, 3vw, 3.5rem));
-    border-inline: 0;
-    border-radius: 0;
-  }
 }
 </style>
