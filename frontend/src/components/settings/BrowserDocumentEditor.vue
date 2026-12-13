@@ -96,18 +96,17 @@ defineExpose({ flush })
 async function persistRevision(): Promise<boolean> {
   if (disposed || props.busy) return false
   if (!changed.value) return true
-  window.clearTimeout(timer)
-  // Retry the exact event if the response was lost after a successful write.
-  pending ??= { revision, edit: JSON.parse(JSON.stringify({ ...props.initial, content: content.value })) }
-  const submitted = pending.revision
-  const ok = await props.persist(pending.edit)
-  await nextTick()
-  if (!ok || disposed) return false
-  pending = undefined
-  if (revision !== submitted) {
+  // Retry the exact event first. Edits made while waiting need the next
+  // authenticated cursor and event ID before a navigation can complete.
+  while (changed.value) {
     window.clearTimeout(timer)
-    timer = window.setTimeout(() => void flush(), 700)
-    return false
+    pending ??= { revision, edit: JSON.parse(JSON.stringify({ ...props.initial, content: content.value })) }
+    const submitted = pending.revision
+    const ok = await props.persist(pending.edit)
+    await nextTick()
+    if (!ok || disposed) return false
+    pending = undefined
+    if (revision === submitted) break
   }
   changed.value = false
   saved.value = true
