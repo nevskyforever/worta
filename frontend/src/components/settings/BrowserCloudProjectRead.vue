@@ -203,7 +203,13 @@ function canLeave() {
   return !publishing.value && (!dirty.value || window.confirm(t('Есть несохранённые изменения.')))
 }
 const projectBack = ref<HTMLButtonElement | null>(null)
-defineExpose({ canLeave, fromHub, selectedStage, selectedDocument, focusBack: () => projectBack.value?.focus() })
+const notesPage = ref<InstanceType<typeof NotesPage> | null>(null)
+async function beforeNavigation() {
+  const notes = notesPage.value
+  if (notes && (!await notes.savePendingMap() || notes !== notesPage.value)) return false
+  return canLeave()
+}
+defineExpose({ canLeave, beforeNavigation, fromHub, selectedStage, selectedDocument, focusBack: () => projectBack.value?.focus() })
 function warnUnsaved(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = true }
 }
@@ -845,7 +851,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <dt>{{ t('Дедлайн') }}</dt><dd>{{ result.metadata.deadline ?? '—' }}</dd>
       </dl>
     </article>
-    <NotesPage v-if="!busy && resource && recovery" :cloud="cloudNotes" />
+    <NotesPage ref="notesPage" v-if="!busy && resource && recovery" :cloud="cloudNotes" />
     <article v-else-if="!busy && recovery" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-notes">
       <h3 v-if="!result && !gameOnly && !detail && !inlineDocument">{{ recovery.project.name }}</h3>
       <p v-if="workspace && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>

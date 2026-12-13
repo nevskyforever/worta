@@ -185,9 +185,14 @@ async function openOnMap(note: ProjectNote): Promise<void> {
   mindMapEditor.value?.focusNode(note.source_node_id)
 }
 
-async function showNotes(): Promise<void> {
+async function savePendingMap(): Promise<boolean> {
   const editor = mindMapEditor.value
-  if (props.cloud && editor && (!await editor.saveBeforeSwitch() || editor !== mindMapEditor.value)) return
+  return !props.cloud || !editor || (await editor.saveBeforeSwitch() && editor === mindMapEditor.value)
+}
+defineExpose({ savePendingMap })
+
+async function showNotes(): Promise<void> {
+  if (props.cloud && !await savePendingMap()) return
   activeView.value = 'notes'
 }
 
@@ -197,7 +202,7 @@ async function selectStage(event: Event): Promise<void> {
   const editor = mindMapEditor.value
   if (props.cloud && editor) {
     select.value = stageId.value ?? ''
-    if (!await editor.saveBeforeSwitch() || editor !== mindMapEditor.value) return
+    if (!await savePendingMap()) return
   }
   pendingFocusNode.value = null
   if (props.cloud) return props.cloud.selectStage(value || null)

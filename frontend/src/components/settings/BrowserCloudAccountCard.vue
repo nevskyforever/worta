@@ -234,6 +234,7 @@ const catalog = computed(() => catalogSource.value?.catalog ? catalogView(catalo
 const folders = computed(() => catalog.value?.folders ?? [])
 const newFolderId = () => crypto.randomUUID()
 const folderDraft = ref<{id:string; name:string} | null>(null)
+const loadingEmptyCatalog = ref(false)
 const catalogSaving = ref(false)
 const catalogFailure = ref(false)
 const collapsed = ref(new Set<string>())
@@ -322,11 +323,11 @@ watch([selectedCloudProject, status, () => props.section], () => {
   }
 })
 
-const reader = ref<{ canLeave(): boolean; fromHub: boolean; selectedStage: string | null; selectedDocument: string | null; focusBack(): void } | null>(null)
+const reader = ref<{ canLeave(): boolean; beforeNavigation(): Promise<boolean>; fromHub: boolean; selectedStage: string | null; selectedDocument: string | null; focusBack(): void } | null>(null)
 // Desktop opens manuscripts under /projects, even when selected in the texts list.
 const projectResource = computed(() => props.section === 'texts' && !!selectedCloudProject.value
   || !!resourceKind.value && reader.value?.fromHub === false)
-function canLeave() { return reader.value?.canLeave() ?? true }
+function canLeave() { return reader.value?.beforeNavigation() ?? true }
 const resourceKind = computed(() => props.workspacePage && (props.section === 'maps' || props.section === 'notes') ? props.section : null)
 const textItems = computed(() => (cloudProjects.value?.cloud_project_ids ?? []).flatMap(id => {
   const read = cloudProjectMetadata.value[id]
@@ -444,7 +445,7 @@ async function openProject(id: string, documentId?: string, editCursor?: number)
 }
 
 async function showProjects(): Promise<void> {
-  if (canLeave()) await closeProject()
+  if (await canLeave()) await closeProject()
 }
 async function closeProject() {
   const id = selectedCloudProject.value
@@ -693,7 +694,7 @@ function safeError(value: unknown, action: 'login' | 'unlock'): string {
 
 async function act(action: 'login' | 'unlock' | 'lock' | 'logout', operation: () => Promise<unknown>): Promise<void> {
   if (busy.value) return
-  if ((action === 'lock' || action === 'logout') && !canLeave()) return
+  if ((action === 'lock' || action === 'logout') && reader.value && !reader.value.canLeave()) return
   if ((action === 'lock' || action === 'logout') && workspaceOpen.value && !workspace.value?.canLeave()) return
   if (action === 'lock' || action === 'logout') { resetSyncSetup(); resetCloudCreate(); workspaceOpen.value = false; selectedCloudProject.value = null }
   busy.value = true
@@ -788,15 +789,19 @@ function toggleWorkspace(): void {
 watch(folderDraft, () => { catalogFailure.value = false })
 watch([status, cloudProjects, syncMode], async ([state, projects, mode], _, onCleanup) => {
   emptyCatalog.value = null
+  loadingEmptyCatalog.value = false
   if (state !== 'unlocked' || mode !== 3 || projects?.cloud_project_count !== 0 || !cloudCatalogController) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   const signal = AbortSignal.any([controller.signal, cloudCatalogController.signal])
+  loadingEmptyCatalog.value = true
   try {
     const read = await session.readEmptyCatalog(signal)
     if (!signal.aborted) emptyCatalog.value = read
   } catch {
     if (!signal.aborted) cloudCatalogError.value = words.value.connectionFailed
+  } finally {
+    if (!controller.signal.aborted) loadingEmptyCatalog.value = false
   }
 })
 
@@ -837,7 +842,7 @@ watch(status, next => {
   <section :class="workspacePage && !selectedCloudProject && section === 'project' ? 'web-projects projects-workspace' : workspacePage ? (section === 'game' ? 'web-projects game-workspace' : 'web-projects') : 'settings-card'" :aria-label="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? t('Проект') : undefined" :aria-labelledby="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
     <ProjectsHeader v-if="workspacePage && !selectedCloudProject && section === 'project'" heading-id="browser-cloud-account-title"
       :allow-create="status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
-      :allow-folder="!!catalog" :saving-folder="catalogSaving" @create="newProject"
+      :allow-folder="!!catalog || loadingEmptyCatalog" :saving-folder="catalogSaving || loadingEmptyCatalog" @create="newProject"
       @folder="folderDraft = {id:newFolderId(), name:''}" />
     <GameHeader v-else-if="workspacePage && section === 'game'" heading-id="browser-cloud-account-title" />
     <div v-else-if="!workspacePage" class="settings-card__heading">

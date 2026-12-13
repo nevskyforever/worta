@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { useLocaleStore } from '@/stores/locale'
 import { webSettingsAdapter, webSettingsKey } from "@/platform/web/webSettingsAdapter"
-import { provide, computed, defineAsyncComponent, ref } from 'vue'
-import { onBeforeRouteUpdate, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeUnmount, provide, computed, defineAsyncComponent, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
 import AppShell from '@/layouts/AppShell.vue'
@@ -25,8 +25,10 @@ const section = computed(() => {
 const accountCard = ref<InstanceType<typeof BrowserCloudAccountCard> | null>(null)
 
 const canLeave = () => session.status !== 'unlocked' || (accountCard.value?.canLeave() ?? true)
-onBeforeRouteUpdate(canLeave)
-onBeforeRouteLeave(canLeave)
+// App.vue mounts this page outside RouterView, so component route guards
+// never receive the workspace transitions. Scope the guard to this mount.
+const removeNavigationGuard = router.beforeEach((_to, from) => !from.meta.webAccount || canLeave())
+onBeforeUnmount(removeNavigationGuard)
 
 // Like the three Desktop section paths, scoped to this unlocked tab.
 type Card = InstanceType<typeof BrowserCloudAccountCard>
@@ -42,7 +44,7 @@ async function navigate(home: string) {
   const target = origin === home ? undefined : positions.get(home)
   const destination = target?.path ?? home
   if (destination === path) {
-    if (!canLeave()) return
+    if (!await canLeave()) return
   } else if (await router.push(destination)) return
   if (!unlocked.value || card !== accountCard.value || route.fullPath !== destination) return
   if (remembered.has(origin)) {

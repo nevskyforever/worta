@@ -435,6 +435,8 @@ function installNativeFreeBehavior() {
     if (!topic?.nodeObj?.nfprogressFreeRoot) return;
     event.preventDefault();
     event.stopPropagation();
+    // Drag handling suppresses native focus. Restore map shortcuts on the first click.
+    mind.container.focus({ preventScroll: true });
     mind.selectNode(topic);
     const node = topic.nodeObj;
     const main = topic.closest('me-main.nfprogress-free-main');

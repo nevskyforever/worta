@@ -229,7 +229,32 @@ try {
     await page.locator('.note-form button[type=submit]').click()
     await note.filter({hasText:'Герой на карте'}).waitFor()
     await panel.locator('.workspace-tabs button:last-child').click()
-    await frame.locator('me-tpc').filter({hasText:'Изменено в списке'}).first().waitFor()
+    const revised = frame.locator('me-tpc').filter({hasText:'Изменено в списке'}).first()
+    await revised.waitFor()
+    if (fixture.progressRoundtrip) {
+      // Leave space for the stage branches when this map is combined later.
+      const bounds = await revised.boundingBox()
+      const x = bounds.x + bounds.width/2, y = bounds.y + bounds.height/2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x, y - 120, {steps: 10})
+      await page.mouse.up()
+      assert.ok((await revised.boundingBox()).y < bounds.y - 100)
+      await panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }).waitFor()
+      await revised.click()
+      assert.equal(await revised.evaluate(el => document.activeElement?.contains(el) && document.hasFocus()), true)
+      await page.keyboard.press('Space')
+      await edit.fill('Исправлено перед выходом')
+      const unavailable = route => route.fulfill({ status: 503 })
+      await page.route('**/workspace/push?*', unavailable)
+      await edit.press('Enter')
+      await panel.locator('.notes-back-link').click()
+      await panel.locator('.mindmap-editor__error').waitFor()
+      await page.unroute('**/workspace/push?*', unavailable)
+      await frame.locator('me-tpc').filter({hasText:'Исправлено перед выходом'}).first().waitFor()
+      // The caller retries Back, then checks the result in a new browser profile.
+      return
+    }
     await panel.locator('.workspace-tabs button:first-child').click()
   }
   const checkRevised = async panel => {
@@ -944,7 +969,9 @@ try {
     await panel.locator('.workspace-tabs button:last-child').click()
     await mapFrame(panel).locator('me-tpc').first().waitFor()
     await checkFloatingNote(panel)
+    const retry = page.waitForResponse(r => r.url().includes('/workspace/push?') && r.ok())
     await panel.locator('.notes-back-link').click()
+    await Promise.all([retry, panel.getByTestId('cloud-project-back').waitFor()])
     await page.locator('a[href="/cloud?section=game"]:visible').first().click()
     await panel.getByTestId('start-game').click()
     await panel.getByTestId('cloud-game-coins').waitFor()
@@ -1030,7 +1057,7 @@ try {
     await card.locator('.resource-tile button').first().click()
     await card.locator('.notes-grid').getByText('Письмо').waitFor()
     await card.locator('.note-card__checklist').getByText('Проверить').waitFor()
-    await card.locator('.note-card').filter({hasText:'Герой на карте'}).getByText('Изменено в списке').waitFor()
+    await card.locator('.note-card').filter({hasText:'Герой на карте'}).getByText('Исправлено перед выходом').waitFor()
     assert.equal(await card.locator('.cloud-reader__stages, .web-projects__header, .web-projects__actions').count(), 0)
     await card.locator('.stage-picker select').selectOption({index: 1})
     assert.equal(await card.locator('.notes-grid').count(), 0)
