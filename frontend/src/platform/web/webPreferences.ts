@@ -8,7 +8,7 @@ import { PROJECT_SORTS, PROJECT_STATUSES } from '@/types/api'
 import type { SettingsValues } from '@/types/content'
 
 export const preferenceKeys = ['start_day_time','language','frontend_theme','frontend_motion','notification_display_time',
-  'show_written_today_in_all_projects','frontend_stage_sort','frontend_project_sort','frontend_project_filter'] as const
+  'show_written_today_in_all_projects','inventory_filter','frontend_stage_sort','frontend_project_sort','frontend_project_filter'] as const
 export type PreferenceSnapshot = { revision: number; values: SettingsValues }
 const encoder = new TextEncoder()
 const context = (userId:string, revision:number) => ({ userId, scope:'account' as const,
@@ -18,6 +18,8 @@ function validate(values: SettingsValues) {
   if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('invalid_preferences')
   for (const [key,value] of Object.entries(values)) {
     if (key === 'start_day_time' && typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d:00$/.test(value)) continue
+    if (key === 'inventory_filter' && typeof value === 'string' &&
+        ['Зелья', 'Предметы', 'Парфюм', 'Награды'].includes(value)) continue
     if (key === 'language' && isSupportedLanguage(value)) continue
     if (key === 'frontend_theme' && isThemePreference(value)) continue
     if (key === 'frontend_motion' && isMotionPreference(value)) continue

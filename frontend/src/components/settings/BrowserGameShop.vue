@@ -12,13 +12,14 @@ import type { GameItem, InventoryCommand, ShopCatalog } from '@/types/game'
 import { cartCapacity, clampCartCount, reconcileCart, type CartEntry } from '@/utils/gameCart'
 
 const props = defineProps<{
+  inventoryCategory?: string
   state: AccountGameBase
   view: string
   busy: boolean
   failed: boolean
   trade: (index: number, operation: 'buy' | 'sell', count: number) => Promise<boolean | undefined>
 }>()
-defineEmits<{ refresh: []; freeze: [] }>()
+defineEmits<{ refresh: []; freeze: []; inventoryCategory: [category: string] }>()
 const t = useLocaleStore().translate
 const notifications = useNotificationsStore()
 const shop = computed<ShopCatalog>(() => {
@@ -37,7 +38,7 @@ const shop = computed<ShopCatalog>(() => {
 const inventory = computed(() => {
   const categories = shop.value.categories.map(category => ({
     ...category, items: category.items.filter(item => item.count > 0),
-  })).filter(category => category.items.length)
+  }))
   for (const { category, item_id, count } of props.state.inventory) {
     let group = categories.find(row => row.key === category)
     if (!group) {
@@ -111,6 +112,7 @@ watch(() => props.view, () => { pending.value = null })
   </p>
   <section v-if="view === 'shop' || view === 'inventory'" :data-testid="view === 'shop' ? 'game-shop' : 'cloud-game-inventory'">
     <InventoryShopPanel :key="view" :inventory="inventory" :shop="shop" :busy="locked" :view="view"
+      :initial-inventory-category="inventoryCategory" @inventory-category="$emit('inventoryCategory', $event)"
       :can-open-credit="false" @freeze="$emit('freeze')" @buy="request($event, 'buy')" @sell="request($event, 'sell')" @add-to-cart="add" />
   </section>
 </template>

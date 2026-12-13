@@ -26,3 +26,13 @@ it('assigns the previous local day strictly before the configured minute', () =>
   expect(writingDate(now)).toBe('2026-01-01')
   expect(writingDate(new Date(2026, 0, 1, 4, 30), '04:30:00')).toBe('2026-01-01')
 })
+
+it('keeps canonical inventory categories separate from translated names', async () => {
+  const key = await generateAccountMasterKey()
+  for (const inventory_filter of ['Зелья', 'Предметы', 'Парфюм', 'Награды']) {
+    const snapshot = {revision: 1, values: {inventory_filter}}
+    const envelope = await sealPreferences(key, 'user', snapshot)
+    expect(await openPreferences(key, 'user', 1, envelope)).toEqual(snapshot)
+  }
+  await expect(sealPreferences(key, 'user', {revision: 1, values: {inventory_filter: 'Potions'}})).rejects.toThrow()
+})

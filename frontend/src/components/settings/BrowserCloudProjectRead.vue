@@ -293,6 +293,11 @@ function eligibleForCompletion(item: typeof entity.value) {
     && detail.value?.project.status !== 'завершен' && item.status !== 'завершен'
 }
 const canComplete = computed(() => eligibleForCompletion(entity.value))
+async function saveInventoryCategory(category: string) {
+  if (!preferences) return
+  try { await preferences.update({inventory_filter: category}) }
+  catch { if (!disposed) notifications.error(t('Не удалось сохранить изменения.')) }
+}
 async function saveStageSort(value: StageSort) {
   if (!preferences || value === (preferences.snapshot.value?.values.frontend_stage_sort ?? 'manual')) return
   try { await preferences.update({frontend_stage_sort: value}) }
@@ -905,9 +910,11 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <div :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
           :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
           <BrowserAccountGameRead :day="planningDay" v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
+            :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :interactive-inventory="!!(gameWritable && result?.game && !showProject)" />
           <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
           <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"
+            :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
             :failed="tradeFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
           <BrowserProjectGameRead :day="planningDay" v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
