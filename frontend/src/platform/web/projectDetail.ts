@@ -2,6 +2,8 @@ import { statisticsInputFor } from '@/services/statisticsAdapter'
 import { streakView } from './streakView'
 import { progressPercentage, remainingToGoal, todayIsoDate } from '@/core/projects/calculations'
 import { calculatePureStatistics } from '@/core/statistics/calculations'
+import { UNIT_FACTORS } from '@/core/projects/units'
+import { progressDisplay } from '@/cloud/progressTransition'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { Project } from '@/types/api'
 import type { BrowserCloudAccountSession } from './cloudAccountSession'
@@ -24,11 +26,14 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
     if (stages.length ? stages.some(stage => unknown.includes(stage.id) || stage.unit !== unit) : !chain && !webCreated) unknown.push(id)
     const progress_entries = chain?.entries.map(f => ({
       id: f.entry_id, new_total: f.total, new_total_symbols: Number(progressMicros(f.new_total)) / 1e6,
-      added: f.added, added_symbols: f.added_symbols, added_progress: progressPercentage({total: f.added, goal, infinite}),
+      added: f.added, added_symbols: f.added_symbols, added_progress: progressPercentage({total: f.added_symbols / UNIT_FACTORS[unit], goal, infinite}),
       created_at: f.occurred_at ?? f.writing_time!, writing_day: f.writing_day,
     })) ?? []
+    // The synced Desktop projection rounds the net symbol change once per
+    // owner, then sums the displayed stage values (progress_sync.rs).
     const added = stages.length ? stages.reduce((sum, stage) => sum + stage.added_today, 0)
-      : progress_entries.reduce((sum, f) => sum + (f.writing_day === day ? f.added : 0), 0)
+      : progressDisplay(chain?.entries.reduce((sum, fact) =>
+        fact.writing_day === day ? sum + progressMicros(fact.delta) : sum, 0n) ?? 0n, unit)
     const deadline = typeof data.deadline === 'string' ? data.deadline : null
     const daily = Number(data.personal_goal) || 0
     // Match Desktop daily_goals.rs. Calendar dates are independent of DST.

@@ -15,6 +15,25 @@ const progress = stages.map(({id}, i) => presentProgress({
 const snapshot = { project, stages, progress, notes: [], documents: [], maps: [], games: [], accountGame: null, cursor: 1 }
 
 describe('cloud project detail', () => {
+  it('rounds daily net symbols per synced owner and uses exact deltas for percentages', () => {
+    const owner = { ...project, unit: 'A4' as const, goal: 10 }
+    const make = (stage_id: string | null) => presentProgress({
+      project_id: 'p', stage_id, event_id: stage_id ?? 'p', base_total: '0.000000',
+      entries: [900, 900, -450].map((delta, i) => ({
+        entry_id: String(i), unit: 'symbols' as const, occurred_at: day + 'T09:00:00Z',
+        writing_time: null, writing_day: day, new_total: [900, 1800, 1350][i]!.toFixed(6), delta: delta.toFixed(6),
+      })),
+    }, owner, day)
+    const now = new Date(2026, 10, 23)
+    const one = projectDetail({ ...snapshot, project: owner, stages: [], progress: [make(null)] }, true, now)
+    expect(one.project.added_today).toBe(1)
+    expect(one.project.progress_entries.map(row => row.added_progress)).toEqual([5, 5, -2.5])
+    const two = projectDetail({ ...snapshot, project: owner,
+      stages: stages.map(row => ({ ...row, settings: owner })), progress: [make('a'), make('b')] }, true, now)
+    expect(two.project.added_today).toBe(2)
+    expect(two.project.stages.map(stage => stage.added_today)).toEqual([1, 1])
+  })
+
   it('passes the authenticated head only to its own history', () => {
     const {project} = projectDetail({...snapshot, progress:progress.slice(0,1)}, false)
     expect(project.progress_heads).toBeUndefined()
