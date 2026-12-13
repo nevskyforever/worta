@@ -1056,8 +1056,11 @@ try {
     await page.locator('.purchase-confirm__actions').waitFor({state:'detached'})
     const duration = cart.locator('input[type=number]')
     await duration.click()
-    await duration.selectText()
-    await duration.press('7')
+    if (process.env.WORTA_TEST_BROWSER === 'webkit') await duration.fill('7')
+    else {
+      await duration.selectText()
+      await duration.press('7')
+    }
     assert.equal(await duration.inputValue(), '7')
     await duration.press('Tab')
     assert.equal(await duration.inputValue(), '7')

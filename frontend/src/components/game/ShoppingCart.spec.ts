@@ -11,6 +11,26 @@ const item: GameItem = {
 }
 
 describe('ShoppingCart', () => {
+  it('submits the visible loan term and rejects invalid day counts', async () => {
+    const wrapper = mount(ShoppingCart, {
+      props: {
+        lines: [{ item, count: 1, maximumCount: 1 }], coins: 5,
+        canOpenCredit: true, creditAllowed: true, busy: false,
+      },
+      global: { plugins: [createPinia()] },
+    })
+    const duration = wrapper.get('input').element
+    const confirm = wrapper.get('.shopping-cart__actions button:last-child')
+    for (const invalid of ['', '0', '1.5', '3651']) {
+      duration.value = invalid
+      await confirm.trigger('click')
+    }
+    expect(wrapper.emitted('checkout')).toBeUndefined()
+    duration.value = '7'
+    await confirm.trigger('click')
+    expect(wrapper.emitted('checkout')).toEqual([[true, 7]])
+  })
+
   it('disables increment at the inventory-aware maximum', async () => {
     const wrapper = mount(ShoppingCart, {
       props: {

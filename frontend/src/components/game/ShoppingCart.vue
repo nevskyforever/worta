@@ -11,6 +11,12 @@ const locale = useLocaleStore(); const t = locale.translate
 const expanded = ref(true); const creditDays = ref(30)
 const total = computed(() => props.lines.reduce((sum, line) => sum + (line.item.price ?? 0) * line.count, 0))
 const shortfall = computed(() => Math.max(0, total.value - props.coins))
+const term = ref<HTMLInputElement | null>(null)
+function confirmCredit() {
+  const input = term.value
+  if (!input || !input.reportValidity()) return
+  emit('checkout', true, input.valueAsNumber)
+}
 function change(line: CartLine, delta: number): void { emit('change', line.item.id, Math.max(1, line.count + delta)) }
 function maximumReached(line: CartLine): boolean {
   return line.maximumCount !== null
@@ -28,8 +34,8 @@ function maximumReached(line: CartLine): boolean {
       <ul><li v-for="line in lines" :key="line.item.id"><span>{{ t(line.item.name) }}</span><div><button type="button" @click="change(line, -1)">−</button><b>×{{ line.count }}</b><button type="button" :disabled="maximumReached(line)" @click="change(line, 1)">+</button><button type="button" :aria-label="t('Удалить')" @click="emit('remove', line.item.id)">×</button></div></li></ul>
       <p v-if="shortfall" class="shopping-cart__shortfall">{{ t('Не хватает') }}: {{ locale.formatNumber(shortfall) }} {{ t('монет') }}</p>
       <p v-if="shortfall && !creditAllowed" class="shopping-cart__shortfall">{{ t('В корзине есть товары, недоступные для кредита.') }}</p>
-      <label v-if="shortfall && canOpenCredit && creditAllowed">{{ t('Срок кредита, дней') }}<input v-model.number="creditDays" type="number" min="1" max="3650" /></label>
-      <div class="shopping-cart__actions"><button type="button" class="nf-button nf-button--secondary" :disabled="busy" @click="emit('clear')">{{ t('Очистить') }}</button><button v-if="!shortfall" type="button" class="nf-button" :disabled="busy" @click="emit('checkout', false, creditDays)">{{ t('Оформить покупку') }}</button><button v-else type="button" class="nf-button" :disabled="busy || !canOpenCredit || !creditAllowed" @click="emit('checkout', true, creditDays)">{{ t('Оформить кредит и купить') }}</button></div>
+      <label v-if="shortfall && canOpenCredit && creditAllowed">{{ t('Срок кредита, дней') }}<input ref="term" required v-model.number="creditDays" type="number" min="1" max="3650" /></label>
+      <div class="shopping-cart__actions"><button type="button" class="nf-button nf-button--secondary" :disabled="busy" @click="emit('clear')">{{ t('Очистить') }}</button><button v-if="!shortfall" type="button" class="nf-button" :disabled="busy" @click="emit('checkout', false, creditDays)">{{ t('Оформить покупку') }}</button><button v-else type="button" class="nf-button" :disabled="busy || !canOpenCredit || !creditAllowed" @click="confirmCredit">{{ t('Оформить кредит и купить') }}</button></div>
     </div>
   </aside>
 </template>
