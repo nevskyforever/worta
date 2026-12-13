@@ -137,3 +137,29 @@ export async function sealCatalogEdit(amk: AccountMasterKey, account: string, de
     throw error
   }
 }
+
+// Both snapshots have already passed account, epoch, project and lineage checks.
+// Rebuild only edits whose visible operands still refer to the same revisions.
+export function catalogEditUnchanged(before: WebCatalog, after: WebCatalog, edit: CatalogEdit): boolean {
+  const unchanged = (kind: CatalogType, id: string) =>
+    before.heads.get(key(kind,id))?.header.event_id === after.heads.get(key(kind,id))?.header.event_id
+  function sameMove({id, folder}: {id:string; folder:string | null}) {
+    const source = catalogView(before).membership.get(id)
+    return unchanged('folder_membership', id) && (!source || unchanged('folder', source))
+      && (!folder || unchanged('folder', folder))
+  }
+  switch (edit.kind) {
+    case 'folder':
+      // Deletion also dissolves the folder and removes every membership.
+      return edit.name !== null && unchanged('folder', edit.id)
+    case 'folder_membership':
+      return sameMove(edit)
+    case 'project_order':
+      // Membership changes can change which cards a filtered drag reorders.
+      return unchanged('project_order','project_order')
+        && edit.ids.every(id => unchanged('folder_membership',id))
+        && (!edit.move || sameMove(edit.move))
+    case 'folder_order':
+      return unchanged('folder_order','folder_order') && edit.ids.every(id => unchanged('folder',id))
+  }
+}

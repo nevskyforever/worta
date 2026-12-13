@@ -1249,6 +1249,30 @@ try {
       await page.locator('.folder-revision').filter({hasText:'Личный дневник'}).locator('button').first().click()
       await card.locator('.project-folder__title').filter({hasText:'Личный дневник'}).waitFor()
       await page.locator('#folder-name').waitFor({state:'hidden'})
+      // An unrelated rename must survive a move. A simultaneous move of
+      // the same card must refresh its position without another write.
+      await parallel.bringToFront()
+      await renameFolder(shared, 'Издательство')
+      await parallel.locator('#folder-name').fill('Издатель')
+      await parallel.locator('.folder-dialog-form button[type=submit]').click()
+      await shared.locator('.project-folder__title').filter({hasText:/^Издатель$/}).waitFor()
+      const moveTo = async (browserPage, root, name) => {
+        await browserPage.bringToFront()
+        await root.locator(`[data-cloud-project-id="${id}"]`).click({button:'right'})
+        await browserPage.locator('[role=menuitem][aria-haspopup=menu]').click()
+        await browserPage.getByRole('menuitem').filter({hasText:name}).click()
+      }
+      const inDiary = root => root.locator('.project-folder').filter({hasText:'Личный дневник'}).locator(`[data-cloud-project-id="${id}"]`)
+      await moveTo(page, card, 'Личный дневник')
+      await inDiary(card).waitFor({timeout:5000})
+      await card.locator('.project-folder__title').filter({hasText:/^Издатель$/}).waitFor()
+      const staleWrites = []
+      parallel.on('request', request => { if (request.url().includes('/account/push?')) staleWrites.push(request.url()) })
+      await moveTo(parallel, shared, 'Издатель')
+      await inDiary(shared).waitFor({timeout:5000})
+      await shared.getByRole('alert').filter({hasText:/Структура проектов изменилась|The project layout changed/}).waitFor()
+      assert.equal(staleWrites.length, 0)
+      await page.bringToFront()
     } finally { await parallelContext.close() }
     const detail = await open(card, id)
     for (const [unit, previous, converted] of [['A4', '30', '1'], ['symbols', '1', '30']]) {

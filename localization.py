@@ -3260,14 +3260,22 @@ _ACCOUNT_CATALOG_HELP_PARAGRAPHS = {'en': '<p>Folders, placement and the order o
           'pasta não exclui projetos nem remove sua organização: primeiro mova os projetos '
           'explicitamente ou remova-os da pasta. Uma publicação inacabada pode continuar com '
           'segurança após reiniciar.</p>'}
+_CATALOG_CHANGED = {
+    'en': 'The project layout changed. Review the updated list and repeat the action if still needed.',
+    'es': 'La organización de los proyectos ha cambiado. Revisa la lista actualizada y repite la acción si sigue siendo necesario.',
+    'de': 'Die Projektstruktur hat sich geändert. Prüfe die aktualisierte Liste und wiederhole die Aktion bei Bedarf.',
+    'fr': 'L’organisation des projets a changé. Vérifiez la liste mise à jour et répétez l’action si nécessaire.',
+    'pt_BR': 'A organização dos projetos mudou. Confira a lista atualizada e repita a ação se ainda for necessário.',
+}
 _FOLDER_RENAME_HELP = {
-    'en': 'On the web, you can rename different folders at the same time. If another device renamed the same folder, accept the server name or keep your edits and confirm the save.',
-    'es': 'En la web puedes cambiar el nombre de distintas carpetas a la vez. Si otro dispositivo cambió el nombre de la misma carpeta, acepta el nombre del servidor o conserva tus cambios y confirma que quieres guardarlos.',
-    'de': 'Im Web lassen sich verschiedene Ordner gleichzeitig umbenennen. Wenn derselbe Ordner auf einem anderen Gerät umbenannt wurde, übernimm den Namen vom Server oder behalte deine Änderungen und bestätige das Speichern.',
-    'fr': 'Sur le Web, vous pouvez renommer plusieurs dossiers en parallèle. Si le même dossier a été renommé sur un autre appareil, acceptez le nom du serveur ou conservez vos modifications et confirmez l’enregistrement.',
-    'pt_BR': 'Na web, você pode renomear pastas diferentes ao mesmo tempo. Se outro dispositivo renomeou a mesma pasta, aceite o nome do servidor ou mantenha as alterações e confirme que deseja salvá-las.',
+    'en': 'In Web, choose your folder name or the server name if both changed. If moves conflict, review the updated list.',
+    'es': 'En la web, si hay dos nombres para la misma carpeta, elige el tuyo o el del servidor. Si hay un conflicto al mover un proyecto, revisa la lista actualizada.',
+    'de': 'Wähle im Web bei Namenskonflikten deinen Ordnernamen oder den vom Server. Prüfe bei Konflikten beim Verschieben die aktualisierte Liste.',
+    'fr': 'Sur le Web, en cas de conflit, choisissez votre nom de dossier ou celui du serveur. Si deux déplacements sont incompatibles, vérifiez la liste mise à jour.',
+    'pt_BR': 'Na Web, em caso de conflito, escolha o nome da pasta que você definiu ou o do servidor. Em caso de conflito ao mover um projeto, confira a lista atualizada.',
 }
 for _language, _paragraph in _ACCOUNT_CATALOG_HELP_PARAGRAPHS.items():
+    TRANSLATION_OVERRIDES[_language]['Структура проектов изменилась. Проверьте обновлённый список и повторите действие, если оно ещё нужно.'] = _CATALOG_CHANGED[_language]
     _paragraph = _paragraph.removesuffix('</p>') + ' ' + _FOLDER_RENAME_HELP[_language] + '</p>'
     _previous = TRANSLATION_OVERRIDES[_language].get(_ACCOUNT_CATALOG_HELP_PREVIOUS)
     if _previous:

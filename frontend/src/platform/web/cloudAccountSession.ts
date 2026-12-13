@@ -2,7 +2,7 @@ import { BrowserDiagnostics } from '@/diagnostics/browser'
 import { Diagnostics } from '@/diagnostics/service'
 import { writingDate } from './writingDay'
 import {openPreferences, sealPreferences, type PreferenceSnapshot} from './webPreferences'
-import { sealCatalogEdit, type CatalogEdit } from './webCatalog'
+import { catalogEditUnchanged, sealCatalogEdit, type CatalogEdit } from './webCatalog'
 import { encryptedCoversApi } from '@/api/encryptedCovers'
 import { encryptProjectCover } from '@/cloud/projectCoverCrypto'
 import { createCoverReference, authenticateCoverReference, type ProjectCoverReference } from '@/cloud/projectCoverReference'
@@ -422,19 +422,9 @@ export class BrowserCloudAccountSession {
       || cursor < source.cursor || !current.linearAccount || !source.linearAccount)
       throw new BrowserCloudReadError('server_changed')
     if (cursor > source.cursor) {
-      // A create or rename depends on its own folder head. Rebuild the edit
-      // against the latest order, checking duplicate names there. Deletions
-      // also affect memberships and must still match the whole catalog.
-      const independent = edit.kind === 'folder' && edit.name !== null
-        && source.catalog.heads.get('folder:' + edit.id)?.header.event_id
-          === catalog.heads.get('folder:' + edit.id)?.header.event_id
       if (!replaySame(source.catalog.projects, catalog.projects)) throw new BrowserCloudReadError('server_changed')
-      if (!independent && !replaySame([...source.catalog.heads], [...catalog.heads])) {
-        if (edit.kind === 'folder' && edit.name !== null
-          && source.catalog.heads.get('folder:' + edit.id)?.payload
-          && catalog.heads.get('folder:' + edit.id)?.payload)
-          throw new FolderRevisionConflict(current)
-        throw new BrowserCloudReadError('server_changed')
+      if (!catalogEditUnchanged(source.catalog, catalog, edit) && !replaySame([...source.catalog.heads], [...catalog.heads])) {
+        throw new FolderRevisionConflict(current)
       }
     }
     const {items, pending} = await operation.lease.use(amk => sealCatalogEdit(amk, operation.scope.canonicalUserId,

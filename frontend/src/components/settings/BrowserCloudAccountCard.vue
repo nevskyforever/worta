@@ -251,7 +251,7 @@ function reconcileFolder(keep: boolean) {
 }
 const loadingEmptyCatalog = ref(false)
 const catalogSaving = ref(false)
-const catalogFailure = ref(false)
+const catalogFailure = ref<false | 'changed' | 'failed'>(false)
 const collapsed = ref(new Set<string>())
 function isFolderCollapsed(id: string | null) { return !!id && collapsed.value.has(id) }
 function toggleFolder(id: string) {
@@ -281,7 +281,16 @@ async function writeCatalog(edit: CatalogEdit) {
         return
       }
     }
-    catalogFailure.value = true
+    // A conflicting drag or deletion was not applied. Render the verified
+    // remote state before the next gesture, without replaying it automatically.
+    if (error instanceof FolderRevisionConflict && !folderDraft.value) {
+      const latest = error.snapshot
+      if (latest.projectId === null) emptyCatalog.value = latest
+      else cloudProjectMetadata.value[latest.projectId] = latest
+      catalogFailure.value = 'changed'
+      return
+    }
+    catalogFailure.value = 'failed'
   } finally { catalogSaving.value = false }
 }
 function deleteFolder(folder: {id:string; name:string}) {
@@ -437,7 +446,7 @@ async function selectProjectAction(action: ContextAction) {
     const verified = await session.changeProjectStatus(read, nextStatus, signal)
     if (!signal.aborted && session.status === 'unlocked') cloudProjectMetadata.value[id] = verified
   } catch {
-    if (!signal.aborted) catalogFailure.value = true
+    if (!signal.aborted) catalogFailure.value = 'failed'
   } finally { catalogSaving.value = false }
 }
 watch([status, () => props.section, selectedCloudProject], () => { projectContext.value = null })
@@ -1051,7 +1060,8 @@ defineExpose({ accountProjects, inspectProject, noProjects: computed(() => words
             </section>
           </div>
         </ProjectResults>
-        <p v-if="catalogFailure" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
+        <p v-if="catalogFailure === 'changed'" role="alert">{{ t('Структура проектов изменилась. Проверьте обновлённый список и повторите действие, если оно ещё нужно.') }}</p>
+        <p v-else-if="catalogFailure" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
         <FolderDialog :remote-name="folderConflict?.name" @reconcile="reconcileFolder" :api-error="catalogFailure ? t('Не удалось сохранить изменения.') : ''" :open="!!folderDraft" :initial-name="folderDraft?.name" :submitting="catalogSaving"
           @close="folderDraft = null" @submit="folderDraft && writeCatalog({kind:'folder', id:folderDraft.id, name:$event})" />
         <ContextActionMenu :open="!!projectActions.length" :actions="projectActions" :label="t('Действия проекта')"

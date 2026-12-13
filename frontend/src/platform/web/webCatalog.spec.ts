@@ -4,7 +4,7 @@ import { asAccountMasterKey } from '@/crypto'
 import { openCatalogEvent } from '@/cloud/accountCatalogCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
 import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
-import { catalogView, readCatalog, sealCatalogEdit, type CatalogEdit } from './webCatalog'
+import { catalogEditUnchanged, catalogView, readCatalog, sealCatalogEdit, type CatalogEdit } from './webCatalog'
 
 const metadata = vectors[0]!.event as ProjectMetadataEvent
 const { account_id: user, device_id: device, project_id: id } = metadata.header
@@ -33,4 +33,27 @@ it('roundtrips encrypted empty folders, membership and deletion without deleting
   expect(() => readCatalog(rows, new Map())).toThrow()
   rows[0]!.descriptor.canonical_user_id = device
   expect(read).toThrow()
+})
+
+it('rebases only independent moves, preserving concurrent folder and project order changes', async () => {
+  const snapshot = readCatalog([], new Map([[id, [metadata]]]))
+  async function apply(edit: CatalogEdit) {
+    const {pending} = await sealCatalogEdit(amk, user, device, snapshot, edit)
+    for (const event of pending) snapshot.heads.set(event.header.entity_type + ':' + event.header.entity_id, event)
+    return { ...snapshot, heads: new Map(snapshot.heads) }
+  }
+  await apply({kind:'folder', id:'F1', name:'Проза'})
+  const initial = await apply({kind:'folder', id:'F2', name:'Книги'})
+  const move = {id, folder:'F1'}
+  const reorder: CatalogEdit = {kind:'project_order', ids:[id], move}
+  const renamed = await apply({kind:'folder', id:'F2', name:'Планы'})
+  expect(catalogEditUnchanged(initial, renamed, reorder)).toBe(true)
+  expect(catalogEditUnchanged(initial, renamed, {kind:'folder_membership', id, folder:'F2'})).toBe(false)
+  const moved = await apply({kind:'folder_membership', ...move})
+  expect(catalogEditUnchanged(initial, moved, reorder)).toBe(false)
+  const reordered = await apply({kind:'project_order', ids:[id]})
+  expect(catalogEditUnchanged(moved, reordered, reorder)).toBe(false)
+  expect(catalogEditUnchanged(moved, reordered, {kind:'folder_membership', id, folder:null})).toBe(true)
+  const changedSource = await apply({kind:'folder', id:'F1', name:'Романы'})
+  expect(catalogEditUnchanged(moved, changedSource, {kind:'folder_membership', id, folder:null})).toBe(false)
 })
