@@ -94,9 +94,12 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
 }
 
+fn specialty(v:&Value)->bool {
+    matches!(v.as_str(),Some("marathoner"|"ritualist"|"finisher"|"explorer"|"editor"))
+}
 fn session_time(v: &Value) -> bool {
     v.as_str().is_some_and(|s| s.len() == 20 && s.ends_with('Z')
         && metadata::timestamp(&format!("{}.000000Z", s.trim_end_matches('Z'))))
@@ -157,7 +160,22 @@ fn base(v: &Value, version: u64) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if version == 11 {
+    if version == 12 {
+        keys.push("specialty");
+        let s=&v["specialty"];
+        exact(s,&["selected","changed","mastery","activated","effects"])?;
+        if !s["selected"].is_null() && !specialty(&s["selected"]) || !s["changed"].is_null() && !session_time(&s["changed"]) { return bad(); }
+        for key in ["mastery","activated","effects"] {
+            for (id,value) in s[key].as_object().ok_or("invalid_game_payload")? {
+                if !specialty(&json!(id)) || !match key {
+                    "mastery"=>value.as_u64().is_some_and(|n|n<=1_000_000_000),
+                    "activated"=>session_time(value),
+                    _=>value.is_boolean(),
+                } { return bad(); }
+            }
+        }
+    }
+    if version == 11 || version > 11 && v.get("sessions").is_some() {
         keys.push("sessions");
         let s=&v["sessions"];
         exact(s,&["active","streak","history","spark"])?;
@@ -380,6 +398,8 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
+        || (e["version"] == 12 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
+            || e["action"]["kind"]=="specialization" && h["rule"]=="native-game-v1"))
         || (e["version"] == 11 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
             || matches!(e["action"]["kind"].as_str(),Some("session_start"|"session_finish"|"session_cancel"|"session_spark")) && h["rule"]=="native-game-v1"))
         || (e["version"] == 10 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
@@ -639,6 +659,10 @@ pub fn validate(e: &Value) -> Result<()> {
                 return bad();
             }
             reward(&a["reward"], false)?;
+        }
+        (false,"specialization") if e["version"]==12 => {
+            exact(a,&["kind","id","at","activate"])?;
+            if !specialty(&a["id"]) || !session_time(&a["at"]) || !a["activate"].is_boolean() {return bad();}
         }
         (false,"session_start") if e["version"] == 11 => {
             exact(a,&["kind","session"])?;

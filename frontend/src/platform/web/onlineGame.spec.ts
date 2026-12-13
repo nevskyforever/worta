@@ -260,3 +260,31 @@ it('binds session rewards to confirmed progress and consumes spark once on succe
   expect(game.state.sessions!.history).toHaveLength(20)
   expect(game.state.sessions!.streak).toBe(0)
 })
+
+it('checks specialization level, ownership, change delay and single-use protection', () => {
+  const {account_id, device_id} = genesis.header
+  let game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  const submit = (action: import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').SessionRequest) => {
+    const event = accountAction(game, device_id, action)
+    game = applyOnlineGame(game, event, descriptor(event), account_id)
+  }
+  const choose = {kind:'specialization', id:'ritualist', activate:false} as const
+  game.state.level = 2
+  expect(() => submit(choose)).toThrow()
+  game.state.level = 3
+  submit(choose)
+  expect(() => submit({...choose,id:'editor'})).toThrow()
+  expect(() => submit({...choose,id:'editor',activate:true})).toThrow()
+  submit({...choose,activate:true})
+  expect(() => submit({...choose,activate:true})).toThrow()
+  game.state.sessions = {streak:2,active:null,history:[],spark:false}
+  for (const streak of [2,0]) {
+    submit({kind:'session_start',config:{mode:'flow',duration_minutes:25,target_symbols:200,intention:'Продолжить черновик'}})
+    submit({kind:'session_finish'})
+    expect(game.state.sessions!.streak).toBe(streak)
+    expect(game.state.specialty?.effects.ritualist).toBe(false)
+    expect(() => submit({...choose,activate:true})).toThrow()
+  }
+  const trade = inventoryTrade(game,device_id,0,'buy')
+  expect(applyOnlineGame(game,trade,descriptor(trade),account_id).state.specialty).toEqual(game.state.specialty)
+})

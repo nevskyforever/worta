@@ -162,6 +162,8 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "inspiration",
         "items",
         "complete_bonus_projects",
+        "specialization","specialization_changed_at","specialization_mastery",
+        "specialization_ability_ready_at","specialization_ability_effects",
         "writing_session_streak",
         "writing_session_history",
         "session_reward_bonus",
@@ -278,6 +280,12 @@ pub fn account_base(source: &Value) -> Result<Value> {
         _ => return unsupported(),
     };
     let mut base = json!({"coins":number(get("coins"))?,"experience":number(get("exp"))?,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    let specialty=json!({"selected":get("specialization"),"changed":get("specialization_changed_at"),
+        "mastery":get("specialization_mastery"),"activated":get("specialization_ability_ready_at"),
+        "effects":get("specialization_ability_effects")});
+    if specialty != json!({"selected":null,"changed":null,"mastery":{},"activated":{},"effects":{}}) {
+        base["specialty"]=specialty;
+    }
     let mut active = Value::Null;
     let session = get("writing_session");
     if session["portable"] == true {
@@ -488,6 +496,13 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
     }
     let d = defaults();
     let sessions=&base["sessions"];
+    if let Some(s)=base.get("specialty") {
+        for (src,dest) in [("selected","specialization"),("changed","specialization_changed_at"),
+            ("mastery","specialization_mastery"),("activated","specialization_ability_ready_at"),
+            ("effects","specialization_ability_effects")] {
+            gmap.insert(dest.into(),s[src].clone());
+        }
+    }
     let local=&gmap.get("writing_session").unwrap_or(&Value::Null);
     if !sessions["active"].is_null() {
         if !local.is_null() && local["portable"]!=true {return Err("game_legacy_local_conflict".into());}

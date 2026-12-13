@@ -395,6 +395,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['bank_events'] = True
         support['account']['weekly_events'] = True
         support['account']['sessions_events'] = True
+        support['account']['specialization_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -424,6 +425,8 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert 'global_streaks' in state['global_streak'], (outcomes, state['global_streak'])
         assert len(state['global_streak']['global_streaks']) == 1
         if finish:
+            assert state['gamer']['specialization'] == 'ritualist'
+            assert state['gamer']['specialization_ability_effects']['ritualist'] is True
             assert state['gamer']['coins'] == 1385
             assert state['gamer']['complete_bonus_projects'] == ['project:' + project]
             games.receive_mixed(*sync_args)

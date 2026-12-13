@@ -137,6 +137,23 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.global_streak=structuredClone(a.after)
     return account
   }
+  if (a.kind === 'specialization') {
+    const account=state as AccountGameBase
+    const s=account.specialty ??= {selected:null,changed:null,mastery:{},activated:{},effects:{}}
+    const at=Date.parse(a.at)
+    if (a.activate) {
+      const previous=s.activated[a.id]
+      if (s.selected!==a.id || s.effects[a.id] || previous && at<Date.parse(previous)+86400000) fail()
+      s.effects[a.id]=true
+      s.activated[a.id]=a.at
+    } else {
+      if (account.level<3 || s.selected===a.id || s.changed && at<Date.parse(s.changed)+14*86400000) fail()
+      s.selected=a.id
+      s.changed=a.at
+      s.mastery[a.id] ??= 0
+    }
+    return state
+  }
   if (a.kind === 'session_start' || a.kind === 'session_finish' || a.kind === 'session_cancel' || a.kind === 'session_spark') {
     const account=state as AccountGameBase
     const sessions: import('./gameCodec').GameSessions = account.sessions ?? {active:null, history:[], streak:0, spark:false}
@@ -155,11 +172,17 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
         const ratio=amount(row.progress)/row.target_symbols
         const grade=ratio>=1.5?'gold':ratio>=1.25?'silver':ratio>=1?'bronze':'failed'
         const successful=grade!=='failed'
-        sessions.streak=successful ? sessions.streak+1 : 0
+        const specialty=account.specialty
+        const selected=specialty?.selected
+        const active=selected && specialty?.effects[selected]
+        const protectedStreak=!successful && selected==='ritualist' && active
+        const boosted=successful && (selected==='ritualist' || selected==='editor') && active
+        if (specialty && selected && (protectedStreak || boosted)) specialty.effects[selected]=false
+        sessions.streak=successful ? sessions.streak+1 : protectedStreak ? sessions.streak : 0
         if (sessions.streak>1_000_000) fail()
         const mode={sprint:1.15,flow:1,deep:1.25,editing:1.2}[row.mode]
         const factor=(sessions.spark?1.25:1)*mode*{gold:1.30,silver:1.15,bronze:1,failed:0}[grade]
-          *(1+Math.min(sessions.streak-1,5)*0.03)
+          *(1+Math.min(sessions.streak-1,5)*0.03)*(boosted ? 1.3 : 1)
         const coins=decimal(Math.round(25*factor*10)/10)
         const exp=decimal(Math.round(250*factor))
         if (successful) {
@@ -230,7 +253,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(coins<0n||coins>1000000000000000000n)fail()
     account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
     // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    validateGameEvent({...e,version:account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id

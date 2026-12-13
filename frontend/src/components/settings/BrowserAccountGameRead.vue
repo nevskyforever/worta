@@ -8,6 +8,8 @@ import {computed,ref,watch} from 'vue'
 import {bankView, previewBank, type BankOperation, type BankRequest} from '@/cloud/gameBank'
 import {useNotificationsStore} from '@/stores/notifications'
 import WritingSessionPanel from '@/components/game/WritingSessionPanel.vue'
+import definitions from '@/cloud/specializations.json'
+import type {SpecializationsState} from '@/types/game'
 import sessionCatalog from '@/cloud/sessionCatalog.json'
 import type { WritingSessionState, WritingSessionMode } from '@/types/game'
 import ChallengesPanel from '@/components/game/ChallengesPanel.vue'
@@ -23,7 +25,7 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ sessionsWritable?:boolean; weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ specialtyWritable?:boolean; sessionsWritable?:boolean; weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 const inspiration = computed(() => ({
   abilities: [{
     key: 'creative_surge', name: 'Творческий импульс', description: '+25% к следующей записи.',
@@ -39,7 +41,7 @@ const weekly = computed(() => {
   return {catalog, current: selected && definition
     ? {...definition, ...selected, progress:Number(selected.progress)} : null}
 })
-const emit = defineEmits<{ session:[request:import('@/cloud/gameCodec').SessionRequest]; weekly:[key:string]; bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const emit = defineEmits<{ specialize:[request:import('@/cloud/gameCodec').SpecialtyRequest]; session:[request:import('@/cloud/gameCodec').SessionRequest]; weekly:[key:string]; bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
 const session = computed<WritingSessionState>(() => {
   const values = props.value.sessions
   const active = values?.active
@@ -112,6 +114,27 @@ const manuscripts = computed(() => cabinetProjection(props.value.cabinet))
 const skills=[['productivity','Продуктивность'],['profitability','Доходность'],['endurance','Выносливость']] as const
 const coefficients=computed(()=>[['Монеты',props.value.coin_coefficient],['Опыт',props.value.experience_coefficient],['Восстановление',props.value.health_recovery_coefficient]] as const)
 // Same projection as game.rs::skills_projection.
+const specializations = computed<SpecializationsState>(() => {
+  const s = props.value.specialty
+  const now = Date.now()
+  const thresholds = [0,3,8,15,25]
+  const remaining = (at:string | null | undefined,days:number) =>
+    at ? Math.max(0, Math.ceil((Date.parse(at)+days*86400000-now)/1000)) : 0
+  return {
+    selected:s?.selected ?? null, unlocks_at_level:3, change_cooldown_days:14,
+    change_days_remaining:Math.ceil(remaining(s?.changed,14)/86400), mastery_thresholds:thresholds,
+    items:definitions.map(d => {
+      const xp = s?.mastery[d.key] ?? 0
+      const rank = thresholds.filter(n => n<=xp).length-1
+      return {
+        key:d.key,name:d.name,description:d.description,selected:s?.selected===d.key,
+        mastery_experience:xp, mastery_rank:rank, passive_bonus:d.base_bonus+rank*d.mastery_step,
+        ability:{name:d.ability_name,description:d.ability_description,cooldown_hours:24,
+          remaining_seconds:remaining(s?.activated[d.key],1),pending:!!s?.effects[d.key]},
+      }
+    }),
+  }
+})
 const growthSkills = computed<GameSkills>(() => {
   const targets = { productivity: 'exp', profitability: 'coins', endurance: 'health_recovery' }
   const account = props.value
@@ -200,6 +223,9 @@ const freezes = computed(() => ({
       :daily="{current:null, options:[], history:[], change_cost:15}" :inspiration="Number(value.inspiration)"
       @start-weekly="$emit('weekly',$event)" />
     <GrowthPanel v-if="view === 'growth'" :skills="growthSkills" :level="value.level"
+      :specializations="specializations" :specialization-busy="!specialtyWritable"
+      @select-specialization="id=>emit('specialize',{kind:'specialization',id,activate:false})"
+      @activate-specialization="specializations.selected && emit('specialize',{kind:'specialization',id:specializations.selected,activate:true})"
       :quests="quests" :quests-busy="!questsWritable"
       @start-quest="id => emit('quest', {kind:'quest', id, start:true})"
       @abandon-quest="id => emit('quest', {kind:'quest', id, start:false})"

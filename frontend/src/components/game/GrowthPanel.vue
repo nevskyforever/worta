@@ -17,13 +17,14 @@ const props = withDefaults(defineProps<{
   inspirationBusy?: boolean
   inspiration?: Pick<InspirationState, 'abilities'> & Partial<Pick<InspirationState, 'creative_event'>>
   inspirationPoints: number
+  specializationBusy?: boolean
   specializations?: SpecializationsState
   skills: GameSkills
   questsBusy?: boolean
   quests?: GameQuests
   level: number
   busy: boolean
-}>(), { inspirationBusy: undefined, questsBusy: undefined })
+}>(), { specializationBusy: undefined, inspirationBusy: undefined, questsBusy: undefined })
 
 const emit = defineEmits<{
   activateInspiration: [abilityId: string]
@@ -89,7 +90,7 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
         v-else-if="tab === 'specialization' && specializations"
         :specializations="specializations"
         :level="level"
-        :busy="busy"
+        :busy="specializationBusy ?? busy"
         @select="(id) => emit('selectSpecialization', id)"
         @activate="emit('activateSpecialization')"
       />

@@ -298,6 +298,7 @@ const gameWriteFailed = ref(false)
 const consumablesWritable = ref(false)
 const awardsWritable = ref(false)
 const questsWritable = ref(false)
+const specialtyWritable = ref(false)
 const sessionsWritable = ref(false)
 const weeklyWritable = ref(false)
 const bankWritable = ref(false)
@@ -308,6 +309,7 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   questsWritable.value = false
   bankWritable.value = false
   weeklyWritable.value = false
+  specialtyWritable.value = false
   sessionsWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
@@ -335,10 +337,13 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   if (!probe.signal.aborted) weeklyWritable.value = weekly
   if (probe.signal.aborted) return
   const sessions = await props.session.gameActionWriteReady(probe.signal, 11).catch(() => false)
-  if (!probe.signal.aborted) sessionsWritable.value = sessions
+  if (probe.signal.aborted) return
+  sessionsWritable.value = sessions
+  const specialization = await props.session.gameActionWriteReady(probe.signal, 12).catch(() => false)
+  if (!probe.signal.aborted) specialtyWritable.value = specialization
 })
-async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest) {
-  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind.startsWith('session_') ? sessionsWritable.value : action.kind === 'weekly' ? weeklyWritable.value : action.kind === 'bank' ? bankWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
+async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest) {
+  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind==='specialization' ? specialtyWritable.value : action.kind.startsWith('session_') ? sessionsWritable.value : action.kind === 'weekly' ? weeklyWritable.value : action.kind === 'bank' ? bankWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
   if (!controller || gameWriteFailed.value || !ready || publishing.value || !result.value?.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
@@ -1108,6 +1113,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             @bank="performGameAction"
             :sessions-writable="sessionsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             @session="performGameAction"
+            :specialty-writable="specialtyWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            @specialize="performGameAction"
             :weekly-writable="weeklyWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             @weekly="performGameAction({kind:'weekly',key:$event})"
             :surge-writable="surgeWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"

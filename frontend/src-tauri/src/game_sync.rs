@@ -667,6 +667,18 @@ fn transition_with_source(
                     change(&mut state, field, debit)?;
                 }
             }
+            "specialization" => {
+                let mut native=crate::game_projection::materialize_account(&json!({}),&state)?;
+                let id=text(a,"id")?;
+                let at=text(a,"at")?;
+                if a["activate"]==true {
+                    if state["specialty"]["selected"]!=id {return Err("game_invalid_rule".into());}
+                    crate::game::GameApplicationService::activate_specialty(&mut native,at)
+                } else {
+                    crate::game::GameApplicationService::select_specialty(id.into(),&mut native,at)
+                }.map_err(|_|"game_invalid_rule")?;
+                state["specialty"]=crate::game_projection::account_base(&native)?["specialty"].clone();
+            }
             "session_start" | "session_finish" | "session_cancel" | "session_spark" => {
                 let mut native=crate::game_projection::materialize_account(&json!({}),&state)?;
                 let gamer=&mut native["gamer"];
@@ -695,6 +707,7 @@ fn transition_with_source(
                 for key in ["coins","experience","inspiration","level","available_skill_points","health","max_health"] {
                     state[key]=next[key].clone();
                 }
+                if let Some(s)=next.get("specialty") {state["specialty"]=s.clone();}
                 if let Some(sessions)=next.get("sessions") {
                     state["sessions"]=sessions.clone();
                 } else {

@@ -2752,6 +2752,28 @@ fn weekly_challenge_payload(value: &Value) -> Option<Value> {
 }
 
 #[test]
+fn game_specializations_match_web_and_ritualist_protects_once() {
+    let web: Value=serde_json::from_str(include_str!("../../src/cloud/specializations.json")).unwrap();
+    let desktop=json!(SPECIALIZATION_DEFINITIONS.iter().map(|d|json!({
+        "key":d.key,"name":d.name,"description":d.description,"base_bonus":d.base_bonus,
+        "mastery_step":d.mastery_step,"ability_name":d.ability_name,"ability_description":d.ability_description
+    })).collect::<Vec<_>>());
+    assert_eq!(web,desktop);
+    let at="2026-12-13T10:00:00Z";
+    let mut profile=json!({"gamer":{"level":3,"writing_session_streak":2}});
+    GameApplicationService::select_specialty("ritualist".into(),&mut profile,at).unwrap();
+    GameApplicationService::activate_specialty(&mut profile,at).unwrap();
+    let base=crate::game_projection::account_base(&profile).unwrap();
+    let mut restored=crate::game_projection::materialize_account(&json!({}),&base).unwrap();
+    for expected in [2,0] {
+        restored["gamer"]["writing_session"]=json!({"target_symbols":100,"progress":0});
+        GameApplicationService::finish_session_state(&mut restored,at).unwrap();
+        assert_eq!(restored["gamer"]["writing_session_streak"],expected);
+        assert!(GameApplicationService::activate_specialty(&mut restored,at).is_err());
+    }
+}
+
+#[test]
 fn game_session_catalog_matches_web() {
     let web: Value = serde_json::from_str(include_str!("../../src/cloud/sessionCatalog.json")).unwrap();
     let desktop = json!({"modes": SESSION_MODE_DEFINITIONS.iter().map(|(key,name,description,reward_bonus)| json!({"key":key,"name":name,"description":description,"reward_bonus":reward_bonus})).collect::<Vec<_>>(), "intentions": SESSION_INTENTION_DEFINITIONS.iter().map(|(key,description)| json!({"key":key,"name":key,"description":description})).collect::<Vec<_>>()});
@@ -4446,7 +4468,11 @@ impl GameApplicationService {
         if !["marathoner", "ritualist", "finisher", "explorer", "editor"].contains(&id.as_str()) {
             return Err(GameError::NotFound("Неизвестная специализация.".into()));
         }
-        Self::mutate(move |state, _rng, now| {
+        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Specialization(false)),
+            move |state,_rng,now| Self::select_specialty(id, state,now))
+    }
+
+    pub(crate) fn select_specialty(id: String, state:&mut Value, now:&str) -> GameResult<(Option<String>,Option<Value>)> {
             let gamer = gamer_object(state)?;
             if integer_field(gamer, "level", 1) < 3 {
                 return Err(GameError::PrerequisiteMissing(
@@ -4478,11 +4504,15 @@ impl GameApplicationService {
                 .entry(id.clone())
                 .or_insert(json!(0));
             Ok((Some("Специализация выбрана.".into()), None))
-        })
+
     }
 
     pub fn activate_specialization() -> GameResult<GameCommandResponse> {
-        Self::mutate(|state, _rng, now| {
+        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Specialization(true)),
+            move |state,_rng,now| Self::activate_specialty(state,now))
+    }
+
+    pub(crate) fn activate_specialty(state:&mut Value, now:&str) -> GameResult<(Option<String>,Option<Value>)> {
             let gamer = gamer_object(state)?;
             let specialization = text_value(gamer.get("specialization"), "");
             if specialization.is_empty() {
@@ -4518,7 +4548,7 @@ impl GameApplicationService {
             effects.insert(specialization.clone(), json!(true));
             object_map(gamer, "specialization_ability_ready_at").insert(specialization, json!(now));
             Ok((Some("Умение специализации активировано.".into()), None))
-        })
+
     }
 
     pub fn increase_skill(request: SkillRequest) -> GameResult<GameCommandResponse> {
