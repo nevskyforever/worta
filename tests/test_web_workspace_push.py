@@ -252,3 +252,26 @@ def test_combined_map_parents_are_checked_atomically(cloud_client):
     assert send(updates[0], 2, updates[1], **params).status_code == 409
     params['map_parent'][1] = second['event_id']
     assert send(updates[0], 2, updates[1], **params).status_code == 200
+
+
+def test_project_opening_balance_requires_both_reader_gates_and_same_owner(cloud_client):
+    from test_cloud_c18_progress_acceptance import support as enable_progress
+
+    client, headers, device, api, _, send = workspace_sender(cloud_client)
+    project = _event(project_id='novel', entity_id='novel', entity_type='project_metadata')
+    balance = _event(project_id='novel', entity_id='project', entity_type='progress', operation='event')
+    pin = dict(sender=str(uuid4()), workspace_bootstrap=str(uuid4()), progress_version=1)
+    assert client.put(api + 'note-reader-capabilities', headers=headers, json=capabilities(device)).status_code == 204
+    assert client.put(api + 'map-reader-capabilities', headers=headers, json=map_capabilities(device)).status_code == 204
+    support(client, headers, device)
+    assert send(project, 0, balance, **pin).status_code == 409
+    enable_progress(client, headers, device)
+    for wrong in [dict(project_id='project-1'), dict(entity_id='stage:S1'), dict(revision=2)]:
+        assert send(project, 0, dict(balance, **wrong), **pin).status_code == 422
+    assert send(project, 0, balance, progress_parent=str(uuid4()), **pin).status_code == 422
+    assert send(project, 0, balance, balance, **pin).status_code == 422
+    saved = send(project, 0, balance, **pin)
+    assert saved.status_code == 200, saved.text
+    assert [row['server_sequence'] for row in saved.json()['results']] == [1, 2]
+    assert all(row['duplicate'] for row in send(project, 0, balance, **pin).json()['results'])
+    assert send(project, 0, dict(balance, event_id=str(uuid4())), **pin).status_code == 409

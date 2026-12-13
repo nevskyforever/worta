@@ -833,7 +833,8 @@ class SyncService:
             self._validate_encrypted_batch(items, transport_version=transport_version)
             creating = workspace_bootstrap is not None
             if creating and (workspace is None or workspace[2] is not None or material or structure
-                             or len(items) != 1 or items[0].event.entity_type != 'project_metadata'
+                             or len(items) != (2 if workspace_progress else 1)
+                             or items[0].event.entity_type != 'project_metadata'
                              or items[0].event.operation != 'upsert' or items[0].event.revision != 1
                              or items[0].event.entity_id != items[0].event.project_id):
                 raise SyncProtocolError('workspace_scope_invalid', 'Expected a project bootstrap.', 422)
@@ -877,7 +878,7 @@ class SyncService:
                     raise SyncProtocolError('workspace_scope_invalid', 'Invalid reward scope.', 422)
                 edit_items = []
             elif workspace_progress:
-                if not workspace or creating or material or not items:
+                if not workspace or material or not items:
                     raise SyncProtocolError('workspace_scope_invalid', 'Invalid progress scope.', 422)
                 progress = items[-1].event
                 edit_items = items[:-1]
@@ -885,8 +886,11 @@ class SyncService:
                         or (progress.revision == 1) != (progress_parent is None)
                         or not (progress.entity_id == 'project' or
                                 (progress.entity_id.startswith('stage:') and len(progress.entity_id) > 6))
-                        or structure != bool(edit_items) or (not structure and workspace[2] is not None)):
+                        or (structure or creating) != bool(edit_items) or (not structure and workspace[2] is not None)):
                     raise SyncProtocolError('workspace_scope_invalid', 'Expected a scoped progress event.', 422)
+                if creating and (progress.project_id != edit_items[0].event.project_id
+                                 or progress.entity_id != 'project' or progress.revision != 1):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Expected project opening balance.', 422)
                 if structure:
                     stages = [row.event for row in edit_items if row.event.entity_type == 'stage']
                     if (len(stages) != 1 or progress.project_id != stages[0].project_id

@@ -23,7 +23,8 @@ function invalid(): never { throw new Error('unsupported_progress_history') }
 
 /** Only use a fresh, authenticated projection. Stage creation uses the IDs of
  * the structural prefix that is committed together with its initial balance. */
-export function workspaceProgress(read: BrowserCloudProjectRead, deviceId: string, stageId: string | null,
+export function workspaceProgress(read: Pick<BrowserCloudProjectRead, 'projectId' | 'metadata' | 'planHead' | 'structure'
+  | 'progress' | 'progressHeads' | 'nativeBootstrap' | 'materials'>, deviceId: string, stageId: string | null,
   action: ProgressAction, eventId: string, balance?: { metadataId: string; stageEventId?: string }, start?: string) {
   const metadata = read.planHead?.header ?? invalid()
   const stage = read.structure?.stages.find(row => row.header.entity_id === stageId)

@@ -826,12 +826,15 @@ export class BrowserCloudAccountSession {
   // The pending encrypted request is scoped to the unlocked tab. A lost
   // response can be reconciled without allocating another project or reader.
   private pendingCreate?: {
+    opening?: { event: ReturnType<typeof workspaceProgress>; sealed: Awaited<ReturnType<typeof sealWorkspaceProgress>> }
     value: Awaited<ReturnType<typeof createCloudProjectMetadata>>; cursor: number; epoch: number; coverEvent: string; total: number; cover?: string | null
   }
 
   private clearPendingCreate() {
     this.pendingCreate?.value.object.nonce.fill(0)
     this.pendingCreate?.value.object.ciphertext.fill(0)
+    this.pendingCreate?.opening?.sealed.object.nonce.fill(0)
+    this.pendingCreate?.opening?.sealed.object.ciphertext.fill(0)
     this.pendingCreate = undefined
   }
 
@@ -844,7 +847,7 @@ export class BrowserCloudAccountSession {
     if (!this.pendingCreate) {
       const registry = await request(token => cloudProjectsApi.listBootstraps(token, operation.signal))
       const mode = await request(token => encryptedSyncV2Api.capabilities(token, operation.signal))
-      if (mode.writer_transport_version !== 3 || registry.current_cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
+      if (mode.writer_transport_version !== 3 || registry.current_cursor + 1 + Number(!!total) + Number(!!cover) > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
       // Check the whole account before adding a new lineage. Never enroll a
       // metadata-only browser into an already qualified set of Desktop readers.
       if (registry.projects.length) {
@@ -857,8 +860,17 @@ export class BrowserCloudAccountSession {
       }
       const value = await operation.lease.use(amk => createCloudProjectMetadata({ ...scope, accountId: scope.canonicalUserId }, name, amk, plan, true))
       check()
+      let opening
+      if (total) {
+        const {header, metadata} = value.event
+        if (!metadata) throw new BrowserCloudReadError('unsupported_history')
+        const event = workspaceProgress({projectId: header.project_id, metadata, planHead: { header, epoch: mode.cutover_epoch }},
+          scope.deviceId, null, {total}, crypto.randomUUID(), {metadataId: header.event_id})
+        opening = {event, sealed: await operation.lease.use(amk => sealWorkspaceProgress(amk, event))}
+        check()
+      }
       if (this.pendingCreate) throw new BrowserPersistenceError('writer_busy')
-      this.pendingCreate = { value, total, cover, coverEvent: crypto.randomUUID(), cursor: registry.current_cursor, epoch: mode.cutover_epoch }
+      this.pendingCreate = { value, opening, total, cover, coverEvent: crypto.randomUUID(), cursor: registry.current_cursor, epoch: mode.cutover_epoch }
     }
     const pending = this.pendingCreate
     const {event, object} = pending.value, h = event.header, settings = projectPlan(plan)
@@ -867,24 +879,23 @@ export class BrowserCloudAccountSession {
       throw new BrowserPersistenceError('writer_busy')
     const projectId = h.project_id
     try {
-      const pin = {cursor: pending.cursor, epoch: pending.epoch, parentId: null, bootstrapId: h.bootstrap_id}
+      const pin = {cursor: pending.cursor, epoch: pending.epoch, parentId: null, bootstrapId: h.bootstrap_id,
+        progressParent: pending.opening ? null : undefined }
       await request(token => encryptedSyncV3Api.pushWorkspace(token, scope.deviceId, [{object, event: {
         event_id: h.event_id, entity_id: projectId, entity_type: 'project_metadata', operation: 'upsert',
         project_id: projectId, revision: 1, updated_at: h.updated_at, deleted_at: null,
-      }}], pin, operation.signal))
+      }}, ...(pending.opening ? [pending.opening.sealed] : [])], pin, operation.signal))
       const read = await this.readCloudProject(projectId, operation.signal, 'recovery')
       check()
       let cursor = pending.cursor + 1
       if (read.planHead?.header.event_id !== pending.coverEvent && (!replaySame(read.metadata, event.metadata)
         || !replaySame(read.planHead?.header, h))) throw new BrowserCloudReadError('server_changed')
-      if (total) {
+      if (pending.opening) {
         const existing = read.progressHeads?.find(row => row.header.stage_id === null)
-        if (!existing) await this.saveWebProgress(projectId, null, cursor, null, {total}, operation.signal, true)
-        else if (existing.header.device_id !== scope.deviceId || existing.header.metadata_event_id !== h.event_id
-          || existing.header.revision !== 1 || existing.entries.length || existing.base_total !== symbolTotal(total, settings.unit))
-          throw new BrowserCloudReadError('server_changed')
+        if (!existing || !replaySame(existing, pending.opening.event)) throw new BrowserCloudReadError('server_changed')
         cursor++
       }
+      if (!cover && read.cursor !== cursor) throw new BrowserCloudReadError('server_changed')
       if (cover) {
         await this.updateWebProject(projectId, cursor, pending.coverEvent, name, settings, operation.signal, undefined, cover)
         cursor++

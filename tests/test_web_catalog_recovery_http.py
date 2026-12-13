@@ -276,7 +276,7 @@ def run_browser(client, tmp_path, fixture):
         api_socket.close()
 
 
-@pytest.mark.parametrize('start_in_web', [True, False, 'map', 'catalog', 'growth'])
+@pytest.mark.parametrize('start_in_web', [True, False, 'map', 'catalog', 'growth', 'opening'])
 def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_web):
     from test_cloud_c18_catalog_integration import native as invoke
     from test_cloud_c18_map_gate import map_capabilities
@@ -302,15 +302,21 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=games.declaration(device)).status_code == 204
         run_browser(client, tmp_path, {'onlineProject': True, 'startGame': True, 'amk': amk, 'expectedProjectName': 'Web novel'})
         return
+    opening = start_in_web == 'opening'
+    if opening:
+        import test_cloud_c18_progress_acceptance as progress
+        progress.support(client, headers, device)
     growth = start_in_web == 'growth'
     catalog_roundtrip = start_in_web == 'catalog'
     map_roundtrip = start_in_web == 'map'
     run_browser(client, tmp_path, {'onlineProject': True, 'amk': amk, 'expectedProjectName': 'Web novel',
-                                   'growth': growth, 'mapRoundtrip': map_roundtrip, 'catalogRoundtrip': catalog_roundtrip})
+                                   'opening': opening, 'growth': growth, 'mapRoundtrip': map_roundtrip, 'catalogRoundtrip': catalog_roundtrip})
     page = client.get(api + 'pull', headers=headers, params={
         'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': device, 'since': 0,
     }).json()['items']
-    if growth:
+    if opening:
+        assert [row['event']['entity_type'] for row in page] == ['project_metadata', 'progress']
+    elif growth:
         assert [row['event']['entity_type'] for row in page] == ['project_metadata']
     elif catalog_roundtrip:
         assert [row['event']['entity_type'] for row in page] == [
@@ -331,7 +337,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     def decode(action, item):
         return _crypto_bridge(tmp_path, dict(action=action + '_open', canonical_user_id=user, amk=amk, item=item))
 
-    genesis = decode('metadata', page[0 if growth or map_roundtrip or catalog_roundtrip else 1])['decoded']
+    genesis = decode('metadata', page[0 if opening or growth or map_roundtrip or catalog_roundtrip else 1])['decoded']
     bridge('bootstrap_import', 'authority', bootstrap_id=genesis['header']['bootstrap_id'], remote_high_water=len(page),
            display_name='Web novel', authenticated_metadata=genesis['metadata'])
     if catalog_roundtrip:
@@ -347,7 +353,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         (tmp_path / 'catalog-reply').mkdir()
         run_browser(client, tmp_path / 'catalog-reply', {'catalogReply': True, 'expectedProjectName': 'Web novel'})
         return
-    for cursor, item in enumerate(page):
+    for cursor, item in enumerate(page[:1] if opening else page):
         row = dict(item['event'])
         kind = row['entity_type']
         owner = {'project_metadata': 'metadata_authority', 'stage': 'structural', 'stage_order': 'structural',
@@ -364,6 +370,12 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
             bridge(owner, 'advance')
         else:
             bridge(owner, 'receive', command=command, opened=opened)
+    if opening:
+        monkeypatch.setattr(progress, 'PROJECT_ID', project)
+        assert progress.receive(client, tmp_path, token, db, identity, user, amk) == ['applied']
+        total, _, entries = progress.totals(db)
+        assert total == 321 and entries == []
+        return
     if growth:
         import test_cloud_c18_game_acceptance as games
         import test_cloud_c18_progress_acceptance as progress

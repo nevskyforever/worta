@@ -295,6 +295,8 @@ export const encryptedSyncV3Api = {
     }
     if (snapshot.bootstrapId !== undefined) {
       if (!UUID.test(snapshot.bootstrapId) || family !== 'project_metadata' || first.revision !== 1 || parentId !== null) fail()
+      if (progress && (snapshot.progressParent !== null || items.length !== 2 ||
+        items[1]?.event.project_id !== first.project_id || items[1].event.entity_id !== 'project')) fail()
       query.set('workspace_bootstrap', snapshot.bootstrapId)
     }
     if (parentId !== null) query.set('workspace_parent', parentId)

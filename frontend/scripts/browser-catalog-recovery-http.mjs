@@ -126,7 +126,17 @@ try {
       await page.locator('.cover-cropper__actions button').last().click()
       await form.locator('.cover-editor__thumbnail').waitFor()
     }
+    const opening = fixture.progressRoundtrip && page.waitForRequest(r => r.url().includes('workspace_bootstrap='))
     await form.locator('button[type="submit"]').click()
+    if (opening) {
+      const request = await opening
+      const {items} = request.postDataJSON()
+      assert.deepEqual(items.map(item => item.event.entity_type), ['project_metadata', 'progress'])
+      assert.equal(items[1].event.project_id, items[0].event.project_id)
+      assert.equal(items[1].event.entity_id, 'project')
+      assert.equal(items[1].event.revision, 1)
+      assert.ok(!request.postData().includes(fixture.expectedProjectName))
+    }
     await returnFromNewProject(card, fixture.expectedProjectName)
     const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, { exact: true })
     await tile.waitFor()
@@ -395,7 +405,27 @@ try {
       await form.locator('#project-goal').fill('2000')
       await form.locator('[name=no_deadline]').uncheck()
     }
-    await form.locator('button[type="submit"]').click()
+    if (fixture.opening) {
+      await form.locator('#project-total').fill('321')
+      await page.evaluate(() => {
+        const original = window.fetch
+        window.fetch = async (...args) => {
+          const response = await original(...args)
+          if (response.ok && response.url.includes('workspace_bootstrap=')) {
+            window.fetch = original
+            throw new TypeError('Opening response lost')
+          }
+          return response
+        }
+      })
+      const first = page.waitForRequest(r => r.url().includes('workspace_bootstrap='))
+      await form.locator('button[type="submit"]').click()
+      await form.locator('.form-error-summary').waitFor()
+      assert.equal(await form.locator('#project-total').inputValue(), '321')
+      const retry = page.waitForRequest(r => r.url().includes('workspace_bootstrap='))
+      await form.locator('button[type="submit"]').click()
+      assert.ok((await first).postData() === (await retry).postData())
+    } else await form.locator('button[type="submit"]').click()
     await returnFromNewProject(card, fixture.expectedProjectName)
     const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, {exact:true})
     await tile.waitFor({timeout:8000}).catch(async () => { throw new Error(await card.innerText()) })
@@ -410,7 +440,7 @@ try {
       await card.locator('.project-folder').filter({hasText:'Проза'}).locator('[data-cloud-project-id]').waitFor()
     }
     const panel = await open(card, id)
-    if (fixture.catalogRoundtrip || fixture.growth) {
+    if (fixture.opening || fixture.catalogRoundtrip || fixture.growth) {
       await panel.getByTestId('edit-project').waitFor()
     } else if (fixture.mapRoundtrip) {
       await panel.locator('[data-panel="notes"]').click()
