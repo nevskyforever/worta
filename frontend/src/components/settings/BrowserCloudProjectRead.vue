@@ -49,7 +49,7 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ initialProgressStage?: string; coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; catalog?: Record<string, BrowserCloudProjectRead | null>; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
+const props = defineProps<{ checkpoint?: () => Promise<boolean>; initialProgressStage?: string; coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; catalog?: Record<string, BrowserCloudProjectRead | null>; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ progressStage: [id: string]; cover: [id: string, blob: string, url: string]; back: []; invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const notifications = useNotificationsStore()
 const locale = useLocaleStore(), t = locale.translate
@@ -219,8 +219,10 @@ function warnUnsaved(event: BeforeUnloadEvent) {
 }
 onMounted(() => window.addEventListener('beforeunload', warnUnsaved))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', warnUnsaved))
-function changeStage(id: string | null) {
-  if (id !== selectedStage.value && canLeave()) {
+async function changeStage(id: string | null) {
+  if (id === selectedStage.value) return
+  // NotesPage already flushes the map before changing its scope filter.
+  if (showProject.value && props.checkpoint ? await props.checkpoint() : canLeave()) {
     dirty.value = false
     selectStage(id)
   }
@@ -968,7 +970,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :sharing="sharingProgress" @copy="exportProgress($event, 'clipboard', detail.project.name)"
             @save="exportProgress($event, 'download', detail.project.name)"
             :allow-add="writable.stage && (!result?.nativeBootstrap || !!result.structure)"
-            @add="result ? editWebStage() : editStage(true)" @open="selectStage($event.id)" />
+            @add="result ? editWebStage() : editStage(true)" @open="changeStage($event.id)" />
           <ProgressWorkspace v-if="progressEntity && (progressChain || !detail.unknown.includes(progressEntity.id))"
             v-model="progressSelection" :key="entity.id" :project="detail.project"
             :busy="progressSaving || publishing" :submitting="progressSaving" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"

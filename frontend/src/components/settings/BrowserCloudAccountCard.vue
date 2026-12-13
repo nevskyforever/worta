@@ -74,7 +74,7 @@ const t = locale.translate
 const words = computed(() => copy[locale.language])
 const createWords = computed(() => creationCopy[locale.language])
 const setupWords = computed(() => setupCopy[locale.language])
-const props = defineProps<{ session?: BrowserCloudAccountSession; workspacePage?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
+const props = defineProps<{ checkpoint?: () => Promise<boolean>; session?: BrowserCloudAccountSession; workspacePage?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ statusChange: [status: BrowserCloudAccountSession['status']]; navigate: [section: NonNullable<typeof props.section>] }>()
 const progressStages = new Map<string, string>()
 const documentViews = new Map<string, DocumentViewState>()
@@ -436,6 +436,7 @@ async function restoreSection(location: ReturnType<typeof locationInSection>, fr
 }
 
 async function openProject(id: string, documentId?: string, editCursor?: number): Promise<void> {
+  if (props.workspacePage && props.checkpoint && !await props.checkpoint()) return
   projectOrigin.value = false
   initialStage.value = undefined
   initialEditCursor.value = editCursor
@@ -447,7 +448,8 @@ async function openProject(id: string, documentId?: string, editCursor?: number)
 }
 
 async function showProjects(): Promise<void> {
-  if (await canLeave()) await closeProject()
+  if (!selectedCloudProject.value) return
+  if (await (props.checkpoint?.() ?? canLeave())) await closeProject()
 }
 async function closeProject() {
   const id = selectedCloudProject.value
@@ -913,7 +915,7 @@ watch(status, next => {
         :message="t('Включите игровой режим в настройках, чтобы получать опыт, монеты и испытания.')"
         :icon="sparklesOutline" />
       <section v-else-if="workspacePage && selectedCloudProject" class="web-projects__detail">
-        <BrowserCloudProjectRead :initial-progress-stage="progressStages.get(selectedCloudProject)"
+        <BrowserCloudProjectRead :checkpoint="checkpoint" :initial-progress-stage="progressStages.get(selectedCloudProject)"
           @progress-stage="id => selectedCloudProject && progressStages.set(selectedCloudProject, id)"
           @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-edit-cursor="initialEditCursor" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>

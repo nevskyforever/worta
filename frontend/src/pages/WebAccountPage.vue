@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useLocaleStore } from '@/stores/locale'
 import { webSettingsAdapter, webSettingsKey } from "@/platform/web/webSettingsAdapter"
-import { onBeforeUnmount, provide, computed, defineAsyncComponent, ref } from 'vue'
+import { onBeforeUnmount, provide, nextTick, computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
@@ -27,8 +27,40 @@ const accountCard = ref<InstanceType<typeof BrowserCloudAccountCard> | null>(nul
 const canLeave = () => session.status !== 'unlocked' || (accountCard.value?.canLeave() ?? true)
 // App.vue mounts this page outside RouterView, so component route guards
 // never receive the workspace transitions. Scope the guard to this mount.
-const removeNavigationGuard = router.beforeEach((_to, from) => !from.meta.webAccount || canLeave())
-onBeforeUnmount(removeNavigationGuard)
+// Keep project and document identifiers out of browser history and URLs.
+// Vue Router changes position before guards on traversal, after guards on push.
+const entries = new Map<number, { path: string; project: boolean; location: ReturnType<Card['locationInSection']> }>()
+let position: number = window.history.state?.position
+const traversals = new WeakSet<object>()
+const removeNavigationGuard = router.beforeEach((to, from) => {
+  if (window.history.state?.position !== position) traversals.add(to)
+  return !from.meta.webAccount || canLeave()
+})
+const removeHistoryGuard = router.afterEach(async (to, from, failure) => {
+  if (failure) return
+  const previous = position
+  position = window.history.state?.position
+  const card = accountCard.value
+  if (!unlocked.value || !card || from.name !== 'web-workspace' || to.name !== from.name) return
+  if (previous === position) return
+  entries.set(previous, { path: from.fullPath, project: card.projectResource, location: card.locationInSection() })
+  if (!traversals.has(to)) {
+    for (const index of entries.keys()) if (index >= position) entries.delete(index)
+    return
+  }
+  const target = entries.get(position)
+  await nextTick()
+  if (!unlocked.value || card !== accountCard.value || router.currentRoute.value !== to) return
+  if (to.query.section === 'settings' || to.query.section === 'help') return
+  await card.restoreSection(target?.path === to.fullPath ? target.location : null, !!target?.project)
+})
+onBeforeUnmount(() => { removeNavigationGuard(); removeHistoryGuard() })
+
+async function checkpoint() {
+  const card = accountCard.value
+  const failure = await router.push({ path: route.path, query: route.query, force: true })
+  return !failure && unlocked.value && accountCard.value === card
+}
 
 // Like the three Desktop section paths, scoped to this unlocked tab.
 type Card = InstanceType<typeof BrowserCloudAccountCard>
@@ -57,7 +89,7 @@ async function navigate(home: string) {
 
 function syncRoute(status: typeof session.status): void {
   unlocked.value = status === 'unlocked'
-  if (!unlocked.value) positions.clear()
+  if (!unlocked.value) { positions.clear(); entries.clear() }
   const target = status === 'unlocked' ? 'web-workspace' : 'web-login'
   if (route.name !== target && route.meta.webAccount) void router.replace({ name: target,
     ...(unlocked.value && route.hash && (section.value === 'notes' || section.value === 'maps')
@@ -82,7 +114,7 @@ function syncRoute(status: typeof session.status): void {
     <div class="web-account" :class="{ 'web-account--workspace': route.name === 'web-workspace' }">
       <h1 v-if="route.name !== 'web-workspace'">worta</h1>
       <HelpPage v-if="helpOpen" />
-      <BrowserCloudAccountCard v-show="!helpOpen" ref="accountCard" :session="session" :section="section" :workspace-page="route.name === 'web-workspace'" @status-change="syncRoute"
+      <BrowserCloudAccountCard v-show="!helpOpen" ref="accountCard" :checkpoint="checkpoint" :session="session" :section="section" :workspace-page="route.name === 'web-workspace'" @status-change="syncRoute"
         @navigate="router.push({ query: { ...route.query, section: $event === 'project' ? undefined : $event } })" />
     </div>
   </AppShell>
