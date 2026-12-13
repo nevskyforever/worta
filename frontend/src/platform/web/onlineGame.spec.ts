@@ -289,6 +289,30 @@ it('checks specialization level, ownership, change delay and single-use protecti
   expect(applyOnlineGame(game,trade,descriptor(trade),account_id).state.specialty).toEqual(game.state.specialty)
 })
 
+it('uses one token for the next offered goal, preserving inspiration', () => {
+  const {account_id, device_id}=genesis.header
+  const game=applyOnlineGame(undefined,genesis,descriptor(genesis),account_id)
+  const choice={option_id:'symbols:normal',date:'2026-12-13',type:'symbols',difficulty:'normal',
+    completed:false,target:200,progress:'0.000000',reward_coins:'10.000000',reward_exp:'100.000000'}
+  const alternate={...choice,option_id:'editing:normal',type:'editing'}
+  game.state.daily={focus:false,current:choice,options:[choice,alternate],history:[]}
+  const item_id='Жетон новой цели'
+  game.state.inventory=[{category:'Предметы',item_id,count:2}]
+  const use=(count=1)=>inventoryTrade(game,device_id,shopCatalog.findIndex(row=>row[1]===item_id),'use',count)
+  expect(()=>use(2)).toThrow()
+  const event=use()
+  expect(event.version).toBe(17)
+  const next=applyOnlineGame(game,event,descriptor(event),account_id)
+  expect(next.state.daily?.current).toEqual(alternate)
+  expect(next.state.inspiration).toBe(game.state.inspiration)
+  expect(next.state.inventory[0]?.count).toBe(1)
+  game.state.daily.current={...choice,completed:true}
+  expect(()=>use()).toThrow()
+  game.state.daily.current=choice
+  game.state.daily.options=[choice]
+  expect(()=>use()).toThrow()
+})
+
 it('accepts only offered daily challenges before completion and charges once', () => {
   const {account_id, device_id}=genesis.header
   const game=applyOnlineGame(undefined,genesis,descriptor(genesis),account_id)

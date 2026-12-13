@@ -24,7 +24,8 @@ import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
 import { streakLossAfter } from '@/cloud/gameCodec'
 import BrowserGameShop from './BrowserGameShop.vue'
-import { gameTabs, initialGameTab, saveGameTab } from '@/components/game/gameTab'
+import GameTabs from '@/components/game/GameTabs.vue'
+import { initialGameTab, saveGameTab } from '@/components/game/gameTab'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
 import BrowserProgressRead from './BrowserProgressRead.vue'
@@ -136,7 +137,7 @@ function documentText(node: Record<string, unknown>): string {
 const unitLabels: Record<string, string> = {
   symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
 }
-const gameTab = ref(initialGameTab(gameTabs))
+const gameTab = ref(initialGameTab())
 watch(gameTab, saveGameTab)
 const missingGame = {
   ru: 'Чтобы открыть игру, опубликуйте игровой профиль из настольного приложения и обновите проект.',
@@ -298,6 +299,7 @@ function displayWebProject(read: BrowserCloudProjectRead) {
 const gameWritable = ref(false)
 const gameWriteFailed = ref(false)
 const lotteryDraws = ref<LotteryDraw[]>([])
+const tokenWritable = ref(false)
 const itemEffectWritable = ref(false)
 const equipmentWritable = ref(false)
 const consumablesWritable = ref(false)
@@ -322,6 +324,7 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   sessionsWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
+  tokenWritable.value = false
   itemEffectWritable.value = false
   equipmentWritable.value = false
   consumablesWritable.value = false
@@ -359,6 +362,8 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   const creative = await props.session.gameActionWriteReady(probe.signal, 14).catch(() => false)
   if (probe.signal.aborted) return
   creativeWritable.value = creative
+  const token = await props.session.gameActionWriteReady(probe.signal, 17).catch(() => false)
+  if (!probe.signal.aborted) tokenWritable.value = token
   const effects = await props.session.gameActionWriteReady(probe.signal, 16).catch(() => false)
   if (!probe.signal.aborted) itemEffectWritable.value = effects
   const equipment = await props.session.gameActionWriteReady(probe.signal, 15).catch(() => false)
@@ -682,7 +687,7 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   return { ...map, data }
 }
 async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start', quantity = 1) {
-  if (trade === 'use' && !consumablesWritable.value && !equipmentWritable.value && !itemEffectWritable.value) return
+  if (trade === 'use' && !consumablesWritable.value && !equipmentWritable.value && !itemEffectWritable.value && !tokenWritable.value) return
   if (!controller || publishing.value || gameWriteFailed.value || !result.value || (trade === 'start') === !!result.value.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
@@ -956,6 +961,7 @@ async function openRecovery(): Promise<void> {
   surgeWritable.value = false
   skillsWritable.value = false
   lotteryDraws.value = []
+  tokenWritable.value = false
   itemEffectWritable.value = false
   equipmentWritable.value = false
   consumablesWritable.value = false
@@ -1132,7 +1138,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     <MapRevisionChoice v-if="resource && recovery && remoteMaps.length" ref="mapChoice"
       :maps="remoteMaps" :stages="recovery.stages" :project="recovery.project.name" :busy="publishing" @choose="chooseMap" />
     <NotesPage ref="notesPage" v-if="!busy && resource && recovery" :cloud="cloudNotes" />
-    <article v-else-if="!busy && recovery" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-notes">
+    <article v-else-if="!busy && recovery" :class="{ 'cloud-reader': workspace && !gameOnly }" data-testid="cloud-project-notes">
       <h3 v-if="!result && !gameOnly && !detail && !inlineDocument">{{ recovery.project.name }}</h3>
       <p v-if="workspace && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
       <nav v-if="!workspace && !inlineDocument && !gameOnly && !detail && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
@@ -1203,11 +1209,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <StatePanel v-else-if="panel === 'game' && !recovery.accountGame && !recovery.games?.some(value => value.event.header.stage_id === selectedStage)"
           data-testid="game-empty" :title="t('Игровой режим')" :message="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
         <h3 v-if="!gameOnly && (recovery.accountGame || recovery.games?.length)">{{ t('Игровой режим') }}</h3>
-        <nav v-if="panel === 'game' && recovery.accountGame" class="game-tabs" role="tablist" :aria-label="t('Разделы игрового режима')">
-          <button v-for="{ label, key } in gameTabs" :key="key" type="button" :class="{active: gameTab === key}"
-            role="tab" :id="`game-tab-${key}`" :aria-controls="`game-panel-${key}`"
-            :data-game-tab="key" :aria-selected="gameTab === key" @click="gameTab = key">{{ t(label) }}</button>
-        </nav>
+        <GameTabs v-if="panel === 'game' && recovery.accountGame" v-model="gameTab" />
         <div :class="{ 'active-game-panel': gameOnly }" :tabindex="gameOnly ? 0 : undefined"
           :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
           :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
@@ -1241,8 +1243,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
             :bank-writable="bankWritable" :borrow="(tenths, days) => performGameAction({kind:'bank', operation:'credit', tenths, days, flag:false})"
-            :item-effect-writable="itemEffectWritable" :equipment-writable="equipmentWritable" :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
-          <BrowserProjectGameRead :day="planningDay" v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
+            :token-writable="tokenWritable" :item-effect-writable="itemEffectWritable" :equipment-writable="equipmentWritable" :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
+          <BrowserProjectGameRead :day="planningDay" v-if="!gameOnly && (showProject || gameTab === 'overview')" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>
       </template>
       <template v-if="showProject && !workspace">
@@ -1300,7 +1302,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 .cloud-reader { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }
 .cloud-reader h3, .cloud-reader h4, .cloud-reader h5, .cloud-reader p { margin: 0; }
 .cloud-reader h3 { font: 1.5rem var(--nf-font-serif); }
-[data-testid="cloud-project-read"] { display: grid; min-width: 0; gap: var(--nf-space-4); }
+[data-testid="cloud-project-read"] { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--nf-space-4); }
 [data-testid="cloud-project-metadata"].cloud-reader { display: flex; flex-wrap: wrap; align-items: center; }
 .cloud-reader h3 { flex: 1 1 16rem; }
 .cloud-reader :is(.project-facts, form, [data-testid="cloud-project-empty"]) { flex-basis: 100%; }

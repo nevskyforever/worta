@@ -808,13 +808,18 @@ fn transition_with_source(
             "inventory" => {
                 if h["rule"] != "native-game-v1"
                     || !(matches!(a["operation"].as_str(), Some("buy" | "sell"))
-                        || ((e["version"] == 4 || e["version"] == 15 || e["version"]==16) && a["operation"] == "use"))
+                        || ((e["version"] == 4 || e["version"] == 15 || e["version"]==16 || e["version"]==17) && a["operation"] == "use"))
                 {
                     return Err("game_unsupported_local_mutation".into());
                 }
                 let mut winnings=0;
                 if a["operation"] == "use" {
-                    if e["version"]==16 {
+                    if e["version"] == 17 {
+                        if amount(&a["unit_price"])? != 0 { return Err("game_invalid_rule".into()); }
+                        let next = crate::game::next_daily_option(&state["daily"]["current"], &state["daily"]["options"])
+                            .ok_or("game_invalid_rule")?;
+                        state["daily"]["current"] = next;
+                    } else if e["version"]==16 {
                         if amount(&a["unit_price"])?!=0 {return Err("game_invalid_rule".into());}
                         if state.get("item_effects").is_none() {
                             state["item_effects"]=json!({"potions":[],"draws":[]});

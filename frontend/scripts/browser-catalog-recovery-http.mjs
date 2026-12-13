@@ -545,7 +545,7 @@ try {
       if (request.url().includes('account/push?web_game_version=1')) settlements++
     })
     await page.locator('a[href="/cloud?section=game"]:visible').first().click()
-    const streak = card.getByTestId('cloud-account-streak').locator('strong')
+    const streak = page.locator('.sidebar-global-streak strong')
     if (stayOpen) {
       await streak.filter({hasText:/^1$/}).waitFor()
       assert.equal(settlements, 0)
@@ -783,6 +783,9 @@ try {
       const thread = inventory.locator('.item-card').filter({hasText:'×2'})
       await thread.getByRole('button', {name:/Использовать|Use/}).click()
       assert.equal((await consume).status(),200)
+      const tokenUse = page.waitForResponse(r => r.url().includes('account/push?web_game_version=17'))
+      await inventory.locator('.item-card').filter({hasText:/Жетон новой цели|New Goal Token/i}).getByRole('button', {name:/Использовать|Use/}).click()
+      assert.equal((await tokenUse).status(),200)
       const useEffect = async row => {
         const response = page.waitForResponse(r => r.url().includes('account/push?web_game_version=16'))
         await row.getByRole('button', {name:/Использовать|Use/}).click()
@@ -1321,7 +1324,9 @@ try {
     assert.match(await ring.getAttribute('aria-label'), /100(?:[.,]0)?%/)
     await game()
     await fresh.getByTestId('cloud-game-coins').filter({hasText:'510'}).waitFor()
-    assert.equal(await fresh.getByTestId('cloud-account-streak').locator('strong').innerText(), '1')
+    assert.equal(await page.locator('.sidebar-global-streak strong').textContent(), '1')
+    assert.equal(await fresh.locator('.active-game-panel .streak-badge').count(), 0)
+    assert.equal(await fresh.getByTestId('cloud-game-rewards').count(), 0)
     await page.locator('a[href="/cloud"]:visible').first().click()
     await fresh.getByTestId('new-project').click()
     await page.locator('#project-name').fill('Продолжение')

@@ -81,7 +81,7 @@ export type AccountGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -309,7 +309,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
     e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
-    || (e.version === 4 || e.version === 15 || e.version === 16) && (e.action as Record<string, unknown>)?.kind === 'inventory'
+    || (e.version === 4 || e.version === 15 || e.version === 16 || e.version === 17) && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
     || e.version === 14 && (e.action as Record<string,unknown>)?.kind==='creative'
     || e.version === 13 && ['daily','challenge_focus'].includes(String((e.action as Record<string,unknown>)?.kind))
@@ -411,6 +411,8 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
           || !integer(a.points, 10000) || !a.points || !integer(a.before_available)) fail()
         break
       case 'inventory': exact(a, ['kind', 'operation', 'category', 'item_id', 'count', 'unit_price', 'before_count', 'after_count', 'coins_delta', ...(e.version === 16 ? ['result'] : [])])
+        if (e.version === 17 && (a.operation !== 'use' || a.category !== 'Предметы'
+          || a.item_id !== 'Жетон новой цели' || a.count !== 1)) fail()
         if (e.version === 16) {
           if (a.operation !== 'use') fail()
           if (a.category === 'Предметы' && a.item_id === 'Лотерейный билет') {
@@ -419,7 +421,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
           } else if (a.category !== 'Зелья' || typeof a.item_id !== 'string'
             || typeof a.result !== 'string' || !sessionTime(a.result) || !timedEffect(a.item_id, a.result)) fail()
         }
-        if ((a.operation === 'use' && e.version !== 4 && e.version !== 15 && e.version !== 16) || !['buy', 'sell', 'use'].includes(String(a.operation)) || !identity(a.category) || !identity(a.item_id) || !integer(a.count, 10000) || Number(a.count) < 1 || !integer(a.before_count, 10000) || !integer(a.after_count, 10000) || a.after_count !== Number(a.before_count) + (a.operation === 'buy' ? Number(a.count) : -Number(a.count))) fail(); amount(a.unit_price); amount(a.coins_delta, true); break
+        if ((a.operation === 'use' && e.version !== 4 && e.version !== 15 && e.version !== 16 && e.version !== 17) || !['buy', 'sell', 'use'].includes(String(a.operation)) || !identity(a.category) || !identity(a.item_id) || !integer(a.count, 10000) || Number(a.count) < 1 || !integer(a.before_count, 10000) || !integer(a.after_count, 10000) || a.after_count !== Number(a.before_count) + (a.operation === 'buy' ? Number(a.count) : -Number(a.count))) fail(); amount(a.unit_price); amount(a.coins_delta, true); break
       case 'global_streak': exact(a, ['kind', 'writing_day', 'project_action_ids', 'before', 'after', 'reward']); if (!day(a.writing_day)) fail(); heads(a.project_action_ids, e.version !== 2); streak(a.before); streak(a.after); reward(a.reward); if (e.version === 2) validateLoss(a); break
       case 'freeze': exact(a, ['kind', 'writing_day', 'project_id', 'project_action_id', 'before_count', 'after_count', 'before', 'after']); if (!day(a.writing_day) || !integer(a.before_count, 10000) || Number(a.before_count) < 1 || a.after_count !== Number(a.before_count) - 1) fail(); if (a.project_id === null ? a.project_action_id !== null || a.before === null || a.after === null : !identity(a.project_id) || !uuid(a.project_action_id) || a.before !== null || a.after !== null) fail(); if (a.project_id === null) { streak(a.before); streak(a.after) } break
       default: fail('game_action_unsupported')

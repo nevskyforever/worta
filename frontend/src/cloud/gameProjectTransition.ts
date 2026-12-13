@@ -19,6 +19,15 @@ export async function gameActionId(account: string, kind: string, source: unknow
     return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`
   } finally { bytes.fill(0) }
 }
+export function nextDailyOption(state: AccountGameBase) {
+  const daily = state.daily, current = daily?.current
+  if (!daily || !current || current.completed || daily.options.length < 2) return
+  const index = daily.options.findIndex(row => row.date === current.date && row.option_id === current.option_id)
+  if (index < 0) return
+  const next = daily.options[(index + 1) % daily.options.length]!
+  if (!next.completed && next.date === current.date && next.option_id !== current.option_id) return next
+}
+
 export function equipmentCapacity(state: AccountGameBase, item: string): number {
   const values = state.equipment
   switch (item) {
@@ -307,7 +316,11 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if (e.header.rule !== 'native-game-v1') fail()
     const account=state as AccountGameBase
     let winnings = 0
-    if (e.version === 16) {
+    if (e.version === 17) {
+      const next = nextDailyOption(account)
+      if (!next || progressMicros(a.unit_price) !== 0n) fail()
+      account.daily!.current = { ...next }
+    } else if (e.version === 16) {
       if (a.operation !== 'use' || progressMicros(a.unit_price) !== 0n || !a.result) fail()
       const effects = account.item_effects ??= { draws: [], potions: [] }
       if (typeof a.result === 'string') {

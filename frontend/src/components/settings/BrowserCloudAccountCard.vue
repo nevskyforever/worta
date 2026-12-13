@@ -1082,7 +1082,7 @@ defineExpose({ busy, error, connectedUsername, refreshingProjects, projectRefres
 .browser-cloud-account__catalog { flex-basis: 100%; display: grid; gap: .5rem; padding: 1rem; border: 1px solid var(--nf-color-border); border-radius: .5rem; }
 .browser-cloud-account__catalog-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .browser-cloud-account__catalog h3, .browser-cloud-account__catalog p { margin: 0; }
-.web-projects.game-workspace { align-content: start; }
+.web-projects.game-workspace { align-content: start; gap: 0; }
 .web-projects { grid-template-columns: minmax(0, 1fr); display: grid; gap: var(--nf-space-4); }
 .web-projects__resources { flex: 0 0 100%; min-width: 0; }
 .web-projects__detail { min-width: 0; grid-template-columns: minmax(0, 1fr); }

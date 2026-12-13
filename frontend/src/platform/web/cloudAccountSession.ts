@@ -334,13 +334,13 @@ export class BrowserCloudAccountSession {
       throw new BrowserCloudReadError('server_changed')
     const event = trade === 'start' ? createGameProfile(scope.canonicalUserId, scope.deviceId)
       : inventoryTrade(current.game!, scope.deviceId, index, trade, quantity)
-    const version = event.version === 16 || event.version === 15 || event.version === 4 ? event.version : undefined
+    const version = event.version === 17 || event.version === 16 || event.version === 15 || event.version === 4 ? event.version : undefined
     if (!(await request(token => encryptedSyncV3Api.gameReaderGate(token, version))).ready)
       throw new BrowserCloudReadError('server_changed')
     return this.commitAccountGame(current, event, active)
   }
 
-  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 = 3) {
+  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 = 3) {
     const { request, scope } = this.unlockedSync(signal)
     // A browser joining an existing Desktop workspace can be an unregistered writer.
     const check = () => request(token => encryptedSyncV3Api.gameReaderGate(token, version))
@@ -393,7 +393,7 @@ export class BrowserCloudAccountSession {
       await request(token => encryptedSyncV3Api.tradeGame(token, scope.deviceId, { object, event: {
         canonical_user_id: h.account_id, event_id: h.event_id, entity_type: 'account_game', entity_id: h.entity_id,
         updated_at: h.updated_at, scope: 'account', revision: h.revision, operation: 'upsert', deleted_at: null,
-      } }, cursor, current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 16 || event.version === 15 ? event.version : undefined))
+      } }, cursor, current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 17 || event.version === 16 || event.version === 15 ? event.version : undefined))
     } finally { frame.fill(0) }
     const verified = await this.readCloudProject(projectId, active, 'recovery')
     check()

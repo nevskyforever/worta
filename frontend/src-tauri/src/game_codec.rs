@@ -503,7 +503,7 @@ pub fn validate(e: &Value) -> Result<()> {
             || e["action"]["kind"] == "award" && h["rule"] == "native-game-v1"))
         || (e["version"] == 6 && !project
             && e["action"]["kind"] == "creative_surge" && h["rule"] == "native-game-v1")
-        || (e["version"] == 4 || e["version"] == 15 || e["version"] == 16)
+        || (e["version"] == 4 || e["version"] == 15 || e["version"] == 16 || e["version"] == 17)
             && !project
             && e["action"]["kind"] == "inventory"
             && e["action"]["operation"] == "use"
@@ -813,6 +813,10 @@ pub fn validate(e: &Value) -> Result<()> {
                     "after_count",
                     "coins_delta",
                 ];
+            if e["version"] == 17 && (a["operation"] != "use" || a["category"] != "Предметы"
+                || a["item_id"] != "Жетон новой цели" || a["count"] != 1) {
+                return bad();
+            }
             if e["version"]==16 {
                 keys.push("result");
                 if a["category"]=="Предметы" && a["item_id"]=="Лотерейный билет" {
@@ -825,7 +829,7 @@ pub fn validate(e: &Value) -> Result<()> {
             }
             exact(a,&keys)?;
             if !matches!(a["operation"].as_str(), Some("buy" | "sell" | "use"))
-                || (a["operation"] == "use" && e["version"] != 4 && e["version"] != 15 && e["version"] != 16)
+                || (a["operation"] == "use" && e["version"] != 4 && e["version"] != 15 && e["version"] != 16 && e["version"] != 17)
                 || !id(&a["category"])
                 || !id(&a["item_id"])
                 || !integer(&a["count"], 10000)

@@ -2111,7 +2111,8 @@ fn catalog_item_json(gamer: &Map<String, Value>, item: CatalogItem, include_coun
         "category": item.category, "name": name,
         "description": description, "effect": effect,
         "price": price, "sell_price": rounded_money(price * 0.75),
-        "level": item.level, "sellable": item.sellable, "usable": item.usable,
+        "level": item.level, "sellable": item.sellable,
+        "usable": item.usable && (item.key != "Жетон новой цели" || token_target(gamer).is_some()),
         "buy": item.buyable, "credit_allowed": item.credit_allowed,
         "maximum_quantity": item.maximum, "available_for_level": integer_field(gamer, "level", 1) >= item.level,
         "can_buy": item.buyable && integer_field(gamer, "level", 1) >= item.level
@@ -3380,6 +3381,12 @@ impl GameApplicationService {
             return Err(GameError::InvalidQuantity(format!(
                 "В инвентаре только {current} шт."
             )));
+        }
+        if item.key == "Жетон новой цели" {
+            let next = token_target(gamer)
+                .filter(|_| count == 1)
+                .ok_or_else(|| GameError::PrerequisiteMissing("Этот предмет нельзя использовать напрямую.".into()))?;
+            gamer.insert("daily_challenge".into(), next);
         }
         if equipment_effect(item.key).is_some() && !apply_equipment(gamer, item.key, count) {
             return Err(GameError::PrerequisiteMissing(
@@ -5114,6 +5121,25 @@ impl GameApplicationService {
             ))
         })
     }
+}
+
+fn token_target(gamer: &Map<String, Value>) -> Option<Value> {
+    next_daily_option(gamer.get("daily_challenge")?, gamer.get("daily_challenge_options")?)
+}
+
+// The token moves exactly one step among the options offered for the same day.
+// The encrypted event carries no user-selected goal or replacement reward.
+pub(crate) fn next_daily_option(current: &Value, options: &Value) -> Option<Value> {
+    let choices = options.as_array()?;
+    if choices.len() < 2 || current["completed"] != false {
+        return None;
+    }
+    let id = current["option_id"].as_str()?;
+    let date = current["date"].as_str()?;
+    let index = choices.iter().position(|row| row["option_id"] == id && row["date"] == date)?;
+    let next = &choices[(index + 1) % choices.len()];
+    (next["date"] == date && next["option_id"].is_string() && next["option_id"] != id
+        && next["completed"] == false).then(|| next.clone())
 }
 
 pub(crate) fn equipment_effect(key: &str) -> Option<(&'static str, f64, f64)> {

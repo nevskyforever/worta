@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { gameTabs, type GameTab, initialGameTab, saveGameTab } from '@/components/game/gameTab'
+import GameTabs from '@/components/game/GameTabs.vue'
+import { type GameTab, initialGameTab, saveGameTab } from '@/components/game/gameTab'
 import GameHeader from '@/components/game/GameHeader.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonContent, IonPage, onIonViewWillEnter } from '@ionic/vue'
@@ -525,21 +526,7 @@ onBeforeUnmount(() => {
         <template v-else-if="state">
           <p v-if="error" class="feedback feedback--error" role="alert">{{ error }}</p>
 
-          <nav class="game-tabs" role="tablist" :aria-label="t('Разделы игрового режима')">
-            <button
-              v-for="item in gameTabs"
-              :key="item.key"
-              :id="`game-tab-${item.key}`"
-              type="button"
-              role="tab"
-              :aria-selected="tab === item.key"
-              :aria-controls="`game-panel-${item.key}`"
-              :class="{ active: tab === item.key }"
-              @click="tab = item.key"
-            >
-              {{ t(item.label) }}
-            </button>
-          </nav>
+          <GameTabs v-model="tab" />
 
           <CharacterQuickStats v-if="tab !== 'overview'" :profile="state.profile" />
 

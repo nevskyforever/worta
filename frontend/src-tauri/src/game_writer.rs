@@ -213,7 +213,7 @@ pub fn capture_account_action(
     }
     if matches!(intent, AccountIntent::Inventory(item)
         if !(matches!(item.operation.as_str(), "buy" | "sell")
-            || (item.operation == "use" && item.category == "Предметы" && item.item_id=="Лотерейный билет")
+            || (item.operation == "use" && item.category == "Предметы" && matches!(item.item_id.as_str(), "Лотерейный билет" | "Жетон новой цели"))
             || (item.operation == "use" && item.category=="Зелья" && crate::game::timed_buff(&item.item_id,now).is_some())
             || (item.operation == "use" && item.category == "Предметы"
                 && crate::game::equipment_effect(&item.item_id).is_some())
@@ -339,7 +339,9 @@ pub fn capture_account_action(
                     - progress_codec::micros(base["coins"].as_str().ok_or("game_invalid_rule")?)
                         .map_err(|_| "game_invalid_rule")?;
                 let mut event=json!({"version":if consume && intent.category=="Предметы" {15} else if consume { 4 } else { 1 },"header":header,"action":{"kind":"inventory","operation":intent.operation,"category":intent.category,"item_id":intent.item_id,"count":intent.count,"unit_price":progress_codec::decimal(price),"before_count":count(&base),"after_count":count(&next),"coins_delta":progress_codec::decimal(delta)}});
-                if consume && details.get("lottery_draws").is_some() {
+                if consume && intent.item_id == "Жетон новой цели" {
+                    event["version"] = json!(17);
+                } else if consume && details.get("lottery_draws").is_some() {
                     event["version"]=json!(16);
                     event["action"]["result"]=details["lottery_draws"].clone();
                 } else if consume && crate::game::timed_buff(&intent.item_id,now).is_some() {
@@ -823,6 +825,33 @@ mod tests {
         assert_eq!(state["equipment"],json!({"shields":3,"medal":1,"ink":1,"compass":1,"mastery":2}));
         assert_eq!(state["sessions"]["spark"],true);
         assert_eq!(state["inventory"],json!([{"category":"Предметы","item_id":"Нить ритуала","count":1}]));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_route_token_selects_next_once_without_charging_inspiration() {
+        let mut source=json!({"gamer":crate::game_projection::defaults()});
+        let option = |kind: &str| json!({"option_id":format!("{kind}:normal"),"date":"2026-12-13",
+            "type":kind,"difficulty":"normal","target":2,"progress":0,"completed":false,
+            "reward_coins":240,"reward_exp":1000});
+        let mut done = option("sessions");
+        done["completed"] = json!(true);
+        assert!(crate::game::next_daily_option(&done,&json!([option("sessions"),option("editing")])).is_none());
+        source["gamer"]["daily_challenge"] = option("editing");
+        source["gamer"]["daily_challenge_options"] = json!([option("sessions"),option("editing")]);
+        source["gamer"]["items"] = json!({"Предметы":{"Жетон новой цели":2}});
+        let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
+        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
+        let mut spend = |count| crate::game::GameApplicationService::inventory_sqlite(
+            &mut db,"Предметы".into(),"Жетон новой цели".into(),count,"use");
+        assert!(spend(2).is_err());
+        spend(1).unwrap();
+        let raw: String=db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",[],|r|r.get(0)).unwrap();
+        let state:Value=serde_json::from_str(&raw).unwrap();
+        assert_eq!(state["daily"]["current"]["option_id"],"sessions:normal");
+        assert_eq!(state["inspiration"],"0.000000");
+        assert_eq!(state["inventory"][0]["count"],1);
         drop(db);
         std::fs::remove_file(path).unwrap();
     }

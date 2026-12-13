@@ -400,6 +400,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['creative_events'] = True
         support['account']['equipment_events'] = True
         support['account']['item_effect_events'] = True
+        support['account']['route_token_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -408,7 +409,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert all(result == 'applied' for result in progress.receive(*sync_args))
         gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
         if start_in_web == 'completion':
-            gamer['items'] = {'Предметы': {'Нить ритуала': 2, 'Лотерейный билет': 1}, 'Зелья': {'Часовое зелье познания': 1}}
+            gamer['items'] = {'Предметы': {'Нить ритуала': 2, 'Лотерейный билет': 1, 'Жетон новой цели': 1}, 'Зелья': {'Часовое зелье познания': 1}}
             gamer['pending_creative_event']='unexpected_idea'
             gamer['inspiration'] = 60
             choices = [dict(option_id=kind+':normal', type=kind, difficulty='normal', date='2026-12-13',
@@ -438,7 +439,8 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert 'global_streaks' in state['global_streak'], (outcomes, state['global_streak'])
         assert len(state['global_streak']['global_streaks']) == 1
         if finish:
-            assert state['gamer']['daily_challenge']['option_id'] == 'symbols:normal'
+            assert state['gamer']['daily_challenge']['option_id'] == 'sessions:normal'
+            assert 'Жетон новой цели' not in state['gamer']['items']['Предметы']
             assert state['gamer']['session_streak_shields'] == 1
             draw, = state['gamer']['lottery_history']
             assert draw['matches'] == len(set(draw['player_numbers']) & set(draw['winning_numbers']))
