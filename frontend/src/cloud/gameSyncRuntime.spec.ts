@@ -56,10 +56,12 @@ describe('paired Game production runtime',()=>{
     expect(push.mock.calls[0]![2][0]!.object.crypto_version).toBe(scope==='project'?1:2)
     expect(invoke).toHaveBeenCalledWith('game_sync_command',expect.objectContaining({request:expect.objectContaining({action:'receipt',server_sequence:5,duplicate:true})}))
   })
-  it.each([3, 4, 5, 6, 7, 8])('checks reader support before uploading sealed v%i actions and requesting a receipt', async version => {
+  it.each([3, 4, 5, 6, 7, 8, 9])('checks reader support before uploading sealed v%i actions and requesting a receipt', async version => {
     const {runtime, gate} = await setup()
     const base = genesis('account')
-    const event = {...base, version, action: version === 8
+    const event = {...base, version, action: version === 9
+      ? {kind:'bank',operation:'repay',tenths:0,days:0,flag:false,at:'2026-12-13T00:00:00Z'}
+      : version === 8
       ? {kind:'quest',id:'reach_level_2',start:false,started_at:null}
       : version === 7
       ? {kind:'award',operation:'delete',id:'custom-1'}

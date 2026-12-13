@@ -392,6 +392,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['creative_surge_events'] = True
         support['account']['awards_events'] = True
         support['account']['quests_events'] = True
+        support['account']['bank_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -469,7 +470,11 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         run_browser(client, awards, {'awards': 'edit'})
         games.receive_mixed(*sync_args)
         state = games.game(*args, 'state')['gamer']
-        assert state['coins'] == 278 - 30 + 7.5
+        assert state['coins'] == 278 - 30 + 7.5 - 150
+        assert state['bank_account']['fields']['deposit']['fields']['deposit_sum'] == 150
+        games.game(*args, 'bank_top_up', amount=25)
+        assert len(games.emit_game(*sync_args)) == 1
+        games.receive_mixed(*sync_args)
         assert state['custom_awards_inventory'] == {'Прогулка': 1, 'Книга': 1}
         assert len(state['custom_awards']) == 1
         assert state['custom_awards'][0]['fields']['_price'] == 10
@@ -484,13 +489,14 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         games.game(*args, 'award', operation='sell', count=1, award_id='custom-2')
         assert len(games.emit_game(*sync_args)) == 1
         games.receive_mixed(*sync_args)
-        assert games.game(*args, 'state')['gamer']['coins'] == 263
+        assert games.game(*args, 'state')['gamer']['coins'] == 88
         returned = tmp_path / 'awards-return'
         returned.mkdir()
         run_browser(client, returned, {'awards': 'read'})
         games.receive_mixed(*sync_args)
         after = games.game(*args, 'state')['gamer']
         assert after['quests'] == gamer['quests']
+        assert after['bank_account'] == gamer['bank_account']
         assert after['coins'] == 263
         return
     if map_roundtrip:

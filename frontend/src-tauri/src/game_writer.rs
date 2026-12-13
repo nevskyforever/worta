@@ -187,6 +187,7 @@ pub struct InventoryIntent {
 }
 pub enum AccountIntent {
     Award { operation: String, id: String, count: i64 },
+    Bank { operation: &'static str, amount: f64, days: i64, flag: bool, at: String },
     Quest { id: String, start: bool },
     CreativeSurge,
     Inventory(InventoryIntent),
@@ -201,6 +202,9 @@ pub fn capture_account_action(
     result: Option<&Value>,
     now: &str,
 ) -> Result<bool> {
+    if matches!(intent, AccountIntent::Bank { operation:"process", .. }) && result.is_none() {
+        return Ok(false);
+    }
     if matches!(intent, AccountIntent::Inventory(item)
         if !(matches!(item.operation.as_str(), "buy" | "sell")
             || (item.operation == "use" && item.category == "Зелья"
@@ -244,6 +248,9 @@ pub fn capture_account_action(
         let id = metadata::new_event_id().map_err(|_| "game_storage_error")?;
         let header = game_migration::header(db, scope, None, None, &id, &parents, "native-game-v1", now)?;
         let e = match intent {
+            AccountIntent::Bank { operation, amount, days, flag, at } => json!({
+                "version":9,"header":header,"action":{"kind":"bank","operation":operation,"tenths":(amount*10.0).round() as i64,"days":days,"flag":flag,"at":at}
+            }),
             AccountIntent::Quest { id, start } => json!({
                 "version":8,"header":header,"action":{"kind":"quest","id":id,"start":start,"started_at":next["active_quests"][id.as_str()]}
             }),

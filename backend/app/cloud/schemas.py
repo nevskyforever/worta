@@ -876,6 +876,7 @@ class AccountGameReaderSupport(ProjectGameReaderSupport):
     creative_surge_events: bool = Field(default=False, strict=True)
     awards_events: bool = Field(default=False, strict=True)
     quests_events: bool = Field(default=False, strict=True)
+    bank_events: bool = Field(default=False, strict=True)
     codec_id: Literal[13]
     codec_version: Literal[0, 1, 2]
     reader_version: Literal[0, 1, 2]

@@ -162,6 +162,7 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "inspiration",
         "items",
         "complete_bonus_projects",
+        "bank_account",
         "quests",
         "custom_awards",
         "custom_awards_inventory",
@@ -273,6 +274,10 @@ pub fn account_base(source: &Value) -> Result<Value> {
         _ => return unsupported(),
     };
     let mut base = json!({"coins":number(get("coins"))?,"experience":number(get("exp"))?,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    if let Some(bank) = crate::game_bank::project(get("bank_account"), &d["bank_account"])
+        .map_err(|_| "game_legacy_extension_unsupported")? {
+        base["bank"] = bank;
+    }
     // Only the active state and start time are portable. Compare every other
     // quest field (including rewards and requirements) with the audited catalog.
     if get("quests") != &d["quests"] {
@@ -450,6 +455,11 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
         _ => return Err("invalid_game_payload".into()),
     }
     let d = defaults();
+    if let Some(bank) = base.get("bank") {
+        gmap.insert("bank_account".into(),crate::game_bank::restore(bank,d["bank_account"].clone())?);
+    } else if gmap.contains_key("bank_account") {
+        gmap.insert("bank_account".into(),d["bank_account"].clone());
+    }
     if base.get("active_quests").is_some() || gmap.contains_key("quests") {
         let mut rows = d["quests"].clone();
         for row in rows.as_array_mut().ok_or("invalid_game_payload")? {

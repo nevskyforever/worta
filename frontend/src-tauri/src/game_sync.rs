@@ -654,6 +654,10 @@ fn transition_with_source(
                     change(&mut state, field, debit)?;
                 }
             }
+            "bank" => {
+                let delta = crate::game_bank::apply(&mut state, a)?;
+                change(&mut state, "coins", delta)?;
+            }
             "quest" => {
                 let catalog = crate::game_projection::defaults();
                 let row = catalog["quests"].as_array().unwrap().iter()

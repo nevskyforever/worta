@@ -134,7 +134,7 @@ function documentText(node: Record<string, unknown>): string {
 const unitLabels: Record<string, string> = {
   symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
 }
-const onlineTabs = gameTabs.filter(item => ['overview', 'inventory', 'shop', 'growth', 'cabinet', 'awards'].includes(item.key))
+const onlineTabs = gameTabs.filter(item => ['overview', 'inventory', 'shop', 'growth', 'cabinet', 'awards', 'bank'].includes(item.key))
 const gameTab = ref(initialGameTab(onlineTabs))
 watch(gameTab, saveGameTab)
 const missingGame = {
@@ -299,11 +299,13 @@ const gameWriteFailed = ref(false)
 const consumablesWritable = ref(false)
 const awardsWritable = ref(false)
 const questsWritable = ref(false)
+const bankWritable = ref(false)
 const surgeWritable = ref(false)
 const skillsWritable = ref(false)
 watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game, async (ready, _, cleanup) => {
   awardsWritable.value = false
   questsWritable.value = false
+  bankWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
   consumablesWritable.value = false
@@ -321,20 +323,26 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   if (probe.signal.aborted) return
   const awards = await props.session.gameActionWriteReady(probe.signal, 7).catch(() => false)
   const quests = await props.session.gameActionWriteReady(probe.signal, 8).catch(() => false)
+  const bank = await props.session.gameActionWriteReady(probe.signal, 9).catch(() => false)
   if (!probe.signal.aborted) awardsWritable.value = awards
   if (!probe.signal.aborted) questsWritable.value = quests
+  if (!probe.signal.aborted) bankWritable.value = bank
 })
-async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction) {
-  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
+async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest) {
+  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind === 'bank' ? bankWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
   if (!controller || gameWriteFailed.value || !ready || publishing.value || !result.value?.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
   try {
+    const prior = result.value.game.head.event_id
     const updated = await props.session.performGameAction(props.projectId, result.value.cursor, action, signal)
     if (signal.aborted || props.session.status !== 'unlocked') return
     displayWebProject(updated)
     emit('updated', updated)
-    notifications.success(t('Изменения сохранены'))
+    if (updated.game?.head.event_id !== prior) {
+      notifications.success(t('Изменения сохранены'))
+      return true
+    }
   } catch {
     // The response can be lost after the point has been spent. Require a
     // fresh authenticated game view before any further account action.
@@ -826,6 +834,7 @@ async function openRecovery(): Promise<void> {
   gameWritable.value = false
   awardsWritable.value = false
   questsWritable.value = false
+  bankWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
   consumablesWritable.value = false
@@ -1084,8 +1093,10 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :skills-writable="skillsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             :awards-writable="awardsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             :quests-writable="questsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            :bank-writable="bankWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             @award="performGameAction"
             @quest="performGameAction"
+            @bank="performGameAction"
             :surge-writable="surgeWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             @increase-skill="performGameAction({skill:$event})"
             @activate-surge="performGameAction('creative_surge')"
@@ -1094,6 +1105,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
+            :bank-writable="bankWritable" :borrow="(tenths, days) => performGameAction({kind:'bank', operation:'credit', tenths, days, flag:false})"
             :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
           <BrowserProjectGameRead :day="planningDay" v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>

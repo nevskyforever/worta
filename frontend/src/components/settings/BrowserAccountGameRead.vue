@@ -4,7 +4,9 @@ import AwardsBankPanel from '@/components/game/AwardsBankPanel.vue'
 import { awardView, nextAwardId, type AwardAction } from '@/cloud/gameAwards'
 import { itemPresentation } from '@/platform/web/itemPresentation'
 import { streakView } from '@/platform/web/streakView'
-import { computed } from 'vue'
+import {computed,ref,watch} from 'vue'
+import {bankView, previewBank, type BankOperation, type BankRequest} from '@/cloud/gameBank'
+import {useNotificationsStore} from '@/stores/notifications'
 import GrowthPanel from '@/components/game/GrowthPanel.vue'
 import CabinetPanel from '@/components/game/CabinetPanel.vue'
 import { cabinetProjection } from '@/platform/web/cabinetProjection'
@@ -16,14 +18,14 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 const inspiration = computed(() => ({
   abilities: [{
     key: 'creative_surge', name: 'Творческий импульс', description: '+25% к следующей записи.',
     cost: 30, bonus: 0.25, active: Number(props.value.writing_bonus) > 0,
   }],
 }))
-const emit = defineEmits<{ quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const emit = defineEmits<{ bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
 const quests = computed(() => questView(props.value.active_quests))
 const awards = computed(() => awardView(props.value))
 function saveAward(id: string | null, name: string, price: number, inflation: boolean) {
@@ -33,6 +35,25 @@ function saveAward(id: string | null, name: string, price: number, inflation: bo
 }
 const locale=useLocaleStore(),t=locale.translate
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
+const bank = computed(() => bankView(props.value))
+const bankPreview = ref<ReturnType<typeof previewBank> | null>(null)
+const notifications = useNotificationsStore()
+watch(() => props.value, () => { bankPreview.value = null })
+function bankAction(operation: BankOperation, amount = 0, days = 0, flag = false) {
+  if (!props.bankWritable) return
+  const cost = operation === 'repay' ? bank.value.credit?.remaining ?? 0
+    : ['deposit','top_up','pay'].includes(operation) ? amount : 0
+  if (cost > Number(props.value.coins)) {
+    notifications.error(t('Недостаточно монет. Нужно: {0}',{0:locale.formatNumber(cost,1)}))
+    return
+  }
+  const deposit = props.value.bank?.deposit
+  if (operation === 'withdraw' && !flag && deposit && Date.now() < Date.parse(deposit.opened)+deposit.days*86400000) {
+    notifications.error(t('Срок вклада еще не наступил'))
+    return
+  }
+  emit('bank',{kind:'bank',operation,tenths:Math.round(amount*10),days,flag})
+}
 const inventory=computed<GameInventory>(()=>{
  const categories=new Map<string,GameInventory['categories'][number]>()
  if (props.view === 'inventory') {
@@ -89,7 +110,7 @@ const freezes = computed(() => ({
   <section data-testid="cloud-account-game">
     <CharacterQuickStats v-if="view && view !== 'all' && view !== 'overview'" cloud
       :profile="profile" />
-    <GameOverview v-if="view === 'overview'" cloud :profile="profile" :streak-freezes="freezes" :busy="false" />
+    <GameOverview v-if="view === 'overview'" cloud :profile="profile" :bank="bank" :streak-freezes="freezes" :busy="false" />
     <template v-if="!view || view === 'all'">
     <h4>{{ t('Параметры персонажа') }}</h4>
     <div class="resource-grid">
@@ -112,6 +133,14 @@ const freezes = computed(() => ({
       </article>
     </div>
     </template>
+    <AwardsBankPanel v-if="view === 'bank'" view="bank" :awards="awards" :bank="bank"
+      :busy="!bankWritable" :preview="bankPreview"
+      @preview-bank="bankPreview=previewBank($event,Number(value.coins))"
+      @open-credit="(amount,days) => bankAction('credit',amount,days)"
+      @open-deposit="(amount,days,interest) => bankAction('deposit',amount,days,interest)"
+      @pay-credit="bankAction('repay')" @repay-credit="bankAction('repay')"
+      @partial-repay="bankAction('pay',$event)" @top-up-deposit="bankAction('top_up',$event)"
+      @withdraw-deposit="bankAction('withdraw',0,0,$event)" @process-bank="bankAction('process')" />
     <AwardsBankPanel v-if="view === 'awards'" view="awards" :awards="awards" :preview="null" :busy="!awardsWritable"
       @create-award="(name, price, inflation) => saveAward(null, name, price, inflation)"
       @update-award="saveAward"

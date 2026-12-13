@@ -1369,7 +1369,7 @@ fn item_identifier_matches(value: &str, canonical: &str) -> bool {
     value == canonical || normalized_item_identifier(value) == normalized_item_identifier(canonical)
 }
 
-fn iso_epoch_seconds(value: &str) -> Option<i64> {
+pub(crate) fn iso_epoch_seconds(value: &str) -> Option<i64> {
     let date_time = value.get(..19)?;
     let year = date_time.get(0..4)?.parse::<i64>().ok()?;
     let month = date_time.get(5..7)?.parse::<i64>().ok()?;
@@ -3028,7 +3028,10 @@ impl GameApplicationService {
             crate::game_sync::record_developer_override(&tx, &state, &now)
                 .map_err(GameError::Database)?;
         }
-        if let Some(intent) = intent {
+        if let Some(mut intent) = intent {
+            if let crate::game_writer::AccountIntent::Bank { at, .. } = &mut intent {
+                *at = now.clone();
+            }
             let portable_now: String = tx
                 .query_row(
                     "SELECT strftime('%Y-%m-%dT%H:%M:%S.000000Z','now')",
@@ -3090,8 +3093,12 @@ impl GameApplicationService {
         Ok(state["notifications"].clone())
     }
 
+    fn bank_intent(operation: &'static str, amount: f64, days: i64, flag: bool) -> Option<crate::game_writer::AccountIntent> {
+        Some(crate::game_writer::AccountIntent::Bank { operation, amount, days, flag, at:String::new() })
+    }
+
     pub fn process_bank_events(_auto_pay: bool) -> GameResult<GameCommandResponse> {
-        Self::mutate(|state, _rng, now| {
+        Self::mutate_portable(false, Self::bank_intent("process",0.0,0,false), |state, _rng, now| {
             let gamer = gamer_object(state)?;
             let matured = gamer
                 .get("bank_account")
@@ -4844,7 +4851,9 @@ impl GameApplicationService {
                 "Срок должен быть от 1 до 36500 дней.".into(),
             ));
         }
-        Self::mutate(move |state, _rng, now| {
+        let intent = Self::bank_intent(if deposit { "deposit" } else { "credit" }, amount, request.days,
+            deposit && request.allow_interest_withdrawal.unwrap_or(true));
+        Self::mutate_portable(false, intent, move |state, _rng, now| {
             let gamer = gamer_object(state)?;
             if deposit && number_field(gamer, "coins", 0.0) < amount {
                 return Err(GameError::InsufficientFunds("Недостаточно монет.".into()));
@@ -4892,8 +4901,14 @@ impl GameApplicationService {
         request: BankAmountRequest,
         deposit: bool,
     ) -> GameResult<GameCommandResponse> {
+        let mut db = crate::open_projects_database().map_err(GameError::Database)?;
+        Self::bank_amount_sqlite(&mut db, request, deposit)
+    }
+
+    pub(crate) fn bank_amount_sqlite(db: &mut Connection, request: BankAmountRequest, deposit: bool) -> GameResult<GameCommandResponse> {
         let amount = checked_positive(request.amount, "Сумма")?;
-        Self::mutate(move |state, _rng, _now| {
+        let intent = Self::bank_intent(if deposit { "top_up" } else { "pay" }, amount, 0, false);
+        Self::mutate_portable_sqlite(db, false, intent, move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
             if number_field(gamer, "coins", 0.0) < amount {
                 return Err(GameError::InsufficientFunds("Недостаточно монет.".into()));
@@ -4952,7 +4967,11 @@ impl GameApplicationService {
         interest_only: bool,
         allow_early: bool,
     ) -> GameResult<GameCommandResponse> {
-        Self::mutate(move |state, _rng, now| {
+        // The admitted account format has no accrued interest before maturity.
+        let intent = if interest_only { None } else {
+            Self::bank_intent(if deposit { "withdraw" } else { "repay" },0.0,0,allow_early)
+        };
+        Self::mutate_portable(false, intent, move |state, _rng, now| {
             let gamer = gamer_object(state)?;
             let key = if deposit { "deposit" } else { "credit" };
             let value = {

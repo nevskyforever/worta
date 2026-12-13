@@ -26,6 +26,7 @@ mod documents;
 mod frame_compression;
 mod game;
 mod game_awards;
+mod game_bank;
 mod game_codec;
 mod game_control;
 mod game_migration;

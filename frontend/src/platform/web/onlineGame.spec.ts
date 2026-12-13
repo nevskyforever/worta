@@ -171,3 +171,40 @@ it('accepts only a supported quest transition for an eligible account', () => {
   const cancel = accountAction(active, device_id, {...action,start:false})
   expect(applyOnlineGame(active, cancel, descriptor(cancel), account_id).state).toEqual(game.state)
 })
+
+it('settles a deposit only after maturity and rejects a repeated return or invented interest', () => {
+  const {account_id, device_id} = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  game.state.coins = '100.000000'
+  const deposit = {kind:'bank',operation:'deposit',days:7,tenths:1000,flag:false} as const
+  const opened = accountAction(game, device_id, deposit)
+  const funded = applyOnlineGame(game, opened, descriptor(opened), account_id)
+  expect(funded.state.coins).toBe('0.000000')
+  const process = {...deposit,operation:'process',tenths:0,days:0} as const
+  expect(() => accountAction(funded, device_id, process)).toThrow()
+  expect(() => accountAction(funded, device_id, deposit)).toThrow()
+  expect(() => validateGameEvent({...opened,action:{...opened.action,interest:500}})).toThrow()
+  expect(() => frameGameEvent({...opened,version:1})).toThrow()
+  funded.state.bank!.deposit!.opened='2020-01-01T00:00:00Z'
+  const settle = accountAction(funded,device_id,process)
+  const returned = applyOnlineGame(funded,settle,descriptor(settle),account_id)
+  expect(returned.state.coins).toBe('107.200000')
+  expect(returned.state.bank?.history[0]?.interest).toBe(72)
+  expect(() => accountAction(returned, device_id, process)).toThrow()
+})
+
+it('requires level three for credit, applies partial payment and settles the remaining loan', () => {
+  const {account_id,device_id} = genesis.header
+  let game = applyOnlineGame(undefined,genesis,descriptor(genesis),account_id)
+  game.state.coins='3.000000'
+  game.state.level=2
+  const credit = {kind:'bank',operation:'credit',days:2,tenths:1000,flag:false} as const
+  expect(() => accountAction(game,device_id,credit)).toThrow()
+  game.state.level=3
+  for(const request of [credit,{...credit,operation:'pay',tenths:500,days:0},{...credit,operation:'repay',tenths:0,days:0}] as const) {
+    const event=accountAction(game,device_id,request)
+    game=applyOnlineGame(game,event,descriptor(event),account_id)
+  }
+  expect(game.state.coins).toBe('0.000000')
+  expect(game.state.bank).toBeUndefined()
+})

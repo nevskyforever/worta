@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { consumableEffect } from '@/cloud/gameProjectTransition'
 import { itemPresentation } from '@/platform/web/itemPresentation'
-import { computed, ref, watch } from 'vue'
+import CreditConfirmDialog from '@/components/game/CreditConfirmDialog.vue'
+import { bankView, previewBank } from '@/cloud/gameBank'
+import { computed, nextTick, ref, watch } from 'vue'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
 import PurchaseConfirmDialog from '@/components/game/PurchaseConfirmDialog.vue'
 import ShoppingCart from '@/components/game/ShoppingCart.vue'
@@ -13,6 +15,8 @@ import type { GameItem, InventoryCommand, ShopCatalog } from '@/types/game'
 import { cartCapacity, clampCartCount, reconcileCart, type CartEntry } from '@/utils/gameCart'
 
 const props = defineProps<{
+  bankWritable: boolean
+  borrow: (tenths: number, days: number) => Promise<boolean | undefined>
   consumablesWritable: boolean
   inventoryCategory?: string
   state: AccountGameBase
@@ -31,6 +35,7 @@ const shop = computed<ShopCatalog>(() => {
     name: category, key: category, items: offers.filter(item => item.category === category).map(item => ({
       id: String(item.index), key: item.name, ...itemPresentation(item.name), category, count: item.count, level: item.level,
       price: item.buy, sell_price: item.sell, buy: true, can_buy: item.canBuy,
+      available_for_level: state.level >= item.level, credit_allowed: item.name !== 'Лотерейный билет',
       maximum_quantity: shopCatalog[item.index]![4], sellable: true,
       usable: props.consumablesWritable && category === 'Зелья' && !!consumableEffect(item.name, Number(state.max_health)),
     })),
@@ -83,15 +88,49 @@ function request(command: InventoryCommand, operation: 'buy' | 'sell' | 'use') {
   if (operation !== 'buy') void props.trade(Number(item.id), operation, command.count)
   else pending.value = { item, count: command.count }
 }
+const credit = ref<{ amount: number; days: number; entry: CartEntry | null; preview: ReturnType<typeof previewBank> } | null>(null)
+const canBorrow = computed(() => props.bankWritable && !!bankView(props.state).can_open_credit)
+const creditAllowed = computed(() => lines.value.every(line => line.item.credit_allowed !== false))
+function shortfall(entry: CartEntry | null) {
+  const total = (entry ? [entry] : lines.value).reduce((sum, line) => sum + (line.item.price ?? 0) * line.count, 0)
+  return Math.max(0, Math.round((total - Number(props.state.coins)) * 10) / 10)
+}
+function offerCredit(entry: CartEntry | null, days: number) {
+  if (!canBorrow.value || (entry ? entry.item.credit_allowed === false : !creditAllowed.value)) return
+  const amount = shortfall(entry)
+  days = Math.floor(days)
+  if (!amount || !Number.isSafeInteger(days) || days < 1 || days > 36500) {
+    notifications.error(t('Не удалось сохранить изменения.'))
+    return
+  }
+  const preview = previewBank({product_type:'credit', amount, days, allow_interest_withdrawal:false}, Number(props.state.coins))
+  credit.value = { amount, days, entry, preview }
+}
+async function confirmCredit() {
+  const loan = credit.value
+  if (!loan || locked.value) return
+  credit.value = null
+  if (!canBorrow.value || shortfall(loan.entry) !== loan.amount || loan.entry !== pending.value) return
+  if (!await props.borrow(Math.round(loan.amount * 10), loan.days)) return
+  await nextTick()
+  if (shortfall(loan.entry)) return
+  if (loan.entry) await confirm()
+  else await checkout(false, 0)
+}
 async function confirm() {
   const entry = pending.value
   if (!entry || locked.value) return
+  if (shortfall(entry)) return offerCredit(entry, 30)
   pending.value = null
   if (await props.trade(Number(entry.item.id), 'buy', entry.count))
     lines.value = reconcileCart(lines.value, inventory.value)
 }
-async function checkout() {
+async function checkout(useCredit: boolean, days: number) {
   if (locked.value || !lines.value.length) return
+  if (shortfall(null)) {
+    if (useCredit) offerCredit(null, days)
+    return
+  }
   checkingOut.value = true
   try {
     // Desktop also buys each line separately. Remove only confirmed lines.
@@ -103,12 +142,14 @@ async function checkout() {
     notifications.success(t('Покупки оформлены.'))
   } finally { checkingOut.value = false }
 }
-watch(() => props.view, () => { pending.value = null })
+watch(() => props.view, () => { pending.value = null; credit.value = null })
 </script>
 <template>
   <PurchaseConfirmDialog :item="pending?.item ?? null" :count="pending?.count ?? 1" :busy="locked"
     @confirm="confirm" @cancel="pending = null" @add-to-cart="pending && add(pending.item, pending.count)" />
-  <ShoppingCart :lines="displayed" :coins="Number(state.coins)" :can-open-credit="false" :credit-allowed="false"
+  <CreditConfirmDialog :preview="credit?.preview ?? null" :amount="credit?.amount ?? 0" :days="credit?.days ?? 0"
+    :busy="locked" @cancel="credit = null" @confirm="confirmCredit" />
+  <ShoppingCart :lines="displayed" :coins="Number(state.coins)" :can-open-credit="canBorrow" :credit-allowed="creditAllowed"
     :busy="locked" @change="change" @remove="change($event, 0)" @clear="lines = []" @checkout="checkout" />
   <p v-if="failed" role="alert">{{ t('Не удалось сохранить изменения.') }}
     <button type="button" class="nf-button" @click="$emit('refresh')">{{ t('Обновить') }}</button>
@@ -116,6 +157,6 @@ watch(() => props.view, () => { pending.value = null })
   <section v-if="view === 'shop' || view === 'inventory'" :data-testid="view === 'shop' ? 'game-shop' : 'cloud-game-inventory'">
     <InventoryShopPanel :key="view" :inventory="inventory" :shop="shop" :busy="locked" :view="view"
       :initial-inventory-category="inventoryCategory" @inventory-category="$emit('inventoryCategory', $event)"
-      :can-open-credit="false" @freeze="$emit('freeze')" @buy="request($event, 'buy')" @use="request($event, 'use')" @sell="request($event, 'sell')" @add-to-cart="add" />
+      :can-open-credit="canBorrow" @freeze="$emit('freeze')" @buy="request($event, 'buy')" @use="request($event, 'use')" @sell="request($event, 'sell')" @add-to-cart="add" />
   </section>
 </template>

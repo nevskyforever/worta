@@ -94,7 +94,7 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
 }
 
 fn base(v: &Value, version: u64) -> Result<()> {
@@ -118,7 +118,11 @@ fn base(v: &Value, version: u64) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if version == 8 {
+    if version == 9 {
+        keys.push("bank");
+        crate::game_bank::validate(&v["bank"])?;
+    }
+    if version == 8 || version == 9 && v.get("active_quests").is_some() {
         keys.push("active_quests");
         let quests = v["active_quests"].as_object().ok_or("invalid_game_payload")?;
         if quests.is_empty() || quests.len() > 65 { return bad(); }
@@ -127,7 +131,7 @@ fn base(v: &Value, version: u64) -> Result<()> {
             if !time(started) || !catalog["quests"].as_array().unwrap().iter().any(|q| q["fields"]["quest_id"] == key.as_str()) { return bad(); }
         }
     }
-    if version == 7 || version == 8 && v.get("awards").is_some() {
+    if version == 7 || version >= 8 && v.get("awards").is_some() {
         keys.push("awards");
         crate::game_awards::validate(&v["awards"])?;
     }
@@ -319,6 +323,8 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
+        || (e["version"] == 9 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
+            || e["action"]["kind"] == "bank" && h["rule"] == "native-game-v1"))
         || (e["version"] == 8 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
             || e["action"]["kind"] == "quest" && h["rule"] == "native-game-v1"))
         || (e["version"] == 7 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
@@ -573,6 +579,7 @@ pub fn validate(e: &Value) -> Result<()> {
             }
             reward(&a["reward"], false)?;
         }
+        (false, "bank") if e["version"] == 9 => crate::game_bank::action(a)?,
         (false, "quest") if e["version"] == 8 => {
             exact(a, &["kind","id","start","started_at"])?;
             if !id(&a["id"]) || !a["start"].is_boolean()

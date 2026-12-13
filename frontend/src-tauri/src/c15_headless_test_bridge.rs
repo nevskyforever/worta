@@ -1342,6 +1342,11 @@ fn game_bridge(request: &Value) -> Value {
                     )
                 }
             }
+            "bank_top_up" => serde_json::to_value(
+                crate::game::GameApplicationService::bank_amount_sqlite(&mut db,
+                    crate::game::BankAmountRequest { amount:required_i64(request,"amount") as f64 },true,
+                ).map_err(|e| e.to_string())?,
+            ).map_err(|e| e.to_string()),
             "quest" => serde_json::to_value(
                 crate::game::GameApplicationService::quest_sqlite(
                     &mut db, required_string(request, "quest_id").into(), request["start"] == true,
