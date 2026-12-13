@@ -228,6 +228,21 @@ try {
     await page.locator('.note-content-editor[contenteditable=true]').fill('Изменено в списке')
     await page.locator('.note-form button[type=submit]').click()
     await note.filter({hasText:'Герой на карте'}).waitFor()
+    if (fixture.progressRoundtrip) {
+      const manual = note.filter({hasText:'Линия героя'})
+      await manual.locator('.note-card__actions > button').first().click()
+      await panel.locator('.note-card--pinned').waitFor({state:'detached'})
+      await note.first().filter({hasText:'Герой на карте'}).waitFor()
+      const mixed = page.waitForResponse(r => r.url().includes('/workspace/push?'))
+      await manual.locator('.note-card__actions > button').nth(1).click()
+      const result = await mixed
+      assert.ok(result.ok(), String(result.status()))
+      assert.equal(new URL(result.url()).searchParams.getAll('note_parent').length, 2)
+      assert.deepEqual(result.request().postDataJSON().items.map(item => item.event.entity_type), ['note', 'map'])
+      await note.first().filter({hasText:'Линия героя'}).waitFor()
+      await manual.locator('.note-card__actions > button').first().click()
+      await panel.locator('.note-card--pinned').waitFor()
+    }
     await panel.locator('.workspace-tabs button:last-child').click()
     const revised = frame.locator('me-tpc').filter({hasText:'Изменено в списке'}).first()
     await revised.waitFor()
@@ -964,8 +979,35 @@ try {
     await page.locator('#note-title').fill('Удалить')
     await page.locator('.note-form button[type=submit]').click()
     const temporary = note.filter({hasText: 'Удалить'})
-    await temporary.locator('.note-card__actions > button').nth(1).click()
+    await temporary.waitFor()
+    const moveUp = temporary.locator('.note-card__actions > button').nth(1)
+    await page.evaluate(() => {
+      const original = window.fetch
+      window.fetch = async (...args) => {
+        const response = await original(...args)
+        if (response.ok && response.url.includes('note_parent=')) {
+          window.fetch = original
+          throw new TypeError('Order response lost')
+        }
+        return response
+      }
+    })
+    let orderWrites = 0
+    const countOrder = request => { if (request.url().includes('/workspace/push?')) orderWrites++ }
+    page.on('request', countOrder)
+    const noteOrderPush = page.waitForResponse(r => r.url().includes('/workspace/push?'))
+    await moveUp.click()
+    const reordered = await noteOrderPush
+    assert.ok(reordered.ok(), String(reordered.status()))
+    assert.equal(new URL(reordered.url()).searchParams.getAll('note_parent').length, 2)
+    assert.deepEqual(reordered.request().postDataJSON().items.map(item => item.event.entity_type), ['note', 'note'])
+    assert.ok(!reordered.request().postData().includes('Удалить'))
+    await panel.locator('.workspace-error').waitFor()
+    await note.last().filter({hasText: 'Удалить'}).waitFor()
+    await moveUp.click()
     await note.first().filter({hasText: 'Удалить'}).waitFor()
+    page.off('request', countOrder)
+    assert.equal(orderWrites, 1)
     page.once('dialog', dialog => dialog.accept())
     await temporary.locator('.icon-button--danger').click()
     await temporary.waitFor({state: 'detached'})

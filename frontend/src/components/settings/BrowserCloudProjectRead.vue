@@ -534,7 +534,8 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'start', quantit
     if (!signal.aborted) tradeFailed.value = true
   } finally { publishing.value = false }
 }
-async function publish(edit: MaterialEdit, extra: Extract<MaterialEdit, {kind: 'map'}>[] = []) {
+type CardEdit = Extract<MaterialEdit, {kind: 'map' | 'note'}>
+async function publish(edit: MaterialEdit, extra: CardEdit[] = []) {
   if (!controller || controller.signal.aborted || publishing.value || (edit.kind !== 'map' && (editing.value ?? inlineDocument.value)?.eventId !== edit.eventId)) return
   const signal = controller.signal
   publishing.value = true
@@ -549,6 +550,7 @@ async function publish(edit: MaterialEdit, extra: Extract<MaterialEdit, {kind: '
       editing.value = null
       return true
     }
+    if (extra.length) { failed.value = true; return false }
     const updated = await props.session.saveMaterial(edit, signal)
     if (signal.aborted || props.session.status !== 'unlocked') return
     recovery.value = updated
@@ -570,15 +572,28 @@ const cards = computed(() => [
   return { ...note, color: note.color || 'default', stage_name: stage?.name ?? null,
     content: note.content_format === 'html' ? safeNoteHtml(note.content) : note.content,
     read_only: stage?.status === 'завершен' || (note.source_type === 'mindmap' ? completed.value || !writable.value.map : notesReadOnly.value) }
-}).sort((a, b) => Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned) || a.sort_order - b.sort_order))
+}).sort((a, b) => Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned) || a.sort_order - b.sort_order
+  || (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0)))
 
-async function writeNote(id: string, patch: ProjectNotePatch, options: { create?: boolean; remove?: boolean; order?: number } = {}) {
+function nextNoteOrder() {
+  // Desktop allocates across the whole project, including other stages and map notes.
+  const view = recovery.value
+  if (!view) return 0
+  let last = -1
+  for (const note of view.notes) last = Math.max(last, note.sort_order)
+  for (const map of view.maps) {
+    for (const note of mapCards(map)) last = Math.max(last, note.sort_order)
+  }
+  return last + 1
+}
+
+function prepareNote(id: string, patch: ProjectNotePatch, options: { create?: boolean; remove?: boolean; order?: number } = {}, pending?: Extract<CardEdit, {kind: 'map'}>): CardEdit | false {
   const note = cards.value.find(item => item.id === id)
   if (note?.source_type === 'mindmap') {
     const owner = recovery.value?.maps.find(item => item.stage_id === note.stage_id)
     if (!owner || !recovery.value || !note.source_node_id || note.read_only || progressSaving.value || editing.value) return false
-    return !!await publish({ kind: 'map', projectId: props.projectId, stageId: owner.stage_id,
-      cursor: recovery.value.cursor, eventId: crypto.randomUUID(), ...patchMapNote(owner, note.source_node_id, patch, options) })
+    return { kind: 'map', projectId: props.projectId, stageId: owner.stage_id,
+      cursor: recovery.value.cursor, eventId: crypto.randomUUID(), ...patchMapNote(pending ? { ...owner, data: pending.data, annotations: pending.annotations ?? owner.annotations } : owner, note.source_node_id, patch, options) }
   }
   if (notesReadOnly.value || !recovery.value || editing.value || progressSaving.value
     || note?.read_only || (!note && !options.create)) return false
@@ -587,14 +602,22 @@ async function writeNote(id: string, patch: ProjectNotePatch, options: { create?
     cursor: recovery.value.cursor, eventId: crypto.randomUUID(), create: !!options.create, remove: options.remove,
     tags: [...(patch.tags ?? note?.tags ?? [])], pinned: patch.pinned ?? note?.pinned ?? false,
     checklist: (patch.checklist ?? note?.checklist ?? []).map(item => ({ ...item })), color: patch.color ?? note?.color ?? 'default',
-    archived: patch.archived ?? note?.archived ?? false, sortOrder: options.order ?? note?.sort_order ?? cards.value.length,
+    archived: patch.archived ?? note?.archived ?? false, sortOrder: options.order ?? note?.sort_order ?? nextNoteOrder(),
     noteId: id, title: patch.title ?? note?.title ?? '',
     content: patch.content ?? recovery.value.notes.find(item => item.id === id)?.content ?? '',
   }
+  return edit
+}
+async function writeNote(id: string, patch: ProjectNotePatch, options: { create?: boolean; remove?: boolean } = {}) {
+  const edit = prepareNote(id, patch, options)
+  if (!edit) return false
+  if (edit.kind === 'map') return !!await publish(edit)
   editing.value = edit
   try { return !!(await publish(edit)) }
   finally { editing.value = null }
 }
+// A lost response can be confirmed on retry by the same event IDs and cursor.
+let lastOrder: { key: string; events: string[] } | null = null
 const cloudNotes = {
   projectId: props.projectId, stageId: selectedStage, fromHub, map: props.section === 'maps',
   name: computed(() => selectedStageInfo.value?.name ?? recovery.value?.project.name ?? ''),
@@ -616,10 +639,32 @@ const cloudNotes = {
   },
   deleteNote: (id: string) => writeNote(id, {}, { remove: true }),
   async reorderNotes(ids: string[]) {
+    const edits = new Map<string, CardEdit>()
     for (const [order, id] of ids.entries()) {
-      if (cards.value.find(note => note.id === id)?.sort_order !== order && !await writeNote(id, {}, { order })) return false
+      const note = cards.value.find(item => item.id === id)
+      if (!note || note.read_only) { failed.value = true; return false }
+      if (note.sort_order === order) continue
+      const key = note.source_type === 'mindmap' ? 'map:' + note.stage_id : 'note:' + id
+      const pending = edits.get(key)
+      const edit = prepareNote(id, {}, { order }, pending?.kind === 'map' ? pending : undefined)
+      if (!edit) { failed.value = true; return false }
+      edits.set(key, edit)
     }
-    return true
+    const batch = [...edits.values()]
+    const key = JSON.stringify([props.projectId, selectedStage.value, recovery.value?.cursor, ids])
+    if (lastOrder?.key === key) {
+      const events = lastOrder.events
+      batch.forEach((edit, index) => { edit.eventId = events[index] ?? edit.eventId })
+    }
+    lastOrder = { key, events: batch.map(edit => edit.eventId) }
+    const [first, ...extra] = batch
+    if (!first) return true
+    if (first.kind === 'note') editing.value = first
+    try {
+      const saved = !!await publish(first, extra)
+      if (saved) lastOrder = null
+      return saved
+    } finally { editing.value = null }
   },
 }
 const progressWritable = ref(false)

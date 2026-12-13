@@ -600,13 +600,15 @@ export class BrowserCloudAccountSession {
     return result
   }
 
-  async saveWebMaterial(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map'}>[] = []) {
+  async saveWebMaterial(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map' | 'note'}>[] = []) {
     const operation = this.unlockedSync(signal)
     const edits = structuredClone([first, ...extra])
-    const { projectId, cursor, kind } = edits[0]!
-    if (edits.length > 1 && (kind !== 'map' || edits.length > 100 ||
-        new Set(edits.map(edit => edit.stageId)).size !== edits.length ||
-        edits.some(edit => edit.projectId !== projectId || edit.kind !== kind || edit.cursor !== cursor)))
+    const { projectId, cursor } = edits[0]!
+    const reorder = edits.length > 1 && edits.some(edit => edit.kind === 'note')
+    if (edits.length > 1 && (edits.length > 100 ||
+        new Set(edits.map(edit => edit.kind === 'note' ? 'note:' + edit.noteId : 'map:' + edit.stageId)).size !== edits.length ||
+        edits.some(edit => edit.projectId !== projectId || edit.cursor !== cursor || edit.kind === 'document'
+          || edit.kind === 'note' && (edit.create || edit.remove || edit.sortOrder === undefined))))
       throw new BrowserCloudReadError('server_changed')
     const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
     const confirmed = (read: BrowserCloudProjectRead) => read.cursor === cursor + edits.length && edits.every((edit, index) => {
@@ -633,10 +635,11 @@ export class BrowserCloudAccountSession {
     })
     operation.check()
     if (confirmed(current)) return current
+    const capabilities = await this.materialCapabilities(operation.signal)
     if (!current.planHead || current.cursor !== cursor || cursor + edits.length > ONLINE_EVENT_LIMIT
-      || !(await this.materialCapabilities(operation.signal))[kind]) throw new BrowserCloudReadError('server_changed')
+      || edits.some(edit => !capabilities[edit.kind])) throw new BrowserCloudReadError('server_changed')
     const batch: Awaited<ReturnType<typeof sealWebMaterial>>[] = []
-    const noteIds = new Set<string>()
+    const noteIds = new Set(edits.flatMap(edit => edit.kind === 'note' ? [edit.noteId] : []))
     try {
       for (const edit of edits) {
         if (edit.kind === 'map' && edits.length > 1) {
@@ -653,7 +656,8 @@ export class BrowserCloudAccountSession {
       }
       const pin = { cursor, epoch: current.planHead.epoch,
         parentId: batch.length === 1 ? batch[0]!.parentId : null,
-        mapParents: batch.length > 1 ? batch.map(row => row.parentId) : undefined }
+        noteParents: reorder ? batch.map(row => row.parentId) : undefined,
+        mapParents: !reorder && batch.length > 1 ? batch.map(row => row.parentId) : undefined }
       await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId,
         batch.map(row => row.item), pin, operation.signal))
     } finally {

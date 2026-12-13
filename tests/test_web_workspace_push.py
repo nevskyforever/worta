@@ -275,3 +275,26 @@ def test_project_opening_balance_requires_both_reader_gates_and_same_owner(cloud
     assert [row['server_sequence'] for row in saved.json()['results']] == [1, 2]
     assert all(row['duplicate'] for row in send(project, 0, balance, **pin).json()['results'])
     assert send(project, 0, dict(balance, event_id=str(uuid4())), **pin).status_code == 409
+
+
+def test_note_reorder_checks_all_parents_before_commit(cloud_client):
+    client, headers, device, api, _, send = workspace_sender(cloud_client)
+    assert client.put(api + 'note-reader-capabilities', headers=headers, json=capabilities(device)).status_code == 204
+    assert client.put(api + 'map-reader-capabilities', headers=headers, json=map_capabilities(device)).status_code == 204
+    support(client, headers, device)
+    params = dict(sender=str(uuid4()), material_version=1)
+    owners = [_event(operation='event'), _event(entity_type='map', entity_id='project-map', operation='event')]
+    for index, owner in enumerate(owners):
+        assert send(owner, index, **params).status_code == 200
+    a, b = [dict(row, event_id=str(uuid4()), revision=2) for row in owners]
+    parents = [row['event_id'] for row in owners]
+    assert send(a, 2, b, note_parent=parents[:1], **params).status_code == 422
+    assert send(a, 2, b, note_parent=parents, map_parent=parents, **params).status_code == 422
+    assert send(a, 2, dict(b, revision=1), note_parent=parents, **params).status_code == 422
+    assert send(a, 2, dict(b, entity_type='document'), note_parent=parents, **params).status_code == 422
+    assert send(a, 2, dict(b, project_id='other'), note_parent=parents, **params).status_code == 422
+    assert send(a, 2, b, note_parent=[parents[0], str(uuid4())], **params).status_code == 409
+    accepted = send(a, 2, b, note_parent=parents, **params)
+    assert accepted.status_code == 200, accepted.text
+    assert [r['server_sequence'] for r in accepted.json()['results']] == [3, 4]
+    assert all(r['duplicate'] for r in send(a, 2, b, note_parent=parents, **params).json()['results'])
