@@ -9,12 +9,11 @@ import type { BrowserProjectProgress } from './progressApply'
 import { gameActionId } from '@/cloud/gameProjectTransition'
 import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, ProjectGameEvent } from '@/cloud/gameCodec'
-import { appendWebMaterial, emptyMaterials, resourceDates, type WebMaterials } from './webMaterials'
+import { appendInitialDesktopNote, appendWebMaterial, emptyMaterials, resourceDates, type WebMaterials } from './webMaterials'
 import { appendWebStage, type WebStructure } from './webStructure'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
 import { encryptedSyncV3Api, isAccountItem, parseV3Pull } from '@/api/encryptedSyncV3'
-import { CryptoError } from '@/crypto'
 import { ApiError, ApiResponseTooLargeError } from '@/api/client'
 import type { NormalUserAuthRuntime } from '@/auth/userAuth'
 import type { AuthoritativeKeyContextLease } from '@/auth/keyContext'
@@ -122,9 +121,13 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
     if (selected && selected.state !== 'active') fail('project_bootstrap_not_active')
     // Bound memory and full-account history work before fetching ciphertext.
     if (registry.current_cursor > ONLINE_EVENT_LIMIT) fail('history_limit')
+    const desktopNotes = new Map<string, { count: number; last: number }>()
     const initialSequenceMatches = (id: string) => {
       const row = registry.projects.find(value => value.project_id === id)
       if (!row || row.state !== 'active') return false
+      const cohort = desktopNotes.get(id)
+      if (cohort) return row.initial_event_count === cohort.count && row.initial_max_server_sequence === cohort.last
+        && row.origin_device_id !== deviceId
       if (row.initial_event_count === 0) return row.initial_max_server_sequence === 0 && row.origin_device_id !== deviceId
       return row.initial_event_count === 1 && row.initial_max_server_sequence === firstSequences.get(id)
     }
@@ -174,6 +177,20 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
             }
             const binding = registry.projects.find(project => project.project_id === e.project_id)
             if (!binding || binding.state !== 'active') fail('project_bootstrap_not_active')
+            // A Desktop bootstrap can contain authenticated legacy notes before Metadata Create.
+            if (e.entity_type === 'note' && e.operation === 'upsert' && !histories.has(e.project_id)) {
+              const count = (desktopNotes.get(e.project_id)?.count ?? 0) + 1
+              if (input.delivery !== 'recovery' || e.device_id !== binding.origin_device_id
+                || count > (binding.initial_event_count ?? 0) || e.server_sequence > (binding.initial_max_server_sequence ?? 0))
+                fail('unsupported_history_family')
+              const view = materials.get(e.project_id) ?? emptyMaterials()
+              await appendInitialDesktopNote(amk, view, context.userId, e, item.object)
+              check()
+              desktopNotes.set(e.project_id, { count, last: e.server_sequence })
+              materials.set(e.project_id, view)
+              ids.add(e.event_id); cursor = e.server_sequence
+              continue
+            }
             if (e.entity_type !== 'project_metadata') {
               const metadata = histories.get(e.project_id)?.at(-1)
               if (input.delivery !== 'recovery' || !metadata?.metadata || ![1, 2].includes(metadata.version)
@@ -239,6 +256,9 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
       if (!first || first.operation !== 'create' || first.device_id !== binding?.origin_device_id
         || !initialSequenceMatches(id) || (value.stages.length > 0 && !histories.get(id)?.at(-1)?.metadata?.stages_enabled)
         || !value.order || value.order.stage_ids?.length !== value.stages.length) fail('unsupported_history_family')
+    }
+    for (const id of desktopNotes.keys()) {
+      if (!histories.has(id) || !initialSequenceMatches(id)) fail('history_incomplete')
     }
     const snapshots = new Map<string, ReturnType<typeof metadataImportSnapshot>>()
     for (const [id, history] of histories) {
@@ -322,7 +342,8 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
     const linearAccount = input.delivery === 'recovery' && registry.projects.every(row => linear(row.project_id))
     // Scoped writes pin a verified project head and the entire account cursor.
     // A native reservation with no events cannot be selected or receive ACKs.
-    const hasWeb = registry.projects.some(row => row.initial_event_count === 1)
+    const native = selected.initial_event_count === 0 || desktopNotes.has(projectId)
+    const hasWeb = registry.projects.some(row => row.initial_event_count === 1 && !desktopNotes.has(row.project_id))
     // A browser edit of Desktop metadata is an online-only update. The
     // single-origin native importer cannot consume it (including self echoes).
     // Only use the online projection for authenticated, unbranched updates.
@@ -336,7 +357,7 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
           && header.parent_event_ids[0] === prior.event_id && header.revision === prior.revision + 1
           && header.generation === prior.generation + 1
       }))
-    const preview = input.delivery === 'recovery' && (hasWeb || multiDevice || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId)
+    const preview = input.delivery === 'recovery' && (hasWeb || multiDevice || (linearAccount && desktopNotes.size > 0) || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId)
       && registry.projects.every(row => linear(row.project_id) || (
         row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
         && !histories.has(row.project_id)))
@@ -348,7 +369,7 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
       ...(input.delivery === 'recovery' ? { notifications: notifications.reverse().sort((a,b) =>
         (b.created_at ?? '').localeCompare(a.created_at ?? '')) } : {}),
       ...(linearAccount ? {linearAccount: true as const, catalogEpoch: mode.cutover_epoch, catalog: readCatalog(catalogEvents, histories)} : {}),
-      ...(linearAccount && selected.initial_event_count === 0 ? {
+      ...(linearAccount && native ? {
         nativeMetadataHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
       } : {}),
       ...(contents && (linearAccount || preview) ? { resourceDates: resourceDates(contents.heads) } : {}),
@@ -358,7 +379,7 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
       })) } : {}),
       ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
         // A native reservation may be published years after the actual creation.
-        ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const }
+        ...(native ? { nativeBootstrap: true as const }
           : { createdAt: histories.get(projectId)![0]!.header.updated_at }),
         ...(!contents && !structure ? {empty: true as const} : {}),
       } : {}),
@@ -375,6 +396,6 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
         'content_note_reader_required', 'map_reader_required', 'document_reader_required', 'progress_reader_required']
       fail(gates.includes(error.code) ? error.code : error.status === 401 || error.status === 403 ? 'authorization_required' : 'server_rejected')
     }
-    fail(error instanceof TypeError || error instanceof CryptoError ? 'invalid_encrypted_history' : 'connection_failed')
+    fail('invalid_encrypted_history')
   }
 }

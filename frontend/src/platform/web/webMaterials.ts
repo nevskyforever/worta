@@ -4,7 +4,8 @@ import type { DocumentEvent, PortableDocument } from '@/cloud/documentCodec'
 import type { MapEvent } from '@/cloud/mapCodec'
 import type { MetadataHeader } from '@/cloud/projectMetadataCodec'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
-import type { AccountMasterKey, ObjectCryptoEnvelope } from '@/crypto'
+import { decodeNoteSyncPlaintext, noteSyncEligibility } from '@/cloud/noteSyncCodec'
+import { decryptObjectBytes, type AccountMasterKey, type ObjectCryptoEnvelope } from '@/crypto'
 import { openBrowserCanonicalObject } from './canonicalReaders'
 import type { NativeLegacyNote } from './localAuthorityRecords'
 import type { BrowserProjectMap } from './mapApply'
@@ -37,6 +38,21 @@ export function emptyMaterials(): WebMaterials {
 }
 
 function invalid(): never { throw new Error('invalid_material_history') }
+
+export async function appendInitialDesktopNote(amk: AccountMasterKey, view: WebMaterials, userId: string,
+  wire: V3Descriptor, object: ObjectCryptoEnvelope) {
+  if (wire.entity_type !== 'note' || wire.operation !== 'upsert' || wire.deleted_at !== null || wire.revision !== 1
+    || view.notes.some(note => note.id === wire.entity_id)) invalid()
+  const bytes = await decryptObjectBytes(amk, { userId, projectId: wire.project_id, entityId: wire.entity_id, entityType: 'note' }, object)
+  try {
+    const event = decodeNoteSyncPlaintext(bytes)
+    if (event.mutation !== 'create' || !noteSyncEligibility(event).eligible
+      || event.header.event_id !== wire.event_id || event.header.entity_id !== wire.entity_id
+      || event.header.project_id !== wire.project_id || event.header.updated_at !== canonicalizeSyncTimestamp(wire.updated_at)) invalid()
+    view.notes.push({ ...event.note, revision: wire.revision })
+    view.heads.push(wire)
+  } finally { bytes.fill(0) }
+}
 
 export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterials, metadata: MetadataHeader,
   structure: WebStructure | undefined, wire: V3Descriptor, object: ObjectCryptoEnvelope) {

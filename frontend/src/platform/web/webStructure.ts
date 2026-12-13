@@ -28,7 +28,7 @@ export async function appendWebStage(amk: AccountMasterKey, view: WebStructure, 
     || h.generation !== (prior?.header.generation ?? 0) + 1
     || canonical(h.parent_event_ids) !== canonical(prior ? [prior.header.event_id] : [])) invalid()
   if (h.entity_type === 'stage') {
-    if (!event.stage || (view.order?.stage_ids?.length ?? 0) !== view.stages.length) invalid()
+    if (!event.stage || (view.order && view.order.stage_ids?.length !== view.stages.length)) invalid()
     if (prior) view.stages[index] = event
     else view.stages.push(event)
   } else {
@@ -40,7 +40,9 @@ export async function appendWebStage(amk: AccountMasterKey, view: WebStructure, 
       view.order = event
       return
     }
-    if (view.order?.stage_ids?.length === ids.length) {
+    if (!view.order || view.order.stage_ids?.length === ids.length) {
+      // Desktop captures all initial stages before publishing one complete order.
+      if (!view.order && view.stages.some(stage => stage.header.device_id !== h.device_id)) invalid()
       if (!event.stage_ids || event.stage_ids.length !== ids.length
         || view.stages.some(stage => canonical(event.stage_heads?.[stage.header.entity_id]) !== canonical([stage.header.event_id]))) invalid()
       view.stages = orderedStages(view, event.stage_ids)

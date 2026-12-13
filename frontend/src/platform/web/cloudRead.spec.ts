@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { encryptObjectBytes } from '@/crypto'
+import { encodeNoteSyncPlaintext } from '@/cloud/noteSyncCodec'
 import { sealWebStage } from './webStructure'
 import { sealStructuralEvent } from '@/cloud/stageCodec'
 import { encodeBase64Url } from '@/api/base64url'
@@ -163,4 +165,33 @@ it('opens verified Web metadata beside an unpublished native project and a Deskt
   expect(updated.linearAccount).toBeUndefined()
   rows[1]!.event.device_id = crypto.randomUUID()
   await expect(read('recovery')).rejects.toThrow()
+})
+
+it('opens an authenticated Desktop note cohort preceding metadata and rejects incomplete or altered captures', async () => {
+  const h = base.header
+  const header = { event_id: crypto.randomUUID(), entity_id: 'first', project_id: h.project_id, entity_type: 'note' as const,
+    operation: 'upsert' as const, updated_at: h.updated_at, deleted_at: null, revision: 1 }
+  const bytes = encodeNoteSyncPlaintext({ version: 1, mutation: 'create', header: { ...header, parent_event_id: null },
+    note: { id: 'first', project_id: h.project_id, stage_id: null, source_type: 'project', source_map_id: null,
+      source_node_id: null, title: 'First', content: '', content_format: 'html', color: '', tags: [], pinned: false,
+      archived: false, metadata: {}, checklist: [], sort_order: 0, created_at: h.updated_at, updated_at: h.updated_at } })
+  const object = await encryptObjectBytes(amk, { userId: h.account_id, projectId: h.project_id, entityId: 'first', entityType: 'note' }, bytes)
+  rows = [{ event: { ...header, device_id: h.device_id, server_sequence: 1 }, object }, await item(base, 2)]
+  const binding = { project_id: h.project_id, bootstrap_id: h.bootstrap_id, origin_device_id: h.device_id,
+    state: 'active' as const, initial_event_count: 1, initial_max_server_sequence: 1 }
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue({ projects: [binding], current_cursor: 2 })
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: 2, has_more: false,
+    items: rows.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  const open = () => readBrowserCloudProject({ delivery: 'recovery', auth, deviceId: crypto.randomUUID(), projectId: h.project_id,
+    signal: new AbortController().signal, current: () => true, lease: { localAccountId: 'local', canonicalUserId: h.account_id,
+      authEpoch: auth.requireContext().authEpoch, keyEpoch: 1, keyContextId: 'key', isCurrent: () => true, use: async fn => fn(amk) } })
+  expect(await open()).toMatchObject({ nativeBootstrap: true, writerAuthorized: false, materials: { notes: [{ title: 'First' }] } })
+  binding.initial_max_server_sequence = 2
+  await expect(open()).rejects.toThrow()
+  binding.initial_max_server_sequence = 1
+  object.ciphertext[0]! ^= 1
+  await expect(open()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
 })

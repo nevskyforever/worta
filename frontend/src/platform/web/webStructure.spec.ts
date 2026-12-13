@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
+import { sealStructuralEvent } from '@/cloud/stageCodec'
 import { generateAccountMasterKey } from '@/crypto'
 import { openProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
@@ -43,6 +44,16 @@ it('authenticates the first stage, its exact order and its metadata dependency',
   for (const [i, record] of next.items.entries()) {
     await appendWebStage(amk, view, project.header, { ...record.event, device_id: device, server_sequence: 5 + i }, record.object)
   }
+  const desktop: WebStructure = { stages: [], order: null }
+  await appendWebStage(amk, desktop, project.header, row(1), items[1]!.object)
+  const secondStage = next.items[0]!
+  await appendWebStage(amk, desktop, project.header, { ...secondStage.event, device_id: device, server_sequence: 4 }, secondStage.object)
+  await expect(appendWebStage(amk, desktop, project.header, row(2), items[2]!.object)).rejects.toThrow()
+  const capture = await sealStructuralEvent(amk, { ...view.order!, header: {
+    ...view.order!.header, revision: 1, generation: 1, parent_event_ids: [], operation: 'create',
+  } })
+  await appendWebStage(amk, desktop, project.header, { ...row(2), event_id: view.order!.header.event_id, server_sequence: 5 }, capture)
+  expect(desktop.order?.stage_ids).toEqual([edit.stageId, second])
   await expect(sealWebOrder(amk, device, project.header, view, [second, second])).rejects.toThrow()
   const order = await sealWebOrder(amk, device, project.header, view, [second, edit.stageId])
   const apply = () => appendWebStage(amk, view, project.header,
