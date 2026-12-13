@@ -1,6 +1,7 @@
 """C18 mode-3 opaque project and account transport with one shared sequence."""
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 from contextlib import contextmanager
 from threading import BoundedSemaphore, Lock
@@ -234,6 +235,7 @@ async def workspace_push(http_request: Request,
                          cover_version: int | None = Query(default=None),
                          structure_version: int | None = Query(default=None),
                          material_version: int | None = Query(default=None),
+                         map_parent: list[UUID | Literal['new']] | None = Query(default=None),
                          workspace_bootstrap: UUID | None = Query(default=None),
                          workspace_parent: UUID | None = Query(default=None),
                          order_parent: UUID | None = Query(default=None),
@@ -247,6 +249,7 @@ async def workspace_push(http_request: Request,
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Unsupported material version.', 422))
     return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent), order_parent=order_parent,
                        reward_parent=reward_parent, workspace_progress=progress_version == 1, progress_parent=progress_parent,
+                       map_parents=None if map_parent is None else [None if v == 'new' else v for v in map_parent],
                        material=material_version == 1, structure=structure_version == 1,
                        workspace_cover=cover_version == 2, workspace_bootstrap=workspace_bootstrap)
 
@@ -259,6 +262,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
                 workspace_cover: bool = False, material: bool = False, structure: bool = False, workspace_bootstrap: UUID | None = None,
                 reward_parent: UUID | None = None, workspace_progress: bool = False, progress_parent: UUID | None = None,
                 order_parent: UUID | None = None,
+                map_parents: list[UUID | None] | None = None,
                 workspace: tuple[int, int, UUID | None] | None = None) -> V3EncryptedSyncPushResponse:
     body = await _read_encrypted_push_body(http_request)
     try:
@@ -270,7 +274,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
             SyncService().push_encrypted, session, current.user.id, request.device_id,
             request.items, transport_version=3, web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
             web_stage=web_stage, reward_parent=reward_parent, workspace_progress=workspace_progress, progress_parent=progress_parent,
-            workspace_cover=workspace_cover, workspace_bootstrap=workspace_bootstrap, order_parent=order_parent, workspace=workspace, material=material, structure=structure,
+            workspace_cover=workspace_cover, workspace_bootstrap=workspace_bootstrap, order_parent=order_parent, map_parents=map_parents, workspace=workspace, material=material, structure=structure,
         )
     except SyncProtocolError as error:
         raise _error(error) from None

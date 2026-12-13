@@ -263,7 +263,7 @@ export const encryptedSyncV3Api = {
       || row.duplicate !== result.results[0]!.duplicate)) fail()
   },
   async pushWorkspace(token: string, deviceId: string, items: readonly V3MetadataPushItem[],
-    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; cover?: boolean; orderParent?: string; progressParent?: string | null }, signal: AbortSignal): Promise<V3PushResponse> {
+    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; cover?: boolean; orderParent?: string; progressParent?: string | null; mapParents?: (string | null)[] }, signal: AbortSignal): Promise<V3PushResponse> {
     const { cursor, epoch, parentId } = snapshot
     const first = items[0]?.event ?? fail()
     if (!safe(cursor, 0) || !safe(epoch, 0) || (parentId !== null && !UUID.test(parentId))) fail()
@@ -277,7 +277,12 @@ export const encryptedSyncV3Api = {
       && items[1]?.event.entity_type === 'stage' && items[2]?.event.entity_type === 'stage_order'
       && items[1].event.revision === 1 && (items[2].event.revision === 1) === !snapshot.orderParent
       && items.slice(1).every(item => item.event.project_id === first.project_id)
-    if (items.length !== (initial ? 3 : pair ? 2 : standalone ? 0 : 1) + Number(progress) || pair && (items[1]?.event.entity_type !== 'stage_order'
+    const parents = snapshot.mapParents
+    if (parents && (parentId !== null || progress || items.length < 2 || parents.length !== items.length
+      || new Set(items.map(item => item.event.entity_id)).size !== items.length
+      || items.some(({ event }, i) => event.entity_type !== 'map' || event.project_id !== first.project_id
+        || (event.revision === 1 ? parents[i] !== null : !UUID.test(parents[i] ?? ''))))) fail()
+    if (items.length !== (parents ? parents.length : initial ? 3 : pair ? 2 : standalone ? 0 : 1) + Number(progress) || pair && (items[1]?.event.entity_type !== 'stage_order'
       || items[1].event.project_id !== first.project_id)) fail()
     const family = first.entity_type
     const framed = family === 'map' || family === 'document' || family === 'note'
@@ -303,6 +308,7 @@ export const encryptedSyncV3Api = {
       if (snapshot.progressParent) query.set('progress_parent', snapshot.progressParent)
     }
     if (framed) query.set('material_version', '1')
+    for (const parent of parents ?? []) query.append('map_parent', parent ?? 'new')
     const ids = items.map(item => item.event.event_id)
     const result = parsePush(await apiRequest<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,
       { method: 'POST', headers: headers(token), rawBody, signal }), ids)

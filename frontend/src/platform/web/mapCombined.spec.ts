@@ -13,10 +13,10 @@ const map = { project_id:'p', event_id:'e', stage_id:'s', annotations:{}, data:{
 it('restores stable stage IDs and preserves separate drawings and floating items', () => {
   const view = combineMaps(project, stages, [map])
   expect(view.emptyCompleted).toBe(true)
-  expect(view.change(view.data)).toBeNull()
+  expect(view.changes(view.data)).toEqual([])
   const changed = structuredClone(view.data)
   changed.nodeData.children[0]!.children[0]!.topic = 'Revised'
-  const edit = view.change(changed)!
+  const edit = view.changes(changed)[0]!
   expect(edit.stageId).toBe('s')
   expect(edit.data.nodeData.topic).toBe('Original')
   expect(edit.data.nodeData.children[0]).toEqual({id:'one', topic:'Revised', children:[]})
@@ -25,16 +25,17 @@ it('restores stable stage IDs and preserves separate drawings and floating items
   expect(validateMap(edit.data, {}).size).toBe(0)
   expect(map.data.nodeData.children[0]?.topic).toBe('Start')
   changed.nodeData.topic = 'New'
-  expect(() => view.change(changed)).toThrow()
+  expect(view.changes(changed).map(edit => edit.stageId)).toEqual([null, 's'])
+  expect(view.changes(changed, changed)).toEqual([])
 })
 it('prevents loss of stage roots and edits to completed branches', () => {
   const view = combineMaps(project, stages, [map])
   const changed = structuredClone(view.data)
   changed.nodeData.topic = 'Revised'
-  expect(view.change(changed)?.data.nodeData.children).toEqual([])
+  expect(view.changes(changed)[0]?.data.nodeData.children).toEqual([])
   changed.nodeData.topic = 'Book'
   changed.nodeData.children[1]!.children.push({id:'new', topic:'Test', children:[]})
-  expect(() => view.change(changed)).toThrow()
+  expect(() => view.changes(changed)).toThrow()
   changed.nodeData.children.pop()
-  expect(() => view.change(changed)).toThrow()
+  expect(() => view.changes(changed)).toThrow()
 })

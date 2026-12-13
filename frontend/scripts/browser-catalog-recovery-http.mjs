@@ -946,13 +946,49 @@ try {
     await frame.locator('me-tpc').filter({hasText:'Второй этап'}).first().click()
     await page.keyboard.press('Tab')
     await frame.locator('#input-box').fill('Ветка этапа')
+    let mapWrites = 0
+    const countMapWrites = request => {
+      if (request.url().includes('/workspace/push?')) mapWrites++
+    }
+    page.on('request', countMapWrites)
+    await page.evaluate(() => {
+      const original = window.fetch
+      window.fetch = async (...args) => {
+        const response = await original(...args)
+        if (response.ok && response.url.includes('map_parent=')) {
+          window.fetch = original
+          throw new TypeError('Combined map response lost')
+        }
+        return response
+      }
+    })
     const stagePush = page.waitForResponse(r => r.url().includes('/workspace/push?'))
     await frame.locator('#input-box').press('Enter')
-    assert.ok((await stagePush).ok())
+    // Edit both owners within the same autosave debounce.
+    await frame.locator('me-root me-tpc').first().click()
+    await page.keyboard.press('Tab')
+    await frame.locator('#input-box').fill('Ветка проекта')
+    await frame.locator('#input-box').press('Enter')
+    const response = await stagePush
+    assert.ok(response.ok(), String(response.status()))
+    assert.equal(new URL(response.url()).searchParams.getAll('map_parent').length, 2)
+    const batch = response.request().postDataJSON().items
+    assert.deepEqual(batch.map(item => item.event.entity_type), ['map', 'map'])
+    assert.equal(batch[0].event.entity_id, 'project-map')
+    assert.match(batch[1].event.entity_id, /^stage-map-/)
+    assert.ok(!JSON.stringify(batch).includes('Ветка'))
+    await panel.locator('.mindmap-editor__error').waitFor()
+    await panel.locator('.mindmap-editor__actions button').last().click()
     await panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }).waitFor()
+    page.off('request', countMapWrites)
+    assert.equal(mapWrites, 1)
     await panel.locator('.stage-picker select').selectOption({label:'Второй этап'})
     await frame.locator('me-tpc').filter({hasText:'Ветка этапа'}).first().waitFor()
     assert.equal(await frame.locator('me-tpc').filter({hasText:'✅ Черновик'}).count(), 0)
+    assert.equal(await frame.locator('me-tpc').filter({hasText:'Ветка проекта'}).count(), 0)
+    await panel.locator('.stage-picker select').selectOption({index: 0})
+    for (const title of ['Ветка проекта', 'Ветка этапа'])
+      await frame.locator('me-tpc').filter({hasText:title}).first().waitFor()
   } else if (fixture.webCreate) {
     let { card, form, id } = await createProject()
     const secondName = 'Второй облачный черновик'

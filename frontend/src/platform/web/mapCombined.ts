@@ -99,16 +99,13 @@ export function combineMaps(project: JsonObject, stages: Stage[], maps: BrowserP
     return result
   }
 
-  // The scoped writer accepts one map per transaction. Reject a multi-owner
-  // edit before publishing any part of it.
-  function change(value: JsonObject, baseline: JsonObject = data) {
+  function changes(value: JsonObject, baseline: JsonObject = data) {
     const prior = split(baseline)
     const changed = [...split(value)].filter(([id, part]) => canonical(part) !== canonical(prior.get(id)))
-    if (changed.length > 1) invalid()
-    const edit = changed[0]
-    if (!edit) return null
-    if (stages.some(stage => stage.id === edit[0] && stage.status === 'завершен')) invalid()
-    return { stageId: edit[0], data: edit[1] }
+    return changed.map(([stageId, data]) => {
+      if (stages.some(stage => stage.id === stageId && stage.status === 'завершен')) invalid()
+      return { stageId, data }
+    })
   }
-  return { data, emptyCompleted, change }
+  return { data, emptyCompleted, changes }
 }

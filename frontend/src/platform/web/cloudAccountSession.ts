@@ -590,15 +590,20 @@ export class BrowserCloudAccountSession {
     return result
   }
 
-  async saveWebMaterial(edit: MaterialEdit, signal: AbortSignal) {
+  async saveWebMaterial(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map'}>[] = []) {
     const operation = this.unlockedSync(signal)
-    edit = structuredClone(edit)
-    const current = await this.readCloudProject(edit.projectId, operation.signal, 'recovery')
-    const confirmed = (read: BrowserCloudProjectRead) => {
+    const edits = structuredClone([first, ...extra])
+    const { projectId, cursor, kind } = edits[0]!
+    if (edits.length > 1 && (kind !== 'map' || edits.length > 100 ||
+        new Set(edits.map(edit => edit.stageId)).size !== edits.length ||
+        edits.some(edit => edit.projectId !== projectId || edit.kind !== kind || edit.cursor !== cursor)))
+      throw new BrowserCloudReadError('server_changed')
+    const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
+    const confirmed = (read: BrowserCloudProjectRead) => read.cursor === cursor + edits.length && edits.every((edit, index) => {
       const view = read.materials
       const head = view?.heads.find(row => row.event_id === edit.eventId)
       if (!view || !head || head.device_id !== operation.scope.deviceId || head.entity_type !== edit.kind
-        || head.server_sequence !== edit.cursor + 1 || read.cursor !== head.server_sequence) return false
+        || head.server_sequence !== cursor + index + 1) return false
       if (edit.kind === 'document') {
         const doc = view.documents.find(value => value.id === head.entity_id)
         return doc?.stage_id === edit.stageId && doc.title === edit.title && replaySame(doc.content_json, edit.content)
@@ -615,17 +620,36 @@ export class BrowserCloudAccountSession {
         && note.id === edit.noteId && note.title === edit.title
         && note.content === edit.content && note.pinned === edit.pinned && replaySame(note.tags, edit.tags)
         && replaySame(note.checklist, edit.checklist)
-    }
+    })
     operation.check()
     if (confirmed(current)) return current
-    if (!current.planHead || current.cursor !== edit.cursor || edit.cursor >= ONLINE_EVENT_LIMIT
-      || !(await this.materialCapabilities(operation.signal))[edit.kind]) throw new BrowserCloudReadError('server_changed')
-    const {item, parentId} = await operation.lease.use(amk => sealWebMaterial(operation.scope, current, edit, amk))
+    if (!current.planHead || current.cursor !== cursor || cursor + edits.length > ONLINE_EVENT_LIMIT
+      || !(await this.materialCapabilities(operation.signal))[kind]) throw new BrowserCloudReadError('server_changed')
+    const batch: Awaited<ReturnType<typeof sealWebMaterial>>[] = []
+    const noteIds = new Set<string>()
     try {
-      const pin = { cursor: edit.cursor, epoch: current.planHead.epoch, parentId }
-      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [item], pin, operation.signal))
-    } finally { item.object.nonce.fill(0); item.object.ciphertext.fill(0) }
-    const verified = await this.readCloudProject(edit.projectId, operation.signal, 'recovery')
+      for (const edit of edits) {
+        if (edit.kind === 'map' && edits.length > 1) {
+          if (!edit.annotations || current.structure?.stages.some(stage =>
+            stage.header.entity_id === edit.stageId && stage.stage?.status === 'завершен'))
+            throw new BrowserCloudReadError('server_changed')
+          for (const value of Object.values(edit.annotations)) {
+            const id = (value as { note_id: string }).note_id
+            if (noteIds.has(id)) throw new BrowserCloudReadError('server_changed')
+            noteIds.add(id)
+          }
+        }
+        batch.push(await operation.lease.use(amk => sealWebMaterial(operation.scope, current, edit, amk)))
+      }
+      const pin = { cursor, epoch: current.planHead.epoch,
+        parentId: batch.length === 1 ? batch[0]!.parentId : null,
+        mapParents: batch.length > 1 ? batch.map(row => row.parentId) : undefined }
+      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId,
+        batch.map(row => row.item), pin, operation.signal))
+    } finally {
+      for (const {item} of batch) { item.object.nonce.fill(0); item.object.ciphertext.fill(0) }
+    }
+    const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
     operation.check()
     if (!confirmed(verified)) throw new BrowserCloudReadError('server_changed')
     return verified

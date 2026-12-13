@@ -477,7 +477,9 @@ const blankMap = computed(() => ({ nodeData: { id: crypto.randomUUID(),
   topic: selectedStageInfo.value?.name ?? recovery.value?.project.name ?? '', children: [] } }))
 const mapEventId = computed(() => {
   if (!recovery.value || !canEditMap.value) return null
-  return { cursor: recovery.value.cursor, stageId: selectedStage.value, eventId: crypto.randomUUID() }
+  // Retain the whole batch identity until this snapshot or owner changes.
+  // A retry after a lost response must verify every committed event.
+  return { cursor: recovery.value.cursor, stageId: selectedStage.value, attempts: new Map<string | null, { eventId: string; createdAt: string }>() }
 })
 const inlineDocument = computed<Extract<MaterialEdit, {kind: 'document'}> | null>(() => {
   if (!props.workspace || !showTexts.value || needsDocumentStage.value || !writable.value.document || !recovery.value) return null
@@ -492,12 +494,21 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   const map = projectMap.value!
   const event = mapEventId.value
   const payload = cloudMapForSave(data, map.data)
-  const change = combinedMap.value ? combinedMap.value.change(payload, baseline && cloudMapForSave(baseline, map.data)) : { stageId: event.stageId, data: payload }
-  if (!change) return { ...map, data }
-  const owner = recovery.value.maps.find(item => item.stage_id === change.stageId)
-  const annotations = await mapAnnotationsForSave(change.data, owner?.annotations)
-  if (event !== mapEventId.value) return refuseMapWrite()
-  const saved = await publish({ kind: 'map', projectId: props.projectId, ...event, ...change, annotations })
+  const changes = combinedMap.value ? combinedMap.value.changes(payload, baseline && cloudMapForSave(baseline, map.data))
+    : [{ stageId: event.stageId, data: payload }]
+  if (!changes.length) return { ...map, data }
+  if (changes.length > 1 && !result.value?.planHead) return refuseMapWrite()
+  const maps = recovery.value.maps
+  const edits: Extract<MaterialEdit, {kind: 'map'}>[] = []
+  for (const change of changes) {
+    const owner = maps.find(item => item.stage_id === change.stageId)
+    const attempt = event.attempts.get(change.stageId) ?? { eventId: crypto.randomUUID(), createdAt: new Date().toISOString() }
+    event.attempts.set(change.stageId, attempt)
+    const annotations = await mapAnnotationsForSave(change.data, owner?.annotations, attempt.createdAt)
+    if (event !== mapEventId.value) return refuseMapWrite()
+    edits.push({ kind: 'map', projectId: props.projectId, cursor: event.cursor, eventId: attempt.eventId, ...change, annotations })
+  }
+  const saved = await publish(edits[0]!, edits.slice(1))
   if (!saved) throw new Error(t('Не удалось сохранить изменения.'))
   return { ...map, data }
 }
@@ -516,14 +527,14 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'start', quantit
     if (!signal.aborted) tradeFailed.value = true
   } finally { publishing.value = false }
 }
-async function publish(edit: MaterialEdit) {
+async function publish(edit: MaterialEdit, extra: Extract<MaterialEdit, {kind: 'map'}>[] = []) {
   if (!controller || controller.signal.aborted || publishing.value || (edit.kind !== 'map' && (editing.value ?? inlineDocument.value)?.eventId !== edit.eventId)) return
   const signal = controller.signal
   publishing.value = true
   failed.value = false
   try {
     if (result.value?.planHead) {
-      const updated = await props.session.saveWebMaterial(edit, signal)
+      const updated = await props.session.saveWebMaterial(edit, signal, extra)
       if (signal.aborted || props.session.status !== 'unlocked') return
       displayWebProject(updated)
       emit('updated', updated)

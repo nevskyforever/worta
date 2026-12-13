@@ -6,8 +6,8 @@ import type { BrowserProjectMap } from './mapApply'
 type Annotation = Pick<ProjectNote, 'title'|'color'|'tags'|'checklist'|'pinned'|'archived'|'sort_order'|'created_at'|'metadata'> & { note_id: string }
 
 // Same stable identity as Desktop mindmap::linked_note_id. Keep imported identities intact.
-export async function mapAnnotationsForSave(data: unknown, prior: Record<string, unknown> = {}) {
-  const created_at = canonicalizeSyncTimestamp(new Date().toISOString())
+export async function mapAnnotationsForSave(data: unknown, prior: Record<string, unknown> = {}, createdAt = new Date().toISOString()) {
+  const created_at = canonicalizeSyncTimestamp(createdAt)
   const entries = []
   for (const id of mapNoteTexts(data).keys()) {
     if (Object.hasOwn(prior, id)) {

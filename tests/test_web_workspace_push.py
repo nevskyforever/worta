@@ -224,3 +224,31 @@ def test_desktop_plan_requires_origin_genesis_and_current_parent(cloud_client):
     assert send(dict(update, revision=3), 1, sender=browser, **scope).status_code == 409
     assert send(update, 1, sender=browser, **scope).status_code == 200
     assert send(update, 1, sender=browser, **scope).json()['results'][0]['duplicate']
+
+
+def test_combined_map_parents_are_checked_atomically(cloud_client):
+    client, headers, device, api, _, send = workspace_sender(cloud_client)
+    first, second = [_event(entity_type='map', entity_id=owner, operation='event')
+                     for owner in ('project-map', 'stage-map-' + 'a' * 64)]
+    browser = str(uuid4())
+    params = dict(sender=browser, material_version=1, map_parent=['new', 'new'])
+    assert send(first, 0, second, **params).status_code == 409
+    assert client.put(api + 'note-reader-capabilities', headers=headers, json=capabilities(device)).status_code == 204
+    assert client.put(api + 'map-reader-capabilities', headers=headers, json=map_capabilities(device)).status_code == 204
+    support(client, headers, device)
+    assert send(first, 0, second, sender=browser, material_version=1).status_code == 422
+    assert send(first, 0, second, **dict(params, map_parent=['new'])).status_code == 422
+    assert send(first, 0, dict(second, project_id='other'), **params).status_code == 422
+    assert send(first, 0, dict(second, entity_id='project-map'), **params).status_code == 422
+    assert send(first, 0, _event(operation='event'), **params).status_code == 422
+    assert send(first, 0, second, **dict(params, map_parent=['new', str(uuid4())])).status_code == 409
+    accepted = send(first, 0, second, **params)
+    assert accepted.status_code == 200, accepted.text
+    assert [r['server_sequence'] for r in accepted.json()['results']] == [1, 2]
+    assert all(r['duplicate'] for r in send(first, 0, second, **params).json()['results'])
+    updates = [dict(row, event_id=str(uuid4()), revision=2) for row in (first, second)]
+    assert send(first, 2, updates[1], **params).status_code == 409
+    params['map_parent'] = [first['event_id'], str(uuid4())]
+    assert send(updates[0], 2, updates[1], **params).status_code == 409
+    params['map_parent'][1] = second['event_id']
+    assert send(updates[0], 2, updates[1], **params).status_code == 200

@@ -817,6 +817,7 @@ class SyncService:
                        reward_parent: object | None = None, workspace_progress: bool = False, progress_parent: object | None = None,
                        workspace_cover: bool = False, material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
                        order_parent: object | None = None,
+                       map_parents: list[object | None] | None = None,
                        workspace: tuple[int, int, object | None] | None = None,
                        web_progress: tuple[int, int, object] | None = None,
                        web_document: tuple[int, int, object | None] | None = None,
@@ -836,7 +837,16 @@ class SyncService:
                              or items[0].event.operation != 'upsert' or items[0].event.revision != 1
                              or items[0].event.entity_id != items[0].event.project_id):
                 raise SyncProtocolError('workspace_scope_invalid', 'Expected a project bootstrap.', 422)
-            if material and (workspace is None or len(items) != 1
+            # Each map in the combined drawing keeps its own revision and parent.
+            # The ordinary workspace transaction pins the snapshot and reader gates.
+            if map_parents is not None:
+                if (not material or not workspace or workspace[2] is not None or structure or workspace_progress
+                        or not 2 <= len(items) <= 100 or len(map_parents) != len(items)
+                        or any(row.event.entity_type != 'map' or row.event.operation != 'event'
+                               or row.event.project_id != items[0].event.project_id for row in items)
+                        or len({row.event.entity_id for row in items}) != len(items)):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Invalid combined map batch.', 422)
+            elif material and (workspace is None or len(items) != 1
                              or items[0].event.entity_type not in ('document', 'map', 'note')
                              or items[0].event.operation != 'event'):
                 raise SyncProtocolError('workspace_scope_invalid', 'Expected one encrypted material.', 422)
@@ -903,10 +913,10 @@ class SyncService:
             if workspace is not None:
                 standalone_progress = workspace_progress and not edit_items
                 if (transport_version != 3 or metadata_cover or web_progress is not None
-                        or not (first_stage or standalone_progress or len(edit_items) in (1, 2))):
+                        or not (map_parents is not None or first_stage or standalone_progress or len(edit_items) in (1, 2))):
                     raise SyncProtocolError('workspace_scope_invalid', 'Expected one workspace edit.', 422)
             creates_stage = False
-            if workspace is not None and edit_items:
+            if workspace is not None and edit_items and map_parents is None:
                 event = edit_items[0].event
                 creates_stage = event.entity_type == 'stage' and event.revision == 1
                 if creates_stage != (len(edit_items) == 2) or (creates_stage and (
@@ -1043,7 +1053,7 @@ class SyncService:
                 if web_stage is not None:
                     self._check_web_stage(session, user_id, state, items, web_stage)
                 results: list[SyncPushResult] = []
-                for item in items:
+                for index, item in enumerate(items):
                     event = item.event
                     existing = self._sync.event(session, user_id, event.event_id)
                     if existing is not None:
@@ -1102,6 +1112,8 @@ class SyncService:
                         # A stage creation and its order share one snapshot. The
                         # supplied parent in that case belongs to the order.
                         parent_id = None if creates_stage and event.entity_type == 'stage' else workspace[2]
+                        if map_parents is not None:
+                            parent_id = map_parents[index]
                         if project is None or project.bootstrap_state != 'active':
                             raise SyncProtocolError('cloud_project_not_enabled', 'Cloud project is not active.', 409)
                         if structure and event.entity_type == 'project_metadata':

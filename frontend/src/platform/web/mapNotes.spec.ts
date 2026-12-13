@@ -14,7 +14,9 @@ it('keeps one Desktop identity across both representations and repairs reference
     summaries: [{ id: 's', parent: 'branch', start: 0, end: 1, label: '' }],
     arrows: [{ id: 'a', from: 'sticky', to: 'root' }],
   }
-  const annotations = await mapAnnotationsForSave(data)
+  const createdAt = '2026-12-13T04:05:06.000Z'
+  const annotations = await mapAnnotationsForSave(data, {}, createdAt)
+  expect(await mapAnnotationsForSave(data, {}, createdAt)).toEqual(annotations)
   const map = { project_id: 'p', event_id: 'e', stage_id: 'stage', data, annotations }
   expect(mapCards(map)).toMatchObject([{ id: 'mindmap-964a9431ff491fd7e0d7436ea1ed', content: 'Draft', stage_id: 'stage' }])
   const changed = patchMapNote(map, 'sticky', {content: 'Edited', pinned: true}, {})

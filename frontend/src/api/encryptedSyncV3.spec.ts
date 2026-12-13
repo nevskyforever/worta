@@ -183,3 +183,27 @@ it('pins a stage creation to the order snapshot and checks both receipt sequence
     await expect(send()).rejects.toThrow()
   } finally { fetch.mockRestore() }
 })
+
+it('binds combined map owners to ordered parents and verifies every receipt', async () => {
+  const { device_id, server_sequence, ...base } = descriptor
+  const rows = ['project-map', 'stage-map-' + 'a'.repeat(64)].map((entity_id, index) => ({
+    event: {...base, entity_id, entity_type: 'map' as const, operation: 'event' as const,
+      revision: 2 - index, event_id: crypto.randomUUID()}, object,
+  }))
+  const results = rows.map(({event}, index) => ({event_id: event.event_id, server_sequence: index + 2, duplicate: false}))
+  const reply = {protocol_version: 3, encrypted_sync_version: 3, current_cursor: 3, results}
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify(reply)))
+    .mockResolvedValueOnce(new Response(JSON.stringify({...reply, results: [results[0], {...results[1], duplicate: true}]})))
+  try {
+    const send = (mapParents: (string | null)[], items = rows) => encryptedSyncV3Api.pushWorkspace('token', device_id, items,
+      {cursor: server_sequence, epoch: 2, parentId: null, mapParents}, new AbortController().signal)
+    await expect(send([EVENT])).rejects.toThrow()
+    await expect(send([null, EVENT])).rejects.toThrow()
+    await expect(send([EVENT, null], [rows[0]!, {...rows[1]!, event: {...rows[1]!.event, project_id: 'other'}}])).rejects.toThrow()
+    expect(fetch).not.toHaveBeenCalled()
+    await expect(send([EVENT, null])).resolves.toEqual(reply)
+    const query = new URL(String(fetch.mock.calls[0]?.[0]), 'https://test.invalid').searchParams
+    expect(query.getAll('map_parent')).toEqual([EVENT, 'new'])
+    await expect(send([EVENT, null])).rejects.toThrow()
+  } finally { fetch.mockRestore() }
+})
