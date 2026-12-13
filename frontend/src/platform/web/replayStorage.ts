@@ -219,62 +219,77 @@ class BrowserReplayStorage {
     }
   }
 
-  async publishMaterial(auth: NormalUserAuthRuntime, keys: RuntimeKeyContext, edit: MaterialEdit) {
+  async publishMaterial(auth: NormalUserAuthRuntime, keys: RuntimeKeyContext, edit: MaterialEdit, extra: MaterialEdit[] = []) {
+    const edits = [edit, ...extra]
+    if (extra.length && (edits.length > 100 || new Set(edits.map(e => e.stageId)).size !== edits.length
+      || new Set(edits.map(e => e.eventId)).size !== edits.length
+      || edits.some(e => e.projectId !== edit.projectId || e.cursor !== edit.cursor || e.kind !== 'map' || !e.annotations)))
+      throw new BrowserPersistenceError('conflicting_record')
     const context = auth.requireContext(), lease = keys.leaseForAccount(this.scope.accountId)
     const current = () => !this.signal.aborted && auth.isCurrent(context) && !!lease?.isCurrent()
     const snapshot = await this.read(), manifest = snapshot.manifest
     if (!lease || context.userId !== this.scope.canonicalUserId || !current() || !manifest
       || manifest.phase !== 'received' || manifest.applied_cursor !== edit.cursor || manifest.receive_cursor !== edit.cursor)
       throw new BrowserPersistenceError('stale_authority')
-    const pending = (snapshot.author?.out as BrowserOutboxRecord[] ?? []).filter(item =>
-      !snapshot.rows.some(row => row.event_id === item.event_id))
-    if (pending.length > 1 || pending.length && pending[0]!.event_id !== edit.eventId)
-      throw new BrowserPersistenceError('writer_busy')
     const gate = await auth.authorized(token => encryptedSyncV3Api.materialCapabilities(token, this.signal))
     if (!current() || !gate.value[edit.kind]) throw new BrowserPersistenceError('unsupported_local_source')
-    let item = pending[0]
-    if (!item) {
-      const raw = await lease.use(amk => sealMaterial(this.scope, snapshot, edit, amk, current))
+    let pending = (snapshot.author?.out as BrowserOutboxRecord[] ?? []).filter(item =>
+      !snapshot.rows.some(row => row.event_id === item.event_id)).sort((a,b) => a.local_ordinal - b.local_ordinal)
+    if (!pending.length) {
+      const bodies = await lease.use(amk => Promise.all(edits.map(e => sealMaterial(this.scope, snapshot, e, amk, current))))
       const queue = new BrowserSyncDurability(this.publicationTransaction(snapshot, current))
-      item = (await queue.enqueue(this.scope, [raw]))[0]?.item
+      pending = (await queue.enqueue(this.scope, bodies)).map(value => value.item)
     }
-    if (!item || !current()) throw new BrowserPersistenceError('closed')
-    const staged = await this.read(), wire = decodeMaterial(item.raw_body, this.scope)
-    if (wire.event.entity_type !== edit.kind || wire.event.project_id !== edit.projectId
-      || wire.event.event_id !== edit.eventId || !staged.author?.out.some(row => replaySame(row, item)))
-      throw new BrowserPersistenceError('stale_authority')
-    const parentId = await lease.use(async amk => {
-      const event = await openBrowserCanonicalObject(amk, { accountId: this.scope.canonicalUserId,
-        projectId: edit.projectId, entityId: wire.event.entity_id, entityType: edit.kind, eventId: edit.eventId },
-      wire.object) as DocumentEvent | MapEvent | import('@/cloud/contentNoteCodec').ContentNoteEvent
-      if ('event' in event || edit.kind === 'note') {
-        if (!('event' in event) || edit.kind !== 'note' || event.event.version !== 1 || event.event.mutation === 'delete'
-          || event.device_id !== this.scope.deviceId || event.event.note.id !== edit.noteId || event.event.note.stage_id !== edit.stageId
-          || event.event.note.pinned !== edit.pinned || !replaySame(event.event.note.tags, edit.tags)
-          || !replaySame(event.event.note.checklist, edit.checklist)
-          || event.event.note.title !== edit.title || event.event.note.content !== edit.content
-          || event.event.mutation !== (edit.create ? 'create' : 'update')) throw new BrowserPersistenceError('conflicting_record')
-        return event.event.header.parent_event_id
-      }
-      const h = event.header
-      if (h.device_id !== this.scope.deviceId || h.stage_id !== edit.stageId || h.revision !== wire.event.revision
-        || h.updated_at !== wire.event.updated_at || event.mutation !== 'upsert'
-        || (edit.kind === 'document' ? !('document' in event) || event.document?.title !== edit.title
-          || !replaySame(event.document.content_json, edit.content) : !('map' in event) || !replaySame(event.map?.data, edit.data)))
-        throw new BrowserPersistenceError('conflicting_record')
-      return h.parents[0] ?? null
-    })
-    if (item.state === 'accepted') return
+    if (pending.length !== edits.length || pending.some((item, i) => item.event_id !== edits[i]!.eventId))
+      throw new BrowserPersistenceError('writer_busy')
+    const staged = await this.read()
+    const wires = pending.map(item => decodeMaterial(item.raw_body, this.scope))
+    const parents = []
+    for (const [index, edit] of edits.entries()) {
+      const wire = wires[index]!, item = pending[index]!
+      if (wire.event.entity_type !== edit.kind || wire.event.project_id !== edit.projectId
+        || wire.event.event_id !== edit.eventId || !staged.author?.out.some(row => replaySame(row, item)))
+        throw new BrowserPersistenceError('stale_authority')
+      const parentId = await lease.use(async amk => {
+        const event = await openBrowserCanonicalObject(amk, { accountId: this.scope.canonicalUserId,
+          projectId: edit.projectId, entityId: wire.event.entity_id, entityType: edit.kind, eventId: edit.eventId },
+        wire.object) as DocumentEvent | MapEvent | import('@/cloud/contentNoteCodec').ContentNoteEvent
+        if ('event' in event || edit.kind === 'note') {
+          if (!('event' in event) || edit.kind !== 'note' || event.event.version !== 1 || event.event.mutation === 'delete'
+            || event.device_id !== this.scope.deviceId || event.event.note.id !== edit.noteId || event.event.note.stage_id !== edit.stageId
+            || event.event.note.pinned !== edit.pinned || !replaySame(event.event.note.tags, edit.tags)
+            || !replaySame(event.event.note.checklist, edit.checklist)
+            || event.event.note.title !== edit.title || event.event.note.content !== edit.content
+            || event.event.mutation !== (edit.create ? 'create' : 'update')) throw new BrowserPersistenceError('conflicting_record')
+          return event.event.header.parent_event_id
+        }
+        const h = event.header
+        if (h.device_id !== this.scope.deviceId || h.stage_id !== edit.stageId || h.revision !== wire.event.revision
+          || h.updated_at !== wire.event.updated_at || event.mutation !== 'upsert'
+          || (edit.kind === 'document' ? !('document' in event) || event.document?.title !== edit.title
+            || !replaySame(event.document.content_json, edit.content) : !('map' in event) || !replaySame(event.map?.data, edit.data)
+            || edit.annotations && !replaySame(event.map?.annotations, edit.annotations)))
+          throw new BrowserPersistenceError('conflicting_record')
+        return h.parents[0] ?? null
+      })
+      parents.push(parentId)
+    }
+    if (pending.every(item => item.state === 'accepted')) return
     if (!current() || !replaySame(await this.read(), staged)) throw new BrowserPersistenceError('stale_authority')
-    const pin = { cursor: edit.cursor, epoch: manifest.anchor.transport.cutover_epoch, parentId }
-    const response = await auth.authorized(token => encryptedSyncV3Api.pushWorkspace(token, this.scope.deviceId, [wire], pin, this.signal))
+    const pin = { cursor: edit.cursor, epoch: manifest.anchor.transport.cutover_epoch,
+      parentId: extra.length ? null : parents[0]!, mapParents: extra.length ? parents : undefined }
+    const response = await auth.authorized(token => encryptedSyncV3Api.pushWorkspace(token, this.scope.deviceId, wires, pin, this.signal))
       .catch(async error => {
         if (current() && error instanceof ApiError && error.status === 409
           && ['workspace_snapshot_changed', 'workspace_parent_changed'].includes(error.code))
-          await this.discardRejectedPublication(staged, item!, current)
+          for (const item of [...pending].reverse()) await this.discardRejectedPublication(await this.read(), item, current)
         throw error
       })
-    await new BrowserSyncDurability(this.publicationTransaction(staged, current)).commitUploadAcceptance(this.scope, item, response.value)
+    for (const [index, item] of pending.entries()) {
+      if (item.state === 'accepted') continue
+      const queue = new BrowserSyncDurability(this.publicationTransaction(await this.read(), current))
+      await queue.commitUploadAcceptance(this.scope, item, { ...response.value, results: [response.value.results[index]!] })
+    }
   }
 
   async publishProgress(auth: NormalUserAuthRuntime, keys: RuntimeKeyContext, expected: ReplaySnapshot, event: ProgressEvent) {

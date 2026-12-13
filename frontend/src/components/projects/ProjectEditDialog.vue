@@ -391,7 +391,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
 
         <ProjectSyncControl v-if="open" class="workspace-field--wide" :key="project.id" :project-id="project.id" :name="project.name" :disabled="submitting" />
         <p v-if="paused" class="workspace-field--wide">{{ t('Синхронизация приостановлена. Проект доступен только для чтения.') }}</p>
-        <div :inert="paused" style="display: contents">
+        <div :inert="paused" class="project-edit-fields">
         <label class="workspace-field workspace-field--wide" for="edit-project-name">
           <span>{{ t('Название') }}</span>
           <input id="edit-project-name" ref="nameInput" v-model="form.name" maxlength="300" autocomplete="off" />
@@ -526,3 +526,8 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
 </template>
 
 <style src="./workspaceDialog.css"></style>
+
+<style scoped>
+.project-edit-fields { display: contents; }
+.project-edit-fields[inert] > * { opacity: .65; }
+</style>

@@ -132,7 +132,7 @@ describe('CloudSyncSettingsCard', () => {
     expect(instance.setProjectPaused).toHaveBeenCalledWith(PROJECT,false)
     expect(toggle().element.checked).toBe(true)
     expect(wrapper.text()).toContain('Обмен изменениями завершён')
-    expect(wrapper.text()).toContain('Обмениваются поддерживаемые заметки проекта')
+    expect(wrapper.text()).toContain('Пауза действует только на выбранный проект')
     expect(wrapper.text()).not.toContain('Полностью синхронизировано')
     wrapper.unmount()
   })

@@ -8,8 +8,8 @@ import ProjectSyncControl from './ProjectSyncControl.vue'
 const props = defineProps<{
   projects: readonly T[]
   emptyMessage: string
+  loading?: boolean
   error?: string | null
-  warning?: string
   capacity: { used: number; limit: number } | null
 }>()
 const emit = defineEmits<{ open: []; close: []; import: [id: string] }>()
@@ -38,7 +38,7 @@ function show() {
       <header>
         <div>
           <h2 id="sync-selection-title">{{ t('Проекты облачной синхронизации') }}</h2>
-          <p role="status" data-testid="sync-capacity">{{ slotsLeft }}</p>
+          <p role="status" data-testid="sync-capacity">{{ loading ? t('Загружаем с сервера…') : slotsLeft }}</p>
         </div>
         <button type="button" class="workspace-dialog-close" autofocus :aria-label="t('Закрыть')" @click="dialog?.close()">
           <IonIcon :icon="closeOutline" aria-hidden="true" />
@@ -46,9 +46,9 @@ function show() {
       </header>
       <section v-if="opened" class="cloud-sync-card__projects">
         <p>{{ t('Пауза не удаляет данные и не освобождает место.') }}</p>
-        <p v-if="warning">{{ warning }}</p>
+        <p>{{ t('Пауза действует только на выбранный проект. Остальные подключённые проекты продолжают синхронизироваться.') }}</p>
         <p v-if="error" role="alert">{{ error }}</p>
-        <p v-if="projects.length === 0">{{ emptyMessage }}</p>
+        <p v-if="!loading && !error && projects.length === 0">{{ emptyMessage }}</p>
         <article v-for="project in projects" :key="project.projectId" class="cloud-project" :data-project-status="project.status">
           <ProjectSyncControl class="project-row" :project-id="project.projectId" :name="project.name ?? project.projectId" checkbox @import="$emit('import', project.projectId)">
             <div>
@@ -69,17 +69,18 @@ function show() {
 
 <style scoped>
 .project-picker { max-width: 100%; white-space: normal; }
-.sync-selection { margin: auto; padding: 0; width: min(44rem, 94vw); max-height: 88dvh; color: var(--nf-color-text); background: var(--nf-color-surface); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-3); }
+.sync-selection { margin: auto; padding: 0; width: min(44rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); color: var(--nf-color-text); background: var(--nf-color-surface); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-lg); box-shadow: 0 28px 80px rgb(20 30 27 / 25%); }
 .sync-selection[open] { display: flex; flex-direction: column; }
 .sync-selection::backdrop { background: rgb(0 0 0 / 46%); }
+.workspace-dialog-close { flex-shrink: 0; }
 header { flex: none; overflow-wrap: anywhere; display: flex; align-items: center; gap: var(--nf-space-3); }
 header { justify-content: space-between; padding: var(--nf-space-4); border-bottom: 1px solid var(--nf-color-border); }
-h2 { margin: 0 0 var(--nf-space-2); font-size: 1.4rem; }
+h2 { margin: 0 0 var(--nf-space-2); font-family: var(--nf-font-serif); font-size: clamp(1.55rem, 5vw, 2rem); }
 p { margin: 0; color: var(--nf-color-text-muted); }
 summary { cursor: pointer; color: var(--nf-color-primary); padding-block: .4rem; }
 header p { color: var(--nf-color-primary); font-weight: 600; }
 .cloud-sync-card__projects { min-height: 0; grid-auto-rows: max-content; overflow-y: auto; overscroll-behavior: contain; padding: var(--nf-space-4); display: grid; grid-template-columns: minmax(0,1fr); gap: var(--nf-space-3); }
-.cloud-project { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; gap: var(--nf-space-2); padding: var(--nf-space-3); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-2); }
+.cloud-project { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; gap: var(--nf-space-2); padding: var(--nf-space-3); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-sm); background: var(--nf-color-surface-raised); }
 .project-row div { min-width: 0; display: grid; gap: var(--nf-space-1); }
 .cloud-project small { overflow-wrap: anywhere; color: var(--nf-color-text-muted); }
 </style>

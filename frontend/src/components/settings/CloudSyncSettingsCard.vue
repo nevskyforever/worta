@@ -200,11 +200,8 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="settings-card cloud-sync-card" aria-labelledby="cloud-sync-title">
-    <AccountCatalogAuthorityPanel v-if="cloud.hasProvisionedKey && !cloud.busy" />
-    <GameAuthorityPanel v-if="cloud.hasProvisionedKey && !cloud.busy" />
     <div class="settings-card__heading">
-      <h2 id="cloud-sync-title">{{ t('Облачная синхронизация заметок') }}</h2>
-      <p>{{ t('Отдельный защищённый сеанс для заметок. Он не связан с фоновой синхронизацией документов.') }}</p>
+      <h2 id="cloud-sync-title">{{ t('Зашифрованное рабочее пространство') }}</h2>
     </div>
 
     <div class="cloud-sync-card__status" :data-status="cloud.status" role="status">
@@ -274,6 +271,15 @@ onBeforeUnmount(() => {
     </form>
 
     <template v-else-if="cloud.authenticated && cloud.hasProvisionedKey">
+      <div v-if="cloud.preferenceState === 'conflict'" class="cloud-sync-card__actions" role="alert">
+        <p>{{ t('Настройки различаются. Выберите, какие значения использовать для совпадающих полей.') }}</p>
+        <button type="button" class="nf-button nf-button--secondary" @click="cloud.syncPreferences('server')">{{ t('Загрузить настройки сервера') }}</button>
+        <button type="button" class="nf-button" @click="cloud.syncPreferences('local')">{{ t('Использовать настройки этого устройства') }}</button>
+      </div>
+      <div v-else-if="cloud.preferenceState === 'error'" class="cloud-sync-card__actions" role="alert">
+        <p>{{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}</p>
+        <button type="button" class="nf-button" @click="cloud.syncPreferences()">{{ t('Повторить') }}</button>
+      </div>
       <CloudAccountActions :busy="cloud.busy" @refresh="refreshProjects" @lock="lock" @logout="logout">
         <button v-if="cloud.canRunCycle && cloud.status !== 'syncing'" class="nf-button" type="button" :disabled="cloud.busy" @click="retry">
           <IonIcon :icon="syncOutline" aria-hidden="true" />
@@ -282,14 +288,8 @@ onBeforeUnmount(() => {
         <IonSpinner v-else-if="cloud.status === 'syncing'" name="crescent" :aria-label="t('Синхронизация заметок')" />
       </CloudAccountActions>
 
-      <div class="cloud-sync-card__scope-note">
-        <p>{{ t('Обмениваются поддерживаемые заметки проекта. Подключение настроек и этапов выполняется отдельно. Тексты, карты и остальные данные пока не передаются.') }}</p>
-        <p>{{ t('Пауза действует только на выбранный проект. Остальные подключённые проекты продолжают синхронизироваться.') }}</p>
-      </div>
-
       <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects" :capacity="cloud.projectCapacity"
         :error="localError || (cloud.errorMessage && t(cloud.errorMessage))"
-        :warning="t('Пауза действует только на выбранный проект. Остальные подключённые проекты продолжают синхронизироваться.')"
         @open="!cloud.busy && !cloud.registryRequests && cloud.status !== 'syncing' && refreshProjects()" @import="requestImport" @close="clearProjectConfirmations"
         :empty-message="t('Локальных и облачных проектов для подключения пока нет.')" v-slot="{ project }">
           <FriendlyStatus domain="project" :code="project.status" subsystem="projects" />
@@ -326,6 +326,8 @@ onBeforeUnmount(() => {
             <ProjectMetadataAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
           </template>
       </CloudProjectList>
+    <AccountCatalogAuthorityPanel v-if="cloud.hasProvisionedKey && !cloud.busy" />
+    <GameAuthorityPanel v-if="cloud.hasProvisionedKey && !cloud.busy" />
     </template>
     <div v-else-if="cloud.authenticated" class="cloud-sync-card__actions">
       <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
@@ -341,7 +343,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .cloud-sync-card { display: grid; gap: var(--nf-space-3); }
 .cloud-sync-card__status, .cloud-sync-card__warning { display: flex; gap: var(--nf-space-2); align-items: flex-start; }
-.cloud-sync-card__status p, .cloud-sync-card__warning, .cloud-sync-card__account, .cloud-sync-card__scope-note p, .cloud-project p { margin: 0; }
+.cloud-sync-card__status p, .cloud-sync-card__warning, .cloud-sync-card__account, .cloud-project p { margin: 0; }
 .cloud-sync-card__status { color: var(--nf-color-text-muted); }
 .cloud-sync-card__status svg, .cloud-sync-card__warning svg { flex: 0 0 auto; margin-top: .15rem; }
 .cloud-sync-card__warning { color: var(--nf-color-warning, #9a6500); line-height: 1.45; }
@@ -350,7 +352,6 @@ onBeforeUnmount(() => {
 .cloud-sync-card__form input, .cloud-sync-card__inline-form input { width: 100%; }
 .cloud-sync-card__actions { display: flex; flex-wrap: wrap; gap: var(--nf-space-2); align-items: center; }
 .cloud-sync-card__error { margin: 0; color: var(--nf-color-danger, #b42318); }
-.cloud-sync-card__scope-note { display: grid; gap: var(--nf-space-2); padding: var(--nf-space-3); border-left: 3px solid var(--nf-color-warning, #9a6500); background: var(--nf-color-canvas-muted); }
 .cloud-project__available { color: var(--nf-color-text-muted); }
 .cloud-sync-card__blockers { margin: 0; padding-left: 1.25rem; color: var(--nf-color-danger, #b42318); }
 </style>

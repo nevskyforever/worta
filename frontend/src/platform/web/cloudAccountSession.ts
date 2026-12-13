@@ -1,7 +1,8 @@
 import { BrowserDiagnostics } from '@/diagnostics/browser'
 import { Diagnostics } from '@/diagnostics/service'
 import { writingDate } from './writingDay'
-import {openPreferences, sealPreferences, type PreferenceSnapshot} from './webPreferences'
+import { readPreferences, writePreferences } from '@/cloud/sharedPreferences'
+import type { PreferenceSnapshot } from './webPreferences'
 import { catalogEditUnchanged, sealCatalogEdit, type CatalogEdit } from './webCatalog'
 import { encryptedCoversApi } from '@/api/encryptedCovers'
 import { encryptProjectCover } from '@/cloud/projectCoverCrypto'
@@ -284,41 +285,11 @@ export class BrowserCloudAccountSession {
   }
 
   async preferences(signal:AbortSignal): Promise<PreferenceSnapshot> {
-    const op = this.unlockedSync(signal)
-    const data = await op.request(token => encryptedSyncV3Api.preferences(token,op.signal))
-    if (!data) return {revision:0,values:{}}
-    const snapshot = await op.lease.use(amk => openPreferences(amk,op.scope.canonicalUserId,data.revision,data.object))
-    op.check()
-    return snapshot
+    return readPreferences({...this.unlockedSync(signal), changed: () => new BrowserCloudReadError('server_changed')})
   }
 
   async savePreferences(prior:PreferenceSnapshot, patch:PreferenceSnapshot['values'], signal:AbortSignal) {
-    const op = this.unlockedSync(signal)
-    const next = {revision:prior.revision+1, values:{...prior.values,...patch}}
-    const envelope = await op.lease.use(amk => sealPreferences(amk,op.scope.canonicalUserId,next))
-    try {
-      let uncertain: ApiError | undefined
-      try {
-        await op.request(token => encryptedSyncV3Api.savePreferences(token,next.revision,envelope,op.signal))
-      } catch (error) {
-        op.check()
-        if (!(error instanceof ApiError) || (error.status !== 0 && error.status < 500)) throw error
-        uncertain = error
-      }
-      // A transport failure can follow a committed PUT. Only accept this exact
-      // encrypted revision, even if another device saved identical values.
-      const current = await op.request(token => encryptedSyncV3Api.preferences(token,op.signal))
-      if (uncertain && (current?.revision ?? 0) === prior.revision) throw uncertain
-      if (!current || current.revision !== next.revision ||
-          !envelope.nonce.every((byte,i) => byte === current.object.nonce[i]) ||
-          !envelope.ciphertext.every((byte,i) => byte === current.object.ciphertext[i])) {
-        throw new BrowserCloudReadError('server_changed')
-      }
-      const verified = await op.lease.use(amk => openPreferences(amk,op.scope.canonicalUserId,current.revision,current.object))
-      op.check()
-      if (canonical(verified) !== canonical(next)) throw new BrowserCloudReadError('server_changed')
-      return verified
-    } finally { envelope.nonce.fill(0); envelope.ciphertext.fill(0) }
+    return writePreferences({...this.unlockedSync(signal), changed: () => new BrowserCloudReadError('server_changed')}, prior, patch)
   }
 
   private unlockedSync(signal?: AbortSignal) {
@@ -878,24 +849,39 @@ export class BrowserCloudAccountSession {
     return verified
   }
 
-  async saveMaterial(edit: MaterialEdit, signal: AbortSignal) {
+  async saveMaterial(edit: MaterialEdit, signal: AbortSignal, extra: MaterialEdit[] = []) {
     const operation = this.unlockedSync(signal), keys = this.keys!
     edit = structuredClone(edit)
+    extra = structuredClone(extra)
+    const edits = [edit, ...extra]
+    const noteIds = new Set<string>()
+    if (extra.length) {
+      for (const change of edits) {
+        if (change.kind !== 'map' || !change.annotations) throw new BrowserCloudReadError('unsupported_history')
+        for (const value of Object.values(change.annotations)) {
+          const id = (value as { note_id: string }).note_id
+          if (!id || noteIds.has(id)) throw new BrowserCloudReadError('server_changed')
+          noteIds.add(id)
+        }
+      }
+    }
     const current = () => { try { operation.check(); return true } catch { return false } }
     const storage = await openBrowserReplayStorage(operation.scope, operation.signal, current)
-    try { await storage.publishMaterial(this.auth, keys, edit) } finally { await storage.close() }
+    try { await storage.publishMaterial(this.auth, keys, edit, extra) } finally { await storage.close() }
     const result = await this.readRecoveryProject(edit.projectId, operation.signal)
     const verified = await openBrowserReplayStorage(operation.scope, operation.signal, current)
     try {
       const snapshot = await verified.read()
-      const row = snapshot.rows.find(value => value.event_id === edit.eventId)
-      if (!current() || !row || row.state !== (edit.kind === 'note' ? 'content_note_proven' : edit.kind + '_proven') || row.server_sequence !== edit.cursor + 1
-        || result.cursor !== snapshot.manifest?.applied_cursor || JSON.parse(row.wire_item).event.device_id !== operation.scope.deviceId)
-        throw new BrowserCloudReadError('unsupported_history')
+      for (const [index, edit] of edits.entries()) {
+        const row = snapshot.rows.find(value => value.event_id === edit.eventId)
+        if (!current() || !row || row.state !== (edit.kind === 'note' ? 'content_note_proven' : edit.kind + '_proven') || row.server_sequence !== edit.cursor + index + 1
+          || result.cursor !== snapshot.manifest?.applied_cursor || JSON.parse(row.wire_item).event.device_id !== operation.scope.deviceId)
+          throw new BrowserCloudReadError('unsupported_history')
+        if (edit.kind === 'map' && !result.maps.some(map => map.event_id === edit.eventId && map.stage_id === edit.stageId
+          && replaySame(map.data, edit.data) && (!edit.annotations || replaySame(map.annotations, edit.annotations))))
+          throw new BrowserCloudReadError('server_changed')
+      }
     } finally { await verified.close() }
-    if (edit.kind === 'map' && !result.maps.some(map => map.event_id === edit.eventId && map.stage_id === edit.stageId
-      && replaySame(map.data, edit.data) && (!edit.annotations || replaySame(map.annotations, edit.annotations))))
-      throw new BrowserCloudReadError('server_changed')
     return result
   }
 

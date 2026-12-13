@@ -508,6 +508,8 @@ async function newProject() {
   cloudCreateError.value = null
   planOpen.value = true
 }
+const selectionLoading = ref(false)
+const selectionFailed = ref(false)
 const cloudCatalogOpen = ref(false)
 const cloudCatalogBusy = ref(false)
 const cloudCatalogError = ref<string | null>(null)
@@ -545,6 +547,7 @@ function clearCloudCatalog(): void {
   cloudCatalogGeneration += 1
   cloudCatalogController?.abort()
   cloudCatalogController = null
+  selectionLoading.value = selectionFailed.value = false
   cloudProjects.value = null
   resourceSearch.value = { notes: '', maps: '' }
   covers.value = {}
@@ -589,6 +592,7 @@ async function loadCloudProjectMetadata(ids: string[], controller: AbortControll
 }
 
 async function loadCloudCatalog(): Promise<void> {
+  selectionLoading.value = selectionFailed.value = false
   initialDocument.value = undefined
   selectedCloudProject.value = null
   initialStage.value = undefined
@@ -885,11 +889,33 @@ watch(status, next => {
 const refreshingProjects = computed(() => cloudCatalogBusy.value || loadingEmptyCatalog.value
   || Object.values(cloudProjectMetadataLoading.value).some(Boolean))
 const pauseError = ref<string | null>(null)
-const projectRefreshError = computed(() => pauseError.value || cloudCatalogError.value || (cloudProjects.value?.cloud_project_ids
+// Refresh the quota and pause state without resetting the project behind Settings.
+async function refreshSelection() {
+  const signal = cloudCatalogController?.signal
+  if (!signal || signal.aborted || selectionLoading.value || syncChanging.value || status.value !== 'unlocked') return
+  const generation = cloudCatalogGeneration
+  selectionLoading.value = true
+  selectionFailed.value = false
+  try {
+    const next = await session.listCloudProjects(signal)
+    if (!signal.aborted && generation === cloudCatalogGeneration && session.status === 'unlocked') cloudProjects.value = next
+  } catch (reason) {
+    if (signal.aborted || generation !== cloudCatalogGeneration) return
+    if (reason instanceof StaleAuthContextError || (reason instanceof ApiError && reason.status === 401)) {
+      refresh()
+      clearCloudCatalog()
+      return
+    }
+    selectionFailed.value = true
+  } finally {
+    if (generation === cloudCatalogGeneration) selectionLoading.value = false
+  }
+}
+const projectRefreshError = computed(() => selectionFailed.value ? words.value.connectionFailed : pauseError.value || cloudCatalogError.value || (cloudProjects.value?.cloud_project_ids
   .some(id => cloudProjectMetadataError.value[id]) ? t('Не удалось загрузить проекты') : null))
 // Expose verified names only for the current unlocked catalog. A failed
 // refresh must not present an older snapshot as a successful inspection.
-const capacity = computed(() => cloudProjects.value && ({
+const capacity = computed(() => selectionLoading.value || selectionFailed.value ? null : cloudProjects.value && ({
   used: cloudProjects.value.cloud_project_count, limit: cloudProjects.value.max_cloud_projects,
 }))
 const paused = ref<Set<string>>()
@@ -928,6 +954,7 @@ async function changeSync(id: string, enabled: boolean) {
 }
 const accountProjects = computed(() => {
   if (status.value !== 'unlocked' || !cloudProjects.value || cloudCatalogBusy.value || cloudCatalogError.value) return null
+  if (selectionLoading.value || selectionFailed.value) return []
   return cloudProjects.value.cloud_project_ids.map(projectId => {
     const read = cloudProjectMetadata.value[projectId]
     const loading = cloudProjectMetadataLoading.value[projectId]
@@ -940,7 +967,7 @@ async function inspectProject(id: string) {
   if (!cloudCatalogController || refreshingProjects.value || !accountProjects.value?.some(row => row.projectId === id)) return
   await loadCloudProjectMetadata([id], cloudCatalogController, cloudCatalogGeneration)
 }
-defineExpose({ capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
+defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>

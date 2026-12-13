@@ -177,6 +177,10 @@ try {
     if (fixture.progressRoundtrip) {
       if (process.env.WORTA_TEST_SCREENSHOTS) {
         await page.emulateMedia({ colorScheme: 'dark' })
+        await page.waitForFunction(() => {
+          const label = document.querySelector('.project-create-modal .cover-editor__choose')
+          return label && getComputedStyle(label).backgroundColor === 'rgb(48, 50, 56)'
+        })
         await capture('create-manual')
       }
       await form.locator('#project-streak-enabled').uncheck()
@@ -537,6 +541,22 @@ try {
     const panel = await open(await unlock(page), fixture.nativePlan)
     await panel.getByTestId('edit-project').click()
     const edit = page.locator('#project-edit-form')
+    const toggle = edit.getByRole('switch', { name: /Cloud sync|Синхронизация с облаком/ })
+    const engine = process.env.WORTA_TEST_BROWSER
+    await edit.waitFor()
+    await capture(engine + '-edit-wide')
+    await toggle.waitFor()
+    for (const enabled of [false, true]) {
+      const confirmed = page.waitForResponse(r => r.url().includes('/project-pauses?') && r.ok())
+      await toggle.click()
+      await confirmed
+      await page.waitForFunction(value => {
+        const input = document.querySelector('#project-edit-form [role=switch]')
+        return input && !input.disabled && input.checked === value
+          && document.querySelector('button[form="project-edit-form"]').disabled === !value
+      }, enabled)
+      if (!enabled) await capture(engine + '-edit-paused')
+    }
     await edit.locator('#edit-project-name').fill('Из браузера')
     const reply = page.waitForResponse(r => r.url().includes('/workspace/push?'))
     await page.locator('button[form="project-edit-form"]').click()
@@ -549,6 +569,9 @@ try {
     const reopened = await open(await unlock(page), fixture.nativePlan)
     await reopened.getByTestId('edit-project').click()
     assert.equal(await page.locator('#edit-project-name').inputValue(), 'Из браузера')
+    await page.locator('#project-edit-form [role=switch]:checked:enabled').waitFor()
+    await capture(engine + '-edit-narrow')
+    assert.ok(await page.locator('#project-edit-form').evaluate(form => form.scrollWidth <= form.clientWidth + 1))
   } else if (fixture.catalogReply) {
     const card = await unlock(page)
     await card.locator('.project-folder').filter({hasText:'Из Desktop'}).locator('[data-cloud-project-id]').waitFor()
@@ -938,7 +961,9 @@ try {
         const reopened = await open(await unlock(page), id)
         await page.locator('.sidebar-toggle[aria-expanded="false"]').click()
         await page.locator('.sidebar-controls select').first().selectOption('ru')
-        await page.locator('.sidebar-controls select').last().selectOption('dark')
+        await page.locator('.sidebar-controls select').last().selectOption('dark').catch(async error => {
+          throw new Error(JSON.stringify({pageErrors, path: new URL(page.url()).pathname, language: await page.locator('html').getAttribute('lang')}), { cause: error })
+        })
         await page.locator('a[href="/cloud?section=game"]:visible').first().click()
         await page.waitForURL('**/cloud?section=game')
         await reopened.getByTestId('cloud-game-coins').waitFor()
@@ -1606,10 +1631,29 @@ try {
     await page.getByTestId('choose-sync-projects').click()
     const dialog = page.locator('dialog.sync-selection')
     await dialog.waitFor()
-    assert.ok((await dialog.getByTestId('sync-capacity').innerText()).includes('19'))
+    await dialog.getByTestId('sync-capacity').filter({ hasText: '19' }).waitFor()
     const projectStatus = page.locator('.cloud-sync-card__projects .cloud-project')
     const choice = projectStatus.getByTestId('project-sync-toggle')
     await page.waitForFunction(() => document.querySelector('[data-testid="project-sync-toggle"]:checked:enabled'))
+    const viewport = page.viewportSize()
+    await capture(process.env.WORTA_TEST_BROWSER + '-select-wide')
+    await page.setViewportSize({width:390,height:844})
+    await capture(process.env.WORTA_TEST_BROWSER + '-select-narrow')
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth))
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state:'hidden'})
+    await page.setViewportSize(viewport)
+    const quotaUrl = '**/api/v1/cloud/projects'
+    await page.route(quotaUrl, route => route.fulfill({ status: 503 }))
+    await page.getByTestId('choose-sync-projects').click()
+    await dialog.getByRole('alert').waitFor()
+    assert.equal(await choice.count(), 0)
+    assert.ok(!(await dialog.getByTestId('sync-capacity').innerText()).includes('19'))
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state:'hidden'})
+    await page.unroute(quotaUrl)
+    await page.getByTestId('choose-sync-projects').click()
+    await dialog.getByTestId('sync-capacity').filter({ hasText: '19' }).waitFor()
     for (const enabled of [false, true]) {
       const confirmed = page.waitForResponse(response => response.url().includes('/project-pauses?') && response.ok())
       await choice.click()

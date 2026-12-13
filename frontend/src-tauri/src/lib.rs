@@ -4491,12 +4491,38 @@ fn get_settings() -> Result<serde_json::Map<String, serde_json::Value>, String> 
 }
 
 #[tauri::command]
-fn set_settings(values: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+fn set_settings(
+    values: serde_json::Map<String, serde_json::Value>,
+    expected: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<(), String> {
     let mut connection = open_settings_database()?;
     require_sqlite_settings_owner(&connection)?;
+    commit_settings(&mut connection, values, expected)
+}
+
+fn commit_settings(
+    connection: &mut rusqlite::Connection,
+    values: serde_json::Map<String, serde_json::Value>,
+    expected: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<(), String> {
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
+    // A settings form may have saved while the encrypted account request ran.
+    if let Some(expected) = expected {
+        use rusqlite::OptionalExtension;
+        for (key, prior) in expected {
+            let raw: Option<String> = transaction
+                .query_row("SELECT value_json FROM settings WHERE key=?1", [&key], |r| r.get(0))
+                .optional()
+                .map_err(|error| error.to_string())?;
+            let actual: serde_json::Value = serde_json::from_str(raw.as_deref().unwrap_or("null"))
+                .map_err(|error| error.to_string())?;
+            if actual != prior {
+                return Err("settings_changed".into());
+            }
+        }
+    }
     for (key, value) in values {
         let encoded = serde_json::to_string(&value).map_err(|error| error.to_string())?;
         transaction
@@ -6586,6 +6612,23 @@ async fn fetch_update_manifest() -> Result<serde_json::Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn encrypted_settings_compare_before_apply_preserves_concurrent_changes() {
+        use serde_json::json;
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value_json TEXT NOT NULL)").unwrap();
+        let fields = |v: serde_json::Value| v.as_object().unwrap().clone();
+        super::commit_settings(&mut db, fields(json!({"language":"es","background_synch":false})), None).unwrap();
+        let patch = fields(json!({"language":"de","cloud_preferences_v1":{"revision":2}}));
+        let stale = fields(json!({"language":"ru","cloud_preferences_v1":null}));
+        assert_eq!(super::commit_settings(&mut db, patch.clone(), Some(stale)).unwrap_err(), "settings_changed");
+        let current = fields(json!({"language":"es","cloud_preferences_v1":null}));
+        super::commit_settings(&mut db, patch, Some(current)).unwrap();
+        let read = |key: &str| db.query_row("SELECT value_json FROM settings WHERE key=?1", [key], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(read("language"), json!("de").to_string());
+        assert_eq!(read("background_synch"), "false");
+    }
+
     #[test]
     fn account_catalog_membership_patch_distinguishes_absent_move_and_remove() {
         let absent: super::ProjectUpdateCommand =

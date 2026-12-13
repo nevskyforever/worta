@@ -14,7 +14,7 @@ const encoder = new TextEncoder()
 const context = (userId:string, revision:number) => ({ userId, scope:'account' as const,
   entityType:'web_preferences', entityId:'v1/' + revision })
 
-function validate(values: SettingsValues) {
+export function validate(values: SettingsValues) {
   if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('invalid_preferences')
   for (const [key,value] of Object.entries(values)) {
     if (key === 'start_day_time' && typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d:00$/.test(value)) continue

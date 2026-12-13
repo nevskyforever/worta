@@ -102,11 +102,29 @@ watch(isStandaloneRoute, (standalone) => {
   }
   if (!standalone && currentPlatform() === 'tauri') cloudSession.initialize()
 }, { immediate: true })
+function sendPreferences() {
+  void cloudSession.syncPreferences()
+}
+async function receivePreferences() {
+  try {
+    await applyBackendPreferences(await settingsApi.get())
+  } catch (error) {
+    notifications.error(locale.translate(apiErrorMessage(error)))
+  }
+}
+if (currentPlatform() === 'tauri' && !workspaceWindow) {
+  window.addEventListener('worta-settings-saved', sendPreferences)
+  window.addEventListener('worta-settings-received', receivePreferences)
+  window.addEventListener('focus', sendPreferences)
+}
 onAdminSessionInvalidated(() => {
   if (router.currentRoute.value.meta.admin === true) void router.replace('/admin/login')
 })
 onBeforeUnmount(() => {
   if (updateTimer !== null) window.clearInterval(updateTimer)
+  window.removeEventListener('worta-settings-saved', sendPreferences)
+  window.removeEventListener('worta-settings-received', receivePreferences)
+  window.removeEventListener('focus', sendPreferences)
   void cloudSession.dispose()
   onAdminSessionInvalidated(null)
 })

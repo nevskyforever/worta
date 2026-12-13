@@ -74,7 +74,7 @@ async function change(confirm = false) {
     </label>
     <p v-if="full">{{ t('Свободных мест для синхронизации нет.') }}</p>
     <p v-if="!checkbox && desktop && !project">{{ t('Проверьте подключение в настройках облака.') }}</p>
-    <p v-if="!checkbox && desktop && (checked || project?.status === 'paused')">{{ t('Пауза действует только на выбранный проект. Остальные подключённые проекты продолжают синхронизироваться.') }}</p>
+    <p v-if="!checkbox && (checked || project?.status === 'paused' || web)">{{ t('Пауза действует только на выбранный проект. Остальные подключённые проекты продолжают синхронизироваться.') }}</p>
     <p v-if="!checkbox && project?.reason">{{ t(project.reason) }}</p>
     <div v-if="confirmId" class="connect">
       <p>{{ t('Будут подготовлены и отправлены только поддерживаемые заметки этого проекта. Остальные локальные проекты не затрагиваются.') }}</p>

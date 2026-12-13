@@ -51,8 +51,18 @@ export async function sealMaterial(scope: BrowserSyncScope, snapshot: ReplaySnap
   if (stageId !== null && (!stages.some(value => value.id === stageId) || !stage || stage.tip_event_ids.length !== 1)) stale()
   const document = kind === 'document' ? (await authenticateReplayDocuments(scope, snapshot, amk, current))
     .find(value => value.project_id === projectId && value.stage_id === stageId) : undefined
-  const map = kind === 'map' ? (await authenticateReplayMaps(scope, snapshot, amk, current))
-    .find(value => value.project_id === projectId && value.stage_id === stageId) : undefined
+  const maps = kind === 'map' ? await authenticateReplayMaps(scope, snapshot, amk, current) : []
+  const map = maps.find(value => value.project_id === projectId && value.stage_id === stageId)
+  if (edit.kind === 'map') {
+    if (stages.some(value => value.id === stageId && value.portable?.status === 'завершен')) stale()
+    const expected = await mapAnnotationsForSave(edit.data, map?.annotations)
+    const reserved = new Set(maps.filter(value => value !== map).flatMap(value =>
+      Object.values(value.annotations).map(entry => (entry as { note_id: string }).note_id)))
+    for (const [node, entry] of Object.entries(edit.annotations ?? expected)) {
+      const id = (entry as { note_id: string }).note_id
+      if (snapshot.notes?.some(note => note.note_id === id) || reserved.has(id) || id !== (expected[node] as { note_id: string } | undefined)?.note_id) stale()
+    }
+  }
   const entityId = edit.kind === 'note' ? edit.noteId : kind === 'map' ? await mapEntityId(stageId) : document?.id ?? crypto.randomUUID()
   const prior = snapshot.rows.filter(row => {
     const event = JSON.parse(row.wire_item).event

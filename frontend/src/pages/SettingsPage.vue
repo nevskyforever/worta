@@ -212,13 +212,13 @@ async function saveSettings(): Promise<void> {
 }
 
 async function reconcileSettings(keepDraft: boolean) {
-  if (!cloudSettings || saving.value) return
+  if (saving.value || !settingsConflict.value) return
   const draft = keepDraft ? Object.fromEntries(visibleKeys.value
     .filter(key => form[key] !== originalValues.value[key]).map(key => [key,form[key]])) : {}
   saving.value = true
   error.value = null
   try {
-    const current = await cloudSettings.get(controller.signal)
+    const current = await adapter.get(controller.signal)
     if (controller.signal.aborted) return
     applySettings(current)
     Object.assign(form,draft)
@@ -232,8 +232,24 @@ async function checkForUpdates(): Promise<void> {
   await updater.checkForUpdates(true)
 }
 
-onMounted(loadSettings)
-onBeforeUnmount(() => controller.abort())
+function receiveDesktopSettings() {
+  if (cloudSettings || saving.value) return
+  if (dirty.value) {
+    savedMessage.value = ''
+    settingsConflict.value = true
+  } else {
+    settingsConflict.value = false
+    void loadSettings()
+  }
+}
+onMounted(() => {
+  window.addEventListener('worta-settings-received', receiveDesktopSettings)
+  void loadSettings()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('worta-settings-received', receiveDesktopSettings)
+  controller.abort()
+})
 </script>
 
 <template>

@@ -131,14 +131,14 @@ function syncRoute(status: typeof session.status): void {
 <template>
   <AppShell cloud-workspace :project-open="accountCard?.projectOpen" :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @cloud-navigate="navigate" @new-project="accountCard?.newProject()">
     <template #account>
-      <section v-if="accountCard" aria-labelledby="web-account-heading">
-        <h2 id="web-account-heading">{{ t('Зашифрованное рабочее пространство') }}</h2>
+      <section v-if="accountCard" class="cloud-sync-card" aria-labelledby="web-account-heading">
+        <div class="settings-card__heading"><h2 id="web-account-heading">{{ t('Зашифрованное рабочее пространство') }}</h2></div>
         <p v-if="accountCard.connectedUsername" class="cloud-sync-card__account">{{ t('Подключён аккаунт') }}: <strong>{{ accountCard.connectedUsername }}</strong></p>
         <CloudAccountActions :busy="accountCard.busy" :refreshing="accountCard.refreshingProjects"
           @refresh="accountCard.loadCloudCatalog()" @lock="accountCard.lock()" @logout="accountCard.logout()" />
         <p v-if="accountCard.error || accountCard.projectRefreshError" role="alert">{{ accountCard.error || accountCard.projectRefreshError }}</p>
         <CloudProjectList v-if="accountCard.accountProjects" :projects="accountCard.accountProjects" :capacity="accountCard.capacity" :error="accountCard.projectRefreshError"
-          :empty-message="accountCard.noProjects" v-slot="{ project }">
+          :loading="accountCard.selectionLoading" @open="accountCard.refreshSelection()" :empty-message="accountCard.noProjects" v-slot="{ project }">
           <section class="metadata-authority" :data-metadata-state="project.status" :aria-label="t('Настройки проекта в облаке')">
             <button type="button" class="nf-button nf-button--secondary" :disabled="accountCard.busy || accountCard.refreshingProjects"
               @click="accountCard.inspectProject(project.projectId)">{{ t('Проверить настройки') }}</button>
@@ -169,7 +169,8 @@ function syncRoute(status: typeof session.status): void {
 <style scoped>
 .metadata-authority { display: grid; min-width: 0; gap: var(--nf-space-2); }
 .metadata-authority h4, .metadata-authority p { margin: 0; }
-.cloud-sync-card__account { overflow-wrap: anywhere; }
+.cloud-sync-card { display: grid; min-width: 0; gap: var(--nf-space-3); }
+.cloud-sync-card__account { margin: 0; overflow-wrap: anywhere; }
 .web-account--workspace :deep(.document-editor-view__header) { padding-inline-end: 3.75rem; }
 .web-account { max-width: 32rem; width: 100%; margin: 0 auto; padding: clamp(2rem, 7vh, 5rem) 1.25rem; }
 .web-account h1 { display: grid; justify-items: center; gap: .5rem; margin: 0 0 .5rem; font: 700 clamp(2.2rem, 6vw, 3rem) Arial, sans-serif; }

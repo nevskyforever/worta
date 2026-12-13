@@ -100,6 +100,7 @@ export interface CloudSessionRuntime {
   submitCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord>
   reconcileCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord | null>
   unlock(passphrase: string): Promise<NoteSyncRuntimeUnlockResult>
+  syncPreferences?(signal: AbortSignal, choice?: 'local' | 'server'): Promise<boolean>
   projectCapacity?(): Promise<{ used: number; limit: number }>
   reconcileProjects(): Promise<CloudRegistryReconciliation>
   preflightLocalProject(projectId: string): Promise<Array<{ note_id: string, code: string }>>
@@ -227,7 +228,43 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const projectBootstrapEnabled = canEnableCloudProjectSync()
   const authenticated = computed(() => username.value !== null)
 
+  const preferenceState = ref<'idle' | 'running' | 'conflict' | 'error'>('idle')
+  let preferenceController: AbortController | undefined
+  let preferencesQueued = false
+  function cancelPreferences() {
+    preferenceController?.abort()
+    preferenceController = undefined
+    preferencesQueued = false
+    preferenceState.value = 'idle'
+  }
+  async function syncPreferences(choice?: 'local' | 'server') {
+    if (!unlocked || !runtime?.syncPreferences || (preferenceState.value === 'conflict' && !choice)) return
+    if (preferenceController) { preferencesQueued = true; return }
+    const controller = new AbortController()
+    preferenceController = controller
+    preferenceState.value = 'running'
+    try {
+      const changed = await runtime.syncPreferences(controller.signal, choice)
+      if (controller.signal.aborted) return
+      preferenceState.value = 'idle'
+      if (changed) window.dispatchEvent(new Event('worta-settings-received'))
+    } catch (error) {
+      if (controller.signal.aborted) return
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : error
+      preferenceState.value = code === 'preferences_changed' || code === 'settings_changed' ? 'conflict' : 'error'
+    } finally {
+      if (preferenceController === controller) {
+        preferenceController = undefined
+        if (preferencesQueued) {
+          preferencesQueued = false
+          void syncPreferences()
+        }
+      }
+    }
+  }
+
   function resetVisibleSession(): void {
+    cancelPreferences()
     unlocked = false
     pendingNoteProjects.clear()
     readyNoteProjects.clear()
@@ -324,6 +361,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   async function login(accountUsername: string, accountPassword: string): Promise<void> {
+    cancelPreferences()
     const activeRuntime = requireRuntime()
     const epoch = ++lifecycleEpoch
     stopRecovery()
@@ -523,6 +561,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       await applyRegistry(result.registry, epoch)
       if (!current(epoch)) return
       unlocked = true
+      void syncPreferences()
       status.value = result.registry.readyForNormalCycle ? 'ready' : 'blocked'
       if (result.registry.readyForNormalCycle && result.registry.local.some(project => project.phase === 'ready')) {
         // The normal C21 cycle revalidates authentication, key lease and registry.
@@ -745,6 +784,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   async function retry(correlation?: string, requiredRecovery?: number): Promise<void> {
+    if (!preferenceController) void syncPreferences()
     if (!hasProvisionedKey.value) throw new Error('Encryption provisioning is required before sync.')
     if (!unlocked || !authenticated.value) throw new Error('Cloud session must be unlocked before sync.')
     await diagnostics.run('sync', 'retry', () => runCycle(() => requireRuntime().retry(), correlation, requiredRecovery), correlation)
@@ -982,6 +1022,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   async function lock(): Promise<void> {
+    cancelPreferences()
     const epoch = ++lifecycleEpoch
     stopRecovery()
     unlocked = false
@@ -1006,6 +1047,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   async function logout(): Promise<void> {
+    cancelPreferences()
     const epoch = ++lifecycleEpoch
     stopRecovery()
     unlocked = false
@@ -1024,6 +1066,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   async function dispose(): Promise<void> {
+    cancelPreferences()
     ++lifecycleEpoch
     stopRecovery()
     unlocked = false
@@ -1049,7 +1092,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     catalogAuthority,inspectCatalog,beginCatalog,decideCatalog,
     coverAuthority,inspectCover,beginCover,coverPreview,syncSavedCover,
     metadataTransportMode, metadataAuthority, structuralAuthority, inspectStructure, beginStructure, decideStructure,
-    projectBootstrapEnabled, projectCapacity, registryRequests,
+    projectBootstrapEnabled, projectCapacity, registryRequests, preferenceState, syncPreferences,
     initialize, login, prepareProvisioning, submitProvisioning, reconcileProvisioning,
     cancelProvisioning, unlock, refreshProjects, prepareProjectConnection,
     bootstrapProject, importProject, resumeProject, pauseProject,

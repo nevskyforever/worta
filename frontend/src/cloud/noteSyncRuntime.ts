@@ -1,3 +1,4 @@
+import { syncDesktopPreferences, PreferenceConflict, type PreferenceChoice } from './desktopPreferences'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import {ProgressSyncRuntime,type ProgressAuthorityView,type ProgressDecision} from './progressSyncRuntime'
 import {GameSyncRuntime,type GameAuthorityView,type GameDecision,type GameCompensation} from './gameSyncRuntime'
@@ -193,6 +194,28 @@ export class NoteSyncRuntime {
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
     return this.runFor(context, identity, options)
+  }
+
+  async syncPreferences(signal: AbortSignal, choice?: PreferenceChoice) {
+    this.assertNotDisposed()
+    const context = this.auth.requireContext()
+    const identity = await this.readFor(context)
+    const lease = this.keys.leaseForAccount(identity.local_account_id)
+    if (!lease) throw new KeyNotProvisionedError()
+    const check = () => {
+      signal.throwIfAborted()
+      this.assertLease(context, identity, lease)
+    }
+    check()
+    return syncDesktopPreferences({
+      signal, lease, check, scope: {canonicalUserId: context.userId},
+      changed: () => new PreferenceConflict(),
+      request: async send => {
+        const response = await this.auth.authorized(token => { check(); return send(token) })
+        check()
+        return response.value
+      },
+    }, choice)
   }
 
   async projectCapacity() {

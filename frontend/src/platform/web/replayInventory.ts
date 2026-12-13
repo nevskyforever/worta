@@ -713,12 +713,17 @@ export function assertReplayAuthorTransition(before:ReplaySnapshot,after:ReplayS
       ||!source||!updated||updated.source_revision!==source.source_revision+1||!replaySame(after.notes?.find(n=>n.note_id===i.note_id),i.snapshot)
       ||!replaySame(before.sources?.filter(n=>n!==source),after.sources?.filter(n=>n!==updated))
       ||!replaySame(before.notes?.filter(n=>n.note_id!==i.note_id),after.notes?.filter(n=>n.note_id!==i.note_id)))fail()
-  }else if(b.out.length===a.out.length+1 || b.out.length===a.out.length+2){
-    if (b.out.length===a.out.length+2) {
-      const pair = b.out.filter(o => !a.out.some(v => replaySame(o,v))) as {raw_body:string;local_ordinal:number}[]
-      const [stage, order] = pair.sort((x,y)=>x.local_ordinal-y.local_ordinal).map(o=>JSON.parse(o.raw_body).items[0].event)
-      if (pair.length!==2 || stage.entity_type!=='stage' || stage.revision!==1 || order.entity_type!=='stage_order'
-        || stage.project_id!==order.project_id || !replaySame(old,next)) fail()
+  }else if(b.out.length > a.out.length && b.out.length <= a.out.length + 100){
+    if (b.out.length > a.out.length + 1) {
+      const added = b.out.filter(o => !a.out.some(v => replaySame(o,v))) as {raw_body:string;local_ordinal:number}[]
+      const events = added.sort((x,y) => x.local_ordinal-y.local_ordinal).map(o => JSON.parse(o.raw_body).items[0].event)
+      const [first, second] = events
+      const stagePair = events.length === 2 && first.entity_type === 'stage' && first.revision === 1
+        && second.entity_type === 'stage_order' && first.project_id === second.project_id
+      const maps = events.every(event => event.entity_type === 'map' && event.project_id === first.project_id)
+        && new Set(events.map(event => event.entity_id)).size === events.length
+        && new Set(events.map(event => event.event_id)).size === events.length
+      if (added.length !== b.out.length - a.out.length || (!stagePair && !maps) || !replaySame(old,next)) fail()
     }
     const candidates=next.filter(r=>r.record_kind==='candidate'&&r.record_version===3&&!old.some(v=>replaySame(v,r)))
     if(!candidates.length){

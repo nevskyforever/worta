@@ -192,3 +192,43 @@ describe('material save across account changes', () => {
     expect(request).not.toHaveBeenCalled()
   })
 })
+
+describe('recovered combined maps', () => {
+  it('requires an authenticated echo for every stage in the same submission', async () => {
+    const session = new BrowserCloudAccountSession({ auth: authRuntime() })
+    const signal = new AbortController().signal
+    const edit = (stageId: string) => ({
+      projectId: 'novel', stageId, cursor: 9, eventId: 'event-' + stageId,
+      kind: 'map' as const, data: { title: stageId }, annotations: { node: { note_id: stageId } },
+    })
+    const first = edit('one'), second = edit('two')
+    const maps = [first, second].map(item => ({ event_id: item.eventId, stage_id: item.stageId,
+      data: item.data, annotations: item.annotations }))
+    const rows = maps.map((map, i) => ({ event_id: map.event_id, server_sequence: 10 + i,
+      state: 'map_proven', wire_item: JSON.stringify({ event: { device_id: 'device' } }) }))
+    Object.assign(session, {
+      unlockedSync: () => ({ signal, scope: { deviceId: 'device' }, check: vi.fn() }),
+      readRecoveryProject: async () => ({ cursor: 11, maps }),
+    })
+    const replay = await import('./replayStorage')
+    const publishMaterial = vi.fn()
+    const open = vi.spyOn(replay, 'openBrowserReplayStorage').mockResolvedValue({
+      publishMaterial, close: vi.fn(), read: async () => ({ manifest: { applied_cursor: 11 }, rows }),
+    } as unknown as import('./replayStorage').ReplayStorage)
+    try {
+      await expect(session.saveMaterial(first, signal, [first])).rejects.toMatchObject({code: 'server_changed'})
+      expect(publishMaterial).not.toHaveBeenCalled()
+      await expect(session.saveMaterial(first, signal, [second])).resolves.toMatchObject({ maps })
+      expect(publishMaterial).toHaveBeenCalledTimes(1)
+      expect(publishMaterial.mock.calls[0]!.slice(2)).toEqual([first, [second]])
+      rows[1]!.server_sequence++
+      await expect(session.saveMaterial(first, signal, [second])).rejects.toMatchObject({code: 'unsupported_history'})
+      rows[1]!.server_sequence--
+      maps.pop()
+      await expect(session.saveMaterial(first, signal, [second])).rejects.toMatchObject({code: 'server_changed'})
+    } finally {
+      open.mockRestore()
+      await session.dispose()
+    }
+  })
+})

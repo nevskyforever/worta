@@ -764,7 +764,6 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   const changes = combinedMap.value ? combinedMap.value.changes(payload, baseline && cloudMapForSave(baseline, map.data))
     : [{ stageId: event.stageId, data: payload }]
   if (!changes.length) return { ...map, data }
-  if (changes.length > 1 && !result.value?.planHead) return refuseMapWrite()
   const maps = recovery.value.maps
   const edits: Extract<MaterialEdit, {kind: 'map'}>[] = []
   for (const change of changes) {
@@ -811,8 +810,9 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromEditor = 
       editing.value = null
       return true
     }
-    if (extra.length) { failed.value = true; return false }
-    const updated = await props.session.saveMaterial(edit, signal)
+    if (extra.length && !fromMap) { failed.value = true; return false }
+    const updated = extra.length ? await props.session.saveMaterial(edit, signal, extra)
+      : await props.session.saveMaterial(edit, signal)
     if (signal.aborted || props.session.status !== 'unlocked') return
     recovery.value = updated
     if (edit.kind === 'document') selectedDocument.value = updated.documents.find(doc => doc.stage_id === edit.stageId)?.id ?? null

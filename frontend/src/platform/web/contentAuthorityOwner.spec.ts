@@ -36,7 +36,7 @@ it('received own event without acceptance cannot be acknowledged',async()=>{cons
 it.each(['ciphertext','candidate','receipt','echo','sequence','metadata','parent'] as const)('corrupt %s fails without changing source/history',async kind=>{
  const f=await setup();await f.owner.accept(scope,f.i.event_id,f.response);await f.receive();await f.content.apply(scope,f.sequence)
  const c=f.db.legacyNoteHistory!.find((r:any)=>r.event_id===f.i.event_id) as any,r=f.db.receipts[0] as any,row=f.db.inbox.at(-1) as any
- if(kind==='ciphertext'){const w=JSON.parse(row.wire_item);w.object.ciphertext='A'+w.object.ciphertext.slice(1);row.wire_item=JSON.stringify(w)}
+ if(kind==='ciphertext'){const w=JSON.parse(row.wire_item);w.object.ciphertext=(w.object.ciphertext[0]==='A'?'B':'A')+w.object.ciphertext.slice(1);row.wire_item=JSON.stringify(w)}
  if(kind==='candidate')c.record_digest='0'.repeat(64)
  if(kind==='receipt')r.receipt_digest='0'.repeat(64)
  if(kind==='echo')row.content_note_self_echo_proof.outcome_digest='0'.repeat(64)

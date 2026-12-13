@@ -83,6 +83,37 @@ describe('SettingsPage', () => {
     })
   })
 
+  it('keeps unsaved desktop changes separate from incoming account settings', async () => {
+    vi.mocked(settingsApi.get).mockResolvedValue(desktopSettings)
+    const wrapper = mount(SettingsPage, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          IonContent: { template: '<div><slot /></div>' },
+          IonPage: { template: '<div><slot /></div>' },
+          IonIcon: true, IonSpinner: true, CloudSyncSettingsCard: true,
+        },
+      },
+    })
+    await flushPromises()
+    await wrapper.get('#settings-notification-time').setValue(20)
+    vi.mocked(settingsApi.get).mockResolvedValue({
+      ...desktopSettings, values: { ...desktopSettings.values, notification_display_time: 30, game_mode: true },
+    })
+    window.dispatchEvent(new Event('worta-settings-received'))
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    expect(settingsApi.update).not.toHaveBeenCalled()
+    await wrapper.get('.settings-conflict button:last-child').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.settings-conflict').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('#settings-game-mode').element.checked).toBe(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(settingsApi.update).toHaveBeenCalledWith({ notification_display_time: 20 })
+    wrapper.unmount()
+  })
+
   it('shows platform-editable controls only and persists a backend-authoritative patch', async () => {
     vi.mocked(settingsApi.get).mockResolvedValue({
       ...webSettings,

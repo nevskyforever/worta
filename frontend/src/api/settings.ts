@@ -38,7 +38,10 @@ export const settingsApi = {
 
   update(values: SettingsValues): Promise<SettingsResponse> {
     if (currentPlatform() === 'tauri') {
-      return sqliteSettings.setAll(values).then(() => settingsApi.get())
+      return sqliteSettings.setAll(values).then(() => {
+        window.dispatchEvent(new Event('worta-settings-saved'))
+        return settingsApi.get()
+      })
     }
     return apiRequest<SettingsResponse>('/api/settings', {
       method: 'PATCH',
