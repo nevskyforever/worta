@@ -748,6 +748,8 @@ fn transition_with_source(
                     state[key]=next[key].clone();
                 }
                 if let Some(s)=next.get("specialty") {state["specialty"]=s.clone();}
+                if let Some(equipment)=next.get("equipment") {state["equipment"]=equipment.clone();}
+                else { state.as_object_mut().ok_or("invalid_game_payload")?.remove("equipment"); }
                 if let Some(sessions)=next.get("sessions") {
                     state["sessions"]=sessions.clone();
                 } else {
@@ -806,12 +808,23 @@ fn transition_with_source(
             "inventory" => {
                 if h["rule"] != "native-game-v1"
                     || !(matches!(a["operation"].as_str(), Some("buy" | "sell"))
-                        || (e["version"] == 4 && a["operation"] == "use"))
+                        || ((e["version"] == 4 || e["version"] == 15) && a["operation"] == "use"))
                 {
                     return Err("game_unsupported_local_mutation".into());
                 }
                 if a["operation"] == "use" {
-                    apply_consumable(&mut state, a)?;
+                    if e["version"] == 15 {
+                        let mut native=crate::game_projection::materialize_account(&json!({}),&state)?;
+                        if a["category"]!="Предметы" || amount(&a["unit_price"])? != 0
+                            || !crate::game::apply_equipment(native["gamer"].as_object_mut().ok_or("invalid_game_payload")?,
+                                text(a,"item_id")?,a["count"].as_i64().ok_or("invalid_game_payload")?) {
+                            return Err("game_invalid_rule".into());
+                        }
+                        let next=crate::game_projection::account_base(&native)?;
+                        for key in ["equipment","sessions"] {
+                            if let Some(value)=next.get(key) { state[key]=value.clone(); }
+                        }
+                    } else { apply_consumable(&mut state, a)?; }
                 }
                 let expected = amount(&a["unit_price"])?
                     * a["count"].as_i64().unwrap() as i128

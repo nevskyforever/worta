@@ -295,6 +295,7 @@ function displayWebProject(read: BrowserCloudProjectRead) {
 }
 const gameWritable = ref(false)
 const gameWriteFailed = ref(false)
+const equipmentWritable = ref(false)
 const consumablesWritable = ref(false)
 const awardsWritable = ref(false)
 const questsWritable = ref(false)
@@ -317,6 +318,7 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   sessionsWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
+  equipmentWritable.value = false
   consumablesWritable.value = false
   if (!ready || !props.session.gameActionWriteReady) return
   const probe = new AbortController()
@@ -350,7 +352,10 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   if (probe.signal.aborted) return
   dailyWritable.value = daily
   const creative = await props.session.gameActionWriteReady(probe.signal, 14).catch(() => false)
-  if (!probe.signal.aborted) creativeWritable.value = creative
+  if (probe.signal.aborted) return
+  creativeWritable.value = creative
+  const equipment = await props.session.gameActionWriteReady(probe.signal, 15).catch(() => false)
+  if (!probe.signal.aborted) equipmentWritable.value = equipment
 })
 async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').DailyRequest | import('@/cloud/gameCodec').CreativeRequest) {
   const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind==='creative' ? creativeWritable.value : action.kind==='daily' || action.kind==='challenge_focus' ? dailyWritable.value : action.kind==='specialization' ? specialtyWritable.value : action.kind.startsWith('session_') ? sessionsWritable.value : action.kind === 'weekly' ? weeklyWritable.value : action.kind === 'bank' ? bankWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
@@ -631,7 +636,7 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   return { ...map, data }
 }
 async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start', quantity = 1) {
-  if (trade === 'use' && !consumablesWritable.value) return
+  if (trade === 'use' && !consumablesWritable.value && !equipmentWritable.value) return
   if (!controller || publishing.value || gameWriteFailed.value || !result.value || (trade === 'start') === !!result.value.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
@@ -891,6 +896,7 @@ async function openRecovery(): Promise<void> {
   bankWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
+  equipmentWritable.value = false
   consumablesWritable.value = false
   gameWriteFailed.value = false
   nativeMetadata.value = null
@@ -1171,7 +1177,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
             :bank-writable="bankWritable" :borrow="(tenths, days) => performGameAction({kind:'bank', operation:'credit', tenths, days, flag:false})"
-            :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
+            :equipment-writable="equipmentWritable" :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
           <BrowserProjectGameRead :day="planningDay" v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>
       </template>

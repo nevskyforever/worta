@@ -94,7 +94,7 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("ideas").is_some() {14} else if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("equipment").is_some() {15} else if base.get("ideas").is_some() {14} else if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
 }
 
 fn idea(row:&Value)->bool {
@@ -178,7 +178,17 @@ fn base(v: &Value, version: u64) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if version==14 {
+    if version == 15 {
+        keys.push("equipment");
+        let p = &v["equipment"];
+        exact(p, &["shields","medal","ink","compass","mastery"])?;
+        if !integer(&p["shields"],3) || !integer(&p["medal"],1)
+            || !integer(&p["ink"],3) || !integer(&p["compass"],4)
+            || !integer(&p["mastery"],1_000_000)
+            || (p["ink"] != 0 && v["sessions"]["spark"] != true)
+            || p.as_object().unwrap().values().all(|n| n == 0) { return bad(); }
+    }
+    if version==14 || version>14 && v.get("ideas").is_some() {
         keys.push("ideas");
         let rows=v["ideas"].as_array().ok_or("invalid_game_payload")?;
         if rows.len()>20 {return bad();}
@@ -440,6 +450,7 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
+        || (e["version"] == 15 && !project && matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local")))
         || (e["version"] == 14 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
             || e["action"]["kind"]=="creative" && h["rule"]=="native-game-v1"))
         || (e["version"] == 13 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
@@ -458,7 +469,7 @@ pub fn validate(e: &Value) -> Result<()> {
             || e["action"]["kind"] == "award" && h["rule"] == "native-game-v1"))
         || (e["version"] == 6 && !project
             && e["action"]["kind"] == "creative_surge" && h["rule"] == "native-game-v1")
-        || e["version"] == 4
+        || (e["version"] == 4 || e["version"] == 15)
             && !project
             && e["action"]["kind"] == "inventory"
             && e["action"]["operation"] == "use"
@@ -772,7 +783,7 @@ pub fn validate(e: &Value) -> Result<()> {
                 ],
             )?;
             if !matches!(a["operation"].as_str(), Some("buy" | "sell" | "use"))
-                || (a["operation"] == "use" && e["version"] != 4)
+                || (a["operation"] == "use" && e["version"] != 4 && e["version"] != 15)
                 || !id(&a["category"])
                 || !id(&a["item_id"])
                 || !integer(&a["count"], 10000)

@@ -139,7 +139,7 @@ export function inventoryTrade(game: OnlineGame, device: string, index: number, 
   const price = operation === 'use' ? 0 : offer[operation]
   const id = crypto.randomUUID()
   const event: AccountGameEvent = {
-    version: operation === 'use' ? 4 : 1,
+    version: operation === 'use' ? (category === 'Предметы' ? 15 : 4) : 1,
     header: { ...game.head, event_id: id, entity_id: 'game:' + id, device_id: device, rule: 'native-game-v1',
       revision: game.head.revision + 1, parents: [game.head.event_id], updated_at: canonicalizeSyncTimestamp(new Date().toISOString()) },
     action: { kind: 'inventory', operation, category, item_id, count: quantity, unit_price: price.toFixed(6),

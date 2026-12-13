@@ -18,6 +18,37 @@ export async function gameActionId(account: string, kind: string, source: unknow
     return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`
   } finally { bytes.fill(0) }
 }
+export function equipmentCapacity(state: AccountGameBase, item: string): number {
+  const values = state.equipment
+  switch (item) {
+    case 'Нить ритуала': return 3 - (values?.shields ?? 0)
+    case 'Медаль качества': return 1 - (values?.medal ?? 0)
+    case 'Чернильница потока': return 4 - Number(!!state.sessions?.spark) - (values?.ink ?? 0)
+    case 'Компас рукописи': return 4 - (values?.compass ?? 0)
+    case 'Учебник мастерства': return Math.floor((1_000_000 - (values?.mastery ?? 0)) / 2)
+    default: return 0
+  }
+}
+
+function applyEquipment(account: AccountGameBase, item: string, count: number) {
+  if (equipmentCapacity(account,item) < count) fail()
+  const p = account.equipment ?? {shields:0, medal:0, ink:0, compass:0, mastery:0}
+  switch (item) {
+    case 'Нить ритуала': p.shields += count; break
+    case 'Медаль качества': p.medal += count; break
+    case 'Чернильница потока': {
+      const sessions = account.sessions ??= {active:null, history:[], streak:0, spark:false}
+      p.ink += count - Number(!sessions.spark)
+      sessions.spark = true
+      break
+    }
+    case 'Компас рукописи': p.compass += count; break
+    case 'Учебник мастерства': p.mastery += 2 * count; break
+    default: fail()
+  }
+  if (Object.values(p).some(Boolean)) account.equipment = p
+}
+
 export function consumableEffect(item: string, maximumHealth: number) {
   switch (item) {
     case 'Микро зелье здоровья': return { field: 'health', gain: 5, cap: maximumHealth } as const
@@ -198,7 +229,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
       sessions.active=null
       if (a.kind==='session_finish') {
         const ratio=amount(row.progress)/row.target_symbols
-        const grade=ratio>=1.5?'gold':ratio>=1.25?'silver':ratio>=1?'bronze':'failed'
+        let grade: 'gold'|'silver'|'bronze'|'failed'=ratio>=1.5?'gold':ratio>=1.25?'silver':ratio>=1?'bronze':'failed'
         const successful=grade!=='failed'
         const specialty=account.specialty
         const selected=specialty?.selected
@@ -206,20 +237,29 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
         const protectedStreak=!successful && selected==='ritualist' && active
         const boosted=successful && (selected==='ritualist' || selected==='editor') && active
         if (specialty && selected && (protectedStreak || boosted)) specialty.effects[selected]=false
-        sessions.streak=successful ? sessions.streak+1 : protectedStreak ? sessions.streak : 0
+        const equipment=account.equipment
+        if (equipment?.medal && successful && grade !== 'gold') {
+          grade = grade === 'bronze' ? 'silver' : 'gold'
+          equipment.medal = 0
+        }
+        const shield = !successful && !protectedStreak && !!equipment?.shields
+        if (shield && equipment) equipment.shields--
+        sessions.streak=successful ? sessions.streak+1 : protectedStreak || shield ? sessions.streak : 0
         if (sessions.streak>1_000_000) fail()
         const mode={sprint:1.15,flow:1,deep:1.25,editing:1.2}[row.mode]
-        const factor=(sessions.spark?1.25:1)*mode*{gold:1.30,silver:1.15,bronze:1,failed:0}[grade]
+        const factor=(sessions.spark?1.25+0.25*(equipment?.ink ?? 0):1)*mode*{gold:1.30,silver:1.15,bronze:1,failed:0}[grade]
           *(1+Math.min(sessions.streak-1,5)*0.03)*(boosted ? 1.3 : 1)
         const coins=decimal(Math.round(25*factor*10)/10)
         const exp=decimal(Math.round(250*factor))
         if (successful) {
           sessions.spark=false
+          if (equipment) equipment.ink=0
           account.coins=decimal(amount(account.coins)+amount(coins))
           account.experience=decimal(amount(account.experience)+amount(exp))
           account.inspiration=decimal(Math.min(100,amount(account.inspiration)+10))
           applyLevels(account)
         }
+        if (equipment && !Object.values(equipment).some(Boolean)) delete account.equipment
         sessions.history.push({...row,finished_at:a.at,grade,successful,coins,exp})
         sessions.history=sessions.history.slice(-20)
       }
@@ -265,7 +305,10 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
   if(a.kind==='inventory'){
     if (e.header.rule !== 'native-game-v1') fail()
     const account=state as AccountGameBase
-    if (a.operation === 'use') {
+    if (a.operation === 'use' && e.version === 15) {
+      if (a.category !== 'Предметы' || progressMicros(a.unit_price) !== 0n) fail()
+      applyEquipment(account, a.item_id, a.count)
+    } else if (a.operation === 'use') {
       const effect = consumableEffect(a.item_id, amount(account.max_health))
       if (e.version !== 4 || a.category !== 'Зелья' || !effect || progressMicros(a.unit_price) !== 0n) fail()
       account[effect.field] = decimal(Math.min(effect.cap, amount(account[effect.field]) + effect.gain * a.count))
@@ -281,7 +324,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(coins<0n||coins>1000000000000000000n)fail()
     account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
     // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    validateGameEvent({...e,version:account.equipment ? 15 : account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id

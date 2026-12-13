@@ -631,7 +631,7 @@ class SyncService:
             for domain in ('project', 'account')
         )
 
-    def game_gate(self, session: Session, user_id: object, *, skills: bool = False, consumables: bool = False, cabinet: bool = False, creative_surge: bool = False, awards: bool = False, quests: bool = False, bank: bool = False, weekly: bool = False, sessions: bool = False, specialization: bool = False, daily: bool = False, creative: bool = False) -> tuple[bool, int]:
+    def game_gate(self, session: Session, user_id: object, *, skills: bool = False, consumables: bool = False, cabinet: bool = False, creative_surge: bool = False, awards: bool = False, quests: bool = False, bank: bool = False, weekly: bool = False, sessions: bool = False, specialization: bool = False, daily: bool = False, creative: bool = False, equipment: bool = False) -> tuple[bool, int]:
         devices = session.scalars(select(SyncDevice).where(SyncDevice.user_id == user_id)).all()
         missing = sum(
             not self.game_reader_ready(device)
@@ -647,6 +647,7 @@ class SyncService:
             or (specialization and not device.account_game_specialization_events)
             or (daily and not device.account_game_daily_events)
             or (creative and not device.account_game_creative_events)
+            or (equipment and not device.account_game_equipment_events)
             for device in devices
         )
         mode, _ = self.capabilities(session, user_id)
@@ -670,6 +671,7 @@ class SyncService:
                 device.account_game_specialization_events = request.account.specialization_events
                 device.account_game_daily_events = request.account.daily_events
                 device.account_game_creative_events = request.account.creative_events
+                device.account_game_equipment_events = request.account.equipment_events
                 for domain in ('project', 'account'):
                     support = getattr(request, domain)
                     for field in ('frame_version', 'codec_version', 'reader_version', 'compression_zero'):
@@ -851,7 +853,7 @@ class SyncService:
                        web_document: tuple[int, int, object | None] | None = None,
                        catalog_snapshot: tuple[int, int] | None = None,
                        web_game: tuple[int, int, object | None] | None = None,
-                       skill_event: bool = False, consumable_event: bool = False, cabinet_event: bool = False, creative_surge_event: bool = False, awards_event: bool = False, quests_event: bool = False, bank_event: bool = False, weekly_event: bool = False, sessions_event: bool = False, specialization_event: bool = False, daily_event: bool = False, creative_event: bool = False,
+                       skill_event: bool = False, consumable_event: bool = False, cabinet_event: bool = False, creative_surge_event: bool = False, awards_event: bool = False, quests_event: bool = False, bank_event: bool = False, weekly_event: bool = False, sessions_event: bool = False, specialization_event: bool = False, daily_event: bool = False, creative_event: bool = False, equipment_event: bool = False,
                        web_metadata: tuple[int, int, object | None, object | None] | None = None,
                        web_stage: tuple[int, int, object, object | None] | None = None) -> tuple[list[SyncPushResult], int]:
         try:
@@ -1045,7 +1047,7 @@ class SyncService:
                 # Its request schema admits Notes only; metadata uses v3.
                 if not (transport_version == 2 and state.writer_transport_version == 3):
                     self._require_transport_mode(state, transport_version)
-                if any(item.event.entity_type in ('project_game', 'account_game') for item in items) and not self.game_gate(session, user_id, skills=skill_event, consumables=consumable_event, cabinet=cabinet_event, creative_surge=creative_surge_event, awards=awards_event, quests=quests_event, bank=bank_event, weekly=weekly_event, sessions=sessions_event, specialization=specialization_event, daily=daily_event, creative=creative_event)[0]:
+                if any(item.event.entity_type in ('project_game', 'account_game') for item in items) and not self.game_gate(session, user_id, skills=skill_event, consumables=consumable_event, cabinet=cabinet_event, creative_surge=creative_surge_event, awards=awards_event, quests=quests_event, bank=bank_event, weekly=weekly_event, sessions=sessions_event, specialization=specialization_event, daily=daily_event, creative=creative_event, equipment=equipment_event)[0]:
                     raise SyncProtocolError('game_readers_not_ready', 'Registered devices must support both Game readers and their dependencies.', 409)
                 if any(item.event.entity_type in ('document', 'progress', 'project_game') for item in items) and not self.document_gate(session, user_id)[0]:
                     raise SyncProtocolError('document_readers_not_ready', 'Registered devices must support document readers.', 409)

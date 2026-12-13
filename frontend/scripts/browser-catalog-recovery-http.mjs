@@ -744,6 +744,16 @@ try {
       await panel.locator('#growth-panel-specialization .feature-card').nth(1).locator('button:enabled').click()
       await panel.locator('.active-ability button:enabled').click()
       await panel.locator('.active-ability button:disabled').filter({hasText:/Эффект ожидает применения|Effect pending/}).waitFor()
+      await panel.locator('[data-game-tab="inventory"]').click()
+      const inventory = panel.getByTestId('cloud-game-inventory')
+      await inventory.locator('select').selectOption('Предметы')
+      await inventory.locator('.count-badge').filter({hasText:'×2'}).waitFor()
+      const consume = page.waitForResponse(r => r.url().includes('account/push?web_game_version=15'))
+      await inventory.getByRole('button', {name:/Использовать|Use/}).click()
+      assert.equal((await consume).status(),200)
+      await inventory.locator('.count-badge').filter({hasText:'×1'}).waitFor()
+      await panel.locator('[data-game-tab="overview"]').click()
+      await panel.locator('.resource-card').filter({hasText:/Щиты: 1|Shields: 1/}).waitFor()
     }
   } else if (fixture.onlineProject) {
     const card = await unlock(page)

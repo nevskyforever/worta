@@ -3367,6 +3367,11 @@ impl GameApplicationService {
                 "В инвентаре только {current} шт."
             )));
         }
+        if equipment_effect(item.key).is_some() && !apply_equipment(gamer, item.key, count) {
+            return Err(GameError::PrerequisiteMissing(
+                "Этот предмет нельзя использовать напрямую.".into(),
+            ));
+        }
         let items = item_map(gamer, item.category);
         if current == count {
             items.remove(item.key);
@@ -3437,19 +3442,6 @@ impl GameApplicationService {
                         10_080
                     };
                     array_mut(gamer, "buffs").push(json!({"__type__":"game_data.Buff","fields":{"name":item.key,"description":"Временный бонус предмета.","buff_type":"positive","target_cf":target,"value":value,"duration_minutes":duration_minutes,"start_time":now,"end_time":effect_end_time(now, duration_minutes),"source":item.key,"stackable":false}}));
-                }
-                "Чернильница потока" => {
-                    add_capped(gamer, "session_reward_bonus", 0.25, 1.0)
-                }
-                "Компас рукописи" => {
-                    add_capped(gamer, "manuscript_reward_bonus", 0.25, 1.0)
-                }
-                "Нить ритуала" => add_capped(gamer, "session_streak_shields", 1.0, 3.0),
-                "Медаль качества" => {
-                    add_capped(gamer, "session_grade_boosts", 1.0, 1.0)
-                }
-                "Учебник мастерства" => {
-                    add_capped(gamer, "specialization_mastery_book_bonus", 2.0, 1000000.0)
                 }
                 "Лотерейный билет" => {
                     if !result.get("lottery_draws").is_some_and(Value::is_array) {
@@ -5138,6 +5130,25 @@ impl GameApplicationService {
             ))
         })
     }
+}
+
+pub(crate) fn equipment_effect(key: &str) -> Option<(&'static str, f64, f64)> {
+    Some(match key {
+        "Чернильница потока" => ("session_reward_bonus", 0.25, 1.0),
+        "Компас рукописи" => ("manuscript_reward_bonus", 0.25, 1.0),
+        "Нить ритуала" => ("session_streak_shields", 1.0, 3.0),
+        "Медаль качества" => ("session_grade_boosts", 1.0, 1.0),
+        "Учебник мастерства" => ("specialization_mastery_book_bonus", 2.0, 1_000_000.0),
+        _ => return None,
+    })
+}
+
+pub(crate) fn apply_equipment(gamer: &mut Map<String, Value>, key: &str, count: i64) -> bool {
+    let Some((field, gain, cap)) = equipment_effect(key) else { return false; };
+    let total = gain * count as f64;
+    if number_field(gamer, field, 0.0) + total > cap { return false; }
+    add_capped(gamer, field, total, cap);
+    true
 }
 
 fn add_capped(gamer: &mut Map<String, Value>, key: &str, amount: f64, cap: f64) {

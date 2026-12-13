@@ -344,3 +344,39 @@ it('records the outcome of an idea once without rolling again on replay', () => 
     expect(applied.state.ideas).toMatchObject([{choice:'risk',success}])
   }
 })
+
+it('uses equipment once, enforces caps and consumes session protection and medal at separate outcomes', () => {
+  const {account_id, device_id} = genesis.header
+  let game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  const use = (item: string, count=1) => {
+    const index = shopCatalog.findIndex(row => row[1] === item)
+    const event = inventoryTrade(game,device_id,index,'use',count)
+    expect(event.version).toBe(15)
+    const opened = unframeGameEvent(frameGameEvent(event),'account') as AccountGameEvent
+    const updated = applyOnlineGame(game,opened,descriptor(event),account_id)
+    expect(() => applyOnlineGame(game,{...event,version:4},descriptor(event),account_id)).toThrow()
+    game = updated
+  }
+  game.state.sessions = {active:null,history:[],streak:1,spark:false}
+  game.state.inventory = ['Медаль качества','Нить ритуала','Чернильница потока'].map(item_id =>
+    ({category:'Предметы',item_id,count:2}))
+  use('Медаль качества')
+  expect(() => use('Медаль качества')).toThrow()
+  use('Нить ритуала')
+  use('Чернильница потока',2)
+  const finish = (progress: string) => {
+    for (const action of [{kind:'session_start', config:{mode:'flow',duration_minutes:25,
+      target_symbols:100,intention:'Написать новую сцену'}}, {kind:'session_finish'}] as const) {
+      const event = accountAction(game,device_id,action)
+      game = applyOnlineGame(game,event,descriptor(event),account_id)
+      if (game.state.sessions?.active) game.state.sessions.active.progress=progress
+    }
+  }
+  finish('0.000000')
+  expect(game.state.sessions?.streak).toBe(1)
+  expect(game.state.equipment).toMatchObject({shields:0,ink:1,medal:1})
+  finish('100.000000')
+  expect(game.state.sessions?.history.at(-1)).toMatchObject({grade:'silver',coins:'44.400000'})
+  expect(game.state.equipment).toBeUndefined()
+  expect(game.state.sessions?.spark).toBe(false)
+})

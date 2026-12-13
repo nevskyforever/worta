@@ -168,6 +168,8 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "writing_session_streak",
         "writing_session_history",
         "session_reward_bonus",
+        "session_grade_boosts", "session_streak_shields",
+        "manuscript_reward_bonus", "specialization_mastery_book_bonus",
         "weekly_challenge",
         "bank_account",
         "quests",
@@ -320,10 +322,22 @@ pub fn account_base(source: &Value) -> Result<Value> {
     }
     let streak=integer(get("writing_session_streak"))?;
     let bonus=number(get("session_reward_bonus"))?;
-    if !matches!(bonus.as_str(),"0.000000"|"0.250000") { return unsupported(); }
-    if !active.is_null() || history!=json!([]) || streak>0 || bonus=="0.250000" {
-        base["sessions"]=json!({"active":active,"history":history,"streak":streak,"spark":bonus=="0.250000"});
+    let quarters = |value: &str| match value {
+        "0.000000" => Ok(0u64), "0.250000" => Ok(1), "0.500000" => Ok(2),
+        "0.750000" => Ok(3), "1.000000" => Ok(4), _ => unsupported(),
+    };
+    let ink = quarters(&bonus)?;
+    if !active.is_null() || history!=json!([]) || streak>0 || ink>0 {
+        base["sessions"]=json!({"active":active,"history":history,"streak":streak,"spark":ink>0});
     }
+    let equipment = json!({
+        "ink": ink.saturating_sub(1),
+        "shields": integer(get("session_streak_shields"))?,
+        "medal": integer(get("session_grade_boosts"))?,
+        "compass": quarters(&number(get("manuscript_reward_bonus"))?)?,
+        "mastery": integer(g.get("specialization_mastery_book_bonus").unwrap_or(&json!(0)))?
+    });
+    if equipment.as_object().unwrap().values().any(|n| n != 0) { base["equipment"] = equipment; }
     if !get("weekly_challenge").is_null() {
         let mut weekly = get("weekly_challenge").clone();
         let progress = number(&weekly["progress"])?;
@@ -515,6 +529,14 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
     }
     let d = defaults();
     let sessions=&base["sessions"];
+    let equipment = &base["equipment"];
+    for (field, key) in [("session_streak_shields","shields"), ("session_grade_boosts","medal"),
+                         ("specialization_mastery_book_bonus","mastery")] {
+        if gmap.contains_key(field) || equipment[key].as_u64().unwrap_or(0) > 0 {
+            gmap.insert(field.into(),json!(equipment[key].as_u64().unwrap_or(0)));
+        }
+    }
+    gmap.insert("manuscript_reward_bonus".into(),json!(equipment["compass"].as_f64().unwrap_or(0.0)*0.25));
     if let Some(d)=base.get("daily") {
         let mut options=d["options"].clone();
         let mut current=d["current"].clone();
@@ -550,7 +572,7 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
         }
         gmap.insert("writing_session_history".into(),json!(history));
         gmap.insert("writing_session_streak".into(),json!(sessions["streak"].as_u64().unwrap_or(0)));
-        gmap.insert("session_reward_bonus".into(),json!(if sessions["spark"]==true {0.25} else {0.0}));
+        gmap.insert("session_reward_bonus".into(),json!(if sessions["spark"]==true {0.25*(1.0+equipment["ink"].as_f64().unwrap_or(0.0))} else {0.0}));
     }
     if let Some(weekly) = base.get("weekly") {
         let mut restored = weekly.clone();
