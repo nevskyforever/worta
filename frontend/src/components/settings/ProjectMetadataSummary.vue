@@ -18,9 +18,15 @@ export const fields: Array<{ key: keyof ProjectMetadata; label: string; kind: 's
 </script>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useLocaleStore } from '@/stores/locale'
 
-defineProps<{ metadata: ProjectMetadata }>()
+const props = defineProps<{ metadata: ProjectMetadata | import('@/cloud/stageCodec').StagePortable }>()
+const visible = computed(() => fields.filter(field => Object.hasOwn(props.metadata, field.key)))
+const value = (key: keyof ProjectMetadata) => {
+  const metadata: Partial<ProjectMetadata> = props.metadata
+  return metadata[key]
+}
 const t = useLocaleStore().translate
 
 function display(value: ProjectMetadata[keyof ProjectMetadata]): string {
@@ -34,9 +40,9 @@ function display(value: ProjectMetadata[keyof ProjectMetadata]): string {
 
 <template>
   <dl>
-    <template v-for="field in fields" :key="field.key">
+    <template v-for="field in visible" :key="field.key">
       <dt>{{ t(field.label) }}</dt>
-      <dd>{{ field.key === 'name' ? metadata.name : display(metadata[field.key]) }}</dd>
+      <dd>{{ field.key === 'name' ? metadata.name : display(value(field.key)) }}</dd>
     </template>
   </dl>
 </template>

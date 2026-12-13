@@ -171,6 +171,7 @@ try {
       await form.locator('[name=no_deadline]').uncheck()
       assert.equal(await form.locator('#project-personal-goal').inputValue(), '2000')
     }
+    if (fixture.stageConflict) await form.locator('[name=stages_enabled]').check()
     if (fixture.folderRoundtrip) await form.locator('#project-total').fill('10')
     if (fixture.clearDocument) await form.locator('#project-work-method').selectOption('app')
     if (fixture.progressRoundtrip) {
@@ -1365,6 +1366,51 @@ try {
     await fresh.getByTestId('edit-project').click()
     assert.equal(await page.locator('#edit-project-auto-freeze').isChecked(), false)
     assert.equal(await page.locator('#edit-project-streak-enabled').isChecked(), true)
+  } else if (fixture.stageConflict) {
+    const { card, id } = await createProject()
+    const first = await open(card, id)
+    await first.getByTestId('create-stage').first().click()
+    await page.locator('#stage-name').fill('Глава')
+    const save = window => window.locator('button[form="stage-form"]')
+    await save(page).click()
+    await save(page).waitFor({state:'hidden'})
+    await first.getByTestId('edit-stage').first().click()
+    await page.locator('#stage-name').fill('Первая глава')
+    const original = context
+    const peer = await launch(profile + '-stage-peer')
+    const peerContext = context
+    context = original
+    try {
+      const second = await open(await unlock(peer), id)
+      await second.locator('.stage-open-button').first().click()
+      for (const [goal, keep] of [['12300', true], ['14500', false]]) {
+        await peer.bringToFront()
+        await second.getByTestId('edit-stage').first().click()
+        await peer.locator('#stage-goal').fill(goal)
+        await save(peer).click()
+        await save(peer).waitFor({state:'hidden'})
+        await page.bringToFront()
+        await save(page).click()
+        const conflict = page.locator('#stage-form .project-revision')
+        await conflict.locator('summary').click()
+        await conflict.locator('dd').filter({hasText:goal}).waitFor()
+        assert.equal(await save(page).isDisabled(), true)
+        await conflict.locator('button').nth(keep ? 1 : 0).click()
+        await conflict.waitFor({state:'hidden'})
+        assert.equal(await page.locator('#stage-goal').inputValue(), goal)
+        assert.equal(await page.locator('#stage-name').inputValue(), keep ? 'Первая глава' : 'Глава')
+      }
+      await peer.bringToFront()
+      await second.locator('#progress-new-total').fill('42')
+      await second.locator('.progress-entry-form button[type=submit]').click()
+      await second.locator('.history-table tbody tr').waitFor()
+      await page.bringToFront()
+      await page.locator('#stage-name').fill('Несохранённое')
+      await save(page).click()
+      await page.locator('#stage-form .workspace-form-error').waitFor()
+      assert.equal(await page.locator('#stage-form .project-revision').count(), 0)
+      assert.equal(await page.locator('#stage-name').inputValue(), 'Несохранённое')
+    } finally { await peerContext.close() }
   } else if (fixture.planConflict) {
     const { card, id } = await createProject()
     const first = await open(card, id)

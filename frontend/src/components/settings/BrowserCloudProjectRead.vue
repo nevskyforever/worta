@@ -558,6 +558,17 @@ async function publishPlan(patch: ProjectUpdate, eventId = planDraft.value) {
   } finally { publishing.value = false }
 }
 const stageDraft = ref<StageEdit | null>(null)
+const stageConflict = shallowRef<BrowserCloudProjectRead | null>(null)
+const remoteStage = computed(() => stageConflict.value?.structure?.stages.find(row =>
+  row.header.entity_id === stageDraft.value?.stageId)?.stage)
+watch(stageDraft, () => { stageConflict.value = null }, { flush: 'sync' })
+function reconcileStage() {
+  const snapshot = stageConflict.value, edit = stageDraft.value
+  if (!snapshot || !edit || props.session.status !== 'unlocked' || controller?.signal.aborted) return
+  displayWebProject(snapshot)
+  emit('updated', snapshot)
+  editWebStage(edit.create ? undefined : edit.stageId)
+}
 const duplicateStage = ref(false)
 watch(stageDraft, () => { duplicateStage.value = false })
 function editWebStage(id?: string) {
@@ -635,7 +646,27 @@ async function saveStageEdit(edit: StageEdit, signal: AbortSignal) {
     recovery.value = updated
     stageDraft.value = null
     selectStage(edit.stageId)
-  } catch {
+  } catch (error) {
+    const initial = result.value
+    if (!signal.aborted && error instanceof BrowserCloudReadError && error.code === 'server_changed'
+      && initial?.planHead && !initial.nativeBootstrap && stageDraft.value?.eventId === edit.eventId) {
+      const current = await props.session.readCloudProject(props.projectId, signal, 'recovery').catch(() => null)
+      if (signal.aborted || props.session.status !== 'unlocked' || stageDraft.value?.eventId !== edit.eventId) return
+      const prior = initial.structure?.stages.find(row => row.header.entity_id === edit.stageId)
+      const other = current?.structure?.stages.find(row => row.header.entity_id === edit.stageId)
+      if (current?.planHead && current.materials && !current.nativeBootstrap && current.cursor > edit.cursor
+        && replaySame(current.planHead, initial.planHead)
+        && replaySame(current.structure?.order ?? null, initial.structure?.order ?? null)
+        && replaySame(current.structure?.stages.filter(row => row.header.entity_id !== edit.stageId) ?? [],
+          initial.structure?.stages.filter(row => row.header.entity_id !== edit.stageId) ?? [])
+        && replaySame(current.progressHeads ?? [], initial.progressHeads ?? [])
+        && (edit.create ? !other : prior?.stage && other?.stage && other.stage.status === prior.stage.status
+          && other.stage.unit === prior.stage.unit && other.stage.created_at === prior.stage.created_at
+          && other.header.event_id !== edit.eventId)) {
+        stageConflict.value = current
+        return
+      }
+    }
     if (!signal.aborted) failed.value = true
   } finally { publishing.value = false }
 }
@@ -1180,7 +1211,15 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       :project-unit="snapshotDetail.project.unit" :planning-date="snapshotDetail.project.planning_date"
       :stage="editingStage" :submitting="publishing" :global-streak-enabled="streakEnabled && (recovery?.accountGame?.global_streak.enabled ?? true)"
       :game-mode-enabled="gameEnabled && !!preferences?.snapshot.value" :api-error="duplicateStage ? t('Этап с таким именем уже существует.') : failed ? t('Не удалось сохранить изменения.') : null"
-      @close="stageDraft = null" @submit="publishStage" />
+      :server-conflict="!!stageConflict" @reconcile="reconcileStage"
+      @close="stageDraft = null" @submit="publishStage">
+      <template #server-version>
+        <details v-if="remoteStage">
+          <summary>{{ t('Проверенная облачная версия') }}</summary>
+          <ProjectMetadataSummary :metadata="remoteStage" />
+        </details>
+      </template>
+    </StageDialog>
     <article v-if="!busy && !resource && result && !inlineDocument && !canEditMap && !editing && !gameOnly && !detail" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
       <h3>{{ result.metadata.name }}</h3>
       <button v-if="workspace && result.planHead && !result.nativeBootstrap && writable.stage" type="button" class="nf-button" data-shortcut="edit" data-testid="edit-project" @click="editPlan">{{ t('Параметры проекта') }}</button>

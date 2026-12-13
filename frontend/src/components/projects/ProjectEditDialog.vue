@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PlanRevisionChoice from './PlanRevisionChoice.vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { IonContent, IonFooter, IonHeader, IonIcon, IonModal, IonSpinner, IonToolbar } from '@ionic/vue'
 import { closeOutline } from 'ionicons/icons'
@@ -46,12 +47,6 @@ const locale = useLocaleStore()
 const t = locale.translate
 const validationErrors = ref<string[]>([])
 const nameInput = ref<HTMLInputElement | null>(null)
-const conflictSummary = ref<HTMLElement | null>(null)
-watch(() => props.serverConflict, async active => {
-  if (!active) return
-  await nextTick()
-  conflictSummary.value?.focus()
-})
 const errorSummary = ref<HTMLElement | null>(null)
 const sourceUnit = ref<UnitCode>('symbols')
 const planningUpdateInProgress = ref(false)
@@ -378,12 +373,9 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <strong>{{ t('Проверьте форму') }}</strong>
           <ul><li v-for="error in validationErrors" :key="error">{{ error }}</li></ul>
         </div>
-        <div v-if="serverConflict" ref="conflictSummary" class="workspace-form-error project-revision" role="alert" tabindex="-1">
-          <p>{{ t('Настройки изменились на сервере. Можно загрузить их или перенести свои правки и проверить перед сохранением.') }}</p>
+        <PlanRevisionChoice v-if="serverConflict" @choose="reconcile">
           <slot name="server-version" />
-          <button type="button" class="nf-button nf-button--secondary" @click="reconcile(false)">{{ t('Загрузить настройки сервера') }}</button>
-          <button type="button" class="nf-button" @click="reconcile(true)">{{ t('Перенести мои правки') }}</button>
-        </div>
+        </PlanRevisionChoice>
         <div v-else-if="apiError" class="workspace-form-error" role="alert">
           <strong>{{ t('Не удалось сохранить проект') }}</strong>
           <p>{{ apiError }}</p>
