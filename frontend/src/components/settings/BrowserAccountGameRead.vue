@@ -146,6 +146,7 @@ const specializations = computed<SpecializationsState>(() => {
   return {
     selected:s?.selected ?? null, unlocks_at_level:3, change_cooldown_days:14,
     change_days_remaining:Math.ceil(remaining(s?.changed,14)/86400), mastery_thresholds:thresholds,
+    change_seconds_remaining:remaining(s?.changed,14), receivedAtMs:now,
     items:definitions.map(d => {
       const xp = s?.mastery[d.key] ?? 0
       const rank = thresholds.filter(n => n<=xp).length-1

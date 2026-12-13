@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { useLocaleStore } from '@/stores/locale'
 import type { SpecializationsState } from '@/types/game'
@@ -19,10 +19,33 @@ const locale = useLocaleStore()
 const t = locale.translate
 const selected = computed(() => props.specializations.items.find((item) => item.selected))
 
+const elapsed = ref(0)
+watch(() => props.specializations, (snapshot, _, cleanup) => {
+  const received = snapshot.receivedAtMs ?? Date.now()
+  const limit = Math.max(snapshot.change_seconds_remaining ?? 0, selected.value?.ability.remaining_seconds ?? 0)
+  function tick() {
+    elapsed.value = Math.max(0, Math.floor((Date.now() - received) / 1000))
+  }
+  tick()
+  if (elapsed.value >= limit) return
+  const timer = setInterval(() => {
+    tick()
+    if (elapsed.value >= limit) clearInterval(timer)
+  }, 1000)
+  cleanup(() => clearInterval(timer))
+}, { immediate: true })
+const changeDays = computed(() => {
+  const seconds = props.specializations.change_seconds_remaining
+  return seconds == null ? props.specializations.change_days_remaining
+    : Math.max(0, Math.ceil((seconds - elapsed.value) / 86_400))
+})
+const abilitySeconds = computed(() => Math.max(0, (selected.value?.ability.remaining_seconds ?? 0) - elapsed.value))
+
 function formatDuration(seconds: number): string {
   if (seconds <= 0) return t('Готово')
-  const hours = Math.floor(seconds / 3_600)
-  const minutes = Math.ceil((seconds % 3_600) / 60)
+  const totalMinutes = Math.ceil(seconds / 60)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
   if (hours > 0) return t('{hours} ч {minutes} мин', { hours, minutes })
   return t('{minutes} мин', { minutes })
 }
@@ -32,8 +55,8 @@ function formatDuration(seconds: number): string {
   <p v-if="level < specializations.unlocks_at_level" class="notice">
     {{ t('Специализации откроются на уровне {level}.', { level: specializations.unlocks_at_level }) }}
   </p>
-  <p v-else-if="specializations.change_days_remaining > 0" class="notice">
-    {{ t('Сменить специализацию можно через {days} дн.', { days: specializations.change_days_remaining }) }}
+  <p v-else-if="changeDays > 0" class="notice">
+    {{ t('Сменить специализацию можно через {days} дн.', { days: changeDays }) }}
   </p>
 
   <div class="card-grid">
@@ -64,7 +87,7 @@ function formatDuration(seconds: number): string {
           busy ||
           item.selected ||
           level < specializations.unlocks_at_level ||
-          specializations.change_days_remaining > 0
+          changeDays > 0
         "
         @click="emit('select', item.key)"
       >
@@ -82,12 +105,12 @@ function formatDuration(seconds: number): string {
     <button
       class="nf-button"
       type="button"
-      :disabled="busy || selected.ability.remaining_seconds > 0 || selected.ability.pending"
+      :disabled="busy || abilitySeconds > 0 || selected.ability.pending"
       @click="emit('activate')"
     >
       <template v-if="selected.ability.pending">{{ t('Эффект ожидает применения') }}</template>
-      <template v-else-if="selected.ability.remaining_seconds > 0">
-        {{ formatDuration(selected.ability.remaining_seconds) }}
+      <template v-else-if="abilitySeconds > 0">
+        {{ formatDuration(abilitySeconds) }}
       </template>
       <template v-else>{{ t('Активировать') }}</template>
     </button>

@@ -87,7 +87,7 @@ function applyDeveloperState(event: Event): void {
 }
 
 function applyState(nextState: GameState): void {
-  state.value = nextState
+  state.value = { ...nextState, specializations: { ...nextState.specializations, receivedAtMs: Date.now() } }
   cartLines.value = reconcileCart(cartLines.value, nextState.inventory)
   notifications.setGameHistory(nextState.notifications)
   scheduleSessionCompletion(nextState)

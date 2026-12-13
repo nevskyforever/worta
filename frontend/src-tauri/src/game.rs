@@ -2597,10 +2597,11 @@ fn specializations_projection(gamer: &Map<String, Value>, now: &str) -> Value {
         .and_then(Value::as_str)
         .and_then(iso_epoch_seconds)
         .zip(iso_epoch_seconds(now));
-    let change_days_remaining = changed_at.map_or(0, |(changed, current)| {
-        ((changed + 14 * 86_400 - current + 86_399) / 86_400).max(0)
+    let change_seconds_remaining = changed_at.map_or(0, |(changed, current)| {
+        (changed + 14 * 86_400 - current).max(0)
     });
-    json!({"selected":selected,"unlocks_at_level":3,"change_cooldown_days":14,"change_days_remaining":change_days_remaining,"mastery_thresholds":[0,3,8,15,25],"items":items})
+    let change_days_remaining = (change_seconds_remaining + 86_399) / 86_400;
+    json!({"selected":selected,"unlocks_at_level":3,"change_cooldown_days":14,"change_days_remaining":change_days_remaining,"change_seconds_remaining":change_seconds_remaining,"mastery_thresholds":[0,3,8,15,25],"items":items})
 }
 
 fn integer_value(value: &Value) -> i64 {
@@ -2783,6 +2784,22 @@ fn weekly_challenge_payload(value: &Value) -> Option<Value> {
         "completed": fields.get("completed").and_then(Value::as_bool).unwrap_or(false),
         "reward": {"coins": reward_coins, "experience": reward_exp, "inspiration": 20},
     }))
+}
+
+#[test]
+fn game_specialization_clock_exposes_exact_change_and_ability_boundaries() {
+    let gamer = json!({
+        "specialization": "ritualist",
+        "specialization_changed_at": "2026-12-01T10:00:00Z",
+        "specialization_ability_ready_at": {"ritualist":"2026-12-14T10:00:00Z"}
+    });
+    for (now, left) in [("2026-12-15T09:59:59Z", 1), ("2026-12-15T10:00:00Z", 0)] {
+        let view = specializations_projection(gamer.as_object().unwrap(), now);
+        assert_eq!(view["change_seconds_remaining"], left);
+        assert_eq!(view["change_days_remaining"], left);
+        let selected = view["items"].as_array().unwrap().iter().find(|row| row["selected"] == true).unwrap();
+        assert_eq!(selected["ability"]["remaining_seconds"], left);
+    }
 }
 
 #[test]

@@ -314,6 +314,9 @@ export interface SpecializationsState {
   unlocks_at_level: number
   change_cooldown_days: number
   change_days_remaining: number
+  change_seconds_remaining?: number
+  // Local time of receipt, used only while rendering the current game view.
+  receivedAtMs?: number
   mastery_thresholds: number[]
   items: Specialization[]
 }

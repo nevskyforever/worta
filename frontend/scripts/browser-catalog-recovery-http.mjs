@@ -1401,6 +1401,14 @@ try {
     const inventory = afterLoan.getByTestId('cloud-game-inventory')
     await inventory.locator('select').selectOption('Парфюм')
     await inventory.locator('.item-card .count-badge').filter({hasText:'×1'}).waitFor()
+    // No new game state is fetched between these two clock readings.
+    await afterLoan.locator('[data-game-tab="growth"]').click()
+    await afterLoan.locator('#growth-tab-specialization').click()
+    const unselected = afterLoan.locator('#growth-panel-specialization .feature-card:not(.feature-card--selected) button')
+    assert.equal(await unselected.first().isDisabled(), true)
+    await page.clock.setFixedTime(new Date(Date.now()+14*86400000+2000))
+    await unselected.first().and(page.locator(':enabled')).waitFor({timeout:4000})
+    assert.equal(await afterLoan.locator('.active-ability button').isDisabled(), true)
   } else if (fixture.streakRoundtrip) {
     const { card, id } = await createProject()
     const initialBadge = card.locator(`[data-cloud-project-id="${id}"] .project-card__streak.streak-badge--inactive`)
