@@ -159,9 +159,42 @@ try {
     const note = panel.locator('.note-card')
     const frame = mapFrame(panel)
     await frame.locator('.mind-elixir-toolbar.rb .nfprogress-floating-control').last().click()
-    await frame.locator('#input-box').fill('Метка сюжета')
-    await frame.locator('#input-box').press('Enter')
-    await frame.locator('me-tpc').filter({hasText:'Метка сюжета'}).first().waitFor()
+    const edit = frame.locator('#input-box')
+    if (fixture.progressRoundtrip) {
+      // Hold the first real acknowledgement until the next in-place edit is active.
+      let resume
+      const hold = new Promise(resolve => { resume = resolve })
+      const push = page.waitForRequest('**/workspace/push?*')
+      await page.route('**/workspace/push?*', async route => {
+        const response = await route.fetch()
+        await hold
+        await route.fulfill({ response })
+      }, { times: 1 })
+      try {
+        await edit.fill('Черновая метка')
+        await edit.press('Enter')
+        await push
+        await frame.locator('me-tpc').filter({hasText:'Черновая метка'}).first().click()
+        await page.keyboard.press('Space')
+        await edit.fill('Метка сюжета')
+      } finally { resume() }
+      await panel.locator('.mindmap-editor__status ion-spinner').waitFor({state:'detached'})
+      assert.ok(await edit.evaluate(el => el.contains(document.activeElement)))
+    } else await edit.fill('Метка сюжета')
+    if (fixture.progressRoundtrip) {
+      // Switching before the debounce must wait for an authenticated save.
+      await page.route('**/workspace/push?*', route => route.fulfill({ status: 503 }), { times: 1 })
+    }
+    await edit.press('Enter')
+    const topic = frame.locator('me-tpc').filter({hasText:'Метка сюжета'}).first()
+    await topic.waitFor()
+    if (fixture.progressRoundtrip) {
+      await panel.locator('#notes-tab').click()
+      await panel.locator('.mindmap-editor__error').waitFor()
+      assert.equal(await panel.locator('#mindmap-tab').getAttribute('aria-selected'), 'true')
+      assert.ok(await topic.isVisible())
+      await panel.locator('.mindmap-editor__actions button').last().click()
+    }
     await panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }).waitFor()
     await capture('floating-note')
     await panel.locator('.workspace-tabs button:first-child').click()

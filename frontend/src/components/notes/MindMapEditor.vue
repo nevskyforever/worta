@@ -49,7 +49,7 @@ const selectedImportSheet = ref(0)
 const importing = ref(false)
 let pollTimer: number | null = null
 let pendingData: JsonObject | null = null
-let saveLoopRunning = false
+let saveTask: Promise<void> | undefined
 let initialized = false
 let renderedHeads = props.map.expected_heads ? JSON.parse(JSON.stringify(props.map.expected_heads)) as JsonObject : undefined
 let lastSavedSerialized = props.map.data ? JSON.stringify(props.map.data) : ''
@@ -157,26 +157,38 @@ function pollEvents(): void {
 }
 
 function queueSave(data: JsonObject): void {
-  const serialized = JSON.stringify(data)
-  if (serialized === lastSavedSerialized && !pendingData) {
-    if (!saveLoopRunning) {
-      emit('changed', false)
-      statusMessage.value = t('Все изменения сохранены.')
-    }
+  // Undo can return to the last acknowledged state while its replacement
+  // is still in flight. Compare only after that request has settled.
+  if (!saving.value && JSON.stringify(data) === lastSavedSerialized) {
+    if (!errorMessage.value) showSaveStatus()
     return
   }
   pendingData = data
-  if (!saveLoopRunning) void flushSaves()
+  if (!saving.value) saveTask = flushSaves()
+}
+
+function showSaveStatus(): void {
+  if (pendingData) {
+    statusMessage.value = t('Сохраняем карту…')
+    return
+  }
+  const current = frame.value && mindMapBridge(frame.value)?.getDataString(false)
+  const confirmed = current === lastSavedSerialized
+  if (confirmed) emit('changed', false)
+  statusMessage.value = confirmed ? t('Все изменения сохранены.') : t('Есть несохранённые изменения.')
 }
 
 async function flushSaves(): Promise<void> {
-  saveLoopRunning = true
   saving.value = true
   errorMessage.value = null
   try {
     while (pendingData) {
       const current = pendingData
       pendingData = null
+      if (JSON.stringify(current) === lastSavedSerialized) {
+        if (!errorMessage.value) showSaveStatus()
+        continue
+      }
       statusMessage.value = t('Сохраняем карту…')
       try {
         const result = props.cloud && props.map.combined
@@ -185,11 +197,8 @@ async function flushSaves(): Promise<void> {
         lastSavedSerialized = JSON.stringify(props.cloud ? current : result.data ?? current)
         renderedHeads = result.expected_heads ? JSON.parse(JSON.stringify(result.expected_heads)) as JsonObject : undefined
         emit('saved', result)
-        if (!pendingData && frame.value && mindMapBridge(frame.value)?.getDataString() === lastSavedSerialized)
-          emit('changed', false)
-        statusMessage.value = pendingData
-          ? t('Сохраняем карту…')
-          : t('Все изменения сохранены.')
+        errorMessage.value = null
+        showSaveStatus()
       } catch (reason) {
         const code=typeof reason==='string'?reason:reason instanceof Error?reason.message:''
         if(code.startsWith('map_')){const status=presentStatus('error',code);errorMessage.value=`${t(status.description)} ${t(status.action)}`}
@@ -199,7 +208,7 @@ async function flushSaves(): Promise<void> {
     }
   } finally {
     saving.value = false
-    saveLoopRunning = false
+    saveTask = undefined
   }
 }
 
@@ -208,6 +217,16 @@ function saveNow(): void {
   if (!bridge || props.map.read_only) return
   bridge.saveNow()
   pollEvents()
+}
+
+async function saveBeforeSwitch(): Promise<boolean> {
+  if (!props.cloud || props.map.read_only || !initialized) return true
+  // Flush the iframe debounce before switching tabs. Keep the editor mounted
+  // if the server rejects the update or the writer has already edited again.
+  saveNow()
+  await saveTask
+  if (saving.value || errorMessage.value) return false
+  return mindMapBridge(frame.value)?.getDataString(false) === lastSavedSerialized
 }
 
 function hasUserNodes(): boolean {
@@ -294,7 +313,7 @@ watch(
   },
 )
 
-defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow })
+defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwitch })
 </script>
 
 <template>

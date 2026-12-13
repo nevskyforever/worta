@@ -19,3 +19,50 @@ describe('editor lifetime map CAS',()=>{
   wrapper.unmount();vi.useRealTimers()
  })
 })
+
+it('persists undo during a delayed cloud save and leaves the next edit focused', async () => {
+  vi.useFakeTimers()
+  const map = mindMapFixture()
+  const initial = map.data!
+  const changed = { nodeData: { id: 'root-id', topic: 'Changed', children: [] } }
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  const persist = vi.fn(async (data: typeof initial) => {
+    await delayed
+    return { ...map, data }
+  })
+  const wrapper = mount(MindMapEditor, {
+    props: { map, cloud: true, persist, importXMind: vi.fn() },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  try {
+    const frame = wrapper.find('iframe')
+    let events = [{ type: 'ready', payload: '' }]
+    const getDataString = vi.fn((_finishEditing = true): string | null => JSON.stringify(initial))
+    const takeEvents = () => JSON.stringify(events.splice(0))
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+      nfprogressMindMap: { initialize: vi.fn(), getDataString, takeEvents },
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } })
+    await frame.trigger('load')
+    for (const data of [changed, initial, initial]) {
+      events.push({ type: 'save', payload: JSON.stringify(data) })
+      await vi.advanceTimersByTimeAsync(150)
+    }
+    expect(persist).toHaveBeenCalledTimes(1)
+    getDataString.mockReturnValue(null)
+    release()
+    await flushPromises()
+    expect(persist.mock.calls.map(([data]) => data)).toEqual([changed, initial])
+    expect(getDataString).toHaveBeenLastCalledWith(false)
+    expect(wrapper.emitted('changed')).toBeUndefined()
+    getDataString.mockReturnValue(JSON.stringify(initial))
+    events.push({ type: 'save', payload: JSON.stringify(initial) })
+    await vi.advanceTimersByTimeAsync(150)
+    expect(wrapper.emitted('changed')).toEqual([[false]])
+    expect(persist).toHaveBeenCalledTimes(2)
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})

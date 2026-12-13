@@ -1002,8 +1002,10 @@ function initialize(payload) {
 
 window.nfprogressMindMap = {
   initialize,
-  getDataString() {
-    return serializeMap(true);
+  getDataString(finishEditing = true) {
+    // An earlier server acknowledgement must not blur a newer in-place edit.
+    if (!finishEditing && document.activeElement?.closest('#input-box')) return null;
+    return serializeMap(finishEditing);
   },
   addFloatingItem(kind) {
     return addNativeFreeElement(kind);

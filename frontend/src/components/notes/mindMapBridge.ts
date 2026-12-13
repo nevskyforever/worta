@@ -39,7 +39,7 @@ export interface MindMapInitialization {
 
 export interface MindMapBridgeApi {
   initialize(payload: MindMapInitialization): void
-  getDataString(): string | null
+  getDataString(finishEditing?: boolean): string | null
   addFloatingItem(kind: 'node' | 'note'): JsonValue
   focusNode(nodeId: string): boolean
   updateNodeNote(nodeId: string, text: string): boolean

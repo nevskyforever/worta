@@ -185,8 +185,20 @@ async function openOnMap(note: ProjectNote): Promise<void> {
   mindMapEditor.value?.focusNode(note.source_node_id)
 }
 
-function selectStage(event: Event): void {
-  const value = (event.target as HTMLSelectElement).value
+async function showNotes(): Promise<void> {
+  const editor = mindMapEditor.value
+  if (props.cloud && editor && (!await editor.saveBeforeSwitch() || editor !== mindMapEditor.value)) return
+  activeView.value = 'notes'
+}
+
+async function selectStage(event: Event): Promise<void> {
+  const select = event.target as HTMLSelectElement
+  const value = select.value
+  const editor = mindMapEditor.value
+  if (props.cloud && editor) {
+    select.value = stageId.value ?? ''
+    if (!await editor.saveBeforeSwitch() || editor !== mindMapEditor.value) return
+  }
   pendingFocusNode.value = null
   if (props.cloud) return props.cloud.selectStage(value || null)
   const query = { ...route.query }
@@ -273,7 +285,7 @@ onBeforeUnmount(workspace.invalidate)
             role="tab"
             :aria-selected="activeView === 'notes'"
             aria-controls="notes-panel"
-            @click="activeView = 'notes'"
+            @click="showNotes"
           >
             <IonIcon :icon="documentTextOutline" aria-hidden="true" />
             {{ t('Заметки') }}
