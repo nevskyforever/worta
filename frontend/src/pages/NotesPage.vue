@@ -194,7 +194,13 @@ async function savePendingMap(): Promise<boolean> {
   const editor = mindMapEditor.value
   return !props.cloud || !editor || (await editor.saveBeforeSwitch() && editor === mindMapEditor.value)
 }
-defineExpose({ savePendingMap })
+const mapGeneration = ref(0)
+function discardCloudMap() {
+  if (!props.cloud || !mindMapEditor.value?.discardCloudDraft()) return false
+  mapGeneration.value++
+  return true
+}
+defineExpose({ savePendingMap, discardCloudMap })
 
 async function showNotes(): Promise<void> {
   if (props.cloud && !await savePendingMap()) return
@@ -410,7 +416,7 @@ onBeforeUnmount(workspace.invalidate)
         >
           <MindMapEditor
             v-if="workspace.mindMap.value"
-            :key="`${projectId}:${stageId ?? 'project'}`"
+            :key="`${projectId}:${stageId ?? 'project'}:${mapGeneration}`"
             ref="mindMapEditor"
             :map="workspace.mindMap.value"
             :cloud="!!cloud"

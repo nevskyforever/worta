@@ -303,8 +303,15 @@ function flushCurrentMap(): void {
   if (data && !props.map.read_only) queueSave(data)
 }
 
+let discarded = false
+function discardCloudDraft() {
+  if (!props.cloud || saving.value) return false
+  discarded = true
+  stopPolling()
+  return true
+}
 onBeforeUnmount(() => {
-  flushCurrentMap()
+  if (!discarded) flushCurrentMap()
   frame.value?.contentWindow?.removeEventListener('keydown', handleFrameKeydown, true)
   stopPolling()
 })
@@ -316,7 +323,7 @@ watch(
   },
 )
 
-defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwitch })
+defineExpose({ discardCloudDraft, focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwitch })
 </script>
 
 <template>

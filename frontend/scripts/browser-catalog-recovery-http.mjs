@@ -285,6 +285,37 @@ try {
       await panel.locator('.mindmap-editor__actions button').last().click()
     }
     await panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }).waitFor()
+    if (fixture.progressRoundtrip) {
+      const initialContext = context
+      const peer = await launch(profile + '-map-conflict')
+      const secondContext = context
+      context = initialContext
+      try {
+        const id = await panel.getAttribute('data-project-id')
+        const other = await open(await unlock(peer), id)
+        await other.locator('[data-panel="notes"]').click()
+        await other.locator('#mindmap-tab').click()
+        const conflict = panel.locator('.map-revision')
+        for (const local of [false,true]) {
+          const title = local ? 'Вторая карта' : 'Первая карта'
+          await renameRoot(other, title)
+          await page.bringToFront()
+          await frame.locator('me-root me-tpc').first().click()
+          await page.keyboard.press('Space')
+          await edit.fill('Моя карта')
+          await edit.press('Enter')
+          await conflict.locator('summary').click()
+          await conflict.locator('article').filter({hasText:'Метка сюжета'}).waitFor()
+          await mapFrame(conflict).locator('me-root me-tpc').filter({hasText:title}).waitFor()
+          const saved = local && page.waitForResponse(r => r.url().includes('/workspace/push?') && r.ok())
+          await conflict.locator(':scope > button').nth(local ? 1 : 0).click()
+          if (saved) await saved
+          await conflict.waitFor({state:'detached'})
+          await frame.locator('me-root me-tpc').filter({hasText:local ? 'Моя карта' : title}).waitFor()
+          await topic.waitFor()
+        }
+      } finally { await secondContext.close() }
+    }
     await capture('floating-note')
     await panel.locator('.workspace-tabs button:first-child').click()
     await note.filter({hasText:'Метка сюжета'}).locator('.note-card__header button').click()
@@ -1481,6 +1512,40 @@ try {
       await panel.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Запись прогресса добавлена|Progress recording added/}).waitFor()
       assert.equal(await record.isDisabled(), true)
     }
+    const primary = context
+    const writer = await launch(profile + '-document-peer')
+    const peerContext = context
+    context = primary
+    try {
+      const other = await open(await unlock(writer), id)
+      await other.locator('[data-panel="texts"]').click()
+      const savePeer = async text => {
+        await other.locator('.tiptap').fill(text)
+        await other.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
+      }
+      const conflict = panel.locator('.document-conflict')
+      await savePeer('Первая версия')
+      await editor.fill('Мой черновик')
+      await conflict.locator('summary').click()
+      await conflict.locator('.tiptap').filter({hasText:'Первая версия'}).waitFor()
+      await conflict.locator('button').first().click()
+      await editor.filter({hasText:'Первая версия'}).waitFor()
+      await savePeer('Вторая версия')
+      await editor.fill('Моя рукопись')
+      await conflict.locator('summary').click()
+      await conflict.locator('.tiptap').filter({hasText:'Вторая версия'}).waitFor()
+      await savePeer('Новая правка')
+      await conflict.locator('button').last().click()
+      if (!await conflict.locator('details[open]').count()) await conflict.locator('summary').click()
+      await conflict.locator('.tiptap').filter({hasText:'Новая правка'}).waitFor()
+      const local = panel.locator('.document-editor-view__workspace .tiptap')
+      assert.equal(await local.innerText(),'Моя рукопись')
+      await local.fill('Моя исправленная рукопись')
+      await conflict.locator('button').last().click()
+      await panel.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
+      assert.equal(await editor.innerText(),'Моя исправленная рукопись')
+    } finally { await peerContext.close() }
+    await page.bringToFront()
     const help = page.locator('a[href="/cloud?section=help"]:visible').first()
     await page.route('**/workspace/push?*', route => route.fulfill({ status: 503 }), { times: 1 })
     await editor.fill('Черновик перед переходом')

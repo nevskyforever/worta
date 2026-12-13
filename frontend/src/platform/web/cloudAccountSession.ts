@@ -61,7 +61,7 @@ import type { BrowserLocalDocumentsRuntime } from './localDocuments'
 import type { BrowserSyncScope } from './syncDurability'
 import { createCloudProjectMetadata, projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
 import { canonical, sealProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
-import { readBrowserCloudProject, BrowserCloudReadError, NoteRevisionConflict, type BrowserCloudProjectRead } from './cloudRead'
+import { readBrowserCloudProject, BrowserCloudReadError, MaterialRevisionConflict, type BrowserCloudProjectRead } from './cloudRead'
 import { generateAccountMasterKey, generateRecoveryKey } from '@/crypto/keys'
 import { wrapAmkWithPassphrase, wrapAmkWithRecoveryKey } from '@/crypto/wrapping'
 import { encodeBase64Url } from '@/api/base64url'
@@ -769,11 +769,37 @@ export class BrowserCloudAccountSession {
       const heads = baseline.materials.heads
       const fresh = current.materials.heads
       let unchanged = replaySame(heads, fresh)
+      if (!unchanged && baseline.materials.maps && current.materials.maps && edits.every(edit => edit.kind === 'map')) {
+        const owners = new Set(edits.map(edit => edit.stageId))
+        const before = baseline.materials.maps
+        const after = current.materials.maps
+        const changed = after.filter(map => !before.some(row => row.event_id === map.event_id))
+        // A combined editor may include untouched stages. Do not silently
+        // approve writes against a newer stage the editor has not displayed.
+        if (changed.length && changed.every(map => owners.has(map.stage_id))
+          && before.every(map => after.some(row => row.stage_id === map.stage_id)))
+          throw new MaterialRevisionConflict(current)
+        unchanged = replaySame(heads.filter(row => row.entity_type === 'map'), fresh.filter(row => row.entity_type === 'map'))
+      }
+      if (!unchanged && edits.length === 1 && first.kind === 'document') {
+        const previous = baseline.materials.documents.find(doc => doc.stage_id === first.stageId)
+        const remote = current.materials.documents.find(doc => doc.stage_id === first.stageId)
+        // Never reassign a draft across a move, delete or replacement.
+        if (!previous && !remote) unchanged = true
+        if (remote && remote.title === first.title && (!previous || previous.id === remote.id)) {
+          const target = (row: typeof heads[number]) => row.entity_type === 'document' && row.entity_id === remote.id
+          const before = heads.find(target), after = fresh.find(target)
+          if (after && (!previous || before)) {
+            if (!before || !replaySame(before, after)) throw new MaterialRevisionConflict(current)
+            unchanged = true
+          }
+        }
+      }
       if (!unchanged && edits.length === 1 && first.kind === 'note' && !first.create && !first.remove) {
         const target = (row: typeof heads[number]) => row.entity_type === 'note' && row.entity_id === first.noteId
         const remote = current.materials.notes.find(note => note.id === first.noteId)
         if (remote?.stage_id === first.stageId && remote.source_type === 'project' && heads.some(target) && fresh.some(target)) {
-          if (!replaySame(heads.find(target), fresh.find(target))) throw new NoteRevisionConflict(current)
+          if (!replaySame(heads.find(target), fresh.find(target))) throw new MaterialRevisionConflict(current)
           unchanged = true
         }
       }

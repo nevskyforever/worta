@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
 import { progressStageId } from '@/core/projects/calculations'
-import { inject } from 'vue'
+import { inject, nextTick, shallowRef } from 'vue'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { todayIsoDate } from '@/utils/projectPlanning'
 import { combineMaps } from '@/platform/web/mapCombined'
@@ -28,6 +28,7 @@ import { gameTabs, initialGameTab, saveGameTab } from '@/components/game/gameTab
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
 import BrowserProgressRead from './BrowserProgressRead.vue'
+import MapRevisionChoice from './MapRevisionChoice.vue'
 import MindMapEditor from '@/components/notes/MindMapEditor.vue'
 import NotesPage from '@/pages/NotesPage.vue'
 import type { ProjectNotePatch } from '@/types/notes'
@@ -45,7 +46,7 @@ import { projectDetail } from '@/platform/web/projectDetail'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import type { BrowserProgressView } from '@/platform/web/progressView'
 import { cloudDocumentForReading, cloudNoteCard, readCloudWorkspaceProject } from '@/platform/web/cloudWorkspaceReader'
-import { BrowserCloudReadError, NoteRevisionConflict, type BrowserCloudProjectRead } from '@/platform/web/cloudRead'
+import { BrowserCloudReadError, MaterialRevisionConflict, type BrowserCloudProjectRead } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
@@ -388,6 +389,24 @@ const writable = ref({ stage: false, document: false, map: false, note: false })
 const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
 const publishing = ref(false)
 const failed = ref(false)
+const documentConflict = shallowRef<BrowserCloudProjectRead | null>(null)
+const editorGeneration = ref(0)
+const remoteDocument = computed(() => documentConflict.value?.materials?.documents.find(doc => doc.stage_id === selectedStage.value))
+function acceptDocumentHead(keepDraft: boolean) {
+  const snapshot = documentConflict.value, remote = remoteDocument.value
+  if (!snapshot || !remote || !controller || controller.signal.aborted || props.session.status !== 'unlocked'
+    || publishing.value || snapshot.projectId !== props.projectId) return false
+  documentConflict.value = null
+  failed.value = false
+  displayWebProject(snapshot)
+  selectedDocument.value = remote.id
+  if (!keepDraft) {
+    dirty.value = false
+    editorGeneration.value++
+  }
+  emit('updated', snapshot)
+  return true
+}
 const noteConflict = ref<{ id: string; snapshot: BrowserCloudProjectRead } | null>(null)
 function useNoteSnapshot(id: string) {
   const conflict = noteConflict.value
@@ -604,11 +623,32 @@ const needsDocumentStage = computed(() => !!result.value?.planHead && !result.va
 const canEditMap = computed(() => !!resource.value && !completed.value && writable.value.map && !!recovery.value)
 const blankMap = computed(() => ({ nodeData: { id: crypto.randomUUID(),
   topic: selectedStageInfo.value?.name ?? recovery.value?.project.name ?? '', children: [] } }))
+const mapChoice = ref<InstanceType<typeof MapRevisionChoice> | null>(null)
+const mapConflict = shallowRef<BrowserCloudProjectRead | null>(null)
+const remoteMaps = computed(() => (mapConflict.value?.materials?.maps ?? []).filter(map =>
+  !recovery.value?.maps.some(row => row.event_id === map.event_id)))
+async function chooseMap(local: boolean) {
+  const snapshot = mapConflict.value, event = mapEventId.value
+  if (!snapshot || !event || !controller || controller.signal.aborted || publishing.value
+    || snapshot.projectId !== props.projectId || props.session.status !== 'unlocked') return
+  if (!local && !notesPage.value?.discardCloudMap()) return
+  mapConflict.value = null
+  failed.value = false
+  if (local) {
+    event.approved = snapshot
+    event.attempts.clear()
+    await notesPage.value?.savePendingMap()
+  } else {
+    dirty.value = false
+    displayWebProject(snapshot)
+    emit('updated', snapshot)
+  }
+}
 const mapEventId = computed(() => {
   if (!recovery.value || !canEditMap.value) return null
   // Retain the whole batch identity until this snapshot or owner changes.
   // A retry after a lost response must verify every committed event.
-  return { cursor: recovery.value.cursor, stageId: selectedStage.value, attempts: new Map<string | null, { eventId: string; createdAt: string }>() }
+  return { approved: undefined as BrowserCloudProjectRead | undefined, cursor: recovery.value.cursor, stageId: selectedStage.value, attempts: new Map<string | null, { eventId: string; createdAt: string }>() }
 })
 const inlineDocument = computed<Extract<MaterialEdit, {kind: 'document'}> | null>(() => {
   if (!props.workspace || !showTexts.value || needsDocumentStage.value || !writable.value.document || !recovery.value) return null
@@ -618,7 +658,7 @@ const inlineDocument = computed<Extract<MaterialEdit, {kind: 'document'}> | null
     content: doc ? cloudDocumentForReading(doc, true) : { type: 'doc', content: [{ type: 'paragraph' }] } }
 })
 async function persistMap(data: JsonObject, scope: { projectId: string; stageId?: string | null } = { projectId: props.projectId, stageId: selectedStage.value }, _heads?: JsonObject, baseline?: JsonObject) {
-  if (!mapEventId.value || !recovery.value || props.projectId !== scope.projectId || scope.stageId !== selectedStage.value)
+  if (mapConflict.value || !mapEventId.value || !recovery.value || props.projectId !== scope.projectId || scope.stageId !== selectedStage.value)
     return refuseMapWrite()
   const map = projectMap.value!
   const event = mapEventId.value
@@ -635,9 +675,9 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
     event.attempts.set(change.stageId, attempt)
     const annotations = await mapAnnotationsForSave(change.data, owner?.annotations, attempt.createdAt)
     if (event !== mapEventId.value) return refuseMapWrite()
-    edits.push({ kind: 'map', projectId: props.projectId, cursor: event.cursor, eventId: attempt.eventId, ...change, annotations })
+    edits.push({ kind: 'map', projectId: props.projectId, cursor: event.approved?.cursor ?? event.cursor, eventId: attempt.eventId, ...change, annotations })
   }
-  const saved = await publish(edits[0]!, edits.slice(1))
+  const saved = await publish(edits[0]!, edits.slice(1), false, event.approved, true)
   if (!saved) throw new Error(t('Не удалось сохранить изменения.'))
   return { ...map, data }
 }
@@ -659,14 +699,14 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start',
   } finally { publishing.value = false }
 }
 type CardEdit = Extract<MaterialEdit, {kind: 'map' | 'note'}>
-async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromEditor = false) {
+async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromEditor = false, approved?: BrowserCloudProjectRead, fromMap = false) {
   if (!controller || controller.signal.aborted || publishing.value || (edit.kind !== 'map' && (editing.value ?? inlineDocument.value)?.eventId !== edit.eventId)) return
   const signal = controller.signal
   publishing.value = true
   failed.value = false
   try {
     if (result.value?.planHead) {
-      const updated = await props.session.saveWebMaterial(edit, signal, extra, result.value)
+      const updated = await props.session.saveWebMaterial(edit, signal, extra, approved ?? result.value)
       if (signal.aborted || props.session.status !== 'unlocked') return
       displayWebProject(updated)
       emit('updated', updated)
@@ -683,7 +723,14 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromEditor = 
     return true
   } catch (cause) {
     if (!signal.aborted) {
-      if (fromEditor && cause instanceof NoteRevisionConflict && edit.kind === 'note' && !extra.length)
+      if (fromMap && cause instanceof MaterialRevisionConflict && edit.kind === 'map') {
+        mapConflict.value = cause.snapshot
+        await nextTick()
+        mapChoice.value?.focus()
+      }
+      if (cause instanceof MaterialRevisionConflict && edit.kind === 'document' && inlineDocument.value?.eventId === edit.eventId)
+        documentConflict.value = cause.snapshot
+      if (fromEditor && cause instanceof MaterialRevisionConflict && edit.kind === 'note' && !extra.length)
         noteConflict.value = { id: edit.noteId, snapshot: cause.snapshot }
       failed.value = true
     }
@@ -836,6 +883,8 @@ watch([selectedStage, progressSelection, panel], () => { progressSaved.value = f
 let controller: AbortController | null = null
 let disposed = false
 const unsubscribe = props.session.onRevoked(() => {
+  mapConflict.value = null
+  documentConflict.value = null
   noteConflict.value = null
   planDraft.value = null; stageDraft.value = null; editing.value = null; controller?.abort(); result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = false
   emit('invalidated')
@@ -893,6 +942,8 @@ function reportRecoveryFailure(cause: unknown) {
 
 async function openRecovery(): Promise<void> {
   if (disposed) return
+  mapConflict.value = null
+  documentConflict.value = null
   noteConflict.value = null
   const priorDocument = selectedDocument.value ?? props.initialDocument ?? null, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
   controller?.abort(); const active = new AbortController(); controller = active
@@ -1078,6 +1129,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <dt>{{ t('Дедлайн') }}</dt><dd>{{ result.metadata.deadline ?? '—' }}</dd>
       </dl>
     </article>
+    <MapRevisionChoice v-if="resource && recovery && remoteMaps.length" ref="mapChoice"
+      :maps="remoteMaps" :stages="recovery.stages" :project="recovery.project.name" :busy="publishing" @choose="chooseMap" />
     <NotesPage ref="notesPage" v-if="!busy && resource && recovery" :cloud="cloudNotes" />
     <article v-else-if="!busy && recovery" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-notes">
       <h3 v-if="!result && !gameOnly && !detail && !inlineDocument">{{ recovery.project.name }}</h3>
@@ -1199,7 +1252,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           @save="saveProgress(value, $event)" />
       </template>
       <section v-if="inlineDocument && entity" data-testid="cloud-document-read">
-        <BrowserDocumentEditor ref="manuscript" :account-id="session.currentIdentity?.local_account_id" :key="selectedStage ?? projectId" :initial="inlineDocument" :entity="entity" :exists="stageDocuments.length > 0"
+        <BrowserDocumentEditor ref="manuscript" :account-id="session.currentIdentity?.local_account_id" :key="(selectedStage ?? projectId) + ':' + editorGeneration" :initial="inlineDocument"
+          :remote="remoteDocument" :accept-head="acceptDocumentHead" :entity="entity" :exists="stageDocuments.length > 0"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
           :persist="publish" :busy="publishing || progressSaving" :failed="failed || progressSaveFailed"
           :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method === 'app'"
