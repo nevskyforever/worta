@@ -924,6 +924,7 @@ export class BrowserCloudAccountSession {
   // The pending encrypted request is scoped to the unlocked tab. A lost
   // response can be reconciled without allocating another project or reader.
   private pendingCreate?: {
+    retryable: boolean
     opening?: { event: ReturnType<typeof workspaceProgress>; sealed: Awaited<ReturnType<typeof sealWorkspaceProgress>> }
     value: Awaited<ReturnType<typeof createCloudProjectMetadata>>; cursor: number; epoch: number; coverEvent: string; total: number; cover?: string | null
   }
@@ -942,6 +943,18 @@ export class BrowserCloudAccountSession {
     const gate = await this.materialCapabilities(operation.signal)
     if (!gate.stage || !gate.document || !gate.note || !gate.map) return null
     if (total && !await this.progressWriteReady(operation.signal)) throw new BrowserCloudReadError('unsupported_history')
+    const settings = projectPlan(plan)
+    const previous = this.pendingCreate
+    if (previous) {
+      if (!previous.retryable) throw new BrowserPersistenceError('writer_busy')
+      const metadata = previous.value.event.metadata
+      // Only an unchanged retry may reuse a sealed request. A changed form must
+      // check the entire server catalog again, including a possibly committed
+      // project whose response was lost. The cursor pin protects concurrent saves.
+      if (previous.total !== total || previous.cover !== cover || !metadata || metadata.name !== name.trim()
+        || Object.entries(settings).some(([key, value]) => metadata[key as keyof typeof settings] !== value))
+        this.clearPendingCreate()
+    }
     if (!this.pendingCreate) {
       const registry = await request(token => cloudProjectsApi.listBootstraps(token, operation.signal))
       const mode = await request(token => encryptedSyncV2Api.capabilities(token, operation.signal))
@@ -968,13 +981,11 @@ export class BrowserCloudAccountSession {
         check()
       }
       if (this.pendingCreate) throw new BrowserPersistenceError('writer_busy')
-      this.pendingCreate = { value, opening, total, cover, coverEvent: crypto.randomUUID(), cursor: registry.current_cursor, epoch: mode.cutover_epoch }
+      this.pendingCreate = { retryable: false, value, opening, total, cover, coverEvent: crypto.randomUUID(), cursor: registry.current_cursor, epoch: mode.cutover_epoch }
     }
     const pending = this.pendingCreate
-    const {event, object} = pending.value, h = event.header, settings = projectPlan(plan)
-    if (pending.total !== total || pending.cover !== cover || !event.metadata || event.metadata.name !== name.trim()
-      || Object.entries(settings).some(([key, value]) => event.metadata![key as keyof typeof settings] !== value))
-      throw new BrowserPersistenceError('writer_busy')
+    pending.retryable = false
+    const {event, object} = pending.value, h = event.header
     const projectId = h.project_id
     try {
       const pin = {cursor: pending.cursor, epoch: pending.epoch, parentId: null, bootstrapId: h.bootstrap_id,
@@ -1002,6 +1013,7 @@ export class BrowserCloudAccountSession {
       this.clearPendingCreate()
       return { projectId, serverSequence: cursor }
     } catch (error) {
+      pending.retryable = true
       if (this.pendingCreate === pending && error instanceof ApiError && error.status === 409
         && ['workspace_snapshot_changed','cloud_project_limit_reached'].includes(error.code)) this.clearPendingCreate()
       throw error
