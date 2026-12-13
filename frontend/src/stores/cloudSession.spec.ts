@@ -140,6 +140,38 @@ describe('desktop cloud session owner', () => {
     return { instance, store, repository: new SQLiteNotesRepository(), connected }
   }
 
+  it('upgrades a notes account before publishing only connected projects', async () => {
+    const { instance, store } = await noteSetup()
+    vi.mocked(instance.metadataTransportMode).mockResolvedValueOnce(1).mockResolvedValueOnce(2)
+    vi.mocked(instance.projectMetadataAuthority)
+      .mockResolvedValueOnce({ state: 'local_legacy_only' } as never)
+      .mockResolvedValue({ state: 'active' } as never)
+    vi.mocked(instance.projectStructuralAuthority).mockResolvedValue({state:'active'} as never)
+    const empty = async () => ({ owners: [] })
+    Object.assign(instance, {
+      projectCoverAuthority: async () => ({active:true}), projectProgressAuthority: empty,
+      projectDocumentAuthority: empty, projectMapAuthority: empty,
+      projectNoteAuthority: async () => ({state:'active'}), catalogAuthority: async () => ({state:'active'}),
+      gameAuthority: async () => ({owners:[{state:'active'}]}),
+    })
+    await store.syncAll()
+    expect(instance.prepareMetadataTransport).toHaveBeenCalledBefore(instance.declareMetadataReaderReady as never)
+    expect(instance.declareMetadataReaderReady).toHaveBeenCalledBefore(instance.cutoverMetadataTransport as never)
+    expect(instance.beginProjectMetadataMigration).toHaveBeenCalledExactlyOnceWith(PROJECT)
+    expect(store.incompleteSync).toBe(false)
+    expect(store.status).toBe('completed')
+  })
+
+  it('keeps projects local when the server refuses transport cutover', async () => {
+    const { instance, store } = await noteSetup()
+    vi.mocked(instance.metadataTransportMode).mockResolvedValue(2)
+    vi.mocked(instance.cutoverMetadataTransport).mockRejectedValue(new Error('not_ready'))
+    await store.syncAll()
+    expect(instance.beginProjectMetadataMigration).not.toHaveBeenCalled()
+    expect(store.incompleteSync).toBe(true)
+    expect(store.status).not.toBe('completed')
+  })
+
   it('deletes a published progress entry only after its own server echo is applied', async () => {
     const { instance, store } = await noteSetup()
     const before = { owners: [{ entity_id:'project', stage_id:null, state:'active', blocker:null, tips:['head'], local:{chain:'snapshot'}, versions:[{event_id:'head',chain:{base_total:'0.000000',entries:[{entry_id:'first'},{entry_id:'later'}]}}] }] }

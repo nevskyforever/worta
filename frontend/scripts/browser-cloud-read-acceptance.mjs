@@ -70,7 +70,7 @@ try {
         }
         window.fixtureApi = api // test setup only; never exposed to the application session.
       } finally { amk.fill(0); recoveryKey.fill(0) }
-      harness.mountAccountCard()
+      harness.mountAccountCard(true)
     }, { username, scenario: username })
     await page.locator('input[autocomplete="username"]').fill(username)
     await page.locator('input[autocomplete="current-password"]').fill('correct horse battery staple')
@@ -91,15 +91,17 @@ try {
       return r
     })
     phase = 'read'
-    await page.getByRole('button', { name: 'Облачные проекты WORTA', exact: true }).click()
+    await page.getByRole('button', { name: 'Облачные проекты worta', exact: true }).click()
     await page.locator('li').filter({ has: page.locator('code').filter({ hasText: /^server-project$/ }) }).getByRole('button').click()
+    const open = page.getByTestId('cloud-project-read').getByRole('button', { name: 'Открыть облачный проект', exact: true })
+    await open.click()
     await page.waitForSelector('[data-read-code="sync_device_not_registered"]')
-    // Register through the existing identity-only owner using an explicit UI action.
+    // Register explicitly through the development-only reader. Production reads never register a device.
     phase = 'registration'
-    await page.getByRole('button', { name: 'Зарегистрировать браузер для доступа к облаку', exact: true }).click()
+    await page.evaluate(() => window.reader.registerCloudReadDevice())
     await page.waitForFunction(() => !document.querySelector('[data-testid="cloud-project-read"] button')?.disabled)
     phase = 'read'
-    await page.getByTestId('cloud-project-read').getByRole('button').click()
+    await open.click()
     if (failure) {
       await page.locator("[data-read-code]").waitFor()
       assert.equal(await page.locator("[data-read-code]").getAttribute("data-read-code"), failure)
@@ -109,13 +111,14 @@ try {
       assert.match(await page.getByTestId('cloud-project-metadata').innerText(), /PRIVATE_CLOUD_Valid_/)
       assert.match(await page.getByTestId('cloud-project-metadata').innerText(), /Тексты, этапы, заметки и другие данные ещё не открыты/)
       failNetwork = true
-      await page.getByTestId('cloud-project-read').getByRole('button').click()
+      await open.click()
       await page.waitForSelector('[data-read-code="connection_failed"]')
       assert.equal(await page.getByTestId('cloud-project-metadata').count(), 0)
       failNetwork = false
-      await page.getByTestId('cloud-project-read').getByRole('button').click()
+      await open.click()
       await page.getByTestId('cloud-project-metadata').getByRole('heading').waitFor()
       await page.locator('li').filter({ has: page.locator('code').filter({ hasText: /^second-project$/ }) }).getByRole('button').click()
+      await open.click()
       await page.waitForFunction(() => document.querySelector('[data-testid="cloud-project-metadata"]')?.textContent.includes('PRIVATE_CLOUD_Valid_second-project'))
       assert.equal((await page.getByTestId('cloud-project-metadata').innerText()).includes('PRIVATE_CLOUD_Valid_server-project'), false)
     }
@@ -128,10 +131,12 @@ try {
     await page.waitForSelector('[data-status="locked"]')
     assert.equal(await page.getByTestId('cloud-project-read').count(), 0)
     assert.equal((await page.locator('body').innerText()).includes('PRIVATE_CLOUD_'), false)
+    const logout = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/auth/logout')
     await page.getByRole('button', { name: 'Выйти из аккаунта', exact: true }).click()
+    assert.ok((await logout).ok())
     await page.waitForSelector('[data-status="logged_out"]')
   }
-  const allowed = ['/api/v1/cloud/projects', '/api/v1/cloud/projects/bootstrap', '/api/v2/sync/encrypted/capabilities', '/api/v3/sync/encrypted/pull', '/api/v1/auth/logout']
+  const allowed = ['/api/v1/cloud/projects', '/api/v1/cloud/projects/bootstrap', '/api/v2/sync/encrypted/capabilities', '/api/v3/sync/encrypted/pull', '/api/v3/recovery/encrypted/history', '/api/v1/auth/logout']
   assert.deepEqual(pageErrors, [])
   assert.equal(registrations.filter(r => r.method === 'PUT' && r.path.startsWith('/api/v1/sync/devices/')).length, 5)
   assert.equal(registrations.some(r => r.method !== 'GET' && !(r.method === 'PUT' && r.path.startsWith('/api/v1/sync/devices/'))), false)

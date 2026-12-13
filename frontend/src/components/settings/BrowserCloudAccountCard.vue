@@ -641,7 +641,13 @@ async function checkSyncMode(activate = false): Promise<void> {
   try {
     if (activate) await session.setupInitialCloudSync(controller.signal)
     const mode = await session.cloudSyncMode(controller.signal)
-    if (!controller.signal.aborted) syncMode.value = mode
+    if (!controller.signal.aborted) {
+      syncMode.value = mode
+      if (!activate && mode === 3 && cloudProjects.value?.cloud_project_count && cloudCatalogController
+        && Object.keys(cloudProjectMetadataError.value).length) {
+        await loadCloudProjectMetadata(cloudProjects.value.cloud_project_ids, cloudCatalogController, cloudCatalogGeneration)
+      }
+    }
   } catch (cause) {
     if (!controller.signal.aborted) {
       syncError.value = cause instanceof ApiError && cause.code === 'initial_web_sync_requires_empty_account'
@@ -1019,9 +1025,9 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
       <div v-if="props.session && status === 'unlocked' && syncMode !== 3 && !selectedCloudProject" class="browser-cloud-account__create">
         <p v-if="syncBusy" role="status">{{ setupWords.busy }}</p>
         <p v-else-if="syncError" role="alert">{{ syncError }}</p>
-        <p v-else-if="syncMode !== null">{{ setupWords.hint }}</p>
+        <p v-else-if="syncMode !== null">{{ cloudProjects?.cloud_project_count ? unpublished[locale.language] : setupWords.hint }}</p>
         <button v-if="!syncBusy" class="nf-button" type="button" :disabled="busy" data-testid="cloud-sync-setup"
-          @click="checkSyncMode(syncMode !== null)">{{ syncMode === null ? t('Повторить') : setupWords.action }}</button>
+          @click="checkSyncMode(syncMode !== null && cloudProjects?.cloud_project_count === 0)">{{ syncMode === null || cloudProjects?.cloud_project_count ? t('Повторить') : setupWords.action }}</button>
       </div>
       <form v-if="status === 'unlocked' && (!props.session || syncMode === 3) && !workspacePage" class="browser-cloud-account__inputs browser-cloud-account__create"
         data-testid="cloud-project-create" :aria-label="createWords.title" @submit.prevent="createCloudProject()">

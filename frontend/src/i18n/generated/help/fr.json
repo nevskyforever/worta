@@ -271,5 +271,11 @@
     "content": "<html><body><h2>Fichiers locaux sur chaque appareil</h2><p>Word et Scrivener sont connectés séparément sur chaque appareil. Les chemins, sources choisies et vérifications locales ne sont pas synchronisés.</p><p>Exportez une copie Word ou reconnectez un fichier existant. Sa sélection compare le contenu sans l’écraser. En cas de différence, importez explicitement Word ou écrivez la version WORTA ; une copie séparée peut être exportée. Comparez à nouveau après une modification.</p><p>Après la synchronisation, les modifications d’un texte local dans l’éditeur worta sont enregistrées dans le DOCX associé si le fichier Word est resté inchangé. Vous pouvez importer les modifications faites dans Word.</p><p>Un fichier local manquant ne supprime ni le texte ni la progression cloud. Choisissez explicitement un autre chemin. La progression Word/Scrivener nécessite de confirmer la comparaison. Les liens locaux sont indisponibles sur Web ; le texte WORTA reste accessible.</p></body></html>",
     "key": "local_external_reattachment",
     "title": "Fichiers locaux sur chaque appareil"
+  },
+  {
+    "children": [],
+    "content": "<html><body><h2>Synchroniser les projets sélectionnés</h2><p>Dans les paramètres de l’application de bureau, déverrouillez la clé, sélectionnez les projets et cliquez sur Synchroniser. Cela lance le transfert des paramètres, de la structure, des couvertures, de la progression, des notes, des cartes, des documents et du profil de jeu. Actualisez ensuite la liste web. En cas de conflit, ouvrez les détails techniques. Les fichiers locaux restent sur cet appareil.</p></body></html>",
+    "key": "cloud_selected_sync",
+    "title": "Synchroniser les projets sélectionnés"
   }
 ]

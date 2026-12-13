@@ -1,3 +1,4 @@
+import { announceAccountWrite } from '@/services/localNoteWrites'
 import { apiRequest } from './client'
 import { invoke } from '@tauri-apps/api/core'
 import { currentPlatform } from '@/platform/runtime'
@@ -326,7 +327,10 @@ function nativeCommand(
   commandName: string,
   payload?: Record<string, unknown>,
 ): Promise<GameCommandResponse> {
-  return nativeGame<GameCommandResponse>(commandName, payload)
+  return nativeGame<GameCommandResponse>(commandName, payload).then(result => {
+    announceAccountWrite()
+    return result
+  })
 }
 
 function nativeInventoryPayload(payload: InventoryCommand): Record<string, unknown> {

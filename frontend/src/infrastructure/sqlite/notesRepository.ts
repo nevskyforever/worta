@@ -59,13 +59,15 @@ export class SQLiteNotesRepository implements NotesRepository {
   async saveMindMap(scope: NotesScope, data: JsonObject, expectedHeads?: JsonObject): Promise<MindMapResponse> {
     const normalized = normalizeMindMapData(data)
     if (!normalized) throw new Error('Редактор вернул повреждённые данные карты.')
-    return invoke<MindMapResponse>('save_map', {
+    const saved = await invoke<MindMapResponse>('save_map', {
       command: {
         ...nativeScope(scope),
         data: normalized,
         ...(expectedHeads ? { expectedHeads } : {}),
       },
     })
+    announceLocalNoteWrite(scope.projectId)
+    return saved
   }
 
   async importXMind(scope: NotesScope, file: File): Promise<XMindImportResponse> {

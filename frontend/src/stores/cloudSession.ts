@@ -269,6 +269,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     unlocked = false
     pendingNoteProjects.clear()
     readyNoteProjects.clear()
+    incompleteSync.value = false
     canAdminister.value = false
     username.value = null
     hasProvisionedKey.value = false
@@ -355,7 +356,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     supported.value = true
     if (runtime === null) runtime = runtimeFactory()
     if (noteListener === null) {
-      noteListener = Promise.resolve().then(() => onLocalNoteWrite(queueNoteSync))
+      noteListener = Promise.resolve().then(() => onLocalNoteWrite(queueNoteSync, () => {
+        const first = readyNoteProjects.values().next().value
+        if (first) queueNoteSync(first)
+      }))
       // Login awaits registration and reports failures through the existing status.
       void noteListener.catch(() => undefined)
     }
@@ -787,7 +791,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   async function retry(correlation?: string, requiredRecovery?: number): Promise<void> {
-    if (!preferenceController) void syncPreferences()
+    if (!syncingAll.value && !preferenceController) void syncPreferences()
     if (!hasProvisionedKey.value) throw new Error('Encryption provisioning is required before sync.')
     if (!unlocked || !authenticated.value) throw new Error('Cloud session must be unlocked before sync.')
     await diagnostics.run('sync', 'retry', () => runCycle(() => requireRuntime().retry(), correlation, requiredRecovery), correlation)
@@ -1024,6 +1028,136 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     })
   }
 
+  const syncingAll = ref(false)
+  const incompleteSync = ref(false)
+
+  async function syncAll(): Promise<void> {
+    if (syncingAll.value || busy.value || !unlocked) return
+    const epoch = lifecycleEpoch
+    const runtime = requireRuntime()
+    syncingAll.value = true
+    incompleteSync.value = false
+    const selected = () => projects.value.filter(p => p.origin === 'local' && p.status === 'initial_sync_completed')
+    function check(id?: string) {
+      if (!current(epoch) || !unlocked || (id && !readyNoteProjects.has(id))) throw new StaleAuthContextError()
+    }
+    let failure: unknown
+    async function attempt(action: () => Promise<void>) {
+      check()
+      try { await action() } catch (error) {
+        if (isAuthenticationFailure(error) || error instanceof StaleAuthContextError) throw error
+        failure ??= error
+      }
+    }
+    try {
+      await retry()
+      check()
+      await syncPreferences()
+      check()
+      if (!canRunCycle.value || !selected().length) return
+      const mode = await runtime.metadataTransportMode()
+      check()
+      if (mode === 1) await prepareMetadataTransport()
+      check()
+      await declareMetadataReaderReady()
+      check()
+      if (mode !== 3) await cutoverMetadataTransport()
+      check()
+      await retry()
+      check()
+      const ids = selected().filter(p => p.mode !== 'import_remote').map(p => p.projectId)
+      // Publish names first so a failure in one content type cannot hide other projects.
+      for (const id of ids) await attempt(async () => {
+        check(id)
+        await inspectProjectMetadata(id)
+        check(id)
+        const state = metadataAuthority.value[id]?.state
+        if (state === 'local_legacy_only' || state === 'local_candidate_ready') await beginMetadataMigration(id)
+        check(id)
+        const view = metadataAuthority.value[id]
+        if (view?.state === 'local_matches_authenticated' && view.head_event_id && view.local) {
+          await adoptMetadata(id, view.head_event_id, view.local)
+        }
+        if (metadataAuthority.value[id]?.state !== 'active') incompleteSync.value = true
+      })
+      for (const id of ids) {
+        if (metadataAuthority.value[id]?.state !== 'active') continue
+        await attempt(async () => {
+          check(id)
+          await inspectStructure(id)
+          check(id)
+          if (structuralAuthority.value[id]?.state === 'structural_local') await beginStructure(id)
+          for (let pass = 0; pass < 12 && ['publication_pending', 'published_self_echo_pending', 'candidate_captured']
+            .includes(structuralAuthority.value[id]?.state ?? ''); pass++) {
+            check(id)
+            await retry()
+            check(id)
+            await inspectStructure(id)
+          }
+        })
+        await attempt(async () => {
+          check(id)
+          await inspectCover(id)
+          check(id)
+          const cover = coverAuthority.value[id]
+          if (cover?.has_local_cover && !cover.active && !cover.pending) await beginCover(id)
+        })
+        for (const [inspect, view, begin] of [
+          [inspectProgress, progressAuthority, beginProgress],
+          [inspectDocuments, documentAuthority, beginDocuments],
+          [inspectMaps, mapAuthority, beginMaps],
+        ] as const) await attempt(async () => {
+          check(id)
+          await inspect(id)
+          check(id)
+          if (view.value[id]?.owners.some(owner => owner.state === 'local')) await begin(id)
+        })
+        await attempt(async () => {
+          check(id)
+          await inspectNotes(id)
+          check(id)
+          if (noteAuthority.value[id]?.state === 'content_local') await beginNotes(id)
+        })
+      }
+      await attempt(async () => {
+        await inspectCatalog()
+        check()
+        if (catalogAuthority.value?.state === 'catalog_local') await beginCatalog()
+      })
+      await attempt(async () => {
+        await inspectGame()
+        check()
+        if (!gameAuthority.value?.owners.length || gameAuthority.value.owners.some(o => o.state === 'local')) await beginGame()
+      })
+      check()
+      await retry()
+      check()
+      for (let pass = 0; pass < 12 && status.value === 'remaining_work'; pass++) {
+        await retry()
+        check()
+      }
+      if (failure) throw failure
+      if (catalogAuthority.value?.state !== 'active' || gameAuthority.value?.blockers?.length
+        || gameAuthority.value?.owners.some(o => o.state !== 'active')
+        || ['error', 'conflict'].includes(preferenceState.value)) incompleteSync.value = true
+      for (const id of ids) {
+        const cover = coverAuthority.value[id]
+        if (structuralAuthority.value[id]?.state !== 'active' || noteAuthority.value[id]?.state !== 'active'
+          || (cover?.has_local_cover && !cover.active) || documentAuthority.value[id]?.blocker
+          || [progressAuthority, documentAuthority, mapAuthority].some(group =>
+            group.value[id]?.owners.some(o => o.state !== 'active'))) incompleteSync.value = true
+      }
+      if (incompleteSync.value && status.value === 'completed') status.value = 'remaining_work'
+    } catch (error) {
+      if (current(epoch) && unlocked) {
+        incompleteSync.value = true
+        setFailure(error, epoch)
+      }
+    } finally {
+      syncingAll.value = false
+    }
+  }
+
   async function lock(): Promise<void> {
     cancelPreferences()
     const epoch = ++lifecycleEpoch
@@ -1104,7 +1238,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     documentAuthority,inspectDocuments,beginDocuments,chooseDocumentVersion,moveDocument,deleteDocument,
     mapAuthority,inspectMaps,beginMaps,chooseMapVersion,
     noteAuthority,noteConflicts,inspectNotes,beginNotes,chooseNoteVersion,
-    retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
+    syncAll, syncingAll, incompleteSync, retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
     beginMetadataMigration, adoptMetadata, decideMetadata, lock, logout, dispose,
   }
 })

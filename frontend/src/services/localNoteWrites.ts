@@ -9,8 +9,21 @@ export function announceLocalNoteWrite(projectId: string): void {
   })
 }
 
-export function onLocalNoteWrite(listener: (projectId: string) => void): Promise<UnlistenFn> {
+export function announceAccountWrite(): void {
+  void Promise.resolve().then(() => emit(EVENT, { accountWrite: true })).catch(() => undefined)
+}
+
+export function onLocalNoteWrite(listener: (projectId: string) => void, accountWrite?: () => void): Promise<UnlistenFn> {
   return listen<unknown>(EVENT, event => {
+    if (event.payload && typeof event.payload === 'object' && 'accountWrite' in event.payload
+      && event.payload.accountWrite === true) accountWrite?.()
     if (typeof event.payload === 'string' && event.payload) listener(event.payload)
   })
+}
+
+export function afterProjectWrite(projectId: string) {
+  return <T>(result: T): T => {
+    announceLocalNoteWrite(projectId)
+    return result
+  }
 }

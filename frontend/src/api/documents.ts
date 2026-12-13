@@ -1,3 +1,4 @@
+import { afterProjectWrite } from '@/services/localNoteWrites'
 import { diagnostics } from '@/diagnostics/service'
 import { apiRequest } from './client'
 import { currentPlatform } from '@/platform/runtime'
@@ -26,7 +27,7 @@ export const documentsApi: DocumentRepository = {
     ? nativeInvoke<ProjectDocument>('get_document', { scope: nativeScope(scope) })
     : apiRequest<ProjectDocument>(path(scope)),
   save: (scope: DocumentScope, content: TiptapDocument, expectedHeads?: unknown) => currentPlatform() === 'tauri'
-    ? nativeInvoke<ProjectDocument>('save_document', { command: { ...nativeScope(scope), content, ...(expectedHeads===undefined?{}:{expectedHeads}) } })
+    ? nativeInvoke<ProjectDocument>('save_document', { command: { ...nativeScope(scope), content, ...(expectedHeads===undefined?{}:{expectedHeads}) } }).then(afterProjectWrite(scope.projectId))
     : apiRequest<ProjectDocument>(path(scope), { method: 'PUT', body: { content } }),
   resolveExternal: (scope, choice) => currentPlatform() === 'tauri'
     ? nativeInvoke<ProjectDocument>('resolve_external_binding', { command: { ...nativeScope(scope), choice } })

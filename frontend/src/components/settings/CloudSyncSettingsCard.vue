@@ -152,7 +152,7 @@ async function logout(): Promise<void> {
 
 async function retry(): Promise<void> {
   try {
-    await cloud.retry()
+    await cloud.syncAll()
   } catch {
     // The store reports only a redacted retryable state.
   }
@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
 
     <div class="cloud-sync-card__status" :data-status="cloud.status" role="status">
       <IonIcon :icon="cloud.status === 'key_locked' ? lockClosedOutline : cloudOutline" aria-hidden="true" />
-      <FriendlyStatus domain="session" :code="cloud.status" subsystem="sync" />
+      <FriendlyStatus domain="session" :code="cloud.syncingAll ? 'syncing' : cloud.status" subsystem="sync" />
     </div>
 
     <p v-if="cloud.authenticated" class="cloud-sync-card__account">
@@ -282,12 +282,12 @@ onBeforeUnmount(() => {
         <p>{{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}</p>
         <button type="button" class="nf-button" @click="cloud.syncPreferences()">{{ t('Повторить') }}</button>
       </div>
-      <CloudAccountActions :busy="cloud.busy" @refresh="refreshProjects" @lock="lock" @logout="logout">
-        <button v-if="cloud.canRunCycle && cloud.status !== 'syncing'" class="nf-button" type="button" :disabled="cloud.busy" @click="retry">
+      <CloudAccountActions hide-refresh :busy="cloud.busy || cloud.syncingAll" @refresh="refreshProjects" @lock="lock" @logout="logout">
+        <button v-if="cloud.canRunCycle && cloud.status !== 'syncing' && !cloud.syncingAll" class="nf-button" type="button" :disabled="cloud.busy" @click="retry">
           <IonIcon :icon="syncOutline" aria-hidden="true" />
-          {{ t('Синхронизировать заметки') }}
+          {{ t('Синхронизировать') }}
         </button>
-        <IonSpinner v-else-if="cloud.status === 'syncing'" name="crescent" :aria-label="t('Синхронизация заметок')" />
+        <IonSpinner v-else-if="cloud.syncingAll || cloud.status === 'syncing'" name="crescent" :aria-label="t('Синхронизация заметок')" />
       </CloudAccountActions>
 
       <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects" :capacity="cloud.projectCapacity"
@@ -319,6 +319,7 @@ onBeforeUnmount(() => {
             <button class="nf-button" type="button" :disabled="cloud.busy" @click="resumeProject(project.projectId)">{{ t('Безопасно продолжить') }}</button>
           </div>
           <template v-if="project.status !== 'paused' && project.status !== 'local_only'">
+            <details><summary>{{ t('Технические сведения') }}</summary>
             <MapAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
             <ProgressAuthorityPanel :project-id="project.projectId" />
             <DocumentAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
@@ -326,10 +327,13 @@ onBeforeUnmount(() => {
             <StageStructuralAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
             <ProjectCoverAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
             <ProjectMetadataAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
+            </details>
           </template>
       </CloudProjectList>
+    <details :open="cloud.incompleteSync"><summary>{{ t('Технические сведения') }}</summary>
     <AccountCatalogAuthorityPanel v-if="cloud.hasProvisionedKey && !cloud.busy" />
     <GameAuthorityPanel v-if="cloud.hasProvisionedKey && !cloud.busy" />
+    </details>
     </template>
     <div v-else-if="cloud.authenticated" class="cloud-sync-card__actions">
       <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>

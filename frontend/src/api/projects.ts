@@ -1,3 +1,4 @@
+import { afterProjectWrite } from '@/services/localNoteWrites'
 import { requireDesktopRuntime } from '@/platform/runtime'
 import { diagnostics } from '@/diagnostics/service'
 import { apiRequest } from './client'
@@ -195,7 +196,7 @@ export const projectsApi = {
   },
 
   update(projectId: string, payload: ProjectUpdate): Promise<Project> {
-    if (desktopRuntime()) return diagnostics.run('projects', 'update', () => invoke<Project>('update_project', { projectId, patch: desktopEntityPatch(payload) }))
+    if (desktopRuntime()) return diagnostics.run('projects', 'update', () => invoke<Project>('update_project', { projectId, patch: desktopEntityPatch(payload) })).then(afterProjectWrite(projectId))
     return apiRequest<Project>(projectPath(projectId), { method: 'PATCH', body: payload })
   },
 
@@ -204,12 +205,12 @@ export const projectsApi = {
   },
 
   remove(projectId: string): Promise<void> {
-    if (desktopRuntime()) return invoke<void>('delete_project', { command: { projectId } })
+    if (desktopRuntime()) return invoke<void>('delete_project', { command: { projectId } }).then(afterProjectWrite(projectId))
     return apiRequest<void>(projectPath(projectId), { method: 'DELETE' })
   },
 
   setArchived(projectId: string, archived: boolean): Promise<Project> {
-    if (desktopRuntime()) return invoke<Project>('set_project_archived', { command: { projectId, archived } })
+    if (desktopRuntime()) return invoke<Project>('set_project_archived', { command: { projectId, archived } }).then(afterProjectWrite(projectId))
     return apiRequest<Project>(`${projectPath(projectId)}/archive`, {
       method: 'POST',
       body: { archived },
@@ -217,12 +218,12 @@ export const projectsApi = {
   },
 
   complete(projectId: string): Promise<Project> {
-    if (desktopRuntime()) return invoke<Project>('complete_project', { command: { projectId } })
+    if (desktopRuntime()) return invoke<Project>('complete_project', { command: { projectId } }).then(afterProjectWrite(projectId))
     return apiRequest<Project>(`${projectPath(projectId)}/complete`, { method: 'POST' })
   },
 
   createStage(projectId: string, payload: StageCreate): Promise<Project> {
-    if (desktopRuntime()) return diagnostics.run('stages', 'create', () => invoke<Project>('create_stage', { projectId, command: desktopStageCreate(payload) }))
+    if (desktopRuntime()) return diagnostics.run('stages', 'create', () => invoke<Project>('create_stage', { projectId, command: desktopStageCreate(payload) })).then(afterProjectWrite(projectId))
     return apiRequest<Project>(`${projectPath(projectId)}/stages`, {
       method: 'POST',
       body: payload,
@@ -230,7 +231,7 @@ export const projectsApi = {
   },
 
   updateStage(projectId: string, stageId: string, payload: EntityUpdate): Promise<Project> {
-    if (desktopRuntime()) return diagnostics.run('stages', 'update', () => invoke<Project>('update_stage', { projectId, stageId, patch: desktopEntityPatch(payload) }))
+    if (desktopRuntime()) return diagnostics.run('stages', 'update', () => invoke<Project>('update_stage', { projectId, stageId, patch: desktopEntityPatch(payload) })).then(afterProjectWrite(projectId))
     return apiRequest<Project>(stagePath(projectId, stageId), {
       method: 'PATCH',
       body: payload,
@@ -238,12 +239,12 @@ export const projectsApi = {
   },
 
   removeStage(projectId: string, stageId: string): Promise<void> {
-    if (desktopRuntime()) return invoke<void>('delete_stage', { command: { projectId, stageId } })
+    if (desktopRuntime()) return invoke<void>('delete_stage', { command: { projectId, stageId } }).then(afterProjectWrite(projectId))
     return apiRequest<void>(stagePath(projectId, stageId), { method: 'DELETE' })
   },
 
   reorderStages(projectId: string, stageIds: string[]): Promise<Project> {
-    if (desktopRuntime()) return diagnostics.run('stages', 'reorder', () => invoke<Project>('reorder_stages', { command: { projectId, stageIds } }))
+    if (desktopRuntime()) return diagnostics.run('stages', 'reorder', () => invoke<Project>('reorder_stages', { command: { projectId, stageIds } })).then(afterProjectWrite(projectId))
     return apiRequest<Project>(`${projectPath(projectId)}/stages/order`, {
       method: 'PUT',
       body: { stage_ids: stageIds },
@@ -251,7 +252,7 @@ export const projectsApi = {
   },
 
   completeStage(projectId: string, stageId: string): Promise<Project> {
-    if (desktopRuntime()) return invoke<Project>('complete_stage', { command: { projectId, stageId } })
+    if (desktopRuntime()) return invoke<Project>('complete_stage', { command: { projectId, stageId } }).then(afterProjectWrite(projectId))
     return apiRequest<Project>(`${stagePath(projectId, stageId)}/complete`, { method: 'POST' })
   },
 
@@ -259,7 +260,7 @@ export const projectsApi = {
     if (desktopRuntime()) {
       return invoke<ProgressResult>(payload.stage_id ? 'add_stage_progress' : 'add_project_progress', { command: {
         projectId, ...(payload.stage_id ? { stageId: payload.stage_id } : {}), newTotal: payload.new_total, ...(payload.expected_heads===undefined?{}:{expectedHeads:payload.expected_heads}),
-      } })
+      } }).then(afterProjectWrite(projectId))
     }
     return apiRequest<ProgressResult>(`${projectPath(projectId)}/progress`, {
       method: 'POST',

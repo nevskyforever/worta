@@ -27,7 +27,7 @@ const blocked = computed(() => {
   if (pending.value || props.disabled || confirmId.value) return true
   if (web) return web.busy() || checked.value === undefined
   const p = project.value
-  return !p || desktop?.busy || desktop?.registryRequests || desktop?.status === 'syncing' || full.value || !(['paused','initial_sync_completed'].includes(p.status)
+  return !p || desktop?.busy || desktop?.syncingAll || desktop?.registryRequests || desktop?.status === 'syncing' || full.value || !(['paused','initial_sync_completed'].includes(p.status)
     || (p.connectionAvailable && (p.status === 'local_only' || (props.checkbox && p.status === 'import_available'))))
 })
 watch([() => props.projectId, () => project.value?.status], () => {

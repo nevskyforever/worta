@@ -6,18 +6,22 @@ import { useLocaleStore } from '@/stores/locale'
 
 const router = useRouter()
 const t = useLocaleStore().translate
-const username = ref('')
-const password = ref('')
+const showPassword = ref(false)
 const error = ref('')
 const loading = ref(false)
-async function submit(): Promise<void> {
+async function submit(event: Event): Promise<void> {
+  if (loading.value) return
+  const form = event.currentTarget as HTMLFormElement
+  const fields = new FormData(form)
+  const username = String(fields.get('username') ?? '').trim()
+  const password = String(fields.get('password') ?? '')
   loading.value = true; error.value = ''
-  try { await adminSession.login(username.value, password.value); await router.replace('/admin') }
+  try { await adminSession.login(username, password); await router.replace('/admin') }
   catch (reason) { error.value = reason instanceof Error ? reason.message : t('Не удалось войти.') }
   finally { loading.value = false }
 }
 </script>
-<template><main class="admin-login"><form @submit.prevent="submit"><h1>{{t('Администрирование')}} · worta</h1><label>{{t('Имя пользователя')}}<input v-model="username" autocomplete="username" required /></label><label>{{t('Пароль')}}<input v-model="password" type="password" autocomplete="current-password" required /></label><p v-if="error" role="alert">{{ error }}</p><button class="nf-button" :disabled="loading">{{ loading ? t('Входим…') : t('Войти') }}</button></form></main></template>
+<template><main class="admin-login"><form @submit.prevent="submit"><h1>{{t('Администрирование')}} · worta</h1><label>{{t('Имя пользователя')}}<input name="username" autocapitalize="none" spellcheck="false" autocomplete="username" required /></label><label>{{t('Пароль аккаунта')}}<input name="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" required /></label><label><input v-model="showPassword" type="checkbox" /> {{ t('Показать пароль') }}</label><p v-if="error" role="alert">{{ error }}</p><button type="submit" class="nf-button" :disabled="loading">{{ loading ? t('Входим…') : t('Войти') }}</button></form></main></template>
 <style scoped>
 .admin-login { min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem; color: var(--nf-color-text); background: var(--nf-color-surface-muted); }
 .admin-login form { display: grid; gap: 1rem; width: min(28rem, 100%); padding: clamp(1.25rem, 4vw, 2rem); border: 1px solid var(--nf-color-border); border-radius: .75rem; background: var(--nf-color-surface); }

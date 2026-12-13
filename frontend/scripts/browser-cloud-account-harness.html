@@ -131,9 +131,14 @@ const harness = {
     this.cardApp.use(createPinia())
     this.cardApp.mount(document.querySelector('#app'))
   },
-  mountAccountCard() {
+  mountAccountCard(captureReader = false) {
     this.cardApp?.unmount()
     this.cardApp = createApp(BrowserCloudAccountCard)
+    if (captureReader) this.cardApp.mixin({
+      mounted() {
+        if (this.$options.__name === 'BrowserCloudProjectRead') window.reader = this.$props.session
+      },
+    })
     this.cardApp.use(createPinia())
     this.cardApp.mount(document.querySelector('#app'))
   },
