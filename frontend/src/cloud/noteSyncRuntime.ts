@@ -331,9 +331,9 @@ export class NoteSyncRuntime {
       return response.value
     }
     const { cloudNotifications } = await import('./notificationHistory')
-    const { readBrowserCloudProject } = await import('@/platform/web/cloudRead')
-    return cloudNotifications({ signal, request, check }, (projectId, signal, delivery) =>
-      readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, signal, delivery,
+    const { readDesktopNotificationFeed } = await import('@/platform/web/cloudRead')
+    return cloudNotifications({ signal, request, check }, (projectId, signal) =>
+      readDesktopNotificationFeed({ auth: this.auth, lease, deviceId: identity.device_id, projectId, signal,
         current: () => this.auth.isCurrent(context) && lease.isCurrent() }), mark)
   }
 

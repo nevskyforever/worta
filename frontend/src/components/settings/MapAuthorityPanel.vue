@@ -7,7 +7,7 @@ import type {MindMapResponse,JsonObject} from '@/types/notes'
 import FriendlyStatus from './FriendlyStatus.vue'
 import {NOTE_COLORS} from '@/components/notes/noteColors'
 import MindMapEditor from '@/components/notes/MindMapEditor.vue'
-const props=defineProps<{projectId:string}>(),cloud=useCloudSessionStore(),t=useLocaleStore().translate
+const props=defineProps<{ decisionsOnly?: boolean; projectId:string}>(),cloud=useCloudSessionStore(),t=useLocaleStore().translate
 const view=computed(()=>cloud.mapAuthority[props.projectId]),pending=ref(false),error=ref<string|null>(null)
 async function action(publish:boolean){if(pending.value||cloud.busy)return;pending.value=true;error.value=null;try{if(publish)await cloud.beginMaps(props.projectId);else await cloud.inspectMaps(props.projectId)}catch(e){error.value=e instanceof Error?e.message:'unknown_error'}finally{pending.value=false}}
 async function choose(owner:MapOwnerView,selected:string,keepLocal?:boolean){if(pending.value||cloud.busy)return;pending.value=true;error.value=null;const decision:MapDecision={project_id:props.projectId,stage_id:owner.stage_id,expected_tips:owner.tips,expected_local:owner.local,selected_event_id:selected};try{await cloud.chooseMapVersion(decision,keepLocal)}catch(e){error.value=e instanceof Error?e.message:'unknown_error';await cloud.inspectMaps(props.projectId)}finally{pending.value=false}}
@@ -21,12 +21,14 @@ async function readOnly():Promise<never>{throw new Error('map_preview_read_only'
 <template>
  <section class="map-authority">
   <h4>{{t('Синхронизация карт')}}</h4>
-  <p>{{t('Карты проекта и этапов публикуются только по вашему действию. Текст и оформление связанных заметок передаются вместе с картой. Объединённая карта остаётся представлением отдельных карт.')}}</p>
-  <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="action(false)">{{t('Проверить состояние')}}</button>
-  <button class="nf-button" :disabled="pending||cloud.busy" @click="action(true)">{{t('Опубликовать карты')}}</button>
-  <article v-for="owner in view?.owners||[]" :key="owner.entity_id">
+  <template v-if="!decisionsOnly">
+    <p>{{t('Карты проекта и этапов публикуются только по вашему действию. Текст и оформление связанных заметок передаются вместе с картой. Объединённая карта остаётся представлением отдельных карт.')}}</p>
+    <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="action(false)">{{t('Проверить состояние')}}</button>
+    <button class="nf-button" :disabled="pending||cloud.busy" @click="action(true)">{{t('Опубликовать карты')}}</button>
+  </template>
+  <article v-for="owner in view?.owners.filter(o => !decisionsOnly || o.state === 'conflict') || []" :key="owner.entity_id">
    <h5>{{t(owner.stage_id?'Карта этапа':'Карта проекта')}}</h5>
-   <FriendlyStatus :code="owner.blocker||owner.state" domain="catalog" subsystem="sync" />
+   <FriendlyStatus :simple="decisionsOnly" :code="owner.blocker||owner.state" domain="catalog" subsystem="sync" />
    <template v-if="owner.state==='conflict'">
     <p>{{t('Сохранены полные версии карты и связанных заметок. Проверьте варианты и выберите нужный.')}}</p>
     <details><summary>{{t('Карта этого устройства')}}</summary><MindMapEditor :map="localPreview(owner)" :persist="readOnly" :import-x-mind="readOnly" /><ul><li v-for="annotation in localAnnotations(owner)" :key="annotation.note_id"><strong>{{annotation.title}}</strong><p>{{t('Теги')}}: {{annotation.tags.join(', ')}}</p><p>{{t('Цвет')}}: {{t(NOTE_COLORS.find(c=>c.value===annotation.color)?.label||'Цвет')}} · {{t('Закреплено')}}: {{t(annotation.pinned?'Да':'Нет')}} · {{t('В архиве')}}: {{t(annotation.archived?'Да':'Нет')}}</p><ul><li v-for="(check,index) in annotation.checklist" :key="index">{{check.checked?'☑':'☐'}} {{check.text}}</li></ul></li></ul></details>
@@ -43,7 +45,7 @@ async function readOnly():Promise<never>{throw new Error('map_preview_read_only'
     <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="choose(owner,owner.tips.length===1?owner.tips[0]!:'local',owner.tips.length===1?true:undefined)">{{t('Оставить карту этого устройства')}}</button>
    </template>
   </article>
-  <FriendlyStatus v-if="error" :code="error" subsystem="sync" />
+  <FriendlyStatus :simple="decisionsOnly" v-if="error" :code="error" subsystem="sync" />
  </section>
 </template>
 <style scoped>.map-authority{display:grid;gap:var(--nf-space-2)}h4,p{margin:0}article{display:grid;gap:.5rem}details{min-width:0}summary{cursor:pointer}</style>

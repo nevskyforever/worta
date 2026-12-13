@@ -43,6 +43,9 @@ describe('support diagnostic privacy and orchestration', () => {
       expect(safeError(new Error(code)).error_code).toBe(code)
       expect(sanitizeContext({error_code:code,title:secret,content:secret})).toEqual({error_code:code})
     }
+    expect(safeError({ code: 'unsupported_history_family', message: secret })).toEqual({
+      error_code: 'unsupported_history_family', error_class: 'Error',
+    })
     expect(safeError(new Error(secret)).error_code).toBe('unknown_error')
     expect(safeError({code: secret, message: secret})).toEqual({error_code: 'unknown_error', error_class: 'Error'})
   })

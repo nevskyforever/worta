@@ -13,7 +13,7 @@ import { ApiError } from '@/api/client'
 import { generateAccountMasterKey, type AccountMasterKey } from '@/crypto'
 import { sealProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
-import { readBrowserCloudProject } from './cloudRead'
+import { readBrowserCloudProject, readDesktopNotificationFeed } from './cloudRead'
 const base = vectors[0]!.event as ProjectMetadataEvent
 let amk: AccountMasterKey, active: boolean
 let auth: NormalUserAuthRuntime
@@ -27,6 +27,9 @@ async function item(event: ProjectMetadataEvent, seq: number): Promise<V3PullIte
 const read = (delivery?: 'recovery', proposedName?: {name:string; exceptId?:string}) => readBrowserCloudProject({ delivery, proposedName, auth, deviceId: base.header.device_id, projectId: 'project', signal: new AbortController().signal,
   current: () => active, lease: { localAccountId: 'local', canonicalUserId: base.header.account_id, authEpoch: auth.requireContext().authEpoch,
     keyEpoch: 1, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
+const feed = () => readDesktopNotificationFeed({ auth, deviceId: base.header.device_id, projectId: base.header.project_id,
+    signal: new AbortController().signal, current: () => active, lease: { localAccountId: 'local', canonicalUserId: base.header.account_id,
+      authEpoch: auth.requireContext().authEpoch, keyEpoch: 1, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
 beforeEach(async () => {
   amk = await generateAccountMasterKey(); active = true; high = 1
   auth = new NormalUserAuthRuntime({ login: async () => ({ access_token: 'test', refresh_token: 'test', access_expires_in: 60 }),
@@ -167,6 +170,25 @@ it('opens verified Web metadata beside an unpublished native project and a Deskt
   await expect(read('recovery')).rejects.toThrow()
 })
 
+it('reads only notifications on the originating Desktop with an empty bootstrap and stage order', async () => {
+  const h = base.header
+  const order = { ...h, entity_type: 'stage_order' as const, entity_id: 'stage_order', operation: 'create' as const,
+    event_id: crypto.randomUUID(), metadata_event_id: h.event_id }
+  const object = await sealStructuralEvent(amk, {version: 1, header: order, stage: null, stage_ids: [], stage_heads: {}, deleted_at: null})
+  rows.push({event: {project_id: h.project_id, revision: 1, updated_at: h.updated_at, deleted_at: null, operation: 'upsert', event_id: order.event_id,
+    entity_type: 'stage_order', entity_id: order.entity_id, device_id: h.device_id, server_sequence: 2}, object})
+  high = 2
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: high, has_more: false,
+    items: rows.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  await expect(read('recovery')).rejects.toMatchObject({code: 'unsupported_history_family'})
+  await expect(feed()).resolves.toStrictEqual({notifications: []})
+  active = false
+  await expect(feed()).rejects.toMatchObject({code: 'session_closed'})
+})
+
 it('opens an authenticated Desktop note cohort preceding metadata and rejects incomplete or altered captures', async () => {
   const h = base.header
   const header = { event_id: crypto.randomUUID(), entity_id: 'first', project_id: h.project_id, entity_type: 'note' as const,
@@ -189,9 +211,17 @@ it('opens an authenticated Desktop note cohort preceding metadata and rejects in
     signal: new AbortController().signal, current: () => true, lease: { localAccountId: 'local', canonicalUserId: h.account_id,
       authEpoch: auth.requireContext().authEpoch, keyEpoch: 1, keyContextId: 'key', isCurrent: () => true, use: async fn => fn(amk) } })
   expect(await open()).toMatchObject({ nativeBootstrap: true, writerAuthorized: false, materials: { notes: [{ title: 'First' }] } })
+  await expect(read('recovery')).rejects.toMatchObject({ code: 'history_incomplete' })
+  await expect(feed()).resolves.toStrictEqual({ notifications: [] })
+  expect(encryptedSyncV3Api.pull).not.toHaveBeenCalled()
+  binding.origin_device_id = crypto.randomUUID()
+  await expect(feed()).rejects.toThrow()
+  binding.origin_device_id = h.device_id
   binding.initial_max_server_sequence = 2
+  await expect(feed()).rejects.toThrow()
   await expect(open()).rejects.toThrow()
   binding.initial_max_server_sequence = 1
   object.ciphertext[0]! ^= 1
   await expect(open()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  await expect(feed()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
 })

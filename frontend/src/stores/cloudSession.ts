@@ -275,6 +275,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     pendingNoteProjects.clear()
     readyNoteProjects.clear()
     incompleteSync.value = false
+    failedPhase.value = ''
     canAdminister.value = false
     username.value = null
     hasProvisionedKey.value = false
@@ -1052,6 +1053,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const syncingAll = ref(false)
   let fullSyncEpoch: number | undefined
   const incompleteSync = ref(false)
+  const failedPhase = ref('')
 
   async function syncAll(): Promise<void> {
     if (fullSyncEpoch === lifecycleEpoch || busy.value || !unlocked) return
@@ -1079,6 +1081,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     phase('Синхронизация')
     syncingAll.value = true
     incompleteSync.value = false
+    failedPhase.value = ''
     const selected = () => projects.value.filter(p => p.origin === 'local' && p.status === 'initial_sync_completed')
     function check(id?: string) {
       if (!current(epoch) || !unlocked || (id && !readyNoteProjects.has(id))) throw new StaleAuthContextError()
@@ -1091,6 +1094,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         diagnostics.record('sync', 'sync_phase', 'failed', correlation, {
           target_type: phaseCode(syncProgress.value.phase), project_index: syncProgress.value.project, ...safeError(error),
         }, 'error')
+        failedPhase.value ||= syncProgress.value.phase
         failure ??= error
       }
     }
@@ -1280,6 +1284,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     } catch (error) {
       if (current(epoch) && unlocked) {
         incompleteSync.value = true
+        failedPhase.value ||= syncProgress.value.phase
         setFailure(error, epoch)
       }
     } finally {
@@ -1381,7 +1386,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     documentAuthority,inspectDocuments,beginDocuments,chooseDocumentVersion,moveDocument,deleteDocument,
     mapAuthority,inspectMaps,beginMaps,chooseMapVersion,
     noteAuthority,noteConflicts,inspectNotes,beginNotes,chooseNoteVersion,
-    syncAll, syncingAll, syncProgress, incompleteSync, retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
+    syncAll, syncingAll, syncProgress, incompleteSync, failedPhase, retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
     beginMetadataMigration, adoptMetadata, decideMetadata, lock, logout, dispose,
   }
 })

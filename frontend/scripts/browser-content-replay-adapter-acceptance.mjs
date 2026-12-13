@@ -37,7 +37,11 @@ try {
     const open = indexedDB.open('worta-web-replay')
     await new Promise((resolve, reject) => { open.onsuccess = resolve; open.onerror = () => reject(open.error) })
     const db = open.result, tx = db.transaction([...db.objectStoreNames], 'readonly')
-    const schema = [...db.objectStoreNames].map(name => { const s = tx.objectStore(name); return { name, keyPath: s.keyPath,
+    // v4 predates the document, map, progress and game stores. Cloning the
+    // current store list would test a malformed schema instead of migration.
+    const v4Stores = ['identities', 'accountBindings', 'outbox', 'inbox', 'cursors', 'receipts',
+      'projectBindings', 'ownerHeads', 'localProjects', 'localNotes', 'legacyNoteHistory', 'legacyNoteIntents', 'replayManifest']
+    const schema = v4Stores.map(name => { const s = tx.objectStore(name); return { name, keyPath: s.keyPath,
       indexes: [...s.indexNames].map(name => { const i = s.index(name); return { name, keyPath: i.keyPath, unique: i.unique } }) } })
     await new Promise(resolve => { tx.oncomplete = resolve }); db.close()
     const remove = indexedDB.deleteDatabase('worta-web-replay'); await new Promise(resolve => { remove.onsuccess = resolve })

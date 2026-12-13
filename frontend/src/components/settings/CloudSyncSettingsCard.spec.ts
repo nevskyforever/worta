@@ -77,6 +77,37 @@ describe('CloudSyncSettingsCard', () => {
     wrapper.unmount()
   })
 
+  it('keeps one sync command after a failed notification load and shows only real decisions', async () => {
+    const pinia = createPinia(); setActivePinia(pinia)
+    configureCloudSessionRuntimeFactoryForTests(runtime)
+    const cloud = useCloudSessionStore(); cloud.initialize()
+    await cloud.login('user', 'test')
+    await cloud.unlock('key')
+    cloud.canRunCycle = true
+    cloud.incompleteSync = true
+    cloud.status = 'retryable_error'
+    cloud.failedPhase = 'Уведомления'
+    cloud.errorMessage = 'duplicate'
+    cloud.preferenceState = 'error'
+    const wrapper = mount(CloudSyncSettingsCard, {
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+    })
+    expect(wrapper.get('[role="status"]').text()).toContain('Уведомления')
+    expect(wrapper.text()).not.toContain('duplicate')
+    expect(wrapper.findAll('button').filter(b => b.text() === 'Синхронизировать')).toHaveLength(1)
+    expect(wrapper.find('details').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/Проверить|Опубликовать|Восстановить|Повторить/)
+    cloud.preferenceState = 'conflict'
+    cloud.gameAuthority = { blockers: [], rewards: [], owners: [
+      { owner_key: 'account', state: 'conflict', tips: ['one'], versions: [{event_id:'one', coins:1, experience:1}] },
+    ] } as never
+    await flushPromises()
+    expect(wrapper.text()).toContain('Оставить выбранную историю')
+    expect(wrapper.text()).toContain('Загрузить настройки сервера')
+    expect(wrapper.text()).not.toMatch(/Проверить|Опубликовать|Восстановить|Технические сведения/)
+    wrapper.unmount()
+  })
+
   it('requires native preflight and a second confirmation before project registration', async () => {
     const instance = runtime()
     instance.projectCapacity = vi.fn().mockResolvedValueOnce({used:0,limit:2}).mockResolvedValueOnce({used:0,limit:2}).mockResolvedValue({used:1,limit:2})

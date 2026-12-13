@@ -4,7 +4,7 @@ import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useLocaleStore } from '@/stores/locale'
 import FriendlyStatus from './FriendlyStatus.vue'
 import type { ContentNoteConflict } from '@/cloud/contentNoteRuntime'
-const props=defineProps<{projectId:string}>()
+const props=defineProps<{ decisionsOnly?: boolean; projectId:string}>()
 const cloud=useCloudSessionStore(),t=useLocaleStore().translate
 const view=computed(()=>cloud.noteAuthority[props.projectId])
 const pending=ref(false),error=ref<string|null>(null)
@@ -23,11 +23,13 @@ async function choose(group:ContentNoteConflict,selected:string){
 <template>
   <section class="note-authority">
     <h4>{{ t('Синхронизация заметок') }}</h4>
-    <p>{{ t('Простые заметки проекта и заметки этапов публикуются только по вашему действию. Заметки интеллект-карт публикуются вместе с картами.') }}</p>
-    <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="action(false)">{{ t('Проверить состояние') }}</button>
-    <FriendlyStatus v-if="view" :code="view.state==='content_local'?'structural_local':view.state" domain="structure" subsystem="sync" />
-    <button class="nf-button" :disabled="pending||cloud.busy" @click="action(true)">{{ t('Опубликовать заметки') }}</button>
-    <template v-if="view"><article v-for="candidate in view.candidates.filter(c=>c.blocker)" :key="candidate.note_id"><h5>{{ candidate.title || t('Заметка') }}</h5><FriendlyStatus :code="candidate.blocker!" subsystem="sync" /></article></template>
+    <template v-if="!decisionsOnly">
+      <p>{{ t('Простые заметки проекта и заметки этапов публикуются только по вашему действию. Заметки интеллект-карт публикуются вместе с картами.') }}</p>
+      <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="action(false)">{{ t('Проверить состояние') }}</button>
+      <FriendlyStatus :simple="decisionsOnly" v-if="view" :code="view.state==='content_local'?'structural_local':view.state" domain="structure" subsystem="sync" />
+      <button class="nf-button" :disabled="pending||cloud.busy" @click="action(true)">{{ t('Опубликовать заметки') }}</button>
+      <template v-if="view"><article v-for="candidate in view.candidates.filter(c=>c.blocker)" :key="candidate.note_id"><h5>{{ candidate.title || t('Заметка') }}</h5><FriendlyStatus :simple="decisionsOnly" :code="candidate.blocker!" subsystem="sync" /></article></template>
+    </template>
     <article v-for="group in cloud.noteConflicts[projectId]||[]" :key="group.group_id">
       <h5>{{ group.versions.find(v=>v.note.title)?.note.title || t('Заметка') }}</h5>
       <p>{{ t('Сохранены разные версии заметки. Выберите версию, которую хотите использовать.') }}</p>
@@ -36,7 +38,7 @@ async function choose(group:ContentNoteConflict,selected:string){
         <button class="nf-button" :disabled="pending||cloud.busy" @click="choose(group,version.event_id)">{{ t('Использовать эту версию') }}</button>
       </div>
     </article>
-    <FriendlyStatus v-if="error" :code="error" subsystem="sync" />
+    <FriendlyStatus :simple="decisionsOnly" v-if="error" :code="error" subsystem="sync" />
   </section>
 </template>
 <style scoped>.note-authority{display:grid;gap:var(--nf-space-2)}h4,p{margin:0}pre{white-space:pre-wrap;max-height:15rem;overflow:auto}</style>

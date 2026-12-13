@@ -86,7 +86,19 @@ type ReadInput = {
 }
 export function readBrowserCloudProject(input: ReadInput & {projectId:string}): Promise<BrowserCloudProjectRead>
 export function readBrowserCloudProject(input: ReadInput & {projectId:null}): Promise<EmptyCatalogRead>
-export async function readBrowserCloudProject(input: ReadInput): Promise<BrowserCloudProjectRead | EmptyCatalogRead> {
+export function readBrowserCloudProject(input: ReadInput): Promise<BrowserCloudProjectRead | EmptyCatalogRead> {
+  return readVerifiedHistory(input, false)
+}
+
+// The originating Desktop can replay its own history for the notification
+// feed. Never expose a project, write head or readiness from that replay.
+export async function readDesktopNotificationFeed(input: Pick<ReadInput, 'auth' | 'lease' | 'deviceId' | 'signal' | 'current'> & { projectId: string }) {
+  const view = await readVerifiedHistory({ ...input, delivery: 'recovery' }, true)
+  if (view.projectId === null || !view.notifications) fail('history_incomplete')
+  return { notifications: view.notifications }
+}
+
+async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean): Promise<BrowserCloudProjectRead | EmptyCatalogRead> {
   const { auth, lease, deviceId, projectId, signal, current } = input
   const context = auth.requireContext()
   const check = () => {
@@ -125,10 +137,11 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
     const initialSequenceMatches = (id: string) => {
       const row = registry.projects.find(value => value.project_id === id)
       if (!row || row.state !== 'active') return false
+      const canReadNative = notificationOnly || row.origin_device_id !== deviceId
       const cohort = desktopNotes.get(id)
       if (cohort) return row.initial_event_count === cohort.count && row.initial_max_server_sequence === cohort.last
-        && row.origin_device_id !== deviceId
-      if (row.initial_event_count === 0) return row.initial_max_server_sequence === 0 && row.origin_device_id !== deviceId
+        && canReadNative
+      if (row.initial_event_count === 0) return row.initial_max_server_sequence === 0 && canReadNative
       return row.initial_event_count === 1 && row.initial_max_server_sequence === firstSequences.get(id)
     }
     const materials = new Map<string, WebMaterials>()

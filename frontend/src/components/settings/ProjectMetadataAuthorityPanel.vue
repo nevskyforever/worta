@@ -8,7 +8,7 @@ import { useLocaleStore } from '@/stores/locale'
 import type { ProjectMetadata } from '@/cloud/projectMetadataCodec'
 import type { MetadataDecisionKind } from '@/infrastructure/sqlite/projectMetadataMigrationRepository'
 
-const props = defineProps<{ projectId: string }>()
+const props = defineProps<{ decisionsOnly?: boolean;  projectId: string }>()
 const cloud = useCloudSessionStore()
 const t = useLocaleStore().translate
 const view = computed(() => cloud.metadataAuthority[props.projectId])
@@ -57,20 +57,24 @@ function setField(key: keyof ProjectMetadata, kind: string, event: Event): void 
 <template>
   <section class="metadata-authority" :data-metadata-state="view?.state" :aria-label="t('Настройки проекта в облаке')">
     <h4>{{ t('Настройки проекта в облаке') }}</h4>
-    <button type="button" class="nf-button nf-button--secondary" :disabled="pending || cloud.busy" @click="inspect">{{ t('Проверить настройки') }}</button>
+    <template v-if="!decisionsOnly">
+      <button type="button" class="nf-button nf-button--secondary" :disabled="pending || cloud.busy" @click="inspect">{{ t('Проверить настройки') }}</button>
+    </template>
     <template v-if="view">
-      <FriendlyStatus domain="metadata" :code="view.state" subsystem="migrations" />
-      <div v-if="cloud.metadataTransportMode !== 3" class="metadata-actions">
-        <p>{{ t('Для синхронизации настроек подтвердите поддержку на всех устройствах, затем включите её для аккаунта.') }}</p>
-        <button class="nf-button nf-button--secondary" v-if="cloud.metadataTransportMode === 1" type="button" :disabled="pending || cloud.busy" @click="action(cloud.prepareMetadataTransport)">{{ t('Подготовить аккаунт к синхронизации настроек') }}</button>
-        <button class="nf-button nf-button--secondary" v-if="cloud.metadataTransportMode === 2" type="button" :disabled="pending || cloud.busy" @click="action(cloud.declareMetadataReaderReady)">{{ t('Подтвердить поддержку устройства') }}</button>
-        <button class="nf-button nf-button--secondary" v-if="cloud.metadataTransportMode === 2" type="button" :disabled="pending || cloud.busy" @click="action(async () => { await cloud.cutoverMetadataTransport(); await cloud.inspectProjectMetadata(projectId) })">{{ t('Включить синхронизацию настроек') }}</button>
-      </div>
+      <template v-if="!decisionsOnly">
+        <FriendlyStatus :simple="decisionsOnly" domain="metadata" :code="view.state" subsystem="migrations" />
+        <div v-if="cloud.metadataTransportMode !== 3" class="metadata-actions">
+          <p>{{ t('Для синхронизации настроек подтвердите поддержку на всех устройствах, затем включите её для аккаунта.') }}</p>
+          <button class="nf-button nf-button--secondary" v-if="cloud.metadataTransportMode === 1" type="button" :disabled="pending || cloud.busy" @click="action(cloud.prepareMetadataTransport)">{{ t('Подготовить аккаунт к синхронизации настроек') }}</button>
+          <button class="nf-button nf-button--secondary" v-if="cloud.metadataTransportMode === 2" type="button" :disabled="pending || cloud.busy" @click="action(cloud.declareMetadataReaderReady)">{{ t('Подтвердить поддержку устройства') }}</button>
+          <button class="nf-button nf-button--secondary" v-if="cloud.metadataTransportMode === 2" type="button" :disabled="pending || cloud.busy" @click="action(async () => { await cloud.cutoverMetadataTransport(); await cloud.inspectProjectMetadata(projectId) })">{{ t('Включить синхронизацию настроек') }}</button>
+        </div>
+      </template>
       <p v-if="view.local">{{ t('Локальная версия') }}</p>
       <ProjectMetadataSummary v-if="view.local" :metadata="view.local" />
       <div v-for="branch in view.branches" :key="branch.event_id" class="metadata-branch">
         <p>{{ t('Проверенная облачная версия') }}:  <span v-if="branch.local_candidate">({{ t('Локальная версия') }})</span></p>
-        <DiagnosticDetails :code="view.state" subsystem="migrations" operation="conflict_resolution" />
+        <DiagnosticDetails v-if="!decisionsOnly" :code="view.state" subsystem="migrations" operation="conflict_resolution" />
         <ProjectMetadataSummary :metadata="branch.metadata" />
         <p v-if="branch.metadata.cover_reference===null">{{t('Версия без обложки')}}</p>
         <button v-if="branch.metadata.cover_reference" class="nf-button nf-button--secondary" type="button" @click="previewCover(branch.event_id,branch.metadata)">{{t('Показать обложку этой версии')}}</button>
@@ -105,7 +109,7 @@ function setField(key: keyof ProjectMetadata, kind: string, event: Event): void 
         <button class="nf-button nf-button--secondary" type="submit" :disabled="pending || cloud.busy">{{ t('Сохранить выбранный результат') }}</button>
         <button class="nf-button nf-button--secondary" type="button" @click="draft = null">{{ t('Отмена') }}</button>
       </form>
-      <FriendlyStatus v-for="blocker in view.blockers" :key="blocker" :code="blocker" subsystem="migrations" />
+      <FriendlyStatus :simple="decisionsOnly" v-for="blocker in view.blockers" :key="blocker" :code="blocker" subsystem="migrations" />
     </template>
     <p v-if="error" role="alert">{{ t('Не удалось завершить согласование. Проверьте состояние и безопасно повторите действие.') }}</p>
   </section>

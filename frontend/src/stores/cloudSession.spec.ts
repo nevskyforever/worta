@@ -1,3 +1,5 @@
+import { gameApi } from '@/api/game'
+import { useNotificationsStore } from './notifications'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -187,6 +189,27 @@ describe('desktop cloud session owner', () => {
     vi.mocked(instance.retry).mockClear()
     return { instance, store, repository: new SQLiteNotesRepository(), connected }
   }
+
+  it('keeps notification failures visible until a verified retry and merges both histories', async () => {
+    const { instance, store } = await noteSetup()
+    const item = { id: 'native', status: 'new' as const, text: '', tag: null, created_at: null }
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue({ unread: [item], read: [], unread_count: 1 })
+    const load = vi.fn().mockRejectedValueOnce(Object.assign(new Error(), { code: 'unsupported_history_family' }))
+      .mockResolvedValue({ unread: [{ ...item, id: 'remote' }], read: [], unread_count: 1 })
+    instance.notificationHistory = load
+    await store.syncAll()
+    expect(store.status).toBe('retryable_error')
+    expect(store.incompleteSync).toBe(true)
+    expect(store.failedPhase).toBe('Уведомления')
+    await store.syncAll()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('completed')
+    expect(store.failedPhase).toBe('')
+    expect(store.incompleteSync).toBe(false)
+    expect(useNotificationsStore().gameHistory.unread.map(i => i.id)).toEqual(['local:native', 'cloud:remote'])
+    local.mockRestore()
+    await store.dispose()
+  })
 
   it('upgrades a notes account before publishing only connected projects', async () => {
     const { instance, store } = await noteSetup()

@@ -18,7 +18,6 @@ import ProgressAuthorityPanel from './ProgressAuthorityPanel.vue'
 import GameAuthorityPanel from './GameAuthorityPanel.vue'
 import StageStructuralAuthorityPanel from './StageStructuralAuthorityPanel.vue'
 import ProjectMetadataAuthorityPanel from './ProjectMetadataAuthorityPanel.vue'
-import ProjectCoverAuthorityPanel from './ProjectCoverAuthorityPanel.vue'
 
 import { encodeBase64Url } from '@/api/base64url'
 import {
@@ -232,6 +231,10 @@ onBeforeUnmount(() => {
         <progress :aria-label="t('Синхронизация')" :max="cloud.syncProgress.total || 1"
           :value="cloud.syncingAll && cloud.syncProgress.total ? cloud.syncProgress.step : undefined" />
       </div>
+      <strong v-else-if="cloud.incompleteSync && cloud.failedPhase && cloud.status === 'retryable_error'" class="cloud-sync-card__error" role="alert">
+        {{ t(cloud.failedPhase) }} · {{ t('Не удалось завершить действие') }}
+      </strong>
+      <strong v-else-if="cloud.status === 'completed'">{{ t('Обмен изменениями завершён') }}</strong>
       <FriendlyStatus simple v-else domain="session" :code="cloud.status" subsystem="sync" />
     </div>
 
@@ -239,7 +242,7 @@ onBeforeUnmount(() => {
       {{ t('Подключён аккаунт') }}: <strong>{{ cloud.username }}</strong>
     </p>
     <AdminPanelButton v-if="cloud.authenticated && cloud.canAdminister" />
-    <p v-if="cloud.errorMessage" class="cloud-sync-card__error" role="alert">{{ t(cloud.errorMessage) }}</p>
+    <p v-if="cloud.errorMessage && !(cloud.failedPhase && cloud.status === 'retryable_error')" class="cloud-sync-card__error" role="alert">{{ t(cloud.errorMessage) }}</p>
     <p v-if="localError" class="cloud-sync-card__error" role="alert">{{ localError }}</p>
 
     <form v-if="cloud.status === 'logged_out'" class="cloud-sync-card__form" @submit.prevent="signIn">
@@ -305,7 +308,6 @@ onBeforeUnmount(() => {
       </div>
       <div v-else-if="cloud.preferenceState === 'error'" class="cloud-sync-card__actions" role="alert">
         <p>{{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}</p>
-        <button type="button" class="nf-button" @click="cloud.syncPreferences()">{{ t('Повторить') }}</button>
       </div>
       <CloudAccountActions hide-refresh :busy="cloud.busy || cloud.syncingAll" @refresh="refreshProjects" @lock="lock" @logout="logout">
         <button v-if="cloud.canRunCycle && cloud.status !== 'syncing' && !cloud.syncingAll" class="nf-button" type="button" :disabled="cloud.busy" @click="retry">
@@ -342,22 +344,21 @@ onBeforeUnmount(() => {
           <div v-else-if="['registering', 'preparing_initial_notes', 'uploading_initial_notes', 'completing_registration', 'pulling_remote_notes', 'remaining_work'].includes(project.status)" class="cloud-sync-card__actions">
             <button class="nf-button" type="button" :disabled="cloud.busy" @click="resumeProject(project.projectId)">{{ t('Безопасно продолжить') }}</button>
           </div>
-          <template v-if="project.status !== 'paused' && project.status !== 'local_only'">
-            <details v-if="!running && (cloud.incompleteSync || cloud.blockedEvents.length || project.status === 'blocked')"><summary>{{ t('Настройки') }}</summary>
-            <MapAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
-            <ProgressAuthorityPanel :project-id="project.projectId" />
-            <DocumentAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
-            <ContentNoteAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
-            <StageStructuralAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
-            <ProjectCoverAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
-            <ProjectMetadataAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
-            </details>
+          <template v-if="!running && project.status !== 'paused' && project.status !== 'local_only'">
+            <ProgressAuthorityPanel v-if="cloud.progressAuthority[project.projectId]?.owners.some(o => o.state === 'conflict')" decisions-only :project-id="project.projectId" />
+            <template v-if="project.origin !== 'remote'">
+              <MapAuthorityPanel v-if="cloud.mapAuthority[project.projectId]?.owners.some(o => o.state === 'conflict')" decisions-only :project-id="project.projectId" />
+              <DocumentAuthorityPanel v-if="cloud.documentAuthority[project.projectId]?.owners.some(o => o.state === 'conflict')" decisions-only :project-id="project.projectId" />
+              <ContentNoteAuthorityPanel v-if="cloud.noteConflicts[project.projectId]?.length" decisions-only :project-id="project.projectId" />
+              <StageStructuralAuthorityPanel v-if="cloud.structuralAuthority[project.projectId]?.entities?.some(e => e.conflict && e.tips.length)" decisions-only :project-id="project.projectId" />
+              <ProjectMetadataAuthorityPanel v-if="['genesis_conflict', 'metadata_conflict', 'local_differs_from_authenticated'].includes(cloud.metadataAuthority[project.projectId]?.state ?? '')" decisions-only :project-id="project.projectId" />
+            </template>
           </template>
       </CloudProjectList>
-    <details v-if="!running && (cloud.incompleteSync || cloud.blockedEvents.length || cloud.status === 'blocked' || cloud.status === 'retryable_error')"><summary>{{ t('Настройки') }}</summary>
-    <AccountCatalogAuthorityPanel v-if="cloud.hasProvisionedKey && !cloud.busy" />
-    <GameAuthorityPanel v-if="cloud.hasProvisionedKey && !cloud.busy" />
-    </details>
+      <template v-if="!running && !cloud.busy">
+        <AccountCatalogAuthorityPanel v-if="cloud.catalogAuthority?.entities?.some(e => e.conflict && e.tips.length)" decisions-only />
+        <GameAuthorityPanel v-if="cloud.gameAuthority?.owners.some(o => o.state === 'conflict' && o.versions.length)" decisions-only />
+      </template>
     </template>
     <div v-else-if="cloud.authenticated" class="cloud-sync-card__actions">
       <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
