@@ -248,11 +248,18 @@ export const encryptedSyncV3Api = {
     return ids as string[]
   },
   async pushReward(token: string, deviceId: string, facts: V3MetadataPushItem[], actions: V3MetadataPushItem[],
-    rewards: AccountPushItem[], cursor: number, epoch: number, parent: string | null, gameParent: string, signal: AbortSignal) {
+    rewards: AccountPushItem[], cursor: number, epoch: number, parent: string | null, gameParent: string, signal: AbortSignal,
+    completion?: { parentId: string; cover?: boolean }) {
     const query = new URLSearchParams({ expected_cursor: String(cursor), expected_epoch: String(epoch),
       progress_version: '1', reward_parent: gameParent })
     if (parent) query.set('progress_parent', parent)
-    const batch = JSON.parse(encodeV3ProgressPush(deviceId, facts))
+    if (completion) {
+      if (!parent || !UUID.test(completion.parentId) || facts.length !== 1 || rewards.length !== 1) fail()
+      query.set('structure_version', '1')
+      query.set('workspace_parent', completion.parentId)
+      if (completion.cover) query.set('cover_version', '2')
+    }
+    const batch = JSON.parse(completion ? encodeV3MetadataPush(deviceId, facts) : encodeV3ProgressPush(deviceId, facts))
     batch.items.push(...JSON.parse(encodeV3GamePush(deviceId, actions)).items,
       ...JSON.parse(encodeAccountPush(deviceId, rewards)).items)
     const rawBody = JSON.stringify(batch)

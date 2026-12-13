@@ -36,6 +36,11 @@ export function writingReward(a: Omit<Writing, 'reward'>): GameReward {
     experience:decimal(tenth(amount(a.fact.delta)/100*500*amount(a.experience_coefficient)*multiplier))}
 }
 
+export function completionReward(totalSymbols: string, stageId: string | null): GameReward {
+  const coins = Math.round(amount(totalSymbols) / 1000 + 0.5) * 100 * (stageId === null ? 1 : 0.25)
+  return { coins: decimal(coins), experience: decimal(coins * 100) }
+}
+
 /** Frozen Native game_sync::writing_reward. No account balance is granted by a
  * project event: this merely verifies the immutable declared reward. */
 export function verifyProjectReward(e:ProjectGameEvent):void {
@@ -45,8 +50,7 @@ export function verifyProjectReward(e:ProjectGameEvent):void {
     if(!['native-game-v1','python-game-v1'].includes(e.header.rule)||canonical(a.reward)!==canonical(expected))fail()
   }else if(a.kind==='completion'){
     if(e.header.rule!=='native-game-v1')fail() // Python ties-even completion is not yet qualified.
-    const coins=Math.round(amount(a.total_symbols)/1000+0.5)*100*(e.header.stage_id===null?1:0.25)
-    if(canonical(a.reward)!==canonical({coins:decimal(coins),experience:decimal(coins*100)}))fail()
+    if(canonical(a.reward)!==canonical(completionReward(a.total_symbols, e.header.stage_id)))fail()
   }
 }
 /** Exact admitted Native causal transitions. Deferred Native actions still fail

@@ -276,7 +276,7 @@ def run_browser(client, tmp_path, fixture):
         api_socket.close()
 
 
-@pytest.mark.parametrize('start_in_web', [True, False, 'map', 'catalog', 'growth', 'opening'])
+@pytest.mark.parametrize('start_in_web', [True, False, 'map', 'catalog', 'growth', 'completion', 'opening'])
 def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_web):
     from test_cloud_c18_catalog_integration import native as invoke
     from test_cloud_c18_map_gate import map_capabilities
@@ -306,7 +306,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     if opening:
         import test_cloud_c18_progress_acceptance as progress
         progress.support(client, headers, device)
-    growth = start_in_web == 'growth'
+    growth = start_in_web in ('growth', 'completion')
     catalog_roundtrip = start_in_web == 'catalog'
     map_roundtrip = start_in_web == 'map'
     run_browser(client, tmp_path, {'onlineProject': True, 'amk': amk, 'expectedProjectName': 'Web novel',
@@ -379,7 +379,8 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     if growth:
         import test_cloud_c18_game_acceptance as games
         import test_cloud_c18_progress_acceptance as progress
-        for module in (games, progress):
+        import test_cloud_c18_authority_cross_runtime as authority
+        for module in (games, progress, authority):
             monkeypatch.setattr(module, 'PROJECT_ID', project)
         games.support(client, headers, device)
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=games.declaration(device)).status_code == 204
@@ -396,10 +397,17 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         games.receive_mixed(*sync_args)
         fresh = tmp_path / 'writing-day'
         fresh.mkdir()
-        run_browser(client, fresh, {'writeDay': project})
+        finish = start_in_web == 'completion'
+        run_browser(client, fresh, {'writeDay': project, 'finishWriting': finish})
         games.receive_mixed(*sync_args)
         state = games.game(*args, 'state')
         assert len(state['global_streak']['global_streaks']) == 1
+        if finish:
+            assert state['gamer']['coins'] == 1385
+            assert state['gamer']['complete_bonus_projects'] == ['project:' + project]
+            games.receive_mixed(*sync_args)
+            assert games.game(*args, 'state')['gamer']['coins'] == 1385
+            return
         assert state['gamer']['coins'] == 510
         missed = tmp_path / 'missed-day'
         missed.mkdir()
@@ -502,3 +510,11 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     reward = tmp_path / 'writing-reward'
     reward.mkdir()
     run_browser(client, reward, {'writingReward': project, 'balance': balance})
+
+
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_web_completion_reward(cloud_client, tmp_path, monkeypatch, browser):
+    client, engine = cloud_client
+    create_user(engine)
+    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
+    run_browser(client, tmp_path, {"webCreate": True, "completion": True, "expectedProjectName": "Финал"})

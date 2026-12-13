@@ -5,7 +5,7 @@ import { encryptedCoversApi } from '@/api/encryptedCovers'
 import { encryptProjectCover } from '@/cloud/projectCoverCrypto'
 import { createCoverReference, authenticateCoverReference, type ProjectCoverReference } from '@/cloud/projectCoverReference'
 import { blobToDataUrl, projectCoverDataUrlToBytes } from '@/components/projects/projectCoverPreparation'
-import { planWriting, sealAction, sealCredit } from './writingReward'
+import { planCompletion, planWriting, sealAction, sealCredit } from './writingReward'
 import { cloudNotifications } from '@/cloud/notificationHistory'
 import type { GameNotifications } from '@/types/game'
 import { browserAuthApi } from '@/api/userAuth'
@@ -31,7 +31,7 @@ import type { ReplayMetadataResult, ReplayStructuralResult, ReplayInitialNoteRes
 import type { ReplaySourceSeedResult } from './replaySourceSeed'
 import { accountCryptoApi, type AccountCryptoTransport, type AccountCryptoProvisioningTransport } from '@/api/accountCrypto'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
-import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
+import { encryptedSyncV3Api, type V3MetadataPushItem } from '@/api/encryptedSyncV3'
 import { prepareProgressAppend, prepareProgressTombstone } from '@/cloud/progressAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { workspaceProgress, sealWorkspaceProgress, symbolTotal, type ProgressAction } from './workspaceProgress'
@@ -446,6 +446,13 @@ export class BrowserCloudAccountSession {
         progressParent = event.header.parents[0] ?? null
         items.push(await operation.lease.use(amk => sealWorkspaceProgress(amk, event)))
       }
+      if (edit.complete && !edit.create && items.length === 1) {
+        const verified = await this.completeWithReward(current, items[0]!, epoch, parentId, signal)
+        if (verified) {
+          if (!matches(verified)) throw new BrowserCloudReadError('server_changed')
+          return verified
+        }
+      }
       if (edit.cursor + items.length > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
       await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, items,
         { cursor: edit.cursor, epoch, parentId, orderParent, progressParent,
@@ -480,6 +487,38 @@ export class BrowserCloudAccountSession {
         } finally { envelope.ciphertext.fill(0); envelope.nonce.fill(0) }
       })
     } finally { jpeg.fill(0) }
+  }
+
+  private async completeWithReward(current: BrowserCloudProjectRead, item: V3MetadataPushItem, epoch: number,
+    parentId: string | null, signal: AbortSignal, cover = false) {
+    if (!current.game || !parentId || (await this.preferences(signal)).values.game_mode === false) return
+    const operation = this.unlockedSync(signal)
+    const plan = await planCompletion(current, operation.scope.deviceId, item.event)
+    if (!plan) return
+    const cursor = current.cursor + plan.actions.length + 2
+    if (cursor > ONLINE_EVENT_LIMIT || !await this.gameWriteReady(operation.signal))
+      throw new BrowserCloudReadError('unsupported_history')
+    const actions: V3MetadataPushItem[] = []
+    let credit: Awaited<ReturnType<typeof sealCredit>> | undefined
+    try {
+      for (const action of plan.actions) actions.push(await operation.lease.use(amk => sealAction(amk, action)))
+      credit = await operation.lease.use(amk => sealCredit(amk, plan.credit))
+      const credits = [credit]
+      await operation.request(token => encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, [item],
+        actions, credits, current.cursor, epoch, plan.progressParent, plan.parent, operation.signal, { parentId, cover }))
+    } finally {
+      for (const row of [...actions, credit]) {
+        row?.object.nonce.fill(0)
+        row?.object.ciphertext.fill(0)
+      }
+    }
+    const verified = await this.readCloudProject(current.projectId, operation.signal, 'recovery')
+    operation.check()
+    if (verified.cursor !== cursor || !replaySame(verified.game?.head, plan.credit.header)
+      || !replaySame(verified.game?.state, plan.state)
+      || !verified.games?.some(row => replaySame(row.event, plan.actions.at(-1)) && row.state.completion_claimed))
+      throw new BrowserCloudReadError('server_changed')
+    return verified
   }
 
   async changeProjectStatus(read: BrowserCloudProjectRead, status: 'в архиве' | 'активен' | 'завершен', signal: AbortSignal) {
@@ -523,10 +562,9 @@ export class BrowserCloudAccountSession {
       if (!(await operation.request(token => encryptedSyncV3Api.coverReaderGate(token))).ready)
         throw new BrowserCloudReadError('unsupported_history')
     }
-    const matches = (read: BrowserCloudProjectRead) => read.cursor === cursor + 1
-      && (read.nativeMetadataHead ?? read.planHead)?.header.event_id === eventId && (read.nativeMetadataHead ?? read.planHead)?.header.device_id === operation.scope.deviceId
+    const matches = (read: BrowserCloudProjectRead) => (read.nativeMetadataHead ?? read.planHead)?.header.event_id === eventId && (read.nativeMetadataHead ?? read.planHead)?.header.device_id === operation.scope.deviceId
       && canonical(read.metadata) === canonical(metadata)
-    if (matches(current)) return current
+    if (current.cursor === cursor + 1 && matches(current)) return current
     if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
     if (current.cursor !== cursor) throw new BrowserCloudReadError('server_changed')
     const gate = await this.materialCapabilities(operation.signal)
@@ -537,14 +575,22 @@ export class BrowserCloudAccountSession {
     const object = await operation.lease.use(amk => sealProjectMetadataEvent(amk, { version: withCover ? 2 : 1, header, metadata, deleted_at: null }))
     try {
       const pin = { cursor, epoch: head.epoch, parentId: parent.event_id, cover: withCover }
-      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [{
+      const item: V3MetadataPushItem = {
         event: { entity_id: projectId, entity_type: 'project_metadata', project_id: projectId, event_id: eventId,
           operation: 'upsert', revision: header.revision, updated_at: header.updated_at, deleted_at: null }, object,
-      }], pin, operation.signal))
+      }
+      if (status === 'завершен' && !current.structure?.stages.length) {
+        const verified = await this.completeWithReward(current, item, head.epoch, parent.event_id, signal, withCover)
+        if (verified) {
+          if (!matches(verified)) throw new BrowserCloudReadError('server_changed')
+          return verified
+        }
+      }
+      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [item], pin, operation.signal))
     } finally { object.nonce.fill(0); object.ciphertext.fill(0) }
     const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
     operation.check()
-    if (!matches(verified)) throw new BrowserCloudReadError('server_changed')
+    if (verified.cursor !== cursor + 1 || !matches(verified)) throw new BrowserCloudReadError('server_changed')
     return verified
   }
 

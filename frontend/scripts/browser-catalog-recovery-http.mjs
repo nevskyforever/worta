@@ -111,7 +111,7 @@ try {
     await card.getByTestId('new-project').click()
     const form = page.locator('.project-create-modal')
     await form.locator('#project-name').fill(fixture.expectedProjectName)
-    if (fixture.streakRoundtrip || fixture.shopRoundtrip) {
+    if (fixture.completion || fixture.streakRoundtrip || fixture.shopRoundtrip) {
       await form.locator('#project-goal').fill('2000')
       await form.locator('[name=no_deadline]').uncheck()
       assert.equal(await form.locator('#project-personal-goal').inputValue(), '2000')
@@ -467,6 +467,11 @@ try {
       await panel.locator('.progress-entry-form button[type=submit]').click()
       await panel.locator('.history-table tbody tr').nth(i).waitFor()
     }
+    if (fixture.finishWriting) {
+      page.once('dialog', dialog => dialog.accept())
+      await panel.getByTestId('complete-project').click()
+      await panel.getByTestId('complete-project').waitFor({state:'detached'})
+    }
   } else if (fixture.onlineProject) {
     const card = await unlock(page)
     await card.getByTestId('new-project').click()
@@ -682,6 +687,50 @@ try {
     await tile().waitFor()
     assert.equal(await card.locator('[data-cloud-project-id]').count(),2)
     assert.equal(await card.locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id'),id)
+  } else if (fixture.completion) {
+    const { card, id } = await createProject()
+    const panel = await open(card, id)
+    const game = () => page.locator('a[href="/cloud?section=game"]:visible').first().click()
+    await game()
+    await panel.getByTestId('start-game').click()
+    await panel.getByTestId('cloud-game-coins').waitFor()
+    await page.locator('a[href="/cloud"]:visible').first().click()
+    await panel.locator('#progress-new-total').fill('2000')
+    await panel.locator('.progress-entry-form button[type=submit]').click()
+    await panel.locator('.history-table tbody tr').first().waitFor()
+    let stale, invalid, rollback
+    await page.route('**/workspace/push?*', async route => {
+      const url = new URL(route.request().url())
+      url.searchParams.set('progress_parent', '11111111-1111-4111-8111-111111111111')
+      stale = (await route.fetch({url:url.href})).status()
+      const body = route.request().postDataJSON()
+      body.items[1].event.project_id = 'other'
+      invalid = (await route.fetch({postData:body})).status()
+      const wrongCredit = route.request().postDataJSON()
+      wrongCredit.items.at(-1).event.revision++
+      rollback = (await route.fetch({postData:wrongCredit})).status()
+      await route.continue()
+    }, {times:1})
+    page.once('dialog', dialog => dialog.accept())
+    const pending = page.waitForResponse('**/workspace/push?*')
+    await panel.getByTestId('complete-project').click()
+    const response = await pending
+    assert.deepEqual(response.request().postDataJSON().items.map(i => i.event.entity_type),
+      ['project_metadata','project_game','account_game'])
+    assert.deepEqual([stale, invalid, rollback, response.status()], [409,422,409,200])
+    await panel.getByTestId('complete-project').waitFor({state:'detached'})
+    await game()
+    // 500 from writing, level 2 and the streak, 300 for completion,
+    // then 575 for crossing the 32,000 XP threshold at level 2.
+    const expectedCoins = /1[,\s]?375/
+    await panel.getByTestId('cloud-game-coins').filter({hasText:expectedCoins}).waitFor()
+    const balance = await panel.getByTestId('cloud-game-coins').innerText()
+    await context.close()
+    page = await launch(profile + '-completion', {width:390,height:844})
+    const fresh = await unlock(page)
+    await game()
+    await fresh.getByTestId('cloud-game-coins').filter({hasText:expectedCoins}).waitFor()
+    assert.equal(await fresh.getByTestId('cloud-game-coins').innerText(), balance)
   } else if (fixture.streakRoundtrip) {
     const { card, id } = await createProject()
     const panel = await open(card, id)
@@ -1098,7 +1147,12 @@ try {
     assert.equal(await panel.locator('#progress-new-total').count(), 0)
     await panel.locator('.progress-entry-form strong').filter({hasText:'140'}).waitFor()
     page.once('dialog', dialog => dialog.accept())
+    const stageCompletion = page.waitForResponse('**/workspace/push?*')
     await panel.getByTestId('complete-project').click({ timeout: 5000 })
+    const completed = await stageCompletion
+    assert.deepEqual(completed.request().postDataJSON().items.map(i => i.event.entity_type),
+      ['stage','project_game','account_game'])
+    assert.equal(completed.status(), 200)
     await panel.getByTestId('complete-project').waitFor({ state: 'hidden', timeout: 5000 })
     await context.close()
     page = await launch(profile + '-fresh', {width: 390, height: 844})

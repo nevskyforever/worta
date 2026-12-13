@@ -862,7 +862,26 @@ class SyncService:
             # Validate the structural prefix separately, then lock and commit the
             # original batch together, including all reader and retry checks.
             edit_items = items
-            if reward_parent:
+            completion = bool(reward_parent and structure)
+            if completion:
+                # A completion references an existing progress tip. Its only
+                # structural write is the status edit of that same owner.
+                if (not workspace_progress or not progress_parent or material or creating or not workspace
+                        or not workspace[2] or order_parent or len(items) not in (3, 4)
+                        or items[-1].event.entity_type != 'account_game'):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Invalid completion batch.', 422)
+                target = items[0].event
+                progress_owner = 'project' if target.entity_type == 'project_metadata' else f'stage:{target.entity_id}'
+                if (target.entity_type not in ('project_metadata', 'stage') or target.revision < 2
+                        or any(a.event.entity_type != 'project_game' or a.event.project_id != target.project_id
+                               or a.event.operation != 'event'
+                               or a.event.entity_id != f'game:{progress_owner}:{a.event.event_id}' for a in items[1:-1])
+                        or (len(items) == 4 and items[1].event.revision != 1)
+                        or items[-2].event.revision < 2):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Invalid completion scope.', 422)
+                credits = 1
+                edit_items = items[:1]
+            elif reward_parent:
                 # The account cursor serializes the whole batch. A first writing
                 # action may require both progress and project game genesis.
                 if (not workspace_progress or structure or material or creating or not workspace or workspace[2] is not None
@@ -1127,13 +1146,20 @@ class SyncService:
                             parent_id = batch_parents[index]
                         if project is None or project.bootstrap_state != 'active':
                             raise SyncProtocolError('cloud_project_not_enabled', 'Cloud project is not active.', 409)
+                        if completion:
+                            tip = session.scalar(select(SyncEvent.event_id).where(
+                                SyncEvent.user_id == user_id, SyncEvent.project_id == event.project_id,
+                                SyncEvent.entity_type == 'progress', SyncEvent.entity_id == progress_owner,
+                            ).order_by(SyncEvent.server_sequence.desc()).limit(1))
+                            if tip != progress_parent:
+                                raise SyncProtocolError('workspace_parent_changed', 'Progress parent changed.', 409)
                         if structure and event.entity_type == 'project_metadata':
                             genesis = session.scalar(select(SyncEvent).where(
                                 SyncEvent.user_id == user_id, SyncEvent.project_id == event.project_id,
                             ).order_by(SyncEvent.server_sequence).limit(1))
                             # Desktop reserves an empty project before its origin device
                             # publishes Metadata. Allow only a single edit of that lineage.
-                            native_edit = (len(items) == 1 and project.initial_event_count == 0
+                            native_edit = ((len(items) == 1 or completion) and project.initial_event_count == 0
                                            and project.initial_max_server_sequence == 0
                                            and device_id != project.bootstrap_device_id)
                             web_origin = (genesis is not None and project.initial_event_count == 1
