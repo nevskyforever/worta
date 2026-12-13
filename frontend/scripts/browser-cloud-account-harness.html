@@ -5,6 +5,7 @@
 <div id="app"></div>
 <script type="module">
 import { createApp } from 'vue'
+import { createRouter, createMemoryHistory } from 'vue-router'
 import { createPinia } from 'pinia'
 import { BrowserCloudAccountSession } from '../src/platform/web/cloudAccountSession.ts'
 import BrowserCloudAccountCard from '../src/components/settings/BrowserCloudAccountCard.vue'
@@ -131,9 +132,21 @@ const harness = {
     this.cardApp.use(createPinia())
     this.cardApp.mount(document.querySelector('#app'))
   },
-  mountAccountCard() {
+  mountMetadataReader(session, projectId) {
+    this.readerApp?.unmount()
+    const container = document.getElementById('reader') ?? document.body.appendChild(document.createElement('div'))
+    container.id = 'reader'
+    this.readerApp = createApp(BrowserCloudProjectRead, { session, projectId })
+    this.readerApp.use(createPinia())
+    this.readerApp.mount(container)
+  },
+  mountAccountCard(session) {
     this.cardApp?.unmount()
-    this.cardApp = createApp(BrowserCloudAccountCard)
+    this.cardApp = createApp(BrowserCloudAccountCard, { session })
+    if (session) this.cardApp.use(createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', name: 'web-password-reset', component: BrowserCloudAccountCard }],
+    }))
     this.cardApp.use(createPinia())
     this.cardApp.mount(document.querySelector('#app'))
   },

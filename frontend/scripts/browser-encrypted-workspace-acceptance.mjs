@@ -104,7 +104,7 @@ try {
   await page.getByRole('button', { name: 'Новая заметка' }).click()
   await page.locator('#note-title').fill('PRIVATE_WORKSPACE_TITLE')
   await page.locator('.note-content-editor[contenteditable="true"]').fill('PRIVATE_WORKSPACE_BODY')
-  await page.locator('.note-form__autosave').getByText('Изменения сохранены.').waitFor({ timeout: 5000 })
+  await page.locator('.note-form__autosave').filter({ hasText: 'Изменения сохранены.' }).waitFor({ timeout: 5000 })
   await page.locator('button[aria-label="Закрыть"]').click()
   await page.getByRole('heading', { name: 'PRIVATE_WORKSPACE_TITLE' }).waitFor()
 

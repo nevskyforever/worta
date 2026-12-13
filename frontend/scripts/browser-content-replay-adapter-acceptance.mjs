@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'vite'
 import { chromium } from '@playwright/test'
+import { replayV4Fixture } from './replay-v1-fixture.mjs'
+
 const fixture = JSON.parse(await readFile(process.argv[2], 'utf8'))
 const directory = await mkdtemp(join(tmpdir(), 'worta-content-replay-'))
 let context, vite, startupTimer
 try {
   const startup = (async () => {
-    vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } })
+    vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true, hmr: false, watch: null } })
     await vite.listen()
     const address = vite.httpServer?.address()
     if (!address || typeof address === 'string') throw Error('vite_missing_listening_address')
@@ -31,23 +33,30 @@ try {
     return page
   }
   let page = await launch()
-  await page.evaluate(async f => {
-    const { openBrowserReplayStorage } = await import('/src/platform/web/replayStorage.ts')
-    const store = await openBrowserReplayStorage(f.scope, new AbortController().signal, () => true); await store.close()
-    const open = indexedDB.open('worta-web-replay')
-    await new Promise((resolve, reject) => { open.onsuccess = resolve; open.onerror = () => reject(open.error) })
-    const db = open.result, tx = db.transaction([...db.objectStoreNames], 'readonly')
-    const schema = [...db.objectStoreNames].map(name => { const s = tx.objectStore(name); return { name, keyPath: s.keyPath,
-      indexes: [...s.indexNames].map(name => { const i = s.index(name); return { name, keyPath: i.keyPath, unique: i.unique } }) } })
-    await new Promise(resolve => { tx.oncomplete = resolve }); db.close()
-    const remove = indexedDB.deleteDatabase('worta-web-replay'); await new Promise(resolve => { remove.onsuccess = resolve })
-    const old = indexedDB.open('worta-web-replay', 4)
-    old.onupgradeneeded = () => { for (const s of schema) { const store = old.result.createObjectStore(s.name, { keyPath: s.keyPath }); for (const i of s.indexes) store.createIndex(i.name, i.keyPath, { unique: i.unique }) } }
-    await new Promise((resolve, reject) => { old.onsuccess = resolve; old.onerror = () => reject(old.error) })
-    const write = old.result.transaction(schema.map(s => s.name), 'readwrite')
-    for (const [name, rows] of Object.entries(f.stores)) for (const row of rows) write.objectStore(name).put(row)
-    await new Promise((resolve, reject) => { write.oncomplete = resolve; write.onabort = () => reject(write.error) }); old.result.close()
-  }, fixture)
+  const v4 = await replayV4Fixture()
+  try {
+    await page.evaluate(async ({ scope, stores, url }) => {
+      const { openBrowserReplayStorage } = await import(/* @vite-ignore */ url)
+      const store = await openBrowserReplayStorage(scope, new AbortController().signal, () => true)
+      await store.close()
+      const open = indexedDB.open('worta-web-replay', 4)
+      await new Promise((resolve, reject) => {
+        open.onsuccess = resolve
+        open.onerror = () => reject(open.error)
+      })
+      const db = open.result
+      try {
+        const write = db.transaction([...db.objectStoreNames], 'readwrite')
+        for (const [name, rows] of Object.entries(stores)) {
+          for (const row of rows) write.objectStore(name).put(row)
+        }
+        await new Promise((resolve, reject) => {
+          write.oncomplete = resolve
+          write.onabort = () => reject(write.error)
+        })
+      } finally { db.close() }
+    }, { scope: fixture.scope, stores: fixture.stores, url: v4.storage })
+  } finally { await v4.close() }
   async function attach(page) {
     return page.evaluate(async f => {
       const { NormalUserAuthRuntime } = await import('/src/auth/userAuth.ts')

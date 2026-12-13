@@ -190,7 +190,7 @@ try {
   assert.ok(!result.error, JSON.stringify(result))
   assert.equal(result.projectOpened, false)
   const after = await cache(page)
-  assert.equal(after.version, 8)
+  assert.equal(after.version, 11)
   assert.equal(after.rows.inbox.filter(row => row.state === 'note_proven').length, 3)
   assert.equal(after.rows.inbox.filter(row => row.state === 'applied').length, 2)
   assert.equal(after.rows.inbox.filter(row => row.state === 'stage_proven').length, 1)

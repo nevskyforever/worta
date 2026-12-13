@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
-import { replayV4Fixture, replayV5Fixture } from './replay-v1-fixture.mjs'
+import { replayV4Fixture, replayV5Fixture, expectedReplayUpgrade } from './replay-v1-fixture.mjs'
 
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:5178').origin
 assert.equal(new URL(origin).hostname, '127.0.0.1')
@@ -138,9 +138,7 @@ try {
   await context.close(); context = await chromium.launchPersistentContext(directory, {headless:true}); page = await tab()
   assert.deepEqual(await snapshot(page), before); checks.push('restart-after-aborted-upgrade')
   assert.equal((await open(page, fixture.scope, '/src/platform/web/replayStorage.ts')).code, null)
-  const after = await snapshot(page), expected = structuredClone(before)
-  expected.version = 6
-  expected.rows.replayManifest = expected.rows.replayManifest.map(row => ({...row, record_version: 6, contract_version: 6}))
+  const after = await snapshot(page), expected = expectedReplayUpgrade(before)
   assert.deepEqual(after, expected); checks.push('two-accounts-exact-ciphertext-and-record-preservation')
   assert.equal((await open(page, other, '/src/platform/web/replayStorage.ts')).code, null)
   assert.equal((await open(page, fixture.scope, old.storage)).code, 'unsupported_version')
@@ -158,8 +156,7 @@ try {
   }, {fixture, url:v4.storage})
   const before4 = await snapshot(page); assert.equal(before4.version, 4)
   assert.equal((await open(page, fixture.scope, '/src/platform/web/replayStorage.ts')).code, null)
-  const expected4 = structuredClone(before4); expected4.version = 6
-  expected4.rows.replayManifest = expected4.rows.replayManifest.map(row => ({...row, record_version:6, contract_version:6}))
+  const expected4 = expectedReplayUpgrade(before4)
   assert.deepEqual(await snapshot(page), expected4); checks.push('pinned-v4-upgrade-preserves-history')
   console.log(JSON.stringify({pass:true, checks}))
 } finally { await context?.close(); await old.close(); await v4.close(); await rm(directory, {recursive:true, force:true}) }

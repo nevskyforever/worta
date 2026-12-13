@@ -198,8 +198,13 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
         restored_app = create_app(_config(target_url, tmp_path / 'restored-data', restored_blobs))
         with TestClient(restored_app) as client:
             assert client.get('/ready').status_code == 200
-            assert client.get('/api/settings').status_code == 404
-            assert '/api/settings' not in client.get('/openapi.json').json()['paths']
+            settings = client.get('/api/settings').json()
+            assert settings['platform'] == 'web'
+            assert settings['editable_keys'] == []
+            assert settings['capabilities']['local_file_sync'] is False
+            assert client.patch('/api/settings', json={'language': 'en'}).json() == settings
+            assert client.get('/api/projects').status_code == 404
+            assert '/api/projects' not in client.get('/openapi.json').json()['paths']
             assert client.get('/api/v1/auth/registration').json()['mode'] == 'closed'
             assert client.post('/api/v1/auth/register', json={
                 'username': 'Blocked', 'email': 'blocked@example.com',

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
 import { seedSourceAccount } from './replay-source-seed-fixture.mjs'
-import { replayV5SessionFixture } from './replay-v1-fixture.mjs'
+import { replayV5SessionFixture, expectedReplayUpgrade } from './replay-v1-fixture.mjs'
 
 const origin = new URL(process.argv[2]).origin, backend = new URL(process.argv[3]).origin
 assert.equal(new URL(origin).hostname, '127.0.0.1'); assert.equal(new URL(backend).hostname, '127.0.0.1')
@@ -48,8 +48,7 @@ try {
     try { await store.read(); return true } finally { await store.close() }
   }, scope)
   assert.equal(opened, true)
-  const after = await snapshot(page), expected = structuredClone(before); expected.version = 6
-  expected.rows.replayManifest = expected.rows.replayManifest.map(row => ({...row, record_version:6, contract_version:6}))
+  const after = await snapshot(page), expected = expectedReplayUpgrade(before)
   assert.deepEqual(after, expected)
   console.log(JSON.stringify({pass:true, ownerHeads:before.rows.ownerHeads.length, seeds:before.rows.replayManifest[0].source_seeds.length, inboxProofs:before.rows.inbox.filter(row => row.state !== 'received').length}))
 } finally { await context?.close(); await frozen.close(); await rm(directory, {recursive:true, force:true}) }

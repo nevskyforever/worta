@@ -27,3 +27,22 @@ export const replayV5Fixture = () => replayClientFixture('0b66eb877d17eaf5b2c276
   ['replayStorage.ts', 'replayRecords.ts', 'replayInventory.ts', 'replayMetadata.ts'], 'replayStorage.ts')
 export const replayV5SessionFixture = () => replayClientFixture('0b66eb877d17eaf5b2c276201a5d44042d199acd',
   ['cloudAccountSession.ts', 'replayReceiver.ts', 'replayStorage.ts', 'replayRecords.ts', 'replayInventory.ts', 'replayMetadata.ts', 'replaySourceSeed.ts', 'replayContentUpdate.ts'], 'cloudAccountSession.ts')
+
+// IndexedDB schema 11 keeps manifest format 6 and adds empty stores to v1–v5.
+export function expectedReplayUpgrade(before) {
+  const expected = structuredClone(before)
+  expected.version = 11
+  Object.assign(expected.rows, {
+    documentLedger: [], documentProjection: [], mapLedger: [], mapProjection: [],
+    progressLedger: [], progressProjection: [], gameLedger: [], gameProjection: [],
+  })
+  expected.rows.replayManifest = before.rows.replayManifest.map(row => ({
+    ...row,
+    record_version: 6,
+    contract_version: 6,
+    metadata_cursor: row.metadata_cursor ?? 0,
+    applied_cursor: row.applied_cursor ?? row.metadata_cursor ?? 0,
+    source_seeds: row.source_seeds ?? [],
+  }))
+  return expected
+}
