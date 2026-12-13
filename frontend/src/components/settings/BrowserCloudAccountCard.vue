@@ -8,6 +8,7 @@ import ContextActionMenu, { type ContextAction } from '@/components/ui/ContextAc
 import { IonIcon } from '@ionic/vue'
 import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
 import { todayIsoDate } from '@/utils/projectPlanning'
+import TextsList from '@/components/documents/TextsList.vue'
 import ProjectResourceHubPage from '@/pages/ProjectResourceHubPage.vue'
 import FolderDialog from '@/components/projects/FolderDialog.vue'
 import { catalogView, type CatalogEdit } from '@/platform/web/webCatalog'
@@ -19,7 +20,8 @@ import { progressPercentage } from '@/core/projects/calculations'
 import type { UnitCode } from '@/types/api'
 import { RouterLink } from 'vue-router'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
-import { inject, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { documentViewsKey, type DocumentViewState } from './documentViewState'
+import { provide, inject, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import type { CloudProjectsResponse } from '@/api/cloudProjects'
 import { confirmationFor } from '@/api/legalDocuments'
@@ -72,6 +74,8 @@ const createWords = computed(() => creationCopy[locale.language])
 const setupWords = computed(() => setupCopy[locale.language])
 const props = defineProps<{ session?: BrowserCloudAccountSession; workspacePage?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ statusChange: [status: BrowserCloudAccountSession['status']]; navigate: [section: NonNullable<typeof props.section>] }>()
+const documentViews = new Map<string, DocumentViewState>()
+provide(documentViewsKey, documentViews)
 const session = props.session ?? new BrowserCloudAccountSession()
 const status = ref(session.status)
 const username = ref('')
@@ -293,8 +297,7 @@ const visibleProjects = computed(() => {
     id, updated: cloudProjectMetadata.value[id]?.updatedAt ?? '', metadata: cloudProjectMetadata.value[id]?.metadata, card: cardData(cloudProjectMetadata.value[id]),
     name: cloudProjectMetadata.value[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}`,
   })).filter(item => (item.name.toLocaleLowerCase().includes(query)
-      || (props.section === 'project' && cloudProjectMetadata.value[item.id]?.structure?.stages.some(row => row.stage?.name.toLocaleLowerCase().includes(query)))
-      || (props.section === 'texts' && cloudProjectMetadata.value[item.id]?.materials?.documents.some(doc => doc.title.toLocaleLowerCase().includes(query))))
+      || (props.section === 'project' && cloudProjectMetadata.value[item.id]?.structure?.stages.some(row => row.stage?.name.toLocaleLowerCase().includes(query))))
     && (statusFilter.value === 'all' || item.metadata?.status === statusFilter.value))
   if (sort.value === 'manual' && catalog.value) {
     const ranks = new Map(catalog.value.order.map((id,i) => [id, i]))
@@ -319,6 +322,19 @@ const reader = ref<{ canLeave(): boolean; fromHub: boolean } | null>(null)
 const projectResource = computed(() => !!resourceKind.value && reader.value?.fromHub === false)
 function canLeave() { return reader.value?.canLeave() ?? true }
 const resourceKind = computed(() => props.workspacePage && (props.section === 'maps' || props.section === 'notes') ? props.section : null)
+const textItems = computed(() => (cloudProjects.value?.cloud_project_ids ?? []).flatMap(id => {
+  const read = cloudProjectMetadata.value[id]
+  if (!read?.documentIndex) return []
+  return read.documentIndex.flatMap(doc => {
+    const owner = doc.stage_id
+      ? read.structure?.stages.find(row => row.header.entity_id === doc.stage_id)?.stage
+      : read.metadata
+    if (owner?.work_method !== 'app') return []
+    return [{ id: doc.id, project_id: id, stage_id: doc.stage_id,
+      name: doc.stage_id ? `${read.metadata.name}: ${owner.name}` : read.metadata.name,
+      updated_at: doc.updated_at }]
+  })
+}))
 const resourceSearch = ref({ notes: '', maps: '' })
 const resourceProjects = computed(() => visibleProjects.value.map(({ id, name, card }) => {
   const read = cloudProjectMetadata.value[id]
@@ -388,6 +404,8 @@ async function showProjects(): Promise<void> {
   initialDocument.value = undefined
   selectedCloudProject.value = null
   await nextTick()
+  if (cloudCatalogController && cloudProjectMetadata.value[id]?.nativeMetadataHead && !cloudProjectMetadata.value[id]?.planHead)
+    void loadCloudProjectMetadata([id], cloudCatalogController, cloudCatalogGeneration)
   projectTiles.get(id)?.focus()
 }
 async function newProject() {
@@ -419,6 +437,7 @@ function refresh(): void {
 }
 
 function clearCloudCatalog(): void {
+  void nextTick(() => documentViews.clear())
   clearProjectPointerDrag()
   draggedId = undefined
   folderDraft.value = null
@@ -766,9 +785,9 @@ watch(status, next => {
       :allow-create="status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
       :allow-folder="!!catalog" :saving-folder="catalogSaving" @create="newProject"
       @folder="folderDraft = {id:newFolderId(), name:''}" />
-    <div v-else-if="!resourceKind && (!workspacePage || !selectedCloudProject || section === 'game')" :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
+    <div v-else-if="!resourceKind && section !== 'texts' && (!workspacePage || !selectedCloudProject || section === 'game')" :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
       <div>
-        <p v-if="workspacePage" class="workspace-eyebrow">{{ t(section === 'game' ? 'Творческая мотивация' : section === 'texts' ? 'Документы' : 'Рабочее пространство') }}</p>
+        <p v-if="workspacePage" class="workspace-eyebrow">{{ t(section === 'game' ? 'Творческая мотивация' : 'Рабочее пространство') }}</p>
         <h2 id="browser-cloud-account-title">{{ t(workspacePage ? sectionTitles[section ?? 'project'] : 'Зашифрованное рабочее пространство') }}</h2>
         <p v-if="workspacePage && !selectedCloudProject && descriptions[section ?? 'project']" class="workspace-intro">{{ t(descriptions[section ?? 'project']) }}</p>
       </div>
@@ -845,6 +864,10 @@ watch(status, next => {
       <ProjectResourceHubPage class="web-projects__resources" v-else-if="resourceKind && cloudCatalogOpen" data-testid="server-cloud-project-catalog"
         :key="resourceKind" :cloud="{ kind: resourceKind, search: resourceSearch[resourceKind], projects: resourceProjects, loading: cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean), error: cloudCatalogError }"
         @search="resourceSearch[resourceKind] = $event" @open="openProject" />
+      <TextsList v-else-if="workspacePage && cloudCatalogOpen && section === 'texts'" cloud data-testid="server-cloud-project-catalog"
+        :items="textItems" :loading="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)"
+        :error="cloudCatalogError || (Object.keys(cloudProjectMetadataError).length ? t('Не удалось загрузить проекты') : null)"
+        @retry="loadCloudCatalog" @open="openProject" />
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" />
@@ -879,16 +902,6 @@ watch(status, next => {
           </button>
         </StatePanel>
         <StatePanel v-else-if="!visibleProjects.length && !folders.length" :title="words.noCloudProjects" />
-        <div v-else-if="section === 'texts'" class="text-list">
-          <template v-for="{ id, name } in visibleProjects" :key="id">
-            <button v-if="!cloudProjectMetadata[id]?.materials?.documents.length" type="button" @click="openProject(id)">
-              {{ name }} · {{ t('Открыть здесь') }}
-            </button>
-            <button v-for="doc in cloudProjectMetadata[id]?.materials?.documents" :key="doc.id" type="button" @click="openProject(id, doc.id)">
-              {{ name }} · {{ doc.title }}
-            </button>
-          </template>
-        </div>
         <div v-else class="project-folders">
           <section v-for="group in projectGroups" :key="group.id ?? 'unfiled'" class="project-folder" @dragover="draggedId && $event.preventDefault()" @drop.prevent="dropCard($event,group.id)" :data-folder-id="group.id ?? ''">
             <header v-if="folders.length" class="project-folder__header">
@@ -1017,9 +1030,6 @@ watch(status, next => {
 .web-projects__header h2 { margin: 0; font: 700 clamp(2rem, 4vw, 2.8rem)/1.15 var(--nf-font-serif); }
 .workspace-eyebrow { margin: 0 0 .5rem; color: var(--nf-color-accent); font-size: .75rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .workspace-intro { margin: .75rem 0 0; color: var(--nf-color-text-muted); }
-.text-list { width: 100%; display: grid; gap: var(--nf-space-4); }
-.text-list button { text-align: start; padding: 1rem; border: 1px solid var(--nf-color-border); background: var(--nf-color-surface); color: inherit; border-radius: var(--nf-radius-md); font-weight: 700; overflow-wrap: anywhere; }
-.text-list button:hover { border-color: var(--nf-color-primary); }
 .web-projects__header .nf-button--text { font-size: .875rem; }
 .web-projects__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); min-width: 0; }
 .web-projects__resources { flex: 0 0 100%; min-width: 0; }

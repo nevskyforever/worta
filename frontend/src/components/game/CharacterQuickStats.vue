@@ -5,7 +5,8 @@ import { cashOutline, flameOutline, heartOutline, ribbonOutline, sparklesOutline
 import { useLocaleStore } from '@/stores/locale'
 import type { GameProfile } from '@/types/game'
 
-defineProps<{ profile: GameProfile }>()
+defineProps<{ profile: Pick<GameProfile, 'level' | 'coins' | 'health' | 'max_health' | 'inspiration' | 'max_inspiration'>
+  & Partial<Pick<GameProfile, 'writing_session_streak'>>; cloud?: boolean }>()
 
 const locale = useLocaleStore()
 const t = locale.translate
@@ -17,7 +18,7 @@ const t = locale.translate
       <IonIcon :icon="ribbonOutline" aria-hidden="true" />{{ profile.level }}
     </span>
     <span class="quick-stat quick-stat--coins" :title="t('Монеты')" :aria-label="`${t('Монеты')}: ${locale.formatNumber(profile.coins)}`">
-      <IonIcon :icon="cashOutline" aria-hidden="true" />{{ locale.formatNumber(profile.coins) }}
+      <IonIcon :icon="cashOutline" aria-hidden="true" /><span v-if="cloud" data-testid="cloud-game-coins">{{ locale.formatNumber(profile.coins, 2) }}</span><template v-else>{{ locale.formatNumber(profile.coins) }}</template>
     </span>
     <span class="quick-stat quick-stat--health" :title="t('Здоровье')" :aria-label="`${t('Здоровье')}: ${profile.health}/${profile.max_health}`">
       <IonIcon :icon="heartOutline" aria-hidden="true" />{{ locale.formatNumber(profile.health) }}/{{ locale.formatNumber(profile.max_health) }}
@@ -25,7 +26,7 @@ const t = locale.translate
     <span class="quick-stat quick-stat--inspiration" :title="t('Вдохновение')" :aria-label="`${t('Вдохновение')}: ${profile.inspiration}/${profile.max_inspiration}`">
       <IonIcon :icon="sparklesOutline" aria-hidden="true" />{{ profile.inspiration }}/{{ profile.max_inspiration }}
     </span>
-    <span class="quick-stat quick-stat--streak" :title="t('Стрик сессий')" :aria-label="`${t('Стрик сессий')}: ${profile.writing_session_streak}`">
+    <span v-if="profile.writing_session_streak !== undefined" class="quick-stat quick-stat--streak" :title="t('Стрик сессий')" :aria-label="`${t('Стрик сессий')}: ${profile.writing_session_streak}`">
       <IonIcon :icon="flameOutline" aria-hidden="true" />{{ profile.writing_session_streak }}
     </span>
   </aside>

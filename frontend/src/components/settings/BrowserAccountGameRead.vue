@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { streakView } from '@/platform/web/streakView'
 import { computed } from 'vue'
+import CharacterQuickStats from '@/components/game/CharacterQuickStats.vue'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import type { AccountGameBase } from '@/cloud/gameCodec'
@@ -26,7 +27,9 @@ const status = computed(() => streakView(props.value.global_streak).status)
 </script>
 <template>
   <section data-testid="cloud-account-game">
-    <strong v-if="view === 'shop'">{{ t('Монеты') }} · <span data-testid="cloud-game-coins">{{ number(value.coins) }}</span></strong>
+    <CharacterQuickStats v-if="view && view !== 'all' && view !== 'overview'" cloud
+      :profile="{ level: value.level, coins: Number(value.coins), health: Number(value.health), max_health: Number(value.max_health),
+        inspiration: Number(value.inspiration), max_inspiration: 100 }" />
     <template v-if="!view || view === 'all' || view === 'overview'">
     <h4>{{ t('Параметры персонажа') }}</h4>
     <div class="resource-grid">

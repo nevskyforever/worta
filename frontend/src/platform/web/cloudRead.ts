@@ -39,6 +39,7 @@ export interface BrowserCloudProjectRead {
   readonly progress?: BrowserProjectProgress[]
   readonly kind: 'metadata_only' | 'structure' | 'materials'
   readonly materials?: WebMaterials
+  readonly documentIndex?: { id: string; stage_id: string | null; updated_at: string | null }[]
   readonly linearAccount?: true
   readonly nativeBootstrap?: true
   readonly structure?: WebStructure
@@ -313,6 +314,10 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
       ...(linearAccount && selected.initial_event_count === 0 ? {
         nativeMetadataHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
       } : {}),
+      // List authenticated documents without declaring a native history ready for scoped writes.
+      ...(contents && (linearAccount || preview) ? { documentIndex: contents.documents.map(({ id, stage_id }) => ({
+        id, stage_id, updated_at: contents.heads.find(head => head.entity_type === 'document' && head.entity_id === id)?.updated_at ?? null,
+      })) } : {}),
       ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
         ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const } : {}),
         ...(!contents && !structure ? {empty: true as const} : {}),

@@ -51,22 +51,7 @@ const state = ref<GameState | null>(null)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-function readSavedGameTab(): string | null {
-  try {
-    return window.sessionStorage.getItem('nfprogress:game-tab')
-  } catch {
-    return null
-  }
-}
-
-function saveGameTab(value: GameTab): void {
-  try {
-    window.sessionStorage.setItem('nfprogress:game-tab', value)
-  } catch {
-    // View state persistence is optional in restricted browser contexts.
-  }
-}
-
+import { readSavedGameTab, saveGameTab } from '@/components/game/gameTab'
 const savedGameTab = readSavedGameTab()
 const tab = ref<GameTab>([
   'overview', 'sessions', 'challenges', 'inventory', 'shop', 'growth', 'cabinet', 'awards', 'bank',

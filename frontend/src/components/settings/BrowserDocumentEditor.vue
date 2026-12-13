@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref } from 'vue'
+import { documentViewsKey } from './documentViewState'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import DocumentEditorFrame from '@/components/documents/DocumentEditorFrame.vue'
 import { useLocaleStore } from '@/stores/locale'
 import { countTextSymbols } from '@/utils/countTextSymbols'
@@ -23,8 +24,23 @@ const props = defineProps<{
 const emit = defineEmits<{ dirty: [value: boolean]; back: []; record: [total: number] }>()
 const locale = useLocaleStore()
 const t = locale.translate
-const zoom = ref(100)
-const typewriter = ref(false)
+const views = inject(documentViewsKey, null)
+const viewKey = JSON.stringify([props.initial.projectId, props.initial.stageId])
+const previous = views?.get(viewKey)
+const zoom = ref(previous?.zoom ?? 100)
+const typewriter = ref(previous?.typewriterMode ?? false)
+const editor = shallowRef<InstanceType<typeof NFDocumentEditor> | null>(null)
+if (previous) watch(() => editor.value?.getEditor(), async instance => {
+  if (!instance) return
+  await nextTick()
+  if (disposed) return
+  await editor.value?.setSelection(previous.selection)
+  editor.value?.focus()
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const viewport = editor.value?.getScrollContainer()
+    if (viewport) viewport.scrollTop = previous.scrollTop
+  }))
+}, { flush: 'post', once: true })
 const content = ref(props.initial.content as TiptapDocument)
 const symbols = computed(() => countTextSymbols(content.value))
 const units = computed(() => props.entity.unit === 'author_list'
@@ -81,7 +97,22 @@ async function back() {
 async function record() {
   if (await flush()) emit('record', units.value)
 }
-onBeforeUnmount(() => { disposed = true; window.clearTimeout(timer) })
+function handleEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || props.busy || !editor.value?.getScrollContainer()?.getClientRects().length) return
+  event.preventDefault()
+  void back()
+}
+onMounted(() => window.addEventListener('keydown', handleEscape, true))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape, true)
+  const selection = editor.value?.getSelection()
+  if (selection != null) views?.set(viewKey, {
+    selection, scrollTop: editor.value?.getScrollContainer()?.scrollTop ?? 0,
+    zoom: zoom.value, typewriterMode: typewriter.value,
+  })
+  disposed = true
+  window.clearTimeout(timer)
+})
 </script>
 
 <template>
@@ -92,12 +123,11 @@ onBeforeUnmount(() => { disposed = true; window.clearTimeout(timer) })
     :today-goal-label="locale.formatNumber(today, digits) + ' ' + locale.formatUnit(entity.unit, today)"
     :today-goal-progress-percent="percent" :zoom="zoom" :typewriter-mode="typewriter"
     @zoom="zoom = Math.min(500, Math.max(70, $event))" @toggle="typewriter = !typewriter"
-    @back="back" @record="record" @keydown.ctrl.s.prevent="flush" @keydown.meta.s.prevent="flush"
-    @keydown.esc="back">
+    @back="back" @record="record" @keydown.ctrl.s.prevent="flush" @keydown.meta.s.prevent="flush">
     <template #actions>
       <button v-if="failed && changed" class="nf-button" type="button" @click="flush">{{ t('Повторить') }}</button>
     </template>
-    <NFDocumentEditor cloud class="document-editor-view__custom-editor" :initial-content="content"
+    <NFDocumentEditor ref="editor" cloud class="document-editor-view__custom-editor" :initial-content="content"
       :translate="t" :zoom="zoom" :typewriter-mode="typewriter" @update="update" />
   </DocumentEditorFrame>
 </template>

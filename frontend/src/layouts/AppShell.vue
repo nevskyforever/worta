@@ -184,7 +184,7 @@ watch(() => route.fullPath, (path) => {
 
 function returnToSectionHome(event: MouseEvent, home: string): void {
   if (props.cloudWorkspace) {
-    if (home === '/cloud' || home === '/cloud?section=notes' || home === '/cloud?section=maps' || (route.fullPath === home && home !== '/cloud?section=game')) emit('projects')
+    if (home === '/cloud' || home === '/cloud?section=notes' || home === '/cloud?section=maps' || home === '/cloud?section=texts' || (route.fullPath === home && home !== '/cloud?section=game')) emit('projects')
     return
   }
   const currentPath = route.fullPath.split(/[?#]/, 1)[0] ?? ''

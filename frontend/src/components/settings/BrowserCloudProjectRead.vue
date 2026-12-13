@@ -23,6 +23,7 @@ import { presentProgress, type ProgressSettings } from '@/platform/web/progressV
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
 import type { ShopCatalog } from '@/types/game'
 import { shopCatalog, shopOffer } from '@/platform/web/onlineGame'
+import { readSavedGameTab, saveGameTab } from '@/components/game/gameTab'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
 import BrowserProgressRead from './BrowserProgressRead.vue'
@@ -133,8 +134,10 @@ function documentText(node: Record<string, unknown>): string {
 const unitLabels: Record<string, string> = {
   symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
 }
-const gameTab = ref('overview')
 const gameTabs = { overview: 'Обзор', inventory: 'Инвентарь', shop: 'Магазин', growth: 'Развитие' }
+const savedTab = readSavedGameTab()
+const gameTab = ref(savedTab && Object.hasOwn(gameTabs, savedTab) ? savedTab : 'overview')
+watch(gameTab, saveGameTab)
 const missingGame = {
   ru: 'Чтобы открыть игру, опубликуйте игровой профиль из настольного приложения и обновите проект.',
   en: 'Publish your game profile from the desktop app and refresh the project to open the game.',
@@ -337,8 +340,8 @@ async function changeStatus(status: 'в архиве' | 'активен' | 'за
     if (!signal.aborted) notifications.error(t('Не удалось сохранить изменения.'))
   } finally { publishing.value = false }
 }
-async function publishPlan(patch: ProjectUpdate) {
-  if (!planDraft.value || !planRead.value || publishing.value || !controller) return
+async function publishPlan(patch: ProjectUpdate, eventId = planDraft.value) {
+  if (!eventId || !planRead.value || publishing.value || !controller) return
   const { signal } = controller
   const prior = planRead.value.metadata
   duplicateName.value = !!patch.name && Object.values(props.catalog ?? {}).some(read =>
@@ -346,7 +349,7 @@ async function publishPlan(patch: ProjectUpdate) {
   if (duplicateName.value) return
   publishing.value = true; failed.value = false
   try {
-    let updated = await props.session.updateWebProject(props.projectId, planRead.value.cursor, planDraft.value, patch.name ?? prior.name,
+    let updated = await props.session.updateWebProject(props.projectId, planRead.value.cursor, eventId, patch.name ?? prior.name,
       { unit: (patch.unit ?? prior.unit) as import('@/platform/web/cloudProjectMetadataCreate').CloudProjectPlan['unit'],
         deadline: patch.deadline === undefined ? prior.deadline : patch.deadline,
         goal: patch.infinite ? null : patch.goal ?? prior.goal, personal_goal: patch.personal_goal ?? prior.personal_goal,
@@ -421,6 +424,9 @@ async function publishStage(payload: StageCreate | EntityUpdate) {
     },
   }
   stageDraft.value.balance = edit.balance
+  await saveStageEdit(edit, signal)
+}
+async function saveStageEdit(edit: StageEdit, signal: AbortSignal) {
   publishing.value = true; failed.value = false
   try {
     if (result.value?.planHead) {
@@ -440,6 +446,29 @@ async function publishStage(payload: StageCreate | EntityUpdate) {
   } catch {
     if (!signal.aborted) failed.value = true
   } finally { publishing.value = false }
+}
+async function openTextEditor() {
+  const owner = entity.value
+  const stageId = selectedStage.value
+  if (!controller || publishing.value || !owner || !recovery.value || owner.work_method === 'sync') return
+  if (owner.work_method === 'manual') {
+    if (!writable.value.stage || !writable.value.document || (!stageId && !canEditPlan.value)) {
+      failed.value = true
+      return
+    }
+    if (!window.confirm(t('Встроенный редактор будет добавлять записи только из текста документа. Ручной ввод и синхронизация станут недоступны до следующей смены метода. Переключить метод и открыть текст?'))) return
+    if (stageId) {
+      await saveStageEdit({ create: false, projectId: props.projectId, stageId, cursor: recovery.value.cursor,
+        eventId: crypto.randomUUID(), orderEventId: crypto.randomUUID(),
+        updatedAt: canonicalizeSyncTimestamp(new Date().toISOString()), name: owner.name,
+        goal: owner.goal, deadline: owner.deadline, personalGoal: owner.personal_goal,
+        options: { work_method: 'app', streak_enabled: owner.streak_enabled, auto_freeze: owner.auto_freeze },
+      }, controller.signal)
+    } else await publishPlan({ work_method: 'app' }, crypto.randomUUID())
+    if (disposed || failed.value || selectedStage.value !== stageId || panel.value !== 'project'
+      || entity.value?.work_method !== 'app' || props.session.status !== 'unlocked') return
+  }
+  navigate('texts')
 }
 const needsDocumentStage = computed(() => !!result.value?.planHead && !result.value.nativeBootstrap
   && !!recovery.value?.stages.length && selectedStage.value === null && !stageDocuments.value.length)
@@ -601,7 +630,7 @@ async function open(): Promise<void> {
 }
 async function openRecovery(): Promise<void> {
   if (disposed) return
-  const priorDocument = selectedDocument.value, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
+  const priorDocument = selectedDocument.value ?? props.initialDocument ?? null, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
   controller?.abort(); const active = new AbortController(); controller = active
   result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = true; busy.value = true
   planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
@@ -619,6 +648,7 @@ async function openRecovery(): Promise<void> {
         displayWebProject(opened.metadata)
         emit('updated', opened.metadata)
         const requested = opened.metadata.materials?.documents.find(doc => doc.id === (hadRecovery ? priorDocument : props.initialDocument))
+        if (!hadRecovery && props.initialDocument && !requested) throw new Error('document_unavailable')
         if (requested) {
           selectStage(requested.stage_id)
           selectedDocument.value = requested.id
@@ -641,7 +671,9 @@ async function openRecovery(): Promise<void> {
       recovery.value = value
       nativeMetadata.value = 'nativeMetadata' in opened ? opened.nativeMetadata ?? null : null
       nativeStageBalance.value = opened.stageBalance === true
-      const remembered = hadRecovery ? priorSelection : props.workspace && (showProject.value || resource.value) ? null : rememberedStage()
+      const requested = value.documents?.find(document => document.id === priorDocument)
+      if (!hadRecovery && props.initialDocument && !requested) throw new Error('document_unavailable')
+      const remembered = hadRecovery ? priorSelection : requested ? requested.stage_id : props.workspace && (showProject.value || resource.value) ? null : rememberedStage()
       selectedStage.value = remembered === null || value.stages.some(stage => stage.id === remembered)
         ? remembered! : props.workspace ? null : value.games?.some(game=>game.event.header.stage_id===null) || value.progress?.some(progress => progress.stage_id === null) || value.notes.some(note => note.stage_id === null) || value.documents?.some(document => document.stage_id === null) || value.maps?.some(map => map.project_id === props.projectId && map.stage_id === null) ? null : value.stages[0]?.id ?? null
       selectedDocument.value = value.documents?.some(document => document.id === priorDocument && document.stage_id === selectedStage.value) ? priorDocument : null
@@ -771,7 +803,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :unknown-total="detail.unknown.includes(entity.id)">
             <nav class="cloud-reader__stages project-actions" :aria-label="t('Действия проекта')">
               <button v-if="selectedStage || !recovery.stages.length" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="documentTextOutline" />{{ t('Заметки и карта') }}</button>
-              <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary" type="button" data-panel="texts" @click="navigate('texts')"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
+              <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
               <ProgressShareMenu v-if="!detail.unknown.includes(entity.id)"
                 :label="t('Поделиться прогрессом «{name}»', { name: entity.name })"
                 :title="entity.infinite ? t('Для проекта без цели нельзя создать картинку прогресса') : undefined"
@@ -822,10 +854,13 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <StatePanel v-else-if="panel === 'game' && !recovery.accountGame && !recovery.games?.some(value => value.event.header.stage_id === selectedStage)"
           data-testid="game-empty" :title="t('Игровой режим')" :message="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
         <h3 v-if="!gameOnly && (recovery.accountGame || recovery.games?.length)">{{ t('Игровой режим') }}</h3>
-        <nav v-if="panel === 'game' && recovery.accountGame" class="game-tabs" :aria-label="t('Разделы игрового режима')">
+        <nav v-if="panel === 'game' && recovery.accountGame" class="game-tabs" role="tablist" :aria-label="t('Разделы игрового режима')">
           <button v-for="(label, key) in gameTabs" :key="key" type="button" :class="{active: gameTab === key}"
-            :data-game-tab="key" :aria-pressed="gameTab === key" @click="gameTab = key">{{ t(label) }}</button>
+            role="tab" :id="`game-tab-${key}`" :aria-controls="`game-panel-${key}`"
+            :data-game-tab="key" :aria-selected="gameTab === key" @click="gameTab = key">{{ t(label) }}</button>
         </nav>
+        <div :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
+          :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
         <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab" />
         <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
         <section v-if="gameWritable && result?.game && recovery.accountGame && (showProject || gameTab === 'shop')" class="cloud-reader__panel" data-testid="game-shop">
@@ -843,6 +878,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           </InventoryShopPanel>
         </section>
         <BrowserProjectGameRead v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
+        </div>
       </template>
       <template v-if="showProject && !workspace">
         <p v-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
@@ -854,7 +890,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <BrowserDocumentEditor :key="selectedStage ?? projectId" :initial="inlineDocument" :entity="entity"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
           :persist="publish" :busy="publishing || progressSaving" :failed="failed || progressSaveFailed"
-          :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method !== 'sync'"
+          :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method === 'app'"
           @dirty="dirty = $event; if ($event) progressSaved = false" @back="navigate('project')" @record="saveProgress(current, {total: $event, document: true})" />
       </section>
       <section v-else-if="showTexts && (stageDocuments.length || panel === 'texts')" class="cloud-reader__panel" data-testid="cloud-document-list">
