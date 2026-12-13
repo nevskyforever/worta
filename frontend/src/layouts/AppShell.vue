@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shortcutKey } from "@/utils/shortcutKey"
 import { webSettingsKey } from "@/platform/web/webSettingsAdapter"
 import { inject, defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -208,7 +209,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
 function handleShortcut(event: KeyboardEvent): void {
   if (isTypingTarget(event.target) || props.locked) return
   if (props.cloudWorkspace && document.querySelector('ion-modal.show-modal, [role="dialog"][aria-modal="true"]')) return
-  const key = event.key.toLowerCase()
+  const key = shortcutKey(event)
+  if (!key) return
   const modified = event.ctrlKey || event.metaKey
   if (modified && key === 'd' && developerAvailable.value) {
     event.preventDefault()

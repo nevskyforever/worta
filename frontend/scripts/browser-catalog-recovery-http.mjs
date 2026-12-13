@@ -1054,9 +1054,12 @@ try {
         assert.ok((await stored).ok())
       }
       await page.waitForFunction(title => document.title === title + ' · worta', title, {timeout:5000})
-      await page.locator('a[href="/cloud?section=help"]:visible').first().click()
+      await page.locator('a[href="/cloud?section=help"]:visible').first().focus()
+      await page.keyboard.press('Control+h')
       const tree = page.locator('.help-tree button')
       await tree.first().waitFor()
+      await page.keyboard.press('Control+f')
+      assert.equal(await page.locator('#help-search-input').evaluate(el => el === document.activeElement), true)
       const sections = JSON.parse(await readFile(new URL('../src/i18n/generated/help/' + language + '.json', import.meta.url), 'utf8'))
       const flatten = items => items.flatMap(item => [item, ...flatten(item.children)])
       const topics = flatten(sections)
@@ -1335,7 +1338,8 @@ try {
     }, {times:1})
     page.once('dialog', dialog => dialog.accept())
     const pending = page.waitForResponse('**/workspace/push?*')
-    await panel.getByTestId('complete-project').click()
+    await panel.getByTestId('complete-project').focus()
+    await page.keyboard.press('Control+Shift+c')
     const response = await pending
     assert.deepEqual(response.request().postDataJSON().items.map(i => i.event.entity_type),
       ['project_metadata','project_game','account_game'])
@@ -2114,7 +2118,13 @@ try {
     await page.locator('.notification-center__count').waitFor({ state: 'hidden' })
     await page.locator('.notification-center__header button').click()
     await recordText(21)
-    await panel.getByTestId('archive-project').click()
+    await panel.getByTestId('archive-project').focus()
+    await page.keyboard.press('Control+Shift+s')
+    await page.waitForFunction(() => {
+      const box = document.querySelector('#statistics-heading')?.getBoundingClientRect()
+      return box && box.top >= 0 && box.bottom <= innerHeight
+    })
+    await page.keyboard.press('Control+Shift+h')
     await panel.getByTestId('archive-project').filter({ hasText: /Вернуть|Restore|active/i }).click({ timeout: 5000 })
     await panel.getByTestId('archive-project').filter({ hasText: /архив|archive/i }).waitFor({ timeout: 5000 })
     await panel.getByTestId('create-stage').first().click()
@@ -2129,7 +2139,8 @@ try {
     await panel.locator('.progress-entry-fields strong').filter({ hasText: '100' }).waitFor()
     assert.equal(await panel.locator('.history-table tbody tr').count(), 0)
     await panel.locator('.stage-open-button').filter({hasText:'Черновик'}).click()
-    await panel.getByTestId('edit-stage').first().click()
+    await panel.getByTestId('edit-stage').first().focus()
+    await page.keyboard.press('Control+e')
     assert.equal(await page.locator('#stage-auto-freeze').isChecked(), false)
     await page.locator('#stage-total').fill('110')
     await submit.click()

@@ -117,6 +117,32 @@ describe('AppShell preferences', () => {
     vi.mocked(contentApi.locale).mockResolvedValue({})
   })
 
+  it('handles Russian project accelerators without overriding Latin layouts or editing', () => {
+    routerMock.route.name = 'project-detail'
+    const { wrapper } = mountShell()
+    const actions: string[] = []
+    const capture = (event: Event) => actions.push((event as CustomEvent<string>).detail)
+    window.addEventListener('nfprogress:project-shortcut', capture)
+    const field = document.createElement('input')
+    document.body.append(field)
+    try {
+      const press = (key: string, code: string, options: KeyboardEventInit = {}, target: EventTarget = window) =>
+        target.dispatchEvent(new KeyboardEvent('keydown', { bubbles:true, cancelable:true, metaKey:true, key, code, ...options }))
+      expect(press('у', 'KeyE')).toBe(false)
+      expect(press('С', 'KeyC', {shiftKey:true})).toBe(false)
+      expect(press('Р', 'KeyH', {shiftKey:true})).toBe(false)
+      expect(press('Ы', 'KeyS', {shiftKey:true})).toBe(false)
+      expect(press('a', 'KeyE')).toBe(true)
+      expect(press('у', 'KeyE', {isComposing:true})).toBe(true)
+      expect(press('у', 'KeyE', {}, field)).toBe(true)
+      expect(actions).toEqual(['edit', 'complete', 'archive', 'statistics'])
+    } finally {
+      window.removeEventListener('nfprogress:project-shortcut', capture)
+      field.remove()
+      wrapper.unmount()
+    }
+  })
+
   it('uses runtime capability instead of a persisted developer_mode value', async () => {
     vi.mocked(settingsApi.get).mockResolvedValue(response({ developer_mode: true }, false))
     const persistedOnly = mountShell().wrapper

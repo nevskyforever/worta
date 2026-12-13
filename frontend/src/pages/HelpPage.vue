@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shortcutKey } from "@/utils/shortcutKey"
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonContent, IonIcon, IonPage } from '@ionic/vue'
 import {
@@ -91,7 +92,7 @@ function handleArticleClick(event: MouseEvent): void {
 }
 
 function handleFindShortcut(event: KeyboardEvent): void {
-  if (!(event.ctrlKey || event.metaKey) || event.key.toLocaleLowerCase() !== 'f') return
+  if (!(event.ctrlKey || event.metaKey) || shortcutKey(event) !== 'f') return
   event.preventDefault()
   searchInput.value?.focus()
   searchInput.value?.select()

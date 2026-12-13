@@ -74,7 +74,11 @@ describe('HelpPage', () => {
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }))
 
-    expect(document.activeElement).toBe(wrapper.get('#help-search-input').element)
+    const input = wrapper.get<HTMLInputElement>('#help-search-input').element
+    expect(document.activeElement).toBe(input)
+    input.blur()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'а', code: 'KeyF', metaKey: true }))
+    expect(document.activeElement).toBe(input)
     wrapper.unmount()
   })
 })

@@ -205,6 +205,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+C / Command+Shift+C:</b> complete the selected project or stage.</li>
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> archive the selected project.</li>
 </ul>
+<p>Use the same physical keys with the Russian keyboard layout. File sync is available only on Desktop. You cannot delete cloud projects or stages on the web.</p>
 <p>In Help, Ctrl+F or Command+F moves focus to search. Shortcuts are not intercepted while typing in a field, editor, or drop-down list.</p>
 <p>All interactive elements are available from the keyboard in the normal Tab order. Enter or Space activates the selected button, and Escape closes supported dialogs and menus.</p>
 </body></html>""",
@@ -560,6 +561,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+C / Command+Shift+C:</b> completar el proyecto o etapa seleccionados.</li>
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> archivar el proyecto seleccionado.</li>
 </ul>
+<p>Con la distribución de teclado rusa, usa las mismas teclas físicas. La sincronización de archivos solo está disponible en Desktop. En la web no puedes eliminar proyectos ni etapas de la nube.</p>
 <p>En la ayuda, Ctrl+F o Command+F lleva el foco a la búsqueda. Los atajos no se interceptan al escribir en un campo, editor o lista desplegable.</p>
 <p>Todos los elementos interactivos son accesibles con el teclado en el orden habitual de Tab. Enter o la barra espaciadora activa el botón seleccionado, y Escape cierra los diálogos y menús compatibles.</p>
 </body></html>""",
@@ -916,6 +918,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+C / Command+Shift+C:</b> ausgewähltes Projekt oder Abschnitt abschließen.</li>
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> ausgewähltes Projekt archivieren.</li>
 </ul>
+<p>Bei russischer Tastaturbelegung gelten dieselben physischen Tasten. Die Dateisynchronisierung ist nur in Desktop verfügbar. Cloud-Projekte und ihre Etappen lassen sich im Web nicht löschen.</p>
 <p>In der Hilfe verschiebt Ctrl+F oder Command+F den Fokus auf die Suche. Tastenkürzel werden beim Tippen in einem Feld, Editor oder einer Auswahlliste nicht abgefangen.</p>
 <p>Alle interaktiven Elemente sind in der normalen Tab-Reihenfolge per Tastatur erreichbar. Enter oder die Leertaste aktiviert die ausgewählte Schaltfläche, Escape schließt unterstützte Dialoge und Menüs.</p>
 </body></html>""",
@@ -1273,6 +1276,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+C / Command+Shift+C:</b> terminer le projet ou l’étape sélectionnés.</li>
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> archiver le projet sélectionné.</li>
 </ul>
+<p>Avec un clavier russe, utilisez les mêmes touches physiques. La synchronisation des fichiers est réservée à Desktop. Sur le Web, vous ne pouvez pas supprimer de projets ni d’étapes dans le cloud.</p>
 <p>Dans l’aide, Ctrl+F ou Command+F place le focus dans la recherche. Les raccourcis ne sont pas interceptés lors de la saisie dans un champ, un éditeur ou une liste déroulante.</p>
 <p>Tous les éléments interactifs sont accessibles au clavier dans l’ordre normal de tabulation. Entrée ou Espace active le bouton sélectionné, et Échap ferme les boîtes de dialogue et menus compatibles.</p>
 </body></html>""",
@@ -1631,6 +1635,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+C / Command+Shift+C:</b> concluir o projeto ou etapa selecionados.</li>
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> arquivar o projeto selecionado.</li>
 </ul>
+<p>No layout de teclado russo, use as mesmas teclas físicas. A sincronização de arquivos só está disponível no Desktop. Na web, não é possível excluir projetos ou etapas da nuvem.</p>
 <p>Na ajuda, Ctrl+F ou Command+F move o foco para a pesquisa. Os atalhos não são interceptados durante a digitação em um campo, editor ou lista suspensa.</p>
 <p>Todos os elementos interativos podem ser acessados pelo teclado na ordem normal de Tab. Enter ou Espaço ativa o botão selecionado, e Escape fecha caixas de diálogo e menus compatíveis.</p>
 </body></html>""",
