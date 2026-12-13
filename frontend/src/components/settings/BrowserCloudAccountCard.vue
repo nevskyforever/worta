@@ -470,7 +470,6 @@ async function newProject() {
   cloudCreateError.value = null
   planOpen.value = true
 }
-defineExpose({ busy, error, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 const cloudCatalogOpen = ref(false)
 const cloudCatalogBusy = ref(false)
 const cloudCatalogError = ref<string | null>(null)
@@ -845,6 +844,11 @@ watch(status, next => {
   else { resetSyncSetup(); resetCloudCreate() }
   if (next === 'logged_out' || next === 'legal_required' || (props.session && next !== 'unlocked')) clearCloudCatalog()
 }, { immediate: true })
+const refreshingProjects = computed(() => cloudCatalogBusy.value || loadingEmptyCatalog.value
+  || Object.values(cloudProjectMetadataLoading.value).some(Boolean))
+const projectRefreshError = computed(() => cloudCatalogError.value || (cloudProjects.value?.cloud_project_ids
+  .some(id => cloudProjectMetadataError.value[id]) ? t('Не удалось загрузить проекты') : null))
+defineExpose({ busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>

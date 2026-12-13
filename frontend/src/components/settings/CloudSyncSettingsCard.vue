@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CloudAccountActions from './CloudAccountActions.vue'
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
@@ -301,16 +302,13 @@ onBeforeUnmount(() => {
     </form>
 
     <template v-else-if="cloud.authenticated && cloud.hasProvisionedKey">
-      <div class="cloud-sync-card__actions">
+      <CloudAccountActions :busy="cloud.busy" @refresh="refreshProjects" @lock="lock" @logout="logout">
         <button v-if="cloud.canRunCycle && cloud.status !== 'syncing'" class="nf-button" type="button" :disabled="cloud.busy" @click="retry">
           <IonIcon :icon="syncOutline" aria-hidden="true" />
           {{ t('Синхронизировать заметки') }}
         </button>
         <IonSpinner v-else-if="cloud.status === 'syncing'" name="crescent" :aria-label="t('Синхронизация заметок')" />
-        <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="refreshProjects">{{ t('Обновить состояние проектов') }}</button>
-        <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="lock">{{ t('Заблокировать ключ') }}</button>
-        <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
-      </div>
+      </CloudAccountActions>
 
       <div class="cloud-sync-card__scope-note">
         <p>{{ t('Обмениваются поддерживаемые заметки проекта. Подключение настроек и этапов выполняется отдельно. Тексты, карты и остальные данные пока не передаются.') }}</p>

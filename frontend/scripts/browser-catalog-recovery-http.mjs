@@ -678,9 +678,23 @@ try {
     }
   } else if (fixture.preferences) {
     await unlock(page,true)
-    const settings = () => page.locator('a[href="/cloud?section=settings"]:visible').first().click()
+    const settings = async () => {
+      await page.locator('a[href="/cloud?section=settings"]:visible').first().click()
+      // The account controls move into the form once preferences have loaded.
+      await page.locator('.settings-layout #settings-day-start').waitFor()
+    }
     assert.equal(await page.getByTestId('cloud-account-lock').count(), 0)
     await settings()
+    assert.equal(await page.locator('.cloud-sync-card__account strong').innerText(), 'Arthur')
+    const refresh = page.getByTestId('cloud-account-refresh')
+    const account = page.locator('section[aria-labelledby=web-account-heading]')
+    const offline = route => route.fulfill({status:503, contentType:'application/json', body:'{}'})
+    await page.route('**/api/v1/cloud/projects', offline)
+    await refresh.click()
+    await account.getByRole('alert').waitFor()
+    await page.unroute('**/api/v1/cloud/projects', offline)
+    await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/v1/cloud/projects') && r.ok()), refresh.click()])
+    await account.getByRole('alert').waitFor({state:'hidden'})
     await page.locator('#settings-day-start').fill('04:30')
     await page.locator('#settings-motion').selectOption('reduced')
     await page.locator('#settings-theme').selectOption('dark')
@@ -698,6 +712,10 @@ try {
     page = await launch(profile + '-return', {width:390,height:844})
     await unlock(page)
     await settings()
+    assert.equal(await page.locator('.cloud-sync-card__account strong').innerText(), 'Arthur')
+    await page.getByTestId('cloud-account-refresh').scrollIntoViewIfNeeded()
+    await capture('settings-mobile')
+    assert.ok(await page.getByTestId('cloud-account-refresh').evaluate(el => el.getBoundingClientRect().right <= innerWidth))
     assert.equal(await page.locator('#settings-notification-time').inputValue(), '29')
     assert.equal(await page.locator('#settings-day-start').inputValue(), '04:30')
     assert.equal(await page.locator('#settings-motion').inputValue(), 'reduced')

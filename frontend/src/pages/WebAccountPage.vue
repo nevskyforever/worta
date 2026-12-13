@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
 import AppShell from '@/layouts/AppShell.vue'
+import CloudAccountActions from '@/components/settings/CloudAccountActions.vue'
 import BrowserCloudAccountCard from '@/components/settings/BrowserCloudAccountCard.vue'
 import { webAccountSession } from '@/platform/web/webAccountSession'
 
@@ -102,13 +103,10 @@ function syncRoute(status: typeof session.status): void {
     <template #account>
       <section v-if="accountCard" aria-labelledby="web-account-heading">
         <h2 id="web-account-heading">{{ t('Зашифрованное рабочее пространство') }}</h2>
-        <div class="web-account-controls">
-          <button type="button" class="nf-button nf-button--secondary" data-testid="cloud-account-lock"
-            :disabled="accountCard.busy" @click="accountCard.lock()">{{ t('Заблокировать ключ') }}</button>
-          <button type="button" class="nf-button nf-button--secondary" :disabled="accountCard.busy"
-            @click="accountCard.logout()">{{ t('Выйти из аккаунта') }}</button>
-        </div>
-        <p v-if="accountCard.error" role="alert">{{ accountCard.error }}</p>
+        <p v-if="accountCard.connectedUsername" class="cloud-sync-card__account">{{ t('Подключён аккаунт') }}: <strong>{{ accountCard.connectedUsername }}</strong></p>
+        <CloudAccountActions :busy="accountCard.busy" :refreshing="accountCard.refreshingProjects"
+          @refresh="accountCard.loadCloudCatalog()" @lock="accountCard.lock()" @logout="accountCard.logout()" />
+        <p v-if="accountCard.error || accountCard.projectRefreshError" role="alert">{{ accountCard.error || accountCard.projectRefreshError }}</p>
       </section>
     </template>
     <div class="web-account" :class="{ 'web-account--workspace': route.name === 'web-workspace' }">
@@ -125,7 +123,7 @@ function syncRoute(status: typeof session.status): void {
 </template>
 
 <style scoped>
-.web-account-controls { display: flex; flex-wrap: wrap; gap: var(--nf-space-2); }
+.cloud-sync-card__account { overflow-wrap: anywhere; }
 .web-account--workspace :deep(.document-editor-view__header) { padding-inline-end: 3.75rem; }
 .web-account { max-width: 32rem; width: 100%; margin: 0 auto; padding: clamp(2rem, 7vh, 5rem) 1.25rem; }
 .web-account h1 { display: grid; justify-items: center; gap: .5rem; margin: 0 0 .5rem; font: 700 clamp(2.2rem, 6vw, 3rem) Arial, sans-serif; }
