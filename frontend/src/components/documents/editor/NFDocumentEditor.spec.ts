@@ -136,6 +136,31 @@ describe('NFDocumentEditor core', () => {
     expect(unchangedParagraph.content?.[0]).toMatchObject({ text: '\t' })
   })
 
+  it('repeats leading tabs after Enter', async () => {
+    const wrapper = mount(NFDocumentEditor, {
+      props: {
+        initialContent: {
+          type: 'doc',
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: '\tТекст' }] }],
+        },
+      },
+    })
+    const editor = (wrapper.vm as unknown as EditorExpose).getEditor()!
+    editor.commands.setTextSelection(7)
+
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    editor.view.dom.dispatchEvent(enter)
+
+    expect(enter.defaultPrevented).toBe(true)
+    expect(editor.getJSON().content).toEqual([
+      expect.objectContaining({ type: 'paragraph', content: [expect.objectContaining({ text: '\tТекст' })] }),
+      expect.objectContaining({ type: 'paragraph', content: [expect.objectContaining({ text: '\t' })] }),
+    ])
+
+    expect(editor.state.selection.empty).toBe(true)
+    expect(editor.state.selection.$from.parentOffset).toBe(1)
+  })
+
   it('reflects the selection in the toolbar and applies formatting commands', async () => {
     const wrapper = mount(NFDocumentEditor, { props: { initialContent: formattedDocument } })
     const api = wrapper.vm as unknown as EditorExpose

@@ -215,7 +215,8 @@ def accept_invitation(payload: InvitationAcceptRequest, request: Request,
 def login(payload: LoginRequest, session: Session = Depends(get_cloud_session),
           service: AuthenticationService = Depends(get_authentication_service)) -> TokenResponse:
     try:
-        result = service.login(session, username=payload.username, password=payload.password)
+        result = service.login(session, username=payload.username, password=payload.password,
+                               remember_desktop=payload.remember_desktop)
     except AuthenticationError:
         raise _authentication_failure() from None
     return TokenResponse(access_token=result.access_token, refresh_token=result.refresh_token,

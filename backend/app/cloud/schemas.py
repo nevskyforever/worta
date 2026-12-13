@@ -7,7 +7,7 @@ from typing import Literal
 from uuid import UUID
 
 from email_validator import EmailNotValidError, validate_email
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import StrictBool, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .passwords import MAX_PASSWORD_LENGTH
 
@@ -58,6 +58,7 @@ def _validate_binary(*, expected_length: int | None = None,
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    remember_desktop: StrictBool = False
 
 
 class RefreshRequest(BaseModel):

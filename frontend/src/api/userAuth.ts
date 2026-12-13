@@ -21,8 +21,8 @@ function authorization(accessToken: string): Headers {
 }
 
 export const userAuthApi = {
-  login(username: string, password: string): Promise<UserAuthTokens> {
-    return apiRequest('/api/v1/auth/login', { method: 'POST', body: { username, password } })
+  login(username: string, password: string, rememberDesktop = false): Promise<UserAuthTokens> {
+    return apiRequest('/api/v1/auth/login', { method: 'POST', body: { username, password, ...(rememberDesktop ? { remember_desktop: true } : {}) } })
   },
   refresh(refreshToken: string): Promise<UserAuthTokens> {
     return apiRequest('/api/v1/auth/refresh', { method: 'POST', body: { refresh_token: refreshToken } })

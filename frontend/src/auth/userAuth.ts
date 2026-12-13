@@ -65,12 +65,12 @@ export class NormalUserAuthRuntime {
     return this.requireContext()
   }
 
-  async login(username: string, password: string): Promise<AuthContextSnapshot> {
+  async login(username: string, password: string, rememberDesktop = false): Promise<AuthContextSnapshot> {
     const previous = this.tokens
     await this.invalidate()
     const expectedEpoch = this.epoch
     if (previous) void this.transport.logout(previous.access_token).catch(() => undefined)
-    const tokens = await this.transport.login(username, password)
+    const tokens = await (rememberDesktop ? this.transport.login(username, password, true) : this.transport.login(username, password))
     try {
       const user = await this.transport.me(tokens.access_token)
       if (this.epoch !== expectedEpoch || this.state !== 'unauthenticated') {
@@ -84,6 +84,28 @@ export class NormalUserAuthRuntime {
       }
       throw error
     }
+  }
+
+  async restoreSession(accountId: string, refreshToken: string): Promise<AuthContextSnapshot> {
+    await this.invalidate()
+    const expectedEpoch = this.epoch
+    const tokens = await this.transport.refresh(refreshToken)
+    try {
+      if (!validTokens(tokens)) throw new AuthenticationRequiredError()
+      const user = await this.transport.me(tokens.access_token)
+      if (this.epoch !== expectedEpoch || user.id !== accountId) throw new StaleAuthContextError()
+      return this.activate(tokens, user)
+    } catch (error) {
+      if (tokens.access_token && error instanceof StaleAuthContextError) {
+        void this.transport.logout(tokens.access_token).catch(() => undefined)
+      }
+      throw error
+    }
+  }
+
+  refreshTokenFor(context: AuthContextSnapshot): string {
+    if (!this.isCurrent(context)) throw new StaleAuthContextError()
+    return this.tokens!.refresh_token
   }
 
   async refresh(): Promise<AuthContextSnapshot> {

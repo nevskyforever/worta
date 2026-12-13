@@ -169,6 +169,31 @@ export class RuntimeKeyContext {
     return new RuntimeKeyContextLease(this, active)
   }
 
+  async restoreKey(localAccountId: string, expectedContextId: string, key: Uint8Array): Promise<AuthoritativeKeyContextLease> {
+    const invalidation = this.beginLock()
+    await invalidation.drained
+    const binding = await this.bindings.ensureForCurrentUser(localAccountId)
+    const fetched = await this.auth.authorized(accessToken => this.cryptoTransport.get(accessToken))
+    if (!fetched.value.provisioned) throw new KeyNotProvisionedError()
+    const contextId = await keyContextId(fetched.context.userId, fetched.value.password)
+    if (contextId !== expectedContextId) throw new KeyNotProvisionedError()
+    if (binding.context.authEpoch !== fetched.context.authEpoch || binding.context.userId !== fetched.context.userId
+      || this.epoch !== invalidation.epoch || !this.auth.isCurrent(fetched.context)) {
+      throw new StaleAuthContextError()
+    }
+    this.epoch += 1
+    const active: ActiveKeyContext = {
+      localAccountId,
+      canonicalUserId: fetched.context.userId,
+      authEpoch: fetched.context.authEpoch,
+      keyContextId: contextId,
+      keyEpoch: this.epoch,
+      masterKey: asAccountMasterKey(Uint8Array.from(key)),
+    }
+    this.active = active
+    return new RuntimeKeyContextLease(this, active)
+  }
+
   leaseForAccount(localAccountId: string): AuthoritativeKeyContextLease | null {
     if (this.active === null || this.active.localAccountId !== localAccountId
       || !this.isCurrent(this.active)) return null

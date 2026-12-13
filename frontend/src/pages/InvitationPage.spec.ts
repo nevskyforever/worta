@@ -1,5 +1,5 @@
 import { createPinia } from 'pinia'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { ApiError } from '@/api/client'
@@ -51,7 +51,7 @@ beforeEach(() => {
 it('shows every required document before activation and keeps the token out of storage', async () => {
   const pinia = ruPinia()
   const setItem = vi.spyOn(window.localStorage, 'setItem')
-  const wrapper = mount(InvitationPage, { global: { plugins: [pinia] } })
+  const wrapper = mount(InvitationPage, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [pinia] } })
   await flushPromises()
   expect(window.location.hash).toBe('')
   expect(api.documents).toHaveBeenCalledWith('iv1.synthetic.secret', 'ru')
@@ -72,7 +72,7 @@ it('shows every required document before activation and keeps the token out of s
 
 it('clears password fields and sends exact server versions only after confirmations', async () => {
   const pinia = ruPinia()
-  const wrapper = mount(InvitationPage, { global: { plugins: [pinia] } })
+  const wrapper = mount(InvitationPage, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [pinia] } })
   await flushPromises()
   for (const checkbox of wrapper.findAll('input[type="checkbox"]')) await checkbox.setValue(true)
   const inputs = wrapper.findAll('input[type="password"]')
@@ -100,7 +100,7 @@ it('reloads a changed revision and requires a new confirmation', async () => {
   }
   api.accept.mockRejectedValueOnce(new ApiError(409, 'legal_document_version_changed', 'changed'))
   api.documents.mockResolvedValueOnce(current).mockResolvedValueOnce(changed)
-  const wrapper = mount(InvitationPage, { global: { plugins: [ruPinia()] } })
+  const wrapper = mount(InvitationPage, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [ruPinia()] } })
   await flushPromises()
   for (const checkbox of wrapper.findAll('input[type="checkbox"]')) await checkbox.setValue(true)
   const inputs = wrapper.findAll('input[type="password"]')
@@ -119,7 +119,7 @@ it('reloads a changed revision and requires a new confirmation', async () => {
 it('keeps an in-memory invitation available for retry after a network failure', async () => {
   api.accept.mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
     .mockResolvedValueOnce({ code: 'invitation_accepted', username: 'Writer' })
-  const wrapper = mount(InvitationPage, { global: { plugins: [ruPinia()] } })
+  const wrapper = mount(InvitationPage, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [ruPinia()] } })
   await flushPromises()
   for (const checkbox of wrapper.findAll('input[type="checkbox"]')) await checkbox.setValue(true)
   let inputs = wrapper.findAll('input[type="password"]')
@@ -140,7 +140,7 @@ it('keeps an in-memory invitation available for retry after a network failure', 
 
 it('refuses a missing invitation token', async () => {
   window.history.replaceState({}, '', '/invite')
-  const wrapper = mount(InvitationPage, { global: { plugins: [ruPinia()] } })
+  const wrapper = mount(InvitationPage, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [ruPinia()] } })
   await nextTick()
   expect(wrapper.find('form').exists()).toBe(false)
   expect(wrapper.find('[role="alert"]').exists()).toBe(true)

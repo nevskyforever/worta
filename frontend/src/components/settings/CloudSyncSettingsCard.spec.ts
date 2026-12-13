@@ -75,7 +75,7 @@ describe('CloudSyncSettingsCard', () => {
     wrapper.unmount()
   })
 
-  it('requires native preflight and a second confirmation before project registration', async () => {
+  it('uses one sync action and sends only selected local projects', async () => {
     const instance = runtime()
     const record = {
       project_id: PROJECT, account_id: 'local-account', device_id: DEVICE, bootstrap_id: TOKEN,
@@ -83,6 +83,17 @@ describe('CloudSyncSettingsCard', () => {
       initial_event_count: 1, initial_local_ordinal_hi: 1, remote_high_water: 1,
       initial_max_server_sequence: 1, blocked_reason: null,
     }
+    instance.metadataTransportMode = vi.fn().mockResolvedValue(3)
+    instance.declareMetadataReaderReady = vi.fn().mockResolvedValue(undefined)
+    instance.projectMetadataAuthority = vi.fn().mockResolvedValue({ state: 'active', blockers: [] })
+    instance.projectStructuralAuthority = vi.fn().mockResolvedValue({ state: 'active', blockers: [] })
+    instance.projectDocumentAuthority = vi.fn().mockResolvedValue({ owners: [] })
+    instance.projectMapAuthority = vi.fn().mockResolvedValue({ owners: [] })
+    instance.projectProgressAuthority = vi.fn().mockResolvedValue({ owners: [] })
+    instance.projectNoteAuthority = vi.fn().mockResolvedValue({ state: 'active', candidates: [] })
+    instance.catalogAuthority = vi.fn().mockResolvedValue({ state: 'active', blockers: [] })
+    instance.beginDocumentMigration = vi.fn().mockResolvedValue({ owners: [] })
+    instance.beginNoteMigration = vi.fn().mockResolvedValue({ state: 'active', candidates: [] })
     const readyRegistry = {
       ...REGISTRY,
       remote: [{ project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active' as const, initial_event_count: 1, initial_max_server_sequence: 1 }],
@@ -91,6 +102,7 @@ describe('CloudSyncSettingsCard', () => {
     ;(instance.bootstrapLocalProject as ReturnType<typeof vi.fn>).mockImplementation(async (_projectId, report) => {
       report?.('registering'); report?.('preparing_initial_notes'); report?.('uploading_initial_notes')
       report?.('completing_registration'); report?.('pulling_remote_notes'); report?.('initial_sync_completed')
+      vi.mocked(instance.reconcileProjects).mockResolvedValue(readyRegistry)
       return { project: record, registry: readyRegistry, cycle: CYCLE, hasRemainingWork: false }
     })
     configureCloudSessionRuntimeFactoryForTests(() => instance)
@@ -104,19 +116,31 @@ describe('CloudSyncSettingsCard', () => {
     await cloud.unlock('e2ee-password')
     await flushPromises()
 
-    const check = wrapper.findAll('button').find(button => button.text().includes('Проверить и подключить'))
-    expect(check).toBeDefined()
-    await check!.trigger('click'); await flushPromises()
-    expect(instance.preflightLocalProject).toHaveBeenCalledWith(PROJECT)
+    const sync = wrapper.findAll('button').filter(button => button.text() === 'Синхронизировать с облаком')
+    expect(sync).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('Опубликовать документы')
+    expect(wrapper.text()).not.toContain('Технические сведения')
     expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('Подтвердить первоначальное подключение')
+    await sync[0]!.trigger('click')
+    await flushPromises()
+    expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
 
-    const confirm = wrapper.findAll('button').find(button => button.text().includes('Подтвердить первоначальное подключение'))
-    await confirm!.trigger('click'); await flushPromises()
+    await wrapper.get('input[type="checkbox"]').setValue(true)
+    await sync[0]!.trigger('click')
+    await flushPromises()
+    expect(instance.preflightLocalProject).toHaveBeenCalledWith(PROJECT)
     expect(instance.bootstrapLocalProject).toHaveBeenCalledTimes(1)
+    expect(instance.bootstrapLocalProject).toHaveBeenCalledWith(PROJECT, expect.any(Function))
+    expect(instance.beginDocumentMigration).toHaveBeenCalledWith(PROJECT)
+    expect(instance.beginNoteMigration).toHaveBeenCalledWith(PROJECT)
     expect(wrapper.text()).toContain('Обмен изменениями завершён')
-    expect(wrapper.text()).toContain('Обмениваются поддерживаемые заметки проекта')
-    expect(wrapper.text()).not.toContain('Полностью синхронизировано')
+
+    vi.mocked(instance.beginDocumentMigration!).mockRejectedValueOnce(new Error('document_readers_not_ready'))
+    await sync[0]!.trigger('click')
+    await flushPromises()
+    expect(cloud.status).toBe('blocked')
+    expect(sync[0]!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[role="alert"]').text()).toContain('все зарегистрированные устройства')
     wrapper.unmount()
   })
 
@@ -144,20 +168,15 @@ describe('CloudSyncSettingsCard', () => {
     await cloud.login('normal-user', 'account-password')
     await cloud.unlock('e2ee-password')
     await flushPromises()
-    const startImport = wrapper.findAll('button').find(button => button.text().includes('Импортировать на это устройство'))
-    expect(startImport).toBeDefined()
-    await startImport!.trigger('click')
-    await flushPromises()
-
-    expect(wrapper.text()).toContain('Название для проекта без облачных настроек')
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(remoteRegistry)
     expect(wrapper.find('input').attributes('required')).toBeUndefined()
-    expect(wrapper.text()).toContain('Введите название только при отсутствии этих настроек')
     expect(instance.importRemoteProject).not.toHaveBeenCalled()
-    ;(instance.importRemoteProject as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new MetadataImportContinuationError(16))
-    await wrapper.find('form.cloud-sync-card__inline-form').trigger('submit'); await flushPromises()
-    expect(wrapper.text()).toContain('Проверенные страницы сохранены. Повторите импорт')
+    vi.mocked(instance.importRemoteProject).mockRejectedValueOnce(new MetadataImportContinuationError(16))
+    const sync = wrapper.findAll('button').find(button => button.text() === 'Синхронизировать с облаком')
+    await sync!.trigger('click')
+    await flushPromises()
+    expect(instance.importRemoteProject).toHaveBeenCalledWith(PROJECT, '', expect.any(Function))
     expect(cloud.projects[0]?.status).toBe('import_available')
-    expect(wrapper.findAll('button').some(button => button.text().includes('Импортировать на это устройство'))).toBe(true)
     wrapper.unmount()
   })
 })

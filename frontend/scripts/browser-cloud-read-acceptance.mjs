@@ -91,7 +91,7 @@ try {
       return r
     })
     phase = 'read'
-    await page.getByRole('button', { name: 'Облачные проекты WORTA', exact: true }).click()
+    await page.getByTestId('cloud-catalog-toggle').click()
     await page.locator('li').filter({ has: page.locator('code').filter({ hasText: /^server-project$/ }) }).getByRole('button').click()
     await page.waitForSelector('[data-read-code="sync_device_not_registered"]')
     // Register through the existing identity-only owner using an explicit UI action.

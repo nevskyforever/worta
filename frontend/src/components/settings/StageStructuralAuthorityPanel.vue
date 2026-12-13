@@ -4,7 +4,7 @@ import FriendlyStatus from './FriendlyStatus.vue'
 import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useLocaleStore } from '@/stores/locale'
 import type { StructuralEntity } from '@/infrastructure/sqlite/stageStructuralRepository'
-const props = defineProps<{ projectId: string }>()
+const props = defineProps<{ projectId: string, resolutionOnly?: boolean }>()
 const cloud = useCloudSessionStore(), t = useLocaleStore().translate
 const view = computed(() => cloud.structuralAuthority[props.projectId])
 const pending = ref(false), error = ref(false)
@@ -42,22 +42,22 @@ function display(value: unknown): string {
 <template>
   <section class="stage-authority" :data-structural-state="view?.state" :aria-label="t('Этапы проекта')">
     <h4>{{ t('Этапы проекта') }}</h4>
-    <button class="nf-button nf-button--secondary" :disabled="pending || cloud.busy" @click="inspect">{{ t('Проверить этапы') }}</button>
+    <button v-if="!props.resolutionOnly" class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending || cloud.busy" @click="inspect">{{ t('Проверить этапы') }}</button>
     <template v-if="view">
-      <FriendlyStatus domain="structure" :code="view.state" subsystem="stages" />
-      <button v-if="view.state === 'structural_local' && cloud.metadataTransportMode === 3" class="nf-button nf-button--secondary" :disabled="pending || cloud.busy" @click="action(() => cloud.beginStructure(projectId))">{{ t('Отправить этапы этого устройства') }}</button>
-      <button v-if="['publication_pending', 'published_self_echo_pending', 'candidate_captured', 'blocked'].includes(view.state)" class="nf-button nf-button--secondary" :disabled="pending || cloud.busy" @click="action(async () => { if (view?.state === 'candidate_captured') await cloud.beginStructure(projectId); else await cloud.retry(); await cloud.inspectStructure(projectId) })">{{ t('Безопасно продолжить') }}</button>
+      <FriendlyStatus v-if="!props.resolutionOnly" domain="structure" :code="view.state" subsystem="stages" />
+      <button v-if="!props.resolutionOnly && view.state === 'structural_local' && cloud.metadataTransportMode === 3" class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending || cloud.busy" @click="action(() => cloud.beginStructure(projectId))">{{ t('Отправить этапы этого устройства') }}</button>
+      <button v-if="!props.resolutionOnly && ['publication_pending', 'published_self_echo_pending', 'candidate_captured', 'blocked'].includes(view.state)" class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending || cloud.busy" @click="action(async () => { if (view?.state === 'candidate_captured') await cloud.beginStructure(projectId); else await cloud.retry(); await cloud.inspectStructure(projectId) })">{{ t('Безопасно продолжить') }}</button>
       <div v-for="entity in view.entities.filter(item => item.conflict && item.tips.length)" :key="entity.entity_id">
         <h5>{{ entity.entity_type === 'stage_order' ? t('Порядок этапов') : typeof entity.local === 'object' && !Array.isArray(entity.local) ? entity.local.name : entity.entity_id }}</h5>
         <div v-for="branch in entity.branches" :key="branch.header.event_id">
           <p>{{ branch.header.operation === 'delete' ? t('Удаление этапа ожидает проверки дочерних данных. Данные сохранены.') : branch.stage?.name ?? branch.stage_ids?.map(stageName).join(' → ') }}</p>
           <dl v-if="branch.stage"><template v-for="[key, label] in fields" :key="key"><dt>{{ t(label) }}</dt><dd>{{ key === 'name' ? branch.stage[key] : display(branch.stage[key]) }}</dd></template></dl>
-          <button class="nf-button nf-button--secondary" :disabled="pending || cloud.busy" @click="choose(entity, branch.header.event_id)">{{ t('Выбрать этот вариант') }}</button>
+          <button class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending || cloud.busy" @click="choose(entity, branch.header.event_id)">{{ t('Выбрать этот вариант') }}</button>
         </div>
-        <button class="nf-button nf-button--secondary" :disabled="pending || cloud.busy" @click="keepLocal(entity)">{{ t('Использовать вариант этого устройства') }}</button>
+        <button class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending || cloud.busy" @click="keepLocal(entity)">{{ t('Использовать вариант этого устройства') }}</button>
       </div>
       <p v-if="view.entities.some(item => item.causal_tombstone_selected)">{{ t('Удаление этапа выбрано. Физическое удаление пока заблокировано; дочерние данные сохранены.') }}</p>
-      <FriendlyStatus v-for="blocker in view.blockers" :key="blocker" :code="blocker" subsystem="stages" />
+      <FriendlyStatus v-if="!props.resolutionOnly" v-for="blocker in view.blockers" :key="blocker" :code="blocker" subsystem="stages" />
     </template>
     <p v-if="error" role="alert">{{ t('Не удалось завершить согласование. Проверьте состояние и безопасно повторите действие.') }}</p>
   </section>

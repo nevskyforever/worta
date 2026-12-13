@@ -1,6 +1,7 @@
 import { ProjectMetadataMigrationRuntime } from './projectMetadataMigrationRuntime'
 import { describe, expect, it, vi } from 'vitest'
 
+import { syncApi } from '@/api/sync'
 import { ApiError } from '@/api/client'
 import { KeyNotProvisionedError } from '@/auth/keyContext'
 import { NormalUserAuthRuntime, StaleAuthContextError } from '@/auth/userAuth'
@@ -169,9 +170,14 @@ describe('headless normal-user Notes sync runtime', () => {
 
     await h.runtime.preflightLocalProject('project')
     await h.runtime.bootstrapLocalProject('project', report)
+    const mode = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'mode').mockResolvedValue(2)
     const preview = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'importSnapshot').mockResolvedValue(null)
+    const register = vi.spyOn(syncApi, 'registerDevice').mockResolvedValue({ protocol_version: 1, device_id: IDENTITY.device_id, last_ack_cursor: 0 })
     await h.runtime.importRemoteProject('remote', 'Импорт', report)
+    expect(register).toHaveBeenCalledBefore(preview)
+    register.mockRestore()
     preview.mockRestore()
+    mode.mockRestore()
     await h.runtime.setProjectPaused('project', true)
 
     const identity = { localAccountId: IDENTITY.local_account_id, deviceId: IDENTITY.device_id }

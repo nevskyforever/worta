@@ -22,6 +22,7 @@ mod daily_goals;
 mod diagnostics;
 mod document_codec;
 mod document_sync;
+mod cloud_credentials;
 mod documents;
 mod frame_compression;
 mod game;
@@ -7766,6 +7767,9 @@ pub fn run() {
             game_notifications,
             mark_game_notification_read,
             mark_all_game_notifications_read,
+            cloud_credentials::read_cloud_credential,
+            cloud_credentials::write_cloud_credential,
+            cloud_credentials::clear_cloud_credential,
             append_diagnostics,
             diagnostic_stats,
             diagnostic_text,
