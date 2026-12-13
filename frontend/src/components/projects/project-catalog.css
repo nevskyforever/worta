@@ -102,11 +102,11 @@
   color: var(--nf-color-text);
 }
 
-.results-summary {
-  min-height: 1.25rem;
-  margin: var(--nf-space-4) var(--nf-space-1) var(--nf-space-3);
-  color: var(--nf-color-text-muted);
-  font-size: 0.8rem;
+.project-card--sortable { user-select: none; }
+
+.project-grid--updating {
+  opacity: 0.58;
+  pointer-events: none;
 }
 
 .project-grid {

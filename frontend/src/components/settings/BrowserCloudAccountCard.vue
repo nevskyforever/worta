@@ -3,6 +3,7 @@ import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import { streakView } from '@/platform/web/streakView'
 import ProjectsHeader from "@/components/projects/ProjectsHeader.vue"
+import ProjectResults from '@/components/projects/ProjectResults.vue'
 import ProjectToolbar from '@/components/projects/ProjectToolbar.vue'
 import { useProjectPointerDrag } from '@/components/projects/useProjectPointerDrag'
 import ContextActionMenu, { type ContextAction } from '@/components/ui/ContextActionMenu.vue'
@@ -14,7 +15,7 @@ import TextsList from '@/components/documents/TextsList.vue'
 import ProjectResourceHubPage from '@/pages/ProjectResourceHubPage.vue'
 import FolderDialog from '@/components/projects/FolderDialog.vue'
 import { catalogView, type CatalogEdit } from '@/platform/web/webCatalog'
-import { sparklesOutline, addOutline, alertCircleOutline, searchOutline, refreshOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
+import { sparklesOutline, searchOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
 import { projectDaySymbols } from '@/platform/web/writingDay'
@@ -952,76 +953,60 @@ defineExpose({ busy, error, connectedUsername, refreshingProjects, projectRefres
           </label>
         </div>
         <p v-if="preferences?.failed.value" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
-        <div class="web-projects__actions">
-          <span class="results-summary" aria-live="polite">{{ t('Найдено проектов: {count}', { count: visibleProjects.length }) }}</span>
-          <button class="nf-button nf-button--quiet" type="button" :aria-label="words.refreshProjects" :disabled="cloudCatalogBusy" @click="loadCloudCatalog">
-            <IonIcon :icon="refreshOutline" aria-hidden="true" />
-          </button>
-        </div>
-        <StatePanel v-if="cloudCatalogBusy" :title="t('Загружаем проекты')"
-          :message="t('Собираем актуальные данные вашего рабочего пространства.')" loading />
-        <StatePanel v-else-if="cloudCatalogError" :title="t('Не удалось загрузить проекты')" :message="cloudCatalogError" :icon="alertCircleOutline">
-          <button class="nf-button" type="button" @click="loadCloudCatalog">{{ t('Повторить') }}</button>
-        </StatePanel>
-        <StatePanel v-else-if="!visibleProjects.length && (search.trim() || statusFilter !== 'all')"
-          :title="t('Ничего не найдено')" :message="t('Попробуйте изменить запрос или сбросить фильтры.')" :icon="searchOutline">
-          <button class="nf-button nf-button--secondary" type="button" @click="search = ''; changeFilter('all',sort)">{{ t('Сбросить фильтры') }}</button>
-        </StatePanel>
-        <StatePanel v-else-if="section === 'project' && !visibleProjects.length && !folders.length && syncMode === 3"
-          :title="t('Здесь появятся ваши истории')" :message="t('Создайте первый проект, задайте цель и начните фиксировать прогресс.')" :icon="folderOpenOutline">
-          <button class="nf-button" type="button" @click="cloudCreateError = null; planOpen = true">
-            <IonIcon :icon="addOutline" aria-hidden="true" />{{ t('Создать первый проект') }}
-          </button>
-        </StatePanel>
-        <StatePanel v-else-if="!visibleProjects.length && !folders.length" :title="words.noCloudProjects" />
-        <div v-else class="project-folders">
-          <section v-for="group in projectGroups" :key="group.id ?? 'unfiled'" class="project-folder" @dragover="draggedId && $event.preventDefault()" @drop.prevent="dropCard($event,group.id)" :data-folder-id="group.id ?? ''">
-            <header v-if="folders.length" class="project-folder__header">
-              <h2 class="project-folder__title">
-                <IonIcon :icon="folderOpenOutline" aria-hidden="true" />
-                <span>{{ group.name }}</span>
-              </h2>
-              <div v-if="group.id">
-                <button
-                  class="project-folder__toggle"
-                  type="button"
-                  :aria-label="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
-                  :title="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
-                  @click="toggleFolder(group.id)"
-                >
-                  <IonIcon :icon="isFolderCollapsed(group.id) ? chevronForwardOutline : chevronDownOutline" aria-hidden="true" />
-                </button>
-                <button type="button" @click="folderDraft = {id:group.id, name:group.name}">{{ t('Переименовать') }}</button>
-                <button type="button" class="project-folder__delete" @click="deleteFolder(folders.find((folder) => folder.id === group.id)!)">{{ t('Удалить папку') }}</button>
-              </div>
-            </header>
-            <ul v-if="!isFolderCollapsed(group.id)" class="project-grid">
-          <li v-for="{ id, card, name } in group.projects" :key="id" class="project-card"
-            :data-project-id="id" :draggable="canDrag" @dragstart="dragCard($event,id)" @dragend="draggedId = undefined"
-            @contextmenu.prevent="projectContext = { id, x: $event.clientX, y: $event.clientY }"
-            :class="[card && `project-card--${card.project.status.replaceAll(' ', '-')}`, { 'project-card--with-cover': card?.project.cover_image, 'project-card--sortable': catalog && (sort === 'manual' || folders.length) }]">
-            <button :ref="element => registerProjectTile(id, element)" type="button"
-              class="project-card__link" :class="{ 'project-card__link--with-cover': card?.project.cover_image }" :data-cloud-project-id="id" @click="openProject(id)">
-              <img v-if="card?.project.cover_image" class="project-card__cover" :src="card.project.cover_image" alt="" />
-              <ProjectCardContent v-if="card" :project="card.project" :status-label="t(card.status)" :progress="card.progress"
-                :is-overdue="card.overdue" :stage-count="card.stageCount">
-                <StreakBadge v-if="card.streak" class="project-card__streak" :length="card.streak.length"
-                  :status="card.streak.status" scope="project" compact />
-              </ProjectCardContent>
-              <span v-else class="project-card__content">
-                <strong>{{ name }}</strong>
-                <small v-if="cloudProjectMetadataError[id] === 'metadata_missing'">{{ unpublished[locale.language] }}</small>
-                <small v-else>{{ t(cloudProjectMetadataError[id] ? 'Повторить загрузку' : 'Загружаем с сервера…') }}</small>
-              </span>
-            </button>
-            <button v-if="catalog && (sort === 'manual' || folders.length)" class="project-card__drag-handle"
-              type="button" :title="t('Свободный порядок')" :aria-label="t('Свободный порядок') + ': ' + name" :disabled="catalogSaving"
-              @pointerdown.stop.prevent="startMove($event,id)" @contextmenu.stop><span aria-hidden="true">⠿</span></button>
-          </li>
-            </ul>
-            <p v-if="!isFolderCollapsed(group.id) && !group.projects.length" class="project-folder__empty">{{ t('Перетащите проект за правый верхний угол карточки или добавьте его через контекстное меню правой кнопки мыши.') }}</p>
-          </section>
-        </div>
+        <ProjectResults :count="visibleProjects.length" :loading="refreshingProjects" :error="cloudCatalogError"
+          :has-filters="!!search.trim() || statusFilter !== 'all'" :has-folders="!!folders.length"
+          :unavailable="section === 'project' && syncMode === 3 ? undefined : words.noCloudProjects"
+          @create="newProject" @reset="search = ''; changeFilter('all',sort)" @retry="loadCloudCatalog">
+          <div class="project-folders" :class="{ 'project-grid--updating': refreshingProjects }">
+            <section v-for="group in projectGroups" :key="group.id ?? 'unfiled'" class="project-folder" @dragover="draggedId && $event.preventDefault()" @drop.prevent="dropCard($event,group.id)" :data-folder-id="group.id ?? ''">
+              <header v-if="folders.length" class="project-folder__header">
+                <h2 class="project-folder__title">
+                  <IonIcon :icon="folderOpenOutline" aria-hidden="true" />
+                  <span>{{ group.name }}</span>
+                </h2>
+                <div v-if="group.id">
+                  <button
+                    class="project-folder__toggle"
+                    type="button"
+                    :aria-label="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
+                    :title="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
+                    @click="toggleFolder(group.id)"
+                  >
+                    <IonIcon :icon="isFolderCollapsed(group.id) ? chevronForwardOutline : chevronDownOutline" aria-hidden="true" />
+                  </button>
+                  <button type="button" @click="folderDraft = {id:group.id, name:group.name}">{{ t('Переименовать') }}</button>
+                  <button type="button" class="project-folder__delete" @click="deleteFolder(folders.find((folder) => folder.id === group.id)!)">{{ t('Удалить папку') }}</button>
+                </div>
+              </header>
+              <TransitionGroup v-if="!isFolderCollapsed(group.id)" tag="div" class="project-grid" :aria-label="group.name">
+                <article v-for="{ id, card, name } in group.projects" :key="id" class="project-card"
+                  :data-project-id="id" :draggable="canDrag" @dragstart="dragCard($event,id)" @dragend="draggedId = undefined"
+                  @contextmenu.prevent="projectContext = { id, x: $event.clientX, y: $event.clientY }"
+                  :class="[card && `project-card--${card.project.status.replaceAll(' ', '-')}`, { 'project-card--with-cover': card?.project.cover_image, 'project-card--sortable': catalog && (sort === 'manual' || folders.length) }]">
+                  <button :ref="element => registerProjectTile(id, element)" type="button"
+                    class="project-card__link" :class="{ 'project-card__link--with-cover': card?.project.cover_image }" :data-cloud-project-id="id"
+                    :aria-label="t('Открыть проект') + ': ' + name" @click="openProject(id)">
+                    <img v-if="card?.project.cover_image" class="project-card__cover" :src="card.project.cover_image" alt="" />
+                    <ProjectCardContent v-if="card" :project="card.project" :status-label="t(card.status)" :progress="card.progress"
+                      :is-overdue="card.overdue" :stage-count="card.stageCount">
+                      <StreakBadge v-if="card.streak" class="project-card__streak" :length="card.streak.length"
+                        :status="card.streak.status" scope="project" compact />
+                    </ProjectCardContent>
+                    <span v-else class="project-card__content">
+                      <strong>{{ name }}</strong>
+                      <small v-if="cloudProjectMetadataError[id] === 'metadata_missing'">{{ unpublished[locale.language] }}</small>
+                      <small v-else>{{ t(cloudProjectMetadataError[id] ? 'Повторить загрузку' : 'Загружаем с сервера…') }}</small>
+                    </span>
+                  </button>
+                  <button v-if="catalog && (sort === 'manual' || folders.length)" class="project-card__drag-handle"
+                    type="button" :title="t('Свободный порядок')" :aria-label="t('Свободный порядок') + ': ' + name" :disabled="catalogSaving"
+                    @pointerdown.stop.prevent="startMove($event,id)" @contextmenu.stop><span aria-hidden="true">⠿</span></button>
+                </article>
+              </TransitionGroup>
+              <p v-if="!isFolderCollapsed(group.id) && !group.projects.length" class="project-folder__empty">{{ t('Перетащите проект за правый верхний угол карточки или добавьте его через контекстное меню правой кнопки мыши.') }}</p>
+            </section>
+          </div>
+        </ProjectResults>
         <p v-if="catalogFailure" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
         <FolderDialog :api-error="catalogFailure ? t('Не удалось сохранить изменения.') : ''" :open="!!folderDraft" :initial-name="folderDraft?.name" :submitting="catalogSaving"
           @close="folderDraft = null" @submit="folderDraft && writeCatalog({kind:'folder', id:folderDraft.id, name:$event})" />
@@ -1096,21 +1081,17 @@ defineExpose({ busy, error, connectedUsername, refreshingProjects, projectRefres
 .browser-cloud-account__catalog h3, .browser-cloud-account__catalog p { margin: 0; }
 .web-projects.game-workspace { align-content: start; }
 .web-projects { grid-template-columns: minmax(0, 1fr); display: grid; gap: var(--nf-space-4); }
-.web-projects__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); min-width: 0; }
 .web-projects__resources { flex: 0 0 100%; min-width: 0; }
 .web-projects__detail { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .web-projects__catalog, .web-projects__detail { flex-basis: 100%; display: grid; justify-items: start; gap: var(--nf-space-4); }
 .web-projects__detail :deep([data-testid="cloud-project-read"]:not(.detail-workspace)) { width: 100%; }
 .web-summaries { width: 100%; }
 .web-projects__catalog .project-toolbar { width: 100%; }
-.projects-workspace, .projects-workspace .web-projects__catalog { gap: 0; }
-.projects-workspace .web-projects__catalog { grid-template-columns: minmax(0, 1fr); }
+.projects-workspace, .projects-workspace .web-projects__catalog { display: block; }
 @media (max-width: 48rem) {
   .web-projects.projects-workspace { padding-top: calc(4rem + env(safe-area-inset-top)); }
 }
 .projects-workspace .project-folders { justify-self: stretch; min-width: 0; }
-.projects-workspace .results-summary + button { min-height: 0; padding: 0; }
-.web-projects__catalog .project-grid { width: 100%; list-style: none; margin: 0; padding: 0; }
 .web-projects__catalog .project-card__link { width: 100%; height: 100%; padding: 0; background: transparent; text-align: start; border: 0; cursor: pointer; }
 .web-projects__catalog > small { margin-top: 1rem; }
 [role="alert"] { color: var(--ion-color-danger); }

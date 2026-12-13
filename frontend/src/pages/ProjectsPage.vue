@@ -12,19 +12,16 @@ import {
   onIonViewWillLeave,
 } from '@ionic/vue'
 import {
-  addOutline,
-  alertCircleOutline,
   chevronDownOutline,
   chevronForwardOutline,
   folderOpenOutline,
-  searchOutline,
 } from 'ionicons/icons'
 
 import ProjectCard from '@/components/projects/ProjectCard.vue'
 import ProjectCreateDialog from '@/components/projects/ProjectCreateDialog.vue'
 import FolderDialog from '@/components/projects/FolderDialog.vue'
 import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
-import StatePanel from '@/components/ui/StatePanel.vue'
+import ProjectResults from '@/components/projects/ProjectResults.vue'
 import ContextActionMenu, { type ContextAction } from '@/components/ui/ContextActionMenu.vue'
 import { projectsApi } from '@/api/projects'
 import { apiErrorMessage } from '@/api/client'
@@ -141,11 +138,6 @@ function toggleFolder(folderId: string): void {
   else next.add(folderId)
   collapsedFolderIds.value = next
 }
-
-const resultSummary = computed(() => {
-  if (store.loading || store.error) return ''
-  return t('Найдено проектов: {count}', { count: store.projectCount })
-})
 
 function currentListQuery() {
   return {
@@ -632,96 +624,56 @@ onBeforeUnmount(() => {
 
         <ProjectToolbar v-model:search="search" v-model:status="status" v-model:sort="sort" />
 
-        <p class="results-summary" aria-live="polite">{{ resultSummary }}</p>
-
-        <StatePanel
-          v-if="store.loading && store.projects.length === 0"
-          :title="t('Загружаем проекты')"
-          :message="t('Собираем актуальные данные вашего рабочего пространства.')"
-          loading
-        />
-
-        <StatePanel
-          v-else-if="store.error"
-          :title="t('Не удалось загрузить проекты')"
-          :message="store.error"
-          :icon="alertCircleOutline"
-        >
-          <button class="nf-button" type="button" @click="loadProjects">
-            {{ t('Повторить') }}
-          </button>
-        </StatePanel>
-
-        <StatePanel
-          v-else-if="store.projects.length === 0 && hasFilters"
-          :title="t('Ничего не найдено')"
-          :message="t('Попробуйте изменить запрос или сбросить фильтры.')"
-          :icon="searchOutline"
-        >
-          <button class="nf-button nf-button--secondary" type="button" @click="clearFilters">
-            {{ t('Сбросить фильтры') }}
-          </button>
-        </StatePanel>
-
-        <StatePanel
-          v-else-if="store.projects.length === 0"
-          :title="t('Здесь появятся ваши истории')"
-          :message="t('Создайте первый проект, задайте цель и начните фиксировать прогресс.')"
-          :icon="folderOpenOutline"
-        >
-          <button class="nf-button" type="button" @click="openCreateDialog">
-            <IonIcon :icon="addOutline" aria-hidden="true" />
-            {{ t('Создать первый проект') }}
-          </button>
-        </StatePanel>
-
-        <div v-else class="project-folders" :class="{ 'project-grid--updating': store.loading }">
-          <section
-            v-for="group in projectGroups"
-            :key="group.id ?? 'unfiled'"
-            class="project-folder"
-            :data-folder-id="group.id ?? ''"
-            @dragover="canDragProjects && $event.preventDefault()"
-            @drop.prevent="dropProjectIntoFolder($event, group.id)"
-          >
-            <header v-if="folders.length" class="project-folder__header">
-              <h2 class="project-folder__title">
-                <IonIcon :icon="folderOpenOutline" aria-hidden="true" />
-                <span>{{ group.name }}</span>
-              </h2>
-              <div v-if="group.id">
-                <button
-                  class="project-folder__toggle"
-                  type="button"
-                  :aria-label="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
-                  :title="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
-                  @click="toggleFolder(group.id)"
-                >
-                  <IonIcon :icon="isFolderCollapsed(group.id) ? chevronForwardOutline : chevronDownOutline" aria-hidden="true" />
-                </button>
-                <button type="button" @click="openRenameFolderDialog(folders.find((folder) => folder.id === group.id)!)">{{ t('Переименовать') }}</button>
-                <button type="button" class="project-folder__delete" @click="deleteFolder(folders.find((folder) => folder.id === group.id)!)">{{ t('Удалить папку') }}</button>
-              </div>
-            </header>
-            <TransitionGroup v-if="!isFolderCollapsed(group.id)" tag="div" class="project-grid" :aria-label="group.name">
-              <ProjectCard
-                v-for="project in group.projects"
-                :key="`${project.id}:${cardVersions[project.id] ?? 0}`"
-                :project="project"
-                :streaks-enabled="streaksEnabled"
-                :draggable="canDragProjects"
-                :show-drag-handle="canDragProjects"
-                @context="openProjectContext"
-                @dragstart="startProjectDrag"
-                @dragend="draggedProjectId = null"
-                @pointerdown="startProjectPointer"
-                @dragover.prevent
-                @drop.stop.prevent="dropProject($event, project, group.id)"
-              />
-            </TransitionGroup>
-            <p v-if="!isFolderCollapsed(group.id) && !group.projects.length" class="project-folder__empty">{{ t('Перетащите проект за правый верхний угол карточки или добавьте его через контекстное меню правой кнопки мыши.') }}</p>
-          </section>
-        </div>
+        <ProjectResults :count="store.projectCount" :loading="store.loading" :error="store.error"
+          :has-filters="hasFilters" @create="openCreateDialog" @reset="clearFilters" @retry="loadProjects">
+          <div class="project-folders" :class="{ 'project-grid--updating': store.loading }">
+            <section
+              v-for="group in projectGroups"
+              :key="group.id ?? 'unfiled'"
+              class="project-folder"
+              :data-folder-id="group.id ?? ''"
+              @dragover="canDragProjects && $event.preventDefault()"
+              @drop.prevent="dropProjectIntoFolder($event, group.id)"
+            >
+              <header v-if="folders.length" class="project-folder__header">
+                <h2 class="project-folder__title">
+                  <IonIcon :icon="folderOpenOutline" aria-hidden="true" />
+                  <span>{{ group.name }}</span>
+                </h2>
+                <div v-if="group.id">
+                  <button
+                    class="project-folder__toggle"
+                    type="button"
+                    :aria-label="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
+                    :title="isFolderCollapsed(group.id) ? t('Развернуть папку') : t('Свернуть папку')"
+                    @click="toggleFolder(group.id)"
+                  >
+                    <IonIcon :icon="isFolderCollapsed(group.id) ? chevronForwardOutline : chevronDownOutline" aria-hidden="true" />
+                  </button>
+                  <button type="button" @click="openRenameFolderDialog(folders.find((folder) => folder.id === group.id)!)">{{ t('Переименовать') }}</button>
+                  <button type="button" class="project-folder__delete" @click="deleteFolder(folders.find((folder) => folder.id === group.id)!)">{{ t('Удалить папку') }}</button>
+                </div>
+              </header>
+              <TransitionGroup v-if="!isFolderCollapsed(group.id)" tag="div" class="project-grid" :aria-label="group.name">
+                <ProjectCard
+                  v-for="project in group.projects"
+                  :key="`${project.id}:${cardVersions[project.id] ?? 0}`"
+                  :project="project"
+                  :streaks-enabled="streaksEnabled"
+                  :draggable="canDragProjects"
+                  :show-drag-handle="canDragProjects"
+                  @context="openProjectContext"
+                  @dragstart="startProjectDrag"
+                  @dragend="draggedProjectId = null"
+                  @pointerdown="startProjectPointer"
+                  @dragover.prevent
+                  @drop.stop.prevent="dropProject($event, project, group.id)"
+                />
+              </TransitionGroup>
+              <p v-if="!isFolderCollapsed(group.id) && !group.projects.length" class="project-folder__empty">{{ t('Перетащите проект за правый верхний угол карточки или добавьте его через контекстное меню правой кнопки мыши.') }}</p>
+            </section>
+          </div>
+        </ProjectResults>
       </div>
     </IonContent>
 
@@ -758,13 +710,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .projects-content {
   --background: var(--nf-color-canvas);
-}
-
-.project-card--sortable { user-select: none; }
-
-.project-grid--updating {
-  opacity: 0.58;
-  pointer-events: none;
 }
 
 .project-mixed-grid {
