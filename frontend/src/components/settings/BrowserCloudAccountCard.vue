@@ -112,6 +112,7 @@ const cloudProjectMetadata = ref<Record<string, CloudProjectMetadata | null>>({}
 const cloudProjectMetadataLoading = ref<Record<string, boolean>>({})
 const cloudProjectMetadataError = ref<Record<string, string>>({})
 const selectedCloudProject = ref<string | null>(null)
+const projectOpen = computed(() => !!selectedCloudProject.value)
 const projectTiles = new Map<string, HTMLButtonElement>()
 
 function registerProjectTile(id: string, element: unknown): void {
@@ -448,7 +449,7 @@ async function newProject() {
   cloudCreateError.value = null
   planOpen.value = true
 }
-defineExpose({ busy, error, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource })
+defineExpose({ busy, error, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 const cloudCatalogOpen = ref(false)
 const cloudCatalogBusy = ref(false)
 const cloudCatalogError = ref<string | null>(null)

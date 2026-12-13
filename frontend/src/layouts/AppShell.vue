@@ -38,7 +38,7 @@ import type { GameState } from '@/types/game'
 
 const CloudSettings = defineAsyncComponent(() => import('@/pages/SettingsPage.vue'))
 const cloudSettings = inject(webSettingsKey,null)
-const props = defineProps<{ cloudWorkspace?: boolean; locked?: boolean; projectResource?: boolean; cloudStreak?: GlobalStreakSummary | null }>()
+const props = defineProps<{ cloudWorkspace?: boolean; locked?: boolean; projectResource?: boolean; projectOpen?: boolean; cloudStreak?: GlobalStreakSummary | null }>()
 const emit = defineEmits<{ cloudNavigate: [home: string]; newProject: [] }>()
 const { online } = useNetworkStatus()
 const route = useRoute()
@@ -111,7 +111,7 @@ const sidebarToggleLabel = computed(() => (
 ))
 const activeCloudPath = computed(() => props.projectResource ? '/cloud' : route.fullPath)
 const sidebarStreak = computed(() => props.cloudWorkspace
-  ? (route.query.section ? props.cloudStreak : null)
+  ? (route.query.section || props.projectOpen ? props.cloudStreak : null)
   : (route.name === 'projects' ? null : globalStreak.value))
 
 async function toggleSidebar(): Promise<void> {

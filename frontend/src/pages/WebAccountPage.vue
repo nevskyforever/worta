@@ -64,7 +64,7 @@ function syncRoute(status: typeof session.status): void {
 </script>
 
 <template>
-  <AppShell cloud-workspace :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @cloud-navigate="navigate" @new-project="accountCard?.newProject()">
+  <AppShell cloud-workspace :project-open="accountCard?.projectOpen" :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @cloud-navigate="navigate" @new-project="accountCard?.newProject()">
     <template #account>
       <section v-if="accountCard" aria-labelledby="web-account-heading">
         <h2 id="web-account-heading">{{ t('Зашифрованное рабочее пространство') }}</h2>

@@ -597,9 +597,13 @@ try {
     assert.equal(await metrics.nth(11).innerText(), '0')
     assert.ok(Number(await metrics.nth(12).innerText()) >= 1)
     assert.equal(rejected, 409)
+    await page.locator('.sidebar-global-streak strong').filter({hasText:'1'}).waitFor()
     await record('2100', 2, 1)
     const toggleGame = async enabled => {
       await page.locator('a[href="/cloud?section=settings"]:visible').first().click()
+      // Earned rewards can cover the switch until dismissed.
+      const notices = page.locator('.notification-stack .notification--success button')
+      while (await notices.count()) await notices.first().click()
       await page.locator('#settings-game-mode').setChecked(enabled)
       await page.locator('.settings-actions button').click()
       await page.locator('.settings-message[role=status]').waitFor()
@@ -756,7 +760,32 @@ try {
     assert.equal(await row.locator('.negative-value').innerText(), '-5')
     assert.equal(await row.locator('td').nth(2).innerText(), '0')
     await fresh.locator('[data-panel="texts"]').click()
-    assert.equal((await fresh.locator('.tiptap').innerText()).trim(), '')
+    const reopened = fresh.locator('.tiptap')
+    assert.equal((await reopened.innerText()).trim(), '')
+    await reopened.click()
+    const draft = 'Длинная рукопись. '.repeat(400)
+    await page.keyboard.insertText(draft)
+    await fresh.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForFunction(() => window.getSelection()?.anchorOffset > 1000)
+    const caret = await page.evaluate(() => window.getSelection().anchorOffset)
+    const viewport = fresh.locator('.nf-document-editor__viewport')
+    const scroll = await viewport.evaluate(el => { el.scrollTop = 353; return el.scrollTop })
+    assert.ok(scroll > 300)
+    await page.keyboard.press('Escape')
+    await fresh.locator('[data-panel="texts"]').click()
+    await reopened.waitFor()
+    await page.waitForFunction(({scroll, caret}) => {
+      const current = document.querySelector('.nf-document-editor__viewport')
+      return current && Math.abs(current.scrollTop - scroll) < 2 && window.getSelection()?.anchorOffset === caret
+    }, {scroll, caret}, { timeout: 4000 }).catch(async cause => {
+      throw new Error(JSON.stringify({scroll, caret, actualScroll: await viewport.evaluate(el => el.scrollTop),
+        actualCaret:await page.evaluate(() => window.getSelection()?.anchorOffset)}), {cause})
+    })
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('Backspace')
+    await fresh.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
+    assert.equal((await reopened.innerText()).trim(), '')
   } else if (fixture.progressRoundtrip) {
     let { card, id } = await createProject()
     await card.locator(`[data-cloud-project-id="${id}"]`).click({button:'right'})

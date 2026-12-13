@@ -32,7 +32,7 @@ const previous = views?.get(viewKey)
 const zoom = ref(previous?.zoom ?? 100)
 const typewriter = ref(previous?.typewriterMode ?? false)
 const editor = shallowRef<InstanceType<typeof NFDocumentEditor> | null>(null)
-if (previous) watch(() => editor.value?.getEditor(), async instance => {
+if (previous) watch(() => editor.value?.getEditor() ?? null, async instance => {
   if (!instance) return
   await nextTick()
   if (disposed) return
@@ -41,10 +41,18 @@ if (previous) watch(() => editor.value?.getEditor(), async instance => {
   // back from the toolbar when the user has already pressed Shift+Tab.
   if (disposed || instance.isDestroyed) return
   instance.view.focus()
-  requestAnimationFrame(() => requestAnimationFrame(() => {
+  // The scaled page grows after the editor's ResizeObserver measures the text.
+  // Wait for that layout before assigning scrollTop, which otherwise clamps to zero.
+  const restore = (remaining: number) => {
     const viewport = editor.value?.getScrollContainer()
-    if (viewport) viewport.scrollTop = previous.scrollTop
-  }))
+    if (disposed || !viewport || instance.isDestroyed || revision !== 0) return
+    if (remaining > 0 && viewport.scrollHeight - viewport.clientHeight < previous.scrollTop) {
+      requestAnimationFrame(() => restore(remaining - 1))
+      return
+    }
+    viewport.scrollTop = previous.scrollTop
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => restore(8)))
 }, { flush: 'post', once: true })
 const content = ref(props.initial.content as TiptapDocument)
 const symbols = computed(() => countTextSymbols(content.value))
