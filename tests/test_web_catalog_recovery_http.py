@@ -198,6 +198,14 @@ def test_web_created_empty_project_reopens_in_fresh_browser(cloud_client, tmp_pa
 
 
 @pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_web_shop_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
+    client, engine = cloud_client
+    create_user(engine)
+    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
+    run_browser(client, tmp_path, {"webCreate": True, "shopRoundtrip": True, "expectedProjectName": "Магазин"})
+
+
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
 def test_web_progress_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
     from dataclasses import replace
     client, engine = cloud_client
@@ -287,7 +295,10 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert [row['event']['entity_type'] for row in page] == ['project_metadata', 'map', 'map']
     else:
         assert [row['event']['entity_type'] for row in page] == [
-            'project_metadata', 'project_metadata', 'stage', 'stage_order', 'document', 'map', 'note', 'note']
+            'project_metadata', 'project_metadata', 'stage', 'stage_order', 'document', 'map', 'note', 'note', 'note']
+        # The shared NotesPage creates an empty note before opening the editor.
+        assert len({row['event']['entity_id'] for row in page[6:]}) == 1
+        assert [row['event']['revision'] for row in page[6:]] == [1, 2, 3]
     project = page[0]['event']['project_id']
 
     def bridge(action, step, **kwargs):

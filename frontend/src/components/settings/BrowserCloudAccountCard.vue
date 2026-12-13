@@ -8,6 +8,7 @@ import ContextActionMenu, { type ContextAction } from '@/components/ui/ContextAc
 import { IonIcon } from '@ionic/vue'
 import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
 import { todayIsoDate } from '@/utils/projectPlanning'
+import GameHeader from '@/components/game/GameHeader.vue'
 import TextsList from '@/components/documents/TextsList.vue'
 import ProjectResourceHubPage from '@/pages/ProjectResourceHubPage.vue'
 import FolderDialog from '@/components/projects/FolderDialog.vue'
@@ -163,14 +164,6 @@ const todaySymbols = computed(() => {
   }
   return Number(total) / 1e6
 })
-const sectionTitles = { project: 'Проекты', texts: 'Тексты', notes: 'Заметки проектов', maps: 'Карты проектов', game: 'Игровой режим' }
-const descriptions = {
-  project: 'Следите за рукописями, целями и ритмом работы в одном месте.',
-  maps: 'Выберите проект, чтобы открыть и редактировать его карту.',
-  notes: 'Выберите проект, чтобы открыть и редактировать его заметки.',
-  game: 'Развивайте писательский ритм, а все награды доверяйте правилам worta.',
-  texts: '',
-}
 const initialDocument = ref<string>()
 const search = ref('')
 const statusFilter = ref<ProjectStatus | 'all'>('all')
@@ -780,17 +773,14 @@ watch(status, next => {
 </script>
 
 <template>
-  <section :class="workspacePage && !selectedCloudProject && section === 'project' ? 'web-projects projects-workspace' : workspacePage ? 'web-projects' : 'settings-card'" :aria-label="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? t('Проект') : undefined" :aria-labelledby="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
+  <section :class="workspacePage && !selectedCloudProject && section === 'project' ? 'web-projects projects-workspace' : workspacePage ? (section === 'game' ? 'web-projects game-workspace' : 'web-projects') : 'settings-card'" :aria-label="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? t('Проект') : undefined" :aria-labelledby="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
     <ProjectsHeader v-if="workspacePage && !selectedCloudProject && section === 'project'" heading-id="browser-cloud-account-title"
       :allow-create="status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
       :allow-folder="!!catalog" :saving-folder="catalogSaving" @create="newProject"
       @folder="folderDraft = {id:newFolderId(), name:''}" />
-    <div v-else-if="!resourceKind && section !== 'texts' && (!workspacePage || !selectedCloudProject || section === 'game')" :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
-      <div>
-        <p v-if="workspacePage" class="workspace-eyebrow">{{ t(section === 'game' ? 'Творческая мотивация' : 'Рабочее пространство') }}</p>
-        <h2 id="browser-cloud-account-title">{{ t(workspacePage ? sectionTitles[section ?? 'project'] : 'Зашифрованное рабочее пространство') }}</h2>
-        <p v-if="workspacePage && !selectedCloudProject && descriptions[section ?? 'project']" class="workspace-intro">{{ t(descriptions[section ?? 'project']) }}</p>
-      </div>
+    <GameHeader v-else-if="workspacePage && section === 'game'" heading-id="browser-cloud-account-title" />
+    <div v-else-if="!workspacePage" class="settings-card__heading">
+      <div><h2 id="browser-cloud-account-title">{{ t('Зашифрованное рабочее пространство') }}</h2></div>
       <p v-if="!props.session">{{ t('Веб-приложение') }} · {{ words.cloudProjects }}</p>
     </div>
     <p :data-status="status" :hidden="workspacePage && status === 'unlocked'" aria-live="polite">
@@ -1010,6 +1000,7 @@ watch(status, next => {
   </section>
 </template>
 
+<style scoped src="@/components/game/game-workspace.css"></style>
 <style scoped src="@/components/projects/project-folders.css"></style>
 <style scoped src="@/components/projects/project-card.css"></style>
 <style scoped src="@/components/projects/project-catalog.css"></style>
@@ -1025,12 +1016,8 @@ watch(status, next => {
 .browser-cloud-account__catalog-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .browser-cloud-account__catalog h3, .browser-cloud-account__catalog p { margin: 0; }
 .web-projects__detail.opened-project { max-width: 68rem; min-width: 0; margin-inline: auto; gap: var(--nf-space-5); }
+.web-projects.game-workspace { align-content: start; }
 .web-projects { grid-template-columns: minmax(0, 1fr); display: grid; gap: var(--nf-space-4); }
-.web-projects__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--nf-space-3); }
-.web-projects__header h2 { margin: 0; font: 700 clamp(2rem, 4vw, 2.8rem)/1.15 var(--nf-font-serif); }
-.workspace-eyebrow { margin: 0 0 .5rem; color: var(--nf-color-accent); font-size: .75rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
-.workspace-intro { margin: .75rem 0 0; color: var(--nf-color-text-muted); }
-.web-projects__header .nf-button--text { font-size: .875rem; }
 .web-projects__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nf-space-2); min-width: 0; }
 .web-projects__resources { flex: 0 0 100%; min-width: 0; }
 .web-projects__detail { grid-template-columns: minmax(0, 1fr); }

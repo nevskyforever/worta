@@ -36,4 +36,12 @@ function maximumReached(line: CartLine): boolean {
 
 <style scoped>
 .shopping-cart { position: fixed; z-index: 20; right: 1.25rem; bottom: 1.25rem; width: min(27rem, calc(100% - 2.5rem)); overflow: hidden; border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-xl, 1.5rem); background: var(--nf-color-surface-raised); box-shadow: var(--nf-shadow-card); }.shopping-cart__summary { width: 100%; display: flex; justify-content: space-between; gap: .75rem; padding: 1rem 1.25rem; border: 0; background: var(--nf-color-surface-raised); color: inherit; cursor: pointer; }.shopping-cart__content { padding: 0 1.25rem 1.25rem; }.shopping-cart ul { max-height: 12rem; margin: 0; padding: 0; overflow: auto; list-style: none; }.shopping-cart li { display: flex; justify-content: space-between; gap: .5rem; padding: .65rem 0; border-top: 1px solid var(--nf-color-border); }.shopping-cart li div { display: flex; gap: .35rem; align-items: center; }.shopping-cart li button { min-width: 1.7rem; border: 1px solid var(--nf-color-border); border-radius: .4rem; background: transparent; color: inherit; cursor: pointer; }.shopping-cart__shortfall { color: var(--ion-color-warning, #cc8613); }.shopping-cart label { display: grid; gap: .3rem; color: var(--nf-color-text-muted); }.shopping-cart input { max-width: 8rem; }.shopping-cart__actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+@media (max-width: 61.99rem) {
+  .shopping-cart {
+    bottom: calc(4.5rem + env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 5.5rem - env(safe-area-inset-bottom) - env(safe-area-inset-top));
+    overflow: auto;
+  }
+  .shopping-cart__actions, .shopping-cart li { flex-wrap: wrap; }
+}
 </style>

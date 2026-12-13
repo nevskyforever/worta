@@ -74,6 +74,13 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
   pointer-events: none;
 }
 
+:global(body:has(.shopping-cart) .notification-stack) {
+  top: max(var(--nf-space-4), env(safe-area-inset-top));
+  bottom: auto;
+  left: var(--nf-space-4);
+  right: auto;
+}
+
 .notification {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

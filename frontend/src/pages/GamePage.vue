@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { readSavedGameTab, saveGameTab } from '@/components/game/gameTab'
+import GameHeader from '@/components/game/GameHeader.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonContent, IonPage, onIonViewWillEnter } from '@ionic/vue'
 import { alertCircleOutline, sparklesOutline } from 'ionicons/icons'
@@ -51,7 +53,6 @@ const state = ref<GameState | null>(null)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-import { readSavedGameTab, saveGameTab } from '@/components/game/gameTab'
 const savedGameTab = readSavedGameTab()
 const tab = ref<GameTab>([
   'overview', 'sessions', 'challenges', 'inventory', 'shop', 'growth', 'cabinet', 'awards', 'bank',
@@ -522,15 +523,7 @@ onBeforeUnmount(() => {
           @clear="cartLines = []"
           @checkout="checkoutCart"
         />
-        <header class="page-header">
-          <div>
-            <p class="page-eyebrow">{{ t('Творческая мотивация') }}</p>
-            <h1>{{ t('Игровой режим') }}</h1>
-            <p class="page-introduction">
-              {{ t('Развивайте писательский ритм, а все награды доверяйте правилам nfprogress.').replace(/nfprogress/gi, 'worta') }}
-            </p>
-          </div>
-        </header>
+        <GameHeader />
 
         <StatePanel
           v-if="loading && !state"
@@ -683,51 +676,11 @@ onBeforeUnmount(() => {
   </IonPage>
 </template>
 
+<style scoped src="@/components/game/game-workspace.css"></style>
 <style scoped src="@/components/game/game-tabs.css"></style>
 <style scoped>
 .game-content {
   --background: var(--nf-color-canvas);
-}
-
-.game-workspace {
-  width: min(100%, 94rem);
-  min-height: 100%;
-  margin: 0 auto;
-  padding: calc(var(--nf-space-7) + env(safe-area-inset-top)) clamp(1rem, 3vw, 3.5rem)
-    calc(var(--nf-space-7) + env(safe-area-inset-bottom));
-}
-
-.page-header {
-  display: flex;
-  gap: var(--nf-space-5);
-  align-items: flex-end;
-  justify-content: space-between;
-}
-
-.page-eyebrow {
-  margin: 0 0 var(--nf-space-2);
-  color: var(--nf-color-accent);
-  font-size: 0.75rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.page-header h1 {
-  margin: 0;
-  color: var(--nf-color-text);
-  font-family: var(--nf-font-serif);
-  font-size: clamp(1.8rem, 3.5vw, 2.75rem);
-  font-weight: 650;
-  letter-spacing: -0.04em;
-}
-
-.page-introduction {
-  max-width: 47rem;
-  margin: var(--nf-space-3) 0 0;
-  color: var(--nf-color-text-muted);
-  font-size: clamp(1rem, 2vw, 1.1rem);
-  line-height: 1.6;
 }
 
 .command-feedback {
@@ -765,19 +718,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 44rem) {
-  .game-workspace {
-    padding-top: calc(var(--nf-space-5) + env(safe-area-inset-top));
-  }
-
-  .page-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .page-header .nf-button {
-    width: 100%;
-  }
-
   .game-tabs {
     width: auto;
     max-width: none;

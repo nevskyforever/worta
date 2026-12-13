@@ -20,9 +20,7 @@ import type { StageEdit } from '@/platform/web/stageAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
-import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
-import type { ShopCatalog } from '@/types/game'
-import { shopCatalog, shopOffer } from '@/platform/web/onlineGame'
+import BrowserGameShop from './BrowserGameShop.vue'
 import { readSavedGameTab, saveGameTab } from '@/components/game/gameTab'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
@@ -257,18 +255,6 @@ function displayWebProject(read: BrowserCloudProjectRead) {
     project: { ...metadata, id: read.projectId, created_at: null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
-const shop = computed<ShopCatalog>(() => {
-  const state = result.value?.game?.state
-  const offers = state ? shopCatalog.map((_, index) => shopOffer(state, index)) : []
-  const categories = [...new Set(offers.map(item => item.category))].map(category => ({
-    name: category, key: category, items: offers.filter(item => item.category === category).map(item => ({
-      id: String(item.index), key: item.name, name: item.name, category, count: item.count, level: item.level,
-      description: null, price: item.buy, sell_price: item.sell, buy: true, can_buy: item.canBuy,
-      maximum_quantity: shopCatalog[item.index]![4], sellable: true, usable: false,
-    })),
-  }))
-  return { categories, custom_awards: { items: [] } }
-})
 const gameWritable = ref(false)
 const tradeFailed = ref(false)
 const writable = ref({ stage: false, document: false, map: false, note: false })
@@ -511,6 +497,7 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'start', quantit
     if (signal.aborted || props.session.status !== 'unlocked') return
     displayWebProject(updated)
     emit('updated', updated)
+    return true
   } catch {
     if (!signal.aborted) tradeFailed.value = true
   } finally { publishing.value = false }
@@ -861,23 +848,13 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         </nav>
         <div :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
           :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
-        <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab" />
-        <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
-        <section v-if="gameWritable && result?.game && recovery.accountGame && (showProject || gameTab === 'shop')" class="cloud-reader__panel" data-testid="game-shop">
-          <p v-if="tradeFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}
-            <button type="button" class="nf-button" @click="openRecovery">{{ t('Обновить') }}</button>
-          </p>
-          <InventoryShopPanel :shop="shop" :inventory="shop" :busy="publishing" view="shop" :can-open-credit="false">
-            <template #actions="{ item, quantity }">
-              <button type="button" class="nf-button"
-                :disabled="tradeFailed || publishing || !!editing || !item.can_buy || item.count + quantity > (item.maximum_quantity ?? Infinity) || Math.round(item.price! * quantity * 10) > Number(recovery.accountGame!.coins) * 10"
-                @click="tradeItem(Number(item.id), 'buy', quantity)">{{ t('Купить') }}</button>
-              <button type="button" class="nf-button nf-button--secondary" :disabled="tradeFailed || publishing || !!editing || item.count < quantity"
-                @click="tradeItem(Number(item.id), 'sell', quantity)">{{ t('Продать') }} · {{ locale.formatNumber(item.sell_price!, 2) }}</button>
-            </template>
-          </InventoryShopPanel>
-        </section>
-        <BrowserProjectGameRead v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
+          <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
+            :interactive-inventory="!!(gameWritable && result?.game && !showProject)" />
+          <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
+          <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"
+            :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
+            :failed="tradeFailed" :trade="tradeItem" @refresh="openRecovery" />
+          <BrowserProjectGameRead v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>
       </template>
       <template v-if="showProject && !workspace">

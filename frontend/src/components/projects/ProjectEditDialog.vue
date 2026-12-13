@@ -76,6 +76,8 @@ const canRecalculatePlan = computed(() => {
     ) < 0.000001
 })
 
+const coverEdited = ref(false)
+
 function fill(): void {
   const project = props.project
   form.name = project.name
@@ -94,6 +96,7 @@ function fill(): void {
   form.autoFreeze = project.auto_freeze ?? true
   form.combineStageMindmaps = project.combine_stage_mindmaps
   form.recalculatePlan = false
+  coverEdited.value = false
   form.coverImage = project.cover_image
   form.workMethod = project.work_method
   validationErrors.value = []
@@ -290,6 +293,12 @@ watch(
   { immediate: true },
 )
 
+// A verified cover can arrive after the dialog opens. Only update the
+// untouched thumbnail, never reset other fields or undo a removal.
+watch(() => props.project.cover_image, image => {
+  if (props.open && props.cloudPlan && !coverEdited.value) form.coverImage = image
+})
+
 watch(() => form.deadline, (deadline) => {
   if (deadline) form.noDeadline = false
   updateDailyGoal()
@@ -347,6 +356,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
         </label>
         <ProjectCoverEditor
           v-model="form.coverImage"
+          @update:model-value="coverEdited = true"
           workspace-wide
           :disabled="submitting"
         />

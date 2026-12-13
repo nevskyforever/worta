@@ -12,6 +12,7 @@ const props = defineProps<{
   readOnly?: boolean
   view: 'inventory' | 'shop'
   canOpenCredit: boolean
+  hideFreeze?: boolean
   initialInventoryCategory?: string
 }>()
 
@@ -180,7 +181,7 @@ function canPurchase(item: GameItem): boolean {
             {{ t('Использовать') }}
           </button>
           <button
-            v-if="view === 'inventory' && isFreeze(item)"
+            v-if="view === 'inventory' && !hideFreeze && isFreeze(item)"
             class="nf-button"
             type="button"
             :disabled="busy || item.count < 1"

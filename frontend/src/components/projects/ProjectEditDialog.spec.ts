@@ -94,6 +94,21 @@ describe('ProjectEditDialog', () => {
     expect(wrapper.emitted('submit')?.[0]?.[0]).not.toHaveProperty('recalculate_plan')
   })
 
+  it('loads a late cloud cover without clearing edits or replacing a chosen cover', async () => {
+    const project = projectFixture({ cover_image: null })
+    const wrapper = mount(ProjectEditDialog, {
+      props: { open: true, cloudPlan: true, project },
+      global: { plugins: [createPinia()], stubs: ionicStubs },
+    })
+    await wrapper.get('#edit-project-name').setValue('Draft')
+    await wrapper.setProps({ project: { ...project, cover_image: 'verified.jpg' } })
+    expect(wrapper.get('.cover-editor__thumbnail').attributes('src')).toBe('verified.jpg')
+    expect((wrapper.get('#edit-project-name').element as HTMLInputElement).value).toBe('Draft')
+    await wrapper.get('.cover-editor__remove').trigger('click')
+    await wrapper.setProps({ project: { ...project, cover_image: 'late.jpg' } })
+    expect(wrapper.find('.cover-editor__thumbnail').exists()).toBe(false)
+  })
+
   it('keeps the cover control across both columns of the edit form', () => {
     const wrapper = mount(ProjectEditDialog, {
       props: { open: true, project: projectFixture() },
