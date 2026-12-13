@@ -154,7 +154,7 @@ const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDat
 const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode !== false)
 const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const globalStreak = computed(() => {
-  const streak = gameSource.value && cloudProjectMetadata.value[gameSource.value]?.game?.state.global_streak
+  const streak = (gameSource.value ? cloudProjectMetadata.value[gameSource.value] : emptyCatalog.value)?.game?.state.global_streak
   if (!streak) return null
   return { enabled: streakEnabled.value && streak.enabled, ...streakView(streak, planningDay.value) }
 })
@@ -929,8 +929,8 @@ defineExpose({ busy, error, connectedUsername, refreshingProjects, projectRefres
           @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-edit-cursor="initialEditCursor" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
-        <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
-        <BrowserCloudProjectRead v-else-if="gameSource" :key="gameSource" :project-id="gameSource" :session="session"
+        <StatePanel v-if="cloudCatalogBusy || loadingEmptyCatalog || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
+        <BrowserCloudProjectRead v-else-if="gameSource || (cloudProjects?.cloud_project_count === 0 && syncMode === 3)" @account-updated="emptyCatalog = $event" :key="gameSource" :project-id="gameSource" :session="session"
           auto-open-recovery workspace game-only section="game" @updated="cloudProjectMetadata[$event.projectId] = $event" @invalidated="refresh(); clearCloudCatalog()" />
         <template v-else>
           <StatePanel :title="cloudCatalogError || (cloudProjects?.cloud_project_count === 0 ? words.noCloudProjects : t('Нет данных'))" />

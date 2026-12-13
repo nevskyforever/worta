@@ -207,3 +207,24 @@ it('binds combined map owners to ordered parents and verifies every receipt', as
     await expect(send([EVENT, null])).rejects.toThrow()
   } finally { fetch.mockRestore() }
 })
+
+it('accepts cursor zero only for the first account game event and checks its receipt', async () => {
+  const item = {
+    event: { event_id: EVENT, canonical_user_id: DEVICE, scope: 'account' as const, entity_id: `game:${EVENT}`,
+      entity_type: 'account_game' as const, operation: 'upsert' as const, revision: 1, updated_at: NOW, deleted_at: null },
+    object: { ...object, crypto_version: 2 as const, aad_version: 2 as const },
+  }
+  const receipt = (sequence: number) => new Response(JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, current_cursor: sequence,
+    results: [{ event_id: EVENT, server_sequence: sequence, duplicate: false }],
+  }))
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(receipt(1)).mockResolvedValueOnce(receipt(2))
+  const send = (parent: string | null) => encryptedSyncV3Api.tradeGame('token', DEVICE, item, 0, 1, parent, new AbortController().signal)
+  try {
+    await expect(send(DEVICE)).rejects.toThrow('invalid_encrypted_sync_v3')
+    expect(fetch).not.toHaveBeenCalled()
+    await send(null)
+    expect(String(fetch.mock.calls[0]?.[0])).toContain('web_game_version=2&expected_cursor=0')
+    await expect(send(null)).rejects.toThrow('invalid_encrypted_sync_v3')
+  } finally { fetch.mockRestore() }
+})

@@ -132,6 +132,31 @@ try {
   async function createProject() {
     const card = await unlock(page, true)
     await card.getByTestId('cloud-sync-setup').click()
+    if (fixture.shopRoundtrip) {
+      const goGame = () => page.locator('a[href="/cloud?section=game"]:visible').first().click()
+      const goProjects = () => page.locator('a[href="/cloud"]:visible').first().click()
+      await card.getByTestId('new-project').waitFor()
+      await goGame()
+      const account = card.getByTestId('account-game-page')
+      const genesis = '**/account/push?web_game_version=2*'
+      let saved = 0
+      await page.route(genesis, async route => {
+        saved = (await route.fetch()).status()
+        await route.fulfill({ status: 503 })
+      }, { times: 1 })
+      await account.getByTestId('start-game').click()
+      await account.locator('[role="alert"] button').waitFor()
+      assert.equal(saved, 200)
+      assert.equal(await account.getByTestId('start-game').isDisabled(), true)
+      await account.locator('[role="alert"] button').click()
+      await account.getByTestId('cloud-game-coins').waitFor()
+      await goProjects()
+      await card.getByTestId('new-project').waitFor()
+      await goGame()
+      await account.getByTestId('cloud-game-coins').waitFor()
+      assert.equal(await account.getByTestId('start-game').count(), 0)
+      await goProjects()
+    }
     if (fixture.folderRoundtrip) {
       await card.getByTestId('new-folder').click()
       await page.locator('#folder-name').fill('Проза')
@@ -1345,7 +1370,6 @@ try {
     const panel = await open(card, id)
     const game = () => page.locator('a[href="/cloud?section=game"]:visible').first().click()
     await game()
-    await panel.getByTestId('start-game').click()
     await panel.getByTestId('cloud-game-coins').waitFor()
     // With only global tracking disabled, meeting the same goal still earns
     // the writing reward and level bonus, without the global streak bonus.

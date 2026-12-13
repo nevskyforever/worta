@@ -367,7 +367,7 @@ export const encryptedSyncV3Api = {
   async tradeGame(token: string, deviceId: string, item: AccountPushItem, cursor: number, epoch: number,
     parent: string | null, signal: AbortSignal, version?: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17) {
     if ((version && parent === null) || (parent === null ? item.event.revision !== 1 : !UUID.test(parent))
-      || !safe(cursor, 1) || !safe(epoch, 0) || item.event.entity_type !== 'account_game') fail()
+      || !safe(cursor, parent === null ? 0 : 1) || !safe(epoch, 0) || item.event.entity_type !== 'account_game') fail()
     const query = new URLSearchParams({web_game_version: parent === null ? '2' : String(version ?? 1), expected_cursor: String(cursor), expected_epoch: String(epoch)})
     if (parent !== null) query.set('game_parent', parent)
     const raw = await apiRequest<unknown>('/api/v3/sync/encrypted/account/push?' + query, {

@@ -68,7 +68,7 @@ function fail(code: string): never { throw new BrowserCloudReadError(code) }
 /** Explicit read-only Metadata view, not sync apply/replay or capability evidence.
  * Reads the entire bounded account feed from zero. Unsupported families stop the
  * whole request; nothing is skipped, persisted, ACKed or declared. */
-export type EmptyCatalogRead = { projectId: null; catalog: WebCatalog; cursor: number; catalogEpoch: number; linearAccount: true }
+export type EmptyCatalogRead = { game?: OnlineGame; projectId: null; catalog: WebCatalog; cursor: number; catalogEpoch: number; linearAccount: true }
 type ReadInput = {
   auth: NormalUserAuthRuntime; lease: AuthoritativeKeyContextLease; deviceId: string
   projectId: string | null; signal: AbortSignal; current: () => boolean
@@ -285,8 +285,7 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
     check()
     if (projectId === null) {
-      if (accountEvents.length) fail('unsupported_history_family')
-      return { projectId, catalog: readCatalog(catalogEvents, histories), cursor, catalogEpoch: mode.cutover_epoch, linearAccount: true }
+      return { projectId, ...(game ? {game} : {}), catalog: readCatalog(catalogEvents, histories), cursor, catalogEpoch: mode.cutover_epoch, linearAccount: true }
     }
     if (!selected) fail('project_not_authorized')
     // Check the authenticated heads in this exact save snapshot. The tile

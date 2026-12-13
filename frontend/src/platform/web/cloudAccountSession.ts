@@ -61,7 +61,7 @@ import type { BrowserLocalDocumentsRuntime } from './localDocuments'
 import type { BrowserSyncScope } from './syncDurability'
 import { createCloudProjectMetadata, projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
 import { canonical, sealProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
-import { readBrowserCloudProject, BrowserCloudReadError, MaterialRevisionConflict, type BrowserCloudProjectRead } from './cloudRead'
+import { readBrowserCloudProject, BrowserCloudReadError, MaterialRevisionConflict, type BrowserCloudProjectRead, type EmptyCatalogRead } from './cloudRead'
 import { generateAccountMasterKey, generateRecoveryKey } from '@/crypto/keys'
 import { wrapAmkWithPassphrase, wrapAmkWithRecoveryKey } from '@/crypto/wrapping'
 import { encodeBase64Url } from '@/api/base64url'
@@ -326,11 +326,15 @@ export class BrowserCloudAccountSession {
     return cloudNotifications(operation, (id, active, delivery) => this.readCloudProject(id, active, delivery), mark)
   }
 
-  async tradeGame(projectId: string, cursor: number, index: number, trade: 'buy' | 'sell' | 'use' | 'start', signal: AbortSignal, quantity = 1) {
+  private readGameSource(projectId: string | null, signal: AbortSignal) {
+    return projectId === null ? this.readEmptyCatalog(signal) : this.readCloudProject(projectId, signal, 'recovery')
+  }
+
+  async tradeGame(projectId: string | null, cursor: number, index: number, trade: 'buy' | 'sell' | 'use' | 'start', signal: AbortSignal, quantity = 1) {
     const { request, scope, signal: active } = this.unlockedSync(signal)
-    const current = await this.readCloudProject(projectId, active, 'recovery')
+    const current = await this.readGameSource(projectId, active)
     if ((await this.preferences(active)).values.game_mode === false
-      || (trade === 'start') === !!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT)
+      || (trade === 'start') === !!current.game || (current.projectId !== null && !current.planHead) || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT)
       throw new BrowserCloudReadError('server_changed')
     const event = trade === 'start' ? createGameProfile(scope.canonicalUserId, scope.deviceId)
       : inventoryTrade(current.game!, scope.deviceId, index, trade, quantity)
@@ -350,11 +354,11 @@ export class BrowserCloudAccountSession {
     return (await check()).ready
   }
 
-  async performGameAction(projectId: string, cursor: number, action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').DailyRequest | import('@/cloud/gameCodec').CreativeRequest, signal: AbortSignal) {
+  async performGameAction(projectId: string | null, cursor: number, action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').DailyRequest | import('@/cloud/gameCodec').CreativeRequest, signal: AbortSignal) {
     const version = action === 'creative_surge' ? 6 : 'skill' in action ? 3 : action.kind==='creative' ? 14 : action.kind==='daily' || action.kind==='challenge_focus' ? 13 : action.kind==='specialization' ? 12 : action.kind.startsWith('session_') ? 11 : action.kind === 'weekly' ? 10 : action.kind === 'bank' ? 9 : action.kind === 'quest' ? 8 : 7
     const { request, scope, signal: active } = this.unlockedSync(signal)
-    const current = await this.readCloudProject(projectId, active, 'recovery')
-    if (!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
+    const current = await this.readGameSource(projectId, active)
+    if (!current.game || (current.projectId !== null && !current.planHead) || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
       || (await this.preferences(active)).values.game_mode === false
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token, version))).ready)
       throw new BrowserCloudReadError('server_changed')
@@ -368,10 +372,10 @@ export class BrowserCloudAccountSession {
     return this.commitAccountGame(current, event, active)
   }
 
-  async refreshGameDay(projectId: string, cursor: number, signal: AbortSignal) {
+  async refreshGameDay(projectId: string | null, cursor: number, signal: AbortSignal) {
     const { request, scope, signal: active } = this.unlockedSync(signal)
-    const current = await this.readCloudProject(projectId, active, 'recovery')
-    if (!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
+    const current = await this.readGameSource(projectId, active)
+    if (!current.game || (current.projectId !== null && !current.planHead) || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
       throw new BrowserCloudReadError('server_changed')
     const settings = await this.preferences(active)
@@ -380,7 +384,7 @@ export class BrowserCloudAccountSession {
     return event ? this.commitAccountGame(current, event, active) : current
   }
 
-  private async commitAccountGame(current: BrowserCloudProjectRead, event: AccountGameEvent, signal: AbortSignal) {
+  private async commitAccountGame(current: BrowserCloudProjectRead | EmptyCatalogRead, event: AccountGameEvent, signal: AbortSignal) {
     const { request, scope, lease, signal: active, check } = this.unlockedSync(signal)
     const { projectId, cursor } = current
     const expected = transitionGame(event, current.game?.state)
@@ -393,9 +397,9 @@ export class BrowserCloudAccountSession {
       await request(token => encryptedSyncV3Api.tradeGame(token, scope.deviceId, { object, event: {
         canonical_user_id: h.account_id, event_id: h.event_id, entity_type: 'account_game', entity_id: h.entity_id,
         updated_at: h.updated_at, scope: 'account', revision: h.revision, operation: 'upsert', deleted_at: null,
-      } }, cursor, current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 17 || event.version === 16 || event.version === 15 ? event.version : undefined))
+      } }, cursor, current.projectId === null ? current.catalogEpoch : current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 17 || event.version === 16 || event.version === 15 ? event.version : undefined))
     } finally { frame.fill(0) }
-    const verified = await this.readCloudProject(projectId, active, 'recovery')
+    const verified = await this.readGameSource(projectId, active)
     check()
     if (verified.cursor !== cursor + 1 || !replaySame(verified.game?.head, h) || !replaySame(verified.game?.state, expected))
       throw new BrowserCloudReadError('server_changed')
@@ -409,7 +413,7 @@ export class BrowserCloudAccountSession {
       current: () => { operation.check(); return true } })
   }
 
-  async changeCatalog(source: BrowserCloudProjectRead | import('./cloudRead').EmptyCatalogRead, edit: CatalogEdit, signal: AbortSignal) {
+  async changeCatalog(source: BrowserCloudProjectRead | EmptyCatalogRead, edit: CatalogEdit, signal: AbortSignal) {
     const { projectId } = source
     const operation = this.unlockedSync(signal)
     const current = projectId === null ? await this.readEmptyCatalog(operation.signal) : await this.readCloudProject(projectId, operation.signal, 'recovery')

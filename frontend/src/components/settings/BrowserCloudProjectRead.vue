@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { EmptyCatalogRead } from '@/platform/web/cloudRead'
 import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
 import { progressStageId } from '@/core/projects/calculations'
 import { inject, nextTick, shallowRef } from 'vue'
@@ -52,8 +53,8 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ checkpoint?: () => Promise<boolean>; initialProgressStage?: string; coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
-const emit = defineEmits<{ progressStage: [id: string]; cover: [id: string, blob: string, url: string]; back: []; invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
+const props = withDefaults(defineProps<{ checkpoint?: () => Promise<boolean>; initialProgressStage?: string; coverImage?: string | null; session: BrowserCloudAccountSession; projectId?: string; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>(), { projectId: '' })
+const emit = defineEmits<{ accountUpdated: [read: EmptyCatalogRead]; progressStage: [id: string]; cover: [id: string, blob: string, url: string]; back: []; invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const notifications = useNotificationsStore()
 const locale = useLocaleStore(), t = locale.translate
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
@@ -296,6 +297,18 @@ function displayWebProject(read: BrowserCloudProjectRead) {
     project: { ...metadata, id: read.projectId, created_at: read.createdAt ?? null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
+const emptyGame = shallowRef<EmptyCatalogRead | null>(null)
+const gameSource = computed(() => emptyGame.value ?? result.value)
+const accountGame = computed(() => emptyGame.value?.game?.state ?? recovery.value?.accountGame)
+function displayGame(read: EmptyCatalogRead | BrowserCloudProjectRead) {
+  if (read.projectId === null) {
+    emptyGame.value = read
+    emit('accountUpdated', read)
+  } else {
+    displayWebProject(read)
+    emit('updated', read)
+  }
+}
 const gameWritable = ref(false)
 const gameWriteFailed = ref(false)
 const lotteryDraws = ref<LotteryDraw[]>([])
@@ -313,7 +326,7 @@ const weeklyWritable = ref(false)
 const bankWritable = ref(false)
 const surgeWritable = ref(false)
 const skillsWritable = ref(false)
-watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game, async (ready, _, cleanup) => {
+watch(() => gameWritable.value && panel.value === 'game' && !!gameSource.value?.game, async (ready, _, cleanup) => {
   awardsWritable.value = false
   questsWritable.value = false
   bankWritable.value = false
@@ -371,15 +384,14 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
 })
 async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').DailyRequest | import('@/cloud/gameCodec').CreativeRequest) {
   const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind==='creative' ? creativeWritable.value : action.kind==='daily' || action.kind==='challenge_focus' ? dailyWritable.value : action.kind==='specialization' ? specialtyWritable.value : action.kind.startsWith('session_') ? sessionsWritable.value : action.kind === 'weekly' ? weeklyWritable.value : action.kind === 'bank' ? bankWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
-  if (!controller || gameWriteFailed.value || !ready || publishing.value || !result.value?.game || editing.value) return
+  if (!controller || gameWriteFailed.value || !ready || publishing.value || !gameSource.value?.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
   try {
-    const prior = result.value.game.head.event_id
-    const updated = await props.session.performGameAction(props.projectId, result.value.cursor, action, signal)
+    const prior = gameSource.value.game.head.event_id
+    const updated = await props.session.performGameAction(gameSource.value.projectId, gameSource.value.cursor, action, signal)
     if (signal.aborted || props.session.status !== 'unlocked') return
-    displayWebProject(updated)
-    emit('updated', updated)
+    displayGame(updated)
     if (updated.game?.head.event_id !== prior) {
       notifications.success(t('Изменения сохранены'))
       return true
@@ -688,16 +700,15 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
 }
 async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start', quantity = 1) {
   if (trade === 'use' && !consumablesWritable.value && !equipmentWritable.value && !itemEffectWritable.value && !tokenWritable.value) return
-  if (!controller || publishing.value || gameWriteFailed.value || !result.value || (trade === 'start') === !!result.value.game || editing.value) return
+  if (!controller || publishing.value || gameWriteFailed.value || !gameSource.value || (trade === 'start') === !!gameSource.value.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
   try {
-    const previous = result.value.game?.state.item_effects?.draws.length ?? 0
-    const updated = await props.session.tradeGame(props.projectId, result.value.cursor, index, trade, signal, quantity)
+    const previous = gameSource.value.game?.state.item_effects?.draws.length ?? 0
+    const updated = await props.session.tradeGame(gameSource.value.projectId, gameSource.value.cursor, index, trade, signal, quantity)
     if (signal.aborted || props.session.status !== 'unlocked') return
     if (trade === 'use') lotteryDraws.value = updated.game?.state.item_effects?.draws.slice(previous) ?? []
-    displayWebProject(updated)
-    emit('updated', updated)
+    displayGame(updated)
     return true
   } catch {
     if (!signal.aborted) gameWriteFailed.value = true
@@ -888,6 +899,7 @@ watch([selectedStage, progressSelection, panel], () => { progressSaved.value = f
 let controller: AbortController | null = null
 let disposed = false
 const unsubscribe = props.session.onRevoked(() => {
+  emptyGame.value = null
   mapConflict.value = null
   documentConflict.value = null
   noteConflict.value = null
@@ -908,14 +920,13 @@ async function open(): Promise<void> {
     error.value = cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError ? cause.code : 'connection_failed'
   } finally { if (controller === active) busy.value = false }
 }
-async function settleWritingDay(read: BrowserCloudProjectRead, signal: AbortSignal) {
+async function settleWritingDay(read: BrowserCloudProjectRead | EmptyCatalogRead, signal: AbortSignal) {
   const streak = read.game?.state.global_streak
   if (signal.aborted || !gameEnabled.value || !streakEnabled.value || !gameWritable.value || !(showProject.value || props.gameOnly)
-    || !read.planHead || !streak || !streakLossAfter(streak, planningDay.value)) return
-  const updated = await props.session.refreshGameDay(props.projectId, read.cursor, signal)
+    || (read.projectId !== null && !read.planHead) || !streak || !streakLossAfter(streak, planningDay.value)) return
+  const updated = await props.session.refreshGameDay(read.projectId, read.cursor, signal)
   if (signal.aborted || props.session.status !== 'unlocked') return
-  displayWebProject(updated)
-  emit('updated', updated)
+  displayGame(updated)
   window.dispatchEvent(new Event('worta-notifications'))
 }
 
@@ -924,12 +935,12 @@ watch(planningDay, () => { pendingDayChange.value = true })
 watch(() => pendingDayChange.value && !busy.value && !publishing.value && !progressSaving.value
   && !dirty.value && !planDraft.value && !stageDraft.value && !editing.value && !inlineDocument.value
   && (showProject.value || props.gameOnly) && gameWritable.value, async ready => {
-  if (!ready || !controller || !result.value) return
+  if (!ready || !controller || !gameSource.value) return
   pendingDayChange.value = false
   const { signal } = controller
   publishing.value = true
   try {
-    await settleWritingDay(result.value, signal)
+    await settleWritingDay(gameSource.value, signal)
   } catch (cause) {
     if (!signal.aborted) reportRecoveryFailure(cause)
   } finally {
@@ -950,6 +961,7 @@ async function openRecovery(): Promise<void> {
   mapConflict.value = null
   documentConflict.value = null
   noteConflict.value = null
+  emptyGame.value = null
   const priorDocument = selectedDocument.value ?? props.initialDocument ?? null, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
   controller?.abort(); const active = new AbortController(); controller = active
   result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = true; busy.value = true
@@ -970,6 +982,18 @@ async function openRecovery(): Promise<void> {
   nativeStageBalance.value = false; progressSaved.value = false; progressFeedback.value = null
   progressWritable.value = false; progressSaveFailed.value = false
   try {
+    if (props.workspace && props.gameOnly && !props.projectId) {
+      // Only a verified empty registry can supply the account's epoch without a project.
+      const read = await props.session.readEmptyCatalog(active.signal)
+      await props.session.materialCapabilities(active.signal)
+      const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
+      if (!active.signal.aborted && props.session.status === 'unlocked') {
+        displayGame(read)
+        gameWritable.value = ready
+        await settleWritingDay(read, active.signal)
+      }
+      return
+    }
     const opened = props.workspace
       ? await readCloudWorkspaceProject(props.session, props.projectId, active.signal)
       : { kind: 'project' as const, project: await props.session.readRecoveryProject(props.projectId, active.signal), stageBalance: false }
@@ -1106,7 +1130,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <button data-testid="cloud-notes-open" class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="openRecovery">{{ recoveryLabels[locale.language].open }}</button>
     </template>
     <StatePanel v-if="workspace && busy" :title="t('Загружаем с сервера…')" loading />
-    <div v-if="workspace && !busy && !error && !recovery && (!result || !showProject)" role="status">
+    <div v-if="workspace && !busy && !error && !recovery && !emptyGame && (!result || !showProject)" role="status">
       <p>{{ result ? words.partial : t('Нет данных') }}</p>
       <button class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
     </div>
@@ -1138,7 +1162,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     <MapRevisionChoice v-if="resource && recovery && remoteMaps.length" ref="mapChoice"
       :maps="remoteMaps" :stages="recovery.stages" :project="recovery.project.name" :busy="publishing" @choose="chooseMap" />
     <NotesPage ref="notesPage" v-if="!busy && resource && recovery" :cloud="cloudNotes" />
-    <article v-else-if="!busy && recovery" :class="{ 'cloud-reader': workspace && !gameOnly }" data-testid="cloud-project-notes">
+    <article v-else-if="!busy && (recovery || emptyGame)" :class="{ 'cloud-reader': workspace && !gameOnly }" data-testid="cloud-project-notes">
+      <template v-if="recovery">
       <h3 v-if="!result && !gameOnly && !detail && !inlineDocument">{{ recovery.project.name }}</h3>
       <p v-if="workspace && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
       <nav v-if="!workspace && !inlineDocument && !gameOnly && !detail && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
@@ -1199,54 +1224,56 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <StatisticsWorkspace v-if="statistics || (!selectedStage && detail.project.stages.length)" v-model:entity-id="statsId" :statistics="statistics"
           :project="detail.project" :fixed-stage-id="selectedStage" />
       </div>
+      </template>
       <template v-if="(!workspace && showProject) || panel === 'game'" >
-        <section v-if="panel === 'game' && gameWritable && result && !recovery.accountGame" class="cloud-reader__panel" data-testid="game-empty">
+        <section v-if="panel === 'game' && gameWritable && gameSource && !accountGame" class="cloud-reader__panel" data-testid="game-empty">
           <button class="nf-button" type="button" data-testid="start-game" :disabled="publishing || gameWriteFailed" @click="tradeItem(0, 'start')">{{ t('Игровой режим') }} · {{ t('Начать') }}</button>
           <p v-if="gameWriteFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}
             <button type="button" class="nf-button" @click="openRecovery">{{ t('Обновить') }}</button>
           </p>
         </section>
-        <StatePanel v-else-if="panel === 'game' && !recovery.accountGame && !recovery.games?.some(value => value.event.header.stage_id === selectedStage)"
-          data-testid="game-empty" :title="t('Игровой режим')" :message="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
-        <h3 v-if="!gameOnly && (recovery.accountGame || recovery.games?.length)">{{ t('Игровой режим') }}</h3>
-        <GameTabs v-if="panel === 'game' && recovery.accountGame" v-model="gameTab" />
+        <StatePanel v-else-if="panel === 'game' && !accountGame && !recovery?.games?.some(value => value.event.header.stage_id === selectedStage)"
+          data-testid="game-empty" :title="t('Игровой режим')" :message="recovery?.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
+        <h3 v-if="!gameOnly && (accountGame || recovery?.games?.length)">{{ t('Игровой режим') }}</h3>
+        <GameTabs v-if="panel === 'game' && accountGame" v-model="gameTab" />
         <div :class="{ 'active-game-panel': gameOnly }" :tabindex="gameOnly ? 0 : undefined"
           :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
-          :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
-          <BrowserAccountGameRead :hide-streak="!streakEnabled" :day="planningDay" v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
+          :aria-labelledby="gameOnly && accountGame ? `game-tab-${gameTab}` : undefined">
+          <BrowserAccountGameRead :hide-streak="!streakEnabled" :day="planningDay" v-if="accountGame" :value="accountGame" :view="showProject ? 'all' : gameTab"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
-            :skills-writable="skillsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
-            :awards-writable="awardsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
-            :quests-writable="questsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
-            :bank-writable="bankWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            :skills-writable="skillsWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
+            :awards-writable="awardsWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
+            :quests-writable="questsWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
+            :bank-writable="bankWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
             @award="performGameAction"
             @quest="performGameAction"
             @bank="performGameAction"
-            :sessions-writable="sessionsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            :sessions-writable="sessionsWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
             @session="performGameAction"
-            :specialty-writable="specialtyWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            :specialty-writable="specialtyWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
             @specialize="performGameAction"
-            :daily-writable="dailyWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
-            :creative-writable="creativeWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            :daily-writable="dailyWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
+            :creative-writable="creativeWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
             @creative="performGameAction({kind:'creative',choice:$event})"
             @focus-challenge="performGameAction({kind:'challenge_focus'})"
             @daily="performGameAction({kind:'daily',id:$event})"
-            :weekly-writable="weeklyWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            :weekly-writable="weeklyWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
             @weekly="performGameAction({kind:'weekly',key:$event})"
-            :surge-writable="surgeWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            :surge-writable="surgeWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
             @increase-skill="performGameAction({skill:$event})"
             @activate-surge="performGameAction('creative_surge')"
-            :interactive-inventory="!!(gameWritable && result?.game && !showProject)" />
-          <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
+            :interactive-inventory="!!(gameWritable && gameSource?.game && !showProject)" />
+          <p v-if="panel === 'game' && gameTab === 'shop' && accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
           <LotteryTicketDialog :draws="lotteryDraws" @close="lotteryDraws = []" />
-          <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"
+          <BrowserGameShop v-if="gameWritable && gameSource?.game && accountGame"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
-            :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
+            :state="gameSource.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
             :bank-writable="bankWritable" :borrow="(tenths, days) => performGameAction({kind:'bank', operation:'credit', tenths, days, flag:false})"
             :token-writable="tokenWritable" :item-effect-writable="itemEffectWritable" :equipment-writable="equipmentWritable" :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
-          <BrowserProjectGameRead :day="planningDay" v-if="!gameOnly && (showProject || gameTab === 'overview')" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
+          <BrowserProjectGameRead :day="planningDay" v-if="!gameOnly && (showProject || gameTab === 'overview')" v-for="value in recovery?.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>
       </template>
+      <template v-if="recovery">
       <template v-if="showProject && !workspace">
         <p v-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
         <BrowserProgressRead v-for="value in recovery.progress?.filter(value => value.stage_id === selectedStage)" :key="value.event_id" :value="value"
@@ -1289,6 +1316,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <iframe v-if="note.content_format === 'html'" data-testid="cloud-note-html" :title="note.title" sandbox="" referrerpolicy="no-referrer" :srcdoc="noteHtmlDocument(note.content)" style="width: 100%; min-height: 12rem; border: 0" />
           <p v-else style="white-space: pre-wrap">{{ note.content }}</p>
         </section>
+      </template>
       </template>
     </article>
   </section>
