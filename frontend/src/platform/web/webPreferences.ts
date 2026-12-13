@@ -8,7 +8,7 @@ import { PROJECT_SORTS, PROJECT_STATUSES } from '@/types/api'
 import type { SettingsValues } from '@/types/content'
 
 export const preferenceKeys = ['start_day_time','language','frontend_theme','frontend_motion','notification_display_time',
-  'show_written_today_in_all_projects','game_mode','global_streak','inventory_filter','frontend_stage_sort','frontend_project_sort','frontend_project_filter'] as const
+  'show_written_today_in_all_projects','game_mode','inf_project','global_streak','inventory_filter','frontend_stage_sort','frontend_project_sort','frontend_project_filter'] as const
 export type PreferenceSnapshot = { revision: number; values: SettingsValues }
 const encoder = new TextEncoder()
 const context = (userId:string, revision:number) => ({ userId, scope:'account' as const,
@@ -24,7 +24,7 @@ function validate(values: SettingsValues) {
     if (key === 'frontend_theme' && isThemePreference(value)) continue
     if (key === 'frontend_motion' && isMotionPreference(value)) continue
     if (key === 'notification_display_time' && typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 3600) continue
-    if (['show_written_today_in_all_projects','game_mode','global_streak'].includes(key) && typeof value === 'boolean') continue
+    if (['show_written_today_in_all_projects','game_mode','inf_project','global_streak'].includes(key) && typeof value === 'boolean') continue
     if ((key === 'frontend_stage_sort' || key === 'frontend_project_sort') && PROJECT_SORTS.some(item => item === value)) continue
     if (key === 'frontend_project_filter' && (value === 'all' || PROJECT_STATUSES.some(item => item === value))) continue
     throw new Error('invalid_preference')

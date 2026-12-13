@@ -6,7 +6,7 @@ import { openPreferences, sealPreferences } from './webPreferences'
 
 it('binds padded settings to the account, revision and key', async () => {
   const key = await generateAccountMasterKey()
-  const preferences = {revision:2,values:{language:'ru',game_mode:false,global_streak:true,frontend_project_filter:'завершен', notification_display_time:29}} as const
+  const preferences = {revision:2,values:{language:'ru',game_mode:false,inf_project:true,global_streak:true,frontend_project_filter:'завершен', notification_display_time:29}} as const
   const object = await sealPreferences(key,'user',preferences)
   expect(object.ciphertext).toHaveLength(1040)
   expect(await openPreferences(key,'user',2,object)).toEqual(preferences)
@@ -15,7 +15,7 @@ it('binds padded settings to the account, revision and key', async () => {
   await expect(openPreferences(await generateAccountMasterKey(),'user',2,object)).rejects.toThrow()
   object.ciphertext[0] = object.ciphertext[0]! ^ 1
   await expect(openPreferences(key,'user',2,object)).rejects.toThrow()
-  for (const values of [{notification_display_time:0},{inf_project:true},{background_synch:true}]) {
+  for (const values of [{notification_display_time:0},JSON.parse('{"inf_project":1}'),{background_synch:true}]) {
     await expect(sealPreferences(key,'user',{revision:3,values})).rejects.toThrow()
   }
 })

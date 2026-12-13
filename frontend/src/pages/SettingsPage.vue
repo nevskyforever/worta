@@ -73,6 +73,7 @@ const t = locale.translate
 const response = ref<SettingsResponse | null>(null)
 const loading = ref(true)
 const saving = ref(false)
+const settingsConflict = ref(false)
 const error = ref<string | null>(null)
 const savedMessage = ref('')
 const developerDialogOpen = ref(false)
@@ -190,7 +191,7 @@ function changedValues(): SettingsValues {
 }
 
 async function saveSettings(): Promise<void> {
-  if (!dirty.value || saving.value) return
+  if (!dirty.value || saving.value || settingsConflict.value) return
   saving.value = true
   error.value = null
   savedMessage.value = ''
@@ -201,10 +202,30 @@ async function saveSettings(): Promise<void> {
     notifications.setDurationSeconds(form.notification_display_time)
     notifications.success(savedMessage.value)
   } catch (saveError) {
-    error.value = t(apiErrorMessage(saveError))
+    if (cloudSettings && saveError instanceof Error && 'code' in saveError &&
+        (saveError.code === 'preferences_changed' || saveError.code === 'server_changed')) {
+      settingsConflict.value = true
+    } else error.value = t(apiErrorMessage(saveError))
   } finally {
     saving.value = false
   }
+}
+
+async function reconcileSettings(keepDraft: boolean) {
+  if (!cloudSettings || saving.value) return
+  const draft = keepDraft ? Object.fromEntries(visibleKeys.value
+    .filter(key => form[key] !== originalValues.value[key]).map(key => [key,form[key]])) : {}
+  saving.value = true
+  error.value = null
+  try {
+    const current = await cloudSettings.get(controller.signal)
+    if (controller.signal.aborted) return
+    applySettings(current)
+    Object.assign(form,draft)
+    settingsConflict.value = false
+  } catch (reason) {
+    error.value = t(apiErrorMessage(reason))
+  } finally { saving.value = false }
 }
 
 async function checkForUpdates(): Promise<void> {
@@ -338,7 +359,7 @@ onBeforeUnmount(() => controller.abort())
                 id="settings-infinite-project"
                 v-model="form.inf_project"
                 :label="t('Бесконечный проект')"
-                :description="t('Создаёт «Общий проект» без конечной цели. При отключении проект удаляется после резервного копирования данных.')"
+                :description="t('Сохраняет настройку. Проекты создаются и удаляются вручную.')"
               />
               <SettingToggle
                 v-if="editable.has('global_streak')"
@@ -427,6 +448,15 @@ onBeforeUnmount(() => controller.abort())
               </button>
             </section>
 
+            <div v-if="settingsConflict" class="settings-conflict" role="alert">
+              <p>{{ t('Настройки изменились на сервере. Можно загрузить их или перенести свои правки и проверить перед сохранением.') }}</p>
+              <button type="button" class="nf-button nf-button--secondary" :disabled="saving" @click="reconcileSettings(false)">
+                {{ t('Загрузить настройки сервера') }}
+              </button>
+              <button type="button" class="nf-button" :disabled="saving" @click="reconcileSettings(true)">
+                {{ t('Перенести мои правки') }}
+              </button>
+            </div>
             <div v-if="error" class="settings-message settings-message--error" role="alert">
               <IonIcon :icon="alertCircleOutline" aria-hidden="true" />
               {{ error }}
@@ -438,7 +468,7 @@ onBeforeUnmount(() => controller.abort())
 
             <footer class="settings-actions">
               <p>{{ dirty ? t('Есть несохранённые изменения.') : t('Все изменения сохранены.') }}</p>
-              <button class="nf-button" type="submit" :disabled="!dirty || saving">
+              <button class="nf-button" type="submit" :disabled="!dirty || saving || settingsConflict">
                 <IonSpinner v-if="saving" name="crescent" aria-hidden="true" />
                 {{ saving ? t('Сохраняем…') : t('Сохранить настройки') }}
               </button>
@@ -667,6 +697,12 @@ onBeforeUnmount(() => controller.abort())
   color: var(--nf-color-text);
 }
 
+.settings-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nf-space-3);
+}
+.settings-conflict p { width: 100%; }
 .settings-message {
   display: flex;
   gap: var(--nf-space-2);
