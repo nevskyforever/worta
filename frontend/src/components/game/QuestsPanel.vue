@@ -58,7 +58,7 @@ function questStatus(status: string): string {
   </div>
   <div class="quest-list">
     <p v-if="visibleQuests.length === 0" class="notice">{{ t('Нет заданий для отображения.') }}</p>
-    <article v-for="quest in visibleQuests" v-else :key="quest.id" class="quest-card">
+    <article v-for="quest in visibleQuests" v-else :key="quest.id" :data-quest-id="quest.id" class="quest-card">
       <div>
         <span class="status" :class="`status--${quest.status}`">{{ questStatus(quest.status) }}</span>
         <h3>{{ t(quest.name) }}</h3>

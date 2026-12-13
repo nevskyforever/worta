@@ -19,10 +19,11 @@ const props = withDefaults(defineProps<{
   inspirationPoints: number
   specializations?: SpecializationsState
   skills: GameSkills
+  questsBusy?: boolean
   quests?: GameQuests
   level: number
   busy: boolean
-}>(), { inspirationBusy: undefined })
+}>(), { inspirationBusy: undefined, questsBusy: undefined })
 
 const emit = defineEmits<{
   activateInspiration: [abilityId: string]
@@ -102,7 +103,7 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
         v-else-if="quests"
         :quests="quests"
         :level="level"
-        :busy="busy"
+        :busy="questsBusy ?? busy"
         @start="(id) => emit('startQuest', id)"
         @abandon="(id) => emit('abandonQuest', id)"
       />

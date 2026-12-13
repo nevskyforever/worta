@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import fixtures from '@/cloud/__fixtures__/gameCodecV1.json'
-import { frameGameEvent, unframeGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
+import { validateGameEvent, frameGameEvent, unframeGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
 import { accountAction, spendSkill, applyOnlineGame, inventoryTrade, shopCatalog, shopOffer } from './onlineGame'
 
 const genesis = fixtures.examples.find(item => item.name === 'account-genesis')!.event as AccountGameEvent
@@ -152,4 +152,22 @@ it('replays personal awards at the current price and rejects stale or excessive 
   expect(game.state.coins).toBe('156.300000')
   submit({kind:'award',operation:'delete',id})
   expect(game.state.awards).toEqual({items:[],inventory:[{name:item.name,count:0}]})
+})
+
+it('accepts only a supported quest transition for an eligible account', () => {
+  const {account_id, device_id} = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  game.state.level = 1
+  const action = {kind:'quest', id:'reach_level_2', start:true} as const
+  expect(() => accountAction(game, device_id, {...action,id:'unknown'})).toThrow()
+  expect(() => accountAction(game, device_id, {...action,id:'keep_health_potion'})).toThrow()
+  expect(() => accountAction(game, device_id, {...action,start:false})).toThrow()
+  const event = accountAction(game, device_id, action)
+  expect(() => frameGameEvent({...event,version:1})).toThrow()
+  expect(() => validateGameEvent({...event,action:{...event.action,reward:999}})).toThrow()
+  const active = applyOnlineGame(game, event, descriptor(event), account_id)
+  expect(active.state.active_quests).toEqual({reach_level_2:event.header.updated_at})
+  expect(() => accountAction(active, device_id, action)).toThrow()
+  const cancel = accountAction(active, device_id, {...action,start:false})
+  expect(applyOnlineGame(active, cancel, descriptor(cancel), account_id).state).toEqual(game.state)
 })

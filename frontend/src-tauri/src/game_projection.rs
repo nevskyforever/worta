@@ -5,7 +5,7 @@ type Result<T> = std::result::Result<T, String>;
 fn unsupported<T>() -> Result<T> {
     Err("game_legacy_extension_unsupported".into())
 }
-fn defaults() -> Value {
+pub(crate) fn defaults() -> Value {
     serde_json::from_str(include_str!(
         "../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json"
     ))
@@ -162,6 +162,7 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "inspiration",
         "items",
         "complete_bonus_projects",
+        "quests",
         "custom_awards",
         "custom_awards_inventory",
         "cabinet_relics",
@@ -272,6 +273,26 @@ pub fn account_base(source: &Value) -> Result<Value> {
         _ => return unsupported(),
     };
     let mut base = json!({"coins":number(get("coins"))?,"experience":number(get("exp"))?,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    // Only the active state and start time are portable. Compare every other
+    // quest field (including rewards and requirements) with the audited catalog.
+    if get("quests") != &d["quests"] {
+        let mut active = serde_json::Map::new();
+        let mut normalized = get("quests").clone();
+        for row in normalized.as_array_mut().ok_or("game_legacy_extension_unsupported")? {
+            let f = &mut row["fields"];
+            if f["status"] == "Active" {
+                let key = f["quest_id"].as_str().ok_or("game_legacy_extension_unsupported")?.to_owned();
+                active.insert(key, f["start_date"].take());
+                f["status"] = json!("available");
+            } else if f["status"] == "Available" {
+                f["status"] = json!("available");
+            }
+        }
+        if crate::document_codec::canonical(&normalized) != crate::document_codec::canonical(&d["quests"]) {
+            return unsupported();
+        }
+        if !active.is_empty() { base["active_quests"] = Value::Object(active); }
+    }
     if let Some(awards) = crate::game_awards::project(get("custom_awards"), get("custom_awards_inventory"))? {
         base["awards"] = awards;
     }
@@ -429,6 +450,17 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
         _ => return Err("invalid_game_payload".into()),
     }
     let d = defaults();
+    if base.get("active_quests").is_some() || gmap.contains_key("quests") {
+        let mut rows = d["quests"].clone();
+        for row in rows.as_array_mut().ok_or("invalid_game_payload")? {
+            let fields = &mut row["fields"];
+            if let Some(started) = base["active_quests"].get(fields["quest_id"].as_str().unwrap_or_default()) {
+                fields["status"] = json!("Active");
+                fields["start_date"] = started.clone();
+            }
+        }
+        gmap.insert("quests".into(),rows);
+    }
     let cf = gmap
         .entry("cf")
         .or_insert_with(|| d["cf"].clone())

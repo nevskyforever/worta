@@ -298,10 +298,12 @@ const gameWritable = ref(false)
 const gameWriteFailed = ref(false)
 const consumablesWritable = ref(false)
 const awardsWritable = ref(false)
+const questsWritable = ref(false)
 const surgeWritable = ref(false)
 const skillsWritable = ref(false)
 watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game, async (ready, _, cleanup) => {
   awardsWritable.value = false
+  questsWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
   consumablesWritable.value = false
@@ -318,10 +320,12 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   if (!probe.signal.aborted) surgeWritable.value = surge
   if (probe.signal.aborted) return
   const awards = await props.session.gameActionWriteReady(probe.signal, 7).catch(() => false)
+  const quests = await props.session.gameActionWriteReady(probe.signal, 8).catch(() => false)
   if (!probe.signal.aborted) awardsWritable.value = awards
+  if (!probe.signal.aborted) questsWritable.value = quests
 })
-async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction) {
-  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : awardsWritable.value
+async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction) {
+  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
   if (!controller || gameWriteFailed.value || !ready || publishing.value || !result.value?.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
@@ -821,6 +825,7 @@ async function openRecovery(): Promise<void> {
   planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
   gameWritable.value = false
   awardsWritable.value = false
+  questsWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
   consumablesWritable.value = false
@@ -1078,7 +1083,9 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :skills-writable="skillsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             :awards-writable="awardsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            :quests-writable="questsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             @award="performGameAction"
+            @quest="performGameAction"
             :surge-writable="surgeWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             @increase-skill="performGameAction({skill:$event})"
             @activate-surge="performGameAction('creative_surge')"

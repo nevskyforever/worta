@@ -1342,6 +1342,11 @@ fn game_bridge(request: &Value) -> Value {
                     )
                 }
             }
+            "quest" => serde_json::to_value(
+                crate::game::GameApplicationService::quest_sqlite(
+                    &mut db, required_string(request, "quest_id").into(), request["start"] == true,
+                ).map_err(|e| e.to_string())?,
+            ).map_err(|e| e.to_string()),
             "award" => serde_json::to_value(
                 crate::game::GameApplicationService::custom_inventory_sqlite(
                     &mut db,

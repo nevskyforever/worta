@@ -654,6 +654,24 @@ fn transition_with_source(
                     change(&mut state, field, debit)?;
                 }
             }
+            "quest" => {
+                let catalog = crate::game_projection::defaults();
+                let row = catalog["quests"].as_array().unwrap().iter()
+                    .find(|row| row["fields"]["quest_id"] == a["id"]).ok_or("game_invalid_rule")?;
+                let key = text(a,"id")?;
+                let start = a["start"] == true;
+                if state["active_quests"].get(key).is_some() == start
+                    || start && state["level"].as_u64() < row["fields"]["level"].as_u64() {
+                    return Err("game_invalid_rule".into());
+                }
+                if start {
+                    state["active_quests"][key] = a["started_at"].clone();
+                } else {
+                    let active = state["active_quests"].as_object_mut().ok_or("game_invalid_rule")?;
+                    active.remove(key);
+                    if active.is_empty() { state.as_object_mut().unwrap().remove("active_quests"); }
+                }
+            }
             "award" => {
                 let delta = crate::game_awards::apply(&mut state, a)?;
                 change(&mut state, "coins", delta)?;
@@ -1564,6 +1582,26 @@ mod tests {
                 .unwrap_or(0);
             assert_eq!(actual, left);
         }
+    }
+    #[test]
+    fn game_quest_changes_only_a_catalog_status_and_requires_eligibility() {
+        let (g, mut event, parent) = loss_fixture();
+        let mut base = g["action"]["base"].clone();
+        base["level"] = json!(1);
+        let states = BTreeMap::from([(parent.clone(), base.clone())]);
+        event["version"] = json!(8);
+        event["action"] = json!({"kind":"quest","id":"keep_health_potion","start":true,"started_at":event["header"]["updated_at"]});
+        assert!(transition(&event, &states).is_err());
+        event["action"]["id"] = json!("reach_level_2");
+        let active = transition(&event, &states).unwrap();
+        let snapshot = crate::game_projection::materialize_account(&json!({}), &active).unwrap();
+        assert_eq!(snapshot["gamer"]["quests"][0]["fields"]["status"], "Active");
+        let active_states = BTreeMap::from([(parent, active)]);
+        assert!(transition(&event, &active_states).is_err());
+        event["action"] = json!({"kind":"quest","id":"reach_level_2","start":false,"started_at":null});
+        assert_eq!(transition(&event, &active_states).unwrap(), base);
+        event["version"] = json!(1);
+        assert!(codec::validate(&event).is_err());
     }
     #[test]
     fn game_awards_require_authority_and_stock() {

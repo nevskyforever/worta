@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { questView, type QuestAction } from '@/cloud/gameQuests'
 import AwardsBankPanel from '@/components/game/AwardsBankPanel.vue'
 import { awardView, nextAwardId, type AwardAction } from '@/cloud/gameAwards'
 import { itemPresentation } from '@/platform/web/itemPresentation'
@@ -15,14 +16,15 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 const inspiration = computed(() => ({
   abilities: [{
     key: 'creative_surge', name: 'Творческий импульс', description: '+25% к следующей записи.',
     cost: 30, bonus: 0.25, active: Number(props.value.writing_bonus) > 0,
   }],
 }))
-const emit = defineEmits<{ award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const emit = defineEmits<{ quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const quests = computed(() => questView(props.value.active_quests))
 const awards = computed(() => awardView(props.value))
 function saveAward(id: string | null, name: string, price: number, inflation: boolean) {
   emit('award', { kind:'award', operation:id ? 'update' : 'create', item:{
@@ -119,6 +121,9 @@ const freezes = computed(() => ({
       @use-award="(id,count) => emit('award', {kind:'award',operation:'use',id,count})" />
     <CabinetPanel v-if="view === 'cabinet'" :manuscripts="manuscripts" />
     <GrowthPanel v-if="view === 'growth'" :skills="growthSkills" :level="value.level"
+      :quests="quests" :quests-busy="!questsWritable"
+      @start-quest="id => emit('quest', {kind:'quest', id, start:true})"
+      @abandon-quest="id => emit('quest', {kind:'quest', id, start:false})"
       :inspiration="inspiration" :inspiration-busy="!surgeWritable"
       @activate-inspiration="$event === 'creative_surge' && $emit('activateSurge')"
       :inspiration-points="profile.inspiration" :busy="!skillsWritable" @increase-skill="$emit('increaseSkill', $event)" />

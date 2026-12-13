@@ -589,6 +589,31 @@ try {
       await panel.getByTestId('cloud-game-coins').filter({hasText:/^263$/}).waitFor()
     }
     assert.equal(await panel.locator('.award-card').count(),1)
+    await panel.locator('[data-game-tab="growth"]').click()
+    await panel.locator('#growth-tab-quests').click()
+    const quests = panel.locator('.quest-card')
+    assert.equal(await quests.count(),65)
+    const first = panel.locator('[data-quest-id="reach_level_2"]')
+    assert.equal(await first.count(),1,await quests.first().innerText())
+    await first.locator('button:enabled').waitFor()
+    const change = async (card, active) => {
+      const response = page.waitForResponse(r => r.url().includes('account/push?web_game_version=8'))
+      await card.locator('button').click()
+      const saved = await response
+      assert.ok(saved.ok())
+      assert.ok(!saved.request().postData().includes('reach_level_2'))
+      await card.locator(active ? '.status--active' : '.status--available').waitFor()
+    }
+    if (fixture.awards === 'edit') {
+      await change(first,true)
+    } else {
+      await first.locator('.status--available').waitFor()
+      const active = quests.filter({has:page.locator('.status--active')})
+      await active.waitFor()
+      assert.equal(await active.getAttribute('data-quest-id'),'save_100_coins')
+      await change(panel.locator('[data-quest-id="save_100_coins"]'),false)
+      assert.equal(await panel.locator('.quest-card .status--active').count(),0)
+    }
   } else if (fixture.consumeSurge) {
     await page.clock.setFixedTime(new Date(Date.now() + 3*86400000))
     const panel = await open(await unlock(page), fixture.consumeSurge)

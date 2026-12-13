@@ -4510,7 +4510,13 @@ impl GameApplicationService {
     }
 
     pub fn quest(id: String, start: bool) -> GameResult<GameCommandResponse> {
-        Self::mutate(move |state, _rng, now| {
+        let mut db = crate::open_projects_database().map_err(GameError::Database)?;
+        Self::quest_sqlite(&mut db, id, start)
+    }
+
+    pub(crate) fn quest_sqlite(db: &mut Connection, id: String, start: bool) -> GameResult<GameCommandResponse> {
+        let intent = crate::game_writer::AccountIntent::Quest { id: id.clone(), start };
+        Self::mutate_portable_sqlite(db, false, Some(intent), move |state, _rng, now| {
             let gamer = gamer_object(state)?;
             let quests = array_mut(gamer, "quests");
             let quest = quests
@@ -4523,16 +4529,16 @@ impl GameApplicationService {
                 .ok_or_else(|| GameError::InvalidState("Некорректный квест.".into()))?;
             let status = text_value(fields.get("status"), "Available");
             if start {
-                if status != "Available" {
+                if !status.eq_ignore_ascii_case("available") {
                     return Err(GameError::AlreadyClaimed(
                         "Квест уже запущен или завершен.".into(),
                     ));
                 }
                 fields.insert("status".into(), json!("Active"));
-                fields.insert("start_date".into(), json!(now));
+                fields.insert("start_date".into(), json!(format!("{}.000000Z", now.get(..19).unwrap_or(now))));
                 Ok((Some("Квест начат.".into()), None))
             } else {
-                if status != "Active" {
+                if !status.eq_ignore_ascii_case("active") {
                     return Err(GameError::InvalidState("Активный квест не найден.".into()));
                 }
                 fields.insert("status".into(), json!("Available"));

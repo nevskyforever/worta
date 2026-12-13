@@ -187,6 +187,7 @@ pub struct InventoryIntent {
 }
 pub enum AccountIntent {
     Award { operation: String, id: String, count: i64 },
+    Quest { id: String, start: bool },
     CreativeSurge,
     Inventory(InventoryIntent),
     Skill { skill_id: String, points: i64 },
@@ -243,6 +244,9 @@ pub fn capture_account_action(
         let id = metadata::new_event_id().map_err(|_| "game_storage_error")?;
         let header = game_migration::header(db, scope, None, None, &id, &parents, "native-game-v1", now)?;
         let e = match intent {
+            AccountIntent::Quest { id, start } => json!({
+                "version":8,"header":header,"action":{"kind":"quest","id":id,"start":start,"started_at":next["active_quests"][id.as_str()]}
+            }),
             AccountIntent::Award { operation, id, count } => {
                 let mut action = json!({"kind":"award","operation":operation});
                 if matches!(operation.as_str(), "create" | "update") {
