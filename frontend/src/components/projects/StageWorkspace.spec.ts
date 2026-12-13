@@ -46,6 +46,12 @@ describe('StageWorkspace', () => {
     )
     cards[0]?.get('.stage-drag-handle').element.dispatchEvent(pointerEvent('pointerdown', 10, 10))
     window.dispatchEvent(pointerEvent('pointermove', 30, 30))
+    window.dispatchEvent(pointerEvent('pointercancel', 30, 30))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.stage-card h3').map(title => title.text())).toEqual(['Первая глава', 'Вторая глава'])
+
+    cards[0]?.get('.stage-drag-handle').element.dispatchEvent(pointerEvent('pointerdown', 10, 10))
+    window.dispatchEvent(pointerEvent('pointermove', 30, 30))
     window.dispatchEvent(pointerEvent('pointerup', 30, 30))
     window.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     await wrapper.vm.$nextTick()

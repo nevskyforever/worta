@@ -4,6 +4,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 export interface ContextAction {
   id: string
   label: string
+  disabledReason?: string
   danger?: boolean
   separator?: boolean
   children?: ContextAction[]
@@ -34,6 +35,7 @@ function closeOutside(event: PointerEvent): void {
 }
 
 async function selectAction(action: ContextAction, event: MouseEvent): Promise<void> {
+  if (action.disabledReason) return
   if (!action.children?.length) {
     emit('select', action)
     return
@@ -64,7 +66,7 @@ watch(() => props.open, async (open) => {
   const bounds = element.getBoundingClientRect()
   element.style.left = `${Math.max(8, Math.min(props.x, window.innerWidth - bounds.width - 8))}px`
   element.style.top = `${Math.max(8, Math.min(props.y, window.innerHeight - bounds.height - 8))}px`
-  element.querySelector<HTMLButtonElement>('button')?.focus()
+  element.querySelector<HTMLButtonElement>('button:enabled')?.focus()
 })
 
 onMounted(() => {
@@ -98,6 +100,8 @@ onBeforeUnmount(() => {
           'context-action-menu__item--separated': action.separator,
           'context-action-menu__item--submenu': action.children?.length,
         }"
+        :disabled="!!action.disabledReason"
+        :title="action.disabledReason"
         :aria-expanded="action.children?.length ? openSubmenu?.id === action.id : undefined"
         :aria-haspopup="action.children?.length ? 'menu' : undefined"
         @click="selectAction(action, $event)"
@@ -118,7 +122,9 @@ onBeforeUnmount(() => {
             'context-action-menu__item--danger': action.danger,
             'context-action-menu__item--separated': action.separator,
           }"
-          @click="emit('select', action)"
+          :disabled="!!action.disabledReason"
+          :title="action.disabledReason"
+          @click="selectAction(action, $event)"
         >{{ action.label }}</button>
       </div>
     </div>
@@ -128,7 +134,8 @@ onBeforeUnmount(() => {
 <style>
 .context-action-menu { position: fixed; z-index: 100000; display: grid; min-width: 13rem; max-width: min(22rem, calc(100vw - 1rem)); padding: .4rem; border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-sm); background: var(--nf-color-surface-raised); box-shadow: 0 18px 48px rgb(20 30 27 / 24%); }
 .context-action-menu button { min-height: 2.4rem; padding: .55rem .75rem; border: 0; border-radius: calc(var(--nf-radius-sm) - .2rem); background: transparent; color: var(--nf-color-text); font: inherit; font-size: .88rem; font-weight: 650; text-align: left; cursor: pointer; }
-.context-action-menu button:hover, .context-action-menu button:focus-visible { outline: 0; background: var(--nf-color-primary-soft); color: var(--nf-color-primary); }
+.context-action-menu button:disabled { opacity: .55; cursor: not-allowed; }
+.context-action-menu button:enabled:hover, .context-action-menu button:focus-visible { outline: 0; background: var(--nf-color-primary-soft); color: var(--nf-color-primary); }
 .context-action-menu__item--danger { color: var(--nf-color-danger) !important; }
 .context-action-menu__item--separated { margin-top: .35rem; border-top: 1px solid var(--nf-color-border) !important; }
 .context-action-menu__item--submenu::after { content: '›'; float: right; margin-left: 1.5rem; font-size: 1.15rem; line-height: .9; }

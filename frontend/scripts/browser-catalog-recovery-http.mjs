@@ -1221,6 +1221,7 @@ try {
     const tile = card.locator(`[data-cloud-project-id="${id}"]`)
     for (const [action, expected] of [[/^В архив$|^To the archive$/i, /В архиве|In the archive/i], [/Вернуть в активные|Return to active/i, /Активен|Active/i]]) {
       await tile.click({button:'right'})
+      assert.equal(await page.getByRole('menuitem', {name:/^(Удалить|Delete)$/}).isDisabled(), true)
       await page.getByRole('menuitem', {name:action}).click()
       await tile.locator('.project-card__status').filter({hasText:expected}).waitFor()
       assert.equal(await card.getByTestId('cloud-project-read').count(), 0)
@@ -1557,6 +1558,15 @@ try {
     const toggle = panel.locator('.stage-order-toggle')
     await toggle.click()
     const stages = panel.locator('.stage-card')
+    await stages.last().click({button:'right'})
+    assert.equal(await page.getByRole('menuitem', {name:/^(Удалить|Delete)$/}).isDisabled(), true)
+    await page.keyboard.press('Escape')
+    const bounds = await stages.first().boundingBox()
+    const point = {pointerId:53, clientX:bounds.x + 10, clientY:bounds.y + 10}
+    await stages.last().locator('.stage-drag-handle').dispatchEvent('pointerdown', {pointerId:53, button:0, clientX:0, clientY:0})
+    await stages.first().dispatchEvent('pointermove', point)
+    await stages.first().dispatchEvent('pointercancel', point)
+    assert.equal(await stages.first().locator('h3').innerText(), 'Черновик')
     await stages.last().locator('.stage-drag-handle').dragTo(stages.first(), {steps: 12})
     assert.equal(await stages.first().locator('h3').innerText(), 'Второй этап')
     const orderPush = page.waitForResponse(r => r.url().includes('/workspace/push?'))

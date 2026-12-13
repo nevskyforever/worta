@@ -380,6 +380,8 @@ const projectActions = computed<ContextAction[]>(() => {
   if (available.length > 1) actions.push({id:'folder-menu', label:t('В папку'), separator:!!actions.length,
     children:available.map(f => ({id:'folder:' + f.id,label:f.name}))})
   if (current) actions.push({id:'folder:',label:t('Убрать из папки')})
+  if (read.metadata.name !== 'Общий проект')
+    actions.push({id:'delete', label:t('Удалить'), danger:true, separator:true, disabledReason:t('Недоступно')})
   return actions
 })
 async function selectProjectAction(action: ContextAction) {

@@ -143,7 +143,7 @@ function finishStagePointer(event: PointerEvent): void {
   const drag = pointerStageDrag.value
   if (!drag || event.pointerId !== drag.pointerId) return
   clearStagePointerDrag()
-  if (!drag.active) return
+  if (!drag.active || event.type === 'pointercancel') return
   const targetId = document.elementFromPoint(event.clientX, event.clientY)
     ?.closest<HTMLElement>('[data-stage-id]')?.dataset.stageId
   const targetStage = props.project.stages.find((stage) => stage.id === targetId)
@@ -167,7 +167,7 @@ function startStagePointer(event: PointerEvent, stage: Project): void {
   window.addEventListener('pointercancel', finishStagePointer)
 }
 function openContext(event: MouseEvent, stage: Project): void {
-  if (props.cloud && (!props.allowAdd || stage.status === 'завершен')) return
+  if (props.cloud && (!props.allowAdd || readOnly.value)) return
   contextStage.value = stage
   contextPosition.value = { x: event.clientX, y: event.clientY }
 }
@@ -180,9 +180,9 @@ const contextActions = computed<ContextAction[]>(() => {
     (props.allowComplete && !props.busy && !readOnly.value && !props.unknownTotals?.includes(stage.id)))) {
     actions.push({ id: 'complete', label: t('Завершить') })
   }
-  if (props.cloud) return actions
-  if (stage.work_method !== 'app' && stage.status !== 'завершен') actions.push({ id: 'sync', label: t('Синхронизировать') })
-  if (!readOnly.value) actions.push({ id: 'delete', label: removeButtonLabel.value, danger: true, separator: true })
+  if (!props.cloud && stage.work_method !== 'app' && stage.status !== 'завершен') actions.push({ id: 'sync', label: t('Синхронизировать') })
+  if (!readOnly.value) actions.push({ id: 'delete', label: removeButtonLabel.value, danger: true, separator: true,
+    disabledReason: props.cloud ? t('Недоступно') : undefined })
   return actions
 })
 function selectContextAction(action: ContextAction): void {
@@ -192,7 +192,7 @@ function selectContextAction(action: ContextAction): void {
   if (action.id === 'edit') emit('edit', stage)
   if (action.id === 'complete') emit('complete', stage)
   if (action.id === 'sync') emit('sync', stage)
-  if (action.id === 'delete') requestRemove(stage)
+  if (!props.cloud && action.id === 'delete') requestRemove(stage)
 }
 
 function measureStageCardHeight(): void {
