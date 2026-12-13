@@ -5,7 +5,7 @@ import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
 import type { BrowserCloudProjectRead } from './cloudRead'
 import { sealWebMaterial, type MaterialEdit } from './materialAuthor'
-import { appendWebMaterial, emptyMaterials } from './webMaterials'
+import { appendWebMaterial, emptyMaterials, resourceDates } from './webMaterials'
 
 const {header, metadata} = vectors[0]!.event as ProjectMetadataEvent
 const projectId = header.project_id
@@ -46,6 +46,10 @@ it.each(cases)('checks dependencies, identity and the exact parent for $kind', a
   expect(materials.heads).toEqual([wire])
   await appendWebMaterial(amk, materials, header, undefined, update, updated.item.object)
   expect(materials.heads).toEqual([update])
+  expect(resourceDates(materials.heads)).toEqual({
+    notes_updated_at: edit.kind === 'document' ? null : update.updated_at,
+    mindmap_updated_at: edit.kind === 'map' ? update.updated_at : null,
+  })
   if (next.kind === 'note') {
     expect(materials.notes[0]).toMatchObject({ archived: true, color: 'red', sort_order: 3 })
     const remove = { ...next, cursor: 3, remove: true, eventId: crypto.randomUUID() }
@@ -54,6 +58,7 @@ it.each(cases)('checks dependencies, identity and the exact parent for $kind', a
     await appendWebMaterial(amk, materials, header, undefined, tombstone, deleted.item.object)
     expect(materials.notes).toEqual([])
     expect(materials.heads).toEqual([tombstone])
+    expect(resourceDates(materials.heads).notes_updated_at).toBe(tombstone.updated_at)
     await expect(sealWebMaterial(scope, { ...read, cursor: 4 }, { ...next, cursor: 4 }, amk)).rejects.toThrow()
   }
 })

@@ -18,6 +18,20 @@ export interface WebMaterials {
   heads: V3Descriptor[]
 }
 
+// Native map_sync::projection updates both timestamps. Use authenticated heads
+// so deleting the last note does not erase the owner's last editing time.
+export function resourceDates(heads: WebMaterials['heads']) {
+  let notes: string | null = null
+  let maps: string | null = null
+  for (const head of heads) {
+    if (head.entity_type !== 'map' && head.entity_type !== 'note') continue
+    const time = canonicalizeSyncTimestamp(head.updated_at)
+    if (!notes || time > notes) notes = time
+    if (head.entity_type === 'map' && (!maps || time > maps)) maps = time
+  }
+  return { notes_updated_at: notes, mindmap_updated_at: maps }
+}
+
 export function emptyMaterials(): WebMaterials {
   return { documents: [], maps: [], notes: [], heads: [] }
 }

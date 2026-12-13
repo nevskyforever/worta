@@ -9,7 +9,7 @@ import type { BrowserProjectProgress } from './progressApply'
 import { gameActionId } from '@/cloud/gameProjectTransition'
 import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, ProjectGameEvent } from '@/cloud/gameCodec'
-import { appendWebMaterial, emptyMaterials, type WebMaterials } from './webMaterials'
+import { appendWebMaterial, emptyMaterials, resourceDates, type WebMaterials } from './webMaterials'
 import { appendWebStage, type WebStructure } from './webStructure'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
@@ -29,6 +29,7 @@ export class BrowserCloudReadError extends Error {
 }
 export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
 export interface BrowserCloudProjectRead {
+  readonly resourceDates?: ReturnType<typeof resourceDates>
   readonly createdAt?: string
   readonly updatedAt?: string
   readonly catalogEpoch?: number
@@ -328,6 +329,7 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
       ...(linearAccount && selected.initial_event_count === 0 ? {
         nativeMetadataHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
       } : {}),
+      ...(contents && (linearAccount || preview) ? { resourceDates: resourceDates(contents.heads) } : {}),
       // List authenticated documents without declaring a native history ready for scoped writes.
       ...(contents && (linearAccount || preview) ? { documentIndex: contents.documents.map(({ id, stage_id }) => ({
         id, stage_id, updated_at: contents.heads.find(head => head.entity_type === 'document' && head.entity_id === id)?.updated_at ?? null,

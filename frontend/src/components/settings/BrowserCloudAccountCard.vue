@@ -338,11 +338,10 @@ const textItems = computed(() => (cloudProjects.value?.cloud_project_ids ?? []).
 const resourceSearch = ref({ notes: '', maps: '' })
 const resourceProjects = computed(() => visibleProjects.value.map(({ id, name, card }) => {
   const read = cloudProjectMetadata.value[id]
-  const notes = read?.materials?.notes ?? []
   return { id, name, stages_enabled: !!card?.stageCount || !!read?.metadata.stages_enabled, stages: read?.structure?.stages ?? [],
     cover_image: coverFor(id),
-    notes_updated_at: notes.map(note => note.updated_at).sort().at(-1) ?? null,
-    mindmap_updated_at: read?.materials?.heads.filter(head => head.entity_type === 'map').map(head => head.updated_at).sort().at(-1) ?? null }
+    notes_updated_at: read?.resourceDates?.notes_updated_at ?? null,
+    mindmap_updated_at: read?.resourceDates?.mindmap_updated_at ?? null }
 }))
 watch([resourceKind, cloudProjects, status], ([kind, projects, state]) => {
   if (!kind || state !== 'unlocked' || !projects || !location.hash) return
