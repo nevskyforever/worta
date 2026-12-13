@@ -99,7 +99,7 @@ def test_help_dialog_builds_navigation_and_initial_content():
     assert dialog.help_tree.currentItem().data(
         0, Qt.ItemDataRole.UserRole
     ) == "quick_start"
-    assert "nfprogress" in dialog.help_content.toPlainText()
+    assert "worta" in dialog.help_content.toPlainText()
 
 
 def test_help_dialog_searches_titles_and_article_text():

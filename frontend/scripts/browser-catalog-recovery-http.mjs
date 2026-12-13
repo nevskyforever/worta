@@ -1040,6 +1040,31 @@ try {
         assert.ok((await stored).ok())
       }
       await page.waitForFunction(title => document.title === title + ' · worta', title, {timeout:5000})
+      await page.locator('a[href="/cloud?section=help"]:visible').first().click()
+      const tree = page.locator('.help-tree button')
+      await tree.first().waitFor()
+      const sections = JSON.parse(await readFile(new URL('../src/i18n/generated/help/' + language + '.json', import.meta.url), 'utf8'))
+      const flatten = items => items.flatMap(item => [item, ...flatten(item.children)])
+      const topics = flatten(sections)
+      assert.equal(await tree.count(), topics.length)
+      for (const [index, topic] of topics.entries()) {
+        await tree.nth(index).evaluate(button => button.click())
+        const article = page.locator('.help-article[aria-labelledby="help-' + topic.key + '"]')
+        await article.waitFor({ timeout: 3000 })
+        const visible = await article.evaluate(node => ({
+          title: node.querySelector('h2').textContent, text: node.querySelector('.help-article__body').innerText,
+          overflow: node.scrollWidth - node.clientWidth,
+        }))
+        assert.equal(visible.title, topic.title)
+        assert.ok(visible.text.trim().length > 0)
+        assert.ok(visible.overflow <= 1, language + '/' + topic.key + ' overflow ' + visible.overflow)
+        if (['mind_maps', 'project_notes', 'synchronization'].includes(topic.key)) {
+          assert.match(visible.text, /Desktop/)
+          assert.match(visible.text, /Web/)
+        }
+        if (topic.key === 'quick_start') assert.match(visible.text, /worta/)
+      }
+      await settings()
     }
     await context.close()
     page = await launch(profile + '-return', {width:390,height:844})
@@ -1278,6 +1303,10 @@ try {
       ['project_metadata','project_game','account_game'])
     assert.deepEqual([stale, invalid, rollback, response.status()], [409,422,409,200])
     await panel.getByTestId('complete-project').waitFor({state:'detached'})
+    await panel.locator('.progress-workspace .read-only-note').waitFor()
+    assert.equal(await panel.locator('#progress-new-total').isDisabled(), true)
+    assert.equal(await panel.locator('#progress-new-total').inputValue(), '2000')
+    assert.equal(await panel.locator('.history-delete').first().isDisabled(), true)
     await game()
     // 500 from writing, level 2 and the streak, 300 for completion,
     // then 575 for crossing the 32,000 XP threshold at level 2.

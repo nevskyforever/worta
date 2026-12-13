@@ -12,6 +12,21 @@ const ionicStubs = {
 }
 
 describe('ProgressWorkspace', () => {
+  it('keeps completed manual totals visible without permitting submission', async () => {
+    for (const readOnly of [false, true]) {
+      const wrapper = mount(ProgressWorkspace, {
+        props: { project: projectFixture({ status: 'завершен', total: 220 }), busy: false, readOnly },
+        global: { plugins: [createPinia()], stubs: ionicStubs },
+      })
+      expect(wrapper.get('.read-only-note').text()).toContain('только для просмотра')
+      expect(wrapper.get<HTMLInputElement>('#progress-new-total').element.disabled).toBe(true)
+      expect(wrapper.get('.progress-entry-fields strong').text()).toBe('220')
+      await wrapper.get('form').trigger('submit')
+      expect(wrapper.emitted('record')).toBeUndefined()
+      wrapper.unmount()
+    }
+  })
+
   it('sends a new authoritative total for the selected stage', async () => {
     const stage = projectFixture({ id: 'stage-1', name: 'Глава 1', total: 1_000 })
     const wrapper = mount(ProgressWorkspace, {

@@ -45,11 +45,9 @@ const selectedEntity = computed<Project>(() => {
   return props.project.stages.find((stage) => stage.id === selectedEntityId.value) ?? props.project
 })
 const sharedProject = computed(() => props.project.name === 'Общий проект')
-const lifecycleReadOnly = computed(
-  () => props.readOnly || sharedProject.value
-    || props.project.status === 'завершен'
-    || selectedEntity.value.status === 'завершен',
-)
+const completed = computed(() => props.project.status === 'завершен' || selectedEntity.value.status === 'завершен')
+const lifecycleReadOnly = computed(() => props.readOnly || sharedProject.value || completed.value)
+const showEntryControls = computed(() => !props.readOnly || completed.value)
 const entries = computed(() => [...selectedEntity.value.progress_entries].reverse())
 const fractionDigits = computed(() => (props.project.unit === 'symbols' ? 0 : 2))
 const selectedStageId = computed(() =>
@@ -68,6 +66,7 @@ function numberFrom(value: string | number): number {
 }
 
 async function record(): Promise<void> {
+  if (props.busy || manualEntryLocked.value) return
   const rawTotal = numberFrom(newTotal.value)
   const total = Number.isFinite(rawTotal) && rawTotal >= 0
     ? normalizeProgressTotal(rawTotal, selectedEntity.value.unit)
@@ -87,6 +86,7 @@ async function record(): Promise<void> {
 }
 
 function requestRemove(entry: ProgressEntry): void {
+  if (props.busy || lifecycleReadOnly.value) return
   const prompt = t('Удалить эту запись прогресса? Итоговое значение будет пересчитано.')
     + (selectedEntity.value.progress_heads === undefined ? '' : `\n\n${t('Последующие действия будут перенесены явно. Оригинальная история останется сохранённой.')}`)
   if (!window.confirm(prompt)) return
@@ -112,7 +112,7 @@ watch(
       </div>
     </div>
 
-    <p v-if="manualEntryLocked && !readOnly" class="read-only-note">
+    <p v-if="manualEntryLocked && showEntryControls" class="read-only-note">
       {{ sharedProject
         ? t('Прогресс Общего проекта обновляется через синхронизацию.')
         : selectedEntity.work_method === 'sync'
@@ -123,7 +123,7 @@ watch(
     </p>
 
     <div class="progress-entry-layout">
-      <form v-if="!readOnly && selectedEntity.work_method === 'manual'" class="progress-entry-form" novalidate @submit.prevent="record">
+      <form v-if="showEntryControls && selectedEntity.work_method === 'manual'" class="progress-entry-form" novalidate @submit.prevent="record">
         <div class="progress-entry-heading">
           <h3>{{ t('Новая запись:') }}</h3>
         </div>

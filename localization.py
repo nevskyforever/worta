@@ -67,27 +67,6 @@ UNIT_NAMES = {
     },
 }
 
-MINDMAP_HELP_SOURCE = """<html><body>
-<h2>Карты проектов и источников</h2>
-<p>У каждого проекта и каждого источника есть карта идей. Раздел «Карты» показывает плитки проектов. Карту можно открыть в разделе или отдельном окне; выбранный путь и режим просмотра запоминаются. При первом открытии корневой узел получит название проекта или источника.</p>
-<ul>
-<li>Дважды щёлкните узел или нажмите Space, чтобы изменить текст. Tab добавляет дочерний узел, Enter — соседний, Delete удаляет выбранный узел.</li>
-<li>«Свободный узел» — узел первого уровня вне автоматической раскладки; его дети выглядят как второй уровень. Для него действуют шорткаты, меню, ссылки и «Описание». Через меню или перетаскиванием можно отсоединить обычную ветвь со всеми детьми либо прикрепить свободную к узлу карты. Заметка поддерживает редактирование, удаление, ссылки и Tab для новой заметки рядом.</li>
-<li>Узлы можно перетаскивать. Контекстное меню добавляет, связывает, перемещает и группирует узлы, а встроенная панель управляет масштабом и центрированием.</li>
-<li>Кнопка режима фокуса на нижней панели показывает выбранную ветвь первого уровня отдельно. Повторное нажатие возвращает общую карту.</li>
-<li>Значок поиска в верхней панели или Ctrl+F (Command+F на macOS) ищет по обычным и свободным узлам и заметкам. Выберите результат, чтобы развернуть нужную ветвь, выделить элемент и показать его в центре карты.</li>
-<li>Изменения сохраняются автоматически вместе с данными проекта. Кнопка «Сохранить» и закрытие окна также записывают актуальное состояние карты.</li>
-<li>Кнопка «Экспорт» сохраняет текущую карту в PNG, SVG или JSON. PNG и SVG подходят для просмотра и публикации, а JSON хранит редактируемую структуру карты.</li>
-<li>В окне изменения проекта с источниками можно включить «Объединять карты источников в карте проекта». Тогда каждый источник показывается в общей карте отдельной ветвью первого уровня под своим актуальным именем.</li>
-<li>Содержимое ветвей синхронизируется в обе стороны: изменения в общей карте сохраняются в отдельных картах источников, а изменения отдельной карты появляются при следующем открытии общей карты. Собственные узлы проекта при этом сохраняются.</li>
-<li>Переименование, добавление, удаление и изменение порядка источников автоматически отражаются в общей карте. Отключение объединения скрывает только собранные ветви и не удаляет карты источников.</li>
-<li>Завершённый источник отмечается в общей карте значком ✅. Его существующая карта и ветвь в общей карте доступны только для просмотра. Если карта источника не создавалась, кнопка «Карта» показывает сообщение, а в общей карте такое же пояснение выводится в нижней строке состояния, не отдельным узлом. Карта завершённого проекта также доступна только для просмотра.</li>
-<li>При удалении проекта или источника удаляется и его карта. При преобразовании проекта с источниками в обычный карты удаляемых источников не объединяются с картой родителя.</li>
-</ul>
-<p>Редактор карты работает без подключения к интернету.</p>
-</body></html>"""
-
-
 def _help_article_source(section_key: str) -> str:
     pending = list(HELP_SECTIONS)
     while pending:
@@ -98,6 +77,7 @@ def _help_article_source(section_key: str) -> str:
     raise KeyError(section_key)
 
 
+MINDMAP_HELP_SOURCE = _help_article_source("mind_maps")
 _HELP_ARTICLE_SOURCES = {
     key: _help_article_source(key)
     for key in (
@@ -162,12 +142,12 @@ TRANSLATION_OVERRIDES = {
         _HELP_ARTICLE_SOURCES["quick_start"]: """<html>
   <body>
     <h2>Quick start</h2>
-    <p>nfprogress does not store the text of the manuscript, but its measurable progress. The basic unit of work is the project; A large project can be broken down into stages.</p>
+    <p>In worta you can write your manuscript in the built-in editor and track progress. You can divide a large project into stages.</p>
     <ol>
       <li>Open “Projects” and click “Create Project”.</li>
       <li>Indicate the name, final goal, value already achieved and unit of measurement. If necessary, select a deadline, daily goal, stages and streaks.</li>
       <li>Select a project from the list. In the “New Entry” field, enter <b>new general meaning</b>, not the number written since the last entry. The application will calculate the difference itself.</li>
-      <li>Keep track of your progress, your cumulative goal for today, and your recording history. In Tauri desktop, a project can be linked to local Word or Scrivener; Web and mobile versions accept an explicitly selected Word .docx file.</li>
+      <li>Check your progress, today’s plan and entry history. Syncing local Word and Scrivener files is available only in Desktop.</li>
       <li>Game mode is enabled separately in the settings. It adds rewards, character, store, quests and Creative Rhythm, but does not change project data.</li>
     </ol>
     <p>
@@ -517,12 +497,12 @@ TRANSLATION_OVERRIDES = {
         _HELP_ARTICLE_SOURCES["quick_start"]: """<html>
   <body>
     <h2>Inicio rápido</h2>
-    <p>nfprogress no almacena el texto del manuscrito, sino su progreso medible. La unidad básica de trabajo es el proyecto; Un gran proyecto se puede dividir en etapas.</p>
+    <p>En worta puedes escribir tu manuscrito en el editor integrado y seguir tu progreso. Puedes dividir un proyecto grande en etapas.</p>
     <ol>
       <li>Abra la sección «Proyectos» y pulse «Crear proyecto».</li>
       <li>Indique el nombre, objetivo final, valor ya alcanzado y unidad de medida. Si es necesario, selecciona una fecha límite, objetivo diario, etapas y rachas.</li>
       <li>Seleccione un proyecto de la lista. En el campo "Nueva entrada", ingrese <b>nuevo significado general</b>, no el número escrito desde la última entrada. La aplicación calculará la diferencia por sí misma.</li>
-      <li>Realice un seguimiento de su progreso, su objetivo acumulativo para hoy y su historial de grabaciones. En el escritorio Tauri, un proyecto se puede vincular a Word o Scrivener local; Las versiones web y móvil aceptan un archivo .docx de Word seleccionado explícitamente.</li>
+      <li>Consulta tu progreso, el plan de hoy y el historial de entradas. Solo Desktop sincroniza archivos locales de Word y Scrivener.</li>
       <li>El modo de juego se habilita por separado en la configuración. Agrega recompensas, personajes, tienda, misiones y ritmo creativo, pero no cambia los datos del proyecto.</li>
     </ol>
     <p>
@@ -873,12 +853,12 @@ TRANSLATION_OVERRIDES = {
         _HELP_ARTICLE_SOURCES["quick_start"]: """<html>
   <body>
     <h2>Schnellstart</h2>
-    <p>nfprogress speichert nicht den Text des Manuskripts, sondern seinen messbaren Fortschritt. Die grundlegende Arbeitseinheit ist das Projekt; Ein großes Projekt kann in Phasen unterteilt werden.</p>
+    <p>Mit worta kannst du dein Manuskript im integrierten Editor schreiben und deinen Fortschritt verfolgen. Große Projekte kannst du in Etappen aufteilen.</p>
     <ol>
       <li>Öffnen Sie den Bereich „Projekte“ und klicken Sie auf „Projekt erstellen“.</li>
       <li>Geben Sie den Namen, das Endziel, den bereits erreichten Wert und die Maßeinheit an. Wählen Sie bei Bedarf eine Frist, ein Tagesziel, Etappen und Streaks aus.</li>
       <li>Wählen Sie ein Projekt aus der Liste aus. Geben Sie im Feld „Neuer Eintrag“ ein <b>neue allgemeine Bedeutung</b>, nicht die seit dem letzten Eintrag geschriebene Zahl. Die Anwendung berechnet die Differenz selbst.</li>
-      <li>Verfolgen Sie Ihren Fortschritt, Ihr heutiges Gesamtziel und Ihren Aufzeichnungsverlauf. Im Tauri-Desktop kann ein Projekt mit lokalem Word oder Scrivener verknüpft werden; Web- und Mobilversionen akzeptieren eine explizit ausgewählte Word-.docx-Datei.</li>
+      <li>Prüfe deinen Fortschritt, den Tagesplan und bisherige Einträge. Nur Desktop synchronisiert lokale Word- und Scrivener-Dateien.</li>
       <li>Der Spielemodus wird separat in den Einstellungen aktiviert. Es fügt Belohnungen, Charakter, Shop, Quests und kreativen Rhythmus hinzu, ändert jedoch keine Projektdaten.</li>
     </ol>
     <p>
@@ -1230,12 +1210,12 @@ TRANSLATION_OVERRIDES = {
         _HELP_ARTICLE_SOURCES["quick_start"]: """<html>
   <body>
     <h2>Démarrage rapide</h2>
-    <p>nfprogress ne stocke pas le texte du manuscrit, mais sa progression mesurable. L'unité de travail de base est le projet ; Un grand projet peut être décomposé en étapes.</p>
+    <p>Avec worta, vous pouvez rédiger votre manuscrit dans l’éditeur intégré et suivre votre progression. Vous pouvez diviser un grand projet en étapes.</p>
     <ol>
       <li>Ouvrez la section « Projets » et cliquez sur « Créer un projet ».</li>
       <li>Indiquez le nom, l'objectif final, la valeur déjà atteinte et l'unité de mesure. Si nécessaire, sélectionnez une date limite, un objectif quotidien, des étapes et des séquences.</li>
       <li>Sélectionnez un projet dans la liste. Dans le champ « Nouvelle entrée », saisissez <b>nouveau sens général</b>, pas le numéro écrit depuis la dernière entrée. L'application calculera elle-même la différence.</li>
-      <li>Gardez une trace de vos progrès, de votre objectif cumulé pour aujourd'hui et de votre historique d'enregistrement. Dans le bureau Tauri, un projet peut être lié à Word ou Scrivener local ; Les versions Web et mobiles acceptent un fichier Word .docx explicitement sélectionné.</li>
+      <li>Consultez votre progression, le programme du jour et l’historique des entrées. Seule la version Desktop synchronise les fichiers locaux Word et Scrivener.</li>
       <li>Le mode jeu est activé séparément dans les paramètres. Il ajoute des récompenses, des personnages, un magasin, des quêtes et un rythme créatif, mais ne modifie pas les données du projet.</li>
     </ol>
     <p>
@@ -1588,12 +1568,12 @@ TRANSLATION_OVERRIDES = {
         _HELP_ARTICLE_SOURCES["quick_start"]: """<html>
   <body>
     <h2>Início rápido</h2>
-    <p>nfprogress não armazena o texto do manuscrito, mas seu progresso mensurável. A unidade básica de trabalho é o projeto; Um grande projeto pode ser dividido em etapas.</p>
+    <p>No worta, você pode escrever seu manuscrito no editor integrado e acompanhar seu progresso. Você pode dividir um projeto grande em etapas.</p>
     <ol>
       <li>Abra a seção “Projetos” e clique em “Criar projeto”.</li>
       <li>Indique o nome, objetivo final, valor já alcançado e unidade de medida. Se necessário, selecione prazo, meta diária, etapas e sequências.</li>
       <li>Selecione um projeto na lista. No campo “Nova entrada”, digite <b>novo significado geral</b>, não o número escrito desde a última entrada. O próprio aplicativo calculará a diferença.</li>
-      <li>Acompanhe seu progresso, sua meta cumulativa para hoje e seu histórico de gravação. No desktop Tauri, um projeto pode ser vinculado ao Word ou Scrivener local; As versões para Web e dispositivos móveis aceitam um arquivo Word .docx explicitamente selecionado.</li>
+      <li>Confira o progresso, o plano de hoje e o histórico de registros. Apenas o Desktop sincroniza arquivos locais do Word e do Scrivener.</li>
       <li>O modo de jogo é ativado separadamente nas configurações. Adiciona recompensas, personagem, loja, missões e Ritmo Criativo, mas não altera os dados do projeto.</li>
     </ol>
     <p>
@@ -1951,6 +1931,7 @@ for _language, (_old_view_state_help, _new_view_state_help) in (
             _new_view_state_help,
         )
     )
+_SYNC_INTRO = {'en': 'In Desktop, set up a source under “Word and Scrivener”. The app compares the text length with your current progress and records the difference. Web does not sync local files.', 'es': 'En Desktop, configura una fuente en «Word y Scrivener». La aplicación compara la longitud del texto con tu progreso actual y registra la diferencia. Web no sincroniza archivos locales.', 'de': 'Richte in Desktop unter „Word und Scrivener“ eine Quelle ein. Die App vergleicht die Textlänge mit deinem aktuellen Fortschritt und erfasst die Differenz. Web synchronisiert keine lokalen Dateien.', 'fr': 'Dans Desktop, configurez une source sous « Word et Scrivener ». L’application compare la longueur du texte à votre progression et enregistre la différence. La version Web ne synchronise pas les fichiers locaux.', 'pt_BR': 'No Desktop, configure uma fonte em “Word e Scrivener”. O aplicativo compara o tamanho do texto com o progresso atual e registra a diferença. A versão Web não sincroniza arquivos locais.'}
 if _OLD_SYNCHRONIZATION_HELP_SOURCE:
     _synchronization_item_pattern = re.compile(
         r"(<ul>\s*<li>.*?</li>\s*)<li>.*?</li>",
@@ -1968,7 +1949,8 @@ if _OLD_SYNCHRONIZATION_HELP_SOURCE:
                 _HELP_ARTICLE_SOURCES["synchronization"]
             ] = _synchronization_item_pattern.sub(
                 lambda match: match.group(1) + _editor_help_item,
-                _old_help_translation,
+                re.sub(r"<p>.*?</p>", f"<p>{_SYNC_INTRO[_language]}</p>",
+                       _old_help_translation, count=1, flags=re.DOTALL),
                 count=1,
             )
 
