@@ -99,8 +99,8 @@ router.beforeEach(async (to) => {
   if (to.name === 'web-password-reset' && currentPlatform() !== 'web') return { name: 'projects' }
   if (to.meta.webAccount) {
     if (currentPlatform() !== 'web') return { name: 'projects' }
-    const { webAccountSession } = await import('@/platform/web/webAccountSession')
-    const target = webAccountSession().status === 'unlocked' ? 'web-workspace' : 'web-login'
+    const { prepareWebAccountSession } = await import('@/platform/web/webAccountSession')
+    const target = (await prepareWebAccountSession()).status === 'unlocked' ? 'web-workspace' : 'web-login'
     if (to.name !== target) return { name: target }
   }
   return true

@@ -30,6 +30,7 @@ import { provide, inject, computed, defineAsyncComponent, nextTick, onMounted, o
 import { ApiError } from '@/api/client'
 import type { CloudProjectsResponse } from '@/api/cloudProjects'
 import { confirmationFor } from '@/api/legalDocuments'
+import { takeRestoreError } from '@/platform/web/webAccountSession'
 import { KeyNotProvisionedError } from '@/auth/keyContext'
 import { StaleAuthContextError } from '@/auth/userAuth'
 import { CryptoError } from '@/crypto'
@@ -87,15 +88,12 @@ const status = ref(session.status)
 const username = ref('')
 const remember = ref(false)
 const trust = ref(false)
-onMounted(async () => {
-  if (!props.session || status.value !== 'logged_out' || localStorage.getItem('worta.remember') !== '1') return
-  busy.value = true
-  try { await session.restore(locale.language) }
-  catch (cause) {
-    if (cause instanceof KeyNotProvisionedError) needsProvisioning.value = true
-    else if (cause instanceof ApiError && cause.status === 401) localStorage.removeItem('worta.remember')
-    else error.value = safeError(cause, 'login')
-  } finally { refresh(); busy.value = false }
+onMounted(() => {
+  if (!props.session) return
+  const cause = takeRestoreError(props.session)
+  if (cause instanceof KeyNotProvisionedError) needsProvisioning.value = true
+  else if (cause) error.value = safeError(cause, 'login')
+  refresh()
 })
 const accountPasswordInput = ref<HTMLInputElement | null>(null)
 const encryptionPasswordInput = ref<HTMLInputElement | null>(null)

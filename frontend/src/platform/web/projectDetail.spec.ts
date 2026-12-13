@@ -15,6 +15,16 @@ const progress = stages.map(({id}, i) => presentProgress({
 const snapshot = { project, stages, progress, notes: [], documents: [], maps: [], games: [], accountGame: null, cursor: 1 }
 
 describe('cloud project detail', () => {
+  it('uses stage activity and later edits instead of the shared Desktop publication time', () => {
+    const source = { ...snapshot, stages: [
+      stages[0]!, { ...stages[1]!, editedAt: day + 'T13:00:00+03:00' },
+      { id: 'c', name: 'c', settings }, { id: 'd', name: 'd' },
+    ] }
+    expect(projectDetail(source, false).project.stages.map(stage => stage.updated_at)).toEqual([
+      day + 'T09:00:00.000Z', day + 'T10:00:00.000Z', day + 'T00:00:00.000Z', null,
+    ])
+  })
+
   it('rounds daily net symbols per synced owner and uses exact deltas for percentages', () => {
     const owner = { ...project, unit: 'A4' as const, goal: 10 }
     const make = (stage_id: string | null) => presentProgress({

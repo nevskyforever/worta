@@ -2627,6 +2627,10 @@ try {
       await third.locator('.stage-completed').waitFor()
       const stageSort = panel.locator('#stage-sort')
       if (edit) {
+        const updated = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT')
+        await stageSort.selectOption('updated')
+        assert.ok((await updated).ok())
+        assert.match(await panel.locator('.stage-card').first().innerText(), /Third stage/)
         const saved = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT')
         await stageSort.selectOption('name')
         assert.ok((await saved).ok())
@@ -2748,8 +2752,18 @@ try {
     const cookies = await context.cookies()
     assert.ok(cookies.some(cookie => cookie.name === '__Host-worta-session' && cookie.secure && cookie.httpOnly))
     const gate = page.waitForResponse(r => r.url().endsWith('/game-reader-capabilities') && r.request().method() === 'GET' && r.ok())
+    await page.addInitScript(() => {
+      window.sawLogin = false
+      new MutationObserver(records => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches('.web-account:not(.web-account--workspace)')
+            || node.querySelector('.web-account:not(.web-account--workspace)'))) window.sawLogin = true
+        }
+      }).observe(document, { childList: true, subtree: true })
+    })
     await page.reload()
     await card.getByTestId('server-cloud-project-catalog').waitFor()
+    assert.equal(await page.evaluate(() => window.sawLogin), false)
     await goTo('game')
     await card.getByTestId('game-empty').waitFor({ timeout: 8000 })
     await card.locator('.state-panel[aria-busy="true"]').waitFor({ state: 'detached' })

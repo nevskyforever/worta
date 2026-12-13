@@ -299,7 +299,8 @@ function displayWebProject(read: BrowserCloudProjectRead) {
   const { metadata, materials } = read
   if (!materials) return
   const stages = (read.structure?.stages ?? []).map(({header, stage}) => ({
-    id: header.entity_id, name: stage!.name, portable: stage!, settings: { ...stage!,
+    id: header.entity_id, editedAt: header.operation === 'update' ? header.updated_at : undefined,
+    name: stage!.name, portable: stage!, settings: { ...stage!,
       unit: stage!.unit as import('@/platform/web/progressView').ProgressSettings['unit'] },
   }))
   const progress = (read.progress ?? []).filter(chain => chain.stage_id !== null || !stages.length).map(chain => {

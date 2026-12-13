@@ -76,7 +76,20 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
       combine_stage_mindmaps: data.combine_stage_mindmaps === true, cover_image: null, folder_id: null, sync_available: false,
     }
   }
-  const stages = snapshot.stages.map(stage => entity(stage.id, stage.name, {...stage.portable, ...stage.settings}))
+  const stages = snapshot.stages.map(stage => {
+    const row = entity(stage.id, stage.name, {...stage.portable, ...stage.settings})
+    // Desktop publishes the initial batch with one shared transport timestamp.
+    // Only later edits and actual activity tell us when each stage changed.
+    let latest = -Infinity
+    for (const date of [stage.editedAt, row.created_at, stage.portable?.completed_at,
+      ...row.progress_entries.map(entry => entry.created_at)]) {
+      if (!date) continue
+      const time = Date.parse(date)
+      if (time > latest) latest = time
+    }
+    row.updated_at = Number.isFinite(latest) ? new Date(latest).toISOString() : null
+    return row
+  })
   const project = entity(root.id, root.name, {...root.payload, ...root}, stages)
   function statistics(id: string) {
     const scope = stages.find(stage => stage.id === id) ?? project
