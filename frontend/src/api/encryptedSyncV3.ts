@@ -223,6 +223,19 @@ export const encryptedSyncV3Api = {
     const gate = value as {version: unknown; document: unknown; map: unknown; stage: unknown; note: unknown}
     return { note: gate.version === 1 && gate.note === true, stage: gate.version === 1 && gate.stage === true, document: gate.version === 1 && gate.document === true, map: gate.version === 1 && gate.map === true }
   },
+  async projectPauses(token: string, deviceId: string, signal: AbortSignal) {
+    const ids = await apiRequest<unknown>('/api/v3/sync/encrypted/project-pauses?device_id=' + encodeURIComponent(deviceId),
+      {headers: headers(token), signal})
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !id || id.length > 512)
+      || new Set(ids).size !== ids.length) return fail()
+    return ids as string[]
+  },
+  async setProjectPaused(token: string, deviceId: string, projectId: string, paused: boolean, signal: AbortSignal) {
+    const result = await apiRequest<unknown>('/api/v3/sync/encrypted/project-pauses', {
+      method: 'PUT', headers: headers(token), signal, body: {device_id: deviceId, project_id: projectId, paused},
+    })
+    if (result !== paused) return fail()
+  },
   async preferences(token: string, signal: AbortSignal) {
     const data = await apiRequest<{revision:number; object:Record<string,unknown>} | null>(
       '/api/v3/sync/encrypted/preferences', { headers: headers(token), signal })

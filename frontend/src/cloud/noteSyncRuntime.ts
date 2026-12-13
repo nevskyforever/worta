@@ -1,3 +1,4 @@
+import { cloudProjectsApi } from '@/api/cloudProjects'
 import {ProgressSyncRuntime,type ProgressAuthorityView,type ProgressDecision} from './progressSyncRuntime'
 import {GameSyncRuntime,type GameAuthorityView,type GameDecision,type GameCompensation} from './gameSyncRuntime'
 import {DocumentSyncRuntime,type DocumentAuthorityView,type DocumentDecision} from './documentSyncRuntime'
@@ -192,6 +193,16 @@ export class NoteSyncRuntime {
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
     return this.runFor(context, identity, options)
+  }
+
+  async projectCapacity() {
+    this.assertNotDisposed()
+    const context = this.auth.requireContext()
+    const identity = await this.readFor(context)
+    this.assertUnlocked(context, identity)
+    const {value} = await this.auth.authorized(token => cloudProjectsApi.list(token))
+    this.assertUnlocked(context, identity)
+    return { used: value.cloud_project_count, limit: value.max_cloud_projects }
   }
 
   async reconcileProjects(): Promise<CloudRegistryReconciliation> {

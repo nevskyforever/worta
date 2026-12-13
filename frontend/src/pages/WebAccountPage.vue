@@ -7,6 +7,7 @@ import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
 import AppShell from '@/layouts/AppShell.vue'
 import ProjectMetadataSummary from '@/components/settings/ProjectMetadataSummary.vue'
+import { webProjectSyncKey } from '@/components/settings/projectSync'
 import CloudProjectList from '@/components/settings/CloudProjectList.vue'
 import FriendlyStatus from '@/components/settings/FriendlyStatus.vue'
 import CloudAccountActions from '@/components/settings/CloudAccountActions.vue'
@@ -27,6 +28,14 @@ const section = computed(() => {
   return value === 'texts' || value === 'notes' || value === 'maps' || value === 'game' ? value : 'project'
 })
 const accountCard = ref<InstanceType<typeof BrowserCloudAccountCard> | null>(null)
+provide(webProjectSyncKey, {
+  enabled: id => accountCard.value?.syncEnabled(id),
+  busy: () => !accountCard.value || accountCard.value.syncChanging,
+  async setEnabled(id, enabled) {
+    if (!accountCard.value) throw new Error('key_locked')
+    await accountCard.value.changeSync(id, enabled)
+  },
+})
 
 // Web keeps detail identifiers out of routes. Reuse only the Desktop route
 // metadata, including on same-URL history traversal and language changes.
@@ -128,10 +137,9 @@ function syncRoute(status: typeof session.status): void {
         <CloudAccountActions :busy="accountCard.busy" :refreshing="accountCard.refreshingProjects"
           @refresh="accountCard.loadCloudCatalog()" @lock="accountCard.lock()" @logout="accountCard.logout()" />
         <p v-if="accountCard.error || accountCard.projectRefreshError" role="alert">{{ accountCard.error || accountCard.projectRefreshError }}</p>
-        <CloudProjectList v-if="accountCard.accountProjects" :projects="accountCard.accountProjects"
+        <CloudProjectList v-if="accountCard.accountProjects" :projects="accountCard.accountProjects" :capacity="accountCard.capacity" :error="accountCard.projectRefreshError"
           :empty-message="accountCard.noProjects" v-slot="{ project }">
           <section class="metadata-authority" :data-metadata-state="project.status" :aria-label="t('Настройки проекта в облаке')">
-            <h4>{{ t('Настройки проекта в облаке') }}</h4>
             <button type="button" class="nf-button nf-button--secondary" :disabled="accountCard.busy || accountCard.refreshingProjects"
               @click="accountCard.inspectProject(project.projectId)">{{ t('Проверить настройки') }}</button>
             <p v-if="project.status === 'loading'" role="status">{{ t('Загружаем с сервера…') }}</p>

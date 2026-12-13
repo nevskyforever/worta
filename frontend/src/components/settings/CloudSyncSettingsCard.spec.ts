@@ -47,6 +47,8 @@ function runtime(): CloudSessionRuntime {
 
 describe('CloudSyncSettingsCard', () => {
   beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+
     setActivePinia(createPinia())
     configureCloudSessionRuntimeFactoryForTests(null)
     configureCloudSessionProjectLoaderForTests(async () => [])
@@ -57,7 +59,7 @@ describe('CloudSyncSettingsCard', () => {
     configureCloudSessionRuntimeFactoryForTests(runtime)
     const cloud = useCloudSessionStore(); cloud.initialize()
     const wrapper = mount(CloudSyncSettingsCard, {
-      global: { plugins: [pinia], stubs: { IonIcon: true, IonSpinner: true } },
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
     })
 
     expect(wrapper.text()).toContain('Войти в облачный аккаунт')
@@ -77,6 +79,7 @@ describe('CloudSyncSettingsCard', () => {
 
   it('requires native preflight and a second confirmation before project registration', async () => {
     const instance = runtime()
+    instance.projectCapacity = vi.fn().mockResolvedValueOnce({used:0,limit:2}).mockResolvedValueOnce({used:0,limit:2}).mockResolvedValue({used:1,limit:2})
     const record = {
       project_id: PROJECT, account_id: 'local-account', device_id: DEVICE, bootstrap_id: TOKEN,
       mode: 'upload_existing' as const, phase: 'ready' as const, remote_state: 'active' as const,
@@ -98,15 +101,18 @@ describe('CloudSyncSettingsCard', () => {
     const pinia = createPinia(); setActivePinia(pinia)
     const cloud = useCloudSessionStore(); cloud.initialize()
     const wrapper = mount(CloudSyncSettingsCard, {
-      global: { plugins: [pinia], stubs: { IonIcon: true, IonSpinner: true } },
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
     })
     await cloud.login('normal-user', 'account-password')
     await cloud.unlock('e2ee-password')
     await flushPromises()
 
-    const check = wrapper.findAll('button').find(button => button.text().includes('Проверить и подключить'))
-    expect(check).toBeDefined()
-    await check!.trigger('click'); await flushPromises()
+    expect(wrapper.find('.cloud-project').exists()).toBe(false)
+    await wrapper.get('[data-testid=choose-sync-projects]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid=sync-capacity]').text()).toContain('2 из 2')
+    const toggle = () => wrapper.get<HTMLInputElement>('[data-testid=project-sync-toggle]')
+    await toggle().trigger('click'); await flushPromises()
     expect(instance.preflightLocalProject).toHaveBeenCalledWith(PROJECT)
     expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Подтвердить первоначальное подключение')
@@ -114,6 +120,17 @@ describe('CloudSyncSettingsCard', () => {
     const confirm = wrapper.findAll('button').find(button => button.text().includes('Подтвердить первоначальное подключение'))
     await confirm!.trigger('click'); await flushPromises()
     expect(instance.bootstrapLocalProject).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-testid=sync-capacity]').text()).toContain('1 из 2')
+    expect(toggle().element.checked).toBe(true)
+    vi.mocked(instance.setProjectPaused).mockResolvedValueOnce({
+      ...readyRegistry, local:[{...record,phase:'paused'}], readyForCycle:false, readyForNormalCycle:false,
+    }).mockResolvedValueOnce(readyRegistry)
+    await toggle().trigger('click'); await flushPromises()
+    expect(instance.setProjectPaused).toHaveBeenCalledWith(PROJECT,true)
+    expect(toggle().element.checked).toBe(false)
+    await toggle().trigger('click'); await flushPromises()
+    expect(instance.setProjectPaused).toHaveBeenCalledWith(PROJECT,false)
+    expect(toggle().element.checked).toBe(true)
     expect(wrapper.text()).toContain('Обмен изменениями завершён')
     expect(wrapper.text()).toContain('Обмениваются поддерживаемые заметки проекта')
     expect(wrapper.text()).not.toContain('Полностью синхронизировано')
@@ -133,24 +150,26 @@ describe('CloudSyncSettingsCard', () => {
         initial_max_server_sequence: 1,
       }],
     }
+    ;(instance.reconcileProjects as ReturnType<typeof vi.fn>).mockResolvedValue(remoteRegistry)
     ;(instance.unlock as ReturnType<typeof vi.fn>).mockResolvedValue({ identity: {}, registry: remoteRegistry })
     configureCloudSessionRuntimeFactoryForTests(() => instance)
     const pinia = createPinia(); setActivePinia(pinia)
     const cloud = useCloudSessionStore(); cloud.initialize()
     const wrapper = mount(CloudSyncSettingsCard, {
-      global: { plugins: [pinia], stubs: { IonIcon: true, IonSpinner: true } },
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
     })
 
     await cloud.login('normal-user', 'account-password')
     await cloud.unlock('e2ee-password')
     await flushPromises()
+    await wrapper.get('[data-testid=choose-sync-projects]').trigger('click')
     const startImport = wrapper.findAll('button').find(button => button.text().includes('Импортировать на это устройство'))
     expect(startImport).toBeDefined()
     await startImport!.trigger('click')
     await flushPromises()
 
     expect(wrapper.text()).toContain('Название для проекта без облачных настроек')
-    expect(wrapper.find('input').attributes('required')).toBeUndefined()
+    expect(wrapper.get('form.cloud-sync-card__inline-form input').attributes('required')).toBeUndefined()
     expect(wrapper.text()).toContain('Введите название только при отсутствии этих настроек')
     expect(instance.importRemoteProject).not.toHaveBeenCalled()
     ;(instance.importRemoteProject as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new MetadataImportContinuationError(16))

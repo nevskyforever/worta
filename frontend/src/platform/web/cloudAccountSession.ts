@@ -154,7 +154,7 @@ export class BrowserCloudAccountSession {
     if (!this.auth.isCurrent(context)) throw new StaleAuthContextError()
     if (!value || !Array.isArray(value.cloud_project_ids) || !Number.isSafeInteger(value.cloud_project_count)
       || !Number.isSafeInteger(value.max_cloud_projects) || value.cloud_project_count !== value.cloud_project_ids.length
-      || value.cloud_project_count < 0 || value.max_cloud_projects < value.cloud_project_count
+      || value.cloud_project_count < 0 || value.max_cloud_projects < 0
       || value.cloud_project_ids.some(id => typeof id !== 'string' || !id.trim() || new TextEncoder().encode(id).length > 512)
       || new Set(value.cloud_project_ids).size !== value.cloud_project_ids.length) {
       throw new Error('cloud_project_catalog_response_invalid')
@@ -262,6 +262,25 @@ export class BrowserCloudAccountSession {
       if (!current() || !replaySame(snapshot, await storage.read())) throw new BrowserCloudReadError('unsupported_history')
       return result
     })
+  }
+
+  async projectPauses(signal: AbortSignal) {
+    const op = this.unlockedSync(signal)
+    return op.request(token => encryptedSyncV3Api.projectPauses(token, op.scope.deviceId, op.signal))
+  }
+
+  async changeProjectPause(id: string, paused: boolean, signal: AbortSignal) {
+    const op = this.unlockedSync(signal)
+    try {
+      await op.request(token => encryptedSyncV3Api.setProjectPaused(token, op.scope.deviceId, id, paused, op.signal))
+    } catch (error) {
+      op.check()
+      if (!(error instanceof ApiError) || (error.status !== 0 && error.status < 500)) throw error
+    }
+    const ids = await this.projectPauses(op.signal)
+    op.check()
+    if (ids.includes(id) !== paused) throw new BrowserCloudReadError('server_changed')
+    return ids
   }
 
   async preferences(signal:AbortSignal): Promise<PreferenceSnapshot> {

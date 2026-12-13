@@ -118,6 +118,22 @@ def test_cloud_project_constraints_cascade_missing_limits_and_migration_roundtri
         with pytest.raises(IntegrityError):
             session.commit()
         session.rollback()
+        project = session.get(CloudProject, (user_id, 'kept-id'))
+        assert project.web_paused_devices == []
+        devices = ['123e4567-e89b-42d3-a456-426614174001']
+        project.web_paused_devices = devices
+        session.commit()
+    with pytest.raises(RuntimeError, match='Resume paused'):
+        command.downgrade(config, 'game_route_token')
+    with Session(migrated_database) as session:
+        project = session.get(CloudProject, (user_id, 'kept-id'))
+        assert project.web_paused_devices == devices
+        project.web_paused_devices = []
+        session.commit()
+    command.downgrade(config, 'game_route_token')
+    command.upgrade(config, 'head')
+    with Session(migrated_database) as session:
+        assert session.get(CloudProject, (user_id, 'kept-id')).web_paused_devices == []
     command.downgrade(config, 'c6_reserved_usernames')
     assert 'cloud_projects' not in inspect(migrated_database).get_table_names()
     with Session(migrated_database) as session:
@@ -167,3 +183,28 @@ def test_concurrent_enable_respects_final_cloud_slot(migrated_database):
         assert session.scalar(select(func.count()).select_from(CloudProject).where(
             CloudProject.user_id == user_id,
         )) == 1
+
+
+def test_project_pauses_are_device_and_account_scoped(cloud_client):
+    from uuid import uuid4
+
+    client, engine = cloud_client
+    create_user(engine, username='First', email='first@example.test')
+    create_user(engine, username='Second', email='second@example.test')
+    first = _headers(login(client, 'First').json()['access_token'])
+    second = _headers(login(client, 'Second').json()['access_token'])
+    path = '/api/v3/sync/encrypted/project-pauses'
+    registry = '/api/v1/cloud/projects'
+    body = dict(device_id=str(uuid4()), project_id='p', paused=True)
+    params = dict(device_id=body['device_id'])
+    assert client.put(path, json=body).status_code == 401
+    original = client.post(registry+'/p', headers=first).json()
+    assert client.put(path, headers=second, json=body).status_code == 404
+    assert client.put(path, headers=first, json={**body, 'paused': 'yes'}).status_code == 422
+    for _ in range(2):
+        assert client.put(path, headers=first, json=body).json() is True
+    assert client.get(registry, headers=first).json() == original
+    assert client.get(path, headers=first, params=params).json() == ['p']
+    assert client.get(path, headers=second, params=params).json() == []
+    assert client.put(path, headers=first, json={**body, 'paused': False}).json() is False
+    assert client.get(path, headers=first, params=params).json() == []

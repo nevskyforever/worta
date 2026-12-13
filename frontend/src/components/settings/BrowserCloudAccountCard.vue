@@ -407,6 +407,7 @@ const projectActions = computed<ContextAction[]>(() => {
   if ((read.nativeMetadataHead || (read.planHead && !read.nativeBootstrap)) && read.metadata.status !== 'завершен' && read.metadata.name !== 'Общий проект') {
     actions.push({id:'edit', label:t('Изменить')},
       {id:'archive', label:t(read.metadata.status === 'в архиве' ? 'Вернуть в активные' : 'В архив')})
+    if (syncEnabled(read.projectId) === false) return actions.slice(0,1)
     const total = cardData(read)?.project.total
     if (total != null && !read.metadata.infinite && read.metadata.goal != null && total >= read.metadata.goal)
       actions.push({id:'complete', label:t('Завершить')})
@@ -883,10 +884,48 @@ watch(status, next => {
 }, { immediate: true })
 const refreshingProjects = computed(() => cloudCatalogBusy.value || loadingEmptyCatalog.value
   || Object.values(cloudProjectMetadataLoading.value).some(Boolean))
-const projectRefreshError = computed(() => cloudCatalogError.value || (cloudProjects.value?.cloud_project_ids
+const pauseError = ref<string | null>(null)
+const projectRefreshError = computed(() => pauseError.value || cloudCatalogError.value || (cloudProjects.value?.cloud_project_ids
   .some(id => cloudProjectMetadataError.value[id]) ? t('Не удалось загрузить проекты') : null))
 // Expose verified names only for the current unlocked catalog. A failed
 // refresh must not present an older snapshot as a successful inspection.
+const capacity = computed(() => cloudProjects.value && ({
+  used: cloudProjects.value.cloud_project_count, limit: cloudProjects.value.max_cloud_projects,
+}))
+const paused = ref<Set<string>>()
+const syncChanging = ref(false)
+function syncEnabled(id: string) {
+  if (!paused.value || !cloudProjects.value?.cloud_project_ids.includes(id)) return undefined
+  return !paused.value.has(id)
+}
+let pauseGeneration = 0
+watch([cloudProjects, status, () => props.workspacePage], async ([projects, state], _, cleanup) => {
+  const generation = ++pauseGeneration
+  pauseError.value = null
+  paused.value = undefined
+  syncChanging.value = false
+  if (!projects || state !== 'unlocked' || !props.workspacePage) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  try {
+    const ids = await session.projectPauses(controller.signal)
+    if (generation === pauseGeneration) paused.value = new Set(ids)
+  } catch {
+    if (!controller.signal.aborted) pauseError.value = words.value.connectionFailed
+  }
+}, {immediate:true, flush:'sync'})
+async function changeSync(id: string, enabled: boolean) {
+  const generation = pauseGeneration
+  const signal = cloudCatalogController?.signal
+  if (!signal || syncChanging.value || syncEnabled(id) === undefined) throw new Error('unavailable')
+  syncChanging.value = true
+  try {
+    const ids = await session.changeProjectPause(id, !enabled, signal)
+    if (generation === pauseGeneration) paused.value = new Set(ids)
+  } finally {
+    if (generation === pauseGeneration) syncChanging.value = false
+  }
+}
 const accountProjects = computed(() => {
   if (status.value !== 'unlocked' || !cloudProjects.value || cloudCatalogBusy.value || cloudCatalogError.value) return null
   return cloudProjects.value.cloud_project_ids.map(projectId => {
@@ -901,7 +940,7 @@ async function inspectProject(id: string) {
   if (!cloudCatalogController || refreshingProjects.value || !accountProjects.value?.some(row => row.projectId === id)) return
   await loadCloudProjectMetadata([id], cloudCatalogController, cloudCatalogGeneration)
 }
-defineExpose({ accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
+defineExpose({ capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>

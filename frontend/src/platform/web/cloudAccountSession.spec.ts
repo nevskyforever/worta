@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { LegalDocumentStatus } from '@/api/legalDocuments'
 import { cloudProjectsApi } from '@/api/cloudProjects'
+import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import { ApiError } from '@/api/client'
 import type { UserAuthTransport } from '@/api/userAuth'
 import { NormalUserAuthRuntime, StaleAuthContextError } from '@/auth/userAuth'
@@ -132,6 +133,32 @@ describe('browser cloud legal gate', () => {
     await expect(session.listCloudProjects()).rejects.toMatchObject({ status: 403 })
     expect(session.status).toBe('authenticated')
     await session.dispose()
+  })
+})
+
+describe('project pause confirmation', () => {
+  it('reconciles an ambiguous write and rejects a different server selection', async () => {
+    const session = new BrowserCloudAccountSession({ auth: authRuntime() })
+    const signal = new AbortController().signal
+    Object.assign(session, { unlockedSync: () => ({
+      signal, scope: { deviceId: 'device' }, check: vi.fn(),
+      request: (send: (token: string) => Promise<unknown>) => send('test'),
+    }) })
+    const put = vi.spyOn(encryptedSyncV3Api, 'setProjectPaused')
+      .mockRejectedValueOnce(new ApiError(503, 'unavailable', ''))
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new ApiError(403, 'denied', ''))
+    const get = vi.spyOn(encryptedSyncV3Api, 'projectPauses').mockResolvedValue(['one'])
+    try {
+      await expect(session.changeProjectPause('one', true, signal)).resolves.toEqual(['one'])
+      expect(put).toHaveBeenCalledWith('test', 'device', 'one', true, signal)
+      await expect(session.changeProjectPause('one', false, signal)).rejects.toMatchObject({code: 'server_changed'})
+      await expect(session.changeProjectPause('one', false, signal)).rejects.toMatchObject({status: 403})
+      expect(get).toHaveBeenCalledTimes(2)
+    } finally {
+      put.mockRestore()
+      get.mockRestore()
+    }
   })
 })
 

@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import ProjectSyncControl from '@/components/settings/ProjectSyncControl.vue'
 import PlanRevisionChoice from './PlanRevisionChoice.vue'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { webProjectSyncKey } from '@/components/settings/projectSync'
+import { computed, inject, nextTick, reactive, ref, watch } from 'vue'
 import { IonContent, IonFooter, IonHeader, IonIcon, IonModal, IonSpinner, IonToolbar } from '@ionic/vue'
 import { closeOutline } from 'ionicons/icons'
 
@@ -51,6 +53,8 @@ const nameInput = ref<HTMLInputElement | null>(null)
 const errorSummary = ref<HTMLElement | null>(null)
 const sourceUnit = ref<UnitCode>('symbols')
 const planningUpdateInProgress = ref(false)
+const sync = inject(webProjectSyncKey, null)
+const paused = computed(() => sync?.enabled(props.project.id) === false)
 const minimumDeadline = computed(() => props.project.planning_date ?? todayIsoDate())
 const calculationDate = computed(() => planningDate(props.project.planning_date))
 const form = reactive({
@@ -235,7 +239,7 @@ function toggleNoDeadline(): void {
 }
 
 async function submit(): Promise<void> {
-  if (props.serverConflict || props.submitting) return
+  if (props.serverConflict || props.submitting || paused.value || sync?.busy()) return
   const errors: string[] = []
   const name = form.name.trim()
   const goal = numberFrom(form.goal)
@@ -385,6 +389,9 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <p>{{ apiError }}</p>
         </div>
 
+        <ProjectSyncControl v-if="open" class="workspace-field--wide" :key="project.id" :project-id="project.id" :name="project.name" :disabled="submitting" />
+        <p v-if="paused" class="workspace-field--wide">{{ t('Синхронизация приостановлена. Проект доступен только для чтения.') }}</p>
+        <div :inert="paused" style="display: contents">
         <label class="workspace-field workspace-field--wide" for="edit-project-name">
           <span>{{ t('Название') }}</span>
           <input id="edit-project-name" ref="nameInput" v-model="form.name" maxlength="300" autocomplete="off" />
@@ -499,6 +506,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           </label>
         </div>
 
+        </div>
       </form>
     </IonContent>
     <IonFooter class="workspace-dialog-footer ion-no-border">
@@ -507,7 +515,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <button class="nf-button nf-button--secondary" type="button" :disabled="submitting" @click="requestClose">
             {{ t('Отмена') }}
           </button>
-          <button class="nf-button" type="submit" form="project-edit-form" :disabled="submitting || serverConflict">
+          <button class="nf-button" type="submit" form="project-edit-form" :disabled="submitting || serverConflict || paused || sync?.busy()">
             <IonSpinner v-if="submitting" name="crescent" aria-hidden="true" />
             {{ submitting ? t('Сохраняем…') : t('Сохранить') }}
           </button>

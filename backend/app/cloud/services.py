@@ -1135,6 +1135,10 @@ class SyncService:
                         results.append(SyncPushResult(event.event_id, existing.server_sequence, True))
                         continue
                     project = self._projects.get(session, user_id, event.project_id) if event.project_id is not None else None
+                    # Exact retries above remain valid receipts. A new project event
+                    # must not advance any owner (including a paired reward) on pause.
+                    if project is not None and str(device_id) in project.web_paused_devices:
+                        raise SyncProtocolError('project_sync_paused', 'Project sync is paused on this device.', 409)
                     if web_metadata is not None and web_metadata[3] is not None:
                         expected, epoch, _, bootstrap_id = web_metadata
                         if state.current_sequence != expected or state.cutover_epoch != epoch:

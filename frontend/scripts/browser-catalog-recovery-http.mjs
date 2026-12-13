@@ -1603,7 +1603,23 @@ try {
     // With only global tracking disabled, meeting the same goal still earns
     // the writing reward and level bonus, without the global streak bonus.
     await page.locator('a[href="/cloud?section=settings"]:visible').first().click()
+    await page.getByTestId('choose-sync-projects').click()
+    const dialog = page.locator('dialog.sync-selection')
+    await dialog.waitFor()
+    assert.ok((await dialog.getByTestId('sync-capacity').innerText()).includes('19'))
     const projectStatus = page.locator('.cloud-sync-card__projects .cloud-project')
+    const choice = projectStatus.getByTestId('project-sync-toggle')
+    await page.waitForFunction(() => document.querySelector('[data-testid="project-sync-toggle"]:checked:enabled'))
+    for (const enabled of [false, true]) {
+      const confirmed = page.waitForResponse(response => response.url().includes('/project-pauses?') && response.ok())
+      await choice.click()
+      await confirmed
+      await page.waitForFunction(expected => {
+        const input = document.querySelector('[data-testid="project-sync-toggle"]')
+        return input && !input.disabled && input.checked === expected
+      }, enabled)
+    }
+    await projectStatus.locator('details > summary').first().click()
     await projectStatus.locator('[data-metadata-state="active"]').waitFor()
     assert.equal(await projectStatus.locator('div > strong').first().innerText(), fixture.expectedProjectName)
     assert.ok((await projectStatus.locator('small').first().innerText()).includes(id))
@@ -1618,6 +1634,7 @@ try {
     await projectStatus.locator('.metadata-authority > button').click()
     await projectStatus.locator('[data-metadata-state="active"]').waitFor()
     assert.equal(await projectStatus.locator('div > strong').first().innerText(), fixture.expectedProjectName)
+    await dialog.locator('header button').click()
     await page.locator('#settings-global-streak').uncheck()
     await page.locator('.settings-actions button').click()
     await page.locator('.settings-message[role=status]').waitFor()

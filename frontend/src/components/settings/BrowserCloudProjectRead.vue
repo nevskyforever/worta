@@ -3,6 +3,7 @@ import type { EmptyCatalogRead } from '@/platform/web/cloudRead'
 import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
 import { progressStageId } from '@/core/projects/calculations'
 import { inject, nextTick, shallowRef } from 'vue'
+import { webProjectSyncKey } from './projectSync'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { todayIsoDate } from '@/utils/projectPlanning'
 import { combineMaps } from '@/platform/web/mapCombined'
@@ -415,7 +416,11 @@ async function performGameAction(action: {skill: string} | 'creative_surge' | im
     if (!signal.aborted) gameWriteFailed.value = true
   } finally { publishing.value = false }
 }
-const writable = ref({ stage: false, document: false, map: false, note: false })
+const syncControl = inject(webProjectSyncKey, null)
+const paused = computed(() => syncControl?.enabled(props.projectId) === false)
+const writable = computed(() => paused.value
+  ? {stage:false, document:false, map:false, note:false} : materialGate.value)
+const materialGate = ref({ stage: false, document: false, map: false, note: false })
 const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
 const publishing = ref(false)
 const failed = ref(false)
@@ -469,7 +474,7 @@ function reconcilePlan() {
 }
 let balanceEventId: string
 function editPlan() {
-  if (!canEditPlan.value || !writable.value.stage) return
+  if (!canEditPlan.value || !materialGate.value.stage) return
   duplicateName.value = false
   balanceEventId = crypto.randomUUID()
   planDraft.value = crypto.randomUUID()
@@ -961,7 +966,8 @@ const cloudNotes = {
     } finally { editing.value = null }
   },
 }
-const progressWritable = ref(false)
+const progressGate = ref(false)
+const progressWritable = computed(() => !paused.value && progressGate.value)
 const progressSaving = ref(false)
 const progressSaveFailed = ref(false)
 const progressSaved = ref(false)
@@ -1027,7 +1033,7 @@ watch(() => pendingDayChange.value && !busy.value && !publishing.value && !progr
 function reportRecoveryFailure(cause: unknown) {
   // A lost response can leave the local game and progress cursors behind the server.
   gameWritable.value = false
-  progressWritable.value = false
+  progressGate.value = false
   if (props.session.status !== 'unlocked') { emit('invalidated'); return }
   error.value = cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError || cause instanceof BrowserReplayError ? cause.code : 'unsafe_history'
 }
@@ -1041,7 +1047,7 @@ async function openRecovery(): Promise<void> {
   const priorDocument = selectedDocument.value ?? props.initialDocument ?? null, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
   controller?.abort(); const active = new AbortController(); controller = active
   result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = true; busy.value = true
-  planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
+  planDraft.value = null; stageDraft.value = null; editing.value = null; materialGate.value = { stage: false, document: false, map: false, note: false }
   gameWritable.value = false
   awardsWritable.value = false
   questsWritable.value = false
@@ -1056,7 +1062,7 @@ async function openRecovery(): Promise<void> {
   gameWriteFailed.value = false
   nativeMetadata.value = null
   nativeStageBalance.value = false; progressSaved.value = false; progressFeedback.value = null
-  progressWritable.value = false; progressSaveFailed.value = false
+  progressGate.value = false; progressSaveFailed.value = false
   try {
     if (props.workspace && props.gameOnly && !props.projectId) {
       // Only a verified empty registry can supply the account's epoch without a project.
@@ -1088,8 +1094,8 @@ async function openRecovery(): Promise<void> {
         if (opened.metadata.planHead) {
           const gate = await props.session.materialCapabilities(active.signal).catch(() => null)
           const progressReady = await props.session.progressWriteReady?.(active.signal).catch(() => false)
-          if (!active.signal.aborted) progressWritable.value = !!progressReady
-          if (gate && !active.signal.aborted) writable.value = gate
+          if (!active.signal.aborted) progressGate.value = !!progressReady
+          if (gate && !active.signal.aborted) materialGate.value = gate
           if (!active.signal.aborted && props.session.gameWriteReady) {
             const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
             if (!active.signal.aborted && props.session.status === 'unlocked') gameWritable.value = ready
@@ -1113,11 +1119,11 @@ async function openRecovery(): Promise<void> {
       rememberStage()
       if (props.workspace && props.session.materialCapabilities && Number.isSafeInteger(value.cursor)) {
         const gate = await props.session.materialCapabilities(active.signal).catch(() => null)
-        if (gate && !active.signal.aborted && props.session.status === 'unlocked') writable.value = gate
+        if (gate && !active.signal.aborted && props.session.status === 'unlocked') materialGate.value = gate
       }
       if (props.workspace && (value.progress?.length || nativeStageBalance.value)) {
         const ready = await props.session.progressWriteReady(active.signal).catch(() => false)
-        if (!active.signal.aborted && props.session.status === 'unlocked') progressWritable.value = ready
+        if (!active.signal.aborted && props.session.status === 'unlocked') progressGate.value = ready
       }
     }
   } catch (cause) {
@@ -1181,7 +1187,7 @@ onMounted(async () => {
   await openRecovery()
   if (requested === undefined || controller?.signal.aborted || props.session.status !== 'unlocked') return
   const read = planRead.value
-  if (!read || !canEditPlan.value || !writable.value.stage || requested !== read.cursor
+  if (!read || !canEditPlan.value || !materialGate.value.stage || requested !== read.cursor
     || read.metadata.status === 'завершен' || read.metadata.name === 'Общий проект') {
     failed.value = true
     return
@@ -1205,6 +1211,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <button class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="open">{{ busy ? t('Загружаем с сервера…') : words.open }}</button>
       <button data-testid="cloud-notes-open" class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="openRecovery">{{ recoveryLabels[locale.language].open }}</button>
     </template>
+    <p v-if="paused && !gameOnly" role="status">{{ t('Синхронизация приостановлена. Проект доступен только для чтения.') }}</p>
     <StatePanel v-if="workspace && busy" :title="t('Загружаем с сервера…')" loading />
     <div v-if="workspace && !busy && !error && !recovery && !emptyGame && (!result || !showProject)" role="status">
       <p>{{ result ? words.partial : t('Нет данных') }}</p>
@@ -1257,7 +1264,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     <article v-else-if="!busy && (recovery || emptyGame)" :class="{ 'cloud-reader': workspace && !gameOnly }" data-testid="cloud-project-notes">
       <template v-if="recovery">
       <h3 v-if="!result && !gameOnly && !detail && !inlineDocument">{{ recovery.project.name }}</h3>
-      <p v-if="workspace && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
+      <p v-if="workspace && !paused && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
       <nav v-if="!workspace && !inlineDocument && !gameOnly && !detail && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
         <button class="nf-button nf-button--secondary" type="button" :aria-pressed="selectedStage === null" data-testid="cloud-project-notes-select" @click="changeStage(null)">{{ stageLabels[locale.language].project }}</button>
         <button v-for="stage in recovery.stages" :key="stage.id" class="nf-button nf-button--secondary" type="button" :data-stage-id="stage.id" :aria-pressed="selectedStage === stage.id" @click="changeStage(stage.id)">{{ stage.name }}</button>
@@ -1279,7 +1286,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
                 :busy="sharingProgress" :disabled="entity.infinite"
                 @copy="exportProgress(entity, 'clipboard', selectedStage ? detail.project.name : undefined)"
                 @save="exportProgress(entity, 'download', selectedStage ? detail.project.name : undefined)" />
-              <button v-if="!sharedProject && entity.status !== 'завершен' && !selectedStage && canEditPlan && writable.stage" class="nf-button nf-button--secondary" type="button" data-shortcut="edit" data-testid="edit-project" :disabled="publishing || progressSaving" @click="editPlan"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
+              <button v-if="!sharedProject && entity.status !== 'завершен' && !selectedStage && canEditPlan && materialGate.stage" class="nf-button nf-button--secondary" type="button" data-shortcut="edit" data-testid="edit-project" :disabled="publishing || progressSaving" @click="editPlan"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
               <button v-if="!sharedProject && entity.status !== 'завершен' && selectedStageInfo && writable.stage" class="nf-button nf-button--secondary" type="button" data-shortcut="edit" data-testid="edit-stage" :disabled="progressSaving" @click="result ? editWebStage(selectedStageInfo.id) : editStage(false)"><IonIcon :icon="createOutline" />{{ t('Изменить') }}</button>
               <button v-if="!sharedProject && !selectedStage && entity.status !== 'завершен' && canEditPlan" class="nf-button nf-button--secondary"
                 type="button" data-shortcut="archive" data-testid="archive-project" :disabled="publishing || progressSaving || !writable.stage"

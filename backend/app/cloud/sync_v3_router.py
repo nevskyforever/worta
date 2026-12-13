@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, text
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user
+from .repositories import CloudProjectRepository, SyncRepository
 from .schemas import decode_canonical_base64url, encode_canonical_base64url
 from .schemas import AccountEncryptedPushItem, V3EncryptedSyncPushItem
 from .schemas import (CompressionReaderCapability, CompressionWriterRequest,ProjectCoverReaderCapabilities, ObjectEnvelopeDto, SyncPushResult, V3EncryptedSyncPushRequest,
@@ -154,6 +155,43 @@ def material_capabilities(current: AuthenticatedUser = Depends(get_current_accep
 
 class RewardBatch(V3EncryptedSyncPushRequest):
     items: list[V3EncryptedSyncPushItem | AccountEncryptedPushItem] = Field(min_length=3, max_length=6)
+
+
+class ProjectPause(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    device_id: UUID
+    project_id: str = Field(min_length=1, max_length=512, pattern=r'^[^\x00]+$')
+    paused: bool = Field(strict=True)
+
+
+@router.get('/project-pauses', response_model=list[str])
+def project_pauses(device_id: UUID, response: Response,
+                   current: AuthenticatedUser = Depends(get_current_accepted_user),
+                   session: Session = Depends(get_cloud_session)) -> list[str]:
+    response.headers['Cache-Control'] = 'no-store'
+    return [project.project_id for project in CloudProjectRepository().list(session, current.user.id)
+            if str(device_id) in project.web_paused_devices]
+
+
+@router.put('/project-pauses', response_model=bool)
+def set_project_pause(body: ProjectPause, current: AuthenticatedUser = Depends(get_current_accepted_user),
+                      session: Session = Depends(get_cloud_session)) -> bool:
+    # Same per-account lock as encrypted pushes. This grants no reader or writer rights.
+    user_id = current.user.id
+    SyncRepository().ensure_user_state(session, user_id, lock=True)
+    project = CloudProjectRepository().get(session, user_id, body.project_id, lock=True)
+    if project is None:
+        raise HTTPException(404, detail={'code': 'cloud_project_not_found'})
+    devices = set(project.web_paused_devices)
+    if body.paused:
+        devices.add(str(body.device_id))
+        if len(devices) > 256:
+            raise HTTPException(409, detail={'code': 'project_pause_device_limit'})
+    else:
+        devices.discard(str(body.device_id))
+    project.web_paused_devices = sorted(devices)
+    session.commit()
+    return body.paused
 
 
 class WebPreferences(BaseModel):

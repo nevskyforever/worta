@@ -36,7 +36,6 @@ const encryptionPasswordConfirmation = ref('')
 const unlockPassword = ref('')
 const recoveryKey = ref<Uint8Array | null>(null)
 const localError = ref<string | null>(null)
-const pendingProjectId = ref<string | null>(null)
 const pendingImportProjectId = ref<string | null>(null)
 const importProjectName = ref('')
 
@@ -55,7 +54,6 @@ function clearProvisioningInputs(): void {
 }
 
 function clearProjectConfirmations(): void {
-  pendingProjectId.value = null
   pendingImportProjectId.value = null
   importProjectName.value = ''
 }
@@ -159,25 +157,6 @@ async function retry(): Promise<void> {
   }
 }
 
-async function requestConnection(projectId: string): Promise<void> {
-  localError.value = null
-  try {
-    pendingProjectId.value = await cloud.prepareProjectConnection(projectId) ? projectId : null
-  } catch {
-    localError.value = t('Не удалось проверить проект. Серверная регистрация не выполнялась.')
-  }
-}
-
-async function confirmConnection(projectId: string): Promise<void> {
-  if (pendingProjectId.value !== projectId || cloud.busy) return
-  pendingProjectId.value = null
-  try {
-    await cloud.bootstrapProject(projectId)
-  } catch {
-    // Durable state remains available for an exact resume.
-  }
-}
-
 function requestImport(projectId: string): void {
   pendingImportProjectId.value = projectId
   importProjectName.value = ''
@@ -202,14 +181,6 @@ async function resumeProject(projectId: string): Promise<void> {
     await cloud.resumeProject(projectId)
   } catch {
     // Existing token, event IDs and durable progress remain unchanged.
-  }
-}
-
-async function pauseProject(projectId: string): Promise<void> {
-  try {
-    await cloud.pauseProject(projectId)
-  } catch {
-    // Pause is fail-closed and never deletes local or remote data.
   }
 }
 
@@ -316,23 +287,17 @@ onBeforeUnmount(() => {
         <p>{{ t('Если один облачный проект приостановлен, требует проверки или ещё не импортирован, обмен изменениями аккаунта временно остановлен.') }}</p>
       </div>
 
-      <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects"
+      <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects" :capacity="cloud.projectCapacity"
+        :error="localError || (cloud.errorMessage && t(cloud.errorMessage))"
+        :warning="t('Если один облачный проект приостановлен, требует проверки или ещё не импортирован, обмен изменениями аккаунта временно остановлен.')"
+        @open="!cloud.busy && !cloud.registryRequests && cloud.status !== 'syncing' && refreshProjects()" @import="requestImport" @close="clearProjectConfirmations"
         :empty-message="t('Локальных и облачных проектов для подключения пока нет.')" v-slot="{ project }">
           <FriendlyStatus domain="project" :code="project.status" subsystem="projects" />
           <p v-if="project.status === 'local_only' && project.connectionAvailable" class="cloud-project__available">{{ t('Подключение доступно. Проект останется локальным, пока вы явно не подтвердите действие.') }}</p>
           <p v-if="project.reason">{{ t(project.reason) }}</p>
           <DiagnosticDetails v-if="project.reasonCode" :code="project.reasonCode" subsystem="projects" />
 
-          <div v-if="project.status === 'local_only' && project.connectionAvailable" class="cloud-sync-card__actions">
-            <button v-if="pendingProjectId !== project.projectId" class="nf-button" type="button" :disabled="cloud.busy" @click="requestConnection(project.projectId)">{{ t('Проверить и подключить') }}</button>
-            <template v-else>
-              <p class="cloud-sync-card__warning">{{ t('Будут подготовлены и отправлены только поддерживаемые заметки этого проекта. Остальные локальные проекты не затрагиваются.') }}</p>
-              <button class="nf-button" type="button" :disabled="cloud.busy" @click="confirmConnection(project.projectId)">{{ t('Подтвердить первоначальное подключение') }}</button>
-              <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="pendingProjectId = null">{{ t('Отмена') }}</button>
-            </template>
-          </div>
-
-          <div v-else-if="project.status === 'import_available'" class="cloud-sync-card__actions">
+          <div v-if="project.status === 'import_available'" class="cloud-sync-card__actions">
             <button v-if="pendingImportProjectId !== project.projectId" class="nf-button" type="button" :disabled="cloud.busy" @click="requestImport(project.projectId)">{{ t('Импортировать на это устройство') }}</button>
             <form v-else class="cloud-sync-card__inline-form" @submit.prevent="confirmImport(project.projectId)">
               <label>
@@ -350,12 +315,6 @@ onBeforeUnmount(() => {
 
           <div v-else-if="['registering', 'preparing_initial_notes', 'uploading_initial_notes', 'completing_registration', 'pulling_remote_notes', 'remaining_work'].includes(project.status)" class="cloud-sync-card__actions">
             <button class="nf-button" type="button" :disabled="cloud.busy" @click="resumeProject(project.projectId)">{{ t('Безопасно продолжить') }}</button>
-          </div>
-          <div v-else-if="project.status === 'initial_sync_completed'" class="cloud-sync-card__actions">
-            <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="pauseProject(project.projectId)">{{ t('Приостановить облачный цикл') }}</button>
-          </div>
-          <div v-else-if="project.status === 'paused'" class="cloud-sync-card__actions">
-            <button class="nf-button" type="button" :disabled="cloud.busy" @click="resumeProject(project.projectId)">{{ t('Возобновить') }}</button>
           </div>
           <MapAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
 <ProgressAuthorityPanel v-if="project.status !== 'local_only'" :project-id="project.projectId" />

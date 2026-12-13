@@ -100,6 +100,7 @@ export interface CloudSessionRuntime {
   submitCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord>
   reconcileCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord | null>
   unlock(passphrase: string): Promise<NoteSyncRuntimeUnlockResult>
+  projectCapacity?(): Promise<{ used: number; limit: number }>
   reconcileProjects(): Promise<CloudRegistryReconciliation>
   preflightLocalProject(projectId: string): Promise<Array<{ note_id: string, code: string }>>
   bootstrapLocalProject(projectId: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress>
@@ -216,6 +217,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const lastCycleAt = ref<string | null>(null)
   const busy = ref(false)
   const projects = ref<CloudProjectView[]>([])
+  const projectCapacity = ref<{ used: number; limit: number } | null>(null)
   const metadataTransportMode = ref<1 | 2 | 3 | null>(null)
   const catalogAuthority=ref<CatalogView|null>(null)
   const structuralAuthority = ref<Record<string, StructuralView>>({})
@@ -237,6 +239,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     hasRemainingWork.value = false
     lastCycleAt.value = null
     projects.value = []
+    projectCapacity.value = null
     metadataTransportMode.value = null
     coverAuthority.value = {}
     metadataAuthority.value = {}
@@ -330,6 +333,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     errorMessage.value = null
     clearPending()
     projects.value = []
+    projectCapacity.value = null
     try {
       if (noteListener) await noteListener
       if (!current(epoch)) return
@@ -537,8 +541,12 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   async function applyRegistry(registry: CloudRegistryReconciliation, epoch: number): Promise<void> {
-    const localProjects = await projectLoader()
+    const [localProjects, capacity] = await Promise.all([
+      projectLoader(), requireRuntime().projectCapacity?.().catch(() => null),
+    ])
     if (!current(epoch)) return
+    projectCapacity.value = capacity && Number.isSafeInteger(capacity.limit) && capacity.limit >= 0
+      && capacity.used === registry.remote.length ? capacity : null
     const localById = new Map(localProjects.map(project => [project.id, project]))
     const recordById = new Map(registry.local.map(record => [record.project_id, record]))
     const remoteById = new Map(registry.remote.map(project => [project.project_id, project]))
@@ -603,8 +611,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     hasRemainingWork.value = !registry.readyForNormalCycle
   }
 
+  const registryRequests = ref(0)
   async function refreshProjects(): Promise<void> {
     const epoch = lifecycleEpoch
+    registryRequests.value++
     try {
       const registry = await requireRuntime().reconcileProjects()
       if (!current(epoch)) return
@@ -612,6 +622,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     } catch (error) {
       setFailure(error, epoch)
       throw error
+    } finally {
+      registryRequests.value--
     }
   }
 
@@ -697,10 +709,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const project = projects.value.find(item => item.projectId === projectId)
     if (!project) throw new Error('Cloud project is unavailable.')
     if (project.status === 'paused') {
-      const epoch = lifecycleEpoch
-      const registry = await requireRuntime().setProjectPaused(projectId, false)
-      if (current(epoch)) await applyRegistry(registry, epoch)
-      return
+      return changeProjectPause(projectId, false)
     }
     if (project.mode === 'import_remote') {
       if (!project.name) throw new Error('Imported project name is unavailable.')
@@ -709,12 +718,30 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     return bootstrapProject(projectId)
   }
 
-  async function pauseProject(projectId: string): Promise<void> {
+  async function changeProjectPause(projectId: string, paused: boolean): Promise<void> {
     const epoch = lifecycleEpoch
-    stopRecovery()
-    readyNoteProjects.delete(projectId)
-    const registry = await requireRuntime().setProjectPaused(projectId, true)
-    if (current(epoch)) await applyRegistry(registry, epoch)
+    registryRequests.value++
+    if (paused) {
+      stopRecovery()
+      readyNoteProjects.delete(projectId)
+    }
+    try {
+      const registry = await requireRuntime().setProjectPaused(projectId, paused)
+      if (current(epoch)) await applyRegistry(registry, epoch)
+    } catch (error) {
+      // The local change may have committed before reconciliation failed.
+      if (current(epoch)) {
+        canRunCycle.value = false
+        setFailure(error, epoch)
+      }
+      throw error
+    } finally {
+      registryRequests.value--
+    }
+  }
+
+  function pauseProject(projectId: string): Promise<void> {
+    return changeProjectPause(projectId, true)
   }
 
   async function retry(correlation?: string, requiredRecovery?: number): Promise<void> {
@@ -969,6 +996,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         hasRemainingWork.value = false
         errorMessage.value = null
         projects.value = []
+        projectCapacity.value = null
         canRunCycle.value = false
         busy.value = false
         if (username.value !== null) status.value = 'key_locked'
@@ -1020,7 +1048,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     catalogAuthority,inspectCatalog,beginCatalog,decideCatalog,
     coverAuthority,inspectCover,beginCover,coverPreview,syncSavedCover,
     metadataTransportMode, metadataAuthority, structuralAuthority, inspectStructure, beginStructure, decideStructure,
-    projectBootstrapEnabled,
+    projectBootstrapEnabled, projectCapacity, registryRequests,
     initialize, login, prepareProvisioning, submitProvisioning, reconcileProvisioning,
     cancelProvisioning, unlock, refreshProjects, prepareProjectConnection,
     bootstrapProject, importProject, resumeProject, pauseProject,

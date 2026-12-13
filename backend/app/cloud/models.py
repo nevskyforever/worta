@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import (BIGINT, Boolean, CheckConstraint, DateTime, ForeignKey,
+from sqlalchemy import (BIGINT, JSON, Boolean, CheckConstraint, DateTime, ForeignKey,
                         ForeignKeyConstraint, Integer, LargeBinary, String,
                         UniqueConstraint, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -136,6 +136,7 @@ class CloudProject(Base):
     # Legacy, SQLite and Tauri project IDs are string contracts.  Keep their
     # established 32-hex IDs and any compatible historical values losslessly.
     project_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    web_paused_devices: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list, server_default=text("'[]'"))
     bootstrap_id: Mapped[uuid.UUID | None] = mapped_column()
     bootstrap_device_id: Mapped[uuid.UUID | None] = mapped_column()
     bootstrap_state: Mapped[str] = mapped_column(
