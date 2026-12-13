@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CloudProjectList from './CloudProjectList.vue'
 import CloudAccountActions from './CloudAccountActions.vue'
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
@@ -315,14 +316,8 @@ onBeforeUnmount(() => {
         <p>{{ t('Если один облачный проект приостановлен, требует проверки или ещё не импортирован, обмен изменениями аккаунта временно остановлен.') }}</p>
       </div>
 
-      <section v-if="cloud.projectBootstrapEnabled" class="cloud-sync-card__projects" :aria-label="t('Проекты облачной синхронизации')">
-        <h3>{{ t('Проекты') }}</h3>
-        <p v-if="cloud.projects.length === 0">{{ t('Локальных и облачных проектов для подключения пока нет.') }}</p>
-        <article v-for="project in cloud.projects" :key="project.projectId" class="cloud-project" :data-project-status="project.status">
-          <div>
-            <strong>{{ project.name ?? t('Облачный проект без названия на этом устройстве') }}</strong>
-            <small v-if="project.origin === 'remote'">{{ t('Идентификатор') }}: {{ project.projectId }}</small>
-          </div>
+      <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects"
+        :empty-message="t('Локальных и облачных проектов для подключения пока нет.')" v-slot="{ project }">
           <FriendlyStatus domain="project" :code="project.status" subsystem="projects" />
           <p v-if="project.status === 'local_only' && project.connectionAvailable" class="cloud-project__available">{{ t('Подключение доступно. Проект останется локальным, пока вы явно не подтвердите действие.') }}</p>
           <p v-if="project.reason">{{ t(project.reason) }}</p>
@@ -369,8 +364,7 @@ onBeforeUnmount(() => {
           <StageStructuralAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
           <ProjectCoverAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
           <ProjectMetadataAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
-        </article>
-      </section>
+      </CloudProjectList>
     </template>
     <div v-else-if="cloud.authenticated" class="cloud-sync-card__actions">
       <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
@@ -396,11 +390,6 @@ onBeforeUnmount(() => {
 .cloud-sync-card__actions { display: flex; flex-wrap: wrap; gap: var(--nf-space-2); align-items: center; }
 .cloud-sync-card__error { margin: 0; color: var(--nf-color-danger, #b42318); }
 .cloud-sync-card__scope-note { display: grid; gap: var(--nf-space-2); padding: var(--nf-space-3); border-left: 3px solid var(--nf-color-warning, #9a6500); background: var(--nf-color-canvas-muted); }
-.cloud-sync-card__projects { display: grid; gap: var(--nf-space-3); }
-.cloud-sync-card__projects h3 { margin: 0; }
-.cloud-project { display: grid; gap: var(--nf-space-2); padding: var(--nf-space-3); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-2); }
-.cloud-project > div:first-child { display: grid; gap: var(--nf-space-1); }
-.cloud-project small { overflow-wrap: anywhere; color: var(--nf-color-text-muted); }
 .cloud-project__available { color: var(--nf-color-text-muted); }
 .cloud-sync-card__blockers { margin: 0; padding-left: 1.25rem; color: var(--nf-color-danger, #b42318); }
 </style>

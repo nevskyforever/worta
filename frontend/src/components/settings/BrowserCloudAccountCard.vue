@@ -851,7 +851,23 @@ const refreshingProjects = computed(() => cloudCatalogBusy.value || loadingEmpty
   || Object.values(cloudProjectMetadataLoading.value).some(Boolean))
 const projectRefreshError = computed(() => cloudCatalogError.value || (cloudProjects.value?.cloud_project_ids
   .some(id => cloudProjectMetadataError.value[id]) ? t('Не удалось загрузить проекты') : null))
-defineExpose({ busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
+// Expose verified names only for the current unlocked catalog. A failed
+// refresh must not present an older snapshot as a successful inspection.
+const accountProjects = computed(() => {
+  if (status.value !== 'unlocked' || !cloudProjects.value || cloudCatalogBusy.value || cloudCatalogError.value) return null
+  return cloudProjects.value.cloud_project_ids.map(projectId => {
+    const read = cloudProjectMetadata.value[projectId]
+    const loading = cloudProjectMetadataLoading.value[projectId]
+    const error = cloudProjectMetadataError.value[projectId]
+    return { projectId, name: read?.metadata.name ?? null, origin: 'remote' as const,
+      status: loading ? 'loading' : error || !read ? 'blocked' : 'active', error }
+  })
+})
+async function inspectProject(id: string) {
+  if (!cloudCatalogController || refreshingProjects.value || !accountProjects.value?.some(row => row.projectId === id)) return
+  await loadCloudProjectMetadata([id], cloudCatalogController, cloudCatalogGeneration)
+}
+defineExpose({ accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>

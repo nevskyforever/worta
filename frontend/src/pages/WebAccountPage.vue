@@ -6,6 +6,8 @@ import { useRoute, useRouter } from 'vue-router'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
 import AppShell from '@/layouts/AppShell.vue'
+import CloudProjectList from '@/components/settings/CloudProjectList.vue'
+import FriendlyStatus from '@/components/settings/FriendlyStatus.vue'
 import CloudAccountActions from '@/components/settings/CloudAccountActions.vue'
 import BrowserCloudAccountCard from '@/components/settings/BrowserCloudAccountCard.vue'
 import { webAccountSession } from '@/platform/web/webAccountSession'
@@ -125,6 +127,17 @@ function syncRoute(status: typeof session.status): void {
         <CloudAccountActions :busy="accountCard.busy" :refreshing="accountCard.refreshingProjects"
           @refresh="accountCard.loadCloudCatalog()" @lock="accountCard.lock()" @logout="accountCard.logout()" />
         <p v-if="accountCard.error || accountCard.projectRefreshError" role="alert">{{ accountCard.error || accountCard.projectRefreshError }}</p>
+        <CloudProjectList v-if="accountCard.accountProjects" :projects="accountCard.accountProjects"
+          :empty-message="accountCard.noProjects" v-slot="{ project }">
+          <section class="metadata-authority" :data-metadata-state="project.status" :aria-label="t('Настройки проекта в облаке')">
+            <h4>{{ t('Настройки проекта в облаке') }}</h4>
+            <button type="button" class="nf-button nf-button--secondary" :disabled="accountCard.busy || accountCard.refreshingProjects"
+              @click="accountCard.inspectProject(project.projectId)">{{ t('Проверить настройки') }}</button>
+            <p v-if="project.status === 'loading'" role="status">{{ t('Загружаем с сервера…') }}</p>
+            <FriendlyStatus v-else-if="project.status === 'active'" domain="metadata" code="active" subsystem="projects" />
+            <FriendlyStatus v-else :code="project.error || 'unknown_error'" subsystem="projects" />
+          </section>
+        </CloudProjectList>
       </section>
     </template>
     <div class="web-account" :class="{ 'web-account--workspace': route.name === 'web-workspace' }">
@@ -141,6 +154,8 @@ function syncRoute(status: typeof session.status): void {
 </template>
 
 <style scoped>
+.metadata-authority { display: grid; min-width: 0; gap: var(--nf-space-2); }
+.metadata-authority h4, .metadata-authority p { margin: 0; }
 .cloud-sync-card__account { overflow-wrap: anywhere; }
 .web-account--workspace :deep(.document-editor-view__header) { padding-inline-end: 3.75rem; }
 .web-account { max-width: 32rem; width: 100%; margin: 0 auto; padding: clamp(2rem, 7vh, 5rem) 1.25rem; }

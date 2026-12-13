@@ -1374,6 +1374,19 @@ try {
     // With only global tracking disabled, meeting the same goal still earns
     // the writing reward and level bonus, without the global streak bonus.
     await page.locator('a[href="/cloud?section=settings"]:visible').first().click()
+    const projectStatus = page.locator('.cloud-sync-card__projects .cloud-project')
+    await projectStatus.locator('[data-metadata-state="active"]').waitFor()
+    assert.equal(await projectStatus.locator('div > strong').first().innerText(), fixture.expectedProjectName)
+    assert.ok((await projectStatus.locator('small').first().innerText()).includes(id))
+    const historyUrl = '**/api/v3/recovery/encrypted/history?*'
+    await page.route(historyUrl, route => route.fulfill({ status: 503 }))
+    await projectStatus.locator('.metadata-authority > button').click()
+    await projectStatus.locator('[data-metadata-state="blocked"]').waitFor()
+    assert.ok(!(await projectStatus.innerText()).includes(fixture.expectedProjectName))
+    await page.unroute(historyUrl)
+    await projectStatus.locator('.metadata-authority > button').click()
+    await projectStatus.locator('[data-metadata-state="active"]').waitFor()
+    assert.equal(await projectStatus.locator('div > strong').first().innerText(), fixture.expectedProjectName)
     await page.locator('#settings-global-streak').uncheck()
     await page.locator('.settings-actions button').click()
     await page.locator('.settings-message[role=status]').waitFor()
