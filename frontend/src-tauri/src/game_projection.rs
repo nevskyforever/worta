@@ -176,7 +176,7 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "cabinet_relics",
         "manuscript_journeys",
         "productive_actions_since_event",
-        "pending_creative_event",
+        "pending_creative_event","creative_event_history",
         "writing_reward_bonus",
     ];
     let local = ["last_health_recovery_at", "writing_session"];
@@ -281,6 +281,9 @@ pub fn account_base(source: &Value) -> Result<Value> {
         _ => return unsupported(),
     };
     let mut base = json!({"coins":number(get("coins"))?,"experience":number(get("exp"))?,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    if get("creative_event_history")!=&json!([]) {
+        base["ideas"]=get("creative_event_history").clone();
+    }
     let mut current=get("daily_challenge").clone();
     let mut options=get("daily_challenge_options").clone();
     let history=get("daily_challenge_history");
@@ -494,6 +497,9 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
         ("productive_actions_since_event", "productive_actions"),
     ] {
         gmap.insert(to.into(), base[from].clone());
+    }
+    if let Some(history)=base.get("ideas") {
+        gmap.insert("creative_event_history".into(),history.clone());
     }
     match base["creative_event_pending"].as_str() {
         Some("absent") => {

@@ -167,7 +167,7 @@
       },
       {
         "children": [],
-        "content": "<html><body>\n<h2>Creative events</h2>\n<p>Each individual positive entry of at least 1,000 characters is considered a productive action. After five such actions, one pending event appears. Until it is resolved, nothing new is created.</p>\n<p>When an event is pending, select an option from the list and click Resolve Event. “Safe Choice” always gives the specified reward, while “Take a Risk” offers an increased reward with a 55% chance of success. The exact outcome of the selected option is shown in a tooltip.</p>\n<ul>\n<li><b>Unexpected idea:</b> guaranteed 6 inspirations; risk - 15 inspiration or loss 5.</li>\n<li><b>Second Wind:</b> guaranteed +10% to the next entry; risk - +30% or loss of 8 inspiration.</li>\n<li><b>Lucky Find:</b> guaranteed 50 coins; risk - 150 coins or nothing.</li>\n</ul>\n<p>The event does not open the modal window while writing text. It waits for a decision on the “Creative Rhythm” tab, is applied exactly once and then goes into the history of the last 20 events.</p>\n</body></html>",
+        "content": "<html><body>\n<h2>Creative events</h2>\n<p>In the current Desktop and web apps, Unexpected Idea grants 10 inspiration for the safe choice. Taking a risk has a 55% chance of granting 5. Otherwise you lose up to 5. The web app waits for server confirmation.</p>\n</body></html>",
         "key": "creative_events",
         "title": "Creative Events"
       },

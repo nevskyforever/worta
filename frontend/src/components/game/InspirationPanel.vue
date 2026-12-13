@@ -1,13 +1,19 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useLocaleStore } from '@/stores/locale'
 import type { InspirationState } from '@/types/game'
 
-defineProps<{
+const props=withDefaults(defineProps<{
+  creativeBusy?:boolean
   inspiration: Pick<InspirationState, 'abilities'> & Partial<Pick<InspirationState, 'creative_event'>>
   points: number
   busy: boolean
-}>()
+}>(),{creativeBusy:undefined})
 
+const event=computed(() => props.inspiration.creative_event==='unexpected_idea'
+  ? {name:'Неожиданная идея',description:'В тексте появился новый перспективный поворот.',
+    safe_description:'Получить 10 вдохновения.',risk_description:'Шанс 55% получить 5 вдохновения. При неудаче теряется до 5.'}
+  : props.inspiration.creative_event)
 const emit = defineEmits<{
   activate: [abilityId: string]
   resolve: [choice: 'safe' | 'risk']
@@ -18,30 +24,30 @@ const t = locale.translate
 </script>
 
 <template>
-  <article v-if="inspiration.creative_event" class="creative-event">
+  <article v-if="event" class="creative-event">
     <div>
       <span>{{ t('Творческое событие') }}</span>
-      <h3>{{ t(inspiration.creative_event.name) }}</h3>
-      <p>{{ t(inspiration.creative_event.description) }}</p>
+      <h3>{{ t(event.name) }}</h3>
+      <p>{{ t(event.description) }}</p>
     </div>
     <div class="choice-grid">
       <button
         type="button"
         class="choice-card"
-        :disabled="busy"
+        :disabled="creativeBusy ?? busy"
         @click="emit('resolve', 'safe')"
       >
         <strong>{{ t('Надёжный выбор') }}</strong>
-        <span>{{ t(inspiration.creative_event.safe_description) }}</span>
+        <span>{{ t(event.safe_description) }}</span>
       </button>
       <button
         type="button"
         class="choice-card choice-card--risk"
-        :disabled="busy"
+        :disabled="creativeBusy ?? busy"
         @click="emit('resolve', 'risk')"
       >
         <strong>{{ t('Рискнуть') }}</strong>
-        <span>{{ t(inspiration.creative_event.risk_description) }}</span>
+        <span>{{ t(event.risk_description) }}</span>
       </button>
     </div>
   </article>

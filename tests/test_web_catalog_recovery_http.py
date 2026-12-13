@@ -397,6 +397,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['sessions_events'] = True
         support['account']['specialization_events'] = True
         support['account']['daily_events'] = True
+        support['account']['creative_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -405,6 +406,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert all(result == 'applied' for result in progress.receive(*sync_args))
         gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
         if start_in_web == 'completion':
+            gamer['pending_creative_event']='unexpected_idea'
             gamer['inspiration'] = 60
             choices = [dict(option_id=kind+':normal', type=kind, difficulty='normal', date='2026-12-13',
                             target=target, progress=0, completed=False, reward_coins=240, reward_exp=1000)
@@ -434,7 +436,10 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert len(state['global_streak']['global_streaks']) == 1
         if finish:
             assert state['gamer']['daily_challenge']['option_id'] == 'symbols:normal'
-            assert state['gamer']['inspiration'] == 5
+            assert state['gamer']['inspiration'] == 15
+            assert 'pending_creative_event' not in state['gamer']
+            assert len(state['gamer']['creative_event_history']) == 1
+            assert state['gamer']['creative_event_history'][0]['choice'] == 'safe'
             assert state['gamer']['challenge_reward_bonus'] == 0.25
             assert state['gamer']['specialization'] == 'ritualist'
             assert state['gamer']['specialization_ability_effects']['ritualist'] is True

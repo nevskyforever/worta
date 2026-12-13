@@ -881,6 +881,7 @@ class AccountGameReaderSupport(ProjectGameReaderSupport):
     sessions_events: bool = Field(default=False, strict=True)
     specialization_events: bool = Field(default=False, strict=True)
     daily_events: bool = Field(default=False, strict=True)
+    creative_events: bool = Field(default=False, strict=True)
     codec_id: Literal[13]
     codec_version: Literal[0, 1, 2]
     reader_version: Literal[0, 1, 2]

@@ -323,3 +323,24 @@ it('charges focus only once and keeps the selected challenge', () => {
   expect(next.state.daily).toEqual({current:null,options:[],history:[],focus:true})
   expect(()=>accountAction(next,device_id,action)).toThrow()
 })
+
+it('records the outcome of an idea once without rolling again on replay', () => {
+  const {account_id,device_id}=genesis.header
+  const game=applyOnlineGame(undefined,genesis,descriptor(genesis),account_id)
+  const safe={kind:'creative',choice:'safe'} as const
+  expect(()=>accountAction(game,device_id,safe)).toThrow()
+  game.state.creative_event_pending='unexpected_idea'
+  game.state.inspiration='3.000000'
+  const event=accountAction(game,device_id,safe)
+  const next=applyOnlineGame(game,event,descriptor(event),account_id)
+  expect(next.state.inspiration).toBe('13.000000')
+  expect(()=>accountAction(next,device_id,safe)).toThrow()
+  if (event.action.kind!=='creative') throw Error('fixture')
+  expect(()=>validateGameEvent({...event,action:{...event.action,success:false}})).toThrow()
+  for (const success of [true,false]) {
+    const risk={...event,action:{...event.action,choice:'risk' as const,success}}
+    const applied=applyOnlineGame(game,risk,descriptor(risk),account_id)
+    expect(applied.state.inspiration).toBe(success ? '8.000000' : '0.000000')
+    expect(applied.state.ideas).toMatchObject([{choice:'risk',success}])
+  }
+})

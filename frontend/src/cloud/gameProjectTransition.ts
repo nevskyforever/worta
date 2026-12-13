@@ -137,6 +137,17 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.global_streak=structuredClone(a.after)
     return account
   }
+  if (a.kind==='creative') {
+    const account=state as AccountGameBase
+    if (account.creative_event_pending!=='unexpected_idea') fail()
+    const delta=a.choice==='safe' ? 10 : a.success ? 5 : -5
+    account.inspiration=decimal(Math.max(0,Math.min(100,amount(account.inspiration)+delta)))
+    account.creative_event_pending='absent'
+    account.ideas ??= []
+    account.ideas.push({event:'unexpected_idea',choice:a.choice,success:a.success,resolved_at:a.resolved_at})
+    account.ideas=account.ideas.slice(-20)
+    return account
+  }
   if (a.kind==='challenge_focus') {
     const account=state as AccountGameBase
     if (account.daily?.focus || amount(account.inspiration)<40) fail()
@@ -270,7 +281,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(coins<0n||coins>1000000000000000000n)fail()
     account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
     // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    validateGameEvent({...e,version:account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id

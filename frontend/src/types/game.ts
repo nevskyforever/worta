@@ -286,7 +286,7 @@ export interface CreativeEvent {
 
 export interface InspirationState {
   abilities: InspirationAbility[]
-  creative_event: CreativeEvent | null
+  creative_event: CreativeEvent | 'unexpected_idea' | null
   creative_event_history: JsonValue[]
 }
 

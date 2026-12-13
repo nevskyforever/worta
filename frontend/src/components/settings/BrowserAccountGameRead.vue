@@ -25,8 +25,9 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ dailyWritable?:boolean; specialtyWritable?:boolean; sessionsWritable?:boolean; weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ creativeWritable?:boolean; dailyWritable?:boolean; specialtyWritable?:boolean; sessionsWritable?:boolean; weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 const inspiration = computed(() => ({
+  creative_event:props.value.creative_event_pending==='unexpected_idea' ? 'unexpected_idea' as const : null,
   abilities: [{
     key: 'creative_surge', name: 'Творческий импульс', description: '+25% к следующей записи.',
     cost: 30, bonus: 0.25, active: Number(props.value.writing_bonus) > 0,
@@ -44,7 +45,7 @@ const weekly = computed(() => {
   return {catalog, current: selected && definition
     ? {...definition, ...selected, progress:Number(selected.progress)} : null}
 })
-const emit = defineEmits<{ focusChallenge:[]; daily:[id:string]; specialize:[request:import('@/cloud/gameCodec').SpecialtyRequest]; session:[request:import('@/cloud/gameCodec').SessionRequest]; weekly:[key:string]; bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const emit = defineEmits<{ creative:[choice:'safe'|'risk']; focusChallenge:[]; daily:[id:string]; specialize:[request:import('@/cloud/gameCodec').SpecialtyRequest]; session:[request:import('@/cloud/gameCodec').SessionRequest]; weekly:[key:string]; bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
 const session = computed<WritingSessionState>(() => {
   const values = props.value.sessions
   const active = values?.active
@@ -248,6 +249,7 @@ const freezes = computed(() => ({
       :quests="quests" :quests-busy="!questsWritable"
       @start-quest="id => emit('quest', {kind:'quest', id, start:true})"
       @abandon-quest="id => emit('quest', {kind:'quest', id, start:false})"
+      :creative-busy="!creativeWritable" @resolve-creative-event="$emit('creative',$event)"
       :inspiration="inspiration" :inspiration-busy="!surgeWritable"
       @activate-inspiration="$event === 'creative_surge' ? $emit('activateSurge') : $event === 'challenge_focus' ? $emit('focusChallenge') : $emit('session',{kind:'session_spark'})"
       :inspiration-points="profile.inspiration" :busy="!skillsWritable" @increase-skill="$emit('increaseSkill', $event)" />

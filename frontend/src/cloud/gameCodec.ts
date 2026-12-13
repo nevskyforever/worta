@@ -30,6 +30,7 @@ export interface AccountGameBase {
   global_streak: StreakBase
   health: string; max_health: string; coin_coefficient: string; experience_coefficient: string; health_recovery_coefficient: string
   writing_bonus: string; productive_actions: number
+  ideas?: IdeaOutcome[]
   daily?: {focus:boolean;current:DailyOption|null;options:DailyOption[];history:string[]}
   specialty?: Specialty
   sessions?: GameSessions
@@ -59,6 +60,7 @@ export type ProjectGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export type AccountGameAction =
+  | (CreativeRequest & {success:boolean;resolved_at:string})
   | DailyRequest
   | SessionEvent
   | (SpecialtyRequest & {at:string})
@@ -76,7 +78,7 @@ export type AccountGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -139,6 +141,12 @@ function validateCabinet(value: unknown) {
     if (first < 0 || current[first]! < (previous[first] ?? -1)) fail()
     previous = current
   }
+}
+export type CreativeRequest={kind:'creative';choice:'safe'|'risk'}
+type IdeaOutcome={event:'unexpected_idea';choice:'safe'|'risk';success:boolean;resolved_at:string}
+function validateIdea(row:Record<string,unknown>) {
+  if ((row.choice!=='safe' && row.choice!=='risk') || typeof row.success!=='boolean'
+      || (row.choice==='safe' && !row.success) || !sessionTime(row.resolved_at)) fail()
 }
 export type DailyRequest={kind:'daily';id:string} | {kind:'challenge_focus'}
 export interface DailyOption {
@@ -224,10 +232,18 @@ function base(v: unknown, version: unknown) {
   const quests=has(8,'active_quests')
   const awards=has(7,'awards')
   const extended=has(5,'cabinet')
-  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(hasWeek ? ['weekly'] : []), ...(hasSessions ? ['sessions'] : []), ...(hasSpecialty ? ['specialty'] : []), ...(version===13 ? ['daily'] : [])])
+  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(hasWeek ? ['weekly'] : []), ...(hasSessions ? ['sessions'] : []), ...(hasSpecialty ? ['specialty'] : []), ...(has(13,'daily') ? ['daily'] : []), ...(version===14 ? ['ideas'] : [])])
   if (awards) validateAwards(b.awards)
   if (bank) validateBank(b.bank)
-  if (version===13) {
+  if (version===14) {
+    if (!Array.isArray(b.ideas) || b.ideas.length>20) fail()
+    for (const entry of b.ideas) {
+      const row=exact(entry,['event','choice','success','resolved_at'])
+      if (row.event!=='unexpected_idea') fail()
+      validateIdea(row)
+    }
+  }
+  if (has(13,'daily')) {
     const d=exact(b.daily,['current','options','history','focus'])
     if(typeof d.focus!=='boolean') fail()
     if (d.current!==null) dailyOption(d.current)
@@ -272,12 +288,13 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   const e = exact(value, ['version', 'header', 'action']), raw = e.header as Record<string, unknown>
   const project = raw?.scope === 'project'
   const h = exact(raw, project ? [...COMMON, 'project_id', 'stage_id', 'bootstrap_id', 'metadata_event_id', 'stage_event_ids'] : [...COMMON, 'entity_type'])
-  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13) && h.scope === 'account'
+  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
     e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
     || e.version === 4 && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
+    || e.version === 14 && (e.action as Record<string,unknown>)?.kind==='creative'
     || e.version === 13 && ['daily','challenge_focus'].includes(String((e.action as Record<string,unknown>)?.kind))
     || e.version === 12 && (e.action as Record<string,unknown>)?.kind === 'specialization'
     || e.version === 11 && ['session_start','session_cancel','session_finish','session_spark'].includes(String((e.action as Record<string,unknown>)?.kind))
@@ -324,6 +341,11 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
       case 'challenge_focus':
         exact(a,['kind'])
         if (e.version!==13) fail()
+        break
+      case 'creative':
+        exact(a,['kind','choice','success','resolved_at'])
+        if (e.version!==14) fail()
+        validateIdea(a)
         break
       case 'daily':
         exact(a,['kind','id'])

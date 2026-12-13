@@ -187,6 +187,7 @@ pub struct InventoryIntent {
 }
 pub enum AccountIntent {
     Award { operation: String, id: String, count: i64 },
+    Creative,
     ChallengeFocus,
     Daily,
     Specialization(bool),
@@ -253,6 +254,11 @@ pub fn capture_account_action(
         let id = metadata::new_event_id().map_err(|_| "game_storage_error")?;
         let header = game_migration::header(db, scope, None, None, &id, &parents, "native-game-v1", now)?;
         let e = match intent {
+            AccountIntent::Creative => {
+                let row=next["ideas"].as_array().and_then(|a|a.last()).ok_or("invalid_game_payload")?;
+                json!({"version":14,"header":header,"action":{"kind":"creative","choice":row["choice"],
+                    "success":row["success"],"resolved_at":row["resolved_at"]}})
+            },
             AccountIntent::ChallengeFocus => json!({"version":13,"header":header,"action":{"kind":"challenge_focus"}}),
             AccountIntent::Daily => json!({"version":13,"header":header,"action":{"kind":"daily","id":next["daily"]["current"]["option_id"]}}),
             AccountIntent::Specialization(activate) => {

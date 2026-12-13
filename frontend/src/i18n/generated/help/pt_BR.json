@@ -167,7 +167,7 @@
       },
       {
         "children": [],
-        "content": "<html><body>\n<h2>Eventos criativos</h2>\n<p>Cada entrada individual positiva de pelo menos 1.000 caracteres é considerada uma ação produtiva. Após cinco dessas ações, aparece um evento pendente. Até que seja resolvido, nada de novo é criado.</p>\n<p>Quando um evento estiver pendente, selecione uma opção na lista e clique em Resolver Evento. “Escolha Segura” sempre oferece a recompensa especificada, enquanto “Assumir um Risco” oferece uma recompensa maior com 55% de chance de sucesso. O resultado exato da opção selecionada é mostrado em uma dica de ferramenta.</p>\n<ul>\n<li><b>Ideia inesperada:</b> garantidas 6 inspirações; risco - 15 inspiração ou perda 5.</li>\n<li><b>Segundo Vento:</b> garantido +10% para a próxima entrada; risco - +30% ou perda de 8 inspirações.</li>\n<li><b>Sorte encontrada:</b> 50 moedas garantidas; risco - 150 moedas ou nada.</li>\n</ul>\n<p>O evento não abre a janela modal ao escrever texto. Aguarda uma decisão na aba “Ritmo Criativo”, é aplicado exatamente uma vez e depois entra no histórico dos últimos 20 eventos.</p>\n</body></html>",
+        "content": "<html><body>\n<h2>Eventos criativos</h2>\n<p>No Desktop e na web, a escolha segura de Ideia inesperada dá 10 de inspiração. O risco dá 55% de chance de ganhar 5 ou uma perda de até 5. Na web, o servidor confirma o resultado.</p>\n</body></html>",
         "key": "creative_events",
         "title": "Eventos criativos"
       },

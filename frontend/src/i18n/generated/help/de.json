@@ -167,7 +167,7 @@
       },
       {
         "children": [],
-        "content": "<html><body>\n<h2>Kreative Veranstaltungen</h2>\n<p>Als produktive Aktion gilt jeder einzelne positive Eintrag von mindestens 1.000 Zeichen. Nach fünf solcher Aktionen erscheint ein ausstehendes Ereignis. Bis es gelöst ist, entsteht nichts Neues.</p>\n<p>Wenn ein Ereignis ansteht, wählen Sie eine Option aus der Liste aus und klicken Sie auf Ereignis lösen. „Sichere Wahl“ gibt immer die angegebene Belohnung, während „Take a Risk“ eine erhöhte Belohnung mit einer Erfolgschance von 55 % bietet. Das genaue Ergebnis der ausgewählten Option wird in einem Tooltip angezeigt.</p>\n<ul>\n<li><b>Unerwartete Idee:</b> garantiert 6 Inspirationen; Risiko - 15 Inspiration oder Verlust 5.</li>\n<li><b>Zweiter Wind:</b> garantiert +10 % auf den nächsten Eintrag; Risiko - +30 % oder Verlust von 8 Inspirationen.</li>\n<li><b>Glücksfund:</b> garantiert 50 Münzen; Risiko - 150 Münzen oder nichts.</li>\n</ul>\n<p>Das Ereignis öffnet das modale Fenster beim Schreiben von Text nicht. Es wartet auf eine Entscheidung auf der Registerkarte „Kreativer Rhythmus“, wird genau einmal angewendet und geht dann in die Historie der letzten 20 Ereignisse ein.</p>\n</body></html>",
+        "content": "<html><body>\n<h2>Kreative Veranstaltungen</h2>\n<p>In Desktop und Web bringt die sichere Wahl bei der unerwarteten Idee 10 Inspiration. Mit Risiko gibt es mit 55% Wahrscheinlichkeit 5 Punkte, sonst gehen bis zu 5 verloren. Im Web bestätigt der Server das Ergebnis.</p>\n</body></html>",
         "key": "creative_events",
         "title": "Kreative Ereignisse"
       },

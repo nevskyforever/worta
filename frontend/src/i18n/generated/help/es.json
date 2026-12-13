@@ -167,7 +167,7 @@
       },
       {
         "children": [],
-        "content": "<html><body>\n<h2>Eventos creativos</h2>\n<p>Cada entrada positiva individual de al menos 1000 caracteres se considera una acción productiva. Después de cinco acciones de este tipo, aparece un evento pendiente. Hasta que no se resuelva, no se crea nada nuevo.</p>\n<p>Cuando un evento esté pendiente, seleccione una opción de la lista y haga clic en Resolver evento. \"Elección segura\" siempre ofrece la recompensa especificada, mientras que \"Arriésgate\" ofrece una recompensa mayor con un 55 % de posibilidades de éxito. El resultado exacto de la opción seleccionada se muestra en una información sobre herramientas.</p>\n<ul>\n<li><b>Idea inesperada:</b> 6 inspiraciones garantizadas; riesgo - 15 inspiración o pérdida 5.</li>\n<li><b>Segundo viento:</b> +10% garantizado para la siguiente entrada; riesgo - +30% o pérdida de 8 inspiraciones.</li>\n<li><b>Hallazgo afortunado:</b> 50 monedas garantizadas; riesgo: 150 monedas o nada.</li>\n</ul>\n<p>El evento no abre la ventana modal mientras se escribe texto. Espera una decisión en la pestaña “Ritmo creativo”, se aplica exactamente una vez y luego pasa al historial de los últimos 20 eventos.</p>\n</body></html>",
+        "content": "<html><body>\n<h2>Eventos creativos</h2>\n<p>En Desktop y la web, la opción segura de Idea inesperada da 10 de inspiración. Arriesgarse tiene un 55% de probabilidad de ganar 5. En caso contrario se pierden hasta 5. La web espera la confirmación del servidor.</p>\n</body></html>",
         "key": "creative_events",
         "title": "Eventos creativos"
       },

@@ -4426,7 +4426,7 @@ impl GameApplicationService {
                 "Неизвестный выбор творческого события.".into(),
             ));
         }
-        Self::mutate(move |state, rng, now| {
+        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Creative),move |state, rng, now| {
             let gamer = gamer_object(state)?;
             let event = gamer
                 .get("pending_creative_event")

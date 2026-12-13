@@ -677,6 +677,16 @@ fn transition_with_source(
                     change(&mut state, field, debit)?;
                 }
             }
+            "creative" => {
+                if state["creative_event_pending"]!="unexpected_idea" {return Err("game_invalid_rule".into());}
+                let delta=if a["choice"]=="safe" {10.0} else if a["success"]==true {5.0} else {-5.0};
+                state["inspiration"]=decimal((float(&state["inspiration"])?+delta).clamp(0.0,100.0))?;
+                state["creative_event_pending"]=json!("absent");
+                if state.get("ideas").is_none() {state["ideas"]=json!([]);}
+                let history=state["ideas"].as_array_mut().ok_or("invalid_game_payload")?;
+                history.push(json!({"event":"unexpected_idea","choice":a["choice"],"success":a["success"],"resolved_at":a["resolved_at"]}));
+                if history.len()>20 {history.remove(0);}
+            }
             "challenge_focus" => {
                 if state["daily"]["focus"]==true || float(&state["inspiration"])?<40.0 {
                     return Err("game_invalid_rule".into());
@@ -1975,6 +1985,23 @@ mod tests {
             stable_action_id(a, "writing", &json!(["a", "bc"]))
         );
     }
+    #[test]
+    fn game_creative_event_consumes_only_pending_idea() {
+        let (_,mut action)=pair();
+        action["version"]=json!(14);
+        action["action"]=json!({"kind":"creative","choice":"safe","success":true,"resolved_at":"2026-12-13T10:00:00Z"});
+        let mut base=vectors().into_iter()
+            .find(|e| e["action"]["kind"]=="genesis" && e["header"]["scope"]=="account")
+            .unwrap()["action"]["base"].clone();
+        base["creative_event_pending"]=json!("unexpected_idea");
+        let parent=action["header"]["parents"][0].as_str().unwrap().to_string();
+        let apply=|state:Value| transition_with_source(&action,&BTreeMap::from([(parent.clone(),state)]),None);
+        let after=apply(base).unwrap();
+        assert_eq!(after["inspiration"],"10.000000");
+        assert_eq!(after["ideas"][0]["choice"],"safe");
+        assert!(apply(after).is_err());
+    }
+
     #[test]
     fn game_daily_symbols_reward_once() {
         let (writing, reward) = pair();

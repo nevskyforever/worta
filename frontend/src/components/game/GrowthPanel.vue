@@ -14,6 +14,7 @@ import type {
 } from '@/types/game'
 
 const props = withDefaults(defineProps<{
+  creativeBusy?: boolean
   inspirationBusy?: boolean
   inspiration?: Pick<InspirationState, 'abilities'> & Partial<Pick<InspirationState, 'creative_event'>>
   inspirationPoints: number
@@ -24,7 +25,7 @@ const props = withDefaults(defineProps<{
   quests?: GameQuests
   level: number
   busy: boolean
-}>(), { specializationBusy: undefined, inspirationBusy: undefined, questsBusy: undefined })
+}>(), { creativeBusy:undefined, specializationBusy: undefined, inspirationBusy: undefined, questsBusy: undefined })
 
 const emit = defineEmits<{
   activateInspiration: [abilityId: string]
@@ -84,6 +85,7 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
         :points="inspirationPoints"
         :busy="inspirationBusy ?? busy"
         @activate="(id) => emit('activateInspiration', id)"
+        :creative-busy="creativeBusy ?? busy"
         @resolve="(choice) => emit('resolveCreativeEvent', choice)"
       />
       <SpecializationPanel

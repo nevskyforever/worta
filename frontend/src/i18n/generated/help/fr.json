@@ -167,7 +167,7 @@
       },
       {
         "children": [],
-        "content": "<html><body>\n<h2>Événements créatifs</h2>\n<p>Chaque entrée positive individuelle d’au moins 1 000 caractères est considérée comme une action productive. Après cinq de ces actions, un événement en attente apparaît. Tant que le problème n’est pas résolu, rien de nouveau n’est créé.</p>\n<p>Lorsqu'un événement est en attente, sélectionnez une option dans la liste et cliquez sur Résoudre l'événement. « Choix sûr » donne toujours la récompense spécifiée, tandis que « Prendre un risque » offre une récompense accrue avec 55 % de chances de succès. Le résultat exact de l'option sélectionnée est affiché dans une info-bulle.</p>\n<ul>\n<li><b>Idée inattendue :</b> garantie 6 inspirations ; risque - 15 inspiration ou perte 5.</li>\n<li><b>Deuxième souffle :</b> garanti +10% à la prochaine entrée ; risque - +30% ou perte de 8 inspirations.</li>\n<li><b>Trouvaille chanceuse :</b> garanti 50 pièces ; risque - 150 pièces ou rien.</li>\n</ul>\n<p>L'événement n'ouvre pas la fenêtre modale lors de l'écriture du texte. Il attend une décision sur l'onglet « Rythme créatif », est appliqué une seule fois puis entre dans l'historique des 20 derniers événements.</p>\n</body></html>",
+        "content": "<html><body>\n<h2>Événements créatifs</h2>\n<p>Sur Desktop et le Web, le choix sûr pour une idée inattendue rapporte 10 points d’inspiration. Le risque donne 55% de chances de gagner 5 points, sinon on perd jusqu’à 5 points. Sur le Web, le serveur confirme le résultat.</p>\n</body></html>",
         "key": "creative_events",
         "title": "Événements créatifs"
       },

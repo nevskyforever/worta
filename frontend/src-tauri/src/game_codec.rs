@@ -94,9 +94,13 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("ideas").is_some() {14} else if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
 }
 
+fn idea(row:&Value)->bool {
+    matches!(row["choice"].as_str(),Some("safe"|"risk")) && row["success"].is_boolean()
+        && (row["choice"]!="safe" || row["success"]==true) && session_time(&row["resolved_at"])
+}
 fn daily_id(v:&Value)->bool {
     v.as_str().and_then(|id|id.split_once(':')).is_some_and(|(kind,difficulty)|
         matches!(kind,"symbols"|"sessions"|"editing") && matches!(difficulty,"easy"|"normal"|"hard"))
@@ -174,7 +178,16 @@ fn base(v: &Value, version: u64) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if version==13 {
+    if version==14 {
+        keys.push("ideas");
+        let rows=v["ideas"].as_array().ok_or("invalid_game_payload")?;
+        if rows.len()>20 {return bad();}
+        for row in rows {
+            exact(row,&["event","choice","success","resolved_at"])?;
+            if row["event"]!="unexpected_idea" || !idea(row) {return bad();}
+        }
+    }
+    if version==13 || version>13 && v.get("daily").is_some() {
         keys.push("daily");
         let d=&v["daily"];
         exact(d,&["current","options","history","focus"])?;
@@ -427,6 +440,8 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
+        || (e["version"] == 14 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
+            || e["action"]["kind"]=="creative" && h["rule"]=="native-game-v1"))
         || (e["version"] == 13 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
             || matches!(e["action"]["kind"].as_str(),Some("daily"|"challenge_focus")) && h["rule"]=="native-game-v1"))
         || (e["version"] == 12 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
@@ -690,6 +705,10 @@ pub fn validate(e: &Value) -> Result<()> {
                 return bad();
             }
             reward(&a["reward"], false)?;
+        }
+        (false,"creative") if e["version"]==14 => {
+            exact(a,&["kind","choice","success","resolved_at"])?;
+            if !idea(a) { return bad(); }
         }
         (false,"challenge_focus") if e["version"]==13 => exact(a,&["kind"])?,
         (false,"daily") if e["version"]==13 => {
