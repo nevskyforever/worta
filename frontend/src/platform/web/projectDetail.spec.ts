@@ -31,3 +31,24 @@ describe('cloud project detail', () => {
     expect(view.project.today_goal).toBeNull()
   })
 })
+
+it('inherits active stage plans and includes unplanned stage totals unless archived', () => {
+  const view = (status: string) => projectDetail({
+    ...snapshot, project: {...project, payload: {}},
+    stages: stages.map(stage => ({...stage, settings: stage.id === 'a'
+      ? {...stage.settings, personal_goal: 30} : {...stage.settings, status}})),
+  }, false, new Date(2026, 10, 23)).project
+  expect(view('активен')).toMatchObject({plan_daily_goal: 30, today_goal: 380})
+  expect(view('в архиве')).toMatchObject({plan_daily_goal: 30, today_goal: 130})
+})
+
+it('carries forward an anchored target, finishes on deadline and omits completed plans', () => {
+  const view = (date: number, status = 'активен') => projectDetail({
+    ...snapshot, project: {...project, status, payload: {
+      deadline: '2026-11-25', planning_date: day, today_goal: 400, plan_daily_goal: 200,
+    }},
+  }, false, new Date(2026, 10, date)).project
+  expect(view(24).today_goal).toBe(600)
+  expect(view(25).today_goal).toBe(1000)
+  expect(view(25, 'завершен').today_goal).toBeNull()
+})

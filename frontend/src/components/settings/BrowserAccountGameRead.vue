@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { streakView } from '@/platform/web/streakView'
 import { computed } from 'vue'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
@@ -21,7 +22,7 @@ const inventory=computed<GameInventory>(()=>{
 })
 const skills=[['productivity','Продуктивность'],['profitability','Доходность'],['endurance','Выносливость']] as const
 const coefficients=computed(()=>[['Монеты',props.value.coin_coefficient],['Опыт',props.value.experience_coefficient],['Восстановление',props.value.health_recovery_coefficient]] as const)
-const status=computed(()=>!props.value.global_streak.enabled?'Off':props.value.global_streak.history.length?'Active':props.value.global_streak.lost_day&&props.value.global_streak.lost_length?`Lose ${props.value.global_streak.lost_length}`:'No')
+const status = computed(() => streakView(props.value.global_streak).status)
 </script>
 <template>
   <section data-testid="cloud-account-game">

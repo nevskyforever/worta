@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { streakView } from '@/platform/web/streakView'
 import { computed } from 'vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import { useLocaleStore } from '@/stores/locale'
@@ -11,7 +12,7 @@ const locale=useLocaleStore(),t=locale.translate
 const completionLabels: Record<SupportedLanguage,string>={ru:'Награда за завершение получена',en:'Completion reward claimed',es:'Recompensa por finalizar recibida',de:'Abschlussbelohnung erhalten',fr:'Récompense de fin reçue',pt_BR:'Recompensa de conclusão recebida'}
 const streak=computed(()=>props.value.state.streak)
 // Native game_projection::streak_fields; no clock-driven Game mutation on read.
-const status=computed(()=>!streak.value.enabled?'Off':!streak.value.history.length&&streak.value.lost_day&&streak.value.lost_length>0?`Lose ${streak.value.lost_length}`:streak.value.history.length?'Active':'No')
+const status = computed(() => streakView(streak.value).status)
 const rewards=computed(()=>props.value.history.filter(event=>event.action.kind==='writing'||event.action.kind==='completion'))
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
 </script>

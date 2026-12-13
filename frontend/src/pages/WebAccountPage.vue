@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useLocaleStore } from '@/stores/locale'
 import { webSettingsAdapter, webSettingsKey } from "@/platform/web/webSettingsAdapter"
 import { provide, computed, defineAsyncComponent, ref } from 'vue'
 import { onBeforeRouteUpdate, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
@@ -11,6 +12,7 @@ import { webAccountSession } from '@/platform/web/webAccountSession'
 const HelpPage = defineAsyncComponent(() => import('./HelpPage.vue'))
 const route = useRoute()
 const router = useRouter()
+const t = useLocaleStore().translate
 const session = webAccountSession()
 const unlocked = ref(session.status === 'unlocked')
 provide(webSettingsKey, webSettingsAdapter(session, unlocked))
@@ -37,6 +39,18 @@ function syncRoute(status: typeof session.status): void {
 
 <template>
   <AppShell cloud-workspace :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @projects="accountCard?.showProjects()" @new-project="accountCard?.newProject()">
+    <template #account>
+      <section v-if="accountCard" aria-labelledby="web-account-heading">
+        <h2 id="web-account-heading">{{ t('Зашифрованное рабочее пространство') }}</h2>
+        <div class="web-account-controls">
+          <button type="button" class="nf-button nf-button--secondary" data-testid="cloud-account-lock"
+            :disabled="accountCard.busy" @click="accountCard.lock()">{{ t('Заблокировать ключ') }}</button>
+          <button type="button" class="nf-button nf-button--secondary" :disabled="accountCard.busy"
+            @click="accountCard.logout()">{{ t('Выйти из аккаунта') }}</button>
+        </div>
+        <p v-if="accountCard.error" role="alert">{{ accountCard.error }}</p>
+      </section>
+    </template>
     <div class="web-account" :class="{ 'web-account--workspace': route.name === 'web-workspace' }">
       <h1 v-if="route.name !== 'web-workspace'">worta</h1>
       <HelpPage v-if="helpOpen" />
@@ -51,6 +65,7 @@ function syncRoute(status: typeof session.status): void {
 </template>
 
 <style scoped>
+.web-account-controls { display: flex; flex-wrap: wrap; gap: var(--nf-space-2); }
 .web-account--workspace :deep(.document-editor-view__header) { padding-inline-end: 3.75rem; }
 .web-account { max-width: 32rem; width: 100%; margin: 0 auto; padding: clamp(2rem, 7vh, 5rem) 1.25rem; }
 .web-account h1 { display: grid; justify-items: center; gap: .5rem; margin: 0 0 .5rem; font: 700 clamp(2.2rem, 6vw, 3rem) Arial, sans-serif; }
@@ -66,7 +81,7 @@ function syncRoute(status: typeof session.status): void {
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs input:focus-visible) { outline: 2px solid var(--nf-color-primary); outline-offset: 2px; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs button) { min-height: 3rem; margin-top: .25rem; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs a) { justify-self: center; }
-.web-account--workspace:has(.resource-hub, .notes-workspace, .document-editor-view) { max-width: none; padding: 0; }
+.web-account--workspace:has(.projects-workspace, .resource-hub, .notes-workspace, .document-editor-view) { max-width: none; padding: 0; }
 .web-account--workspace { max-width: 90rem; padding: clamp(1rem, 4vw, 3rem); }
 .web-account:not(.web-account--workspace) :deep(div.browser-cloud-account__inputs) { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; }
 .web-account:not(.web-account--workspace) :deep(form.browser-cloud-account__inputs) { width: 100%; }

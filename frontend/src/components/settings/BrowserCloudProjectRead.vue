@@ -220,6 +220,12 @@ const snapshotDetail = computed(() => props.workspace && recovery.value
   ? projectDetail(recovery.value, !!result.value?.planHead && !result.value.nativeBootstrap, new Date(planningDay.value + "T12:00:00")) : null)
 const detail = computed(() => showProject.value ? snapshotDetail.value : null)
 const entity = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === selectedStage.value) ?? snapshotDetail.value?.project)
+const displayedStreak = computed(() => {
+  const project = detail.value?.project
+  if (!project || !recovery.value?.accountGame?.global_streak.enabled) return null
+  const owner = selectedStage.value && !project.deadline ? entity.value : project
+  return owner?.deadline && owner.streak_enabled && owner.streak_status !== null ? owner : null
+})
 const editingStage = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === stageDraft.value?.stageId))
 const current = computed(() => recovery.value?.progress?.find(chain => chain.stage_id === selectedStage.value))
 const canWriteProgress = computed(() => !['завершен', 'в архиве'].includes(entity.value?.status ?? '')
@@ -717,7 +723,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       :stage="editingStage" :submitting="publishing" :global-streak-enabled="true"
       :game-mode-enabled="!!recovery?.accountGame" :api-error="failed ? t('Не удалось сохранить изменения.') : null"
       @close="stageDraft = null" @submit="publishStage" />
-    <article v-if="!resource && result && !inlineDocument && !canEditMap && !editing && !gameOnly && !detail" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
+    <article v-if="!busy && !resource && result && !inlineDocument && !canEditMap && !editing && !gameOnly && !detail" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
       <h3>{{ result.metadata.name }}</h3>
       <button v-if="workspace && result.planHead && !result.nativeBootstrap && writable.stage" type="button" class="nf-button" data-shortcut="edit" data-testid="edit-project" @click="editPlan">{{ t('Параметры проекта') }}</button>
       <p v-if="result.empty && showProject" class="cloud-reader__notice" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</p>
@@ -730,8 +736,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <dt>{{ t('Дедлайн') }}</dt><dd>{{ result.metadata.deadline ?? '—' }}</dd>
       </dl>
     </article>
-    <NotesPage v-if="resource && recovery" :cloud="cloudNotes" />
-    <article v-else-if="recovery" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-notes">
+    <NotesPage v-if="!busy && resource && recovery" :cloud="cloudNotes" />
+    <article v-else-if="!busy && recovery" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-notes">
       <h3 v-if="!result && !gameOnly && !detail && !inlineDocument">{{ recovery.project.name }}</h3>
       <p v-if="workspace && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
       <nav v-if="!workspace && !inlineDocument && !gameOnly && !detail && (recovery.stages.length || result?.planHead)" class="cloud-reader__stages" :aria-label="stageLabels[locale.language].stages" data-testid="cloud-stage-list">
@@ -744,7 +750,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <div v-if="detail && entity" data-testid="cloud-project-metadata">
         <button v-if="selectedStage" type="button" class="nf-button nf-button--quiet" data-testid="cloud-project-notes-select" @click="changeStage(null)"><IonIcon :icon="arrowBackOutline" />{{ t('Вернуться к проекту') }}</button>
         <div :data-testid="current ? 'cloud-progress-read' : undefined">
-          <ProjectOverview :project="detail.project" :detail-entity="entity" cloud :is-shared-project="detail.project.name === 'Общий проект'"
+          <ProjectOverview :displayed-streak-entity="displayedStreak"
+            :displayed-streak-scope="displayedStreak?.parent_project_id ? 'stage' : 'project'" :project="detail.project" :detail-entity="entity" cloud :is-shared-project="detail.project.name === 'Общий проект'"
             :unknown-total="detail.unknown.includes(entity.id)">
             <nav class="cloud-reader__stages project-actions" :aria-label="t('Действия проекта')">
               <button v-if="selectedStage || !recovery.stages.length" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="documentTextOutline" />{{ t('Заметки и карта') }}</button>
@@ -773,7 +780,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             </nav>
           </ProjectOverview>
           <p v-if="result?.empty" class="cloud-reader__notice" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</p>
-          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :busy="progressSaving || publishing"
+          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="!!recovery.accountGame?.global_streak.enabled" :busy="progressSaving || publishing"
             :allow-reorder="writable.stage && !!result?.planHead && !!result.structure?.order"
             @reorder="reorderStages" @edit="result ? editWebStage($event.id) : (selectStage($event.id), editStage(false))" :unknown-totals="detail.unknown"
             :sharing="sharingProgress" @copy="exportProgress($event, 'clipboard', detail.project.name)"

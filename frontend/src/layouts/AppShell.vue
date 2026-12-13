@@ -493,7 +493,9 @@ watchEffect(() => {
       :class="{ 'app-main--with-banner': hasBanner }"
       tabindex="-1"
     >
-      <CloudSettings v-if="cloudWorkspace && !locked && route.query.section === 'settings'" />
+      <CloudSettings v-if="cloudWorkspace && !locked && route.query.section === 'settings'">
+        <template #account><slot name="account" /></template>
+      </CloudSettings>
       <div v-if="cloudWorkspace" v-show="locked || route.query.section !== 'settings'"><slot /></div>
       <slot v-else><IonRouterOutlet :key="routerOutletKey" /></slot>
     </main>
@@ -531,7 +533,7 @@ watchEffect(() => {
 .app-shell--cloud .app-main { overflow: auto; }
 .app-shell--locked { display: block; }
 .app-shell--locked .app-main { height: 100dvh; }
-.app-shell--cloud .mobile-navigation { grid-template-columns: repeat(7, minmax(3.75rem, 1fr)); overflow-x: auto; }
+.app-shell--cloud .mobile-navigation { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 :deep(.sidebar-global-streak) {
   width: 100%;
   margin-top: var(--nf-space-4);

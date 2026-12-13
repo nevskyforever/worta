@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import StreakBadge from '@/components/projects/StreakBadge.vue'
+import { streakView } from '@/platform/web/streakView'
+import ProjectsHeader from "@/components/projects/ProjectsHeader.vue"
 import ProjectToolbar from '@/components/projects/ProjectToolbar.vue'
 import { useProjectPointerDrag } from '@/components/projects/useProjectPointerDrag'
 import ContextActionMenu, { type ContextAction } from '@/components/ui/ContextActionMenu.vue'
@@ -204,8 +207,11 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
     const last = chain.entries.at(-1)
     total += progressDisplay(progressMicros(last?.new_total ?? chain.base_total), unit, last?.unit ?? unit)
   }
+  const streak = read.games?.find(value => value.event.header.stage_id === null)?.state.streak
   const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
   return {
+    streak: streak && metadata.streak_enabled && metadata.deadline && read.game?.state.global_streak.enabled
+      ? streakView(streak) : null,
     project: { ...metadata, total, unit, cover_image: coverFor(read.projectId) }, status,
     progress: total === null ? 0 : progressPercentage({ goal: metadata.goal, infinite: metadata.infinite, total }),
     stageCount: read.structure?.stages.length ?? 0,
@@ -391,7 +397,7 @@ async function newProject() {
   cloudCreateError.value = null
   planOpen.value = true
 }
-defineExpose({ newProject, showProjects, canLeave, globalStreak, projectResource })
+defineExpose({ busy, error, lock, logout, newProject, showProjects, canLeave, globalStreak, projectResource })
 const cloudCatalogOpen = ref(false)
 const cloudCatalogBusy = ref(false)
 const cloudCatalogError = ref<string | null>(null)
@@ -755,23 +761,18 @@ watch(status, next => {
 </script>
 
 <template>
-  <section :class="workspacePage ? 'web-projects' : 'settings-card'" :aria-label="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? t('Проект') : undefined" :aria-labelledby="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
-    <div v-if="!resourceKind && (!workspacePage || !selectedCloudProject || section === 'game')" :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
+  <section :class="workspacePage && !selectedCloudProject && section === 'project' ? 'web-projects projects-workspace' : workspacePage ? 'web-projects' : 'settings-card'" :aria-label="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? t('Проект') : undefined" :aria-labelledby="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
+    <ProjectsHeader v-if="workspacePage && !selectedCloudProject && section === 'project'" heading-id="browser-cloud-account-title"
+      :allow-create="status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
+      :allow-folder="!!catalog" :saving-folder="catalogSaving" @create="newProject"
+      @folder="folderDraft = {id:newFolderId(), name:''}" />
+    <div v-else-if="!resourceKind && (!workspacePage || !selectedCloudProject || section === 'game')" :class="workspacePage ? 'page-header web-projects__header' : 'settings-card__heading'">
       <div>
         <p v-if="workspacePage" class="workspace-eyebrow">{{ t(section === 'game' ? 'Творческая мотивация' : section === 'texts' ? 'Документы' : 'Рабочее пространство') }}</p>
         <h2 id="browser-cloud-account-title">{{ t(workspacePage ? sectionTitles[section ?? 'project'] : 'Зашифрованное рабочее пространство') }}</h2>
         <p v-if="workspacePage && !selectedCloudProject && descriptions[section ?? 'project']" class="workspace-intro">{{ t(descriptions[section ?? 'project']) }}</p>
       </div>
       <p v-if="!props.session">{{ t('Веб-приложение') }} · {{ words.cloudProjects }}</p>
-      <div v-if="workspacePage" class="web-projects__actions">
-        <button v-if="status === 'unlocked' && syncMode === 3 && section === 'project' && !selectedCloudProject" type="button"
-          class="nf-button" data-testid="new-project" :disabled="busy || cloudCreateBusy"
-          @click="newProject">+ {{ t('Новый проект') }}</button>
-        <button v-if="catalog && section === 'project' && !selectedCloudProject" type="button" class="nf-button nf-button--secondary"
-          data-testid="new-folder" :disabled="catalogSaving" @click="folderDraft = {id:newFolderId(), name:''}">{{ t('Новая папка') }}</button>
-        <button class="nf-button nf-button--quiet" type="button" data-testid="cloud-account-lock" :disabled="busy" @click="lock">{{ t('Заблокировать ключ') }}</button>
-        <button class="nf-button nf-button--quiet" type="button" :disabled="busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
-      </div>
     </div>
     <p :data-status="status" :hidden="workspacePage && status === 'unlocked'" aria-live="polite">
       <template v-if="status === 'logged_out'">{{ t('Войдите в аккаунт') }}</template>
@@ -918,7 +919,10 @@ watch(status, next => {
               class="project-card__link" :class="{ 'project-card__link--with-cover': card?.project.cover_image }" :data-cloud-project-id="id" @click="openProject(id)">
               <img v-if="card?.project.cover_image" class="project-card__cover" :src="card.project.cover_image" alt="" />
               <ProjectCardContent v-if="card" :project="card.project" :status-label="t(card.status)" :progress="card.progress"
-                :is-overdue="card.overdue" :stage-count="card.stageCount" />
+                :is-overdue="card.overdue" :stage-count="card.stageCount">
+                <StreakBadge v-if="card.streak" class="project-card__streak" :length="card.streak.length"
+                  :status="card.streak.status" scope="project" compact />
+              </ProjectCardContent>
               <span v-else class="project-card__content">
                 <strong>{{ name }}</strong>
                 <small v-if="cloudProjectMetadataError[id] === 'metadata_missing'">{{ unpublished[locale.language] }}</small>
@@ -987,7 +991,7 @@ watch(status, next => {
       <button v-if="status === 'unlocked' && !props.session" class="nf-button" type="button" :disabled="busy" @click="toggleWorkspace">
         {{ workspaceOpen ? t('Закрыть рабочее пространство') : words.localWorkspace }}
       </button>
-      <button v-if="!workspacePage" class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
+      <button v-if="!workspacePage" class="nf-button nf-button--secondary" data-testid="cloud-account-logout" type="button" :disabled="busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
     </div>
     <BrowserEncryptedWorkspace v-if="status === 'unlocked' && workspaceOpen" ref="workspace" :session="session" @close="workspaceOpen = false" />
   </section>
@@ -1023,9 +1027,16 @@ watch(status, next => {
 .web-projects__catalog, .web-projects__detail { flex-basis: 100%; display: grid; justify-items: start; gap: var(--nf-space-4); }
 .web-projects__detail :deep([data-testid="cloud-project-read"]) { width: 100%; }
 .web-summaries { width: 100%; }
-.web-projects__catalog .project-toolbar { width: 100%; margin-top: 0; }
+.web-projects__catalog .project-toolbar { width: 100%; }
+.projects-workspace, .projects-workspace .web-projects__catalog { gap: 0; }
+.projects-workspace .web-projects__catalog { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 48rem) {
+  .web-projects.projects-workspace { padding-top: calc(4rem + env(safe-area-inset-top)); }
+}
+.projects-workspace .project-folders { justify-self: stretch; min-width: 0; }
+.projects-workspace .results-summary + button { min-height: 0; padding: 0; }
 .web-projects__catalog .project-grid { width: 100%; list-style: none; margin: 0; padding: 0; }
 .web-projects__catalog .project-card__link { width: 100%; height: 100%; padding: 0; background: transparent; text-align: start; border: 0; cursor: pointer; }
-.web-projects__catalog small { margin-top: 1rem; }
+.web-projects__catalog > small { margin-top: 1rem; }
 [role="alert"] { color: var(--ion-color-danger); }
 </style>

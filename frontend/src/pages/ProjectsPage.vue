@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectsHeader from "@/components/projects/ProjectsHeader.vue"
 import ProjectToolbar from '@/components/projects/ProjectToolbar.vue'
 import { useProjectPointerDrag } from '@/components/projects/useProjectPointerDrag'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -7,7 +8,6 @@ import {
   IonContent,
   IonIcon,
   IonPage,
-  IonSpinner,
   onIonViewWillEnter,
   onIonViewWillLeave,
 } from '@ionic/vue'
@@ -17,7 +17,6 @@ import {
   chevronDownOutline,
   chevronForwardOutline,
   folderOpenOutline,
-  refreshOutline,
   searchOutline,
 } from 'ionicons/icons'
 
@@ -625,36 +624,8 @@ onBeforeUnmount(() => {
   <IonPage>
     <IonContent :fullscreen="true" class="projects-content">
       <div class="projects-workspace">
-        <header class="page-header">
-          <div>
-            <p class="page-eyebrow">{{ t('Рабочее пространство') }}</p>
-            <h1>{{ t('Проекты') }}</h1>
-            <p class="page-introduction">
-              {{ t('Следите за рукописями, целями и ритмом работы в одном месте.') }}
-            </p>
-          </div>
-          <div class="page-header__actions">
-            <button
-              v-if="localSyncAvailable"
-              class="nf-button nf-button--secondary sync-all-button"
-              type="button"
-              :disabled="syncAllRunning"
-              :aria-busy="syncAllRunning"
-              @click="synchronizeAll"
-            >
-              <IonSpinner v-if="syncAllRunning" name="crescent" aria-hidden="true" />
-              <IonIcon v-else :icon="refreshOutline" aria-hidden="true" />
-              {{ t('Синхронизировать все') }}
-            </button>
-            <button class="nf-button create-project-button" type="button" @click="openCreateDialog">
-              <IonIcon :icon="addOutline" aria-hidden="true" />
-              {{ t('Новый проект') }}
-            </button>
-            <button class="nf-button nf-button--secondary" type="button" @click="openCreateFolderDialog">
-              {{ t('Новая папка') }}
-            </button>
-          </div>
-        </header>
+        <ProjectsHeader :local-sync-available="localSyncAvailable" :sync-all-running="syncAllRunning"
+          @sync="synchronizeAll" @create="openCreateDialog" @folder="openCreateFolderDialog" />
 
         <WorkspaceSummaries :symbols="showTodaySummary ? todaySummary?.symbols : undefined"
           :global-streak="streaksEnabled ? globalStreak : null" />
@@ -789,74 +760,6 @@ onBeforeUnmount(() => {
   --background: var(--nf-color-canvas);
 }
 
-.projects-workspace {
-  width: min(100%, 91rem);
-  min-height: 100%;
-  margin: 0 auto;
-  padding: calc(var(--nf-space-7) + env(safe-area-inset-top)) clamp(1rem, 3vw, 3.5rem)
-    var(--nf-space-7);
-}
-
-.page-header {
-  display: flex;
-  gap: var(--nf-space-6);
-  align-items: flex-end;
-  justify-content: space-between;
-}
-
-.page-header__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--nf-space-2);
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.sync-all-button {
-  min-width: max-content;
-}
-
-.sync-all-button ion-icon,
-.sync-all-button ion-spinner {
-  font-size: 1.1rem;
-}
-
-.page-eyebrow {
-  margin: 0 0 var(--nf-space-2);
-  color: var(--nf-color-accent);
-  font-size: 0.75rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.page-header h1 {
-  margin: 0;
-  color: var(--nf-color-text);
-  font-family: var(--nf-font-serif);
-  font-size: clamp(1.8rem, 3.5vw, 2.75rem);
-  font-weight: 650;
-  letter-spacing: -0.04em;
-  line-height: 0.98;
-}
-
-.page-introduction {
-  max-width: 38rem;
-  margin: var(--nf-space-3) 0 0;
-  color: var(--nf-color-text-muted);
-  font-size: clamp(0.95rem, 1.5vw, 1.08rem);
-  line-height: 1.55;
-}
-
-.create-project-button {
-  min-width: max-content;
-}
-
-.create-project-button ion-icon {
-  font-size: 1.15rem;
-}
-
-
 .project-card--sortable { user-select: none; }
 
 .project-grid--updating {
@@ -902,45 +805,6 @@ onBeforeUnmount(() => {
   .project-mixed-grid {
     grid-template-columns: minmax(0, min(100%, 19rem));
     justify-content: center;
-  }
-}
-
-@media (max-width: 48rem) {
-  .projects-workspace {
-    padding-top: calc(var(--nf-space-6) + env(safe-area-inset-top));
-    padding-bottom: var(--nf-space-6);
-  }
-
-  .page-header {
-    align-items: flex-start;
-  }
-
-  .page-header__actions {
-    flex-direction: column-reverse;
-    align-items: stretch;
-  }
-
-  .create-project-button {
-    width: 3rem;
-    min-width: 3rem;
-    padding: 0;
-    font-size: 0;
-  }
-
-  .create-project-button ion-icon {
-    font-size: 1.35rem;
-  }
-
-  .sync-all-button {
-    width: 3rem;
-    min-width: 3rem;
-    padding: 0;
-    font-size: 0;
-  }
-
-  .sync-all-button ion-icon,
-  .sync-all-button ion-spinner {
-    font-size: 1.25rem;
   }
 }
 </style>

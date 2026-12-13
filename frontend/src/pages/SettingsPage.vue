@@ -228,6 +228,7 @@ onBeforeUnmount(() => controller.abort())
           <IonIcon :icon="settingsOutline" aria-hidden="true" />
         </header>
 
+        <div v-if="cloudSettings && (loading || !response)" class="settings-card"><slot name="account" /></div>
         <StatePanel
           v-if="loading"
           :title="t('Загружаем настройки')"
@@ -262,6 +263,7 @@ onBeforeUnmount(() => controller.abort())
           </aside>
 
           <div class="settings-groups">
+            <div v-if="cloudSettings" class="settings-card"><slot name="account" /></div>
             <BrowserCloudAccountCard v-if="!cloudSettings && currentPlatform() === 'web' && response?.platform !== 'desktop'" />
             <CloudSyncSettingsCard v-if="isDesktop && desktopCloudEnabled()" />
             <DiagnosticsCard v-if="isDesktop" />

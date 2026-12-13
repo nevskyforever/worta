@@ -1,3 +1,18 @@
+.projects-workspace {
+  width: min(100%, 91rem);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: calc(var(--nf-space-7) + env(safe-area-inset-top)) clamp(1rem, 3vw, 3.5rem)
+    var(--nf-space-7);
+}
+
+@media (max-width: 48rem) {
+  .projects-workspace {
+    padding-top: calc(var(--nf-space-6) + env(safe-area-inset-top));
+    padding-bottom: var(--nf-space-6);
+  }
+}
+
 .project-toolbar {
   display: grid;
   grid-template-columns: minmax(14rem, 1fr) auto auto;
