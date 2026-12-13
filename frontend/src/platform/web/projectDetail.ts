@@ -1,5 +1,5 @@
 import { statisticsInputFor } from '@/services/statisticsAdapter'
-import { streakView } from './streakView'
+import { projectStreakView } from './streakView'
 import { progressPercentage, remainingToGoal, todayIsoDate } from '@/core/projects/calculations'
 import { calculatePureStatistics } from '@/core/statistics/calculations'
 import { UNIT_FACTORS } from '@/core/projects/units'
@@ -17,8 +17,9 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
   function entity(id: string, name: string, data: Record<string, unknown>, stages: Project[] = []): Project {
     const parent = id === root.id ? null : root.id
     const game = snapshot.games?.find(value => value.event.header.stage_id === (parent ? id : null))
-    const streak = game && streakView(game.state.streak, day)
     const chain = snapshot.progress?.find(value => value.stage_id === (parent ? id : null))
+    const streak = projectStreakView(game?.state.streak, day, webCreated && !chain?.entries.length
+      && stages.every(stage => !stage.progress_entries.length))
     const unit = (data.unit ?? chain?.unit ?? root.unit ?? 'symbols') as Project['unit']
     const goal = Number(data.goal ?? chain?.goal) || null
     const infinite = Boolean(data.infinite ?? goal === null)

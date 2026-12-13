@@ -1350,7 +1350,10 @@ try {
     await inventory.locator('.item-card .count-badge').filter({hasText:'×1'}).waitFor()
   } else if (fixture.streakRoundtrip) {
     const { card, id } = await createProject()
+    const initialBadge = card.locator(`[data-cloud-project-id="${id}"] .project-card__streak.streak-badge--inactive`)
+    assert.equal(await initialBadge.locator('strong').innerText(), '0')
     const panel = await open(card, id)
+    assert.equal(await panel.locator('.detail-streak--entity.streak-badge--inactive strong').innerText(), '0')
     const game = () => page.locator('a[href="/cloud?section=game"]:visible').first().click()
     await game()
     await panel.getByTestId('start-game').click()

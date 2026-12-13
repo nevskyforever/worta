@@ -16,3 +16,10 @@ export function streakView(base: StreakBase, day?: string) {
   }
   return { length, status, max_length: base.maximum }
 }
+
+// New projects start with status No in Desktop. Only a complete Web history
+// without writing entries can establish this before the first game event.
+export function projectStreakView(base: StreakBase | undefined, day: string, newHistory: boolean) {
+  if (base) return streakView(base, day)
+  return newHistory ? { length: 0, status: 'No', max_length: 0 } : null
+}

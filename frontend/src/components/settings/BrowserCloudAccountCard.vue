@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
-import { streakView } from '@/platform/web/streakView'
+import { projectStreakView, streakView } from '@/platform/web/streakView'
 import ProjectsHeader from "@/components/projects/ProjectsHeader.vue"
 import { cardPercentage, compareProjects } from '@/core/projects/catalog'
 import ProjectResults from '@/components/projects/ProjectResults.vue'
@@ -218,8 +218,9 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
   const streak = read.games?.find(value => value.event.header.stage_id === null)?.state.streak
   const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
   return {
-    streak: streakEnabled.value && streak && metadata.streak_enabled && metadata.deadline && read.game?.state.global_streak.enabled
-      ? streakView(streak, planningDay.value) : null,
+    streak: streakEnabled.value && metadata.streak_enabled && metadata.deadline && (read.game?.state.global_streak.enabled ?? true)
+      ? projectStreakView(streak, planningDay.value, !!read.planHead && !read.nativeBootstrap && !!read.games
+        && !!read.progress && read.progress.every(chain => !chain.entries.length)) : null,
     project: { ...metadata, total, unit, cover_image: coverFor(read.projectId) }, status,
     progress: total === null ? 0 : progressPercentage({ goal: metadata.goal, infinite: metadata.infinite, total }),
     stageCount: read.structure?.stages.length ?? 0,

@@ -252,7 +252,7 @@ const sharedProject = computed(() => detail.value?.project.name === 'Общий 
 const entity = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === selectedStage.value) ?? snapshotDetail.value?.project)
 const displayedStreak = computed(() => {
   const project = detail.value?.project
-  if (!project || !streakEnabled.value || !recovery.value?.accountGame?.global_streak.enabled) return null
+  if (!project || !streakEnabled.value || recovery.value?.accountGame?.global_streak.enabled === false) return null
   const owner = selectedStage.value && !project.deadline ? entity.value : project
   return owner?.deadline && owner.streak_enabled && owner.streak_status !== null ? owner : null
 })
@@ -1285,7 +1285,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
               </button>
             </nav>
           </ProjectOverview>
-          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="streakEnabled && !!recovery.accountGame?.global_streak.enabled" :busy="progressSaving || publishing"
+          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="streakEnabled && recovery.accountGame?.global_streak.enabled !== false" :busy="progressSaving || publishing"
             :stage-sort="preferences?.snapshot.value?.values.frontend_stage_sort" @sort="saveStageSort"
             :allow-complete="!!result?.planHead && canEditPlan && writable.stage" @complete="changeStatus('завершен', $event.id)"
             :allow-reorder="writable.stage && !!result?.planHead && !!result.structure?.order"

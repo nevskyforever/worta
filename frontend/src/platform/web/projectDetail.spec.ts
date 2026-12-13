@@ -34,6 +34,13 @@ describe('cloud project detail', () => {
     expect(two.project.stages.map(stage => stage.added_today)).toEqual([1, 1])
   })
 
+  it('only infers an unstarted streak from a new Web history without entries', () => {
+    const empty = { ...snapshot, stages: [], progress: [] }
+    expect(projectDetail(empty, true).project.streak_status).toBe('No')
+    expect(projectDetail(empty, false).project.streak_status).toBeNull()
+    expect(projectDetail(snapshot, true).project.streak_status).toBeNull()
+  })
+
   it('passes the authenticated head only to its own history', () => {
     const {project} = projectDetail({...snapshot, progress:progress.slice(0,1)}, false)
     expect(project.progress_heads).toBeUndefined()
