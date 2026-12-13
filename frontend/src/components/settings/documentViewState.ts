@@ -1,11 +1,8 @@
 import type { InjectionKey } from 'vue'
 
-export type DocumentViewState = {
-  zoom: number
-  typewriterMode: boolean
-  selection: number
-  scrollTop: number
-}
+import type { EditorViewState } from '@/components/documents/editorViewState'
 
-// Each unlocked workspace owns its view state. No document IDs in browser storage.
+export type DocumentViewState = Omit<EditorViewState, 'version'>
+
+// In-memory fallback for an unlocked workspace if storage is unavailable.
 export const documentViewsKey: InjectionKey<Map<string, DocumentViewState>> = Symbol('documentViews')

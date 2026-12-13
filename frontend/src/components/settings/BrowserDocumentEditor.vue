@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readEditorViewState, writeEditorViewState } from '@/components/documents/editorViewState'
 import { documentViewsKey } from './documentViewState'
 import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import DocumentEditorFrame from '@/components/documents/DocumentEditorFrame.vue'
@@ -13,6 +14,7 @@ import type { TiptapDocument } from '@/types/documents'
 
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
 const props = defineProps<{
+  accountId?: string
   initial: Extract<MaterialEdit, { kind: 'document' }>
   title: string
   entity: Project
@@ -27,8 +29,11 @@ const emit = defineEmits<{ dirty: [value: boolean]; back: []; record: [total: nu
 const locale = useLocaleStore()
 const t = locale.translate
 const views = inject(documentViewsKey, null)
-const viewKey = JSON.stringify([props.initial.projectId, props.initial.stageId])
-const previous = views?.get(viewKey)
+// The server-authenticated owner is known before mounting. As with the stage
+// picker, opaque IDs scope a UI preference and never authorize a read.
+const viewKey = JSON.stringify([props.accountId, props.initial.projectId, props.initial.stageId])
+const storageKey = props.accountId ? 'worta:editor-view:' + viewKey : null
+const previous = views?.get(viewKey) ?? (storageKey ? readEditorViewState(storageKey) : null)
 const zoom = ref(previous?.zoom ?? 100)
 const typewriter = ref(previous?.typewriterMode ?? false)
 const editor = shallowRef<InstanceType<typeof NFDocumentEditor> | null>(null)
@@ -120,14 +125,24 @@ function handleEscape(event: KeyboardEvent) {
   event.preventDefault()
   void back()
 }
-onMounted(() => window.addEventListener('keydown', handleEscape, true))
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', handleEscape, true)
+function rememberView() {
   const selection = editor.value?.getSelection()
-  if (selection != null) views?.set(viewKey, {
+  if (selection == null) return
+  const view = {
     selection, scrollTop: editor.value?.getScrollContainer()?.scrollTop ?? 0,
     zoom: zoom.value, typewriterMode: typewriter.value,
-  })
+  }
+  views?.set(viewKey, view)
+  if (storageKey) writeEditorViewState(storageKey, view)
+}
+onMounted(() => {
+  window.addEventListener('keydown', handleEscape, true)
+  window.addEventListener('pagehide', rememberView)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape, true)
+  window.removeEventListener('pagehide', rememberView)
+  rememberView()
   disposed = true
   window.clearTimeout(timer)
 })

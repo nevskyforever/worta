@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readEditorViewState, writeEditorViewState } from './editorViewState'
 import { documentGoal } from './documentGoal'
 import { countTextSymbols } from '@/utils/countTextSymbols'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
@@ -50,43 +51,10 @@ const showWordBindingDialog = ref(false)
 const pendingConflictResolve = ref<((choice: ConflictChoice) => void) | null>(null)
 const editorContent = ref<TiptapDocument>({ type: 'doc', content: [{ type: 'paragraph' }] })
 const projectEntity = ref<Project | null>(null)
-type EditorViewState = {
-  version: 1
-  selection: number
-  scrollTop: number
-  zoom: number
-  typewriterMode: boolean
-}
 function positionStorageKey(): string {
   return `nfprogress:document-position:${props.scope.projectId}:${props.scope.stageId ?? 'project'}`
 }
-function savedEditorViewState(): EditorViewState | null {
-  try {
-    const stored = JSON.parse(localStorage.getItem(positionStorageKey()) ?? '') as Partial<EditorViewState>
-    if (
-      typeof stored.selection !== 'number'
-      || typeof stored.scrollTop !== 'number'
-      || !Number.isFinite(stored.selection)
-      || !Number.isFinite(stored.scrollTop)
-    ) return null
-    const zoom = typeof stored.zoom === 'number'
-      && Number.isFinite(stored.zoom)
-      && stored.zoom >= 70
-      && stored.zoom <= 500
-      ? stored.zoom
-      : 100
-    return {
-      version: 1,
-      selection: Math.max(1, Math.floor(stored.selection)),
-      scrollTop: Math.max(0, stored.scrollTop),
-      zoom,
-      typewriterMode: typeof stored.typewriterMode === 'boolean' ? stored.typewriterMode : false,
-    }
-  } catch {
-    return null
-  }
-}
-const initialEditorViewState = savedEditorViewState()
+const initialEditorViewState = readEditorViewState(positionStorageKey())
 const zoom = ref(initialEditorViewState?.zoom ?? 100)
 const typewriterMode = ref(initialEditorViewState?.typewriterMode ?? false)
 const canLinkWord = currentPlatform() === 'tauri'
@@ -153,19 +121,12 @@ function toggleTypewriterMode(): void {
 function saveEditorPosition(): void {
   const editor = editorRef.value?.getEditor()
   if (!editor) return
-  try {
-    const selection = editor.state.selection.from
-    const scrollTop = editorScrollContainer()?.scrollTop ?? 0
-    localStorage.setItem(positionStorageKey(), JSON.stringify({
-      version: 1,
-      selection,
-      scrollTop,
-      zoom: zoom.value,
-      typewriterMode: typewriterMode.value,
-    } satisfies EditorViewState))
-  } catch {
-    // Position memory is optional in restricted embedded webviews.
-  }
+  writeEditorViewState(positionStorageKey(), {
+    selection: editor.state.selection.from,
+    scrollTop: editorScrollContainer()?.scrollTop ?? 0,
+    zoom: zoom.value,
+    typewriterMode: typewriterMode.value,
+  })
 }
 async function restoreEditorPosition(): Promise<boolean> {
   const saved = initialEditorViewState
