@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GameTabs from '@/components/game/GameTabs.vue'
+import GameTabPanel from '@/components/game/GameTabPanel.vue'
 import { type GameTab, initialGameTab, saveGameTab } from '@/components/game/gameTab'
 import GameHeader from '@/components/game/GameHeader.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -11,7 +11,6 @@ import { gameApi } from '@/api/game'
 import { settingsApi } from '@/api/settings'
 import AwardsBankPanel from '@/components/game/AwardsBankPanel.vue'
 import CabinetPanel from '@/components/game/CabinetPanel.vue'
-import CharacterQuickStats from '@/components/game/CharacterQuickStats.vue'
 import ChallengesPanel from '@/components/game/ChallengesPanel.vue'
 import CreditConfirmDialog from '@/components/game/CreditConfirmDialog.vue'
 import GameOverview from '@/components/game/GameOverview.vue'
@@ -526,17 +525,7 @@ onBeforeUnmount(() => {
         <template v-else-if="state">
           <p v-if="error" class="feedback feedback--error" role="alert">{{ error }}</p>
 
-          <GameTabs v-model="tab" />
-
-          <CharacterQuickStats v-if="tab !== 'overview'" :profile="state.profile" />
-
-          <section
-            :id="`game-panel-${tab}`"
-            class="active-game-panel"
-            role="tabpanel"
-            :aria-labelledby="`game-tab-${tab}`"
-            tabindex="0"
-          >
+          <GameTabPanel v-model="tab" :profile="state.profile">
             <GameOverview
               v-if="tab === 'overview'"
               :profile="state.profile"
@@ -630,7 +619,7 @@ onBeforeUnmount(() => {
               @withdraw-deposit="(early) => runCommand(() => gameApi.withdrawBankDeposit(early))"
               @withdraw-interest="runCommand(() => gameApi.withdrawBankDepositInterest())"
             />
-          </section>
+          </GameTabPanel>
         </template>
       </main>
     </IonContent>
@@ -638,7 +627,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped src="@/components/game/game-workspace.css"></style>
-<style scoped src="@/components/game/game-tabs.css"></style>
 <style scoped>
 .game-content {
   --background: var(--nf-color-canvas);

@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <DocumentEditorFrame :stage-id="initial.stageId" :title="title" :project-entity="entity"
+  <DocumentEditorFrame @remember-view="rememberView" :stage-id="initial.stageId" :title="title" :project-entity="entity"
     :processing="busy" :can-record-text="!remote && recordable && hasDocument && Math.abs(units - entity.total) >= 0.009"
     :status="busy ? t('Сохраняем…') : failed ? t('Не удалось сохранить изменения.') : recorded ? t('Запись прогресса добавлена.') : saved ? t('Сохранено') : ''"
     :entity-progress-label="progress" :today-goal-completed="todayProgress.completed"

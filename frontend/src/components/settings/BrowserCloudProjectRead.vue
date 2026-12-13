@@ -26,7 +26,8 @@ import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
 import { streakLossAfter } from '@/cloud/gameCodec'
 import BrowserGameShop from './BrowserGameShop.vue'
-import GameTabs from '@/components/game/GameTabs.vue'
+import { gameProfile } from '@/platform/web/gameProfile'
+import GameTabPanel from '@/components/game/GameTabPanel.vue'
 import { initialGameTab, saveGameTab } from '@/components/game/gameTab'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
@@ -1309,10 +1310,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <StatePanel v-else-if="panel === 'game' && !accountGame && !recovery?.games?.some(value => value.event.header.stage_id === selectedStage)"
           data-testid="game-empty" :title="t('Игровой режим')" :message="recovery?.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
         <h3 v-if="!gameOnly && (accountGame || recovery?.games?.length)">{{ t('Игровой режим') }}</h3>
-        <GameTabs v-if="panel === 'game' && accountGame" v-model="gameTab" />
-        <div :class="{ 'active-game-panel': gameOnly }" :tabindex="gameOnly ? 0 : undefined"
-          :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
-          :aria-labelledby="gameOnly && accountGame ? `game-tab-${gameTab}` : undefined">
+        <GameTabPanel v-model="gameTab" cloud :profile="panel === 'game' && accountGame ? gameProfile(accountGame) : undefined">
           <BrowserAccountGameRead :hide-streak="!streakEnabled" :day="planningDay" v-if="accountGame" :value="accountGame" :view="showProject ? 'all' : gameTab"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :skills-writable="skillsWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
@@ -1345,7 +1343,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :bank-writable="bankWritable" :borrow="(tenths, days) => performGameAction({kind:'bank', operation:'credit', tenths, days, flag:false})"
             :token-writable="tokenWritable" :item-effect-writable="itemEffectWritable" :equipment-writable="equipmentWritable" :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
           <BrowserProjectGameRead :day="planningDay" v-if="!gameOnly && (showProject || gameTab === 'overview')" v-for="value in recovery?.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
-        </div>
+        </GameTabPanel>
       </template>
       <template v-if="recovery">
       <template v-if="showProject && !workspace">
@@ -1396,7 +1394,6 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
   </section>
 </template>
 
-<style scoped src="@/components/game/game-tabs.css"></style>
 <style scoped src="@/components/projects/project-actions.css"></style>
 <style scoped>
 .back-link { justify-self: start; background: transparent; margin-bottom: calc(var(--nf-space-5) - var(--nf-space-4)); }

@@ -20,7 +20,7 @@ import GrowthPanel from '@/components/game/GrowthPanel.vue'
 import CabinetPanel from '@/components/game/CabinetPanel.vue'
 import { cabinetProjection } from '@/platform/web/cabinetProjection'
 import GameOverview from '@/components/game/GameOverview.vue'
-import CharacterQuickStats from '@/components/game/CharacterQuickStats.vue'
+import { gameProfile } from '@/platform/web/gameProfile'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import type { AccountGameBase } from '@/cloud/gameCodec'
@@ -183,17 +183,7 @@ const buffs = computed(() => {
   view.positive = [...timed, ...view.positive]
   return view
 })
-const profile = computed(() => {
-  const account = props.value
-  return {
-    level: account.level, coins: Number(account.coins), experience: Number(account.experience),
-    next_level_experience: account.level < 99 ? 8000 * account.level ** 2 : null,
-    health: Number(account.health), max_health: Number(account.max_health),
-    inspiration: Number(account.inspiration), max_inspiration: 100,
-    writing_session_streak: account.sessions?.streak ?? 0, session_streak_shields:account.equipment?.shields ?? 0, session_grade_boosts:account.equipment?.medal ?? 0,
-    pending_bonuses: { challenge:account.daily?.focus ? 0.25 : 0, writing: Number(account.writing_bonus), session: account.sessions?.spark ? 0.25*(1+(account.equipment?.ink ?? 0)) : 0, manuscript: (account.equipment?.compass ?? 0)*0.25 },
-  }
-})
+const profile = computed(() => gameProfile(props.value))
 const freezes = computed(() => ({
   inventory_count: props.value.inventory.find(item =>
     item.category === 'Предметы' && item.item_id === 'Заморозка')?.count ?? 0,
@@ -202,8 +192,6 @@ const freezes = computed(() => ({
 </script>
 <template>
   <section data-testid="cloud-account-game">
-    <CharacterQuickStats v-if="view && view !== 'all' && view !== 'overview'" cloud
-      :profile="profile" />
     <GameOverview v-if="view === 'overview'" cloud :profile="profile" :buffs="buffs" :bank="bank" :streak-freezes="freezes" :busy="false" />
     <template v-if="!view || view === 'all'">
     <h4>{{ t('Параметры персонажа') }}</h4>

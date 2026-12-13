@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useLocaleStore } from '@/stores/locale'
 import type { Project } from '@/types/api'
 import NFEditorStatusControls from './editor/NFEditorStatusControls.vue'
 
-defineProps<{
+const props = defineProps<{
   stageId?: string | null
   sharedSource?: boolean
   title: string
@@ -18,7 +19,27 @@ defineProps<{
   zoom: number
   typewriterMode: boolean
 }>()
-const emit = defineEmits<{ back: []; record: []; zoom: [value: number]; toggle: [] }>()
+const emit = defineEmits<{ back: []; record: []; zoom: [value: number]; toggle: []; rememberView: [] }>()
+const shell = ref<HTMLElement | null>(null)
+let timer: number | undefined
+function schedulePositionSave() {
+  if (timer !== undefined) return
+  timer = window.setTimeout(() => {
+    timer = undefined
+    emit('rememberView')
+  }, 250)
+}
+function selectionChanged() {
+  const anchor = window.getSelection()?.anchorNode
+  if (anchor && shell.value?.contains(anchor)) schedulePositionSave()
+}
+watch([() => props.zoom, () => props.typewriterMode], schedulePositionSave)
+onMounted(() => document.addEventListener('selectionchange', selectionChanged))
+onBeforeUnmount(() => {
+  document.removeEventListener('selectionchange', selectionChanged)
+  window.clearTimeout(timer)
+})
+
 const t = useLocaleStore().translate
 </script>
 
@@ -40,7 +61,7 @@ const t = useLocaleStore().translate
     </header>
     <slot name="binding" />
     <div class="document-editor-view__workspace">
-      <div class="document-editor-view__editor-shell">
+      <div ref="shell" class="document-editor-view__editor-shell" @scroll.capture="schedulePositionSave">
         <slot />
       </div>
       <footer class="document-editor-view__statusbar" aria-label="Статус документа">

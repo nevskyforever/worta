@@ -44,8 +44,6 @@ type DocumentEditorExpose = {
   setSelection: (position: number) => Promise<void>
 }
 const editorRef = shallowRef<DocumentEditorExpose | null>(null)
-const frame = ref<InstanceType<typeof DocumentEditorFrame> | null>(null)
-const editorShell = computed<HTMLElement | null>(() => frame.value?.$el.querySelector('.document-editor-view__editor-shell') ?? null)
 const showConflict = ref(false)
 const showWordBindingDialog = ref(false)
 const pendingConflictResolve = ref<((choice: ConflictChoice) => void) | null>(null)
@@ -68,7 +66,6 @@ let stopProjectDataChanges: (() => void) | undefined
 let projectLoadSequence = 0
 let closeInProgress = false
 let externalImportInProgress = false
-let positionSaveTimer: number | undefined
 let positionRestoreTimer: number | undefined
 let hasRestoredEditorPosition = false
 const linked = computed(() => Boolean(documentState.value?.docx_path))
@@ -116,7 +113,6 @@ function editorScrollContainer(): HTMLElement | null {
 }
 function toggleTypewriterMode(): void {
   typewriterMode.value = !typewriterMode.value
-  schedulePositionSave()
 }
 function saveEditorPosition(): void {
   const editor = editorRef.value?.getEditor()
@@ -162,19 +158,6 @@ function scheduleEditorPositionRestore(force = false): void {
   }
   void attempt()
 }
-function schedulePositionSave(): void {
-  if (positionSaveTimer !== undefined) return
-  positionSaveTimer = window.setTimeout(() => {
-    positionSaveTimer = undefined
-    saveEditorPosition()
-  }, 250)
-}
-function handleEditorSelectionChange(): void {
-  const selection = window.getSelection()
-  const anchor = selection?.anchorNode
-  if (!anchor || !editorShell.value?.contains(anchor)) return
-  schedulePositionSave()
-}
 function update(json: TiptapDocument) {
   // Never allow an asynchronous save/record cycle to replace a non-empty
   // draft with a transient empty snapshot.
@@ -206,7 +189,6 @@ function repairEditorSnapshot(snapshot: TiptapDocument): void {
 }
 function setZoom(next: number) {
   zoom.value = Math.min(500, Math.max(70, next))
-  schedulePositionSave()
 }
 async function loadProjectEntity() {
   const sequence = ++projectLoadSequence
@@ -412,8 +394,6 @@ watch(documentState, async (next) => {
 onMounted(() => {
   window.addEventListener('keydown', handleEscape, true)
   window.addEventListener('pagehide', saveEditorPosition)
-  document.addEventListener('selectionchange', handleEditorSelectionChange)
-  editorShell.value?.addEventListener('scroll', schedulePositionSave, true)
   externalTimer = window.setInterval(() => void importExternal().catch(() => undefined), 5000)
   void loadProjectEntity().catch(() => undefined)
   stopProjectDataChanges = onDataChange((scope) => {
@@ -441,9 +421,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleEscape, true)
   window.removeEventListener('pagehide', saveEditorPosition)
-  document.removeEventListener('selectionchange', handleEditorSelectionChange)
-  editorShell.value?.removeEventListener('scroll', schedulePositionSave, true)
-  if (positionSaveTimer !== undefined) window.clearTimeout(positionSaveTimer)
   if (positionRestoreTimer !== undefined) window.clearTimeout(positionRestoreTimer)
   saveEditorPosition()
   window.clearInterval(externalTimer)
@@ -455,7 +432,7 @@ onBeforeRouteLeave(async () => { saveEditorPosition(); await flushAndRecord() })
 </script>
 
 <template>
-  <DocumentEditorFrame ref="frame" :stage-id="scope.stageId" :shared-source="sharedSource" :title="title"
+  <DocumentEditorFrame @remember-view="saveEditorPosition" :stage-id="scope.stageId" :shared-source="sharedSource" :title="title"
     :status="status" :processing="processing" :can-record-text="canRecordText" :project-entity="projectEntity"
     :entity-progress-label="entityProgressLabel" :today-goal-completed="todayProgress.completed"
     :today-goal-label="todayGoalLabel" :today-goal-progress-percent="todayProgress.percent"

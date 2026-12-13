@@ -1708,6 +1708,13 @@ try {
     const viewport = fresh.locator('.nf-document-editor__viewport')
     const scroll = await viewport.evaluate(el => { el.scrollTop = 353; return el.scrollTop })
     assert.ok(scroll > 300)
+    // The shared editor saves the view while it is open, before Escape or pagehide.
+    await page.waitForFunction(({scroll, caret}) => Object.keys(localStorage).some(key => {
+      if (!key.startsWith('worta:editor-view:')) return false
+      const view = JSON.parse(localStorage.getItem(key))
+      return view.selection === caret + 1 && Math.abs(view.scrollTop - scroll) < 2
+        && Object.keys(view).sort().join(',') === 'scrollTop,selection,typewriterMode,version,zoom'
+    }), { scroll, caret }, { timeout: 4000 })
     await page.keyboard.press('Escape')
     await fresh.locator('[data-panel="texts"]').click()
     await reopened.waitFor()
@@ -1936,7 +1943,8 @@ try {
     await panel.getByTestId('start-game').click()
     await panel.getByTestId('cloud-game-coins').waitFor()
     await panel.locator('[data-game-tab="inventory"]').click()
-    await panel.getByRole('tabpanel').locator('.character-quick-stats').waitFor()
+    await panel.locator('.game-tabs + .character-quick-stats + #game-panel-inventory').waitFor()
+    assert.equal(await panel.getByRole('tabpanel').getAttribute('aria-labelledby'), 'game-tab-inventory')
     await panel.locator('[data-game-tab="inventory"][aria-selected="true"]').waitFor()
     await page.locator('a[href="/cloud"]:visible').first().click()
     await panel.locator('[data-testid="cloud-project-back"]').waitFor()
