@@ -59,18 +59,18 @@ it('records a reduction to zero only against a confirmed empty document and prio
   const read = project()
   const first = workspaceProgress(read, device, null, { total: 5 }, id())
   read.metadata.work_method = 'app'
-  read.materials = { maps: [], heads: [], notes: [], documents: [{
+  const materials: NonNullable<BrowserCloudProjectRead['materials']> = { maps: [], heads: [], notes: [], documents: [{
     project_id: read.projectId, stage_id: null, id: id(), title: '', created_at: null,
     content_format: 'tiptap-json/v1', content_json: {type:'doc', content:[{type:'paragraph'}]}, extensions: {},
   }] }
   const action = { total: 0, document: true }
-  expect(() => workspaceProgress(read, device, null, action, id())).toThrow()
+  expect(() => workspaceProgress({ ...read, materials }, device, null, action, id())).toThrow()
   const chain = { ...transitionProgress(first), stage_id: null, project_id: read.projectId, event_id: first.header.event_id }
-  const current = { ...read, progress: [chain], progressHeads: [first] }
+  const current = { ...read, materials, progress: [chain], progressHeads: [first] }
   const cleared = workspaceProgress(current, device, null, action, id())
   expect(cleared.entries[0]?.delta).toBe('-5.000000')
-  read.materials.documents[0]!.content_json = {type:'doc',content:[{type:'text',text:'a'}]}
+  materials.documents[0]!.content_json = {type:'doc',content:[{type:'text',text:'a'}]}
   expect(() => workspaceProgress(current, device, null, action, id())).toThrow()
-  read.materials.documents = []
+  materials.documents = []
   expect(() => workspaceProgress(current, device, null, action, id())).toThrow()
 })

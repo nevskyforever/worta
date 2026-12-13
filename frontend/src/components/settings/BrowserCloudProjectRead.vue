@@ -767,14 +767,14 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     </div>
     <p v-if="error" role="alert" :data-read-code="error">{{ error === 'connection_failed' ? words.network : error === 'document_recovery_unavailable' ? documentUnavailable[locale.language] : recoveryError ? recoveryLabels[locale.language].unavailable : `${words.blocked}: ${error}` }}</p>
     <button v-if="workspace && error" class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
-    <ProjectEditDialog v-if="snapshotDetail" :open="!!planDraft" cloud-plan global-streak-enabled
-      :project="{ ...snapshotDetail.project, cover_image: coverImage ?? null }" :game-mode-enabled="!!result?.game" :submitting="publishing"
+    <ProjectEditDialog v-if="snapshotDetail" :open="!!planDraft" cloud-plan :global-streak-enabled="recovery?.accountGame?.global_streak.enabled ?? true"
+      :project="{ ...snapshotDetail.project, cover_image: coverImage ?? null }" :game-mode-enabled="!!recovery?.accountGame" :submitting="publishing"
       :balance-editable="!planRead?.nativeMetadataHead && progressWritable && !current?.entries.length"
       :api-error="duplicateName ? t('Проект с таким именем уже существует.') : planDraft && failed ? t('Не удалось сохранить изменения.') : null"
       @close="planDraft = null" @submit="publishPlan" />
     <StageDialog v-if="snapshotDetail" cloud :balance-editable="balanceEditable" :open="!!stageDraft"
       :project-unit="snapshotDetail.project.unit" :planning-date="snapshotDetail.project.planning_date"
-      :stage="editingStage" :submitting="publishing" :global-streak-enabled="true"
+      :stage="editingStage" :submitting="publishing" :global-streak-enabled="recovery?.accountGame?.global_streak.enabled ?? true"
       :game-mode-enabled="!!recovery?.accountGame" :api-error="failed ? t('Не удалось сохранить изменения.') : null"
       @close="stageDraft = null" @submit="publishStage" />
     <article v-if="!busy && !resource && result && !inlineDocument && !canEditMap && !editing && !gameOnly && !detail" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">

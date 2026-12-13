@@ -840,7 +840,8 @@ watch(status, next => {
         <p v-else-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <p v-if="cloudCreateError" role="alert">{{ cloudCreateError }}</p>
       </form>
-      <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan global-streak-enabled :planning-date="planningDay"
+      <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan
+        :global-streak-enabled="globalStreak?.enabled ?? true" :game-mode-enabled="!!globalStreak" :planning-date="planningDay"
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
       <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
