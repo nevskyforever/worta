@@ -629,7 +629,7 @@ async function createCloudProject(project?: ProjectCreate): Promise<void> {
   if (session.status !== 'unlocked' || (props.session && syncMode.value !== 3) || busy.value || cloudCreateBusy.value || !name) return
   cloudCreateError.value = null
   cloudCreateSaved.value = false
-  if (Object.values(cloudProjectMetadata.value).some(read => read?.metadata.name === name)) {
+  if (!props.workspacePage && Object.values(cloudProjectMetadata.value).some(read => read?.metadata.name === name)) {
     cloudCreateError.value = t('Проект с таким именем уже существует.')
     return
   }
@@ -659,7 +659,9 @@ async function createCloudProject(project?: ProjectCreate): Promise<void> {
       && cloudProjects.value?.cloud_project_ids.includes(created.projectId)) await openProject(created.projectId)
   } catch (cause) {
     if (controller.signal.aborted || session.status !== 'unlocked') return
-    if (cause instanceof ApiError && cause.code === 'cloud_project_limit_reached') {
+    if (cause instanceof BrowserCloudReadError && cause.code === 'duplicate_project_name') {
+      cloudCreateError.value = t('Проект с таким именем уже существует.')
+    } else if (cause instanceof ApiError && cause.code === 'cloud_project_limit_reached') {
       cloudCreateError.value = createWords.value.limit
     } else if (cause instanceof ApiError && cause.code === 'sync_transport_mode_incompatible') {
       cloudCreateError.value = createWords.value.unavailable
@@ -917,7 +919,7 @@ watch(status, next => {
       <section v-else-if="workspacePage && selectedCloudProject" class="web-projects__detail">
         <BrowserCloudProjectRead :checkpoint="checkpoint" :initial-progress-stage="progressStages.get(selectedCloudProject)"
           @progress-stage="id => selectedCloudProject && progressStages.set(selectedCloudProject, id)"
-          @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-edit-cursor="initialEditCursor" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
+          @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-edit-cursor="initialEditCursor" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />

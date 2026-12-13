@@ -66,6 +66,7 @@ type ReadInput = {
   projectId: string | null; signal: AbortSignal; current: () => boolean
   delivery?: 'recovery'
   stageBalance?: boolean
+  proposedName?: { name: string; exceptId?: string }
 }
 export function readBrowserCloudProject(input: ReadInput & {projectId:string}): Promise<BrowserCloudProjectRead>
 export function readBrowserCloudProject(input: ReadInput & {projectId:null}): Promise<EmptyCatalogRead>
@@ -280,6 +281,11 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
       return { projectId, catalog: readCatalog(catalogEvents, histories), cursor, catalogEpoch: mode.cutover_epoch, linearAccount: true }
     }
     if (!selected) fail('project_not_authorized')
+    // Check the authenticated heads in this exact save snapshot. The tile
+    // list can still be loading or stale after an edit on another device.
+    const proposed = input.proposedName
+    if (proposed && [...snapshots].some(([id, value]) =>
+      id !== proposed.exceptId && value?.metadata?.name === proposed.name.trim())) fail('duplicate_project_name')
     const snapshot = snapshots.get(projectId)
     if (!snapshot?.metadata) fail('metadata_missing')
     // Account rewards may arrive before the corresponding project action.

@@ -22,7 +22,7 @@ async function item(event: ProjectMetadataEvent, seq: number): Promise<V3PullIte
     entity_id: event.header.entity_id, entity_type: 'project_metadata', operation: event.header.operation === 'delete' ? 'delete' : 'upsert',
     revision: event.header.revision, updated_at: event.header.updated_at, deleted_at: event.deleted_at, server_sequence: seq }, object: await sealProjectMetadataEvent(amk, event) }
 }
-const read = (delivery?: 'recovery') => readBrowserCloudProject({ delivery, auth, deviceId: base.header.device_id, projectId: 'project', signal: new AbortController().signal,
+const read = (delivery?: 'recovery', proposedName?: {name:string; exceptId?:string}) => readBrowserCloudProject({ delivery, proposedName, auth, deviceId: base.header.device_id, projectId: 'project', signal: new AbortController().signal,
   current: () => active, lease: { localAccountId: 'local', canonicalUserId: base.header.account_id, authEpoch: auth.requireContext().authEpoch,
     keyEpoch: 1, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
 beforeEach(async () => {
@@ -42,6 +42,11 @@ describe('read-only server Metadata preview', () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
     expect(await read()).toMatchObject({ kind: 'metadata_only', projectId: 'project', metadata: base.metadata, cursor: 1, ready: false, writerAuthorized: false })
     expect(fetch).not.toHaveBeenCalled()
+  })
+  it('rejects duplicate project creation at the authenticated head but permits editing the owner', async () => {
+    const name = '  ' + base.metadata!.name + '  '
+    await expect(read(undefined, {name})).rejects.toMatchObject({code: 'duplicate_project_name'})
+    await expect(read(undefined, {name, exceptId:'project'})).resolves.toMatchObject({metadata:base.metadata})
   })
   it('reads authenticated project metadata including a non-null cover reference', async () => {
     rows = [await item(vectors[2]!.event as ProjectMetadataEvent, 1)]

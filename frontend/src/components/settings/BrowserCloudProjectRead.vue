@@ -49,7 +49,7 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ checkpoint?: () => Promise<boolean>; initialProgressStage?: string; coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; catalog?: Record<string, BrowserCloudProjectRead | null>; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
+const props = defineProps<{ checkpoint?: () => Promise<boolean>; initialProgressStage?: string; coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ progressStage: [id: string]; cover: [id: string, blob: string, url: string]; back: []; invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const notifications = useNotificationsStore()
 const locale = useLocaleStore(), t = locale.translate
@@ -397,9 +397,7 @@ async function publishPlan(patch: ProjectUpdate, eventId = planDraft.value) {
   if (!eventId || !planRead.value || publishing.value || !controller) return
   const { signal } = controller
   const prior = planRead.value.metadata
-  duplicateName.value = !!patch.name && Object.values(props.catalog ?? {}).some(read =>
-    read && read.projectId !== props.projectId && read.metadata.name === patch.name?.trim())
-  if (duplicateName.value) return
+  duplicateName.value = false
   publishing.value = true; failed.value = false
   try {
     const updated = await props.session.updateWebProject(props.projectId, planRead.value.cursor, eventId, patch.name ?? prior.name,
@@ -415,11 +413,15 @@ async function publishPlan(patch: ProjectUpdate, eventId = planDraft.value) {
     if (signal.aborted || props.session.status !== 'unlocked') return
     await refreshPlan(updated)
     planDraft.value = null
-  } catch {
-    if (!signal.aborted) failed.value = true
+  } catch (cause) {
+    if (signal.aborted) return
+    duplicateName.value = cause instanceof BrowserCloudReadError && cause.code === 'duplicate_project_name'
+    failed.value = !duplicateName.value
   } finally { publishing.value = false }
 }
 const stageDraft = ref<StageEdit | null>(null)
+const duplicateStage = ref(false)
+watch(stageDraft, () => { duplicateStage.value = false })
 function editWebStage(id?: string) {
   if (!result.value?.planHead || !writable.value.stage) return
   const prior = result.value.structure?.stages.find(event => event.header.entity_id === id)?.stage
@@ -473,6 +475,8 @@ async function publishStage(payload: StageCreate | EntityUpdate) {
       auto_freeze: payload.auto_freeze ?? prior?.auto_freeze ?? true,
     },
   }
+  duplicateStage.value = edit.create && !!recovery.value?.stages.some(stage => stage.name === edit.name.trim())
+  if (duplicateStage.value) return
   stageDraft.value.balance = edit.balance
   await saveStageEdit(edit, signal)
 }
@@ -929,7 +933,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     <StageDialog v-if="snapshotDetail" cloud :balance-editable="balanceEditable" :open="!!stageDraft"
       :project-unit="snapshotDetail.project.unit" :planning-date="snapshotDetail.project.planning_date"
       :stage="editingStage" :submitting="publishing" :global-streak-enabled="streakEnabled && (recovery?.accountGame?.global_streak.enabled ?? true)"
-      :game-mode-enabled="gameEnabled && !!recovery?.accountGame" :api-error="failed ? t('Не удалось сохранить изменения.') : null"
+      :game-mode-enabled="gameEnabled && !!recovery?.accountGame" :api-error="duplicateStage ? t('Этап с таким именем уже существует.') : failed ? t('Не удалось сохранить изменения.') : null"
       @close="stageDraft = null" @submit="publishStage" />
     <article v-if="!busy && !resource && result && !inlineDocument && !canEditMap && !editing && !gameOnly && !detail" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
       <h3>{{ result.metadata.name }}</h3>

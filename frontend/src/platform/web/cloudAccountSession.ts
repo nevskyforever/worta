@@ -173,12 +173,13 @@ export class BrowserCloudAccountSession {
     })
   }
 
-  async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery', stageBalance = false): Promise<BrowserCloudProjectRead> {
+  async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery', stageBalance = false,
+    proposedName?: { name: string; exceptId?: string }): Promise<BrowserCloudProjectRead> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
     const lease = identity && this.keys?.leaseForAccount(identity.local_account_id)
     if (this.status !== 'unlocked' || !identity || !lease || !this.controller) throw new BrowserCloudReadError('key_locked')
-    return readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, delivery, stageBalance,
+    return readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, delivery, stageBalance, proposedName,
       signal: AbortSignal.any([signal, this.controller.signal]),
       current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) })
   }
@@ -553,7 +554,7 @@ export class BrowserCloudAccountSession {
     plan: CloudProjectPlan, signal: AbortSignal, status?: 'в архиве' | 'активен' | 'завершен', cover?: string | null,
     balance?: { total: number; eventId: string }) {
     const operation = this.unlockedSync(signal)
-    const current = await this.readCloudProject(projectId, operation.signal, 'recovery', !!balance)
+    const current = await this.readCloudProject(projectId, operation.signal, 'recovery', !!balance, status ? undefined : { name, exceptId: projectId })
     const expectedCursor = cursor + (balance ? 2 : 1)
     if (balance && (status || current.nativeBootstrap || current.nativeMetadataHead || !current.planHead))
       throw new BrowserCloudReadError('unsupported_history')
@@ -949,7 +950,7 @@ export class BrowserCloudAccountSession {
       // metadata-only browser into an already qualified set of Desktop readers.
       if (registry.projects.length) {
         const anchor = registry.projects.find(row => row.initial_event_count === 1) ?? registry.projects[0]!
-        const read = await this.readCloudProject(anchor.project_id, operation.signal, 'recovery')
+        const read = await this.readCloudProject(anchor.project_id, operation.signal, 'recovery', false, { name })
         if ((!read.linearAccount && !read.planHead) || read.cursor !== registry.current_cursor) throw new BrowserCloudReadError('unsupported_history')
       } else if (registry.current_cursor) {
         const read = await this.readEmptyCatalog(operation.signal)
