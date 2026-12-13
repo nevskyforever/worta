@@ -67,7 +67,7 @@ export function applyOnlineGame(previous: OnlineGame | undefined, event: Account
     || h.entity_id !== descriptor.entity_id || h.event_id !== descriptor.event_id || h.device_id !== descriptor.device_id
     || h.updated_at !== canonicalizeSyncTimestamp(descriptor.updated_at) || h.revision !== descriptor.revision
     || h.revision !== (previous?.head.revision ?? 0) + 1 || h.parents[0] !== previous?.head.event_id
-    || (previous ? !['inventory', 'reward', 'global_streak', 'freeze'].includes(event.action.kind) : event.action.kind !== 'genesis')) throw new Error('unsupported_game_history')
+    || (previous ? !['skill', 'inventory', 'reward', 'global_streak', 'freeze'].includes(event.action.kind) : event.action.kind !== 'genesis')) throw new Error('unsupported_game_history')
   return { head: h, state: transitionGame(event, previous?.state, source) as AccountGameBase }
 }
 
@@ -89,6 +89,19 @@ export function createGameProfile(account: string, device: string): AccountGameE
         lost_day: null, lost_length: 0, maximum: 0 },
     } },
   }
+}
+
+export function spendSkill(game: OnlineGame, device: string, key: string): AccountGameEvent {
+  if (key !== 'productivity' && key !== 'profitability' && key !== 'endurance') throw new Error('invalid_skill')
+  const id = crypto.randomUUID()
+  const event: AccountGameEvent = {
+    version: 3,
+    header: { ...game.head, event_id: id, entity_id: 'game:' + id, device_id: device, rule: 'native-game-v1',
+      revision: game.head.revision + 1, parents: [game.head.event_id], updated_at: canonicalizeSyncTimestamp(new Date().toISOString()) },
+    action: { kind: 'skill', skill_id: key, points: 1, before_available: game.state.available_skill_points },
+  }
+  transitionGame(event, game.state)
+  return event
 }
 
 export function inventoryTrade(game: OnlineGame, device: string, index: number, operation: 'buy' | 'sell', quantity = 1): AccountGameEvent {

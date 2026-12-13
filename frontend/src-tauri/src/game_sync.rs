@@ -622,6 +622,17 @@ fn transition_with_source(
                     change(&mut state, field, debit)?;
                 }
             }
+            "skill" => {
+                let key = text(a, "skill_id")?;
+                let points = a["points"].as_u64().ok_or("invalid_game_payload")?;
+                let available = state["available_skill_points"].as_u64().ok_or("invalid_game_payload")?;
+                let old = state["skills"][key].as_u64().ok_or("invalid_game_payload")?;
+                if state["available_skill_points"] != a["before_available"] || points > available {
+                    return Err("game_invalid_rule".into());
+                }
+                state["available_skill_points"] = json!(available - points);
+                state["skills"][key] = json!(old.checked_add(points).ok_or("game_invalid_rule")?);
+            }
             "inventory" => {
                 if h["rule"] != "native-game-v1"
                     || !matches!(a["operation"].as_str(), Some("buy" | "sell"))
@@ -1506,6 +1517,28 @@ mod tests {
                 .unwrap_or(0);
             assert_eq!(actual, left);
         }
+    }
+    #[test]
+    fn skill_spend_is_versioned_and_bound_to_parent_balance() {
+        let (g, mut event, parent) = loss_fixture();
+        let mut base = g["action"]["base"].clone();
+        base["available_skill_points"] = json!(3);
+        base["skills"]["productivity"] = json!(4);
+        let states = BTreeMap::from([(parent.clone(), base)]);
+        event["version"] = json!(3);
+        event["action"] = json!({"kind":"skill","skill_id":"productivity","points":2,"before_available":3});
+        assert_eq!(codec::unframe(&codec::frame(&event).unwrap(), false).unwrap(), event);
+        let next = transition(&event, &states).unwrap();
+        assert_eq!(next["available_skill_points"], 1);
+        assert_eq!(next["skills"]["productivity"], 6);
+        assert!(transition(&event, &BTreeMap::from([(parent, next)])).is_err());
+        for points in [0, 4, 10001] {
+            let mut bad = event.clone();
+            bad["action"]["points"] = json!(points);
+            assert!(transition(&bad, &states).is_err());
+        }
+        event["version"] = json!(1);
+        assert!(codec::validate(&event).is_err());
     }
     #[test]
     fn standalone_loss_is_causal_versioned_and_replay_safe() {

@@ -295,6 +295,29 @@ function displayWebProject(read: BrowserCloudProjectRead) {
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
 const gameWritable = ref(false)
+const skillsWritable = ref(false)
+watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game, async (ready, _, cleanup) => {
+  skillsWritable.value = false
+  if (!ready || !props.session.skillWriteReady) return
+  const probe = new AbortController()
+  cleanup(() => probe.abort())
+  const enabled = await props.session.skillWriteReady(probe.signal).catch(() => false)
+  if (!probe.signal.aborted) skillsWritable.value = enabled
+})
+async function increaseSkill(id: string) {
+  if (!controller || !skillsWritable.value || publishing.value || !result.value?.game || editing.value) return
+  const signal = controller.signal
+  publishing.value = true
+  try {
+    const updated = await props.session.increaseSkill(props.projectId, result.value.cursor, id, signal)
+    if (signal.aborted || props.session.status !== 'unlocked') return
+    displayWebProject(updated)
+    emit('updated', updated)
+    notifications.success(t('Изменения сохранены'))
+  } catch {
+    if (!signal.aborted) notifications.error(t('Не удалось сохранить изменения.'))
+  } finally { publishing.value = false }
+}
 const tradeFailed = ref(false)
 const writable = ref({ stage: false, document: false, map: false, note: false })
 const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
@@ -756,6 +779,7 @@ async function openRecovery(): Promise<void> {
   result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = true; busy.value = true
   planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
   gameWritable.value = false
+  skillsWritable.value = false
   tradeFailed.value = false
   nativeMetadata.value = null
   nativeStageBalance.value = false; progressSaved.value = false
@@ -1000,6 +1024,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
           <BrowserAccountGameRead :hide-streak="!streakEnabled" :day="planningDay" v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
+            :skills-writable="skillsWritable && gameWritable && !publishing && !!result?.game"
+            @increase-skill="increaseSkill"
             :interactive-inventory="!!(gameWritable && result?.game && !showProject)" />
           <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
           <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"

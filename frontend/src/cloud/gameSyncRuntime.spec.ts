@@ -56,6 +56,20 @@ describe('paired Game production runtime',()=>{
     expect(push.mock.calls[0]![2][0]!.object.crypto_version).toBe(scope==='project'?1:2)
     expect(invoke).toHaveBeenCalledWith('game_sync_command',expect.objectContaining({request:expect.objectContaining({action:'receipt',server_sequence:5,duplicate:true})}))
   })
+  it('checks every skill reader before uploading sealed skill actions and requesting a receipt', async () => {
+    const {runtime, gate} = await setup()
+    const base = genesis('account')
+    const event = {...base, version:3, action:{kind:'skill',skill_id:'endurance',points:1,before_available:2}}
+    const push = vi.spyOn(encryptedSyncV3Api, 'pushAccount').mockRejectedValue(new Error('lost_response'))
+    vi.mocked(invoke).mockResolvedValue([{event,nonce:[1],ciphertext:[2]}])
+    gate.mockImplementation(async (_, skills) => ({ready:!skills, missing_devices:skills ? 1 : 0}))
+    await expect(runtime.uploadGame('a', DEVICE)).rejects.toThrow('game_readers_not_ready')
+    expect(push).not.toHaveBeenCalled()
+    gate.mockResolvedValue({ready:true,missing_devices:0})
+    await expect(runtime.uploadGame('a', DEVICE)).rejects.toThrow('lost_response')
+    expect(push.mock.calls[0]?.[3]).toBe(true)
+    expect(invoke).not.toHaveBeenCalledWith('game_sync_command', expect.objectContaining({request:expect.objectContaining({action:'receipt'})}))
+  })
   it('decrypts and authenticates both reader domains without routing Game to catalogs',async()=>{
     const {runtime}=await setup();const rows:Array<Record<string,string|number|number[]|null>>=[]
     for(const scope of ['project','account'] as const){const e=genesis(scope),h=e.header,frame=frameGameEvent(e)

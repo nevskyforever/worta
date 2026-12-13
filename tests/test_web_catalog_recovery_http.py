@@ -385,7 +385,9 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         for module in (games, progress, authority):
             monkeypatch.setattr(module, 'PROJECT_ID', project)
         games.support(client, headers, device)
-        assert client.put(api + 'game-reader-capabilities', headers=headers, json=games.declaration(device)).status_code == 204
+        support = games.declaration(device)
+        support['account']['skill_events'] = True
+        assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
         progress.progress(*args, 'begin')
@@ -400,7 +402,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         fresh = tmp_path / 'writing-day'
         fresh.mkdir()
         finish = start_in_web == 'completion'
-        run_browser(client, fresh, {'writeDay': project, 'finishWriting': finish})
+        run_browser(client, fresh, {'writeDay': project, 'finishWriting': finish, 'spendSkill': not finish})
         games.receive_mixed(*sync_args)
         state = games.game(*args, 'state')
         assert len(state['global_streak']['global_streaks']) == 1
@@ -411,6 +413,11 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
             assert games.game(*args, 'state')['gamer']['coins'] == 1385
             return
         assert state['gamer']['coins'] == 510
+        assert state['gamer']['skills']['productivity'] == 1
+        assert state['gamer']['available_skill_points'] == 1
+        games.game(*args, 'skill', skill_id='endurance', points=1)
+        assert len(games.emit_game(*sync_args)) == 1
+        games.receive_mixed(*sync_args)
         missed = tmp_path / 'missed-day'
         missed.mkdir()
         run_browser(client, missed, {'missedDay': True})
@@ -418,6 +425,8 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         state = games.game(*args, 'state')
         assert state['global_streak']['global_streaks'] == []
         assert state['global_streak']['last_global_streak_lose_len'] == 1
+        assert state['gamer']['available_skill_points'] == 0
+        assert state['gamer']['skills']['endurance'] == 1
         assert state['gamer']['health'] == 95
         assert state['gamer']['coins'] == 510
         return

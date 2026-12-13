@@ -49,13 +49,14 @@ export type ProjectGameAction =
 export type AccountGameAction =
   | { kind: 'genesis' | 'adopt_local'; base: AccountGameBase }
   | { kind: 'reward'; reward_id: string; project_id: string; project_action_id: string; reward: GameReward }
+  | { kind: 'skill'; skill_id: keyof AccountGameBase['skills']; points: number; before_available: number }
   | { kind: 'inventory'; operation: 'buy' | 'sell' | 'use'; category: string; item_id: string; count: number; unit_price: string; before_count: number; after_count: number; coins_delta: string }
   | { kind: 'global_streak'; writing_day: string; project_action_ids: string[]; before: StreakBase; after: StreakBase; reward: GameReward }
   | { kind: 'freeze'; writing_day: string; project_id: string | null; project_action_id: string | null; before_count: number; after_count: number; before: StreakBase | null; after: StreakBase | null }
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -120,7 +121,10 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   const e = exact(value, ['version', 'header', 'action']), raw = e.header as Record<string, unknown>
   const project = raw?.scope === 'project'
   const h = exact(raw, project ? [...COMMON, 'project_id', 'stage_id', 'bootstrap_id', 'metadata_event_id', 'stage_event_ids'] : [...COMMON, 'entity_type'])
-  if (!(e.version === 1 || e.version === 2 && h.scope === 'account' && (e.action as Record<string, unknown>)?.kind === 'global_streak' && h.rule === 'native-game-v1') || !uuid(h.account_id) || !uuid(h.device_id) || !uuid(h.event_id) || !identity(h.entity_id) || !timestamp(h.updated_at) || !integer(h.revision, Number.MAX_SAFE_INTEGER) || Number(h.revision) < 1 || !['legacy-game-v1', 'native-game-v1', 'python-game-v1'].includes(String(h.rule))) fail()
+  if (!(e.version === 1 || h.scope === 'account' && h.rule === 'native-game-v1' && (
+    e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
+    || e.version === 3 && (e.action as Record<string, unknown>)?.kind === 'skill'
+  )) || !uuid(h.account_id) || !uuid(h.device_id) || !uuid(h.event_id) || !identity(h.entity_id) || !timestamp(h.updated_at) || !integer(h.revision, Number.MAX_SAFE_INTEGER) || Number(h.revision) < 1 || !['legacy-game-v1', 'native-game-v1', 'python-game-v1'].includes(String(h.rule))) fail()
   heads(h.parents)
   if (h.parents.includes(h.event_id)) fail()
   if (project) {
@@ -154,6 +158,11 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     switch (a.kind) {
       case 'genesis': case 'adopt_local': exact(a, ['kind', 'base']); base(a.base); break
       case 'reward': exact(a, ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']); if (!identity(a.project_id) || !uuid(a.project_action_id) || a.reward_id !== `reward:${a.project_action_id}`) fail(); reward(a.reward); break
+      case 'skill':
+        exact(a, ['kind', 'skill_id', 'points', 'before_available'])
+        if (e.version !== 3 || typeof a.skill_id !== 'string' || !['productivity','profitability','endurance'].includes(a.skill_id)
+          || !integer(a.points, 10000) || !a.points || !integer(a.before_available)) fail()
+        break
       case 'inventory': exact(a, ['kind', 'operation', 'category', 'item_id', 'count', 'unit_price', 'before_count', 'after_count', 'coins_delta']); if (!['buy', 'sell', 'use'].includes(String(a.operation)) || !identity(a.category) || !identity(a.item_id) || !integer(a.count, 10000) || Number(a.count) < 1 || !integer(a.before_count, 10000) || !integer(a.after_count, 10000) || a.after_count !== Number(a.before_count) + (a.operation === 'buy' ? Number(a.count) : -Number(a.count))) fail(); amount(a.unit_price); amount(a.coins_delta, true); break
       case 'global_streak': exact(a, ['kind', 'writing_day', 'project_action_ids', 'before', 'after', 'reward']); if (!day(a.writing_day)) fail(); heads(a.project_action_ids, e.version !== 2); streak(a.before); streak(a.after); reward(a.reward); if (e.version === 2) validateLoss(a); break
       case 'freeze': exact(a, ['kind', 'writing_day', 'project_id', 'project_action_id', 'before_count', 'after_count', 'before', 'after']); if (!day(a.writing_day) || !integer(a.before_count, 10000) || Number(a.before_count) < 1 || a.after_count !== Number(a.before_count) - 1) fail(); if (a.project_id === null ? a.project_action_id !== null || a.before === null || a.after === null : !identity(a.project_id) || !uuid(a.project_action_id) || a.before !== null || a.after !== null) fail(); if (a.project_id === null) { streak(a.before); streak(a.after) } break

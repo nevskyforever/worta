@@ -65,6 +65,16 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
     assert client.get(PATH, headers=headers).json() == dict(ready=False, missing_devices=1)
     assert client.put(PATH, headers=headers, json=declaration(devices[2])).status_code == 204
     assert client.get(PATH, headers=headers).json() == dict(ready=True, missing_devices=0)
+    skills = PATH + '?web_game_version=3'
+    assert client.get(skills, headers=headers).json() == dict(ready=False, missing_devices=3)
+    for device in devices:
+        request = declaration(device)
+        request['account']['skill_events'] = True
+        assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(skills, headers=headers).json() == dict(ready=True, missing_devices=0)
+    assert client.put(PATH, headers=headers, json=declaration(devices[2])).status_code == 204
+    assert client.get(skills, headers=headers).json() == dict(ready=False, missing_devices=1)
+    assert client.get(PATH, headers=headers).json() == dict(ready=True, missing_devices=0)
     # A v1 reader still declares honestly but cannot authorize v2 publication.
     legacy = declaration(devices[2])
     legacy['account'].update(codec_version=1, reader_version=1)
@@ -93,7 +103,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     device = str(uuid4())
     assert client.put(f'/api/v1/sync/devices/{device}', headers=headers).status_code == 200
     config = Config(str(ROOT / 'alembic.ini'))
-    assert ScriptDirectory.from_config(config).get_heads() == ['web_preferences']
+    assert ScriptDirectory.from_config(config).get_heads() == ['game_skills']
     command.downgrade(config, 'c18_progress_readers')
     with engine.connect() as db:
         before = db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all()
@@ -102,7 +112,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     with engine.connect() as db:
         assert db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all() == before
         assert db.execute(text('SELECT project_game_frame_version,project_game_codec_version,project_game_reader_version,project_game_compression_zero,account_game_frame_version,account_game_codec_version,account_game_reader_version,account_game_compression_zero FROM sync_devices')).one() == (0, 0, 0, False, 0, 0, 0, False)
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'web_preferences'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_skills'
     accept_current_legal_documents(client,headers)
     assert client.get(PATH, headers=headers).json() == dict(ready=False, missing_devices=1)
 
@@ -183,6 +193,12 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     assert duplicate.status_code == 409 and duplicate.json()['detail']['code'] == 'web_game_parent_changed'
     assert client.post(account_push, headers=headers, params={**start, 'game_parent': reward_id}, json=edit).status_code == 422
     snapshot = dict(expected_cursor=3, expected_epoch=2, game_parent=reward_id)
+    native = deepcopy(edit)
+    native['device_id'] = devices[0]
+    denied_native = client.post(account_push, headers=headers, params={'native_game_version': 3}, json=native)
+    assert denied_native.status_code == 409 and denied_native.json()['detail']['code'] == 'game_readers_not_ready'
+    denied_skill = client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 3}, json=edit)
+    assert denied_skill.status_code == 409 and denied_skill.json()['detail']['code'] == 'game_readers_not_ready'
     for invalid in [dict(expected_cursor=2), dict(expected_epoch=1), dict(game_parent=str(uuid4()))]:
         assert client.post(account_push, headers=headers, params={**snapshot, **invalid}, json=edit).status_code == 409
     for duplicate in [False, True]:

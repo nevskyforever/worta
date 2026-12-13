@@ -396,6 +396,7 @@ def ack(request: V3EncryptedSyncAckRequest,
 async def account_push(http_request: Request,
                        catalog_version: int | None = Query(default=None),
                        web_game_version: int | None = Query(default=None),
+                       native_game_version: int | None = Query(default=None),
                        expected_cursor: int | None = Query(default=None, ge=0, le=9_007_199_254_740_991),
                        expected_epoch: int | None = Query(default=None, ge=0, le=9_007_199_254_740_991),
                        game_parent: UUID | None = Query(default=None),
@@ -403,25 +404,31 @@ async def account_push(http_request: Request,
                        session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
     web_game = None
     catalog_snapshot = None
-    if catalog_version is not None:
+    if native_game_version is not None:
+        if native_game_version != 3 or any(value is not None for value in (
+                catalog_version, web_game_version, expected_cursor, expected_epoch, game_parent)):
+            raise _error(SyncProtocolError('game_parameters_invalid', 'Invalid Game parameters.', 422))
+    elif catalog_version is not None:
         if (catalog_version != 1 or expected_cursor is None or expected_epoch is None
                 or web_game_version is not None or game_parent is not None):
             raise _error(SyncProtocolError('catalog_parameters_invalid', 'Invalid catalog snapshot.', 422))
         catalog_snapshot = (expected_cursor, expected_epoch)
     elif any(value is not None for value in (web_game_version, expected_cursor, expected_epoch, game_parent)):
         # Version 2 creates the first account profile only. Existing trades require a parent.
-        if (web_game_version not in (None, 1, 2) or expected_cursor is None or expected_epoch is None
+        if (web_game_version not in (None, 1, 2, 3) or expected_cursor is None or expected_epoch is None
                 or (game_parent is None) != (web_game_version == 2)):
             raise _error(SyncProtocolError('web_game_parameters_invalid', 'Invalid Web Game parameters.', 422))
         web_game = (expected_cursor, expected_epoch, game_parent)
     body = await _read_encrypted_push_body(http_request)
     try:
         request = AccountEncryptedPushRequest.model_validate_json(body)
+        if native_game_version is not None and (len(request.items) != 1 or request.items[0].event.entity_type != 'account_game'):
+            raise _error(SyncProtocolError('game_parameters_invalid', 'Invalid Game batch.', 422))
     except ValidationError as error:
         raise RequestValidationError(error.errors()) from None
     try:
         results, cursor = await run_in_threadpool(SyncService().push_encrypted, session,
-            current.user.id, request.device_id, request.items, transport_version=3, web_game=web_game,
+            current.user.id, request.device_id, request.items, transport_version=3, web_game=web_game, skill_event=web_game_version == 3 or native_game_version == 3,
             catalog_snapshot=catalog_snapshot)
     except SyncProtocolError as error:
         raise _error(error) from None
@@ -520,9 +527,9 @@ def game_reader_capabilities(request: GameReaderCapabilities,
 def game_reader_gate(web_game_version: int | None = Query(default=None),
                      current: AuthenticatedUser = Depends(get_current_accepted_user),
                      session: Session = Depends(get_cloud_session)) -> ContentNoteCapabilityGate:
-    if web_game_version not in (None, 1):
+    if web_game_version not in (None, 1, 3):
         raise _error(SyncProtocolError('web_game_parameters_invalid', 'Invalid Web Game parameters.', 422))
-    ready, missing = SyncService().game_gate(session, current.user.id)
+    ready, missing = SyncService().game_gate(session, current.user.id, skills=web_game_version == 3)
     if web_game_version == 1:
         return WebGameWriteGate(ready=ready, missing_devices=missing)
     return ContentNoteCapabilityGate(ready=ready, missing_devices=missing)

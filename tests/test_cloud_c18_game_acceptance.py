@@ -61,6 +61,8 @@ def emit_game(client, tmp, token, path, identity, user, amk, lose=False, expecte
         body = dict(protocol_version=3, encrypted_sync_version=3, device_id=identity['device_id'],
             items=[dict(event=wire, object=obj)])
         endpoint = '/api/v3/sync/encrypted/account/push' if account else '/api/v3/sync/encrypted/push'
+        if item['event']['action']['kind'] == 'skill':
+            endpoint += '?native_game_version=3'
         response = client.post(endpoint, headers=_headers(token), json=body)
         assert response.status_code == expected_status, response.text
         if expected_status != 200:

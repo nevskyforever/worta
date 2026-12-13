@@ -2949,20 +2949,20 @@ impl GameApplicationService {
 
     fn mutate_portable<F>(
         developer_override: bool,
-        inventory: Option<crate::game_writer::InventoryIntent>,
+        intent: Option<crate::game_writer::AccountIntent>,
         mutator: F,
     ) -> GameResult<GameCommandResponse>
     where
         F: FnOnce(&mut Value, &mut OsGameRng, &str) -> GameResult<(Option<String>, Option<Value>)>,
     {
         let mut connection = crate::open_projects_database().map_err(GameError::Database)?;
-        Self::mutate_portable_sqlite(&mut connection, developer_override, inventory, mutator)
+        Self::mutate_portable_sqlite(&mut connection, developer_override, intent, mutator)
     }
 
     pub(crate) fn mutate_portable_sqlite<F>(
         connection: &mut Connection,
         developer_override: bool,
-        inventory: Option<crate::game_writer::InventoryIntent>,
+        intent: Option<crate::game_writer::AccountIntent>,
         mutator: F,
     ) -> GameResult<GameCommandResponse>
     where
@@ -3002,7 +3002,7 @@ impl GameApplicationService {
             crate::game_sync::record_developer_override(&tx, &state, &now)
                 .map_err(GameError::Database)?;
         }
-        if let Some(intent) = inventory {
+        if let Some(intent) = intent {
             let portable_now: String = tx
                 .query_row(
                     "SELECT strftime('%Y-%m-%dT%H:%M:%S.000000Z','now')",
@@ -3010,7 +3010,7 @@ impl GameApplicationService {
                     |r| r.get(0),
                 )
                 .map_err(|e| GameError::Database(e.to_string()))?;
-            crate::game_writer::capture_inventory(
+            crate::game_writer::capture_account_action(
                 &tx,
                 &intent,
                 &before_raw,
@@ -3168,7 +3168,7 @@ impl GameApplicationService {
             item_id: item_id.clone(),
             count,
         };
-        Self::mutate_portable_sqlite(connection, false, Some(intent), move |state, rng, now| {
+        Self::mutate_portable_sqlite(connection, false, Some(crate::game_writer::AccountIntent::Inventory(intent)), move |state, rng, now| {
             let gamer = gamer_object(state)?;
             let item = catalog_item(&category, &item_id)
                 .ok_or_else(|| GameError::NotFound("Предмет не найден.".into()))?;
@@ -4444,8 +4444,20 @@ impl GameApplicationService {
     }
 
     pub fn increase_skill(request: SkillRequest) -> GameResult<GameCommandResponse> {
+        let mut connection = crate::open_projects_database().map_err(GameError::Database)?;
+        Self::increase_skill_sqlite(&mut connection, request)
+    }
+
+    pub(crate) fn increase_skill_sqlite(
+        connection: &mut Connection,
+        request: SkillRequest,
+    ) -> GameResult<GameCommandResponse> {
         let points = checked_count(request.points)?;
-        Self::mutate(move |state, _rng, _now| {
+        let intent = crate::game_writer::AccountIntent::Skill {
+            skill_id: request.skill_id.clone(),
+            points,
+        };
+        Self::mutate_portable_sqlite(connection, false, Some(intent), move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
             if !["productivity", "profitability", "endurance"].contains(&request.skill_id.as_str())
             {

@@ -277,6 +277,10 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
+        || e["version"] == 3
+            && !project
+            && e["action"]["kind"] == "skill"
+            && h["rule"] == "native-game-v1"
         || e["version"] == 2
             && !project
             && e["action"]["kind"] == "global_streak"
@@ -515,6 +519,16 @@ pub fn validate(e: &Value) -> Result<()> {
                 return bad();
             }
             reward(&a["reward"], false)?;
+        }
+        (false, "skill") => {
+            exact(a, &["kind", "skill_id", "points", "before_available"])?;
+            if e["version"] != 3
+                || !matches!(a["skill_id"].as_str(), Some("productivity" | "profitability" | "endurance"))
+                || !integer(&a["points"], 10_000) || a["points"] == 0
+                || !integer(&a["before_available"], 1_000_000)
+            {
+                return bad();
+            }
         }
         (false, "inventory") => {
             exact(

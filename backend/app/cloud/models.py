@@ -209,6 +209,7 @@ class SyncDevice(Base):
     project_game_reader_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
     project_game_compression_zero: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
     account_game_frame_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
+    account_game_skill_events: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
     account_game_codec_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
     account_game_reader_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
     account_game_compression_zero: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))

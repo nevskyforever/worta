@@ -11,8 +11,8 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
-defineEmits<{ inventoryCategory: [category: string] }>()
+const props=defineProps<{ skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+defineEmits<{ increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
 const locale=useLocaleStore(),t=locale.translate
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
 const inventory=computed<GameInventory>(()=>{
@@ -30,7 +30,7 @@ const inventory=computed<GameInventory>(()=>{
 })
 const skills=[['productivity','Продуктивность'],['profitability','Доходность'],['endurance','Выносливость']] as const
 const coefficients=computed(()=>[['Монеты',props.value.coin_coefficient],['Опыт',props.value.experience_coefficient],['Восстановление',props.value.health_recovery_coefficient]] as const)
-// Same projection as game.rs::skills_projection. The account stream has no skill-spend event.
+// Same projection as game.rs::skills_projection.
 const growthSkills = computed<GameSkills>(() => {
   const targets = { productivity: 'exp', profitability: 'coins', endurance: 'health_recovery' }
   const account = props.value
@@ -94,7 +94,7 @@ const freezes = computed(() => ({
     </div>
     </template>
     <GrowthPanel v-if="view === 'growth'" :skills="growthSkills" :level="value.level"
-      :inspiration-points="profile.inspiration" busy />
+      :inspiration-points="profile.inspiration" :busy="!skillsWritable" @increase-skill="$emit('increaseSkill', $event)" />
     <template v-if="!view || view === 'all'">
     <h5>{{ t('Навыки') }}</h5>
     <dl><template v-for="[key,label] in skills" :key="key"><dt>{{ t(label) }}</dt><dd>{{ value.skills[key] }}</dd></template></dl>

@@ -120,6 +120,14 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.global_streak=structuredClone(a.after)
     return account
   }
+  if (a.kind === 'skill') {
+    const account = state as AccountGameBase
+    if (a.before_available !== account.available_skill_points || a.points > a.before_available
+      || account.skills[a.skill_id] + a.points > 1000000) fail()
+    account.available_skill_points -= a.points
+    account.skills[a.skill_id] += a.points
+    return account
+  }
   if(a.kind==='inventory'){
     if(e.header.rule!=='native-game-v1'||!['buy','sell'].includes(a.operation))fail()
     const account=state as AccountGameBase

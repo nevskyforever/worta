@@ -185,15 +185,20 @@ pub struct InventoryIntent {
     pub item_id: String,
     pub count: i64,
 }
-pub fn capture_inventory(
+pub enum AccountIntent {
+    Inventory(InventoryIntent),
+    Skill { skill_id: String, points: i64 },
+}
+
+pub fn capture_account_action(
     db: &Connection,
-    intent: &InventoryIntent,
+    intent: &AccountIntent,
     before_raw: &str,
     after: &Value,
     result: Option<&Value>,
     now: &str,
 ) -> Result<bool> {
-    if !matches!(intent.operation.as_str(), "buy" | "sell") {
+    if matches!(intent, AccountIntent::Inventory(item) if !matches!(item.operation.as_str(), "buy" | "sell")) {
         return Ok(false);
     }
     let mut q=db.prepare("SELECT m.account_id,b.canonical_user_id,s.device_id FROM cloud_game_migrations m JOIN cloud_account_bindings b ON b.local_account_id=m.account_id JOIN cloud_sync_state s ON s.account_id=m.account_id WHERE m.owner_key='account' AND m.lifecycle='active' LIMIT 2").map_err(sql)?;
@@ -213,7 +218,7 @@ pub fn capture_inventory(
     }
     let scope = &scopes[0];
     let a = &scope.account_id;
-    db.execute_batch("SAVEPOINT game_inventory_writer")
+    db.execute_batch("SAVEPOINT game_account_writer")
         .map_err(sql)?;
     let outcome = (|| -> Result<()> {
         let before: Value =
@@ -226,37 +231,46 @@ pub fn capture_inventory(
         }
         let next =
             game_projection::account_base(after).map_err(|_| "game_unsupported_local_mutation")?;
-        let count = |v: &Value| {
-            v["inventory"]
-                .as_array()
-                .and_then(|rows| {
-                    rows.iter().find(|row| {
-                        row["category"] == intent.category && row["item_id"] == intent.item_id
-                    })
-                })
-                .and_then(|v| v["count"].as_i64())
-                .unwrap_or(0)
-        };
-        let details = result.ok_or("game_invalid_rule")?;
-        if details["category"] != intent.category
-            || details["item_key"] != intent.item_id
-            || details["count"].as_i64() != Some(intent.count)
-        {
-            return Err("game_invalid_rule".into());
-        }
-        let price = details["unit_price"].as_f64().ok_or("game_invalid_rule")?;
-        let price =
-            progress_codec::micros(&format!("{price:.6}")).map_err(|_| "game_invalid_rule")?;
-        let delta = progress_codec::micros(next["coins"].as_str().ok_or("game_invalid_rule")?)
-            .map_err(|_| "game_invalid_rule")?
-            - progress_codec::micros(base["coins"].as_str().ok_or("game_invalid_rule")?)
-                .map_err(|_| "game_invalid_rule")?;
         let parents = game_sync::tips(db, a, "account")?;
         if parents.len() != 1 {
             return Err("game_noncommutative_conflict".into());
         }
         let id = metadata::new_event_id().map_err(|_| "game_storage_error")?;
-        let e = json!({"version":1,"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,"action":{"kind":"inventory","operation":intent.operation,"category":intent.category,"item_id":intent.item_id,"count":intent.count,"unit_price":progress_codec::decimal(price),"before_count":count(&base),"after_count":count(&next),"coins_delta":progress_codec::decimal(delta)}});
+        let header = game_migration::header(db, scope, None, None, &id, &parents, "native-game-v1", now)?;
+        let e = match intent {
+            AccountIntent::Skill { skill_id, points } => json!({
+                "version":3,"header":header,"action":{"kind":"skill","skill_id":skill_id,
+                "points":points,"before_available":base["available_skill_points"]}
+            }),
+            AccountIntent::Inventory(intent) => {
+                let count = |v: &Value| {
+                    v["inventory"]
+                        .as_array()
+                        .and_then(|rows| {
+                            rows.iter().find(|row| {
+                                row["category"] == intent.category && row["item_id"] == intent.item_id
+                            })
+                        })
+                        .and_then(|v| v["count"].as_i64())
+                        .unwrap_or(0)
+                };
+                let details = result.ok_or("game_invalid_rule")?;
+                if details["category"] != intent.category
+                    || details["item_key"] != intent.item_id
+                    || details["count"].as_i64() != Some(intent.count)
+                {
+                    return Err("game_invalid_rule".into());
+                }
+                let price = details["unit_price"].as_f64().ok_or("game_invalid_rule")?;
+                let price =
+                    progress_codec::micros(&format!("{price:.6}")).map_err(|_| "game_invalid_rule")?;
+                let delta = progress_codec::micros(next["coins"].as_str().ok_or("game_invalid_rule")?)
+                    .map_err(|_| "game_invalid_rule")?
+                    - progress_codec::micros(base["coins"].as_str().ok_or("game_invalid_rule")?)
+                        .map_err(|_| "game_invalid_rule")?;
+                json!({"version":1,"header":header,"action":{"kind":"inventory","operation":intent.operation,"category":intent.category,"item_id":intent.item_id,"count":intent.count,"unit_price":progress_codec::decimal(price),"before_count":count(&base),"after_count":count(&next),"coins_delta":progress_codec::decimal(delta)}})
+            }
+        };
         game_sync::preserve(db, a, &e, "unsealed")?;
         let snapshot = game_sync::rebuild_chain(db, a, "account", &id)?;
         if snapshot != next {
@@ -277,10 +291,10 @@ pub fn capture_inventory(
         Ok(())
     })();
     if outcome.is_err() {
-        db.execute_batch("ROLLBACK TO game_inventory_writer")
+        db.execute_batch("ROLLBACK TO game_account_writer")
             .map_err(sql)?;
     }
-    db.execute_batch("RELEASE game_inventory_writer")
+    db.execute_batch("RELEASE game_account_writer")
         .map_err(sql)?;
     match outcome {
         Ok(()) => Ok(true),
@@ -687,6 +701,24 @@ mod tests {
         let reopened=crate::sqlite::open_database(&path).unwrap();assert_eq!(reopened.query_row("SELECT payload_json FROM game_state",[],|r|r.get::<_,String>(0)).unwrap(),raw);drop(reopened);
         let reopened=crate::sqlite::open_database(&peer_path).unwrap();assert_eq!(reopened.query_row("SELECT payload_json FROM game_state",[],|r|r.get::<_,String>(0)).unwrap(),peer_raw);drop(reopened);
         std::fs::remove_file(&peer_path).unwrap();std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn game_skill_command_captures_exact_account_spend() {
+        let mut source=json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
+        source["gamer"]["available_skill_points"] = json!(2);
+        let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
+        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
+        let request = || crate::game::SkillRequest { skill_id: "profitability".into(), points: 2 };
+        crate::game::GameApplicationService::increase_skill_sqlite(&mut db, request()).unwrap();
+        assert!(crate::game::GameApplicationService::increase_skill_sqlite(&mut db, request()).is_err());
+        let raw: String = db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'", [], |r| r.get(0)).unwrap();
+        let state: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(state["skills"]["profitability"], 2);
+        assert_eq!(state["available_skill_points"], 0);
+        assert_eq!(db.query_row("SELECT count(*) FROM cloud_game_events WHERE json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.action.kind')='skill'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

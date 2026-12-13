@@ -2,11 +2,27 @@
 import { expect, it } from 'vitest'
 import fixtures from '@/cloud/__fixtures__/gameCodecV1.json'
 import { frameGameEvent, unframeGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
-import { applyOnlineGame, inventoryTrade, shopCatalog, shopOffer } from './onlineGame'
+import { spendSkill, applyOnlineGame, inventoryTrade, shopCatalog, shopOffer } from './onlineGame'
 
 const genesis = fixtures.examples.find(item => item.name === 'account-genesis')!.event as AccountGameEvent
 const descriptor = ({ header: h }: AccountGameEvent) => ({
   ...h, canonical_user_id: h.account_id, operation: 'upsert' as const, deleted_at: null, server_sequence: h.revision,
+})
+it('binds a skill spend to one reader version, parent and available balance', () => {
+  const {account_id, device_id} = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  game.state.available_skill_points = 1
+  const event = spendSkill(game, device_id, 'endurance')
+  const opened = unframeGameEvent(frameGameEvent(event), 'account') as AccountGameEvent
+  const next = applyOnlineGame(game, opened, descriptor(event), account_id)
+  expect(next.state.available_skill_points).toBe(0)
+  expect(next.state.skills.endurance).toBe(game.state.skills.endurance + 1)
+  expect(() => spendSkill(next, device_id, 'endurance')).toThrow()
+  expect(() => spendSkill(game, device_id, '__proto__')).toThrow()
+  expect(() => frameGameEvent({...event,version:1})).toThrow()
+  expect(() => applyOnlineGame(next, opened, descriptor(event), account_id)).toThrow()
+  game.state.available_skill_points = 2
+  expect(() => applyOnlineGame(game, opened, descriptor(event), account_id)).toThrow()
 })
 it('round trips a native account through buy and sell, rejects replay and foreign devices', () => {
   const {account_id, device_id} = genesis.header
