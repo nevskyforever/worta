@@ -243,7 +243,7 @@ pub fn capture(db: &mut Connection, scope: &metadata::MetadataScope, now: &str) 
         ));
         if let Ok(base) = &base {
             let parents = game_sync::tips(&tx, a, "account")?;
-            events.push(json!({"version":1,"header":header(&tx,scope,None,None,&account_id,&parents,"legacy-game-v1",now)?,"action":{"kind":if parents.is_empty(){"genesis"}else{"adopt_local"},"base":base}}));
+            events.push(json!({"version":crate::game_codec::account_version(base),"header":header(&tx,scope,None,None,&account_id,&parents,"legacy-game-v1",now)?,"action":{"kind":if parents.is_empty(){"genesis"}else{"adopt_local"},"base":base}}));
         }
     }
     let projects=rows(&tx,"SELECT project_id FROM cloud_sync_project_bindings WHERE account_id=?1 ORDER BY project_id",[a])?;

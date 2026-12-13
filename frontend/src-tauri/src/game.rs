@@ -2614,6 +2614,32 @@ fn relic_progress(gamer: &Map<String, Value>, definition: &RelicDefinition) -> i
     unlocked_projects.min(definition.required_projects)
 }
 
+#[test]
+fn game_web_cabinet_catalog_matches_native_projection() {
+    let web: Value = serde_json::from_str(include_str!("../../src/cloud/cabinetCatalog.json")).unwrap();
+    let data = json!({"cabinet_relics":RELIC_DEFINITIONS.iter().map(|item| item.key).collect::<Vec<_>>()});
+    let native = manuscripts_projection(data.as_object().unwrap());
+    assert_eq!(native["milestones"], web["milestones"]);
+    assert_eq!(web["relics"].as_array().unwrap().len(), RELIC_DEFINITIONS.len());
+    for (i, definition) in RELIC_DEFINITIONS.iter().enumerate() {
+        let mut item = web["relics"][i].clone();
+        assert_eq!(item["required_progress"], definition.required_progress);
+        item.as_object_mut().unwrap().remove("required_progress");
+        item.as_object_mut().unwrap().remove("required_projects");
+        item["required"] = web["relics"][i]["required_projects"].clone();
+        item["unlocked"] = json!(true);
+        item["progress"] = json!(0);
+        assert_eq!(item, native["cabinet"]["relics"][i]);
+    }
+    let mut sets = web["sets"].clone();
+    for set in sets.as_array_mut().unwrap() { set["unlocked"] = json!(true); }
+    assert_eq!(sets, native["cabinet"]["sets"]);
+}
+
+pub(crate) fn is_cabinet_relic(key: &str) -> bool {
+    RELIC_DEFINITIONS.iter().any(|item| item.key == key)
+}
+
 fn manuscripts_projection(gamer: &Map<String, Value>) -> Value {
     let journeys = gamer.get("manuscript_journeys").and_then(Value::as_object).map(|values| values.iter().map(|(key, milestones)| json!({"owner_key":key,"owner_name":Value::Null,"received_milestones":milestones.as_array().map(|items| items.iter().map(integer_value).collect::<Vec<_>>()).unwrap_or_default()})).collect::<Vec<_>>()).unwrap_or_default();
     let unlocked_relics = gamer.get("cabinet_relics").and_then(Value::as_array);

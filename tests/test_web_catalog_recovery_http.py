@@ -388,6 +388,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support = games.declaration(device)
         support['account']['skill_events'] = True
         support['account']['consumable_events'] = True
+        support['account']['cabinet_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -395,6 +396,9 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert progress.emit(*sync_args)
         assert all(result == 'applied' for result in progress.receive(*sync_args))
         gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+        if start_in_web == 'growth':
+            gamer['cabinet_relics'] = ['ink_candle', 'plot_map', 'turning_quill', 'final_lamp', 'first_binding']
+            gamer['manuscript_journeys'] = {'project:' + project: [10, 25, 50, 75, 90, 100]}
         source = dict(gamer=gamer, project_game_state={}, global_streak={'global_streak_status': True})
         assert games.game(*args, 'init', source=source) is True
         games.command(*args, 'begin', now=games.NOW)
@@ -435,6 +439,8 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert state['gamer']['health'] == 95
         assert state['gamer']['coins'] == 307
         assert state['gamer']['inspiration'] == 20
+        assert state['gamer']['cabinet_relics'] == gamer['cabinet_relics']
+        assert state['gamer']['manuscript_journeys'] == gamer['manuscript_journeys']
         return
     if map_roundtrip:
         import test_cloud_c18_map_acceptance as maps

@@ -1,0 +1,164 @@
+{
+  "relics": [
+    {
+      "key": "ink_candle",
+      "name": "Чернильная свеча",
+      "description": "Маленький огонь, зажжённый первой настоящей работой над рукописью.",
+      "condition": "Достигните рубежа 10% в одном тексте.",
+      "required_progress": 10,
+      "required_projects": 1,
+      "effect_type": "writing",
+      "bonus": 0.01,
+      "effect_description": "Даёт +1% к наградам за написанный текст."
+    },
+    {
+      "key": "plot_map",
+      "name": "Карта сюжетных поворотов",
+      "description": "Карта пройденного пути через середину большой истории.",
+      "condition": "Достигните рубежа 50% в одном тексте.",
+      "required_progress": 50,
+      "required_projects": 1,
+      "effect_type": "challenge",
+      "bonus": 0.03,
+      "effect_description": "Даёт +3% к наградам за испытания."
+    },
+    {
+      "key": "first_binding",
+      "name": "Переплёт первой рукописи",
+      "description": "Память о тексте, который прошёл весь путь от замысла до финала.",
+      "condition": "Доведите один текст до 100%.",
+      "required_progress": 100,
+      "required_projects": 1,
+      "effect_type": "completion",
+      "bonus": 0.05,
+      "effect_description": "Даёт +5% к наградам за завершение этапов и проектов."
+    },
+    {
+      "key": "chapter_shelf",
+      "name": "Полка первых глав",
+      "description": "Место для историй, каждая из которых уже обрела собственный голос.",
+      "condition": "Доведите три разных текста минимум до 25%.",
+      "required_progress": 25,
+      "required_projects": 3,
+      "effect_type": "session",
+      "bonus": 0.03,
+      "effect_description": "Даёт +3% к наградам за успешные сессии."
+    },
+    {
+      "key": "turning_quill",
+      "name": "Перо переломного момента",
+      "description": "Перо, которым история была проведена через самый трудный поворот.",
+      "condition": "Достигните рубежа 75% в одном тексте.",
+      "required_progress": 75,
+      "required_projects": 1,
+      "effect_type": "milestone",
+      "bonus": 0.05,
+      "effect_description": "Даёт +5% к наградам за рубежи рукописи."
+    },
+    {
+      "key": "final_lamp",
+      "name": "Лампа финишной прямой",
+      "condition": "Достигните рубежа 90% в одном тексте.",
+      "required_progress": 90,
+      "required_projects": 1,
+      "effect_type": "inspiration",
+      "bonus": 0.1,
+      "effect_description": "Увеличивает получаемое за работу вдохновение на 10%.",
+      "description": "Её свет помогает не потерять дорогу, когда до финала остаётся совсем немного."
+    },
+    {
+      "key": "triple_map",
+      "name": "Атлас трёх миров",
+      "description": "Три истории на одной карте — доказательство широты авторской вселенной.",
+      "condition": "Доведите три разных текста минимум до 50%.",
+      "required_progress": 50,
+      "required_projects": 3,
+      "effect_type": "writing",
+      "bonus": 0.02,
+      "effect_description": "Даёт +2% к наградам за написанный текст."
+    },
+    {
+      "key": "finished_shelf",
+      "name": "Полка завершённых рукописей",
+      "description": "Полка для историй, которым автор подарил настоящий финал.",
+      "condition": "Доведите три разных текста до 100%.",
+      "required_progress": 100,
+      "required_projects": 3,
+      "effect_type": "completion",
+      "bonus": 0.1,
+      "effect_description": "Даёт +10% к наградам за завершение этапов и проектов."
+    }
+  ],
+  "sets": [
+    {
+      "key": "manuscript_path",
+      "name": "Путь большой рукописи",
+      "description": "Пять реликвий пути дают +3% ко всем наградам монетами и опытом.",
+      "relics": [
+        "ink_candle",
+        "plot_map",
+        "turning_quill",
+        "final_lamp",
+        "first_binding"
+      ],
+      "effect_type": "all_rewards",
+      "bonus": 0.03
+    },
+    {
+      "key": "authors_library",
+      "name": "Авторская библиотека",
+      "description": "Три реликвии библиотеки увеличивают получаемое вдохновение на 20%.",
+      "relics": [
+        "chapter_shelf",
+        "triple_map",
+        "finished_shelf"
+      ],
+      "effect_type": "inspiration",
+      "bonus": 0.2
+    }
+  ],
+  "milestones": [
+    {
+      "progress": 10,
+      "name": "Искра замысла",
+      "coins": 25,
+      "exp": 250,
+      "inspiration": 2
+    },
+    {
+      "progress": 25,
+      "name": "Первые главы",
+      "coins": 50,
+      "exp": 500,
+      "inspiration": 3
+    },
+    {
+      "progress": 50,
+      "name": "Переломная точка",
+      "coins": 100,
+      "exp": 1000,
+      "inspiration": 5
+    },
+    {
+      "progress": 75,
+      "name": "Финишная прямая",
+      "coins": 150,
+      "exp": 1500,
+      "inspiration": 7
+    },
+    {
+      "progress": 90,
+      "name": "Почти готово",
+      "coins": 200,
+      "exp": 2000,
+      "inspiration": 8
+    },
+    {
+      "progress": 100,
+      "name": "Рукопись завершена",
+      "coins": 300,
+      "exp": 3000,
+      "inspiration": 10
+    }
+  ]
+}

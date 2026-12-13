@@ -93,10 +93,12 @@ fn streak(v: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn base(v: &Value) -> Result<()> {
-    exact(
-        v,
-        &[
+pub(crate) fn account_version(base: &Value) -> u8 {
+    if base.get("cabinet").is_some() { 5 } else { 1 }
+}
+
+fn base(v: &Value, extended: bool) -> Result<()> {
+    let mut keys = vec![
             "coins",
             "experience",
             "level",
@@ -115,8 +117,34 @@ fn base(v: &Value) -> Result<()> {
             "writing_bonus",
             "productive_actions",
             "creative_event_pending",
-        ],
-    )?;
+        ];
+    if extended {
+        keys.push("cabinet");
+        let cabinet = &v["cabinet"];
+        exact(cabinet, &["relics", "journeys"])?;
+        let relics = cabinet["relics"].as_array().ok_or("invalid_game_payload")?;
+        let journeys = cabinet["journeys"].as_array().ok_or("invalid_game_payload")?;
+        if relics.len() > 8 || journeys.len() > 1000 || (relics.is_empty() && journeys.is_empty()) {
+            return bad();
+        }
+        let mut unique = std::collections::BTreeSet::new();
+        for relic in relics {
+            let key = relic.as_str().ok_or("invalid_game_payload")?;
+            if !crate::game::is_cabinet_relic(key) || !unique.insert(key) { return bad(); }
+        }
+        let mut previous = "";
+        for row in journeys {
+            exact(row, &["owner", "milestones"])?;
+            let owner = row["owner"].as_str().ok_or("invalid_game_payload")?;
+            if !id(&row["owner"]) || owner <= previous { return bad(); }
+            previous = owner;
+            let marks = row["milestones"].as_array().ok_or("invalid_game_payload")?;
+            if marks.len() > 6 || marks.iter().enumerate().any(|(i, mark)| {
+                !matches!(mark.as_u64(), Some(10 | 25 | 50 | 75 | 90 | 100)) || marks[..i].contains(mark)
+            }) { return bad(); }
+        }
+    }
+    exact(v, &keys)?;
     amount(&v["coins"], false)?;
     amount(&v["experience"], false)?;
     if !integer(&v["level"], 99)
@@ -277,6 +305,7 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
+        || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
         || e["version"] == 4
             && !project
             && e["action"]["kind"] == "inventory"
@@ -373,7 +402,7 @@ pub fn validate(e: &Value) -> Result<()> {
         }
         (false, "genesis" | "adopt_local") => {
             exact(a, &["kind", "base"])?;
-            base(&a["base"])?;
+            base(&a["base"], e["version"] == 5)?;
         }
         (true, "writing") => {
             exact(

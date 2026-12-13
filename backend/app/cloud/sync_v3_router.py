@@ -405,7 +405,7 @@ async def account_push(http_request: Request,
     web_game = None
     catalog_snapshot = None
     if native_game_version is not None:
-        if native_game_version not in (3, 4) or any(value is not None for value in (
+        if native_game_version not in (3, 4, 5) or any(value is not None for value in (
                 catalog_version, web_game_version, expected_cursor, expected_epoch, game_parent)):
             raise _error(SyncProtocolError('game_parameters_invalid', 'Invalid Game parameters.', 422))
     elif catalog_version is not None:
@@ -429,7 +429,7 @@ async def account_push(http_request: Request,
     try:
         results, cursor = await run_in_threadpool(SyncService().push_encrypted, session,
             current.user.id, request.device_id, request.items, transport_version=3, web_game=web_game, skill_event=web_game_version == 3 or native_game_version == 3,
-            consumable_event=web_game_version == 4 or native_game_version == 4,
+            consumable_event=web_game_version == 4 or native_game_version == 4, cabinet_event=native_game_version == 5,
             catalog_snapshot=catalog_snapshot)
     except SyncProtocolError as error:
         raise _error(error) from None
@@ -528,9 +528,9 @@ def game_reader_capabilities(request: GameReaderCapabilities,
 def game_reader_gate(web_game_version: int | None = Query(default=None),
                      current: AuthenticatedUser = Depends(get_current_accepted_user),
                      session: Session = Depends(get_cloud_session)) -> ContentNoteCapabilityGate:
-    if web_game_version not in (None, 1, 3, 4):
+    if web_game_version not in (None, 1, 3, 4, 5):
         raise _error(SyncProtocolError('web_game_parameters_invalid', 'Invalid Web Game parameters.', 422))
-    ready, missing = SyncService().game_gate(session, current.user.id, skills=web_game_version == 3, consumables=web_game_version == 4)
+    ready, missing = SyncService().game_gate(session, current.user.id, skills=web_game_version == 3, consumables=web_game_version == 4, cabinet=web_game_version == 5)
     if web_game_version == 1:
         return WebGameWriteGate(ready=ready, missing_devices=missing)
     return ContentNoteCapabilityGate(ready=ready, missing_devices=missing)

@@ -134,7 +134,7 @@ function documentText(node: Record<string, unknown>): string {
 const unitLabels: Record<string, string> = {
   symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
 }
-const onlineTabs = gameTabs.filter(item => ['overview', 'inventory', 'shop', 'growth'].includes(item.key))
+const onlineTabs = gameTabs.filter(item => ['overview', 'inventory', 'shop', 'growth', 'cabinet'].includes(item.key))
 const gameTab = ref(initialGameTab(onlineTabs))
 watch(gameTab, saveGameTab)
 const missingGame = {

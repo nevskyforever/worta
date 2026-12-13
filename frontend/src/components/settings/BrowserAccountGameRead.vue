@@ -3,6 +3,8 @@ import { itemPresentation } from '@/platform/web/itemPresentation'
 import { streakView } from '@/platform/web/streakView'
 import { computed } from 'vue'
 import GrowthPanel from '@/components/game/GrowthPanel.vue'
+import CabinetPanel from '@/components/game/CabinetPanel.vue'
+import { cabinetProjection } from '@/platform/web/cabinetProjection'
 import GameOverview from '@/components/game/GameOverview.vue'
 import CharacterQuickStats from '@/components/game/CharacterQuickStats.vue'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
@@ -28,6 +30,7 @@ const inventory=computed<GameInventory>(()=>{
  }
  return {categories:[...categories.values()]}
 })
+const manuscripts = computed(() => cabinetProjection(props.value.cabinet))
 const skills=[['productivity','Продуктивность'],['profitability','Доходность'],['endurance','Выносливость']] as const
 const coefficients=computed(()=>[['Монеты',props.value.coin_coefficient],['Опыт',props.value.experience_coefficient],['Восстановление',props.value.health_recovery_coefficient]] as const)
 // Same projection as game.rs::skills_projection.
@@ -93,6 +96,7 @@ const freezes = computed(() => ({
       </article>
     </div>
     </template>
+    <CabinetPanel v-if="view === 'cabinet'" :manuscripts="manuscripts" />
     <GrowthPanel v-if="view === 'growth'" :skills="growthSkills" :level="value.level"
       :inspiration-points="profile.inspiration" :busy="!skillsWritable" @increase-skill="$emit('increaseSkill', $event)" />
     <template v-if="!view || view === 'all'">

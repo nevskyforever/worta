@@ -168,9 +168,9 @@ export const encryptedSyncV3Api = {
   }),
   gameReaderCapabilities:(token:string,deviceId:string):Promise<void>=>{
     if(!UUID.test(deviceId))fail()
-    return apiRequest('/api/v3/sync/encrypted/game-reader-capabilities',{method:'PUT',headers:headers(token),body:{device_id:deviceId,project:{frame_version:1,codec_id:12,codec_version:1,reader_version:1,compression_zero:true},account:{frame_version:1,codec_id:13,codec_version:2,reader_version:2,compression_zero:true,skill_events:true,consumable_events:true}}})
+    return apiRequest('/api/v3/sync/encrypted/game-reader-capabilities',{method:'PUT',headers:headers(token),body:{device_id:deviceId,project:{frame_version:1,codec_id:12,codec_version:1,reader_version:1,compression_zero:true},account:{frame_version:1,codec_id:13,codec_version:2,reader_version:2,compression_zero:true,skill_events:true,consumable_events:true,cabinet_events:true}}})
   },
-  gameReaderGate:(token:string,version?:3|4):Promise<{ready:boolean;missing_devices:number}>=>apiRequest<unknown>('/api/v3/sync/encrypted/game-reader-capabilities'+(version?'?web_game_version='+version:''),{headers:headers(token)}).then(value=>{
+  gameReaderGate:(token:string,version?:3|4|5):Promise<{ready:boolean;missing_devices:number}>=>apiRequest<unknown>('/api/v3/sync/encrypted/game-reader-capabilities'+(version?'?web_game_version='+version:''),{headers:headers(token)}).then(value=>{
     if(!exact(value,['ready','missing_devices']))fail()
     const result=value as {ready:boolean;missing_devices:number}
     if(typeof result.ready!=='boolean'||!safe(result.missing_devices,0))fail()
@@ -376,7 +376,7 @@ export const encryptedSyncV3Api = {
     const response = parsePush(raw, [item.event.event_id])
     if (response.results[0]?.server_sequence !== cursor + 1) fail()
   },
-  pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[],version?:3|4):Promise<V3PushResponse> => apiRequest<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[],version?:3|4|5):Promise<V3PushResponse> => apiRequest<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   readerReady: (token: string, deviceId: string, initialWebSetup?: boolean, signal?: AbortSignal): Promise<void> => {
     if (!UUID.test(deviceId)) fail()
     return apiRequest<void>('/api/v3/sync/encrypted/reader-ready', { method: 'POST', headers: headers(token), body: { device_id: deviceId, reader_transport_version: 3, initial_web_setup: initialWebSetup }, signal })

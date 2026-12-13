@@ -722,7 +722,7 @@ fn transition_with_source(
     }
     if h["scope"] == "account" {
         let mut check = e.clone();
-        check["version"] = json!(1);
+        check["version"] = json!(codec::account_version(&state));
         check["header"]["parents"] = json!([]);
         check["header"]["revision"] = json!(1);
         check["header"]["rule"] = json!("legacy-game-v1");

@@ -162,6 +162,8 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "inspiration",
         "items",
         "complete_bonus_projects",
+        "cabinet_relics",
+        "manuscript_journeys",
         "productive_actions_since_event",
         "pending_creative_event",
         "writing_reward_bonus",
@@ -267,13 +269,20 @@ pub fn account_base(source: &Value) -> Result<Value> {
         Some(v) if v == "unexpected_idea" => "unexpected_idea",
         _ => return unsupported(),
     };
-    let base = json!({"coins":number(get("coins"))?,"experience":number(get("exp"))?,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    let mut base = json!({"coins":number(get("coins"))?,"experience":number(get("exp"))?,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    let relics = get("cabinet_relics").as_array().ok_or("game_legacy_extension_unsupported")?;
+    let journeys = get("manuscript_journeys").as_object().ok_or("game_legacy_extension_unsupported")?;
+    if !relics.is_empty() || !journeys.is_empty() {
+        let mut rows: Vec<_> = journeys.iter().map(|(owner, marks)| json!({"owner":owner,"milestones":marks})).collect();
+        rows.sort_by(|a, b| a["owner"].as_str().cmp(&b["owner"].as_str()));
+        base["cabinet"] = json!({"relics":relics,"journeys":rows});
+    }
     validate_base(&base)?;
     Ok(base)
 }
 fn validate_base(base: &Value) -> Result<()> {
     game_codec::validate(
-        &json!({"version":1,"header":{"account_id":"123e4567-e89b-42d3-a456-426614174000","device_id":"123e4567-e89b-42d3-a456-426614174001","event_id":"123e4567-e89b-42d3-a456-426614174002","entity_id":"game:123e4567-e89b-42d3-a456-426614174002","entity_type":"account_game","scope":"account","parents":[],"revision":1,"updated_at":"2026-10-04T00:00:00.000000Z","rule":"legacy-game-v1"},"action":{"kind":"genesis","base":base}}),
+        &json!({"version":game_codec::account_version(base),"header":{"account_id":"123e4567-e89b-42d3-a456-426614174000","device_id":"123e4567-e89b-42d3-a456-426614174001","event_id":"123e4567-e89b-42d3-a456-426614174002","entity_id":"game:123e4567-e89b-42d3-a456-426614174002","entity_type":"account_game","scope":"account","parents":[],"revision":1,"updated_at":"2026-10-04T00:00:00.000000Z","rule":"legacy-game-v1"},"action":{"kind":"genesis","base":base}}),
     )
 }
 fn numeric(v: &Value) -> Result<Value> {
@@ -362,6 +371,17 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
     let root = out.as_object_mut().ok_or("invalid_game_payload")?;
     let mut g = root.get("gamer").cloned().unwrap_or_else(defaults);
     let gmap = g.as_object_mut().ok_or("invalid_game_payload")?;
+    if let Some(cabinet) = base.get("cabinet") {
+        let mut journeys = serde_json::Map::new();
+        for row in cabinet["journeys"].as_array().ok_or("invalid_game_payload")? {
+            journeys.insert(row["owner"].as_str().ok_or("invalid_game_payload")?.to_owned(), row["milestones"].clone());
+        }
+        gmap.insert("manuscript_journeys".into(), Value::Object(journeys));
+        gmap.insert("cabinet_relics".into(), cabinet["relics"].clone());
+    } else {
+        gmap.insert("manuscript_journeys".into(), json!({}));
+        gmap.insert("cabinet_relics".into(), json!([]));
+    }
     for (to, from) in [
         ("coins", "coins"),
         ("exp", "experience"),
@@ -463,6 +483,22 @@ pub fn materialize_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn game_cabinet_preserves_earned_milestones_and_rejects_bad_keys() {
+        let mut source = json!({"gamer":defaults()});
+        source["gamer"]["cabinet_relics"] = json!(["ink_candle"]);
+        source["gamer"]["manuscript_journeys"] = json!({"project:one":[10,25]});
+        let base = account_base(&source).unwrap();
+        assert_eq!(game_codec::account_version(&base), 5);
+        let restored = materialize_account(&json!({"gamer":defaults()}), &base).unwrap();
+        assert_eq!(account_base(&restored).unwrap(), base);
+        source["gamer"]["cabinet_relics"] = json!(["fake"]);
+        assert!(account_base(&source).is_err());
+        source["gamer"]["cabinet_relics"] = json!([]);
+        source["gamer"]["manuscript_journeys"] = json!({"project:one":[10,10]});
+        assert!(account_base(&source).is_err());
+    }
+
     #[test]
     fn game_legacy_admission_preserves_base_and_blocks_unknown_or_nondefault_extensions() {
         let source = json!({"gamer":defaults(),"notifications":{"read":["local"]},"global_streak":{"global_streaks":[{"__type__":"date","value":"2026-10-01"},"freeze"],"max_global_streak":20}});

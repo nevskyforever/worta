@@ -56,10 +56,12 @@ describe('paired Game production runtime',()=>{
     expect(push.mock.calls[0]![2][0]!.object.crypto_version).toBe(scope==='project'?1:2)
     expect(invoke).toHaveBeenCalledWith('game_sync_command',expect.objectContaining({request:expect.objectContaining({action:'receipt',server_sequence:5,duplicate:true})}))
   })
-  it.each([3, 4])('checks reader support before uploading sealed v%i actions and requesting a receipt', async version => {
+  it.each([3, 4, 5])('checks reader support before uploading sealed v%i actions and requesting a receipt', async version => {
     const {runtime, gate} = await setup()
     const base = genesis('account')
-    const event = {...base, version, action: version === 3
+    const event = {...base, version, action: version === 5
+      ? {kind:'genesis',base:{cabinet:{relics:['ink_candle'],journeys:[]}}}
+      : version === 3
       ? {kind:'skill',skill_id:'endurance',points:1,before_available:2}
       : {kind:'inventory',operation:'use',category:'Зелья',item_id:'Искра вдохновения',count:1,before_count:1,after_count:0,unit_price:'0.000000',coins_delta:'0.000000'}}
     const push = vi.spyOn(encryptedSyncV3Api, 'pushAccount').mockRejectedValue(new Error('lost_response'))

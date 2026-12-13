@@ -7,6 +7,23 @@ import { decryptAccountObject, encryptAccountObject } from '@/crypto/accountObje
 
 const examples = fixture.examples.map(v => ({ ...v, event: v.event as GameEvent }))
 describe('Game codec cross-language contract', () => {
+  it('requires explicit v5 and a canonical cabinet with unique earned milestones', () => {
+    const source = examples.find(item => item.name === 'account-genesis')!.event
+    if (source.action.kind !== 'genesis') throw new Error('genesis')
+    const base = source.action.base
+    const cabinet = { relics:['ink_candle'], journeys:[{owner:'project:one',milestones:[10,25]}] }
+    const event = { ...source, version:5, action:{kind:'genesis',base:{ ...source.action.base,cabinet }} } as GameEvent
+    expect(unframeGameEvent(frameGameEvent(event), 'account')).toEqual(event)
+    expect(() => validateGameEvent({...event,version:1})).toThrow()
+    expect(() => validateGameEvent({...source,version:5})).toThrow()
+    for (const invalid of [{relics:['unknown']}, {relics:['ink_candle','ink_candle']},
+       {journeys:[...cabinet.journeys,...cabinet.journeys]}, {journeys:[{owner:'project:one',milestones:[10,10]}]},
+       {journeys:[{owner:'project:one',milestones:[11]}]}, {relics:[],journeys:[]}]) {
+      expect(() => validateGameEvent({...event,action:{kind:'genesis',base:{
+        ...base, cabinet:{...cabinet,...invalid},
+      }}})).toThrow()
+    }
+  })
   it.each(examples)('$name exact canonical bytes and frame allocation', v => {
     expect(canonical(v.event)).toBe(v.canonical_json)
     const frame = frameGameEvent(v.event)
