@@ -48,6 +48,8 @@ const sharedProject = computed(() => props.project.name === 'Общий прое
 const completed = computed(() => props.project.status === 'завершен' || selectedEntity.value.status === 'завершен')
 const lifecycleReadOnly = computed(() => props.readOnly || sharedProject.value || completed.value)
 const showEntryControls = computed(() => !props.readOnly || completed.value)
+const manualForm = computed(() => showEntryControls.value && selectedEntity.value.work_method === 'manual')
+const chooseHistory = computed(() => !props.fixedStageId && props.project.stages.length > 1)
 const entries = computed(() => [...selectedEntity.value.progress_entries].reverse())
 const fractionDigits = computed(() => (props.project.unit === 'symbols' ? 0 : 2))
 const selectedStageId = computed(() =>
@@ -123,12 +125,12 @@ watch(
     </p>
 
     <div class="progress-entry-layout">
-      <form v-if="showEntryControls && selectedEntity.work_method === 'manual'" class="progress-entry-form" novalidate @submit.prevent="record">
-        <div class="progress-entry-heading">
+      <form v-if="manualForm || chooseHistory" class="progress-entry-form" novalidate @submit.prevent="record">
+        <div v-if="manualForm" class="progress-entry-heading">
           <h3>{{ t('Новая запись:') }}</h3>
         </div>
         <div class="progress-entry-fields">
-          <div>
+          <div v-if="manualForm">
             <span>{{ t('Текущее значение') }}</span>
             <strong>{{ locale.formatNumber(selectedEntity.total, fractionDigits) }}</strong>
           </div>
@@ -136,7 +138,7 @@ watch(
             <span>{{ t(sharedProject ? 'Источник' : 'Этап') }}</span>
             <span class="progress-stage-select__control">
               <IonIcon :icon="layersOutline" aria-hidden="true" />
-              <select id="progress-entity" v-model="selectedEntityId" :disabled="busy || lifecycleReadOnly">
+              <select id="progress-entity" v-model="selectedEntityId" :disabled="busy">
                 <option v-for="stage in project.stages" :key="stage.id" :value="stage.id">
                   {{ stage.name }}{{ stage.status === 'завершен' ? ` — ${t('завершён')}` : '' }}
                 </option>
@@ -144,7 +146,7 @@ watch(
               <IonIcon class="progress-stage-select__arrow" :icon="chevronDownOutline" aria-hidden="true" />
             </span>
           </label>
-          <label for="progress-new-total">
+          <label v-if="manualForm" for="progress-new-total">
             <span>{{ t('Новое общее значение') }}</span>
             <input
               id="progress-new-total"
@@ -156,14 +158,14 @@ watch(
               :disabled="busy || manualEntryLocked"
             />
           </label>
-          <button class="nf-button" type="submit" :disabled="busy || manualEntryLocked">
+          <button v-if="manualForm" class="nf-button" type="submit" :disabled="busy || manualEntryLocked">
             <IonSpinner v-if="submitting" name="crescent" aria-hidden="true" />
             <IonIcon v-else :icon="addCircleOutline" aria-hidden="true" />
             {{ submitting ? t('Сохраняем…') : t('Записать') }}
           </button>
         </div>
       </form>
-      <div v-else-if="applicationMethod" class="progress-entry-form">
+      <div v-if="applicationMethod" class="progress-entry-form">
         <div class="progress-entry-heading"><h3>{{ t('Текст документа') }}</h3></div>
         <p>{{ t('В документе') }}: <strong>{{ locale.formatNumber(textSymbols, 0) }} {{ locale.formatUnit('symbols', textSymbols) }}</strong></p>
         <p class="read-only-note">{{ hasTextSource ? t('Добавление записи доступно в редакторе текста.') : t('Текущий объём текста уже записан в прогрессе.') }}</p>
@@ -236,6 +238,7 @@ watch(
 .progress-stage-select { display: grid; gap: var(--nf-space-1); }
 .progress-entry-form span { color: var(--nf-color-text-muted); font-size: 0.75rem; font-weight: 700; }
 .progress-stage-select { min-width: 0; }
+.progress-stage-select:only-child { grid-column: 1 / -1; }
 .progress-stage-select__control { display: grid; position: relative; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--nf-space-2); align-items: center; min-height: 2.75rem; padding: 0 0.7rem; border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-sm); background: var(--nf-color-surface-raised); color: var(--nf-color-primary); transition: border-color 140ms ease, box-shadow 140ms ease; }
 .progress-stage-select__control:focus-within { border-color: var(--nf-color-primary); box-shadow: 0 0 0 3px var(--nf-color-primary-soft); }
 .progress-stage-select__control > :first-child { font-size: 1rem; }

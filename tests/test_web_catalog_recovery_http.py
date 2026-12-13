@@ -657,6 +657,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     assert progress.emit(*sync_args)
     assert games.emit_game(*sync_args)
     games.receive_mixed(*sync_args)
+    assert games.game(*args, 'process')['processed'] == 0
     balance = games.game(*args, 'state')['gamer']['coins']
     assert balance > coins
     reward = tmp_path / 'writing-reward'

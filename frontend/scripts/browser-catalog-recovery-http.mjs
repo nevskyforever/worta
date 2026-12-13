@@ -493,9 +493,6 @@ try {
     const panel = await open(await unlock(page), fixture.writingReward)
     await panel.locator('.stage-open-button').filter({hasText:'Web chapter'}).click()
     await page.locator('a[href="/cloud?section=game"]:visible').first().click()
-    const rewards = panel.locator('[data-game-event]')
-    await rewards.first().waitFor({timeout:8000})
-    if (await rewards.count() !== 1) throw new Error('Expected exactly one writing reward')
     await page.waitForFunction(expected => {
       const value = document.querySelector('[data-testid="cloud-game-coins"]')?.textContent
       return value && Number(value.replace(/\s/g,'').replace(',','.')) === expected
@@ -905,6 +902,7 @@ try {
       await page.locator('#stage-name').fill('Web chapter')
       await page.locator('#stage-work-method').selectOption('app')
       await page.locator('button[form="stage-form"]').click()
+      await panel.locator('.stage-open-button').filter({hasText:'Web chapter'}).click()
       await panel.locator('[data-panel="texts"]').click()
       await panel.locator('.tiptap').fill('From Chromium')
       await panel.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
@@ -999,8 +997,24 @@ try {
     await unlock(peer)
     await peer.locator('a[href="/cloud?section=settings"]:visible').first().click()
     await peer.locator('#settings-infinite-project').check()
+    const preferenceRoute = '**/sync/encrypted/preferences'
+    let writes = 0, committed = 0
+    const loseResponse = async route => {
+      if (route.request().method() !== 'PUT') return route.continue()
+      // First try never reaches the server. Second try loses only the reply.
+      if (++writes === 2) committed = (await route.fetch()).status()
+      await route.fulfill({status:503})
+    }
+    await peer.route(preferenceRoute, loseResponse)
+    await peer.locator('.settings-actions button').click()
+    await peer.locator('.settings-message[role=alert]').waitFor()
+    assert.equal(await peer.locator('.settings-message[role=status]').count(),0)
+    assert.equal(await peer.locator('#settings-infinite-project').isChecked(),true)
     await peer.locator('.settings-actions button').click()
     await peer.locator('.settings-message[role=status]').waitFor()
+    assert.equal(writes,2)
+    assert.equal(committed,200)
+    await peer.unroute(preferenceRoute, loseResponse)
     await page.bringToFront()
     await page.locator('#settings-day-start').fill('04:30')
     await page.locator('#settings-motion').selectOption('reduced')
@@ -1496,6 +1510,11 @@ try {
     const save = window => window.locator('button[form="stage-form"]')
     await save(page).click()
     await save(page).waitFor({state:'hidden'})
+    await page.setViewportSize({width:390,height:700})
+    await first.locator('.stage-open-button').filter({hasText:'Глава'}).click()
+    await first.getByTestId('cloud-project-notes-select').waitFor()
+    assert.equal(await first.evaluate(el => el.closest('.app-main').scrollTop), 0)
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid), 'cloud-project-notes-select')
     await first.getByTestId('edit-stage').first().click()
     await page.locator('#stage-name').fill('Первая глава')
     const original = context
@@ -2109,6 +2128,7 @@ try {
     await submit.waitFor({ state: 'hidden' })
     await panel.locator('.progress-entry-fields strong').filter({ hasText: '100' }).waitFor()
     assert.equal(await panel.locator('.history-table tbody tr').count(), 0)
+    await panel.locator('.stage-open-button').filter({hasText:'Черновик'}).click()
     await panel.getByTestId('edit-stage').first().click()
     assert.equal(await page.locator('#stage-auto-freeze').isChecked(), false)
     await page.locator('#stage-total').fill('110')
@@ -2250,6 +2270,8 @@ try {
     await panel.getByTestId('cloud-project-notes-select').click()
     await card.getByTestId('cloud-project-back').waitFor()
     assert.equal(await panel.locator('.back-link').count(), 1)
+    const priorStage = await panel.locator('.stage-card').getAttribute('data-stage-id')
+    assert.ok(priorStage)
     await panel.getByTestId('create-stage').click()
     await page.locator('#stage-name').fill('  Черновик  ')
     await page.locator('button[form="stage-form"]').click()
@@ -2257,7 +2279,15 @@ try {
     await page.locator('#stage-name').fill('Второй этап')
     await page.locator('button[form="stage-form"]').click()
     await page.locator('button[form="stage-form"]').waitFor({state:'hidden'})
-    await panel.getByTestId('cloud-project-notes-select').click()
+    await panel.locator('.stage-open-button').filter({hasText:'Второй этап'}).waitFor()
+    assert.equal(await panel.getByTestId('cloud-project-notes-select').count(),0)
+    const historyOwner = panel.locator('#progress-entity')
+    assert.equal(await historyOwner.inputValue(), priorStage)
+    assert.equal(await panel.locator('#progress-new-total').count(), 0)
+    await historyOwner.selectOption({label:'Второй этап'})
+    await panel.locator('#progress-new-total:enabled').waitFor()
+    await historyOwner.selectOption(priorStage)
+    await panel.locator('#progress-new-total').waitFor({state:'detached'})
     const toggle = panel.locator('.stage-order-toggle')
     await toggle.click()
     const stages = panel.locator('.stage-card')
@@ -2478,7 +2508,8 @@ try {
       await card.getByTestId('cloud-project-metadata').locator('.fact-card strong').filter({hasText: /321/}).waitFor()
       if (edit) {
         for (const [action, title] of [['create-stage', 'First stage'], ['edit-stage', 'First revision'], ['create-stage', 'Second stage'], ['create-stage', 'Third stage']]) {
-          if (action === 'create-stage' && title !== 'First stage') await panel.getByTestId('cloud-project-notes-select').click()
+          if (action === 'edit-stage') await panel.locator('.stage-open-button').filter({hasText:'First stage'}).click()
+          if (title === 'Second stage') await panel.getByTestId('cloud-project-notes-select').click()
           await panel.getByTestId(action).first().click()
           await page.locator('#stage-name').fill(title)
           await page.locator('#stage-goal').fill('16000')
@@ -2690,6 +2721,7 @@ try {
       await panel.getByTestId('cloud-project-notes-select').click()
       // Desktop keeps manuscripts under their stage when a project has stages.
       for (const [action, title] of [['create-stage', 'Web stage'], ['edit-stage', 'Revised stage']]) {
+        if (action === 'edit-stage') await panel.locator('.stage-open-button').filter({hasText:'Web stage'}).click()
         await panel.getByTestId(action).first().click()
         await page.locator('#stage-name').fill(title)
         await page.locator('#stage-goal').fill('12345')

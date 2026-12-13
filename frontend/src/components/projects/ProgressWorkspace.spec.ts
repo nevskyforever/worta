@@ -62,6 +62,29 @@ describe('ProgressWorkspace', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('отличающееся от текущего')
   })
 
+  it('lets readers switch away from a completed text stage without making it writable', async () => {
+    const text = projectFixture({ id:'draft', work_method:'app', status:'завершен' })
+    const manual = projectFixture({ id:'outline', work_method:'manual' })
+    const wrapper = mount(ProgressWorkspace, {
+      props: {
+        project:projectFixture({ stages_enabled:true, stages:[text, manual] }),
+        modelValue:text.id, busy:false, readOnly:true,
+      },
+      global:{ plugins:[createPinia()], stubs:ionicStubs },
+    })
+    expect(wrapper.find('#progress-new-total').exists()).toBe(false)
+    expect(wrapper.get('#progress-entity').attributes('disabled')).toBeUndefined()
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('record')).toBeUndefined()
+    await wrapper.get('#progress-entity').setValue(manual.id)
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([manual.id])
+    await wrapper.setProps({ modelValue:manual.id, readOnly:false })
+    expect(wrapper.get('#progress-new-total').attributes('disabled')).toBeUndefined()
+    await wrapper.setProps({ fixedStageId:text.id })
+    expect(wrapper.find('#progress-entity').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('hides manual input for a synchronized stage', () => {
     const stage = projectFixture({ id: 'stage-1', name: 'Глава 1', total: 1_000, work_method: 'sync' })
     const wrapper = mount(ProgressWorkspace, {

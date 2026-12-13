@@ -232,6 +232,11 @@ async function changeStage(id: string | null) {
   if (showProject.value && props.checkpoint ? await props.checkpoint() : canLeave()) {
     dirty.value = false
     selectStage(id)
+    if (showProject.value) {
+      await nextTick()
+      projectBack.value?.focus({preventScroll:true})
+      projectBack.value?.closest('.app-main')?.scrollTo({top:0, behavior:'instant'})
+    }
   }
 }
 function selectStage(id: string | null): void {
@@ -588,8 +593,8 @@ function editWebStage(id?: string) {
     goal: prior?.goal ?? null, deadline: prior?.deadline ?? null, personalGoal: prior?.personal_goal ?? 0 }
   failed.value = false
 }
-function editStage(create: boolean) {
-  const prior = selectedStageInfo.value
+function editStage(create: boolean, id = selectedStage.value) {
+  const prior = recovery.value?.stages.find(stage => stage.id === id)
   if (!writable.value.stage || !recovery.value || !recovery.value.stages.length || !create && !prior) return
   stageDraft.value = { create, projectId: props.projectId, cursor: recovery.value.cursor,
     stageId: create ? crypto.randomUUID() : prior!.id, eventId: crypto.randomUUID(), orderEventId: crypto.randomUUID(),
@@ -610,6 +615,7 @@ async function reorderStages(ids: string[]) {
     if (signal.aborted || props.session.status !== 'unlocked') return
     displayWebProject(updated)
     emit('updated', updated)
+    notifications.success(t(sharedProject.value ? 'Порядок источников сохранён.' : 'Порядок этапов сохранён.'))
   } catch {
     if (!signal.aborted) failed.value = true
   } finally { publishing.value = false }
@@ -634,7 +640,11 @@ async function publishStage(payload: StageCreate | EntityUpdate) {
   duplicateStage.value = edit.create && !!recovery.value?.stages.some(stage => stage.name === edit.name.trim())
   if (duplicateStage.value) return
   stageDraft.value.balance = edit.balance
-  await saveStageEdit(edit, signal)
+  const saved = await saveStageEdit(edit, signal)
+  if (saved && !signal.aborted && props.session.status === 'unlocked') {
+    notifications.success(edit.create ? t(sharedProject.value ? 'Источник создан.' : 'Этап создан.')
+      : t(sharedProject.value ? 'Источник сохранён.' : 'Этап сохранён.'))
+  }
 }
 async function saveStageEdit(edit: StageEdit, signal: AbortSignal) {
   publishing.value = true; failed.value = false
@@ -643,16 +653,17 @@ async function saveStageEdit(edit: StageEdit, signal: AbortSignal) {
       const updated = await props.session.saveWebStage(edit, signal)
       if (signal.aborted || props.session.status !== 'unlocked') return
       displayWebProject(updated)
-      selectStage(edit.stageId)
+      if (!props.workspace) selectStage(edit.stageId)
       emit('updated', updated)
       stageDraft.value = null
-      return
+      return true
     }
     const updated = await props.session.saveStage(edit, signal)
     if (signal.aborted || props.session.status !== 'unlocked') return
     recovery.value = updated
     stageDraft.value = null
-    selectStage(edit.stageId)
+    if (!props.workspace) selectStage(edit.stageId)
+    return true
   } catch (error) {
     const initial = result.value
     if (!signal.aborted && error instanceof BrowserCloudReadError && error.code === 'server_changed'
@@ -1289,7 +1300,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :stage-sort="preferences?.snapshot.value?.values.frontend_stage_sort" @sort="saveStageSort"
             :allow-complete="!!result?.planHead && canEditPlan && writable.stage" @complete="changeStatus('завершен', $event.id)"
             :allow-reorder="writable.stage && !!result?.planHead && !!result.structure?.order"
-            @reorder="reorderStages" @edit="result ? editWebStage($event.id) : (selectStage($event.id), editStage(false))" :unknown-totals="detail.unknown"
+            @reorder="reorderStages" @edit="result ? editWebStage($event.id) : editStage(false, $event.id)" :unknown-totals="detail.unknown"
             :sharing="sharingProgress" @copy="exportProgress($event, 'clipboard', detail.project.name)"
             @save="exportProgress($event, 'download', detail.project.name)"
             :allow-add="writable.stage && (!result?.nativeBootstrap || !!result.structure)"

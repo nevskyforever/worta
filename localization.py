@@ -3260,6 +3260,23 @@ _ACCOUNT_CATALOG_HELP_PARAGRAPHS = {'en': '<p>Folders, placement and the order o
           'pasta não exclui projetos nem remove sua organização: primeiro mova os projetos '
           'explicitamente ou remova-os da pasta. Uma publicação inacabada pode continuar com '
           'segurança após reiniciar.</p>'}
+TRANSLATION_OVERRIDES["de"].update({
+    'Введите название этапа.': 'Gib den Namen der Etappe ein.',
+    'Выберите этап': 'Etappe auswählen',
+    'Добавить этап': 'Etappe hinzufügen',
+    'Дочерние данные сохранены. Удаление этапа и исключение из порядка пока недоступны.': 'Die zugehörigen Daten wurden gespeichert. Die Etappe kann noch nicht gelöscht oder aus der Reihenfolge entfernt werden.',
+    'Объединять карты этапов': 'Karten der Etappen zusammenführen',
+    'Прогресс этапа': 'Fortschritt der Etappe',
+    'Создать первый этап': 'Erste Etappe erstellen',
+    'Текст этапа': 'Text der Etappe',
+    'Этап с таким именем уже существует.': 'Eine Etappe mit diesem Namen existiert bereits.',
+    'Этап создан.': 'Etappe erstellt.',
+    'Этап сохранён.': 'Etappe gespeichert.',
+    'Этапы': 'Etappen',
+    'Этапов': 'Etappen',
+    'Этап': 'Etappe',
+})
+
 _CATALOG_CHANGED = {
     'en': 'The project layout changed. Review the updated list and repeat the action if still needed.',
     'es': 'La organización de los proyectos ha cambiado. Revisa la lista actualizada y repite la acción si sigue siendo necesario.',

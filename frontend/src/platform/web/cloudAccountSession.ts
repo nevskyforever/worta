@@ -278,12 +278,28 @@ export class BrowserCloudAccountSession {
     const next = {revision:prior.revision+1, values:{...prior.values,...patch}}
     const envelope = await op.lease.use(amk => sealPreferences(amk,op.scope.canonicalUserId,next))
     try {
-      await op.request(token => encryptedSyncV3Api.savePreferences(token,next.revision,envelope,op.signal))
+      let uncertain: ApiError | undefined
+      try {
+        await op.request(token => encryptedSyncV3Api.savePreferences(token,next.revision,envelope,op.signal))
+      } catch (error) {
+        op.check()
+        if (!(error instanceof ApiError) || (error.status !== 0 && error.status < 500)) throw error
+        uncertain = error
+      }
+      // A transport failure can follow a committed PUT. Only accept this exact
+      // encrypted revision, even if another device saved identical values.
+      const current = await op.request(token => encryptedSyncV3Api.preferences(token,op.signal))
+      if (uncertain && (current?.revision ?? 0) === prior.revision) throw uncertain
+      if (!current || current.revision !== next.revision ||
+          !envelope.nonce.every((byte,i) => byte === current.object.nonce[i]) ||
+          !envelope.ciphertext.every((byte,i) => byte === current.object.ciphertext[i])) {
+        throw new BrowserCloudReadError('server_changed')
+      }
+      const verified = await op.lease.use(amk => openPreferences(amk,op.scope.canonicalUserId,current.revision,current.object))
+      op.check()
+      if (canonical(verified) !== canonical(next)) throw new BrowserCloudReadError('server_changed')
+      return verified
     } finally { envelope.nonce.fill(0); envelope.ciphertext.fill(0) }
-    const verified = await this.preferences(op.signal)
-    op.check()
-    if (canonical(verified) !== canonical(next)) throw new BrowserCloudReadError('server_changed')
-    return verified
   }
 
   private unlockedSync(signal?: AbortSignal) {
