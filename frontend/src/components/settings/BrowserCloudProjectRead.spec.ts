@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
+import { useMotionStore } from '@/stores/motion'
 import { createPinia, setActivePinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
@@ -190,8 +191,10 @@ it('keeps the previous total until the server-confirmed Progress projection arri
     readRecoveryProject: vi.fn().mockResolvedValue(show(100, 'before')),
     progressWriteReady: vi.fn().mockResolvedValue(true), saveProgress: save,
   } as unknown as BrowserCloudAccountSession
+  const pinia = createPinia()
+  useMotionStore(pinia).preference = 'reduced'
   const wrapper = mount(BrowserCloudProjectRead, { props: { session, projectId: 'project', autoOpenRecovery: true, workspace: true },
-    global: { plugins: [createPinia()] } })
+    global: { plugins: [pinia] } })
   await flushPromises()
   const pane = () => wrapper.get('[data-testid="cloud-progress-read"]')
   await pane().get('input').setValue('120')

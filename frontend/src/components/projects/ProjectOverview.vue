@@ -41,7 +41,7 @@ const presentation = useProjectPresentation(() => props.detailEntity)
 
   <slot />
   <section class="progress-hero" :aria-label="t('Прогресс проекта')">
-    <div><span>{{ t('Написано') }}</span><strong><template v-if="unknownTotal">—</template><template v-else><b v-if="cloud" data-testid="cloud-progress-total">{{ locale.formatNumber(detailEntity.total, detailEntity.unit === 'symbols' ? 0 : 2) }}</b><AnimatedNumber v-else :value="detailEntity.total" :digits="detailEntity.unit === 'symbols' ? 0 : 2" /> {{ locale.formatUnit(detailEntity.unit, detailEntity.total) }}</template></strong></div>
+    <div><span>{{ t('Написано') }}</span><strong><template v-if="unknownTotal">—</template><template v-else><AnimatedNumber :data-testid="cloud ? 'cloud-progress-total' : undefined" :value="detailEntity.total" :digits="detailEntity.unit === 'symbols' ? 0 : 2" /> {{ locale.formatUnit(detailEntity.unit, detailEntity.total) }}</template></strong></div>
     <div><span>{{ t('Цель') }}</span><strong>{{ presentation.goalLabel }}<template v-if="!detailEntity.infinite && detailEntity.goal !== null">&nbsp;{{ locale.formatUnit(detailEntity.unit, detailEntity.goal) }}</template></strong></div>
     <ProgressBar
       v-if="!detailEntity.infinite && !unknownTotal"

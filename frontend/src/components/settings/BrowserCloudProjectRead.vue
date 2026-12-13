@@ -245,7 +245,9 @@ const canWriteProgress = computed(() => !['завершен', 'в архиве']
 const nativeStageBalance = ref(false)
 const balanceEditable = computed(() => (!!result.value?.planHead || nativeStageBalance.value) && progressWritable.value && (!editingStage.value
   || (!snapshotDetail.value?.unknown.includes(editingStage.value.id) && !editingStage.value.progress_entries.length)))
-const { sharingProgress, exportProgress } = useProgressExport(() => detail.value?.project)
+const projectWithCover = computed(() => snapshotDetail.value
+  ? { ...snapshotDetail.value.project, cover_image: props.coverImage ?? null } : undefined)
+const { sharingProgress, exportProgress } = useProgressExport(() => projectWithCover.value)
 const statsId = ref('')
 watch(selectedStage, () => { statsId.value = '' })
 const statistics = computed(() => detail.value?.statistics(selectedStage.value ?? statsId.value))
@@ -821,8 +823,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     </div>
     <p v-if="error" role="alert" :data-read-code="error">{{ error === 'connection_failed' ? words.network : error === 'document_recovery_unavailable' ? documentUnavailable[locale.language] : recoveryError ? recoveryLabels[locale.language].unavailable : `${words.blocked}: ${error}` }}</p>
     <button v-if="workspace && error" class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
-    <ProjectEditDialog v-if="snapshotDetail" :open="!!planDraft" cloud-plan :global-streak-enabled="streakEnabled && (recovery?.accountGame?.global_streak.enabled ?? true)"
-      :project="{ ...snapshotDetail.project, cover_image: coverImage ?? null }" :game-mode-enabled="gameEnabled && !!recovery?.accountGame" :submitting="publishing"
+    <ProjectEditDialog v-if="projectWithCover" :open="!!planDraft" cloud-plan :global-streak-enabled="streakEnabled && (recovery?.accountGame?.global_streak.enabled ?? true)"
+      :project="projectWithCover" :game-mode-enabled="gameEnabled && !!recovery?.accountGame" :submitting="publishing"
       :balance-editable="!planRead?.nativeMetadataHead && progressWritable && !current?.entries.length"
       :api-error="duplicateName ? t('Проект с таким именем уже существует.') : planDraft && failed ? t('Не удалось сохранить изменения.') : null"
       @close="planDraft = null" @submit="publishPlan" />
@@ -886,7 +888,6 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
               </button>
             </nav>
           </ProjectOverview>
-          <p v-if="result?.empty" class="cloud-reader__notice" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</p>
           <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="streakEnabled && !!recovery.accountGame?.global_streak.enabled" :busy="progressSaving || publishing"
             :stage-sort="preferences?.snapshot.value?.values.frontend_stage_sort" @sort="saveStageSort"
             :allow-complete="!!result?.planHead && canEditPlan && writable.stage" @complete="changeStatus('завершен', $event.id)"
@@ -896,7 +897,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             @save="exportProgress($event, 'download', detail.project.name)"
             :allow-add="writable.stage && (!result?.nativeBootstrap || !!result.structure)"
             @add="result ? editWebStage() : editStage(true)" @open="selectStage($event.id)" />
-          <ProgressWorkspace v-if="(current || canWriteProgress || (entity.work_method === 'app' && stageDocuments.length && !detail.unknown.includes(entity.id))) && (selectedStage || !recovery.stages.length)" :key="entity.id" :project="detail.project"
+          <ProgressWorkspace v-if="(current || !detail.unknown.includes(entity.id)) && (selectedStage || !recovery.stages.length)" :key="entity.id" :project="detail.project"
             :busy="progressSaving || publishing" :submitting="progressSaving" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
             :success="progressSaved ? t('Запись прогресса добавлена.') : null"
             :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"

@@ -74,7 +74,7 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
   pointer-events: none;
 }
 
-:global(body:has(.shopping-cart) .notification-stack) {
+:global(body:has(.shopping-cart, .mindmap-editor) .notification-stack) {
   top: max(var(--nf-space-4), env(safe-area-inset-top));
   bottom: auto;
   left: var(--nf-space-4);

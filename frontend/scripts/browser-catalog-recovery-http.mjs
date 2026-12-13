@@ -121,7 +121,15 @@ try {
       await form.locator('#project-work-method').selectOption('app')
       await form.locator('#project-total').fill('4')
       await capture('create-project')
-      const buffer = await form.locator('#project-name').screenshot()
+      const buffer = Buffer.from(await page.evaluate(() => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 200
+        canvas.height = 300
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = '#ee2288'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        return canvas.toDataURL().split(',')[1]
+      }), 'base64')
       await form.locator('input[type=file]').setInputFiles({name:'cover.png', mimeType:'image/png', buffer})
       await page.locator('.cover-cropper__actions button').last().click()
       await form.locator('.cover-editor__thumbnail').waitFor()
@@ -168,13 +176,20 @@ try {
   async function checkFloatingNote(panel) {
     const note = panel.locator('.note-card')
     const frame = mapFrame(panel)
-    await frame.locator('.mind-elixir-toolbar.rb .nfprogress-floating-control').last().click()
+    const floating = frame.locator('.mind-elixir-toolbar.rb .nfprogress-floating-control').last()
+    await floating.scrollIntoViewIfNeeded()
+    const box = await floating.boundingBox()
+    const hit = await panel.page().evaluate(({x,y,width,height}) => {
+      const el = document.elementFromPoint(x + width / 2, y + height / 2)
+      return el?.closest('.notification')?.innerText ?? el?.tagName
+    }, box)
+    assert.equal(hit, 'IFRAME')
+    await floating.click()
     const edit = frame.locator('#input-box')
     if (fixture.progressRoundtrip) {
       // Hold the first real acknowledgement until the next in-place edit is active.
       let resume
       const hold = new Promise(resolve => { resume = resolve })
-      const push = page.waitForRequest('**/workspace/push?*')
       await page.route('**/workspace/push?*', async route => {
         const response = await route.fetch()
         await hold
@@ -182,8 +197,8 @@ try {
       }, { times: 1 })
       try {
         await edit.fill('Черновая метка')
-        await edit.press('Enter')
-        await push
+        await Promise.all([page.waitForRequest('**/workspace/push?*'), edit.press('Enter')])
+          .catch(async cause => { throw new Error(await panel.locator('.mindmap-editor').innerText(), {cause}) })
         await frame.locator('me-tpc').filter({hasText:'Черновая метка'}).first().click()
         await page.keyboard.press('Space')
         await edit.fill('Метка сюжета')
@@ -859,6 +874,20 @@ try {
     await edit.locator('#edit-project-name').fill('Отмена')
     await page.locator('.workspace-dialog-modal ion-footer button').first().click()
     await edit.waitFor({state:'hidden'})
+    const shareMenu = panel.locator('.project-actions .progress-share-menu')
+    await shareMenu.locator('button').first().click()
+    const download = page.waitForEvent('download')
+    await shareMenu.locator('button').last().click()
+    const png = await readFile(await (await download).path())
+    const pixel = await page.evaluate(async data => {
+      const image = new Image()
+      image.src = 'data:image/png;base64,' + data
+      await image.decode()
+      const ctx = document.createElement('canvas').getContext('2d')
+      ctx.drawImage(image, 540, 330, 1, 1, 0, 0, 1, 1)
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data)
+    }, png.toString('base64'))
+    assert.ok([238, 34, 136, 255].every((v,i) => Math.abs(pixel[i] - v) < 6), JSON.stringify(pixel))
     await panel.locator('[data-panel="notes"]').click()
     await panel.locator('.new-note-button').click()
     await page.locator('#note-title').fill('Линия героя')
@@ -1129,7 +1158,8 @@ try {
       await metadata.getByRole('heading', { name: fixture.expectedProjectName }).waitFor()
       const textButton = panel.locator('[data-panel="texts"]')
       if (edit) {
-        await metadata.getByTestId('cloud-project-empty').waitFor()
+        await metadata.locator('.empty-history').waitFor()
+        assert.equal(await metadata.getByTestId('cloud-project-empty').count(), 0)
         page.once('dialog', dialog => dialog.dismiss())
         await textButton.click()
         await textButton.waitFor()
