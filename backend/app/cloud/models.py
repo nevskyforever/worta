@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (BIGINT, Boolean, CheckConstraint, DateTime, ForeignKey,
-                        ForeignKeyConstraint, Integer, LargeBinary, String,
+                        ForeignKeyConstraint, Index, Integer, LargeBinary, String,
                         UniqueConstraint, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -241,6 +241,7 @@ class SyncEvent(Base):
         CheckConstraint("(operation = 'delete' AND deleted_at IS NOT NULL) OR (operation != 'delete' AND deleted_at IS NULL)", name='ck_sync_events_tombstone'),
         CheckConstraint("(project_id IS NULL AND entity_type IN ('folder','folder_order','folder_membership','project_order','account_game')) OR (project_id IS NOT NULL AND entity_type NOT IN ('folder','folder_order','folder_membership','project_order','account_game'))", name='ck_sync_events_scope'),
         UniqueConstraint('user_id', 'server_sequence', name='uq_sync_events_user_sequence'),
+        Index('ix_sync_events_project_type', 'user_id', 'project_id', 'entity_type'),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)

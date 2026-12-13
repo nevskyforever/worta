@@ -313,3 +313,38 @@ def test_sync_storage_upgrade_preserves_history_and_unique_cursor(migrated_datab
         with engine.connect() as db:
             assert db.execute(storage).one() == ('x', -1, False, True)
             assert db.execute(history).all() == before
+
+
+def test_project_lookup_upgrade_preserves_long_ids_and_cursor_index(migrated_database):
+    config = AlembicConfig(str(ROOT / 'alembic.ini'))
+    engine = migrated_database
+    command.downgrade(config, 'sync_storage')
+    with engine.begin() as db:
+        _insert_user(db, USER_ONE, 'Lookup')
+        _insert_event(db, USER_ONE, EVENT_ID, 1)
+        # Both identifiers can reach 2 KiB independently. Use distinct code points
+        # so the test doesn't depend on a compressible repeated string.
+        identifier = ''.join(chr(0x20000 + i) for i in range(512))
+        db.execute(text('UPDATE sync_events SET project_id=:p, entity_id=:e, entity_type=:t'),
+                   dict(p=identifier, e=identifier[::-1], t=identifier[:128]))
+        history = text('SELECT * FROM sync_events ORDER BY user_id, server_sequence')
+        before = db.execute(history).all()
+        db.execute(text('CREATE INDEX ix_sync_events_project_type ON sync_events (entity_id)'))
+    with pytest.raises(DBAPIError, match='Unexpected sync project index definition'):
+        command.upgrade(config, 'head')
+    with engine.begin() as db:
+        db.execute(text('DROP INDEX ix_sync_events_project_type'))
+    for _ in range(2):
+        command.upgrade(config, 'head')
+        command.upgrade(config, 'head')
+        with engine.connect() as db:
+            indexes = {i['name']: i for i in inspect(db).get_indexes('sync_events')}
+            assert indexes['ix_sync_events_project_type']['column_names'] == [
+                'user_id', 'project_id', 'entity_type',
+            ]
+            assert indexes['uq_sync_events_user_sequence']['unique']
+            assert db.execute(history).all() == before
+        command.downgrade(config, 'sync_storage')
+        with engine.connect() as db:
+            assert db.scalar(text("SELECT to_regclass('public.ix_sync_events_project_type')")) is None
+            assert db.execute(history).all() == before
