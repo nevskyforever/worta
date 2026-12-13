@@ -11,7 +11,7 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 defineEmits<{ inventoryCategory: [category: string] }>()
 const locale=useLocaleStore(),t=locale.translate
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
@@ -102,7 +102,7 @@ const freezes = computed(() => ({
     </template>
     <template v-if="!view || view === 'all' || view === 'overview'">
     <dl><dt>{{ t('Использовано заморозок') }}</dt><dd data-testid="cloud-account-freezes">{{ value.global_streak.freezes }}</dd></dl>
-    <StreakBadge data-testid="cloud-account-streak" :length="value.global_streak.history.length" :max-length="value.global_streak.maximum" :status="status" scope="global" show-max />
+    <StreakBadge v-if="!hideStreak" data-testid="cloud-account-streak" :length="value.global_streak.history.length" :max-length="value.global_streak.maximum" :status="status" scope="global" show-max />
     </template>
     <div v-if="!view || view === 'all' || (view === 'inventory' && !interactiveInventory)" data-testid="cloud-game-inventory"><InventoryShopPanel :inventory="inventory" :shop="{categories:[],custom_awards:{items:[]}}" :busy="false" view="inventory"
       :initial-inventory-category="inventoryCategory" @inventory-category="$emit('inventoryCategory', $event)"

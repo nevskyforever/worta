@@ -13,7 +13,7 @@ import TextsList from '@/components/documents/TextsList.vue'
 import ProjectResourceHubPage from '@/pages/ProjectResourceHubPage.vue'
 import FolderDialog from '@/components/projects/FolderDialog.vue'
 import { catalogView, type CatalogEdit } from '@/platform/web/webCatalog'
-import { addOutline, alertCircleOutline, searchOutline, refreshOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
+import { sparklesOutline, addOutline, alertCircleOutline, searchOutline, refreshOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
 import { progressMicros } from '@/cloud/progressCodec'
@@ -145,10 +145,12 @@ const gameSource = computed(() => {
 })
 const preferences = inject(webSettingsKey,null)
 const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDate())
+const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode !== false)
+const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const globalStreak = computed(() => {
   const streak = gameSource.value && cloudProjectMetadata.value[gameSource.value]?.game?.state.global_streak
   if (!streak) return null
-  return { enabled: streak.enabled, ...streakView(streak, planningDay.value) }
+  return { enabled: streakEnabled.value && streak.enabled, ...streakView(streak, planningDay.value) }
 })
 // A missing encrypted stream must not turn a partial sum into an account total.
 const todaySymbols = computed(() => {
@@ -215,7 +217,7 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
   const streak = read.games?.find(value => value.event.header.stage_id === null)?.state.streak
   const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
   return {
-    streak: streak && metadata.streak_enabled && metadata.deadline && read.game?.state.global_streak.enabled
+    streak: streakEnabled.value && streak && metadata.streak_enabled && metadata.deadline && read.game?.state.global_streak.enabled
       ? streakView(streak, planningDay.value) : null,
     project: { ...metadata, total, unit, cover_image: coverFor(read.projectId) }, status,
     progress: total === null ? 0 : progressPercentage({ goal: metadata.goal, infinite: metadata.infinite, total }),
@@ -876,10 +878,14 @@ watch(status, next => {
         <p v-if="cloudCreateError" role="alert">{{ cloudCreateError }}</p>
       </form>
       <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan
-        :global-streak-enabled="globalStreak?.enabled ?? true" :game-mode-enabled="!!globalStreak" :planning-date="planningDay"
+        :global-streak-enabled="globalStreak?.enabled ?? streakEnabled" :game-mode-enabled="gameEnabled && !!globalStreak" :planning-date="planningDay"
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
-      <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
+      <StatePanel v-if="workspacePage && section === 'game' && !gameEnabled" data-testid="game-disabled"
+        :title="t('Игровой режим отключён')"
+        :message="t('Включите игровой режим в настройках, чтобы получать опыт, монеты и испытания.')"
+        :icon="sparklesOutline" />
+      <section v-else-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
         <BrowserCloudProjectRead @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-action="initialAction" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">

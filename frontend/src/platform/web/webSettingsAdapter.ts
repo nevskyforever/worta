@@ -25,7 +25,7 @@ export function webSettingsAdapter(session:BrowserCloudAccountSession, unlocked:
       platform:'web', editable_keys:[...preferenceKeys], version:window.__NFPROGRESS_RUNTIME__?.version,
       capabilities:{local_file_sync:false, background_file_sync:false, native_updates:false, remote_api:true},
       values:{language:locale.language, frontend_theme:theme.preference, frontend_motion:motion.preference,
-        notification_display_time:10, show_written_today_in_all_projects:true, ...snapshot.value.values},
+        game_mode:true, global_streak:true, notification_display_time:10, show_written_today_in_all_projects:true, ...snapshot.value.values},
     }
   }
   async function apply(data:PreferenceSnapshot, signal:AbortSignal) {

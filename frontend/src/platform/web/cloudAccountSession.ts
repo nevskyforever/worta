@@ -321,7 +321,8 @@ export class BrowserCloudAccountSession {
   async tradeGame(projectId: string, cursor: number, index: number, trade: 'buy' | 'sell' | 'start', signal: AbortSignal, quantity = 1) {
     const { request, scope, signal: active } = this.unlockedSync(signal)
     const current = await this.readCloudProject(projectId, active, 'recovery')
-    if ((trade === 'start') === !!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
+    if ((await this.preferences(active)).values.game_mode === false
+      || (trade === 'start') === !!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
       throw new BrowserCloudReadError('server_changed')
     const event = trade === 'start' ? createGameProfile(scope.canonicalUserId, scope.deviceId)
@@ -336,6 +337,7 @@ export class BrowserCloudAccountSession {
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
       throw new BrowserCloudReadError('server_changed')
     const settings = await this.preferences(active)
+    if (settings.values.global_streak === false || settings.values.game_mode === false) return current
     const event = await missedWritingDay(current.game, scope.deviceId, writingDate(new Date(), settings.values.start_day_time))
     return event ? this.commitAccountGame(current, event, active) : current
   }
@@ -694,10 +696,11 @@ export class BrowserCloudAccountSession {
       || !await this.progressWriteReady(operation.signal)) throw new BrowserCloudReadError('server_changed')
     if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
     if (openingBalance && (stageId !== null || current.nativeBootstrap)) throw new BrowserCloudReadError('unsupported_history')
-    const start = openingBalance || 'remove' in action ? undefined : (await this.preferences(operation.signal)).values.start_day_time
+    const settings = openingBalance || 'remove' in action ? undefined : (await this.preferences(operation.signal)).values
     const event = workspaceProgress(current, operation.scope.deviceId, stageId, action, crypto.randomUUID(),
-      openingBalance ? { metadataId: head.header.event_id } : undefined, start)
-    const plan = openingBalance ? null : await planWriting(current, event)
+      openingBalance ? { metadataId: head.header.event_id } : undefined, settings?.start_day_time)
+    const plan = openingBalance || settings?.game_mode === false ? null
+      : await planWriting(current, event, settings?.global_streak !== false)
     const count = plan ? plan.facts.length + plan.actions.length + plan.credits.length : 1
     if (cursor + count > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
     if (plan && !await this.gameWriteReady(operation.signal)) throw new BrowserCloudReadError('unsupported_history')

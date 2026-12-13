@@ -223,6 +223,8 @@ function selectStage(id: string | null): void {
 const recoveryError = ref(false)
 const recovery = ref<Awaited<ReturnType<BrowserCloudAccountSession['readRecoveryProject']>> | null>(null)
 const preferences = inject(webSettingsKey,null)
+const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode !== false)
+const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDate())
 const snapshotDetail = computed(() => props.workspace && recovery.value
   ? projectDetail(recovery.value, !!result.value?.planHead && !result.value.nativeBootstrap, new Date(planningDay.value + "T12:00:00")) : null)
@@ -232,7 +234,7 @@ const sharedProject = computed(() => detail.value?.project.name === 'Общий 
 const entity = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === selectedStage.value) ?? snapshotDetail.value?.project)
 const displayedStreak = computed(() => {
   const project = detail.value?.project
-  if (!project || !recovery.value?.accountGame?.global_streak.enabled) return null
+  if (!project || !streakEnabled.value || !recovery.value?.accountGame?.global_streak.enabled) return null
   const owner = selectedStage.value && !project.deadline ? entity.value : project
   return owner?.deadline && owner.streak_enabled && owner.streak_status !== null ? owner : null
 })
@@ -642,7 +644,7 @@ async function open(): Promise<void> {
 }
 async function settleWritingDay(read: BrowserCloudProjectRead, signal: AbortSignal) {
   const streak = read.game?.state.global_streak
-  if (signal.aborted || !gameWritable.value || !(showProject.value || props.gameOnly)
+  if (signal.aborted || !gameEnabled.value || !streakEnabled.value || !gameWritable.value || !(showProject.value || props.gameOnly)
     || !read.planHead || !streak || !streakLossAfter(streak, planningDay.value)) return
   const updated = await props.session.refreshGameDay(props.projectId, read.cursor, signal)
   if (signal.aborted || props.session.status !== 'unlocked') return
@@ -823,15 +825,15 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     </div>
     <p v-if="error" role="alert" :data-read-code="error">{{ error === 'connection_failed' ? words.network : error === 'document_recovery_unavailable' ? documentUnavailable[locale.language] : recoveryError ? recoveryLabels[locale.language].unavailable : `${words.blocked}: ${error}` }}</p>
     <button v-if="workspace && error" class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
-    <ProjectEditDialog v-if="snapshotDetail" :open="!!planDraft" cloud-plan :global-streak-enabled="recovery?.accountGame?.global_streak.enabled ?? true"
-      :project="{ ...snapshotDetail.project, cover_image: coverImage ?? null }" :game-mode-enabled="!!recovery?.accountGame" :submitting="publishing"
+    <ProjectEditDialog v-if="snapshotDetail" :open="!!planDraft" cloud-plan :global-streak-enabled="streakEnabled && (recovery?.accountGame?.global_streak.enabled ?? true)"
+      :project="{ ...snapshotDetail.project, cover_image: coverImage ?? null }" :game-mode-enabled="gameEnabled && !!recovery?.accountGame" :submitting="publishing"
       :balance-editable="!planRead?.nativeMetadataHead && progressWritable && !current?.entries.length"
       :api-error="duplicateName ? t('Проект с таким именем уже существует.') : planDraft && failed ? t('Не удалось сохранить изменения.') : null"
       @close="planDraft = null" @submit="publishPlan" />
     <StageDialog v-if="snapshotDetail" cloud :balance-editable="balanceEditable" :open="!!stageDraft"
       :project-unit="snapshotDetail.project.unit" :planning-date="snapshotDetail.project.planning_date"
-      :stage="editingStage" :submitting="publishing" :global-streak-enabled="recovery?.accountGame?.global_streak.enabled ?? true"
-      :game-mode-enabled="!!recovery?.accountGame" :api-error="failed ? t('Не удалось сохранить изменения.') : null"
+      :stage="editingStage" :submitting="publishing" :global-streak-enabled="streakEnabled && (recovery?.accountGame?.global_streak.enabled ?? true)"
+      :game-mode-enabled="gameEnabled && !!recovery?.accountGame" :api-error="failed ? t('Не удалось сохранить изменения.') : null"
       @close="stageDraft = null" @submit="publishStage" />
     <article v-if="!busy && !resource && result && !inlineDocument && !canEditMap && !editing && !gameOnly && !detail" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
       <h3>{{ result.metadata.name }}</h3>
@@ -889,7 +891,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             </nav>
           </ProjectOverview>
           <p v-if="result?.empty" class="cloud-reader__notice" data-testid="cloud-project-empty">{{ emptyProject[locale.language] }}</p>
-          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="!!recovery.accountGame?.global_streak.enabled" :busy="progressSaving || publishing"
+          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="streakEnabled && !!recovery.accountGame?.global_streak.enabled" :busy="progressSaving || publishing"
             :stage-sort="preferences?.snapshot.value?.values.frontend_stage_sort" @sort="saveStageSort"
             :allow-complete="!!result?.planHead && canEditPlan && writable.stage" @complete="changeStatus('завершен', $event.id)"
             :allow-reorder="writable.stage && !!result?.planHead && !!result.structure?.order"
@@ -922,7 +924,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         </nav>
         <div :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
           :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
-          <BrowserAccountGameRead :day="planningDay" v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
+          <BrowserAccountGameRead :hide-streak="!streakEnabled" :day="planningDay" v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :interactive-inventory="!!(gameWritable && result?.game && !showProject)" />
           <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>

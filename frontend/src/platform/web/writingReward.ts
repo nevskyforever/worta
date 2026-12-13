@@ -9,7 +9,7 @@ import { encryptAccountObject } from '@/crypto/accountObjectCrypto'
 import type { AccountPushItem, V3MetadataPushItem } from '@/api/encryptedSyncV3'
 import type { BrowserCloudProjectRead } from './cloudRead'
 
-export async function planWriting(read: BrowserCloudProjectRead, progress: ProgressEvent) {
+export async function planWriting(read: BrowserCloudProjectRead, progress: ProgressEvent, trackGlobalStreak = true) {
   const account = read.game
   const fact = progress.entries[0]
   if (!account || !fact || Number(fact.delta) <= 0 || !['genesis','append'].includes(progress.header.operation)) return
@@ -54,7 +54,7 @@ export async function planWriting(read: BrowserCloudProjectRead, progress: Progr
   const credits = [credit]
   let state = transitionGame(credit, account.state, source) as AccountGameBase
   const entries = read.progress?.find(chain => chain.stage_id === stage_id)?.entries ?? []
-  const growth = settings && 'streak' in owner && streakGrowth(settings, fact, priorDayProgress(entries, fact.writing_day), owner.streak, state)
+  const growth = trackGlobalStreak && settings && 'streak' in owner && streakGrowth(settings, fact, priorDayProgress(entries, fact.writing_day), owner.streak, state)
   if (growth) {
     const refs = [id]
     const streakId = await gameActionId(account_id, 'global_streak', [fact.writing_day, refs])
