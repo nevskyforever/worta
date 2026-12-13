@@ -1087,92 +1087,144 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       check()
       await declareMetadataReaderReady()
       check()
-      if (mode !== 3) await cutoverMetadataTransport()
-      check()
-      await retry()
-      check()
+      if (mode !== 3) {
+        await cutoverMetadataTransport()
+        check()
+        await retry()
+        check()
+      }
       ids = selected().filter(p => p.mode !== 'import_remote').map(p => p.projectId)
       count = ids.length
-      // Publish names first so a failure in one content type cannot hide other projects.
+      // Capture independent owners first. A cycle already drains the entire account.
+      // Only verified metadata and structure may unlock dependent captures.
+      const captured = new Set<string>()
       for (const [index, id] of ids.entries()) await attempt(async () => {
         phase('Параметры проекта', index + 1, index)
         check(id)
         await inspectProjectMetadata(id)
         check(id)
         const state = metadataAuthority.value[id]?.state
-        if (state === 'local_legacy_only' || state === 'local_candidate_ready') await beginMetadataMigration(id)
+        if (state === 'local_legacy_only' || state === 'local_candidate_ready') {
+          await runtime.beginProjectMetadataMigration(id)
+          captured.add(id)
+        }
+      })
+      if (captured.size) { check(); await retry() }
+      const structural = new Set<string>()
+      for (const [index, id] of ids.entries()) await attempt(async () => {
+        check(id)
+        if (captured.has(id)) await inspectProjectMetadata(id)
         check(id)
         const view = metadataAuthority.value[id]
         if (view?.state === 'local_matches_authenticated' && view.head_event_id && view.local) {
           await adoptMetadata(id, view.head_event_id, view.local)
         }
-        if (metadataAuthority.value[id]?.state !== 'active') incompleteSync.value = true
+        check(id)
+        if (metadataAuthority.value[id]?.state !== 'active') { incompleteSync.value = true; return }
+        phase('Этапы', index + 1, count + index)
+        await inspectStructure(id)
+        check(id)
+        if (structuralAuthority.value[id]?.state === 'structural_local') {
+          await runtime.beginStageMigration(id)
+          structural.add(id)
+        } else if (['publication_pending', 'published_self_echo_pending', 'candidate_captured']
+          .includes(structuralAuthority.value[id]?.state ?? '')) structural.add(id)
       })
-      for (const [index, id] of ids.entries()) {
-        const base = count + index * 6
-        if (metadataAuthority.value[id]?.state !== 'active') continue
-        await attempt(async () => {
+      for (let pass = 0; pass < 12 && structural.size; pass++) {
+        check()
+        await retry()
+        check()
+        for (const id of structural) {
           check(id)
-          phase('Этапы', index + 1, base)
           await inspectStructure(id)
-          check(id)
-          if (structuralAuthority.value[id]?.state === 'structural_local') await beginStructure(id)
-          for (let pass = 0; pass < 12 && ['publication_pending', 'published_self_echo_pending', 'candidate_captured']
-            .includes(structuralAuthority.value[id]?.state ?? ''); pass++) {
-            check(id)
-            await retry()
-            check(id)
-            if (status.value === 'blocked' || status.value === 'retryable_error') { incompleteSync.value = true; break }
-            await inspectStructure(id)
-          }
-        })
+          if (!['publication_pending', 'published_self_echo_pending', 'candidate_captured']
+            .includes(structuralAuthority.value[id]?.state ?? '')) structural.delete(id)
+        }
+        if (status.value === 'blocked' || status.value === 'retryable_error') break
+      }
+      const covers = new Set<string>()
+      let pending = status.value === 'remaining_work'
+      for (const [index, id] of ids.entries()) {
+        const base = count * 2 + index * 5 - 1
+        if (metadataAuthority.value[id]?.state !== 'active' || structuralAuthority.value[id]?.state !== 'active') {
+          incompleteSync.value = true
+          continue
+        }
         await attempt(async () => {
           check(id)
           phase('Обложка', index + 1, base + 1)
           await inspectCover(id)
           check(id)
           const cover = coverAuthority.value[id]
-          if (cover?.has_local_cover && !cover.active && !cover.pending) await beginCover(id)
+          if (cover?.pending || (cover?.has_local_cover && !cover.active)) {
+            covers.add(id)
+            if (!cover.pending) await runtime.beginCoverMigration!(id)
+            pending = true
+          }
         })
         for (const [label, offset, inspect, view, begin] of [
-          ['Прогресс', 2, inspectProgress, progressAuthority, beginProgress],
-          ['Тексты', 3, inspectDocuments, documentAuthority, beginDocuments],
-          ['Карты', 4, inspectMaps, mapAuthority, beginMaps],
+          ['Прогресс', 2, inspectProgress, progressAuthority, runtime.beginProgressMigration],
+          ['Тексты', 3, inspectDocuments, documentAuthority, runtime.beginDocumentMigration],
+          ['Карты', 4, inspectMaps, mapAuthority, runtime.beginMapMigration],
         ] as const) await attempt(async () => {
           check(id)
           phase(label, index + 1, base + offset)
           await inspect(id)
           check(id)
-          if (view.value[id]?.owners.some(owner => owner.state === 'local')) await begin(id)
+          if (view.value[id]?.owners.some(owner => owner.state === 'local')) {
+            if (!begin) throw new Error('migration_runtime_unavailable')
+            const capture: (projectId: string) => Promise<unknown> = begin
+            await capture.call(runtime, id)
+            pending = true
+          }
         })
         await attempt(async () => {
           check(id)
           phase('Заметки', index + 1, base + 5)
           await inspectNotes(id)
           check(id)
-          if (noteAuthority.value[id]?.state === 'content_local') await beginNotes(id)
+          if (noteAuthority.value[id]?.state === 'content_local') { await runtime.beginNoteMigration!(id); pending = true }
         })
       }
       await attempt(async () => {
         phase('Список проектов', 0, count * 7)
         await inspectCatalog()
         check()
-        if (catalogAuthority.value?.state === 'catalog_local') await beginCatalog()
+        if (catalogAuthority.value?.state === 'catalog_local') { await runtime.beginCatalogMigration!(); pending = true }
       })
       await attempt(async () => {
         phase('Синхронизация игрового прогресса', 0, count * 7 + 1)
         await inspectGame()
         check()
-        if (!gameAuthority.value?.owners.length || gameAuthority.value.owners.some(o => o.state === 'local')) await beginGame()
+        if (!gameAuthority.value?.owners.length || gameAuthority.value.owners.some(o => o.state === 'local')) { await runtime.beginGameMigration!(); pending = true }
       })
       check()
       phase('Подтверждение', 0, count * 7 + 2)
-      await retry()
-      check()
-      for (let pass = 0; pass < 12 && status.value === 'remaining_work'; pass++) {
+      // Native cover transfers take at most two projects per cycle. Continue
+      // while the queue shrinks, without spinning on an invalid source.
+      for (let pass = 0; pending && pass < 13; pass++) {
+        check()
         await retry()
         check()
+        const previous = covers.size
+        for (const id of covers) await attempt(async () => {
+          check(id)
+          await inspectCover(id)
+          const cover = coverAuthority.value[id]
+          if (cover?.active && !cover.pending) covers.delete(id)
+        })
+        pending = status.value === 'remaining_work'
+          || (status.value === 'completed' && covers.size > 0 && covers.size < previous)
       }
+      // Verify persisted self echoes after the shared cycles, including earlier interrupted runs.
+      for (const id of ids) await attempt(async () => {
+        for (const inspect of [inspectCover, inspectProgress, inspectDocuments, inspectMaps, inspectNotes]) {
+          check(id)
+          await inspect(id)
+        }
+      })
+      await attempt(inspectCatalog)
+      await attempt(inspectGame)
       if (runtime.notificationHistory) await attempt(async () => {
         phase('Уведомления', 0, count * 7 + 3)
         const result = await desktopNotifications(notificationHistory)(new AbortController().signal, [], true)
@@ -1185,8 +1237,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         || ['error', 'conflict'].includes(preferenceState.value)) incompleteSync.value = true
       for (const id of ids) {
         const cover = coverAuthority.value[id]
-        if (structuralAuthority.value[id]?.state !== 'active' || noteAuthority.value[id]?.state !== 'active'
-          || (cover?.has_local_cover && !cover.active) || documentAuthority.value[id]?.blocker
+        const notes = noteAuthority.value[id]
+        const emptyNotes = notes?.state === 'candidate_captured' && notes.candidates.length === 0
+        if (structuralAuthority.value[id]?.state !== 'active' || (!emptyNotes && notes?.state !== 'active')
+          || cover?.pending || cover?.blockers?.length || (cover?.has_local_cover && !cover.active) || documentAuthority.value[id]?.blocker
           || [progressAuthority, documentAuthority, mapAuthority].some(group =>
             group.value[id]?.owners.some(o => o.state !== 'active'))) incompleteSync.value = true
       }

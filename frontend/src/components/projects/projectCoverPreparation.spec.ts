@@ -11,6 +11,15 @@ describe('project cover preparation', () => {
     vi.restoreAllMocks()
   })
 
+  it('decodes stored JPEGs locally even when connect-src blocks data URLs', async () => {
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError())
+    try {
+      expect(await projectCoverDataUrlToBytes('data:image/jpeg;base64,/9j/2Q==')).toEqual(new Uint8Array([255,216,255,217]))
+      await expect(projectCoverDataUrlToBytes('data:image/jpeg;base64,' + 'A'.repeat(MAX_COVER_PREPARED_BYTES * 2))).rejects.toThrow(RangeError)
+      expect(fetcher).not.toHaveBeenCalled()
+    } finally { fetcher.mockRestore() }
+  })
+
   it('rejects malformed and unsupported stored data URLs', async () => {
     await expect(projectCoverDataUrlToBytes('data:image/png;base64,AA==')).rejects.toThrow(TypeError)
     await expect(projectCoverDataUrlToBytes('not-a-data-url')).rejects.toThrow(TypeError)

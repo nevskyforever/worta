@@ -162,6 +162,45 @@ describe('desktop cloud session owner', () => {
     expect(store.status).toBe('completed')
   })
 
+  it('shares one confirmation cycle across independent project captures', async () => {
+    const { instance, store } = await noteSetup()
+    vi.mocked(instance.metadataTransportMode).mockResolvedValue(3)
+    vi.mocked(instance.projectMetadataAuthority).mockResolvedValue({state:'active'} as never)
+    vi.mocked(instance.projectStructuralAuthority).mockResolvedValue({state:'active'} as never)
+    const authority = () => vi.fn().mockResolvedValueOnce({owners:[{state:'local'}]}).mockResolvedValue({owners:[{state:'active'}]})
+    const capture = vi.fn()
+    Object.assign(instance, {
+      projectCoverAuthority: async () => ({active:true}), projectProgressAuthority: authority(),
+      projectDocumentAuthority: authority(), projectMapAuthority: authority(),
+      beginProgressMigration: capture, beginDocumentMigration: capture, beginMapMigration: capture,
+      projectNoteAuthority: async () => ({state:'candidate_captured', candidates:[]}),
+      catalogAuthority: async () => ({state:'active'}), gameAuthority: async () => ({owners:[{state:'active'}]}),
+    })
+    await store.syncAll()
+    expect(capture.mock.calls).toEqual([[PROJECT],[PROJECT],[PROJECT]])
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.incompleteSync).toBe(false)
+  })
+
+  it('stops retrying an unchanged cover queue and reports incomplete work', async () => {
+    const { instance, store } = await noteSetup()
+    vi.mocked(instance.metadataTransportMode).mockResolvedValue(3)
+    vi.mocked(instance.projectMetadataAuthority).mockResolvedValue({state:'active'} as never)
+    vi.mocked(instance.projectStructuralAuthority).mockResolvedValue({state:'active'} as never)
+    const empty = async () => ({ owners: [] })
+    Object.assign(instance, {
+      projectCoverAuthority: async () => ({active:false, has_local_cover:true, pending:{state:'captured', blocker:'cover_source_invalid'}}),
+      projectProgressAuthority: empty, projectDocumentAuthority: empty, projectMapAuthority: empty,
+      projectNoteAuthority: async () => ({state:'active'}), catalogAuthority: async () => ({state:'active'}),
+      gameAuthority: async () => ({owners:[{state:'active'}]}),
+    })
+    await store.syncAll()
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.incompleteSync).toBe(true)
+    expect(store.status).toBe('remaining_work')
+    expect(store.syncingAll).toBe(false)
+  })
+
   it('keeps projects local when the server refuses transport cutover', async () => {
     const { instance, store } = await noteSetup()
     vi.mocked(instance.metadataTransportMode).mockResolvedValue(2)

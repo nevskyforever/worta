@@ -75,9 +75,9 @@ export class ContentNoteRuntime extends ContentNoteReader {
     const pending=await invoke<Pending[]>('list_pending_content_notes',{scope,sealed:true});this.assertCurrent(context)
     for(const item of pending){
       const original=new Uint8Array(item.frame),event=unframeContentNote(original),h=event.event.header
-      if(!item.nonce||!item.ciphertext||event.device_id!==deviceId||event.account_id!==scope.canonical_user_id)throw new Error('content_note_scope_mismatch')
+      if(!item.nonce||!item.ciphertext||h.event_id!==item.event_id||event.device_id!==deviceId||event.account_id!==scope.canonical_user_id)throw new Error('content_note_scope_mismatch')
       try{
-        const response=await this.auth.authorized(token=>encryptedSyncV3Api.pushMetadata(token,deviceId,[{event:{event_id:h.event_id,project_id:h.project_id,entity_id:h.entity_id,entity_type:'note',operation:'event',revision:h.revision,updated_at:h.updated_at,deleted_at:null},object:{crypto_version:1,aad_version:1,nonce:new Uint8Array(item.nonce!),ciphertext:new Uint8Array(item.ciphertext!)}}]));this.assertCurrent(context)
+        const response=await this.auth.authorized(token=>encryptedSyncV3Api.pushNotes(token,deviceId,[{event:{event_id:h.event_id,project_id:h.project_id,entity_id:h.entity_id,entity_type:'note',operation:'event',revision:h.revision,updated_at:h.updated_at,deleted_at:null},object:{crypto_version:1,aad_version:1,nonce:new Uint8Array(item.nonce!),ciphertext:new Uint8Array(item.ciphertext!)}}]));this.assertCurrent(context)
         const receipt=response.value.results[0]!
         await invoke('receipt_content_note',{scope,eventId:h.event_id,serverSequence:receipt.server_sequence,duplicate:receipt.duplicate})
       }finally{original.fill(0)}

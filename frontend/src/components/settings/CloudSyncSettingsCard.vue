@@ -37,12 +37,12 @@ const currentProject = computed(() => {
   return cloud.syncProgress.projectName || t('Проект')
 })
 const activity = computed(() => {
-  if (cloud.syncingAll) return t(cloud.syncProgress.phase)
+  if (cloud.syncingAll && cloud.syncProgress.phase !== 'Подтверждение') return t(cloud.syncProgress.phase)
   const resource = syncActivity.value.stage.split('_')[1]
   const labels: Record<string, string> = { notes: 'Заметки', content: 'Заметки', metadata: 'Параметры проекта',
     structure: 'Этапы', catalog: 'Список проектов', maps: 'Карты', game: 'Синхронизация игрового прогресса',
     progress: 'Прогресс', documents: 'Тексты' }
-  return t(labels[resource ?? ''] ?? 'Синхронизация')
+  return t(labels[resource ?? ''] ?? (cloud.syncingAll ? cloud.syncProgress.phase : 'Синхронизация'))
 })
 const accountUsername = ref('')
 const accountPassword = ref('')

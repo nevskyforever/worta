@@ -50,10 +50,23 @@ describe('explicit production codec8 writer',()=>{
   expect(seal.frame).toEqual(frame);expect(seal.envelope.crypto_version).toBe(1);expect(seal.envelope.aad_version).toBe(1)
   expect(vi.mocked(invoke).mock.calls.every(c=>c[0]!=='receipt_content_note')).toBe(true)
  })
+ it('uploads content notes through the real note encoder and verifies the receipt',async()=>{
+  const {runtime}=await setup();const event=structuredClone(fixture.examples[0]!.event) as ContentNoteEvent
+  vi.mocked(invoke).mockImplementation(async(command)=>command==='list_pending_content_notes'?[{event_id:event.event.header.event_id,frame:[...frameContentNote(event)],nonce:Array(24).fill(1),ciphertext:Array(32).fill(2)}]:undefined)
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+    protocol_version:3, encrypted_sync_version:3, current_cursor:5,
+    results:[{event_id:event.event.header.event_id,server_sequence:5,duplicate:true}],
+  }))
+  expect(await runtime.uploadNotes('a',DEVICE)).toBe(1)
+  expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body)).items[0].event).toMatchObject({
+    entity_type:'note',operation:'event',event_id:event.event.header.event_id,
+  })
+  expect(invoke).toHaveBeenCalledWith('receipt_content_note',expect.objectContaining({duplicate:true,serverSequence:5}))
+ })
  it('lost upload response retries the same descriptor and encrypted pair',async()=>{
   const {runtime}=await setup();const event=structuredClone(fixture.examples[0]!.event) as ContentNoteEvent
   vi.mocked(invoke).mockImplementation(async(command)=>command==='list_pending_content_notes'?[{event_id:event.event.header.event_id,frame:[...frameContentNote(event)],nonce:Array(24).fill(1),ciphertext:Array(32).fill(2)}]:undefined)
-  const push=vi.spyOn(encryptedSyncV3Api,'pushMetadata').mockRejectedValueOnce(new Error('lost_response')).mockResolvedValueOnce({protocol_version:3,encrypted_sync_version:3,results:[{event_id:event.event.header.event_id,server_sequence:5,duplicate:true}],current_cursor:5})
+  const push=vi.spyOn(encryptedSyncV3Api,'pushNotes').mockRejectedValueOnce(new Error('lost_response')).mockResolvedValueOnce({protocol_version:3,encrypted_sync_version:3,results:[{event_id:event.event.header.event_id,server_sequence:5,duplicate:true}],current_cursor:5})
   await expect(runtime.uploadNotes('a',DEVICE)).rejects.toThrow('lost_response')
   expect(vi.mocked(invoke).mock.calls.every(c=>c[0]!=='receipt_content_note')).toBe(true)
   expect(await runtime.uploadNotes('a',DEVICE)).toBe(1)

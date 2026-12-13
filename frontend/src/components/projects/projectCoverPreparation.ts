@@ -48,9 +48,10 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
 
 export async function projectCoverDataUrlToBytes(value: string): Promise<Uint8Array> {
   if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new TypeError('Invalid project cover Data URL.')
-  const response = await fetch(value)
-  if (!response.ok) throw new TypeError('Invalid project cover Data URL.')
-  const bytes = new Uint8Array(await response.arrayBuffer())
+  // A data URL is already local. Fetching it is blocked by Desktop connect-src.
+  const encoded = value.slice(value.indexOf(',') + 1)
+  if (encoded.length > Math.ceil(MAX_COVER_PREPARED_BYTES / 3) * 4) throw new RangeError('Project cover exceeds 2 MiB.')
+  const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
   if (bytes.byteLength > MAX_COVER_PREPARED_BYTES) throw new RangeError('Project cover exceeds 2 MiB.')
   return bytes
 }
