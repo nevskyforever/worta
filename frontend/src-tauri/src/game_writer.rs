@@ -1239,6 +1239,15 @@ mod tests {
                 .unwrap(),
             1
         );
+        let before = crate::game_transport::pending(&db, &scope, false).unwrap();
+        assert!(before.len() >= 2);
+        db.execute("UPDATE cloud_sync_project_bootstraps SET phase='paused',remote_state='active' WHERE project_id='P1'", []).unwrap();
+        let held = crate::game_transport::pending(&db, &scope, false).unwrap();
+        assert!(held.iter().all(|row| row["event"]["header"]["project_id"] != "P1"
+            && row["event"]["action"]["project_id"] != "P1"
+            && row["event"]["action"]["kind"] != "global_streak"));
+        db.execute("UPDATE cloud_sync_project_bootstraps SET phase='ready' WHERE project_id='P1'", []).unwrap();
+        assert_eq!(crate::game_transport::pending(&db, &scope, false).unwrap(), before);
         let initial: String = db
             .query_row("SELECT payload_json FROM game_state", [], |r| r.get(0))
             .unwrap();

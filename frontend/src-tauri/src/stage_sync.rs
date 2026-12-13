@@ -1092,7 +1092,7 @@ pub(crate) fn retry(db: &mut Connection, a: &str, limit: usize) -> Result<Vec<St
         return Err(Error::Invalid);
     }
     let rows = {
-        let mut q=db.prepare("SELECT e.canonical_frame,o.nonce,o.ciphertext FROM cloud_sync_structural_events e JOIN cloud_sync_event_objects o ON o.account_id=e.account_id AND o.event_id=e.event_id WHERE e.account_id=?1 AND e.state='orphan' ORDER BY e.retry_ordinal,e.event_id LIMIT ?2")?;
+        let mut q=db.prepare("SELECT e.canonical_frame,o.nonce,o.ciphertext FROM cloud_sync_structural_events e JOIN cloud_sync_event_objects o ON o.account_id=e.account_id AND o.event_id=e.event_id WHERE e.account_id=?1 AND e.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND e.state='orphan' ORDER BY e.retry_ordinal,e.event_id LIMIT ?2")?;
         let rows = q
             .query_map(params![a, limit as i64], |r| {
                 Ok((
@@ -1716,7 +1716,7 @@ pub(crate) fn pending_events(
     device: &str,
     sealed: bool,
 ) -> Result<Vec<Value>, Error> {
-    let mut q=db.prepare("SELECT e.canonical_frame,obj.nonce,obj.ciphertext FROM cloud_sync_structural_events e JOIN cloud_sync_outbox o ON o.account_id=e.account_id AND o.event_id=e.event_id LEFT JOIN cloud_sync_event_objects obj ON obj.account_id=e.account_id AND obj.event_id=e.event_id WHERE e.account_id=?1 AND o.device_id=?2 AND e.state=?3 AND o.lifecycle=?3 ORDER BY o.local_ordinal LIMIT 8")?;
+    let mut q=db.prepare("SELECT e.canonical_frame,obj.nonce,obj.ciphertext FROM cloud_sync_structural_events e JOIN cloud_sync_outbox o ON o.account_id=e.account_id AND o.event_id=e.event_id LEFT JOIN cloud_sync_event_objects obj ON obj.account_id=e.account_id AND obj.event_id=e.event_id WHERE e.account_id=?1 AND e.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND o.device_id=?2 AND e.state=?3 AND o.lifecycle=?3 ORDER BY o.local_ordinal LIMIT 8")?;
     let rows = q
         .query_map(
             params![a, device, if sealed { "sealed" } else { "unsealed" }],
@@ -1742,7 +1742,7 @@ pub(crate) fn received(
     if !(1..=32).contains(&limit) || after < 0 {
         return Err(Error::Invalid);
     }
-    let mut q=db.prepare("SELECT i.event_id,i.server_sequence,i.device_id,i.project_id,i.entity_id,i.entity_type,i.sync_revision,i.updated_at,i.deleted_at,i.operation,o.crypto_version,o.aad_version,o.nonce,o.ciphertext FROM cloud_sync_inbox i JOIN cloud_sync_event_objects o ON o.account_id=i.account_id AND o.event_id=i.event_id WHERE i.account_id=?1 AND i.entity_type IN ('stage','stage_order') AND i.state IN ('received','orphan') AND i.server_sequence>?3 ORDER BY i.server_sequence LIMIT ?2")?;
+    let mut q=db.prepare("SELECT i.event_id,i.server_sequence,i.device_id,i.project_id,i.entity_id,i.entity_type,i.sync_revision,i.updated_at,i.deleted_at,i.operation,o.crypto_version,o.aad_version,o.nonce,o.ciphertext FROM cloud_sync_inbox i JOIN cloud_sync_event_objects o ON o.account_id=i.account_id AND o.event_id=i.event_id WHERE i.account_id=?1 AND i.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND i.entity_type IN ('stage','stage_order') AND i.state IN ('received','orphan') AND i.server_sequence>?3 ORDER BY i.server_sequence LIMIT ?2")?;
     let rows=q.query_map(params![a,limit,after],|r|Ok(json!({"event_id":r.get::<_,String>(0)?,"server_sequence":r.get::<_,i64>(1)?,"source_device_id":r.get::<_,String>(2)?,"project_id":r.get::<_,String>(3)?,"entity_id":r.get::<_,String>(4)?,"entity_type":r.get::<_,String>(5)?,"revision":r.get::<_,i64>(6)?,"updated_at":r.get::<_,String>(7)?,"deleted_at":r.get::<_,Option<String>>(8)?,"operation":r.get::<_,String>(9)?,"crypto_version":r.get::<_,i64>(10)?,"aad_version":r.get::<_,i64>(11)?,"nonce":r.get::<_,Vec<u8>>(12)?,"ciphertext":r.get::<_,Vec<u8>>(13)?})))?.collect::<Result<Vec<_>,_>>()?;
     Ok(rows)
 }

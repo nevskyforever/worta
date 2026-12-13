@@ -149,7 +149,7 @@ fn pending_owner(db: &Connection, a: &str, p: &str, id: &str) -> Result<bool> {
 }
 
 pub(crate) fn pending(db: &Connection, a: &str, device: &str, sealed: bool) -> Result<Vec<Value>> {
-    let mut q=db.prepare("SELECT e.canonical_frame,o.nonce,o.ciphertext FROM cloud_document_events e JOIN cloud_sync_outbox b ON b.account_id=e.account_id AND b.event_id=e.event_id LEFT JOIN cloud_sync_event_objects o ON o.account_id=e.account_id AND o.event_id=e.event_id WHERE e.account_id=?1 AND b.device_id=?2 AND e.state IN ('unsealed','sealed') AND b.lifecycle IN ('unsealed','sealed','accepted') AND (?3=0 AND o.event_id IS NULL OR ?3=1 AND o.event_id IS NOT NULL) ORDER BY e.retry_ordinal,b.local_ordinal LIMIT 8")?;
+    let mut q=db.prepare("SELECT e.canonical_frame,o.nonce,o.ciphertext FROM cloud_document_events e JOIN cloud_sync_outbox b ON b.account_id=e.account_id AND b.event_id=e.event_id LEFT JOIN cloud_sync_event_objects o ON o.account_id=e.account_id AND o.event_id=e.event_id WHERE e.account_id=?1 AND e.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND b.device_id=?2 AND e.state IN ('unsealed','sealed') AND b.lifecycle IN ('unsealed','sealed','accepted') AND (?3=0 AND o.event_id IS NULL OR ?3=1 AND o.event_id IS NOT NULL) ORDER BY e.retry_ordinal,b.local_ordinal LIMIT 8")?;
     let items = q
         .query_map(params![a, device, sealed], |r| {
             Ok((
@@ -584,7 +584,7 @@ pub(crate) fn normal(
 }
 pub(crate) fn advance(db: &mut Connection, a: &str, now: &str) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let ids=rows(&tx,"SELECT entity_id FROM cloud_document_local_drafts WHERE account_id=?1 ORDER BY updated_at,entity_id LIMIT 8",[a])?;
+    let ids=rows(&tx,"SELECT entity_id FROM cloud_document_local_drafts WHERE account_id=?1 AND project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') ORDER BY updated_at,entity_id LIMIT 8",[a])?;
     for id in ids {
         let(p,raw):(String,String)=tx.query_row("SELECT project_id,snapshot_json FROM cloud_document_local_drafts WHERE account_id=?1 AND entity_id=?2",params![a,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
         if pending_owner(&tx, a, &p, &id)? {
@@ -833,7 +833,7 @@ pub(crate) fn received(db: &Connection, a: &str, after: i64, limit: i64) -> Resu
         return fail("invalid_document_page");
     }
     let tx = db.unchecked_transaction()?;
-    let mut q=tx.prepare("SELECT i.event_id,i.server_sequence,i.device_id,i.project_id,i.entity_id,i.sync_revision,i.updated_at,o.nonce,o.ciphertext FROM cloud_sync_inbox i JOIN cloud_sync_event_objects o ON o.account_id=i.account_id AND o.event_id=i.event_id LEFT JOIN cloud_game_reader_visits v ON v.account_id=i.account_id AND v.event_id=i.event_id WHERE i.account_id=?1 AND i.entity_type='document' AND i.operation='event' AND i.state IN ('received','orphan') AND i.server_sequence>?2 ORDER BY COALESCE(v.ordinal,0),i.server_sequence LIMIT ?3")?;
+    let mut q=tx.prepare("SELECT i.event_id,i.server_sequence,i.device_id,i.project_id,i.entity_id,i.sync_revision,i.updated_at,o.nonce,o.ciphertext FROM cloud_sync_inbox i JOIN cloud_sync_event_objects o ON o.account_id=i.account_id AND o.event_id=i.event_id LEFT JOIN cloud_game_reader_visits v ON v.account_id=i.account_id AND v.event_id=i.event_id WHERE i.account_id=?1 AND i.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND i.entity_type='document' AND i.operation='event' AND i.state IN ('received','orphan') AND i.server_sequence>?2 ORDER BY COALESCE(v.ordinal,0),i.server_sequence LIMIT ?3")?;
     let mut rows=q.query_map(params![a,after,limit],|r|Ok(json!({"event_id":r.get::<_,String>(0)?,"server_sequence":r.get::<_,i64>(1)?,"source_device_id":r.get::<_,String>(2)?,"project_id":r.get::<_,String>(3)?,"entity_id":r.get::<_,String>(4)?,"revision":r.get::<_,i64>(5)?,"updated_at":r.get::<_,String>(6)?,"nonce":r.get::<_,Vec<u8>>(7)?,"ciphertext":r.get::<_,Vec<u8>>(8)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;
     drop(q);
     rows.sort_by_key(|r| r["server_sequence"].as_i64().unwrap_or(0));

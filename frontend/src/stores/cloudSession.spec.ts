@@ -222,6 +222,30 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('keeps scheduled recovery for the other project and ignores writes to the paused one', async () => {
+    const { instance, store, repository } = await noteSetup()
+    const other = { ...bootstrapRecord(), project_id: 'other' }
+    vi.mocked(instance.reconcileProjects).mockResolvedValueOnce(registry({ local: [bootstrapRecord(), other] }))
+    await store.refreshProjects()
+    vi.useFakeTimers()
+    vi.mocked(instance.retry).mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
+    await expect(store.retry()).rejects.toBeDefined()
+    const mixed = registry({ local: [bootstrapRecord('paused'), other] })
+    vi.mocked(instance.setProjectPaused).mockResolvedValue(mixed)
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(mixed)
+    await store.pauseProject(PROJECT)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    bridge.invoke.mockResolvedValue({ id: 'n', content: 'saved' })
+    await repository.update({ projectId: PROJECT }, 'n', { content: 'local' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    await repository.update({ projectId: 'other' }, 'n', { content: 'shared' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    await store.dispose()
+  })
+
   it('cancels a recovery already waiting behind bootstrap when sync is paused', async () => {
     const { instance, store, connected } = await noteSetup()
     vi.useFakeTimers()

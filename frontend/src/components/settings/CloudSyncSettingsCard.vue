@@ -284,12 +284,12 @@ onBeforeUnmount(() => {
 
       <div class="cloud-sync-card__scope-note">
         <p>{{ t('Обмениваются поддерживаемые заметки проекта. Подключение настроек и этапов выполняется отдельно. Тексты, карты и остальные данные пока не передаются.') }}</p>
-        <p>{{ t('Если один облачный проект приостановлен, требует проверки или ещё не импортирован, обмен изменениями аккаунта временно остановлен.') }}</p>
+        <p>{{ t('Пауза действует только на выбранный проект. Остальные подключённые проекты продолжают синхронизироваться.') }}</p>
       </div>
 
       <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects" :capacity="cloud.projectCapacity"
         :error="localError || (cloud.errorMessage && t(cloud.errorMessage))"
-        :warning="t('Если один облачный проект приостановлен, требует проверки или ещё не импортирован, обмен изменениями аккаунта временно остановлен.')"
+        :warning="t('Пауза действует только на выбранный проект. Остальные подключённые проекты продолжают синхронизироваться.')"
         @open="!cloud.busy && !cloud.registryRequests && cloud.status !== 'syncing' && refreshProjects()" @import="requestImport" @close="clearProjectConfirmations"
         :empty-message="t('Локальных и облачных проектов для подключения пока нет.')" v-slot="{ project }">
           <FriendlyStatus domain="project" :code="project.status" subsystem="projects" />
@@ -316,13 +316,15 @@ onBeforeUnmount(() => {
           <div v-else-if="['registering', 'preparing_initial_notes', 'uploading_initial_notes', 'completing_registration', 'pulling_remote_notes', 'remaining_work'].includes(project.status)" class="cloud-sync-card__actions">
             <button class="nf-button" type="button" :disabled="cloud.busy" @click="resumeProject(project.projectId)">{{ t('Безопасно продолжить') }}</button>
           </div>
-          <MapAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
-<ProgressAuthorityPanel v-if="project.status !== 'local_only'" :project-id="project.projectId" />
-<DocumentAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
-          <ContentNoteAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
-          <StageStructuralAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
-          <ProjectCoverAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
-          <ProjectMetadataAuthorityPanel v-if="project.origin !== 'remote' && project.status !== 'local_only'" :project-id="project.projectId" />
+          <template v-if="project.status !== 'paused' && project.status !== 'local_only'">
+            <MapAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
+            <ProgressAuthorityPanel :project-id="project.projectId" />
+            <DocumentAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
+            <ContentNoteAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
+            <StageStructuralAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
+            <ProjectCoverAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
+            <ProjectMetadataAuthorityPanel v-if="project.origin !== 'remote'" :project-id="project.projectId" />
+          </template>
       </CloudProjectList>
     </template>
     <div v-else-if="cloud.authenticated" class="cloud-sync-card__actions">

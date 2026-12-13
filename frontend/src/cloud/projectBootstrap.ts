@@ -91,23 +91,30 @@ export class CloudProjectBootstrapCoordinator {
         reasons.push(`lineage_conflict:${project.project_id}`)
       } else if (match.device_id !== identity.deviceId) {
         reasons.push(`local_device_conflict:${project.project_id}`)
-      } else if (match.phase === 'paused' || match.phase === 'blocked') {
+      } else if (match.phase === 'paused' && match.remote_state !== 'active') {
+        reasons.push(`binding_not_ready:${project.project_id}`)
+      } else if (match.phase === 'blocked') {
         reasons.push(`${match.phase}:${project.project_id}`)
       } else if (project.state !== 'active') {
         reasons.push(`initializing:${project.project_id}`)
-      } else if (!['captured', 'completing', 'ready'].includes(match.phase)) {
+      } else if (!['captured', 'completing', 'ready', 'paused'].includes(match.phase)) {
         reasons.push(`binding_not_ready:${project.project_id}`)
       }
     }
     for (const project of local) {
       if (!remoteByProject.has(project.project_id)) reasons.push(`missing_remote_registration:${project.project_id}`)
     }
+    // Paused bindings still have verified lineage. SQLite keeps their inbound
+    // events pending and excludes their work before each bounded page.
+    if (local.length && local.every(project => project.phase === 'paused')) {
+      for (const project of local) reasons.push(`paused:${project.project_id}`)
+    }
     const cycleReasons = reasons.filter(reason => !reason.startsWith('initializing:'))
     const allRemoteActive = remoteResult.value.projects.every(project => project.state === 'active')
     const readyForCycle = cycleReasons.length === 0 && allRemoteActive
     return {
       readyForCycle,
-      readyForNormalCycle: readyForCycle && local.every(project => project.phase === 'ready'),
+      readyForNormalCycle: readyForCycle && local.every(project => project.phase === 'ready' || project.phase === 'paused'),
       reasons: [...new Set(reasons)], remote: remoteResult.value.projects, local,
       currentCursor: remoteResult.value.current_cursor,
     }

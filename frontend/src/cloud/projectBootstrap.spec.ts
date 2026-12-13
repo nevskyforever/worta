@@ -237,6 +237,28 @@ describe('safe cloud project bootstrap coordinator', () => {
     expect(cloudProjectsApi.completeBootstrap).toHaveBeenCalledTimes(1)
   })
 
+  it('runs active projects beside a paused binding without relaxing lineage checks', async () => {
+    const session = auth(); await session.login('user', 'password')
+    const second = { ...descriptor(), project_id: 'other', bootstrap_id: '123e4567-e89b-42d3-a456-426614174021' }
+    const list = vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({
+      projects: [descriptor(), second], current_cursor: 4,
+    })
+    const { repo } = repository([
+      { ...record('ready'), phase: 'paused' },
+      { ...record('ready'), project_id: second.project_id, bootstrap_id: second.bootstrap_id },
+    ])
+    const work = workers()
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repo, work)
+    expect(await coordinator.reconcile(IDENTITY)).toMatchObject({
+      readyForCycle: true, readyForNormalCycle: true, reasons: [],
+    })
+    await coordinator.runReadyCycle(IDENTITY)
+    expect(work.runOnce).toHaveBeenCalledTimes(1)
+    list.mockResolvedValue({ projects: [{ ...descriptor(), bootstrap_id: USER }, second], current_cursor: 4 })
+    await expect(coordinator.runReadyCycle(IDENTITY)).rejects.toBeInstanceOf(CloudProjectBootstrapBlockedError)
+    expect(work.runOnce).toHaveBeenCalledTimes(1)
+  })
+
   it('exposes read-only native preflight and durable pause/resume without starting a cycle', async () => {
     const session = auth(); await session.login('user', 'password')
     vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [descriptor('active')], current_cursor: 2 })

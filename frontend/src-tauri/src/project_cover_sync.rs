@@ -241,7 +241,7 @@ pub(crate) fn command(
             )?)
         }
         "projects" => {
-            let mut stmt=tx.prepare("SELECT project_id FROM cloud_cover_intents WHERE account_id=?1 AND device_id=?2 AND state IN ('captured','sealed','uploaded','blocked') ORDER BY created_at LIMIT 2")?;
+            let mut stmt=tx.prepare("SELECT project_id FROM cloud_cover_intents WHERE account_id=?1 AND project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND device_id=?2 AND state IN ('captured','sealed','uploaded','blocked') ORDER BY created_at LIMIT 2")?;
             let ids = stmt
                 .query_map(params![scope.account_id, scope.device_id], |r| {
                     r.get::<_, String>(0)

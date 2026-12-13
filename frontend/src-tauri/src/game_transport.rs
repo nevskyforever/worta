@@ -22,7 +22,30 @@ pub fn pending(
         &scope.device_id,
     )
     .map_err(|_| "game_scope_mismatch")?;
-    let mut q=db.prepare("SELECT canonical_frame,nonce,ciphertext FROM cloud_game_events WHERE account_id=?1 AND state IN ('unsealed','sealed') AND json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.header.device_id')=?2 AND ((?3=1 AND nonce IS NOT NULL) OR (?3=0 AND nonce IS NULL)) ORDER BY retry_ordinal,event_id LIMIT 8").map_err(sql)?;
+    // An account reward or streak can refer to project work. Keep it with
+    // its source even though the envelope itself has no project id.
+    let mut q = db.prepare(
+        "WITH paused AS (
+            SELECT project_id FROM cloud_sync_project_bootstraps
+            WHERE account_id=?1 AND phase='paused'
+         ), candidates AS (
+            SELECT *, CAST(substr(canonical_frame,21) AS TEXT) AS payload
+            FROM cloud_game_events WHERE account_id=?1 AND state IN ('unsealed','sealed')
+              AND ((?3=1 AND nonce IS NOT NULL) OR (?3=0 AND nonce IS NULL))
+         )
+         SELECT canonical_frame,nonce,ciphertext FROM candidates
+         WHERE json_extract(payload,'$.header.device_id')=?2
+           AND NOT EXISTS (
+             SELECT 1 FROM paused p WHERE p.project_id=candidates.project_id
+               OR p.project_id=json_extract(payload,'$.action.project_id')
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM json_each(payload,'$.action.project_action_ids') ref
+             JOIN cloud_game_events source ON source.account_id=?1 AND source.event_id=ref.value
+             JOIN paused p ON p.project_id=source.project_id
+           )
+         ORDER BY retry_ordinal,event_id LIMIT 8",
+    ).map_err(sql)?;
     let rows = q
         .query_map(params![scope.account_id, scope.device_id, sealed], |r| {
             Ok((

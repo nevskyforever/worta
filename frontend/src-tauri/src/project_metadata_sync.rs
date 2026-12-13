@@ -835,7 +835,7 @@ pub(crate) fn unsealed_genesis(
     account: &str,
     device: &str,
 ) -> Result<Vec<Value>, MetadataError> {
-    let mut statement=connection.prepare("SELECT e.event_id,e.project_id,e.bootstrap_id,e.payload_json,o.updated_at,e.operation,e.parent_event_ids_json,e.generation,e.revision FROM cloud_sync_metadata_events e JOIN cloud_sync_outbox o ON o.event_id=e.event_id WHERE e.account_id=?1 AND e.device_id=?2 AND e.state='unsealed' AND o.lifecycle='unsealed' AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_invalidated_decisions stale WHERE stale.account_id=e.account_id AND stale.event_id=e.event_id) ORDER BY o.local_ordinal LIMIT 8")?;
+    let mut statement=connection.prepare("SELECT e.event_id,e.project_id,e.bootstrap_id,e.payload_json,o.updated_at,e.operation,e.parent_event_ids_json,e.generation,e.revision FROM cloud_sync_metadata_events e JOIN cloud_sync_outbox o ON o.event_id=e.event_id WHERE e.account_id=?1 AND e.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND e.device_id=?2 AND e.state='unsealed' AND o.lifecycle='unsealed' AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_invalidated_decisions stale WHERE stale.account_id=e.account_id AND stale.event_id=e.event_id) ORDER BY o.local_ordinal LIMIT 8")?;
     let events: Result<Vec<Value>, MetadataError> = statement.query_map(params![account,device],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,i64>(7)?,r.get::<_,i64>(8)?)))?
         .map(|row| { let (event,project,bootstrap,payload,updated,operation,parents,generation,revision)=row?;
             let user:String=connection.query_row("SELECT canonical_user_id FROM cloud_account_bindings WHERE local_account_id=?1",[account],|r|r.get(0))?;
@@ -897,7 +897,7 @@ pub(crate) fn sealed_genesis(
     account: &str,
     device: &str,
 ) -> Result<Vec<MetadataUploadItem>, MetadataError> {
-    let mut statement=connection.prepare("SELECT e.event_id,e.project_id,e.revision,o.updated_at,obj.nonce,obj.ciphertext,CASE WHEN json_type(e.payload_json,'$.cover_reference') IS NULL THEN 1 ELSE 2 END FROM cloud_sync_metadata_events e JOIN cloud_sync_outbox o ON o.event_id=e.event_id JOIN cloud_sync_event_objects obj ON obj.account_id=e.account_id AND obj.event_id=e.event_id WHERE e.account_id=?1 AND e.device_id=?2 AND e.state='sealed' AND o.lifecycle='sealed' AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_invalidated_decisions stale WHERE stale.account_id=e.account_id AND stale.event_id=e.event_id) ORDER BY o.local_ordinal LIMIT 8")?;
+    let mut statement=connection.prepare("SELECT e.event_id,e.project_id,e.revision,o.updated_at,obj.nonce,obj.ciphertext,CASE WHEN json_type(e.payload_json,'$.cover_reference') IS NULL THEN 1 ELSE 2 END FROM cloud_sync_metadata_events e JOIN cloud_sync_outbox o ON o.event_id=e.event_id JOIN cloud_sync_event_objects obj ON obj.account_id=e.account_id AND obj.event_id=e.event_id WHERE e.account_id=?1 AND e.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND e.device_id=?2 AND e.state='sealed' AND o.lifecycle='sealed' AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_invalidated_decisions stale WHERE stale.account_id=e.account_id AND stale.event_id=e.event_id) ORDER BY o.local_ordinal LIMIT 8")?;
     let items = statement
         .query_map(params![account, device], |r| {
             Ok(MetadataUploadItem {
@@ -971,7 +971,7 @@ pub(crate) fn received_metadata(
         return Err(MetadataError::Invalid);
     }
     let tx = connection.unchecked_transaction()?;
-    let mut statement=tx.prepare("SELECT inbox.event_id,inbox.server_sequence,inbox.device_id,inbox.project_id,inbox.entity_id,inbox.sync_revision,inbox.updated_at,inbox.deleted_at,inbox.operation,obj.crypto_version,obj.aad_version,obj.nonce,obj.ciphertext FROM cloud_sync_inbox inbox JOIN cloud_sync_event_objects obj ON obj.account_id=inbox.account_id AND obj.event_id=inbox.event_id WHERE inbox.account_id=?1 AND inbox.entity_type='project_metadata' AND inbox.state IN ('received','orphan') AND inbox.server_sequence>?3 ORDER BY COALESCE((SELECT ordinal FROM cloud_game_reader_visits v WHERE v.account_id=inbox.account_id AND v.event_id=inbox.event_id),0),inbox.server_sequence LIMIT ?2")?;
+    let mut statement=tx.prepare("SELECT inbox.event_id,inbox.server_sequence,inbox.device_id,inbox.project_id,inbox.entity_id,inbox.sync_revision,inbox.updated_at,inbox.deleted_at,inbox.operation,obj.crypto_version,obj.aad_version,obj.nonce,obj.ciphertext FROM cloud_sync_inbox inbox JOIN cloud_sync_event_objects obj ON obj.account_id=inbox.account_id AND obj.event_id=inbox.event_id WHERE inbox.account_id=?1 AND inbox.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND inbox.entity_type='project_metadata' AND inbox.state IN ('received','orphan') AND inbox.server_sequence>?3 ORDER BY COALESCE((SELECT ordinal FROM cloud_game_reader_visits v WHERE v.account_id=inbox.account_id AND v.event_id=inbox.event_id),0),inbox.server_sequence LIMIT ?2")?;
     let mut items = statement
         .query_map(params![account, limit, after], |r| {
             Ok(MetadataInboxItem {

@@ -667,7 +667,7 @@ pub(crate) fn local_edit(
 }
 pub(crate) fn advance(db: &mut Connection, a: &str, now: &str) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut q=tx.prepare("SELECT d.project_id,m.stage_id,d.snapshot_json FROM cloud_map_local_drafts d JOIN cloud_map_migrations m ON m.account_id=d.account_id AND m.project_id=d.project_id AND m.entity_id=d.entity_id WHERE d.account_id=?1 AND m.lifecycle='active' ORDER BY d.updated_at LIMIT 8")?;
+    let mut q=tx.prepare("SELECT d.project_id,m.stage_id,d.snapshot_json FROM cloud_map_local_drafts d JOIN cloud_map_migrations m ON m.account_id=d.account_id AND m.project_id=d.project_id AND m.entity_id=d.entity_id WHERE d.account_id=?1 AND d.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND m.lifecycle='active' ORDER BY d.updated_at LIMIT 8")?;
     let drafts = q
         .query_map([a], |r| {
             Ok((
@@ -706,7 +706,7 @@ pub(crate) fn advance(db: &mut Connection, a: &str, now: &str) -> Result<()> {
     Ok(())
 }
 pub(crate) fn pending(db: &Connection, a: &str, device: &str, sealed: bool) -> Result<Vec<Value>> {
-    let mut q=db.prepare("SELECT e.canonical_frame,o.nonce,o.ciphertext FROM cloud_map_events e JOIN cloud_sync_outbox b ON b.account_id=e.account_id AND b.event_id=e.event_id LEFT JOIN cloud_sync_event_objects o ON o.account_id=e.account_id AND o.event_id=e.event_id WHERE e.account_id=?1 AND b.device_id=?2 AND e.state IN ('unsealed','sealed') AND b.lifecycle IN ('unsealed','sealed','accepted') AND (?3=0 AND o.event_id IS NULL OR ?3=1 AND o.event_id IS NOT NULL) ORDER BY e.retry_ordinal,b.local_ordinal LIMIT 8")?;
+    let mut q=db.prepare("SELECT e.canonical_frame,o.nonce,o.ciphertext FROM cloud_map_events e JOIN cloud_sync_outbox b ON b.account_id=e.account_id AND b.event_id=e.event_id LEFT JOIN cloud_sync_event_objects o ON o.account_id=e.account_id AND o.event_id=e.event_id WHERE e.account_id=?1 AND e.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND b.device_id=?2 AND e.state IN ('unsealed','sealed') AND b.lifecycle IN ('unsealed','sealed','accepted') AND (?3=0 AND o.event_id IS NULL OR ?3=1 AND o.event_id IS NOT NULL) ORDER BY e.retry_ordinal,b.local_ordinal LIMIT 8")?;
     let items = q
         .query_map(params![a, device, sealed], |r| {
             Ok((
@@ -919,7 +919,7 @@ pub(crate) fn received(db: &Connection, a: &str, after: i64, limit: i64) -> Resu
         return fail("invalid_map_page");
     }
     let tx = db.unchecked_transaction()?;
-    let mut q=tx.prepare("SELECT i.event_id,i.server_sequence,i.device_id,i.project_id,i.entity_id,i.sync_revision,i.updated_at,o.nonce,o.ciphertext FROM cloud_sync_inbox i JOIN cloud_sync_event_objects o ON o.account_id=i.account_id AND o.event_id=i.event_id LEFT JOIN cloud_game_reader_visits v ON v.account_id=i.account_id AND v.event_id=i.event_id WHERE i.account_id=?1 AND i.entity_type='map' AND i.operation='event' AND i.state IN ('received','orphan') AND i.server_sequence>?2 ORDER BY COALESCE(v.ordinal,0),i.server_sequence LIMIT ?3")?;
+    let mut q=tx.prepare("SELECT i.event_id,i.server_sequence,i.device_id,i.project_id,i.entity_id,i.sync_revision,i.updated_at,o.nonce,o.ciphertext FROM cloud_sync_inbox i JOIN cloud_sync_event_objects o ON o.account_id=i.account_id AND o.event_id=i.event_id LEFT JOIN cloud_game_reader_visits v ON v.account_id=i.account_id AND v.event_id=i.event_id WHERE i.account_id=?1 AND i.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND i.entity_type='map' AND i.operation='event' AND i.state IN ('received','orphan') AND i.server_sequence>?2 ORDER BY COALESCE(v.ordinal,0),i.server_sequence LIMIT ?3")?;
     let mut rows=q.query_map(params![a,after,limit],|r|Ok(json!({"event_id":r.get::<_,String>(0)?,"server_sequence":r.get::<_,i64>(1)?,"source_device_id":r.get::<_,String>(2)?,"project_id":r.get::<_,String>(3)?,"entity_id":r.get::<_,String>(4)?,"revision":r.get::<_,i64>(5)?,"updated_at":r.get::<_,String>(6)?,"nonce":r.get::<_,Vec<u8>>(7)?,"ciphertext":r.get::<_,Vec<u8>>(8)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;
     drop(q);
     rows.sort_by_key(|r| r["server_sequence"].as_i64().unwrap_or(0));

@@ -3606,7 +3606,7 @@ fn retry_stage_structural(scope: project_metadata_sync::MetadataScope) -> Result
     let mut db = metadata_connection(&scope)?;
     stage_sync::retry(&mut db, &scope.account_id, 8).map_err(|e| e.to_string())?;
     let projects = {
-        let mut q=db.prepare("SELECT project_id FROM cloud_sync_structural_migrations WHERE account_id=?1 UNION SELECT project_id FROM cloud_sync_structural_order_intents WHERE account_id=?1 LIMIT 32").map_err(|e|e.to_string())?;
+        let mut q=db.prepare("SELECT project_id FROM cloud_sync_structural_migrations WHERE account_id=?1 AND project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') UNION SELECT project_id FROM cloud_sync_structural_order_intents WHERE account_id=?1 AND project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') LIMIT 32").map_err(|e|e.to_string())?;
         let rows = q
             .query_map([&scope.account_id], |r| r.get::<_, String>(0))
             .map_err(|e| e.to_string())?

@@ -150,7 +150,7 @@ pub fn received(
     let mut q=tx.prepare("WITH incoming AS (
       SELECT i.event_id,i.server_sequence,i.device_id,i.project_id,i.entity_id,i.sync_revision,i.updated_at,o.nonce,o.ciphertext,'project' AS scope
       FROM cloud_sync_inbox i JOIN cloud_sync_event_objects o USING(account_id,event_id)
-      WHERE i.account_id=?1 AND i.entity_type='project_game' AND i.operation='event' AND i.state IN ('received','orphan')
+      WHERE i.account_id=?1 AND i.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND i.entity_type='project_game' AND i.operation='event' AND i.state IN ('received','orphan')
       UNION ALL
       SELECT event_id,server_sequence,device_id,NULL,entity_id,sync_revision,updated_at,nonce,ciphertext,'account'
       FROM cloud_sync_account_inbox WHERE account_id=?1 AND entity_type='account_game' AND operation='upsert'

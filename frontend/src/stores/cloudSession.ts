@@ -722,8 +722,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const epoch = lifecycleEpoch
     registryRequests.value++
     if (paused) {
-      stopRecovery()
       readyNoteProjects.delete(projectId)
+      if (!readyNoteProjects.size) stopRecovery()
     }
     try {
       const registry = await requireRuntime().setProjectPaused(projectId, paused)
@@ -910,6 +910,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   /** A normal saved cover starts one bounded cycle; it never captures a legacy source. */
   async function syncSavedCover(projectId: string): Promise<void> {
     if (!supported.value || !hasProvisionedKey.value || !canRunCycle.value
+      || projects.value.some(project => project.projectId === projectId && project.status === 'paused')
       || !['ready', 'syncing', 'completed', 'retryable_error', 'blocked', 'remaining_work'].includes(status.value)
       || !runtime?.projectCoverAuthority) return
     const epoch = lifecycleEpoch

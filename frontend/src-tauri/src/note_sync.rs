@@ -10440,6 +10440,7 @@ pub(crate) fn list_unsealed_note_sync_intents(
          JOIN cloud_sync_note_intents AS intent ON intent.event_id=event.event_id
          CROSS JOIN cursor
          WHERE event.entity_type='note' AND event.lifecycle='unsealed'
+           AND event.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=event.account_id AND phase='paused')
            AND NOT EXISTS(SELECT 1 FROM cloud_content_note_writer_events c WHERE c.event_id=event.event_id)
            AND (
                intent.seal_state='pending'
@@ -10576,6 +10577,7 @@ pub(crate) fn list_sealed_note_sync_outbox(
             "WITH eligible AS (
                 SELECT event.* FROM cloud_sync_outbox AS event
                 WHERE event.account_id=?1 AND event.entity_type='note' AND event.lifecycle='sealed'
+           AND event.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=event.account_id AND phase='paused')
                   AND NOT EXISTS(SELECT 1 FROM cloud_content_note_writer_events c WHERE c.event_id=event.event_id)
                   AND (event.next_attempt_at IS NULL OR event.next_attempt_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                   AND (event.parent_event_id IS NULL OR EXISTS (
@@ -10970,6 +10972,7 @@ pub(crate) fn list_unsealed_note_resolution_intents(
     let mut statement = connection.prepare(
         "SELECT resolution_event_id,account_id,device_id,project_id,entity_id,canonical_payload
          FROM cloud_sync_note_resolution_outbox WHERE account_id=?1 AND lifecycle='local_pending'
+           AND cloud_sync_note_resolution_outbox.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=cloud_sync_note_resolution_outbox.account_id AND phase='paused')
            AND NOT EXISTS(SELECT 1 FROM cloud_content_note_resolution_events c WHERE c.event_id=cloud_sync_note_resolution_outbox.resolution_event_id)
          ORDER BY applied_at,resolution_event_id LIMIT ?2",
     )?;
@@ -11144,6 +11147,7 @@ pub(crate) fn list_sealed_note_resolution_uploads(
          LEFT JOIN cloud_sync_event_objects AS object
            ON object.account_id=resolution.account_id AND object.event_id=resolution.resolution_event_id
          WHERE resolution.account_id=?1 AND resolution.device_id=?2 AND resolution.lifecycle='sealed_local'
+           AND resolution.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=resolution.account_id AND phase='paused')
            AND NOT EXISTS(SELECT 1 FROM cloud_content_note_resolution_events c WHERE c.event_id=resolution.resolution_event_id)
          ORDER BY resolution.applied_at,resolution.resolution_event_id LIMIT ?3"
     )?;
@@ -11655,6 +11659,7 @@ fn list_note_sync_inbox_items(
          LEFT JOIN cloud_game_reader_visits AS visits
            ON visits.account_id=inbox.account_id AND visits.event_id=inbox.event_id
          WHERE inbox.account_id=?1 AND inbox.entity_type='note' {predicate}
+           AND inbox.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=inbox.account_id AND phase='paused')
            AND (?2 IS NULL OR inbox.server_sequence>?2)
          ORDER BY CASE WHEN ?4 THEN COALESCE(visits.ordinal,0) ELSE 0 END,inbox.server_sequence ASC LIMIT ?3",
     );
@@ -16318,6 +16323,57 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    fn paused_project(db: &Connection, account: &str) -> CloudProjectBootstrapScopeCommand {
+        let token = "123e4567-e89b-42d3-a456-426614174088";
+        db.execute(
+            "INSERT INTO cloud_sync_project_bootstraps(project_id,account_id,device_id,bootstrap_id,mode,phase,remote_state,created_at,updated_at)
+             VALUES('p',?1,?2,?3,'upload_existing','paused','active','now','now')",
+            [account, DEVICE_ID, token],
+        ).unwrap();
+        CloudProjectBootstrapScopeCommand {
+            project_id: "p".into(),
+            account_id: account.into(),
+            device_id: DEVICE_ID.into(),
+            bootstrap_id: token.into(),
+        }
+    }
+
+    #[test]
+    fn paused_project_defers_apply_before_limit_without_advancing_ack() {
+        let mut db = database();
+        inbound_scope(&mut db);
+        let scope = paused_project(&db, "inbox-account");
+        let mut page = inbound_command();
+        let mut later = page.items[0].clone();
+        later.server_sequence = 2;
+        later.event_id = "123e4567-e89b-42d3-a456-426614174098".into();
+        page.items[0].project_id = "p".into();
+        page.items.push(later);
+        page.next_cursor = 2;
+        commit_note_sync_inbound_page(&mut db, &page).unwrap();
+        let listed = list_received_note_sync_inbox(&db, &received_list_command(1)).unwrap();
+        assert_eq!(listed[0].server_sequence, 2);
+        let ack = prepare_note_sync_ack(&mut db, &ack_prepare_command()).unwrap();
+        assert_eq!(ack.candidate_cursor, 0);
+        set_cloud_project_bootstrap_paused(&mut db, &scope, false).unwrap();
+        let resumed = list_received_note_sync_inbox(&db, &received_list_command(1)).unwrap();
+        assert_eq!(resumed[0].event_id, page.items[0].event_id);
+    }
+
+    #[test]
+    fn paused_project_retains_sealed_upload_while_another_project_runs() {
+        let mut db = database();
+        let paused = seal_persisted_intent(&mut db, "first", "one", 1);
+        let active = seal_persisted_intent(&mut db, "second", "two", 2);
+        db.execute("UPDATE cloud_sync_outbox SET project_id='other' WHERE event_id=?1", [&active.event_id]).unwrap();
+        let scope = paused_project(&db, "account");
+        let listed = list_sealed_note_sync_outbox(&mut db, "account", 1).unwrap();
+        assert_eq!(listed[0].event_id, active.event_id);
+        set_cloud_project_bootstrap_paused(&mut db, &scope, false).unwrap();
+        let resumed = list_sealed_note_sync_outbox(&mut db, "account", 1).unwrap();
+        assert_eq!(resumed[0].event_id, paused.event_id);
     }
 
     #[test]
