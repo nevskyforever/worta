@@ -27,6 +27,14 @@ import { openBrowserCanonicalObject } from './canonicalReaders'
 export class BrowserCloudReadError extends Error {
   constructor(readonly code: string) { super(`browser_cloud_read_${code}`) }
 }
+export class NoteRevisionConflict extends BrowserCloudReadError {
+  #snapshot: BrowserCloudProjectRead
+  constructor(snapshot: BrowserCloudProjectRead) {
+    super('server_changed')
+    this.#snapshot = snapshot
+  }
+  get snapshot() { return this.#snapshot }
+}
 export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
 export interface BrowserCloudProjectRead {
   readonly resourceDates?: ReturnType<typeof resourceDates>

@@ -61,7 +61,7 @@ import type { BrowserLocalDocumentsRuntime } from './localDocuments'
 import type { BrowserSyncScope } from './syncDurability'
 import { createCloudProjectMetadata, projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
 import { canonical, sealProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
-import { readBrowserCloudProject, BrowserCloudReadError, type BrowserCloudProjectRead } from './cloudRead'
+import { readBrowserCloudProject, BrowserCloudReadError, NoteRevisionConflict, type BrowserCloudProjectRead } from './cloudRead'
 import { generateAccountMasterKey, generateRecoveryKey } from '@/crypto/keys'
 import { wrapAmkWithPassphrase, wrapAmkWithRecoveryKey } from '@/crypto/wrapping'
 import { encodeBase64Url } from '@/api/base64url'
@@ -407,12 +407,23 @@ export class BrowserCloudAccountSession {
       current: () => { operation.check(); return true } })
   }
 
-  async changeCatalog(projectId: string | null, cursor: number, edit: CatalogEdit, signal: AbortSignal) {
+  async changeCatalog(source: BrowserCloudProjectRead | import('./cloudRead').EmptyCatalogRead, edit: CatalogEdit, signal: AbortSignal) {
+    const { projectId } = source
     const operation = this.unlockedSync(signal)
     const current = projectId === null ? await this.readEmptyCatalog(operation.signal) : await this.readCloudProject(projectId, operation.signal, 'recovery')
-    const {catalog, catalogEpoch} = current
-    if (!catalog || catalogEpoch === undefined || current.cursor !== cursor || !current.linearAccount)
+    const {catalog, catalogEpoch, cursor} = current
+    if (!catalog || !source.catalog || catalogEpoch === undefined || source.catalogEpoch !== catalogEpoch
+      || cursor < source.cursor || !current.linearAccount || !source.linearAccount)
       throw new BrowserCloudReadError('server_changed')
+    if (cursor > source.cursor) {
+      // Independent creations append to the latest order. Never turn a stale
+      // creation into a rename or delete another device's new memberships.
+      const independent = edit.kind === 'folder' && edit.name !== null
+        && !source.catalog.heads.has('folder:' + edit.id) && !catalog.heads.has('folder:' + edit.id)
+      if (!replaySame(source.catalog.projects, catalog.projects)
+        || (!independent && !replaySame([...source.catalog.heads], [...catalog.heads])))
+        throw new BrowserCloudReadError('server_changed')
+    }
     const {items, pending} = await operation.lease.use(amk => sealCatalogEdit(amk, operation.scope.canonicalUserId,
       operation.scope.deviceId, catalog, edit))
     try {
@@ -702,16 +713,19 @@ export class BrowserCloudAccountSession {
     return result
   }
 
-  async saveWebMaterial(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map' | 'note'}>[] = []) {
+  async saveWebMaterial(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map' | 'note'}>[] = [],
+    baseline?: BrowserCloudProjectRead) {
     return this.journal.run(first.kind === 'document' ? 'documents' : 'sync',
       first.kind === 'map' ? 'map_writer' : first.kind === 'document' ? 'document_writer' : 'save',
-      () => this.commitMaterials(first, signal, extra))
+      () => this.commitMaterials(first, signal, extra, baseline))
   }
 
-  private async commitMaterials(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map' | 'note'}>[]) {
+  private async commitMaterials(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map' | 'note'}>[],
+    baseline?: BrowserCloudProjectRead) {
     const operation = this.unlockedSync(signal)
     const edits = structuredClone([first, ...extra])
-    const { projectId, cursor } = edits[0]!
+    const { projectId } = edits[0]!
+    let cursor = first.cursor
     const reorder = edits.length > 1 && edits.some(edit => edit.kind === 'note')
     if (edits.length > 1 && (edits.length > 100 ||
         new Set(edits.map(edit => edit.kind === 'note' ? 'note:' + edit.noteId : 'map:' + edit.stageId)).size !== edits.length ||
@@ -719,11 +733,11 @@ export class BrowserCloudAccountSession {
           || edit.kind === 'note' && (edit.create || edit.remove || edit.sortOrder === undefined))))
       throw new BrowserCloudReadError('server_changed')
     const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
-    const confirmed = (read: BrowserCloudProjectRead) => read.cursor === cursor + edits.length && edits.every((edit, index) => {
+    const confirmed = (read: BrowserCloudProjectRead, base = cursor) => base >= cursor && read.cursor === base + edits.length && edits.every((edit, index) => {
       const view = read.materials
       const head = view?.heads.find(row => row.event_id === edit.eventId)
       if (!view || !head || head.device_id !== operation.scope.deviceId || head.entity_type !== edit.kind
-        || head.server_sequence !== cursor + index + 1) return false
+        || head.server_sequence !== base + index + 1) return false
       if (edit.kind === 'document') {
         const doc = view.documents.find(value => value.id === head.entity_id)
         return doc?.stage_id === edit.stageId && doc.title === edit.title && replaySame(doc.content_json, edit.content)
@@ -742,7 +756,30 @@ export class BrowserCloudAccountSession {
         && replaySame(note.checklist, edit.checklist)
     })
     operation.check()
-    if (confirmed(current)) return current
+    if (confirmed(current, current.cursor - edits.length)) return current
+    // The cursor covers the entire account. Re-pin only when the authenticated
+    // project and all its material parents are still the ones the user saw.
+    if (current.cursor > cursor && baseline?.cursor === cursor && baseline.projectId === projectId
+      && baseline.planHead && baseline.materials && current.materials
+      && replaySame(baseline.planHead, current.planHead)
+      && replaySame(baseline.structure, current.structure)
+      && replaySame(baseline.progressHeads, current.progressHeads)) {
+      const heads = baseline.materials.heads
+      const fresh = current.materials.heads
+      let unchanged = replaySame(heads, fresh)
+      if (!unchanged && edits.length === 1 && first.kind === 'note' && !first.create && !first.remove) {
+        const target = (row: typeof heads[number]) => row.entity_type === 'note' && row.entity_id === first.noteId
+        const remote = current.materials.notes.find(note => note.id === first.noteId)
+        if (remote?.stage_id === first.stageId && remote.source_type === 'project' && heads.some(target) && fresh.some(target)) {
+          if (!replaySame(heads.find(target), fresh.find(target))) throw new NoteRevisionConflict(current)
+          unchanged = true
+        }
+      }
+      if (unchanged) {
+        cursor = current.cursor
+        for (const edit of edits) edit.cursor = cursor
+      }
+    }
     const capabilities = await this.materialCapabilities(operation.signal)
     if (!current.planHead || current.cursor !== cursor || cursor + edits.length > ONLINE_EVENT_LIMIT
       || edits.some(edit => !capabilities[edit.kind])) throw new BrowserCloudReadError('server_changed')

@@ -44,7 +44,7 @@ import { projectDetail } from '@/platform/web/projectDetail'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import type { BrowserProgressView } from '@/platform/web/progressView'
 import { cloudDocumentForReading, cloudNoteCard, readCloudWorkspaceProject } from '@/platform/web/cloudWorkspaceReader'
-import { BrowserCloudReadError, type BrowserCloudProjectRead } from '@/platform/web/cloudRead'
+import { BrowserCloudReadError, NoteRevisionConflict, type BrowserCloudProjectRead } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
@@ -377,6 +377,16 @@ const writable = ref({ stage: false, document: false, map: false, note: false })
 const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
 const publishing = ref(false)
 const failed = ref(false)
+const noteConflict = ref<{ id: string; snapshot: BrowserCloudProjectRead } | null>(null)
+function useNoteSnapshot(id: string) {
+  const conflict = noteConflict.value
+  if (!controller || !conflict || id !== conflict.id || controller.signal.aborted || props.session.status !== 'unlocked') return false
+  noteConflict.value = null
+  failed.value = false
+  displayWebProject(conflict.snapshot)
+  emit('updated', conflict.snapshot)
+  return true
+}
 const duplicateName = ref(false)
 const nativeMetadata = ref<BrowserCloudProjectRead | null>(null)
 const planRead = computed(() => nativeMetadata.value ?? result.value)
@@ -636,14 +646,14 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start',
   } finally { publishing.value = false }
 }
 type CardEdit = Extract<MaterialEdit, {kind: 'map' | 'note'}>
-async function publish(edit: MaterialEdit, extra: CardEdit[] = []) {
+async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromEditor = false) {
   if (!controller || controller.signal.aborted || publishing.value || (edit.kind !== 'map' && (editing.value ?? inlineDocument.value)?.eventId !== edit.eventId)) return
   const signal = controller.signal
   publishing.value = true
   failed.value = false
   try {
     if (result.value?.planHead) {
-      const updated = await props.session.saveWebMaterial(edit, signal, extra)
+      const updated = await props.session.saveWebMaterial(edit, signal, extra, result.value)
       if (signal.aborted || props.session.status !== 'unlocked') return
       displayWebProject(updated)
       emit('updated', updated)
@@ -658,8 +668,12 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = []) {
     if (edit.kind === 'document') selectedDocument.value = updated.documents.find(doc => doc.stage_id === edit.stageId)?.id ?? null
     editing.value = null
     return true
-  } catch {
-    if (!signal.aborted) failed.value = true
+  } catch (cause) {
+    if (!signal.aborted) {
+      if (fromEditor && cause instanceof NoteRevisionConflict && edit.kind === 'note' && !extra.length)
+        noteConflict.value = { id: edit.noteId, snapshot: cause.snapshot }
+      failed.value = true
+    }
   } finally { publishing.value = false }
 }
 const completed = computed(() => snapshotDetail.value?.project.status === 'завершен'
@@ -723,7 +737,7 @@ async function writeNote(id: string | null, patch: ProjectNotePatch, options: { 
   lastNote = { key, id: noteId, eventId: edit.eventId }
   if (edit.kind === 'note') editing.value = edit
   try {
-    if (!await publish(edit)) return
+    if (!await publish(edit, [], patch.content !== undefined)) return
     lastNote = undefined
     return noteId
   } finally {
@@ -748,6 +762,20 @@ const cloudNotes = {
     const id = await writeNote(null, {})
     return id ? cards.value.find(note => note.id === id) ?? null : null
   },
+  remoteNote: computed(() => {
+    const conflict = noteConflict.value
+    const note = conflict?.snapshot.materials?.notes.find(row => row.id === conflict.id)
+    if (!note) return null
+    const card = cloudNoteCard(note)
+    if (card.content_format === 'html') {
+      const template = document.createElement('template')
+      template.innerHTML = safeNoteHtml(card.content)
+      card.content = template.content.textContent ?? ''
+    }
+    return card
+  }),
+  useNoteSnapshot,
+  clearConflict() { if (noteConflict.value) { noteConflict.value = null; failed.value = false } },
   async updateNote(id: string, patch: ProjectNotePatch) {
     return await writeNote(id, patch) ? cards.value.find(note => note.id === id) ?? null : null
   },
@@ -795,6 +823,7 @@ watch([selectedStage, progressSelection, panel], () => { progressSaved.value = f
 let controller: AbortController | null = null
 let disposed = false
 const unsubscribe = props.session.onRevoked(() => {
+  noteConflict.value = null
   planDraft.value = null; stageDraft.value = null; editing.value = null; controller?.abort(); result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = false
   emit('invalidated')
 })
@@ -851,6 +880,7 @@ function reportRecoveryFailure(cause: unknown) {
 
 async function openRecovery(): Promise<void> {
   if (disposed) return
+  noteConflict.value = null
   const priorDocument = selectedDocument.value ?? props.initialDocument ?? null, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
   controller?.abort(); const active = new AbortController(); controller = active
   result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = true; busy.value = true

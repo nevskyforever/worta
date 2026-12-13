@@ -134,3 +134,34 @@ describe('browser cloud legal gate', () => {
     await session.dispose()
   })
 })
+
+describe('material save across account changes', () => {
+  const prior = {
+    projectId: 'owner', cursor: 9, planHead: { epoch: 1, header: { event_id: 'plan' } },
+    structure: { stages: [], order: null }, progressHeads: [],
+    materials: { heads: [{ event_id: 'parent', entity_type: 'map' }] },
+  }
+  it.each([
+    { materials: { heads: [{ event_id: 'other-map', entity_type: 'map' }] } },
+    { materials: { heads: [] } },
+    { planHead: { ...prior.planHead, epoch: 2 } },
+    { planHead: { ...prior.planHead, header: { event_id: 'updated' } } },
+    { structure: { stages: [{ id: 'new' }], order: null } },
+    { progressHeads: [{ event_id: 'record' }] },
+  ])('rejects changed project state before sealing %j', async change => {
+    const session = new BrowserCloudAccountSession({ auth: authRuntime() })
+    const signal = new AbortController().signal
+    const use = vi.fn(), request = vi.fn()
+    Object.assign(session, {
+      unlockedSync: () => ({ signal, check: vi.fn(), lease: { use }, request }),
+      readCloudProject: async () => ({ ...prior, ...change, cursor: 10 }),
+      materialCapabilities: async () => ({ map: true }),
+    })
+    await expect(session.saveWebMaterial({
+      projectId: prior.projectId, kind: 'map', eventId: 'mine', cursor: prior.cursor, stageId: null, data: {},
+    }, signal, [], prior as unknown as import('./cloudRead').BrowserCloudProjectRead))
+      .rejects.toMatchObject({code: 'server_changed'})
+    expect(use).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+  })
+})

@@ -269,6 +269,19 @@ try {
       assert.ok(denied > 0)
       assert.equal(await panel.locator('#mindmap-tab').getAttribute('aria-selected'), 'true')
       assert.ok(await topic.isVisible())
+      // A different device advances the account cursor while this draft is unsaved.
+      const primaryContext = context
+      const peer = await launch(profile + '-map-peer')
+      const peerContext = context
+      context = primaryContext
+      try {
+        const peerCard = await unlock(peer)
+        await peerCard.getByTestId('new-folder').click()
+        await peer.locator('#folder-name').fill('Другая папка')
+        await peer.locator('.folder-dialog-form button[type=submit]').click()
+        await peerCard.locator('.project-folder__title').filter({hasText:'Другая папка'}).waitFor()
+      } finally { await peerContext.close() }
+      await page.bringToFront()
       await panel.locator('.mindmap-editor__actions button').last().click()
     }
     await panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }).waitFor()
@@ -1073,6 +1086,27 @@ try {
       await card.getByTestId('cloud-project-back').click()
       await summary.filter({hasText:/^20\D/}).waitFor({timeout:5000})
     }
+    await card.getByTestId('new-folder').click()
+    await page.locator('#folder-name').fill('Личная')
+    const primaryContext = context
+    const peer = await launch(profile + '-folder-peer')
+    const peerContext = context
+    context = primaryContext
+    try {
+      const peerCard = await unlock(peer)
+      await peerCard.getByTestId('new-folder').click()
+      await peer.locator('#folder-name').fill('Общая')
+      await peer.locator('.folder-dialog-form button[type=submit]').click()
+      await peerCard.locator('.project-folder__title').filter({hasText:'Общая'}).waitFor()
+    } finally { await peerContext.close() }
+    await page.bringToFront()
+    await submitFolder('Личная')
+    await context.close()
+    page = await launch(profile + '-both-folders')
+    card = await unlock(page)
+    await card.locator('.project-folder__title').filter({hasText:'Личная'}).waitFor()
+    assert.deepEqual(await card.locator('.project-folder__title').filter({hasText:/Общая|Личная/}).allInnerTexts(),
+      ['Общая', 'Личная'])
   } else if (fixture.completion) {
     const { card, id } = await createProject()
     const panel = await open(card, id)
@@ -1600,6 +1634,32 @@ try {
       page.locator('.note-form__error'), panel.locator('.notes-grid').getByText('Письмо'))
     await capture('notes-project')
     const note = panel.locator('.note-card')
+    const primary = context
+    const writer = await launch(profile + '-note-peer')
+    const writerContext = context
+    context = primary
+    try {
+      const other = await open(await unlock(writer), id)
+      await other.locator('[data-panel="notes"]').click()
+      for (const keepMine of [false, true]) {
+        await note.locator('.note-card__header button').click()
+        await page.locator('#note-title').fill('Линия героя')
+        await other.locator('.note-card__header button').click()
+        const remote = keepMine ? 'Черновик 2' : 'Черновик 1'
+        await writer.locator('#note-title').fill(remote)
+        await writer.locator('.note-form button[type=submit]').click()
+        await other.locator('.note-card').filter({hasText:remote}).waitFor()
+        await page.locator('.note-form button[type=submit]').click()
+        const conflict = page.locator('.note-form__conflict')
+        await conflict.filter({hasText:remote}).waitFor()
+        assert.equal(await page.locator('#note-title').inputValue(), 'Линия героя')
+        if (keepMine) await page.locator('.note-form__actions button').last().click()
+        else await conflict.locator('button').click()
+        await note.filter({hasText: keepMine ? 'Линия героя' : remote}).waitFor()
+        await page.locator('.note-form').waitFor({state:'hidden'})
+      }
+    } finally { await writerContext.close() }
+    await page.bringToFront()
     await note.locator('.note-card__actions > button').first().click()
     await panel.locator('.note-card--pinned').waitFor()
     await note.locator('.note-card__actions > button').nth(3).click()

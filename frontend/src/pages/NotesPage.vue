@@ -29,6 +29,9 @@ type CloudWorkspace = Omit<ReturnType<typeof useProjectNotes>, 'scope'> & {
   map: boolean
   back(): void
   selectStage(id: string | null): void
+  remoteNote?: { value: ProjectNote | null }
+  useNoteSnapshot?(id: string): boolean
+  clearConflict?(): void
   changed(dirty: boolean): void
   unavailable: { value: boolean }
 }
@@ -117,6 +120,7 @@ async function createNote(): Promise<void> {
 }
 
 async function saveNote(noteId: string, patch: ProjectNotePatch): Promise<void> {
+  if (props.cloud?.remoteNote?.value?.id === noteId && !props.cloud.useNoteSnapshot?.(noteId)) return
   const previous = editingNote.value
   const updated = await workspace.updateNote(noteId, patch)
   if (!updated) return
@@ -134,6 +138,7 @@ function openEditor(note: ProjectNote): void {
 
 function closeEditor(): void {
   if (editingNote.value === null) return
+  props.cloud?.clearConflict?.()
   editingNote.value = null
   editorClosing.value = true
 }
@@ -424,6 +429,8 @@ onBeforeUnmount(workspace.invalidate)
     <NoteEditorDialog
       :open="editingNote !== null"
       :note="editingNote"
+      :remote-note="cloud?.remoteNote?.value?.id === editingNote?.id ? cloud?.remoteNote?.value : null"
+      @use-cloud="id => { if (cloud?.useNoteSnapshot?.(id)) closeEditor() }"
       :submitting="workspace.mutating.value"
       :api-error="workspace.error.value"
       @close="closeEditor"

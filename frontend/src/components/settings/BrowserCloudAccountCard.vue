@@ -250,7 +250,7 @@ async function writeCatalog(edit: CatalogEdit) {
   catalogSaving.value = true
   catalogFailure.value = false
   try {
-    const verified = await session.changeCatalog(source.projectId, source.cursor, edit, signal)
+    const verified = await session.changeCatalog(source, edit, signal)
     if (signal.aborted || session.status !== 'unlocked') return
     if (verified.projectId === null) emptyCatalog.value = verified
     else cloudProjectMetadata.value[verified.projectId] = verified
