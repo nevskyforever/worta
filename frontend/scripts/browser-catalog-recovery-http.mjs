@@ -791,6 +791,15 @@ try {
     assert.equal((await receipt).status(),200)
     await card.locator('.project-card__drag-handle:enabled').first().waitFor()
     assert.equal(await card.locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id'),last)
+    // Both projects are at zero progress and have no deadline. Equal values
+    // must keep the new manual order even when switching sort and filter.
+    for (const criterion of ['progress', 'deadline', 'manual']) {
+      await sort.selectOption(criterion)
+      await card.locator('#project-status-filter').selectOption('активен')
+      assert.deepEqual(await card.locator('[data-cloud-project-id]').evaluateAll(
+        tiles => tiles.map(tile => tile.dataset.cloudProjectId)), [last,first], criterion)
+      await card.locator('#project-status-filter').selectOption('all')
+    }
     const submitFolder = async name => {
       await page.locator('#folder-name').fill(name)
       await page.locator('.folder-dialog-form button[type=submit]').click()

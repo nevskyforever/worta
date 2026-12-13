@@ -306,7 +306,8 @@ const visibleProjects = computed(() => {
   })).filter(item => (item.name.toLocaleLowerCase().includes(query)
       || (props.section === 'project' && cloudProjectMetadata.value[item.id]?.structure?.stages.some(row => row.stage?.name.toLocaleLowerCase().includes(query))))
     && (statusFilter.value === 'all' || item.metadata?.status === statusFilter.value))
-  if (sort.value === 'manual' && catalog.value) {
+  // SQLite reads project_order before applying a stable sort to the filtered list.
+  if (catalog.value) {
     const ranks = new Map(catalog.value.order.map((id,i) => [id, i]))
     items.sort((a,b) => (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity))
   }
