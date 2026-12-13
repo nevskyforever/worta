@@ -3,6 +3,7 @@ import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import { streakView } from '@/platform/web/streakView'
 import ProjectsHeader from "@/components/projects/ProjectsHeader.vue"
+import { cardPercentage, compareProjects } from '@/core/projects/catalog'
 import ProjectResults from '@/components/projects/ProjectResults.vue'
 import ProjectToolbar from '@/components/projects/ProjectToolbar.vue'
 import { useProjectPointerDrag } from '@/components/projects/useProjectPointerDrag'
@@ -297,10 +298,16 @@ function dropCard(event: DragEvent, folder: string | null) {
 }
 const visibleProjects = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
-  const items = (cloudProjects.value?.cloud_project_ids ?? []).map((id, index) => ({
-    id, updated: cloudProjectMetadata.value[id]?.updatedAt ?? '', metadata: cloudProjectMetadata.value[id]?.metadata, card: cardData(cloudProjectMetadata.value[id]),
-    name: cloudProjectMetadata.value[id]?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}`,
-  })).filter(item => (item.name.toLocaleLowerCase().includes(query)
+  const items = (cloudProjects.value?.cloud_project_ids ?? []).map((id, index) => {
+    const read = cloudProjectMetadata.value[id]
+    const card = cardData(read)
+    return {
+      id, card, metadata: read?.metadata,
+      name: read?.metadata.name ?? `${t('Проект')} ${locale.formatNumber(index + 1, 0)}`,
+      updated_at: read?.updatedAt ?? null, deadline: read?.metadata.deadline ?? null,
+      progress: card?.progress ?? 0,
+    }
+  }).filter(item => (item.name.toLocaleLowerCase().includes(query)
       || (props.section === 'project' && cloudProjectMetadata.value[item.id]?.structure?.stages.some(row => row.stage?.name.toLocaleLowerCase().includes(query))))
     && (statusFilter.value === 'all' || item.metadata?.status === statusFilter.value))
   // SQLite reads project_order before applying a stable sort to the filtered list.
@@ -308,11 +315,7 @@ const visibleProjects = computed(() => {
     const ranks = new Map(catalog.value.order.map((id,i) => [id, i]))
     items.sort((a,b) => (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity))
   }
-  if (sort.value === 'progress') items.sort((a,b) => (b.card?.progress ?? 0) - (a.card?.progress ?? 0))
-  if (sort.value === 'updated') items.sort((a,b) => b.updated.localeCompare(a.updated))
-  if (sort.value === 'name') items.sort((a, b) => a.name.localeCompare(b.name))
-  if (sort.value === 'deadline') items.sort((a, b) => (a.metadata?.deadline ?? '9999-12-31').localeCompare(b.metadata?.deadline ?? '9999-12-31'))
-  return items
+  return items.sort((a,b) => compareProjects(sort.value, a, b))
 })
 watch([selectedCloudProject, status, () => props.section], () => {
   cloudCreateSaved.value = false
@@ -987,7 +990,7 @@ defineExpose({ busy, error, connectedUsername, refreshingProjects, projectRefres
                     class="project-card__link" :class="{ 'project-card__link--with-cover': card?.project.cover_image }" :data-cloud-project-id="id"
                     :aria-label="t('Открыть проект') + ': ' + name" @click="openProject(id)">
                     <img v-if="card?.project.cover_image" class="project-card__cover" :src="card.project.cover_image" alt="" />
-                    <ProjectCardContent v-if="card" :project="card.project" :status-label="t(card.status)" :progress="card.progress"
+                    <ProjectCardContent v-if="card" :project="card.project" :status-label="t(card.status)" :progress="cardPercentage(card.progress)"
                       :is-overdue="card.overdue" :stage-count="card.stageCount">
                       <StreakBadge v-if="card.streak" class="project-card__streak" :length="card.streak.length"
                         :status="card.streak.status" scope="project" compact />

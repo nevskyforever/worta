@@ -1,3 +1,4 @@
+import { compareProjects } from '@/core/projects/catalog'
 import type { ProjectReadRepository } from '@/core/repositories/projects'
 import type { Project, ProjectListQuery } from '@/types/api'
 import { mapProjects, type SqliteProjectReadModel } from './projectMapper'
@@ -23,12 +24,7 @@ export class SQLiteProjectReadRepository implements ProjectReadRepository {
       .filter((project) => !query.status || project.status === query.status)
       .filter((project) => !search || project.name.toLocaleLowerCase().includes(search)
         || project.stages.some((stage) => stage.name.toLocaleLowerCase().includes(search)))
-      .sort((left, right) => {
-        if (query.sort === 'name') return left.name.localeCompare(right.name)
-        if (query.sort === 'progress') return right.progress - left.progress
-        if (query.sort === 'updated') return (right.updated_at ?? '').localeCompare(left.updated_at ?? '')
-        return 0
-      })
+      .sort((left, right) => compareProjects(query.sort, left, right))
   }
 
   async getProject(id: string): Promise<Project | null> {
