@@ -2754,7 +2754,15 @@ try {
     const gate = page.waitForResponse(r => r.url().endsWith('/game-reader-capabilities') && r.request().method() === 'GET' && r.ok())
     await page.addInitScript(() => {
       window.sawLogin = false
+      window.cardSnapshots = []
+      window.sawCatalogLoader = false
       new MutationObserver(records => {
+        window.sawCatalogLoader ||= !!document.querySelector('[data-testid="project-catalog-loading"][aria-busy="true"]')
+        const cards = document.querySelectorAll('[data-cloud-project-id]')
+        if (cards.length) {
+          const snapshot = Array.from(cards, card => card.querySelector('h2')?.textContent ?? null)
+          if (JSON.stringify(snapshot) !== JSON.stringify(window.cardSnapshots.at(-1))) window.cardSnapshots.push(snapshot)
+        }
         for (const record of records) for (const node of record.addedNodes) {
           if (node instanceof Element && (node.matches('.web-account:not(.web-account--workspace)')
             || node.querySelector('.web-account:not(.web-account--workspace)'))) window.sawLogin = true
@@ -2764,6 +2772,10 @@ try {
     await page.reload()
     await card.getByTestId('server-cloud-project-catalog').waitFor()
     assert.equal(await page.evaluate(() => window.sawLogin), false)
+    assert.equal(await page.evaluate(() => window.sawCatalogLoader), true)
+    const titles = await card.locator('[data-cloud-project-id] h2').allTextContents()
+    assert.equal(titles.length, 2)
+    assert.deepEqual(await page.evaluate(() => window.cardSnapshots), [titles])
     await goTo('game')
     await card.getByTestId('game-empty').waitFor({ timeout: 8000 })
     await card.locator('.state-panel[aria-busy="true"]').waitFor({ state: 'detached' })

@@ -893,7 +893,10 @@ watch(status, next => {
   if (next === 'logged_out' || next === 'legal_required' || (props.session && next !== 'unlocked')) clearCloudCatalog()
 }, { immediate: true })
 const refreshingProjects = computed(() => cloudCatalogBusy.value || loadingEmptyCatalog.value
-  || Object.values(cloudProjectMetadataLoading.value).some(Boolean))
+  || cloudProjects.value?.cloud_project_ids.some(id => cloudProjectMetadataLoading.value[id]) === true)
+// Wait for the saved order and filters too, so cards appear in their final positions.
+const preparingCatalog = computed(() => refreshingProjects.value
+  || (!!preferences && !preferences.snapshot.value && !preferences.failed.value))
 const pauseError = ref<string | null>(null)
 // Refresh the quota and pause state without resetting the project behind Settings.
 async function refreshSelection() {
@@ -1051,7 +1054,7 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
           @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-edit-cursor="initialEditCursor" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
-        <StatePanel v-if="cloudCatalogBusy || loadingEmptyCatalog || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
+        <StatePanel v-if="refreshingProjects" :title="t('Загружаем с сервера…')" loading />
         <BrowserCloudProjectRead v-else-if="gameSource || (cloudProjects?.cloud_project_count === 0 && syncMode === 3)" @account-updated="emptyCatalog = $event" :key="gameSource" :project-id="gameSource" :session="session"
           auto-open-recovery workspace game-only section="game" @updated="cloudProjectMetadata[$event.projectId] = $event" @invalidated="refresh(); clearCloudCatalog()" />
         <template v-else>
@@ -1060,12 +1063,14 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
         </template>
       </section>
       <ProjectResourceHubPage class="web-projects__resources" v-else-if="resourceKind && cloudCatalogOpen" data-testid="server-cloud-project-catalog"
-        :key="resourceKind" :cloud="{ kind: resourceKind, search: resourceSearch[resourceKind], projects: resourceProjects, loading: cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean), error: cloudCatalogError }"
+        :key="resourceKind" :cloud="{ kind: resourceKind, search: resourceSearch[resourceKind], projects: resourceProjects, loading: refreshingProjects, error: cloudCatalogError }"
         @search="resourceSearch[resourceKind] = $event" @open="openProject" />
       <TextsList v-else-if="workspacePage && cloudCatalogOpen && section === 'texts'" cloud data-testid="server-cloud-project-catalog"
-        :items="textItems" :loading="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)"
+        :items="refreshingProjects ? [] : textItems" :loading="refreshingProjects"
         :error="cloudCatalogError || (Object.keys(cloudProjectMetadataError).length ? t('Не удалось загрузить проекты') : null)"
         @retry="loadCloudCatalog" @open="openProject" />
+      <StatePanel v-else-if="workspacePage && cloudCatalogOpen && preparingCatalog"
+        data-testid="project-catalog-loading" :title="t('Загружаем проекты')" loading />
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
         <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" />
@@ -1078,11 +1083,11 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
           </label>
         </div>
         <p v-if="preferences?.failed.value" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
-        <ProjectResults :count="visibleProjects.length" :loading="refreshingProjects" :error="cloudCatalogError"
+        <ProjectResults :count="visibleProjects.length" :loading="false" :error="cloudCatalogError"
           :has-filters="!!search.trim() || statusFilter !== 'all'" :has-folders="!!folders.length"
           :unavailable="section === 'project' && syncMode === 3 ? undefined : words.noCloudProjects"
           @create="newProject" @reset="search = ''; changeFilter('all',sort)" @retry="loadCloudCatalog">
-          <div class="project-folders" :class="{ 'project-grid--updating': refreshingProjects }">
+          <div class="project-folders">
             <section v-for="group in projectGroups" :key="group.id ?? 'unfiled'" class="project-folder" @dragover="draggedId && $event.preventDefault()" @drop.prevent="dropCard($event,group.id)" :data-folder-id="group.id ?? ''">
               <header v-if="folders.length" class="project-folder__header">
                 <h2 class="project-folder__title">
@@ -1120,7 +1125,7 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
                     <span v-else class="project-card__content">
                       <strong>{{ name }}</strong>
                       <small v-if="cloudProjectMetadataError[id] === 'metadata_missing'">{{ unpublished[locale.language] }}</small>
-                      <small v-else>{{ t(cloudProjectMetadataError[id] ? 'Повторить загрузку' : 'Загружаем с сервера…') }}</small>
+                      <small v-else>{{ t('Повторить загрузку') }}</small>
                     </span>
                   </button>
                   <button v-if="catalog && (sort === 'manual' || folders.length)" class="project-card__drag-handle"
