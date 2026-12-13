@@ -18,7 +18,7 @@ const t = locale.translate
       <IonIcon :icon="ribbonOutline" aria-hidden="true" />{{ profile.level }}
     </span>
     <span class="quick-stat quick-stat--coins" :title="t('Монеты')" :aria-label="`${t('Монеты')}: ${locale.formatNumber(profile.coins)}`">
-      <IonIcon :icon="cashOutline" aria-hidden="true" /><span v-if="cloud" data-testid="cloud-game-coins">{{ locale.formatNumber(profile.coins, 2) }}</span><template v-else>{{ locale.formatNumber(profile.coins) }}</template>
+      <IonIcon :icon="cashOutline" aria-hidden="true" /><span :data-testid="cloud ? 'cloud-game-coins' : undefined">{{ locale.formatNumber(profile.coins) }}</span>
     </span>
     <span class="quick-stat quick-stat--health" :title="t('Здоровье')" :aria-label="`${t('Здоровье')}: ${profile.health}/${profile.max_health}`">
       <IonIcon :icon="heartOutline" aria-hidden="true" />{{ locale.formatNumber(profile.health) }}/{{ locale.formatNumber(profile.max_health) }}

@@ -655,13 +655,26 @@ function prepareNote(id: string, patch: ProjectNotePatch, options: { create?: bo
   }
   return edit
 }
-async function writeNote(id: string, patch: ProjectNotePatch, options: { create?: boolean; remove?: boolean } = {}) {
-  const edit = prepareNote(id, patch, options)
-  if (!edit) return false
-  if (edit.kind === 'map') return !!await publish(edit)
-  editing.value = edit
-  try { return !!(await publish(edit)) }
-  finally { editing.value = null }
+// A successful server commit can outlive its HTTP response. Keep only the
+// identifiers for the same intent in this reader until verified readback.
+let lastNote: { key: string; id: string; eventId: string } | undefined
+async function writeNote(id: string | null, patch: ProjectNotePatch, options: { remove?: boolean } = {}) {
+  if (publishing.value || !recovery.value) return
+  const key = JSON.stringify([recovery.value.cursor, selectedStage.value, id, patch, options])
+  const prior = lastNote?.key === key ? lastNote : undefined
+  const noteId = id ?? prior?.id ?? crypto.randomUUID()
+  const edit = prepareNote(noteId, patch, { ...options, create: id === null })
+  if (!edit) return
+  if (prior) edit.eventId = prior.eventId
+  lastNote = { key, id: noteId, eventId: edit.eventId }
+  if (edit.kind === 'note') editing.value = edit
+  try {
+    if (!await publish(edit)) return
+    lastNote = undefined
+    return noteId
+  } finally {
+    if (edit.kind === 'note') editing.value = null
+  }
 }
 // A lost response can be confirmed on retry by the same event IDs and cursor.
 let lastOrder: { key: string; events: string[] } | null = null
@@ -678,13 +691,13 @@ const cloudNotes = {
   async load() {}, invalidate() {}, async refreshMindMap() { return projectMap.value },
   saveMindMap: persistMap, importXMind: refuseMapWrite,
   async createNote() {
-    const id = crypto.randomUUID()
-    return await writeNote(id, {}, { create: true }) ? cards.value.find(note => note.id === id) ?? null : null
+    const id = await writeNote(null, {})
+    return id ? cards.value.find(note => note.id === id) ?? null : null
   },
   async updateNote(id: string, patch: ProjectNotePatch) {
     return await writeNote(id, patch) ? cards.value.find(note => note.id === id) ?? null : null
   },
-  deleteNote: (id: string) => writeNote(id, {}, { remove: true }),
+  deleteNote: async (id: string) => !!await writeNote(id, {}, { remove: true }),
   async reorderNotes(ids: string[]) {
     const edits = new Map<string, CardEdit>()
     for (const [order, id] of ids.entries()) {

@@ -104,6 +104,31 @@ try {
     await card.getByTestId('server-cloud-project-catalog').waitFor()
   }
 
+  async function retryAfterLostNoteResponse(button, error, done) {
+    await page.evaluate(() => {
+      const original = window.fetch
+      window.fetch = async (...args) => {
+        const response = await original(...args)
+        if (response.ok && response.url.includes('/workspace/push?')) {
+          window.fetch = original
+          throw new TypeError('Note response lost')
+        }
+        return response
+      }
+    })
+    let writes = 0
+    const count = request => { if (request.url().includes('/workspace/push?')) writes++ }
+    page.on('request', count)
+    try {
+      const response = page.waitForResponse(r => r.url().includes('/workspace/push?'))
+      await button.click()
+      assert.ok((await response).ok())
+      await error.waitFor()
+      await button.click()
+      await done.waitFor()
+      assert.equal(writes, 1)
+    } finally { page.off('request', count) }
+  }
   async function createProject() {
     const card = await unlock(page, true)
     await card.getByTestId('cloud-sync-setup').click()
@@ -247,7 +272,10 @@ try {
     await note.filter({hasText:'Метка сюжета'}).locator('.note-card__header button').click()
     await page.locator('#note-title').fill('Герой на карте')
     await page.locator('.note-content-editor[contenteditable=true]').fill('Изменено в списке')
-    await page.locator('.note-form button[type=submit]').click()
+    if (fixture.progressRoundtrip) {
+      await retryAfterLostNoteResponse(page.locator('.note-form button[type=submit]'),
+        page.locator('.note-form__error'), note.filter({hasText:'Герой на карте'}))
+    } else await page.locator('.note-form button[type=submit]').click()
     await note.filter({hasText:'Герой на карте'}).waitFor()
     if (fixture.progressRoundtrip) {
       const manual = note.filter({hasText:'Линия героя'})
@@ -264,7 +292,13 @@ try {
       await manual.locator('.note-card__actions > button').first().click()
       await panel.locator('.note-card--pinned').waitFor()
     }
-    await panel.locator('.workspace-tabs button:last-child').click()
+    if (fixture.progressRoundtrip) {
+      const search = panel.locator('.notes-search input')
+      await search.fill('  КАРТА  ')
+      assert.equal(await note.count(), 1)
+      await note.getByRole('button', {name:/Показать заметку на карте|Show note on map/}).press('Enter')
+      await frame.locator('me-tpc.selected').filter({hasText:'Изменено в списке'}).waitFor()
+    } else await panel.locator('.workspace-tabs button:last-child').click()
     const revised = frame.locator('me-tpc').filter({hasText:'Изменено в списке'}).first()
     await revised.waitFor()
     if (fixture.progressRoundtrip) {
@@ -390,7 +424,8 @@ try {
     await page.waitForFunction(expected => {
       const value = document.querySelector('[data-testid="cloud-game-coins"]')?.textContent
       return value && Number(value.replace(/\s/g,'').replace(',','.')) === expected
-    }, fixture.balance)
+    }, Math.round(fixture.balance))
+    await panel.locator('[data-game-tab="inventory"]').click()
     const coins = await panel.getByTestId('cloud-game-coins').innerText()
     if (Number(coins.replace(/\s/g,'').replace(',','.')) !== fixture.balance) throw new Error('Wrong reward balance')
   } else if (fixture.gameAfterSale) {
@@ -953,8 +988,10 @@ try {
     page = await launch(profile + '-shop', {width:390,height:844})
     const fresh = await unlock(page)
     await game()
-    await fresh.getByTestId('cloud-game-coins').filter({hasText:/355[.,]8/}).waitFor()
+    await fresh.locator('[data-game-tab="overview"]').click()
+    await fresh.getByTestId('cloud-game-coins').filter({hasText:/^356$/}).waitFor()
     await fresh.locator('[data-game-tab="growth"]').click()
+    await fresh.getByTestId('cloud-game-coins').filter({hasText:/^355[.,]8$/}).waitFor()
     assert.equal(await fresh.locator('#growth-panel-skills .notice strong').innerText(), '1')
     assert.equal(await fresh.locator('#growth-panel-skills .skill-level').first().innerText(), '1')
     await fresh.locator('[data-game-tab="inventory"]').click()
@@ -1116,7 +1153,7 @@ try {
     }, png.toString('base64'))
     assert.ok([238, 34, 136, 255].every((v,i) => Math.abs(pixel[i] - v) < 6), JSON.stringify(pixel))
     await panel.locator('[data-panel="notes"]').click()
-    await panel.locator('.new-note-button').click()
+    await retryAfterLostNoteResponse(panel.locator('.new-note-button'), panel.locator('.workspace-error'), page.locator('#note-title'))
     await page.locator('#note-title').fill('Линия героя')
     await capture('notes-editor')
     await page.locator('.note-content-editor[contenteditable=true]').fill('Письмо')
@@ -1129,8 +1166,8 @@ try {
     await page.locator('.note-form__error').waitFor()
     assert.equal(await page.locator('#note-title').inputValue(), 'Линия героя')
     await context.setOffline(false)
-    await page.locator('.note-form button[type=submit]').click()
-    await panel.locator('.notes-grid').getByText('Письмо').waitFor()
+    await retryAfterLostNoteResponse(page.locator('.note-form button[type=submit]'),
+      page.locator('.note-form__error'), panel.locator('.notes-grid').getByText('Письмо'))
     await capture('notes-project')
     const note = panel.locator('.note-card')
     await note.locator('.note-card__actions > button').first().click()

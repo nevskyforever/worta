@@ -151,7 +151,7 @@ watch(clock, () => {
           :aria-label="t('Опыт до следующего уровня')"
         />
         <small v-if="profile.next_level_experience !== null">
-          <span :data-testid="cloud ? 'cloud-game-experience' : undefined">{{ locale.formatNumber(profile.experience, cloud ? 2 : 0) }}</span> /
+          <span :data-testid="cloud ? 'cloud-game-experience' : undefined">{{ locale.formatNumber(profile.experience, 0) }}</span> /
           {{ locale.formatNumber(profile.next_level_experience, 0) }} {{ t('опыта') }}
         </small>
         <small v-else>{{ t('Максимальный уровень') }}</small>
@@ -159,7 +159,7 @@ watch(clock, () => {
 
       <article class="resource-card">
         <p>{{ t('Монеты') }}</p>
-        <strong :data-testid="cloud ? 'cloud-game-coins' : undefined"><AnimatedNumber :value="profile.coins" :digits="cloud ? 2 : 0" /></strong>
+        <strong :data-testid="cloud ? 'cloud-game-coins' : undefined"><AnimatedNumber :value="profile.coins" /></strong>
         <small v-if="bank?.credit">
           {{ t('Кредит') }}: {{ locale.formatNumber(bank.credit.remaining) }}
         </small>
