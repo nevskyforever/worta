@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { itemPresentation } from '@/platform/web/itemPresentation'
 import { streakView } from '@/platform/web/streakView'
 import { computed } from 'vue'
 import GrowthPanel from '@/components/game/GrowthPanel.vue'
@@ -18,8 +19,8 @@ const inventory=computed<GameInventory>(()=>{
  for(const item of props.value.inventory){
   let category=categories.get(item.category)
   if(!category){category={key:item.category,name:item.category,items:[]};categories.set(item.category,category)}
-  category.items.push({id:JSON.stringify([item.category,item.item_id]),key:item.item_id,category:item.category,name:item.item_id,description:null,count:item.count,
-    buy:false,sellable:false,usable:false,known:false})
+  category.items.push({id:JSON.stringify([item.category,item.item_id]),key:item.item_id,category:item.category,...itemPresentation(item.item_id),count:item.count,
+    buy:false,sellable:false,usable:false})
  }
  return {categories:[...categories.values()]}
 })

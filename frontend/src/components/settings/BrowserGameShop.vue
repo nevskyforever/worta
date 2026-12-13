@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { itemPresentation } from '@/platform/web/itemPresentation'
 import { computed, ref, watch } from 'vue'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
 import PurchaseConfirmDialog from '@/components/game/PurchaseConfirmDialog.vue'
@@ -25,8 +26,8 @@ const shop = computed<ShopCatalog>(() => {
   const offers = shopCatalog.map((_, index) => shopOffer(state, index))
   const categories = [...new Set(offers.map(item => item.category))].map(category => ({
     name: category, key: category, items: offers.filter(item => item.category === category).map(item => ({
-      id: String(item.index), key: item.name, name: item.name, category, count: item.count, level: item.level,
-      description: null, price: item.buy, sell_price: item.sell, buy: true, can_buy: item.canBuy,
+      id: String(item.index), key: item.name, ...itemPresentation(item.name), category, count: item.count, level: item.level,
+      price: item.buy, sell_price: item.sell, buy: true, can_buy: item.canBuy,
       maximum_quantity: shopCatalog[item.index]![4], sellable: true, usable: false,
     })),
   }))
@@ -44,8 +45,8 @@ const inventory = computed(() => {
       categories.push(group)
     }
     if (!group.items.some(item => item.key === item_id)) group.items.push({
-      id: JSON.stringify([category, item_id]), key: item_id, name: item_id, category, count,
-      description: null, buy: false, usable: false, sellable: false, known: false,
+      id: JSON.stringify([category, item_id]), key: item_id, ...itemPresentation(item_id), category, count,
+      buy: false, usable: false, sellable: false,
     })
   }
   return { categories }
