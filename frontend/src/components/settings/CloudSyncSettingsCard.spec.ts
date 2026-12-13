@@ -63,8 +63,8 @@ describe('CloudSyncSettingsCard', () => {
     })
 
     expect(wrapper.text()).toContain('Войти в облачный аккаунт')
-    await wrapper.find('input[autocomplete="username"]').setValue('normal-user')
-    await wrapper.find('input[autocomplete="current-password"]').setValue('account-password')
+    await wrapper.find('input[autocomplete="off"]:not([type])').setValue('normal-user')
+    await wrapper.find('input[type="password"][autocomplete="off"]').setValue('account-password')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.text()).toContain('Введите пароль шифрования')
@@ -194,8 +194,8 @@ it('shows only project and phase during sync, and sends remember consent', async
   const wrapper = mount(CloudSyncSettingsCard, {
     global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
   })
-  await wrapper.get('input[autocomplete="username"]').setValue('normal-user')
-  await wrapper.get('input[autocomplete="current-password"]').setValue('account-password')
+  await wrapper.get('input[autocomplete="off"]:not([type])').setValue('normal-user')
+  await wrapper.get('input[type="password"][autocomplete="off"]').setValue('account-password')
   await wrapper.get('.remember input').setValue(true)
   await wrapper.get('form').trigger('submit')
   await flushPromises()

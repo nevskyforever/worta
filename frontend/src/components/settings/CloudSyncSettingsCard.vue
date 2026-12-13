@@ -82,7 +82,7 @@ async function signIn(): Promise<void> {
     remember.value = false
   } catch (error) {
     if (error instanceof Error && error.message === 'session_storage_unavailable') {
-      localError.value = t('Не удалось запомнить вход. Проверьте доступ к хранилищу паролей или снимите флажок.')
+      localError.value = t('Не удалось сохранить вход в worta. Снимите флажок и войдите снова.')
     }
   } finally {
     accountPassword.value = ''
@@ -245,11 +245,11 @@ onBeforeUnmount(() => {
     <form v-if="cloud.status === 'logged_out'" class="cloud-sync-card__form" @submit.prevent="signIn">
       <label>
         <span>{{ t('Имя пользователя или e-mail') }}</span>
-        <input v-model="accountUsername" autocomplete="username" required />
+        <input v-model="accountUsername" autocomplete="off" required />
       </label>
       <label>
         <span>{{ t('Пароль аккаунта') }}</span>
-        <input v-model="accountPassword" type="password" autocomplete="current-password" required />
+        <input v-model="accountPassword" type="password" autocomplete="off" required />
       </label>
       <label class="remember"><input v-model="remember" type="checkbox" /> {{ t('Запомнить меня') }}</label>
       <button class="nf-button" type="submit" :disabled="cloud.busy">
@@ -265,11 +265,11 @@ onBeforeUnmount(() => {
       </p>
       <label>
         <span>{{ t('Новый пароль шифрования') }}</span>
-        <input v-model="encryptionPassword" type="password" autocomplete="new-password" required />
+        <input v-model="encryptionPassword" type="password" autocomplete="off" required />
       </label>
       <label>
         <span>{{ t('Повторите пароль шифрования') }}</span>
-        <input v-model="encryptionPasswordConfirmation" type="password" autocomplete="new-password" required />
+        <input v-model="encryptionPasswordConfirmation" type="password" autocomplete="off" required />
       </label>
       <button class="nf-button" type="submit" :disabled="cloud.busy">
         <IonSpinner v-if="cloud.busy" name="crescent" aria-hidden="true" />
@@ -286,7 +286,7 @@ onBeforeUnmount(() => {
     <form v-else-if="cloud.status === 'key_locked'" class="cloud-sync-card__form" @submit.prevent="unlock">
       <label>
         <span>{{ t('Пароль шифрования') }}</span>
-        <input v-model="unlockPassword" type="password" autocomplete="current-password" required />
+        <input v-model="unlockPassword" type="password" autocomplete="off" required />
       </label>
       <div class="cloud-sync-card__actions">
         <button class="nf-button" type="submit" :disabled="cloud.busy">

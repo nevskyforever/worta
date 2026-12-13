@@ -2380,9 +2380,9 @@ dependencies = [
  "getrandom 0.3.4",
  "quick-xml 0.38.4",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
- "security-framework",
  "serde",
  "serde_json",
  "sha2",
@@ -2394,7 +2394,8 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
- "windows-sys 0.61.2",
+ "tempfile",
+ "zeroize",
  "zip",
 ]
 

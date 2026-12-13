@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 
-// Only the opt-in flag lives in the WebView. The credential is profile-scoped in the OS vault.
+// Only the opt-in flag lives in the WebView. The credential is profile-scoped in the encrypted worta session store.
 const marker = 'worta.desktop.remember'
 export const desktopSession = {
   enabled() {
