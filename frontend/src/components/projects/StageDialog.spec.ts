@@ -79,6 +79,23 @@ describe('StageDialog', () => {
       .toBe('2026-08-31')
   })
 
+  it.each([false, true])('recalculates and submits the same stage deadline with cloud=%s', async cloud => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-26T12:00:00'))
+    const wrapper = mount(StageDialog, {
+      props: {
+        open: true, cloud, projectUnit: 'symbols',
+        stage: projectFixture({ goal: 2000, total: 400, personal_goal: 200,
+          plan_daily_goal: 200, today_goal: 1000, deadline: '2026-08-31' }),
+      },
+      global: { plugins: [createPinia()], stubs: ionicStubs },
+    })
+    await wrapper.get('#stage-recalculate-plan').setValue(true)
+    expect(wrapper.get<HTMLInputElement>('#stage-deadline').element.value).toBe('2026-09-02')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({ deadline: '2026-09-02', recalculate_plan: true })
+  })
+
   it('recalculates from current progress when the stage deadline is today', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-09-19T12:00:00'))

@@ -35,7 +35,10 @@ if (previous) watch(() => editor.value?.getEditor(), async instance => {
   await nextTick()
   if (disposed) return
   await editor.value?.setSelection(previous.selection)
-  editor.value?.focus()
+  // Tiptap commands.focus() defers focus to the next frame and can steal it
+  // back from the toolbar when the user has already pressed Shift+Tab.
+  if (disposed || instance.isDestroyed) return
+  instance.view.focus()
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const viewport = editor.value?.getScrollContainer()
     if (viewport) viewport.scrollTop = previous.scrollTop

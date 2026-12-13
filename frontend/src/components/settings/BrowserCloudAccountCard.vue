@@ -129,21 +129,27 @@ const unpublished = {
   pt_BR: 'Os dados do projeto ainda não foram publicados. Sincronize o projeto no aplicativo de desktop.',
 }
 // The account game is verified as part of the complete recovery stream.
-const gameSource = computed(() => cloudProjects.value?.cloud_project_ids.find(id => cloudProjectMetadata.value[id]?.game)
-  ?? cloudProjects.value?.cloud_project_ids.find(id => cloudProjectMetadata.value[id]))
+const gameSource = computed(() => {
+  const ids = cloudProjects.value?.cloud_project_ids ?? []
+  // A write in a later project can advance the shared account before the
+  // next catalog refresh. Prefer its authenticated revision over list order.
+  let source: string | undefined
+  let revision = -1
+  for (const id of ids) {
+    const read = cloudProjectMetadata.value[id]
+    if (read && (read.game?.head.revision ?? 0) > revision) {
+      source = id
+      revision = read.game?.head.revision ?? 0
+    }
+  }
+  return source
+})
 const preferences = inject(webSettingsKey,null)
 const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDate())
 const globalStreak = computed(() => {
   const streak = gameSource.value && cloudProjectMetadata.value[gameSource.value]?.game?.state.global_streak
   if (!streak) return null
-  const last = streak.history.at(-1)
-  const status = last?.day === planningDay.value
-    ? last.frozen ? 'Freeze' : streak.history.length === 1 ? 'Start' : 'Go'
-    : last ? 'Active' : streak.lost_day && streak.lost_length ? `Lose ${streak.lost_length}` : 'No'
-  return {
-    enabled: streak.enabled, length: streak.history.length, max_length: streak.maximum,
-    status,
-  }
+  return { enabled: streak.enabled, ...streakView(streak, planningDay.value) }
 })
 // A missing encrypted stream must not turn a partial sum into an account total.
 const todaySymbols = computed(() => {
@@ -208,7 +214,7 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
   const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
   return {
     streak: streak && metadata.streak_enabled && metadata.deadline && read.game?.state.global_streak.enabled
-      ? streakView(streak) : null,
+      ? streakView(streak, planningDay.value) : null,
     project: { ...metadata, total, unit, cover_image: coverFor(read.projectId) }, status,
     progress: total === null ? 0 : progressPercentage({ goal: metadata.goal, infinite: metadata.infinite, total }),
     stageCount: read.structure?.stages.length ?? 0,
@@ -312,7 +318,9 @@ watch([selectedCloudProject, status, () => props.section], () => {
 })
 
 const reader = ref<{ canLeave(): boolean; fromHub: boolean } | null>(null)
-const projectResource = computed(() => !!resourceKind.value && reader.value?.fromHub === false)
+// Desktop opens manuscripts under /projects, even when selected in the texts list.
+const projectResource = computed(() => props.section === 'texts' && !!selectedCloudProject.value
+  || !!resourceKind.value && reader.value?.fromHub === false)
 function canLeave() { return reader.value?.canLeave() ?? true }
 const resourceKind = computed(() => props.workspacePage && (props.section === 'maps' || props.section === 'notes') ? props.section : null)
 const textItems = computed(() => (cloudProjects.value?.cloud_project_ids ?? []).flatMap(id => {
@@ -845,7 +853,7 @@ watch(status, next => {
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />
         <BrowserCloudProjectRead v-else-if="gameSource" :key="gameSource" :project-id="gameSource" :session="session"
-          auto-open-recovery workspace game-only section="game" @invalidated="refresh(); clearCloudCatalog()" />
+          auto-open-recovery workspace game-only section="game" @updated="cloudProjectMetadata[$event.projectId] = $event" @invalidated="refresh(); clearCloudCatalog()" />
         <template v-else>
           <StatePanel :title="cloudCatalogError || (cloudProjects?.cloud_project_count === 0 ? words.noCloudProjects : t('Нет данных'))" />
           <button type="button" class="nf-button" @click="loadCloudCatalog">{{ t('Повторить загрузку') }}</button>

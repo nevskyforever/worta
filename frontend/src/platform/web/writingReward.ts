@@ -1,5 +1,6 @@
+import { priorDayProgress, streakGrowth } from './streakGrowth'
 import { gameActionId, transitionGame, writingReward } from '@/cloud/gameProjectTransition'
-import { frameGameEvent, type AccountGameEvent, type ProjectGameEvent } from '@/cloud/gameCodec'
+import { frameGameEvent, type AccountGameEvent, type AccountGameBase, type ProjectGameEvent } from '@/cloud/gameCodec'
 import type { ProgressEvent } from '@/cloud/progressCodec'
 import { prepareProgressAppend } from '@/cloud/progressAuthor'
 import { transitionProgress } from '@/cloud/progressTransition'
@@ -33,8 +34,8 @@ export async function planWriting(read: BrowserCloudProjectRead, progress: Progr
       entity_id: 'game:' + progress.header.entity_id + ':' + id,
       revision: (parent?.header.revision ?? 0) + 1, parents: parent ? [parent.header.event_id] : [] }
   }
+  const settings = stage_id === null ? read.metadata : read.structure?.stages.find(row => row.header.entity_id === stage_id)?.stage
   if (!prior) {
-    const settings = stage_id === null ? read.metadata : read.structure?.stages.find(row => row.header.entity_id === stage_id)?.stage
     actions.push({ version: 1, header: header(crypto.randomUUID()), action: { kind: 'genesis', completion_claimed: false,
       base: { history: [], enabled: !!settings?.streak_enabled, maximum: 0, freezes: 0, last_reward_day: null, lost_day: null, lost_length: 0 } } })
   }
@@ -44,13 +45,26 @@ export async function planWriting(read: BrowserCloudProjectRead, progress: Progr
     fact, inspiration, writing_bonus, coin_coefficient, experience_coefficient }
   const reward = writingReward(action)
   const source: ProjectGameEvent = { version: 1, header: header(id, prior?.event ?? actions[0]), action: { ...action, reward } }
-  transitionGame(source, prior?.state ?? transitionGame(actions[0]!))
+  const owner = transitionGame(source, prior?.state ?? transitionGame(actions[0]!))
   actions.push(source)
   const event_id = await gameActionId(account_id, 'reward', id)
   const credit: AccountGameEvent = { version: 1, header: { ...account.head, event_id, updated_at, device_id,
     entity_id: 'game:' + event_id, rule: 'native-game-v1', revision: account.head.revision + 1, parents: [account.head.event_id] },
     action: { kind: 'reward', reward_id: 'reward:' + id, project_id, project_action_id: id, reward } }
-  return { facts, actions, credit, state: transitionGame(credit, account.state, source), parent: account.head.event_id }
+  const credits = [credit]
+  let state = transitionGame(credit, account.state, source) as AccountGameBase
+  const entries = read.progress?.find(chain => chain.stage_id === stage_id)?.entries ?? []
+  const growth = settings && 'streak' in owner && streakGrowth(settings, fact, priorDayProgress(entries, fact.writing_day), owner.streak, state)
+  if (growth) {
+    const refs = [id]
+    const streakId = await gameActionId(account_id, 'global_streak', [fact.writing_day, refs])
+    const streak: AccountGameEvent = { version: 1, header: { ...credit.header, event_id: streakId,
+      entity_id: 'game:' + streakId, revision: credit.header.revision + 1, parents: [event_id] },
+      action: { kind: 'global_streak', writing_day: fact.writing_day, project_action_ids: refs, ...growth } }
+    state = transitionGame(streak, state, source) as AccountGameBase
+    credits.push(streak)
+  }
+  return { facts, actions, credits, state, parent: account.head.event_id }
 }
 
 export async function sealAction(amk: AccountMasterKey, event: ProjectGameEvent): Promise<V3MetadataPushItem> {

@@ -7,12 +7,12 @@ import type { SupportedLanguage } from '@/types/api'
 import type { ProjectGameState } from '@/cloud/gameProjectTransition'
 import type { ProjectGameEvent } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
-const props=defineProps<{value:{event:ProjectGameEvent;state:ProjectGameState;history:ProjectGameEvent[]}}>()
+const props=defineProps<{day?: string; value:{event:ProjectGameEvent;state:ProjectGameState;history:ProjectGameEvent[]}}>()
 const locale=useLocaleStore(),t=locale.translate
 const completionLabels: Record<SupportedLanguage,string>={ru:'Награда за завершение получена',en:'Completion reward claimed',es:'Recompensa por finalizar recibida',de:'Abschlussbelohnung erhalten',fr:'Récompense de fin reçue',pt_BR:'Recompensa de conclusão recebida'}
 const streak=computed(()=>props.value.state.streak)
 // Native game_projection::streak_fields; no clock-driven Game mutation on read.
-const status = computed(() => streakView(streak.value).status)
+const status = computed(() => streakView(streak.value, props.day).status)
 const rewards=computed(()=>props.value.history.filter(event=>event.action.kind==='writing'||event.action.kind==='completion'))
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
 </script>

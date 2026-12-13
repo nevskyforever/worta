@@ -31,7 +31,8 @@ export const userAuthApi = {
     return apiRequest('/api/v1/account/me', { headers: authorization(accessToken) })
   },
   logout(accessToken: string): Promise<void> {
-    return apiRequest('/api/v1/auth/logout', { method: 'POST', headers: authorization(accessToken) })
+    // A non-remembered Web session is also revoked during pagehide.
+    return apiRequest('/api/v1/auth/logout', { method: 'POST', keepalive: true, headers: authorization(accessToken) })
   },
 }
 

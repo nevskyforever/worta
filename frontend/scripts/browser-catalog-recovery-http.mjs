@@ -111,6 +111,11 @@ try {
     await card.getByTestId('new-project').click()
     const form = page.locator('.project-create-modal')
     await form.locator('#project-name').fill(fixture.expectedProjectName)
+    if (fixture.streakRoundtrip) {
+      await form.locator('#project-goal').fill('2000')
+      await form.locator('[name=no_deadline]').uncheck()
+      assert.equal(await form.locator('#project-personal-goal').inputValue(), '2000')
+    }
     if (fixture.progressRoundtrip) {
       await form.locator('#project-work-method').selectOption('app')
       await form.locator('#project-total').fill('4')
@@ -168,10 +173,15 @@ try {
     await frame.locator('me-tpc').filter({hasText:'Изменено в списке'}).first().waitFor()
     await panel.locator('.workspace-tabs button:first-child').click()
   }
-  const saveText = async editor => {
-    const id = await editor.getAttribute('data-event-id')
-    await editor.getByTestId('material-save').click()
-    await editor.page().locator('[data-event-id="' + id + '"]').waitFor({state:'detached', timeout:15000})
+  const checkRevised = async panel => {
+    await panel.locator('.stage-open-button').filter({hasText:'Revised stage'}).click()
+    await panel.locator('[data-panel="texts"]').click()
+    await panel.locator('.tiptap').getByText('Web revision', {exact:true}).waitFor()
+    await panel.locator('.document-editor-view__back').click()
+    await panel.locator('[data-panel="notes"]').click()
+    await panel.getByText('Updated note body', {exact:true}).waitFor()
+    await panel.locator('.workspace-tabs button:last-child').click()
+    await mapFrame(panel).locator('me-tpc').filter({hasText:'Web revision'}).waitFor()
   }
 
   const verify = async (pageToUse) => {
@@ -189,33 +199,30 @@ try {
       assert.deepEqual(ids, fixture.stages)
       await panel.locator(`[data-stage-id="${fixture.stageId ?? fixture.stages[0]}"] .stage-open-button`).click()
     }
-    const navigation = pageToUse.locator(pageToUse.viewportSize().width < 600 ? '.mobile-navigation' : '#primary-navigation')
     const chooseSection = async section => {
-      const link = navigation.locator(`a[href="/cloud?section=${section}"]`)
-      await link.click()
-      await pageToUse.waitForURL(`**/cloud?section=${section}`)
-      assert.equal(await link.getAttribute('aria-current'), 'page')
+      await panel.locator('[data-panel="' + section + '"]').click()
+      await pageToUse.waitForURL('**/cloud?section=' + section)
+      const navigation = pageToUse.locator(pageToUse.viewportSize().width < 600 ? '.mobile-navigation' : '#primary-navigation')
+      // A resource opened from a stage keeps the Projects route active.
+      const link = navigation.locator('a[href="/cloud"]')
+      await link.and(pageToUse.locator('[aria-current=page]')).waitFor({state:'attached'})
     }
     await chooseSection('notes')
     assert.equal(await panel.getByTestId('cloud-document-list').count(), 0)
-    // Plain notes render directly; HTML notes render in the sandboxed iframe.
-    if (fixture.contentFormat === 'html') {
-      const rendered = await pageToUse.frameLocator('[data-testid="cloud-note-html"]').locator('body').innerText()
-      assert.ok(rendered.includes(String(fixture.expectedContent).replace(/<[^>]*>/g, '')))
-    } else {
-      const text = await notes.innerText()
-      assert.ok(text.includes(fixture.expectedContent), `note content missing: ${text}`)
-    }
+    await panel.locator('.note-card').filter({ hasText: fixture.expectedContent }).waitFor()
     if (fixture.manuscript) {
+      await panel.locator('.notes-back-link').click()
       await chooseSection('texts')
-      assert.equal(await panel.locator('.cloud-reader__notes').count(), 0)
+      assert.equal(await panel.locator('.notes-grid').count(), 0)
       const editor = panel.locator('.tiptap[contenteditable="true"]')
-      await editor.locator('strong').getByText(fixture.manuscript, { exact: true }).waitFor()
+      await editor.locator('strong').filter({ hasText: fixture.manuscript }).waitFor()
       assert.equal(await editor.locator('a, img, iframe').count(), 0)
       if (fixture.reload) {
+        await panel.locator('.document-editor-view__back').click()
         await chooseSection('notes')
+        await panel.locator('.notes-back-link').click()
         await chooseSection('texts')
-        await editor.locator('strong').getByText(fixture.manuscript, { exact: true }).waitFor()
+        await editor.locator('strong').filter({ hasText: fixture.manuscript }).waitFor()
       }
       await editor.press('Shift+Tab')
       assert.equal(await editor.evaluate(element => element === document.activeElement), false)
@@ -238,12 +245,7 @@ try {
     await card.locator('[data-cloud-project-id]').getByText('Companion project', {exact:true}).waitFor({timeout:8000})
       .catch(async () => { throw new Error(await card.innerText()) })
     const panel = await open(card, fixture.mixedAccount)
-    await panel.getByRole('button', {name:/Revised stage$/}).click({timeout:8000})
-    await panel.locator('[data-panel="notes"]').click()
-    await panel.getByText('Updated note body', {exact:true}).waitFor({timeout:5000})
-    await panel.getByTestId('cloud-project-notes-select').click()
-    await panel.locator('[data-panel="texts"]').click()
-    await panel.locator('.tiptap').getByText('Web revision').waitFor({timeout:5000})
+    await checkRevised(panel)
   } else if (fixture.writingReward) {
     const panel = await open(await unlock(page), fixture.writingReward)
     await panel.locator('.stage-open-button').filter({hasText:'Web chapter'}).click()
@@ -311,11 +313,22 @@ try {
     await panel.locator('.note-card').filter({hasText:'Герой на карте'}).getByText('Desktop revision').waitFor()
     await panel.locator('.workspace-tabs button:last-child').click()
     await mapFrame(panel).locator('me-tpc').filter({hasText:'Desktop revision'}).first().waitFor()
+  } else if (fixture.writeDay) {
+    const panel = await open(await unlock(page), fixture.writeDay)
+    for (const [i, total] of ['2000','2100'].entries()) {
+      await panel.locator('#progress-new-total').fill(total)
+      await panel.locator('.progress-entry-form button[type=submit]').click()
+      await panel.locator('.history-table tbody tr').nth(i).waitFor()
+    }
   } else if (fixture.onlineProject) {
     const card = await unlock(page)
     await card.getByTestId('new-project').click()
     const form = page.locator('.project-create-modal')
     await form.locator('#project-name').fill(fixture.expectedProjectName)
+    if (fixture.growth) {
+      await form.locator('#project-goal').fill('2000')
+      await form.locator('[name=no_deadline]').uncheck()
+    }
     await form.locator('button[type="submit"]').click()
     await returnFromNewProject(card, fixture.expectedProjectName)
     const tile = card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, {exact:true})
@@ -331,7 +344,7 @@ try {
       await card.locator('.project-folder').filter({hasText:'Проза'}).locator('[data-cloud-project-id]').waitFor()
     }
     const panel = await open(card, id)
-    if (fixture.catalogRoundtrip) {
+    if (fixture.catalogRoundtrip || fixture.growth) {
       await panel.getByTestId('edit-project').waitFor()
     } else if (fixture.mapRoundtrip) {
       await panel.locator('[data-panel="notes"]').click()
@@ -476,6 +489,43 @@ try {
     await tile().waitFor()
     assert.equal(await card.locator('[data-cloud-project-id]').count(),2)
     assert.equal(await card.locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id'),id)
+  } else if (fixture.streakRoundtrip) {
+    const { card, id } = await createProject()
+    const panel = await open(card, id)
+    const game = () => page.locator('a[href="/cloud?section=game"]:visible').first().click()
+    await game()
+    await panel.getByTestId('start-game').click()
+    await panel.getByTestId('cloud-game-coins').waitFor()
+    await page.locator('a[href="/cloud"]:visible').first().click()
+    await open(card, id)
+    const record = async (value, count, credits) => {
+      await panel.locator('#progress-new-total').fill(value)
+      const pending = page.waitForRequest('**/workspace/push?*')
+      await panel.locator('.progress-entry-form button[type=submit]').click()
+      const batch = (await pending).postDataJSON().items
+      assert.equal(batch.filter(item => item.event.entity_type === 'account_game').length, credits)
+      await panel.locator('.history-table tbody tr').nth(count - 1).waitFor({timeout:8000})
+    }
+    // An invalid final revision must roll back even the progress and writing reward.
+    let rejected
+    await page.route('**/workspace/push?*', async route => {
+      const body = route.request().postDataJSON()
+      body.items.at(-1).event.revision++
+      const response = await route.fetch({ postData: body })
+      rejected = response.status()
+      await route.continue()
+    }, { times: 1 })
+    await record('2000', 1, 2)
+    assert.equal(rejected, 409)
+    await record('2100', 2, 1)
+    await game()
+    await card.getByTestId('cloud-game-coins').filter({hasText:'510'}).waitFor()
+    await context.close()
+    page = await launch(profile + '-streak', {width:390,height:844})
+    const fresh = await unlock(page)
+    await game()
+    await fresh.getByTestId('cloud-game-coins').filter({hasText:'510'}).waitFor()
+    assert.equal(await fresh.getByTestId('cloud-account-streak').locator('strong').innerText(), '1')
   } else if (fixture.shopRoundtrip) {
     const { card, id } = await createProject()
     const panel = await open(card, id)
@@ -1009,84 +1059,90 @@ try {
   } else {
     await verify(page)
     if (fixture.reload) {
+      await page.waitForLoadState('networkidle')
       await page.reload()
       await page.waitForURL('**/login')
       await verify(page)
     }
     if (fixture.reload) {
       const panel = page.getByTestId('cloud-project-read')
-      const original = panel.getByTestId('material-editor')
-      await original.locator('input').first().fill('Revised title')
-      await original.locator('.tiptap strong').waitFor()
-      assert.equal(await original.locator('.tiptap a').count(), 0)
-      await saveText(original)
+      await panel.locator('.tiptap strong').waitFor()
+      assert.equal(await panel.locator('.tiptap a').count(), 0)
+      await panel.locator('.document-editor-view__back').click()
       await panel.getByTestId('cloud-project-notes-select').click()
-      for (const kind of ['document', 'map']) {
-        await panel.locator(`[data-panel="${kind === 'document' ? 'texts' : 'maps'}"]`).click()
-        for (const title of ['Web draft', 'Web revision']) {
-          if (kind === 'map') { await renameRoot(panel, title); continue }
-          const editor = panel.getByTestId('material-editor')
-          const eventId = await editor.getAttribute('data-event-id')
-          await editor.locator('input').first().fill(title)
-          if (kind === 'document') await editor.locator('.tiptap').fill(title)
-          if (kind === 'document' && title === 'Web draft') {
-            // Lose a successful response. Only a retry of the identical sealed event may succeed.
-            const endpoint = '**/workspace/push?*'
-            const sent = page.waitForRequest(endpoint)
-            await page.evaluate(() => {
-              const original = window.fetch
-              window.fetch = async (...args) => {
-                const response = await original(...args)
-                if (response.ok && response.url.includes('/workspace/push?')) {
-                  window.fetch = original
-                  throw new TypeError('Response lost')
-                }
-                return response
-              }
-            })
-            await editor.getByTestId('material-save').click()
-            await editor.getByRole('alert').waitFor({timeout: 10000})
-            assert.equal(await editor.locator('input').first().inputValue(), title)
-            const sealed = (await sent).postData()
-            assert.ok(sealed && !sealed.includes(title))
-            const retry = page.waitForRequest(endpoint)
-            await editor.getByTestId('material-save').click()
-            assert.equal((await retry).postData(), sealed)
-          } else await editor.getByTestId('material-save').click()
-          await page.locator('[data-event-id="' + eventId + '"]').waitFor({state: 'detached', timeout: 15000})
-        }
-      }
-      await panel.locator('[data-panel="notes"]').click()
+      // Desktop keeps manuscripts under their stage when a project has stages.
       for (const [action, title] of [['create-stage', 'Web stage'], ['edit-stage', 'Revised stage']]) {
-        await panel.getByTestId(action).click()
-        const form = panel.getByTestId('stage-editor')
-        await form.locator('input').first().fill(title)
-        await form.locator('input[type="date"]').fill('2030-01-01')
-        await form.locator('input[type="number"]').first().fill('321')
-        await form.locator('input[type="number"]').last().fill('12345')
-        await form.locator('button[type="submit"]').click()
-        await form.waitFor({state: 'detached', timeout: 15000})
-        await panel.getByRole('button', {name: title, exact: true}).waitFor()
+        await panel.getByTestId(action).first().click()
+        await page.locator('#stage-name').fill(title)
+        await page.locator('#stage-goal').fill('12345')
+        await page.locator('#stage-work-method').selectOption('app')
+        await page.locator('#stage-form [name=no_deadline]').uncheck()
+        await page.locator('#stage-deadline').fill('2030-01-01')
+        await page.locator('#stage-personal-goal').fill('321')
+        if (action === 'edit-stage') await page.locator('#stage-recalculate-plan').check()
+        const submit = page.locator('button[form="stage-form"]')
+        await submit.click()
+        await submit.waitFor({state:'hidden'})
       }
-      await panel.locator('[data-panel="notes"]').click()
-      for (const [action, title] of [['create-note', 'Web note'], ['edit-note', 'Updated note']]) {
-        await panel.getByTestId(action).click()
-        const form = panel.getByTestId('material-editor')
-        await form.locator('input').first().fill(title)
-        if (action === 'create-note') {
-          await form.getByTestId('add-item').click()
-          await form.locator('.branch input').last().fill('Check outline')
-          await form.locator('.branch input[type="checkbox"]').check()
-        } else {
-          assert.equal(await form.locator('.branch input').last().inputValue(), 'Check outline')
-          assert.ok(await form.locator('.branch input[type="checkbox"]').isChecked())
+      await panel.getByTestId('cloud-project-notes-select').click()
+      const stage = panel.locator('[data-stage-id]').filter({hasText:'Revised stage'})
+      fixture.stages.push(await stage.getAttribute('data-stage-id'))
+      await stage.locator('.stage-open-button').click()
+      await panel.locator('[data-panel="texts"]').click()
+      const editor = panel.locator('.tiptap')
+      const status = panel.locator('.document-editor-view__actions [aria-live]')
+      const writes = []
+      const track = request => {
+        if (request.url().includes('/workspace/push?')) writes.push(request.postData())
+      }
+      page.on('request', track)
+      await page.evaluate(() => {
+        const original = window.fetch
+        window.fetch = async (...args) => {
+          const response = await original(...args)
+          if (response.ok && response.url.includes('/workspace/push?')) {
+            window.fetch = original
+            throw new TypeError('Response lost')
+          }
+          return response
         }
-        await form.locator('textarea').fill(title + ' body')
-        await form.getByTestId('material-save').click()
-        await form.waitFor({state: 'detached', timeout: 15000})
-        await panel.locator('.cloud-reader__note-text').filter({hasText:title + ' body'}).waitFor()
+      })
+      await editor.fill('Web draft')
+      const retry = panel.locator('.document-editor-view__actions button').last()
+      await retry.filter({hasText:/Повторить|Retry|Repeat|Try again/i}).waitFor()
+      assert.equal(await editor.innerText(), 'Web draft')
+      assert.equal(writes.length, 1)
+      assert.ok(writes[0] && !writes[0].includes('Web draft'))
+      await retry.click()
+      await status.filter({hasText:/Сохранено|Saved/}).waitFor()
+      page.off('request', track)
+      // Native recovery replays the same sealed event after a lost response.
+      assert.equal(writes.length, 2)
+      assert.ok(writes[1] === writes[0], 'retry changed the encrypted event')
+      await editor.fill('Web revision')
+      await status.filter({hasText:/Сохранено|Saved/}).waitFor()
+      await panel.locator('.document-editor-view__back').click()
+      await panel.locator('[data-panel="notes"]').click()
+      await panel.locator('.workspace-tabs button:last-child').click()
+      await renameRoot(panel, 'Web draft')
+      await renameRoot(panel, 'Web revision')
+      await panel.locator('.workspace-tabs button:first-child').click()
+      await panel.locator('.new-note-button').click()
+      for (const title of ['Web note', 'Updated note']) {
+        await page.locator('#note-title').fill(title)
+        if (title === 'Web note') {
+          await page.locator('.checklist-editor button').click()
+          await page.locator('.checklist-row input[type=text]').fill('Check outline')
+          await page.locator('.checklist-row input[type=checkbox]').check()
+        } else {
+          assert.equal(await page.locator('.checklist-row input[type=text]').inputValue(), 'Check outline')
+          assert.ok(await page.locator('.checklist-row input[type=checkbox]').isChecked())
+        }
+        await page.locator('.note-content-editor[contenteditable=true]').fill(title + ' body')
+        await page.locator('.note-form button[type=submit]').click()
+        await panel.getByText(title + ' body',{exact:true}).waitFor()
+        if (title === 'Web note') await panel.locator('.note-card__header button').click()
       }
-      fixture.stages.push(await panel.getByRole('button', {name: 'Revised stage', exact: true}).getAttribute('data-stage-id'))
     }
     // Read the same server history without the first browser's IndexedDB or device identity.
     await context.close()
@@ -1094,14 +1150,9 @@ try {
     await verify(page)
     if (fixture.reload) {
       const panel = page.getByTestId('cloud-project-read')
-      await panel.getByRole('button', {name:'Revised stage', exact:true}).click()
-      await panel.locator('[data-panel="notes"]').click()
-      await panel.locator('.cloud-reader__note-text').filter({hasText:'Updated note body'}).waitFor()
+      await panel.locator('.document-editor-view__back').click()
       await panel.getByTestId('cloud-project-notes-select').click()
-      await panel.locator('[data-panel="texts"]').click()
-      await panel.locator('.tiptap').getByText('Web revision', { exact: true }).waitFor()
-      await panel.locator('[data-panel="maps"]').click()
-      await mapFrame(panel).locator('me-tpc').filter({hasText:'Web revision'}).waitFor()
+      await checkRevised(panel)
     }
   }
 

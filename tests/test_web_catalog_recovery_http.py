@@ -160,8 +160,14 @@ def test_web_catalog_recovery_http(cloud_client, tmp_path):
     page = client.get('/api/v3/sync/encrypted/pull', headers=headers, params={
         'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': identity['device_id'], 'since': cursor,
     }).json()
-    assert [item['event']['entity_type'] for item in page['items']] == ['document'] * 4 + ['map'] * 2 + ['stage', 'stage_order', 'stage', 'note', 'note']
-    for item in page['items'][:6]:
+    assert [item['event']['entity_type'] for item in page['items']] == [
+        'document', 'stage', 'stage_order', 'stage', 'document', 'document', 'map', 'map', 'note', 'note', 'note']
+    for index, item in enumerate(page['items'][:8]):
+        if index == 1:
+            pull_structure(client, tmp_path, token, db, identity, user, amk, limit=3)
+            cursor = page['items'][3]['event']['server_sequence']
+        if 1 <= index <= 3:
+            continue
         row = dict(item['event'])
         kind = row['entity_type']
         opened = _crypto_bridge(tmp_path, dict(action=kind + '_open', canonical_user_id=user, amk=amk, item=item))
@@ -174,13 +180,12 @@ def test_web_catalog_recovery_http(cloud_client, tmp_path):
         assert owner(tmp_path, db, identity, user, 'receive', command=command, opened=opened) == 'applied'
         cursor = row['server_sequence']
     with sqlite3.connect(db) as connection:
-        manuscript = connection.execute('SELECT content_json FROM documents WHERE project_id=? AND stage_id IS NULL', (PROJECT_ID,)).fetchone()
+        manuscript = connection.execute('SELECT content_json FROM documents WHERE project_id=? AND stage_id=?', (PROJECT_ID, page['items'][1]['event']['entity_id'])).fetchone()
         assert 'Web revision' in manuscript[0]
         stage_document = connection.execute("SELECT content_json FROM documents WHERE project_id=? AND stage_id='S1'", (PROJECT_ID,)).fetchone()
         assert updated_manuscript in stage_document[0] and 'https://example.invalid/private' in stage_document[0]
         mindmap = connection.execute('SELECT snapshot_json FROM cloud_map_projection WHERE project_id=?', (PROJECT_ID,)).fetchone()
         assert json.loads(mindmap[0])['data']['nodeData']['topic'] == 'Web revision'
-    pull_structure(client, tmp_path, token, db, identity, user, amk, limit=3)
     receive(client, tmp_path, token, db, identity, user, amk)
     with sqlite3.connect(db) as connection:
         assert connection.execute("SELECT name,goal FROM stages WHERE id != 'S1'").fetchall() == [('Revised stage', 12345)]
@@ -195,6 +200,14 @@ def test_web_created_empty_project_reopens_in_fresh_browser(cloud_client, tmp_pa
     client, engine = cloud_client
     create_user(engine)
     run_browser(client, tmp_path, {"webCreate": True, "expectedProjectName": "Облачный черновик"})
+
+
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_web_streak_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
+    client, engine = cloud_client
+    create_user(engine)
+    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
+    run_browser(client, tmp_path, {"webCreate": True, "streakRoundtrip": True, "expectedProjectName": "Серия"})
 
 
 @pytest.mark.parametrize("browser", ["chromium", "webkit"])
@@ -255,7 +268,7 @@ def run_browser(client, tmp_path, fixture):
         api_socket.close()
 
 
-@pytest.mark.parametrize('start_in_web', [True, False, 'map', 'catalog'])
+@pytest.mark.parametrize('start_in_web', [True, False, 'map', 'catalog', 'growth'])
 def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_web):
     from test_cloud_c18_catalog_integration import native as invoke
     from test_cloud_c18_map_gate import map_capabilities
@@ -281,14 +294,17 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=games.declaration(device)).status_code == 204
         run_browser(client, tmp_path, {'onlineProject': True, 'startGame': True, 'amk': amk, 'expectedProjectName': 'Web novel'})
         return
+    growth = start_in_web == 'growth'
     catalog_roundtrip = start_in_web == 'catalog'
     map_roundtrip = start_in_web == 'map'
     run_browser(client, tmp_path, {'onlineProject': True, 'amk': amk, 'expectedProjectName': 'Web novel',
-                                   'mapRoundtrip': map_roundtrip, 'catalogRoundtrip': catalog_roundtrip})
+                                   'growth': growth, 'mapRoundtrip': map_roundtrip, 'catalogRoundtrip': catalog_roundtrip})
     page = client.get(api + 'pull', headers=headers, params={
         'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': device, 'since': 0,
     }).json()['items']
-    if catalog_roundtrip:
+    if growth:
+        assert [row['event']['entity_type'] for row in page] == ['project_metadata']
+    elif catalog_roundtrip:
         assert [row['event']['entity_type'] for row in page] == [
             'project_metadata', 'folder', 'folder_order', 'folder_membership', 'project_order', 'folder_membership']
     elif map_roundtrip:
@@ -307,7 +323,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     def decode(action, item):
         return _crypto_bridge(tmp_path, dict(action=action + '_open', canonical_user_id=user, amk=amk, item=item))
 
-    genesis = decode('metadata', page[0 if map_roundtrip or catalog_roundtrip else 1])['decoded']
+    genesis = decode('metadata', page[0 if growth or map_roundtrip or catalog_roundtrip else 1])['decoded']
     bridge('bootstrap_import', 'authority', bootstrap_id=genesis['header']['bootstrap_id'], remote_high_water=len(page),
            display_name='Web novel', authenticated_metadata=genesis['metadata'])
     if catalog_roundtrip:
@@ -340,6 +356,32 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
             bridge(owner, 'advance')
         else:
             bridge(owner, 'receive', command=command, opened=opened)
+    if growth:
+        import test_cloud_c18_game_acceptance as games
+        import test_cloud_c18_progress_acceptance as progress
+        for module in (games, progress):
+            monkeypatch.setattr(module, 'PROJECT_ID', project)
+        games.support(client, headers, device)
+        assert client.put(api + 'game-reader-capabilities', headers=headers, json=games.declaration(device)).status_code == 204
+        args = (tmp_path, db, identity, user)
+        sync_args = (client, tmp_path, token, db, identity, user, amk)
+        progress.progress(*args, 'begin')
+        assert progress.emit(*sync_args)
+        assert all(result == 'applied' for result in progress.receive(*sync_args))
+        gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+        source = dict(gamer=gamer, project_game_state={}, global_streak={'global_streak_status': True})
+        assert games.game(*args, 'init', source=source) is True
+        games.command(*args, 'begin', now=games.NOW)
+        assert games.emit_game(*sync_args)
+        games.receive_mixed(*sync_args)
+        fresh = tmp_path / 'writing-day'
+        fresh.mkdir()
+        run_browser(client, fresh, {'writeDay': project})
+        games.receive_mixed(*sync_args)
+        state = games.game(*args, 'state')
+        assert len(state['global_streak']['global_streaks']) == 1
+        assert state['gamer']['coins'] == 510
+        return
     if map_roundtrip:
         import test_cloud_c18_map_acceptance as maps
         monkeypatch.setattr(maps, 'PROJECT_ID', project)

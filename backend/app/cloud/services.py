@@ -848,10 +848,13 @@ class SyncService:
                 # The account cursor serializes the whole batch. A first writing
                 # action may require both progress and project game genesis.
                 if (not workspace_progress or structure or material or creating or not workspace or workspace[2] is not None
-                        or not 3 <= len(items) <= 5 or items[-1].event.entity_type != 'account_game'):
+                        or not 3 <= len(items) <= 6 or items[-1].event.entity_type != 'account_game'):
                     raise SyncProtocolError('workspace_scope_invalid', 'Invalid reward batch.', 422)
                 split = 2 if items[1].event.entity_type == 'progress' else 1
-                facts, actions = items[:split], items[split:-1]
+                # The optional second account event extends the writing credit
+                # with its same-day streak. Both must commit with their source.
+                credits = 2 if items[-2].event.entity_type == 'account_game' else 1
+                facts, actions = items[:split], items[split:-credits]
                 target = facts[0].event
                 if (target.entity_type != 'progress' or target.operation != 'event'
                         or (target.revision == 1) != (progress_parent is None)
@@ -1084,7 +1087,8 @@ class SyncService:
                         latest = session.scalar(select(SyncEvent).where(
                             SyncEvent.user_id == user_id, SyncEvent.entity_type == 'account_game',
                         ).order_by(SyncEvent.server_sequence.desc()).limit(1))
-                        if not latest or latest.event_id != reward_parent or event.revision != latest.revision + 1:
+                        parent = items[-2].event.event_id if credits == 2 and item is items[-1] else reward_parent
+                        if not latest or latest.event_id != parent or event.revision != latest.revision + 1:
                             raise SyncProtocolError('web_game_parent_changed', 'Game parent changed.', 409)
                     elif reward_parent and event.entity_type == 'project_game':
                         latest = session.scalar(select(SyncEvent).where(

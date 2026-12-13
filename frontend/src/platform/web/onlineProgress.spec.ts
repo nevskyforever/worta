@@ -4,7 +4,8 @@ import games from '@/cloud/__fixtures__/gameCodecV1.json'
 import facts from '@/cloud/__fixtures__/progressCodecV1.json'
 import projects from '@/cloud/__fixtures__/projectMetadataV2.json'
 import { gameActionId } from '@/cloud/gameProjectTransition'
-import type { ProjectGameEvent } from '@/cloud/gameCodec'
+import { streakReward } from '@/cloud/gameProjectTransition'
+import type { ProjectGameEvent, AccountGameEvent } from '@/cloud/gameCodec'
 import type { ProgressEvent } from '@/cloud/progressCodec'
 import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import { OnlineProgress } from './onlineProgress'
@@ -17,7 +18,8 @@ it('requires a verified progress append for each writing action and rejects repe
   const h = game.header
   const metadata = structuredClone(projects[0]!.event) as ProjectMetadataEvent
   Object.assign(metadata.header, {account_id:h.account_id, project_id:h.project_id, bootstrap_id:h.bootstrap_id, event_id:h.metadata_event_id})
-  metadata.metadata!.unit = 'symbols'
+  Object.assign(metadata.metadata!, {unit:'symbols', personal_goal:100, deadline:null,
+    status:'активен', infinite:false, streak_enabled:true})
   const first = structuredClone(facts.examples[0]!.event) as ProgressEvent
   Object.assign(first.header, {account_id:h.account_id, project_id:h.project_id, bootstrap_id:h.bootstrap_id, metadata_event_id:h.metadata_event_id})
   const next = structuredClone(first)
@@ -35,6 +37,20 @@ it('requires a verified progress append for each writing action and rejects repe
   await expect(append(writing)).rejects.toThrow()
   await append(next)
   await append(writing)
+  const account = games.examples.find(row => row.name === 'account-genesis')!.event as AccountGameEvent
+  if (account.action.kind !== 'genesis') throw Error('fixture')
+  const base = account.action.base
+  const after = structuredClone(base.global_streak)
+  after.history.push({day: fact.writing_day, frozen: false})
+  after.maximum = 2
+  after.last_reward_day = fact.writing_day
+  const growth = { kind: 'global_streak' as const, before:base.global_streak, after, writing_day:fact.writing_day,
+    project_action_ids:[id], reward:streakReward(base,2) }
+  metadata.metadata!.personal_goal = 10000
+  view.verifyGrowth(writing, base, 2, growth)
+  expect(() => view.verifyGrowth(writing, base, 1, growth)).toThrow()
+  expect(() => view.verifyGrowth(writing, base, 2, { ...growth, after:{ ...after, maximum: 99 } })).toThrow()
+  expect(() => view.verifyGrowth(writing, base, 2, { ...growth, reward:{ ...growth.reward, coins:'999.000000' } })).toThrow()
   expect(view.view(h.project_id).games[0]!.history).toHaveLength(2)
   await expect(append(writing)).rejects.toThrow()
 })

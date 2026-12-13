@@ -247,16 +247,16 @@ export const encryptedSyncV3Api = {
     return ids as string[]
   },
   async pushReward(token: string, deviceId: string, facts: V3MetadataPushItem[], actions: V3MetadataPushItem[],
-    reward: AccountPushItem, cursor: number, epoch: number, parent: string | null, gameParent: string, signal: AbortSignal) {
+    rewards: AccountPushItem[], cursor: number, epoch: number, parent: string | null, gameParent: string, signal: AbortSignal) {
     const query = new URLSearchParams({ expected_cursor: String(cursor), expected_epoch: String(epoch),
       progress_version: '1', reward_parent: gameParent })
     if (parent) query.set('progress_parent', parent)
     const batch = JSON.parse(encodeV3ProgressPush(deviceId, facts))
     batch.items.push(...JSON.parse(encodeV3GamePush(deviceId, actions)).items,
-      ...JSON.parse(encodeAccountPush(deviceId, [reward])).items)
+      ...JSON.parse(encodeAccountPush(deviceId, rewards)).items)
     const rawBody = JSON.stringify(batch)
     if (new TextEncoder().encode(rawBody).length > MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES) fail()
-    const ids = [...facts, ...actions, reward].map(item => item.event.event_id)
+    const ids = [...facts, ...actions, ...rewards].map(item => item.event.event_id)
     const result = parsePush(await apiRequest<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,
       { method: 'POST', headers: headers(token), rawBody, signal }), ids)
     if (result.results.some((row, i) => row.event_id !== ids[i] || row.server_sequence !== cursor + i + 1

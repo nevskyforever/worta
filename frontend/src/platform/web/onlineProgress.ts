@@ -4,7 +4,8 @@ import type { ProgressEvent } from '@/cloud/progressCodec'
 import { transitionProgress } from '@/cloud/progressTransition'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { gameActionId, transitionGame, type ProjectGameState } from '@/cloud/gameProjectTransition'
-import type { ProjectGameEvent } from '@/cloud/gameCodec'
+import { priorDayProgress, streakGrowth, type StreakPlan } from './streakGrowth'
+import type { AccountGameBase, AccountGameEvent, ProjectGameEvent, StreakBase } from '@/cloud/gameCodec'
 import type { BrowserProjectProgress } from './progressApply'
 import type { WebStructure } from './webStructure'
 
@@ -21,6 +22,10 @@ export class OnlineProgress {
   private chains = new Map<string, BrowserProjectProgress>()
   private sources = new Map<string, ProgressEvent>()
   private projectGames = new Map<string, OnlineProjectGame>()
+  // Snapshot the earlier day total at the exact progress revision used by
+  // Desktop. Later writes and changes of plan cannot justify an earlier bonus.
+  private previous = new Map<string, bigint>()
+  private plans = new Map<string, { settings: StreakPlan; streak: StreakBase; sequence: number }>()
   actions = new Map<string, ProjectGameEvent>()
 
   append(event: ProgressEvent | ProjectGameEvent, d: V3Descriptor, metadata: ProjectMetadataEvent, structure?: WebStructure) {
@@ -35,18 +40,21 @@ export class OnlineProgress {
     const key = canonical([h.project_id, h.stage_id])
     const settings = h.stage_id === null ? metadata.metadata : stage?.stage
     if (!settings) reject()
-    if ('action' in event) return this.appendGame(key, event, settings.status)
+    if ('action' in event) return this.appendGame(key, event, settings, d.server_sequence)
     const previous = this.chains.get(key)
     const parent = previous && this.sources.get(previous.event_id)
     if (event.header.generation !== h.revision || h.revision !== (parent?.header.revision ?? 0) + 1
       || h.parents[0] !== previous?.event_id || h.parents.length > 1
       || event.header.operation === 'append' && event.entries[0]?.unit !== settings.unit) reject()
     const projection = transitionProgress(event, previous)
+    if (event.header.operation === 'append') {
+      this.previous.set(h.event_id, priorDayProgress(previous?.entries ?? [], event.entries[0]!.writing_day))
+    }
     this.sources.set(h.event_id, event)
     this.chains.set(key, {...projection, project_id: h.project_id, stage_id: h.stage_id, event_id: h.event_id})
   }
 
-  private async appendGame(key: string, event: ProjectGameEvent, status: string) {
+  private async appendGame(key: string, event: ProjectGameEvent, settings: StreakPlan, sequence: number) {
     const {header: h, action: a} = event
     const prior = this.projectGames.get(key)
     if (h.scope !== 'project' || h.parents.length > 1 || h.parents[0] !== prior?.event.header.event_id
@@ -60,7 +68,7 @@ export class OnlineProgress {
         if (progress.header.operation !== 'append' || canonical(progress.entries) !== canonical([a.fact])
           || !chain.entries.some(value => canonical(value) === canonical(a.fact))
           || h.event_id !== await gameActionId(h.account_id, 'writing', [h.project_id,h.stage_id,a.progress_event_id,a.fact.entry_id])) reject()
-      } else if (status !== 'завершен' || chain.event_id !== a.progress_event_id
+      } else if (settings.status !== 'завершен' || chain.event_id !== a.progress_event_id
         || (chain.entries.at(-1)?.new_total ?? chain.base_total) !== a.total_symbols
         || h.event_id !== await gameActionId(h.account_id, 'completion', [h.project_id,h.stage_id,a.completion_id])) reject()
     } else if (a.kind !== 'genesis') reject()
@@ -68,7 +76,19 @@ export class OnlineProgress {
     const history = prior?.history ?? []
     history.push(event)
     this.projectGames.set(key, {event, history, state})
+    if (a.kind === 'writing') this.plans.set(h.event_id, { settings: { ...settings }, streak: state.streak, sequence })
     this.actions.set(h.event_id, event)
+  }
+
+  verifyGrowth(source: ProjectGameEvent, account: AccountGameBase, sequence: number,
+    action: Extract<AccountGameEvent['action'], {kind:'global_streak'}>) {
+    const plan = this.plans.get(source.header.event_id)
+    if (!plan || plan.sequence >= sequence || source.header.rule !== 'native-game-v1' || source.action.kind !== 'writing') reject()
+    const previous = this.previous.get(source.action.progress_event_id)
+    if (previous === undefined) reject()
+    const expected = streakGrowth(plan.settings, source.action.fact, previous, plan.streak, account)
+    if (!expected || action.writing_day !== source.action.fact.writing_day ||
+      canonical(expected.after) !== canonical(action.after) || canonical(expected.reward) !== canonical(action.reward)) reject()
   }
 
   view(project: string) {

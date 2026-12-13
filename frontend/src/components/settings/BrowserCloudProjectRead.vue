@@ -696,8 +696,13 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
         if (progressSaved.value && entry && entity.value) {
           const notice = progressChangeNotification({ entry }, entity.value, t, locale.formatNumber, locale.formatUnit)
           if (notice) notifications.show(notice.message, notice.kind)
-          const reward = updated.notifications?.find(n => n.id === updated.game?.head.event_id && n.id !== previous)
-          if (reward) notifications.success(gameHistoryMessage(reward, t, locale.formatNumber))
+          const head = updated.game?.head
+          if (head && previous && head.event_id !== previous) {
+            for (const id of [...head.parents, head.event_id]) {
+              const reward = updated.notifications?.find(n => n.id === id && id !== previous && n.reward)
+              if (reward) notifications.success(gameHistoryMessage(reward, t, locale.formatNumber))
+            }
+          }
         }
         emit('updated', updated)
       }
@@ -848,13 +853,13 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         </nav>
         <div :role="gameOnly ? 'tabpanel' : undefined" :id="gameOnly ? `game-panel-${gameTab}` : undefined"
           :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
-          <BrowserAccountGameRead v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
+          <BrowserAccountGameRead :day="planningDay" v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
             :interactive-inventory="!!(gameWritable && result?.game && !showProject)" />
           <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
           <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"
             :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
             :failed="tradeFailed" :trade="tradeItem" @refresh="openRecovery" />
-          <BrowserProjectGameRead v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
+          <BrowserProjectGameRead :day="planningDay" v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>
       </template>
       <template v-if="showProject && !workspace">

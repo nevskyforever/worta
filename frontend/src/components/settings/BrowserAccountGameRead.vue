@@ -8,7 +8,7 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{value:AccountGameBase; view?: string; interactiveInventory?: boolean}>()
+const props=defineProps<{day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean}>()
 const locale=useLocaleStore(),t=locale.translate
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
 const inventory=computed<GameInventory>(()=>{
@@ -23,7 +23,7 @@ const inventory=computed<GameInventory>(()=>{
 })
 const skills=[['productivity','Продуктивность'],['profitability','Доходность'],['endurance','Выносливость']] as const
 const coefficients=computed(()=>[['Монеты',props.value.coin_coefficient],['Опыт',props.value.experience_coefficient],['Восстановление',props.value.health_recovery_coefficient]] as const)
-const status = computed(() => streakView(props.value.global_streak).status)
+const status = computed(() => streakView(props.value.global_streak, props.day).status)
 </script>
 <template>
   <section data-testid="cloud-account-game">

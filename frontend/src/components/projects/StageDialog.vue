@@ -405,8 +405,8 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
             <input id="stage-auto-freeze" v-model="form.autoFreeze" name="auto_freeze" type="checkbox" />
             <span><strong>{{ t('Использовать заморозку автоматически') }}</strong></span>
           </label>
-          <label v-if="!cloud && canRecalculatePlan" class="workspace-check">
-            <input v-model="form.recalculatePlan" type="checkbox" @change="updateDeadline" />
+          <label v-if="canRecalculatePlan" class="workspace-check">
+            <input id="stage-recalculate-plan" v-model="form.recalculatePlan" type="checkbox" @change="updateDeadline" />
             <span><strong>{{ t('Пересчитать цели на день с сегодняшнего дня') }}</strong></span>
           </label>
         </div>

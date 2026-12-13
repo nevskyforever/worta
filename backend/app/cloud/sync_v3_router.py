@@ -152,7 +152,7 @@ def material_capabilities(current: AuthenticatedUser = Depends(get_current_accep
 
 
 class RewardBatch(V3EncryptedSyncPushRequest):
-    items: list[V3EncryptedSyncPushItem | AccountEncryptedPushItem] = Field(min_length=3, max_length=5)
+    items: list[V3EncryptedSyncPushItem | AccountEncryptedPushItem] = Field(min_length=3, max_length=6)
 
 
 class WebPreferences(BaseModel):

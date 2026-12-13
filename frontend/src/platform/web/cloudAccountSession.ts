@@ -657,22 +657,22 @@ export class BrowserCloudAccountSession {
     const event = workspaceProgress(current, operation.scope.deviceId, stageId, action, crypto.randomUUID(),
       openingBalance ? { metadataId: head.header.event_id } : undefined, start)
     const plan = openingBalance ? null : await planWriting(current, event)
-    const count = plan ? plan.facts.length + plan.actions.length + 1 : 1
+    const count = plan ? plan.facts.length + plan.actions.length + plan.credits.length : 1
     if (cursor + count > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
     if (plan && !await this.gameWriteReady(operation.signal)) throw new BrowserCloudReadError('unsupported_history')
     const sealed = await operation.lease.use(async amk => ({
       facts: await Promise.all((plan?.facts ?? [event]).map(item => sealWorkspaceProgress(amk, item))),
       actions: await Promise.all((plan?.actions ?? []).map(item => sealAction(amk, item))),
-      credit: plan && await sealCredit(amk, plan.credit),
+      credits: await Promise.all((plan?.credits ?? []).map(item => sealCredit(amk, item))),
     }))
     try {
-      await operation.request(token => plan && sealed.credit
-        ? encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, sealed.facts, sealed.actions, sealed.credit,
+      await operation.request(token => plan
+        ? encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, sealed.facts, sealed.actions, sealed.credits,
           cursor, head.epoch, parentId, plan.parent, operation.signal)
         : encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, sealed.facts,
           { cursor, epoch: head.epoch, parentId: null, progressParent: parentId }, operation.signal).then(() => undefined))
     } finally {
-      for (const item of [...sealed.facts, ...sealed.actions, sealed.credit]) {
+      for (const item of [...sealed.facts, ...sealed.actions, ...sealed.credits]) {
         item?.object.nonce.fill(0)
         item?.object.ciphertext.fill(0)
       }
@@ -681,7 +681,7 @@ export class BrowserCloudAccountSession {
     operation.check()
     if (verified.cursor !== cursor + count
       || !replaySame(verified.progressHeads?.find(row => row.header.stage_id === stageId), plan?.facts.at(-1) ?? event)
-      || plan && (!replaySame(verified.game?.head, plan.credit.header) || !replaySame(verified.game?.state, plan.state)))
+      || plan && (!replaySame(verified.game?.head, plan.credits.at(-1)!.header) || !replaySame(verified.game?.state, plan.state)))
       throw new BrowserCloudReadError('server_changed')
     return verified
   }

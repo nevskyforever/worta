@@ -248,8 +248,15 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
           || source.action.fact.writing_day !== a.writing_day
           || event.header.event_id !== await gameActionId(context.userId, 'global_streak', [a.writing_day,a.project_action_ids]))
           fail('unsupported_history_family')
+        if (!game || !source) fail('unsupported_history_family')
+        activity.verifyGrowth(source, game.state, descriptor.server_sequence, a)
       }
       game = applyOnlineGame(game, event, descriptor, context.userId, source)
+      if (a.kind === 'global_streak' && event.version === 1) {
+        const kind = a.after.history.length === 1 ? 'global_streak_started' : 'global_streak_continued'
+        notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
+          text: '', reward: { kind, coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
+      }
       if (a.kind === 'reward' && source?.action.kind === 'writing') {
         notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
           text: '', reward: { kind: 'writing', coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
