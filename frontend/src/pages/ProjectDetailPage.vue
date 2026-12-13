@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { progressStageId } from '@/core/projects/calculations'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -159,16 +160,7 @@ function chooseAvailableEntity(): void {
     statisticsEntityId.value = stageExists ? routeStageId.value : ''
     return
   }
-  if (!project.value.stages.length) {
-    selectedEntityId.value = ''
-    statisticsEntityId.value = ''
-    return
-  }
-  if (!project.value.stages.some((stage) => stage.id === selectedEntityId.value)) {
-    selectedEntityId.value = project.value.stages.find((stage) => stage.status !== 'завершен')?.id
-      ?? project.value.stages[0]?.id
-      ?? ''
-  }
+  selectedEntityId.value = progressStageId(project.value.stages, selectedEntityId.value)
   if (!project.value.stages.some((stage) => stage.id === statisticsEntityId.value)) {
     statisticsEntityId.value = ''
   }

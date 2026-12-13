@@ -5,6 +5,7 @@ import {
   automaticDeadline,
   convertUnits,
   progressPercentage,
+  progressStageId,
   remainingToGoal,
   writingDayIsoDate,
 } from './calculations'
@@ -50,4 +51,12 @@ describe('pure project calculations parity', () => {
     expect(writingDayIsoDate('04:00:00', today)).toBe('2026-02-27')
     expect(writingDayIsoDate('04:00:00', new Date(2026, 1, 28, 5))).toBe('2026-02-28')
   })
+})
+
+it('retains the selected history and falls back to a live stage if the owner disappears', () => {
+  const stages = [{ id: 'a', status: 'завершен' }, { id: 'b', status: 'активен' }]
+  expect(progressStageId(stages, 'a')).toBe('a')
+  expect(progressStageId(stages, 'deleted')).toBe('b')
+  expect(progressStageId(stages.slice(0, 1), '')).toBe('a')
+  expect(progressStageId([], 'b')).toBe('')
 })

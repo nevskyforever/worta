@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { progressStageId } from '@/core/projects/calculations'
 import { inject } from 'vue'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { todayIsoDate } from '@/utils/projectPlanning'
@@ -48,8 +49,8 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; catalog?: Record<string, BrowserCloudProjectRead | null>; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
-const emit = defineEmits<{ cover: [id: string, blob: string, url: string]; back: []; invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
+const props = defineProps<{ initialProgressStage?: string; coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; catalog?: Record<string, BrowserCloudProjectRead | null>; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
+const emit = defineEmits<{ progressStage: [id: string]; cover: [id: string, blob: string, url: string]; back: []; invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const notifications = useNotificationsStore()
 const locale = useLocaleStore(), t = locale.translate
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
@@ -249,14 +250,14 @@ const displayedStreak = computed(() => {
 const editingStage = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === stageDraft.value?.stageId))
 const current = computed(() => recovery.value?.progress?.find(chain => chain.stage_id === selectedStage.value))
 // The project page selects a progress owner independently of detail navigation and statistics.
-const progressSelection = ref('')
-watch([snapshotDetail, selectedStage], ([snapshot, stageId]) => {
-  const stages = snapshot?.project.stages ?? []
-  if (stageId) progressSelection.value = stageId
-  else if (!stages.some(stage => stage.id === progressSelection.value)) {
-    progressSelection.value = stages.find(stage => stage.status !== 'завершен')?.id ?? stages[0]?.id ?? ''
-  }
+const progressSelection = ref(props.initialProgressStage ?? '')
+watch([detail, selectedStage], ([snapshot, stageId]) => {
+  if (!snapshot) return
+  progressSelection.value = progressStageId(snapshot.project.stages, stageId ?? progressSelection.value)
 }, { immediate: true })
+watch(progressSelection, id => {
+  if (detail.value) emit('progressStage', id)
+})
 const progressStage = computed(() => selectedStage.value ?? (progressSelection.value || null))
 const progressEntity = computed(() => progressStage.value === null ? snapshotDetail.value?.project
   : snapshotDetail.value?.project.stages.find(stage => stage.id === progressStage.value))

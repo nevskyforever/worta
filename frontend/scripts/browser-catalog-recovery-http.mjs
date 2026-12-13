@@ -1452,6 +1452,10 @@ try {
         await ownerSelect.selectOption({label:'Second stage'})
         assert.equal(await panel.locator('#progress-new-total').inputValue(), '0')
         assert.equal(await panel.getByTestId('cloud-project-back').count(), 1)
+        await panel.getByTestId('cloud-project-back').click()
+        await open(card, secondId)
+        await ownerSelect.locator('option:checked').filter({hasText:'Second stage'}).waitFor({state:'attached'})
+        assert.equal(await panel.locator('#progress-new-total').inputValue(), '0')
         await third.click({button:'right'})
         await page.getByRole('menuitem', {name:'Завершить'}).click()
       }

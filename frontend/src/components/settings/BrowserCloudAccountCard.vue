@@ -75,6 +75,7 @@ const createWords = computed(() => creationCopy[locale.language])
 const setupWords = computed(() => setupCopy[locale.language])
 const props = defineProps<{ session?: BrowserCloudAccountSession; workspacePage?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ statusChange: [status: BrowserCloudAccountSession['status']]; navigate: [section: NonNullable<typeof props.section>] }>()
+const progressStages = new Map<string, string>()
 const documentViews = new Map<string, DocumentViewState>()
 provide(documentViewsKey, documentViews)
 const session = props.session ?? new BrowserCloudAccountSession()
@@ -488,6 +489,7 @@ function refresh(): void {
 }
 
 function clearCloudCatalog(): void {
+  progressStages.clear()
   void nextTick(() => documentViews.clear())
   clearProjectPointerDrag()
   draggedId = undefined
@@ -908,7 +910,9 @@ watch(status, next => {
         :message="t('Включите игровой режим в настройках, чтобы получать опыт, монеты и испытания.')"
         :icon="sparklesOutline" />
       <section v-else-if="workspacePage && selectedCloudProject" class="web-projects__detail">
-        <BrowserCloudProjectRead @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-edit-cursor="initialEditCursor" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
+        <BrowserCloudProjectRead :initial-progress-stage="progressStages.get(selectedCloudProject)"
+          @progress-stage="id => selectedCloudProject && progressStages.set(selectedCloudProject, id)"
+          @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-edit-cursor="initialEditCursor" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />

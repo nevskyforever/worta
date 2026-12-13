@@ -105,3 +105,9 @@ export function writingDayIsoDate(startTime: unknown, now: Date): string {
   }
   return toIsoDate(writingDay)
 }
+
+// A completed stage remains selectable for reading its history.
+export function progressStageId(stages: readonly { id: string; status: string }[], selected: string): string {
+  if (stages.some(stage => stage.id === selected)) return selected
+  return stages.find(stage => stage.status !== 'завершен')?.id ?? stages[0]?.id ?? ''
+}
