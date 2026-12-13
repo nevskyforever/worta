@@ -9,6 +9,7 @@ const props = withDefaults(defineProps<{
   open: boolean
   initialName?: string
   submitting?: boolean
+  remoteName?: string
   apiError?: string
 }>(), {
   initialName: '',
@@ -18,6 +19,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   close: []
   submit: [name: string]
+  reconcile: [keep: boolean]
 }>()
 
 const locale = useLocaleStore()
@@ -31,6 +33,7 @@ function requestClose(): void {
 }
 
 function submit(): void {
+  if (props.remoteName || props.submitting) return
   const value = name.value.trim()
   if (!value) {
     error.value = t('Введите название папки.')
@@ -75,7 +78,13 @@ watch(() => props.open, async (open) => {
           <span>{{ t('Название') }}</span>
           <input id="folder-name" ref="input" v-model="name" maxlength="120" autocomplete="off" :disabled="submitting" />
         </label>
-        <footer class="form-actions">
+        <div v-if="remoteName" class="folder-revision" role="alert">
+          <strong>{{ t('Есть конфликт изменений') }}</strong>
+          <p>{{ t('Сохранённая версия') }} — {{ remoteName }}</p>
+          <button type="button" class="nf-button nf-button--secondary" @click="emit('reconcile', false)">{{ t('Использовать эту версию') }}</button>
+          <button type="button" class="nf-button" @click="emit('reconcile', true); input?.focus()">{{ t('Перенести мои правки') }}</button>
+        </div>
+        <footer v-else class="form-actions">
           <button class="nf-button nf-button--secondary" type="button" :disabled="submitting" @click="requestClose">{{ t('Отмена') }}</button>
           <button class="nf-button" type="submit" :disabled="submitting">{{ initialName ? t('Сохранить') : t('Создать') }}</button>
         </footer>
@@ -91,6 +100,11 @@ watch(() => props.open, async (open) => {
   --border-radius: var(--nf-radius-lg);
   --background: var(--nf-color-surface);
 }
+
+.folder-dialog-modal:has(.folder-revision) {
+  --height: min(27rem, calc(100dvh - 2rem));
+}
+.folder-revision { display: grid; gap: var(--nf-space-2); overflow-wrap: anywhere; }
 
 .folder-dialog-modal::part(content) {
   border: 1px solid var(--nf-color-border);

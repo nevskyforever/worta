@@ -3278,7 +3278,15 @@ _ACCOUNT_CATALOG_HELP_PARAGRAPHS = {'en': '<p>Folders, placement and the order o
           'pasta não exclui projetos nem remove sua organização: primeiro mova os projetos '
           'explicitamente ou remova-os da pasta. Uma publicação inacabada pode continuar com '
           'segurança após reiniciar.</p>'}
+_FOLDER_RENAME_HELP = {
+    'en': 'On the web, you can rename different folders at the same time. If another device renamed the same folder, accept the server name or keep your edits and confirm the save.',
+    'es': 'En la web puedes cambiar el nombre de distintas carpetas a la vez. Si otro dispositivo cambió el nombre de la misma carpeta, acepta el nombre del servidor o conserva tus cambios y confirma que quieres guardarlos.',
+    'de': 'Im Web lassen sich verschiedene Ordner gleichzeitig umbenennen. Wenn derselbe Ordner auf einem anderen Gerät umbenannt wurde, übernimm den Namen vom Server oder behalte deine Änderungen und bestätige das Speichern.',
+    'fr': 'Sur le Web, vous pouvez renommer plusieurs dossiers en parallèle. Si le même dossier a été renommé sur un autre appareil, acceptez le nom du serveur ou conservez vos modifications et confirmez l’enregistrement.',
+    'pt_BR': 'Na web, você pode renomear pastas diferentes ao mesmo tempo. Se outro dispositivo renomeou a mesma pasta, aceite o nome do servidor ou mantenha as alterações e confirme que deseja salvá-las.',
+}
 for _language, _paragraph in _ACCOUNT_CATALOG_HELP_PARAGRAPHS.items():
+    _paragraph = _paragraph.removesuffix('</p>') + ' ' + _FOLDER_RENAME_HELP[_language] + '</p>'
     _previous = TRANSLATION_OVERRIDES[_language].get(_ACCOUNT_CATALOG_HELP_PREVIOUS)
     if _previous:
         TRANSLATION_OVERRIDES[_language][_ACCOUNT_CATALOG_HELP_SOURCE] = _previous.replace('</body></html>', _paragraph + '\n</body></html>')

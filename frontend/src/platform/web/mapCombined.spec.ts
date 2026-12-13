@@ -39,3 +39,16 @@ it('prevents loss of stage roots and edits to completed branches', () => {
   changed.nodeData.children.pop()
   expect(() => view.changes(changed)).toThrow()
 })
+
+it('marks a completed stage empty only when its root has no content beyond layout', () => {
+  const root = { id: 'root', topic: 'End', children: [], root: true, expanded: false, direction: 1 }
+  const combined = (extra: object) => combineMaps(project, stages, [
+    { ...map, stage_id: 'done', data: { nodeData: { ...root, ...extra } } },
+  ])
+  expect(combined({ style: {} }).emptyCompleted).toBe(true)
+  const formatted = combined({ style: { color: '#2299ff' } })
+  expect(formatted.emptyCompleted).toBe(false)
+  expect(formatted.data.nodeData.children[1]?.nfprogressEmptyStageMap).toBeUndefined()
+  expect(formatted.changes(formatted.data)).toEqual([])
+  expect(combined({ topic: '✅ End' }).data.nodeData.children[1]?.topic).toBe('End')
+})

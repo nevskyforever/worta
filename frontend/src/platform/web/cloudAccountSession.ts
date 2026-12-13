@@ -61,7 +61,7 @@ import type { BrowserLocalDocumentsRuntime } from './localDocuments'
 import type { BrowserSyncScope } from './syncDurability'
 import { createCloudProjectMetadata, projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
 import { canonical, sealProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
-import { readBrowserCloudProject, BrowserCloudReadError, MaterialRevisionConflict, type BrowserCloudProjectRead, type EmptyCatalogRead } from './cloudRead'
+import { readBrowserCloudProject, BrowserCloudReadError, FolderRevisionConflict, MaterialRevisionConflict, type BrowserCloudProjectRead, type EmptyCatalogRead } from './cloudRead'
 import { generateAccountMasterKey, generateRecoveryKey } from '@/crypto/keys'
 import { wrapAmkWithPassphrase, wrapAmkWithRecoveryKey } from '@/crypto/wrapping'
 import { encodeBase64Url } from '@/api/base64url'
@@ -422,13 +422,20 @@ export class BrowserCloudAccountSession {
       || cursor < source.cursor || !current.linearAccount || !source.linearAccount)
       throw new BrowserCloudReadError('server_changed')
     if (cursor > source.cursor) {
-      // Independent creations append to the latest order. Never turn a stale
-      // creation into a rename or delete another device's new memberships.
+      // A create or rename depends on its own folder head. Rebuild the edit
+      // against the latest order, checking duplicate names there. Deletions
+      // also affect memberships and must still match the whole catalog.
       const independent = edit.kind === 'folder' && edit.name !== null
-        && !source.catalog.heads.has('folder:' + edit.id) && !catalog.heads.has('folder:' + edit.id)
-      if (!replaySame(source.catalog.projects, catalog.projects)
-        || (!independent && !replaySame([...source.catalog.heads], [...catalog.heads])))
+        && source.catalog.heads.get('folder:' + edit.id)?.header.event_id
+          === catalog.heads.get('folder:' + edit.id)?.header.event_id
+      if (!replaySame(source.catalog.projects, catalog.projects)) throw new BrowserCloudReadError('server_changed')
+      if (!independent && !replaySame([...source.catalog.heads], [...catalog.heads])) {
+        if (edit.kind === 'folder' && edit.name !== null
+          && source.catalog.heads.get('folder:' + edit.id)?.payload
+          && catalog.heads.get('folder:' + edit.id)?.payload)
+          throw new FolderRevisionConflict(current)
         throw new BrowserCloudReadError('server_changed')
+      }
     }
     const {items, pending} = await operation.lease.use(amk => sealCatalogEdit(amk, operation.scope.canonicalUserId,
       operation.scope.deviceId, catalog, edit))

@@ -9,6 +9,19 @@ const connections = ['arrows', 'summaries'] as const
 const copy = (value: JsonObject): Drawing => JSON.parse(JSON.stringify(value))
 function invalid(): never { throw new Error('invalid_combined_map') }
 
+// Match mindmap::has_content, including formatting on an otherwise empty root.
+function hasStageContent(source: Drawing, name: string) {
+  const root = source.nodeData
+  if (root.topic !== name || root.children.length) return true
+  if (['arrows', 'summaries', 'freeNodes', 'nfprogressFloatingItems', 'nfprogressFloatingLinks']
+    .some(key => Array.isArray(source[key]) && source[key].length)) return true
+  return Object.entries(root).some(([key, value]) => {
+    if (['id', 'topic', 'children', 'root', 'expanded', 'direction'].includes(key)) return false
+    if (value === null || value === '') return false
+    return typeof value !== 'object' || Object.keys(value).length > 0
+  })
+}
+
 // The stage markers are transient. Only authenticated source IDs may be restored.
 export function combineMaps(project: JsonObject, stages: Stage[], maps: BrowserProjectMap[]) {
   const data = copy(project)
@@ -32,9 +45,8 @@ export function combineMaps(project: JsonObject, stages: Stage[], maps: BrowserP
       if (locked) result.nfprogressReadOnly = true
       if (root) {
         result.nfprogressStageRoot = true
-        result.topic = (locked ? '✅ ' : '') + stage.name
-        if (locked && node.topic === stage.name && !node.children.length &&
-          !['arrows','summaries','freeNodes','nfprogressFloatingItems'].some(k => Array.isArray(source[k]) && source[k].length)) {
+        result.topic = (locked && !node.topic.startsWith('✅ ') ? '✅ ' : '') + stage.name
+        if (locked && !hasStageContent(source, stage.name)) {
           result.nfprogressEmptyStageMap = true
           emptyCompleted = true
         }

@@ -1188,6 +1188,43 @@ try {
     await card.locator('.project-folder__title').filter({hasText:'Личная'}).waitFor()
     assert.deepEqual(await card.locator('.project-folder__title').filter({hasText:/Общая|Личная/}).allInnerTexts(),
       ['Общая', 'Личная'])
+    const renameFolder = async (target, name) => {
+      await target.locator('.project-folder').filter({ hasText: name }).locator('.project-folder__header button').nth(1).click()
+    }
+    await renameFolder(card, 'Личная')
+    const beforeRename = context
+    const parallel = await launch(profile + '-folder-rename')
+    const parallelContext = context
+    context = beforeRename
+    try {
+      const shared = await unlock(parallel)
+      await renameFolder(shared, 'Общая')
+      await parallel.locator('#folder-name').fill('Издательство')
+      await parallel.locator('.folder-dialog-form button[type=submit]').click()
+      await shared.locator('.project-folder__title').filter({hasText:'Издательство'}).waitFor()
+      await page.bringToFront()
+      await submitFolder('Дневник')
+      await card.locator('.project-folder__title').filter({hasText:'Издательство'}).waitFor()
+      // The second profile still sees the previous name of this same folder.
+      await parallel.bringToFront()
+      await renameFolder(shared, 'Личная')
+      await parallel.locator('#folder-name').fill('Старое название')
+      await parallel.locator('.folder-dialog-form button[type=submit]').click()
+      const conflict = parallel.locator('.folder-revision')
+      await conflict.filter({hasText:'Дневник'}).waitFor()
+      assert.equal(await parallel.locator('#folder-name').inputValue(), 'Старое название')
+      await conflict.locator('button').last().click()
+      await parallel.locator('#folder-name').fill('Личный дневник')
+      await parallel.locator('.folder-dialog-form button[type=submit]').click()
+      await shared.locator('.project-folder__title').filter({hasText:'Личный дневник'}).waitFor()
+      await page.bringToFront()
+      await renameFolder(card, 'Дневник')
+      await page.locator('#folder-name').fill('Мой черновик')
+      await page.locator('.folder-dialog-form button[type=submit]').click()
+      await page.locator('.folder-revision').filter({hasText:'Личный дневник'}).locator('button').first().click()
+      await card.locator('.project-folder__title').filter({hasText:'Личный дневник'}).waitFor()
+      await page.locator('#folder-name').waitFor({state:'hidden'})
+    } finally { await parallelContext.close() }
   } else if (fixture.completion) {
     const { card, id } = await createProject()
     const panel = await open(card, id)
@@ -2216,6 +2253,61 @@ try {
     await panel.locator('.stage-picker select').selectOption({index: 0})
     for (const title of ['Ветка проекта', 'Ветка этапа'])
       await frame.locator('me-tpc').filter({hasText:title}).first().waitFor()
+    {
+      // Two profiles edit both owners of the combined map in separate batches.
+      const addPair = async (target, prefix) => {
+        const canvas = mapFrame(target)
+        for (const [label, child] of [['Второй этап', 'этап'], [null, 'проект']]) {
+          const parent = label ? canvas.locator('me-tpc').filter({ hasText: label }) : canvas.locator('me-root me-tpc')
+          await parent.first().click()
+          await target.page().keyboard.press('Tab')
+          await canvas.locator('#input-box').fill(prefix + ' ' + child)
+          await canvas.locator('#input-box').press('Enter')
+        }
+      }
+      const primary = context
+      const peer = await launch(profile + '-combined-peer')
+      const peerContext = context
+      context = primary
+      try {
+        const peerCard = await unlock(peer)
+        await peer.locator('a[href="/cloud?section=maps"]:visible').first().click()
+        await peerCard.locator('.resource-tile button').first().click()
+        const other = peerCard.getByTestId('cloud-project-read')
+        assert.equal(await other.getAttribute('data-project-id'), await panel.getAttribute('data-project-id'))
+        await mapFrame(other).locator('me-tpc').filter({ hasText: 'Ветка проекта' }).first().waitFor()
+        const [pushed] = await Promise.all([
+          peer.waitForResponse(r => r.url().includes('/workspace/push?')),
+          addPair(other, 'Облако'),
+        ]).catch(async cause => {
+          throw new Error(JSON.stringify({
+            topics: await mapFrame(other).locator('me-tpc').allInnerTexts(),
+            state: await other.locator('.mindmap-editor__status,.mindmap-editor__error').allTextContents(),
+          }), {cause})
+        })
+        assert.ok(pushed.ok(),String(pushed.status()))
+        assert.equal(pushed.request().postDataJSON().items.length, 2)
+      } finally { await peerContext.close() }
+      await page.bringToFront()
+      await addPair(panel, 'Локальная')
+      const choice = panel.locator('.map-revision')
+      await choice.locator('details').nth(1).waitFor()
+      for (const item of await choice.locator('details').all()) {
+        const summary = item.locator('summary')
+        const stage = (await summary.innerText()).includes('Второй этап')
+        await summary.click()
+        await mapFrame(item).locator('me-tpc').filter({hasText:stage ? 'Облако этап' : 'Облако проект'}).first().waitFor()
+      }
+      const resubmitted = page.waitForResponse(r => r.url().includes('map_parent=') && r.ok())
+      await choice.locator(':scope > button').last().click()
+      assert.equal((await resubmitted).request().postDataJSON().items.length, 2)
+      await choice.waitFor({state:'detached'})
+      await panel.locator('.stage-picker select').selectOption({label:'Второй этап'})
+      await frame.locator('me-tpc').filter({hasText:'Локальная этап'}).first().waitFor()
+      await panel.locator('.stage-picker select').selectOption({index:0})
+      await frame.locator('me-tpc').filter({hasText:'Локальная проект'}).first().waitFor()
+      assert.equal(await frame.locator('me-tpc').filter({hasText:'Облако этап'}).count(), 0)
+    }
   } else if (fixture.webCreate) {
     let { card, form, id } = await createProject()
     const secondName = 'Второй облачный черновик'

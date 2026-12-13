@@ -27,6 +27,15 @@ import { openBrowserCanonicalObject } from './canonicalReaders'
 export class BrowserCloudReadError extends Error {
   constructor(readonly code: string) { super(`browser_cloud_read_${code}`) }
 }
+export class FolderRevisionConflict extends BrowserCloudReadError {
+  #snapshot: BrowserCloudProjectRead | EmptyCatalogRead
+  constructor(snapshot: BrowserCloudProjectRead | EmptyCatalogRead) {
+    super('server_changed')
+    this.#snapshot = snapshot
+  }
+  get snapshot() { return this.#snapshot }
+}
+
 export class MaterialRevisionConflict extends BrowserCloudReadError {
   #snapshot: BrowserCloudProjectRead
   constructor(snapshot: BrowserCloudProjectRead) {

@@ -34,7 +34,7 @@ import { KeyNotProvisionedError } from '@/auth/keyContext'
 import { StaleAuthContextError } from '@/auth/userAuth'
 import { CryptoError } from '@/crypto'
 import { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
-import { BrowserCloudReadError, type BrowserCloudProjectRead as CloudProjectMetadata } from '@/platform/web/cloudRead'
+import { BrowserCloudReadError, FolderRevisionConflict, type BrowserCloudProjectRead as CloudProjectMetadata } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { useLocaleStore } from '@/stores/locale'
 import type { ProjectCreate, ProjectStatus, ProjectSort, SupportedLanguage } from '@/types/api'
@@ -233,7 +233,21 @@ const catalogSource = computed(() => cloudProjects.value?.cloud_project_count ==
 const catalog = computed(() => catalogSource.value?.catalog ? catalogView(catalogSource.value.catalog) : null)
 const folders = computed(() => catalog.value?.folders ?? [])
 const newFolderId = () => crypto.randomUUID()
-const folderDraft = ref<{id:string; name:string} | null>(null)
+type CatalogSource = NonNullable<typeof catalogSource.value>
+const folderDraft = ref<{id:string; name:string; source:CatalogSource} | null>(null)
+const folderConflict = ref<{name:string; source:CatalogSource} | null>(null)
+function editFolder(id: string, name: string) {
+  if (catalogSource.value) folderDraft.value = {id, name, source:catalogSource.value}
+}
+function reconcileFolder(keep: boolean) {
+  if (!folderDraft.value || !folderConflict.value || session.status !== 'unlocked') return
+  const {source} = folderConflict.value
+  if (source.projectId === null) emptyCatalog.value = source
+  else cloudProjectMetadata.value[source.projectId] = source
+  if (keep) folderDraft.value.source = source
+  else folderDraft.value = null
+  folderConflict.value = null
+}
 const loadingEmptyCatalog = ref(false)
 const catalogSaving = ref(false)
 const catalogFailure = ref(false)
@@ -244,7 +258,8 @@ function toggleFolder(id: string) {
   else collapsed.value.add(id)
 }
 async function writeCatalog(edit: CatalogEdit) {
-  const source = catalogSource.value
+  if (folderConflict.value) return
+  const source = folderDraft.value?.source ?? catalogSource.value
   const signal = cloudCatalogController?.signal
   if (!source || !signal || signal.aborted || catalogSaving.value) return
   catalogSaving.value = true
@@ -255,8 +270,17 @@ async function writeCatalog(edit: CatalogEdit) {
     if (verified.projectId === null) emptyCatalog.value = verified
     else cloudProjectMetadata.value[verified.projectId] = verified
     folderDraft.value = null
-  } catch {
-    if (!signal.aborted) catalogFailure.value = true
+  } catch (error) {
+    if (signal.aborted || session.status !== 'unlocked') return
+    if (error instanceof FolderRevisionConflict && error.snapshot.catalog && edit.kind === 'folder'
+        && folderDraft.value?.id === edit.id) {
+      const remote = catalogView(error.snapshot.catalog).folders.find(row => row.id === edit.id)
+      if (remote) {
+        folderConflict.value = { name: remote.name, source: error.snapshot }
+        return
+      }
+    }
+    catalogFailure.value = true
   } finally { catalogSaving.value = false }
 }
 function deleteFolder(folder: {id:string; name:string}) {
@@ -796,7 +820,7 @@ function toggleWorkspace(): void {
   workspaceOpen.value = !workspaceOpen.value
 }
 
-watch(folderDraft, () => { catalogFailure.value = false })
+watch(folderDraft, () => { catalogFailure.value = false; folderConflict.value = null }, {flush: 'sync'})
 watch([status, cloudProjects, syncMode], async ([state, projects, mode], _, onCleanup) => {
   emptyCatalog.value = null
   loadingEmptyCatalog.value = false
@@ -875,7 +899,7 @@ defineExpose({ accountProjects, inspectProject, noProjects: computed(() => words
     <ProjectsHeader v-if="workspacePage && !selectedCloudProject && section === 'project'" heading-id="browser-cloud-account-title"
       :allow-create="status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
       :allow-folder="!!catalog || loadingEmptyCatalog" :saving-folder="catalogSaving || loadingEmptyCatalog" @create="newProject"
-      @folder="folderDraft = {id:newFolderId(), name:''}" />
+      @folder="editFolder(newFolderId(), '')" />
     <GameHeader v-else-if="workspacePage && section === 'game'" heading-id="browser-cloud-account-title" />
     <div v-else-if="!workspacePage" class="settings-card__heading">
       <div><h2 id="browser-cloud-account-title">{{ t('Зашифрованное рабочее пространство') }}</h2></div>
@@ -993,7 +1017,7 @@ defineExpose({ accountProjects, inspectProject, noProjects: computed(() => words
                   >
                     <IonIcon :icon="isFolderCollapsed(group.id) ? chevronForwardOutline : chevronDownOutline" aria-hidden="true" />
                   </button>
-                  <button type="button" @click="folderDraft = {id:group.id, name:group.name}">{{ t('Переименовать') }}</button>
+                  <button type="button" @click="editFolder(group.id, group.name)">{{ t('Переименовать') }}</button>
                   <button type="button" class="project-folder__delete" @click="deleteFolder(folders.find((folder) => folder.id === group.id)!)">{{ t('Удалить папку') }}</button>
                 </div>
               </header>
@@ -1027,7 +1051,7 @@ defineExpose({ accountProjects, inspectProject, noProjects: computed(() => words
           </div>
         </ProjectResults>
         <p v-if="catalogFailure" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
-        <FolderDialog :api-error="catalogFailure ? t('Не удалось сохранить изменения.') : ''" :open="!!folderDraft" :initial-name="folderDraft?.name" :submitting="catalogSaving"
+        <FolderDialog :remote-name="folderConflict?.name" @reconcile="reconcileFolder" :api-error="catalogFailure ? t('Не удалось сохранить изменения.') : ''" :open="!!folderDraft" :initial-name="folderDraft?.name" :submitting="catalogSaving"
           @close="folderDraft = null" @submit="folderDraft && writeCatalog({kind:'folder', id:folderDraft.id, name:$event})" />
         <ContextActionMenu :open="!!projectActions.length" :actions="projectActions" :label="t('Действия проекта')"
           :x="projectContext?.x ?? 0" :y="projectContext?.y ?? 0" @close="projectContext = null" @select="selectProjectAction" />
