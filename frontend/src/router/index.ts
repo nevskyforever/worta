@@ -106,7 +106,8 @@ router.beforeEach(async (to) => {
   return true
 })
 
-router.afterEach((route) => {
+router.afterEach((route, _from, failure) => {
+  if (failure) return
   const pageTitle = typeof route.meta.title === 'string' ? route.meta.title : ''
   document.title = pageTitle ? `${pageTitle} · worta` : 'worta'
 })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useLocaleStore } from '@/stores/locale'
 import { webSettingsAdapter, webSettingsKey } from "@/platform/web/webSettingsAdapter"
-import { onBeforeUnmount, provide, nextTick, computed, defineAsyncComponent, ref } from 'vue'
+import { onBeforeUnmount, provide, nextTick, watchPostEffect, computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
@@ -24,6 +24,24 @@ const section = computed(() => {
   return value === 'texts' || value === 'notes' || value === 'maps' || value === 'game' ? value : 'project'
 })
 const accountCard = ref<InstanceType<typeof BrowserCloudAccountCard> | null>(null)
+
+// Web keeps detail identifiers out of routes. Reuse only the Desktop route
+// metadata, including on same-URL history traversal and language changes.
+watchPostEffect(() => {
+  const current = router.currentRoute.value
+  if (current.name !== 'web-workspace' || !unlocked.value) return
+  const card = accountCard.value
+  const opened = card?.projectOpen
+  const sectionName = current.query.section
+  let name = 'projects'
+  if (sectionName === 'settings' || sectionName === 'help' || sectionName === 'game') name = sectionName
+  else if (sectionName === 'maps') name = opened ? 'global-project-map' : 'maps'
+  else if (sectionName === 'notes') name = opened ? 'global-project-notes' : 'notes'
+  else if (sectionName === 'texts') name = opened ? 'document' : 'texts'
+  else if (opened) name = card.locationInSection()?.stage ? 'stage-detail' : 'project-detail'
+  const title = router.getRoutes().find(record => record.name === name)?.meta.title
+  document.title = typeof title === 'string' ? `${t(title)} · worta` : 'worta'
+})
 
 const canLeave = () => session.status !== 'unlocked' || (accountCard.value?.canLeave() ?? true)
 // App.vue mounts this page outside RouterView, so component route guards
