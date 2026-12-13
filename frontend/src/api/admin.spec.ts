@@ -25,6 +25,7 @@ describe('admin API memory session', () => {
       role: 'admin', status: 'active', created_at: '2026-01-01T00:00:00Z',
     }), { status: 200 })).mockResolvedValueOnce(new Response(JSON.stringify({ users: [], total: 0, limit: 50, offset: 0 }), { status: 200 }))
     await adminSession.login('Admin', 'password')
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).admin_mode).toBe(true)
     await adminApi.users()
     expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ headers: expect.any(Headers) })
     expect((fetchMock.mock.calls[2]?.[1] as RequestInit).headers as Headers).toHaveProperty('get')

@@ -1619,18 +1619,18 @@ class AuthenticationService:
     def _usable(user: User, session: AuthSession, now: datetime) -> bool:
         return user.status == 'active' and session.revoked_at is None and session.expires_at > now
 
-    def login(self, session: Session, *, username: str, password: str) -> IssuedTokens:
+    def login(self, session: Session, *, username: str, password: str, admin_mode: bool = False) -> IssuedTokens:
         user = self._users.get_by_normalized_username(session, username)
         if user is None:
             self._passwords.verify_dummy(password)
             raise AuthenticationError()
         valid, updated_hash = self._passwords.verify(password, user.password_hash)
-        if not valid or user.status != 'active':
+        if not valid or user.status != 'active' or (admin_mode and user.role != 'admin'):
             raise AuthenticationError()
         if updated_hash is not None:
             user.password_hash = updated_hash
         now = utc_now()
-        auth_session = AuthSession(user_id=user.id, expires_at=now + SESSION_LIFETIME, last_used_at=now)
+        auth_session = AuthSession(user_id=user.id, admin_mode=admin_mode, expires_at=now + SESSION_LIFETIME, last_used_at=now)
         session.add(auth_session)
         session.flush()
         issued, raw_refresh_token = self._issue_refresh(session, auth_session, now)

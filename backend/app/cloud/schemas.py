@@ -56,6 +56,7 @@ def _validate_binary(*, expected_length: int | None = None,
 
 
 class LoginRequest(BaseModel):
+    admin_mode: bool = Field(default=False, strict=True)
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
@@ -196,6 +197,7 @@ class TokenResponse(BaseModel):
 
 
 class AccountResponse(BaseModel):
+    can_administer: bool = False
     id: UUID
     username: str
     email: str

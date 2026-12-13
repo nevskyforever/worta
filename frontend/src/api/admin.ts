@@ -57,7 +57,7 @@ export const adminSession = {
   active: () => tokens !== null,
   clear: () => { tokens = null },
   async login(username: string, password: string): Promise<AccountMe> {
-    tokens = await apiRequest<AdminTokens>('/api/v1/auth/login', { method: 'POST', body: { username, password } })
+    tokens = await apiRequest<AdminTokens>('/api/v1/auth/login', { method: 'POST', body: { username, password, admin_mode: true } })
     try {
       const account = await authorized<AccountMe>('/api/v1/account/me')
       if (account.role !== 'admin' || account.status !== 'active') {

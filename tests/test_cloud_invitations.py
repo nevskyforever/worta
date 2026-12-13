@@ -23,7 +23,7 @@ def _admin(client, engine) -> dict[str, str]:
         user.role = 'admin'
         user.email_verified = True
         session.commit()
-    return {'Authorization': f"Bearer {login(client, 'PrivateAdmin').json()['access_token']}"}
+    return {'Authorization': f"Bearer {login(client, 'PrivateAdmin', admin=True).json()['access_token']}"}
 
 
 def _issued_token(client) -> str:

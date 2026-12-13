@@ -133,6 +133,10 @@ export class BrowserCloudAccountSession {
     return this.auth.state === 'authenticated' && this.identity ? { ...this.identity } : null
   }
 
+  get canAdminister(): boolean {
+    return this.auth.state === 'authenticated' && this.auth.requireContext().canAdminister === true
+  }
+
   get username(): string | null {
     return this.auth.state === 'authenticated' ? this.auth.requireContext().username : null
   }

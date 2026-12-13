@@ -84,7 +84,7 @@ def get_current_user(
     now = utc_now()
     if (auth_session is None or user is None or auth_session.user_id != user.id
             or auth_session.revoked_at is not None or auth_session.expires_at <= now
-            or user.status != 'active'):
+            or user.status != 'active' or (auth_session.admin_mode and user.role != 'admin')):
         raise _invalid_access_token()
     return AuthenticatedUser(user=user, session=auth_session)
 
@@ -99,8 +99,9 @@ def get_current_accepted_user(
                                         LegalAcceptanceService,
                                         LegalDocumentError)
 
-    if current.user.role != 'user':
-        return current
+    if current.session.admin_mode:
+        raise HTTPException(status_code=403, detail={'code': 'workspace_session_required',
+                                                     'message': 'Workspace sign-in required.'})
     registry = getattr(request.app.state, 'legal_document_registry',
                        DEFAULT_LEGAL_DOCUMENT_REGISTRY)
     try:
@@ -121,7 +122,7 @@ def get_current_accepted_user(
 
 def get_current_admin(current: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
     """C7's server-side boundary; frontend guards are only convenience."""
-    if current.user.role != 'admin' or current.user.status != 'active':
+    if not current.session.admin_mode or current.user.role != 'admin' or current.user.status != 'active':
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
             'code': 'admin_required', 'message': 'Administrator access is required.',
         })

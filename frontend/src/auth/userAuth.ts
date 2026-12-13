@@ -5,6 +5,7 @@ const CANONICAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 export interface AuthContextSnapshot {
   readonly userId: string
+  readonly canAdminister?: boolean
   readonly username: string
   readonly authEpoch: number
 }
@@ -127,7 +128,7 @@ export class NormalUserAuthRuntime {
 
   requireContext(): AuthContextSnapshot {
     if (!this.user || !this.tokens) throw new AuthenticationRequiredError()
-    return { userId: this.user.id, username: this.user.username, authEpoch: this.epoch }
+    return { ...(this.user.can_administer === true ? { canAdminister: true } : {}), userId: this.user.id, username: this.user.username, authEpoch: this.epoch }
   }
 
   isCurrent(context: AuthContextSnapshot): boolean {

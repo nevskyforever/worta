@@ -131,8 +131,8 @@ def create_user(engine, *, username='Arthur', email='arthur@example.test', passw
         return user.id
 
 
-def login(client, username='Arthur', password='correct horse battery staple'):
-    return client.post('/api/v1/auth/login', json={'username': username, 'password': password})
+def login(client, username='Arthur', password='correct horse battery staple', *, admin=False):
+    return client.post('/api/v1/auth/login', json={'username': username, 'password': password, 'admin_mode': admin})
 
 
 def accept_current_legal_documents(client, headers, language='ru'):
@@ -330,7 +330,7 @@ def test_c2_schema_and_repeated_head_upgrade(migrated_database, monkeypatch):
     monkeypatch.setenv('NFPROGRESS_DATABASE_URL', _database_url())
     command.upgrade(AlembicConfig(str(ROOT / 'alembic.ini')), 'head')
     with migrated_database.connect() as connection:
-        assert connection.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'project_pause'
+        assert connection.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'account_session_mode'
     command.downgrade(AlembicConfig(str(ROOT / 'alembic.ini')), 'c2_account_auth_core')
     assert 'email_verification_tokens' not in inspect(migrated_database).get_table_names()
     assert 'password_reset_tokens' not in inspect(migrated_database).get_table_names()

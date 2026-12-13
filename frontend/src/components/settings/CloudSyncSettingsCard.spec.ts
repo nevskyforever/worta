@@ -106,6 +106,11 @@ describe('CloudSyncSettingsCard', () => {
     await cloud.login('normal-user', 'account-password')
     await cloud.unlock('e2ee-password')
     await flushPromises()
+    expect(wrapper.find("[data-testid=admin-panel]").exists()).toBe(false)
+    cloud.canAdminister = true
+    await flushPromises()
+    expect(wrapper.find("[data-testid=admin-panel]").exists()).toBe(true)
+    cloud.canAdminister = false
 
     expect(wrapper.find('.cloud-project').exists()).toBe(false)
     await wrapper.get('[data-testid=choose-sync-projects]').trigger('click')

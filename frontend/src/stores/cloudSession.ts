@@ -94,7 +94,7 @@ export interface CloudSessionRuntime {
   beginProgressMigration?(projectId:string):Promise<ProgressAuthorityView>
   chooseProgressHistory?(decision:ProgressDecision):Promise<string>
 
-  login(username: string, password: string): Promise<{ context: { username: string } }>
+  login(username: string, password: string): Promise<{ context: { username: string; canAdminister?: boolean } }>
   cryptoRecord(): Promise<CurrentUserCryptoRecord>
   beginCryptoProvisioning(encryptionPassword: string): Promise<PendingAccountCryptoProvisioning>
   submitCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord>
@@ -208,6 +208,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   const supported = ref(false)
   const status = ref<CloudSessionStatus>('unavailable')
+  const canAdminister = ref(false)
   const username = ref<string | null>(null)
   const hasProvisionedKey = ref(false)
   const errorMessage = ref<string | null>(null)
@@ -268,6 +269,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     unlocked = false
     pendingNoteProjects.clear()
     readyNoteProjects.clear()
+    canAdminister.value = false
     username.value = null
     hasProvisionedKey.value = false
     errorMessage.value = null
@@ -377,6 +379,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       if (!current(epoch)) return
       const result = await activeRuntime.login(accountUsername, accountPassword)
       if (!current(epoch)) return
+      canAdminister.value = result.context.canAdminister === true
       username.value = result.context.username
       const record = await activeRuntime.cryptoRecord()
       if (!current(epoch)) return
@@ -1087,7 +1090,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   return {
-    supported, status, username, hasProvisionedKey, errorMessage, errorCode, blockedEvents, blockedEventCodes,
+    supported, status, username, canAdminister, hasProvisionedKey, errorMessage, errorCode, blockedEvents, blockedEventCodes,
     hasRemainingWork, lastCycleAt, busy, authenticated, projects, canRunCycle,
     catalogAuthority,inspectCatalog,beginCatalog,decideCatalog,
     coverAuthority,inspectCover,beginCover,coverPreview,syncSavedCover,

@@ -24,7 +24,7 @@ def _admin(engine, username='Admin', email='admin@example.test'):
 
 
 def _headers(client, username='Admin'):
-    return {'Authorization': f"Bearer {login(client, username).json()['access_token']}"}
+    return {'Authorization': f"Bearer {login(client, username, admin=True).json()['access_token']}"}
 
 
 def test_admin_authorization_list_and_safe_metadata(cloud_client):
@@ -152,3 +152,40 @@ def test_admin_cli_create_promote_restore_and_no_password_argv(migrated_database
         assert session.scalar(select(User).where(User.username_normalized == 'admin')).password_hash == original_hash
     with pytest.raises(SystemExit):
         admin_cli._parser().parse_args(['create', '--password', 'secret'])
+
+
+def test_separate_workspace_and_admin_sessions(cloud_client):
+    client, engine = cloud_client
+    _admin(engine)
+    create_user(engine, username='Normal', email='normal@example.test')
+    assert login(client, 'Normal', admin=True).status_code == 401
+    for admin in (False, True):
+        tokens = login(client, 'Admin', admin=admin).json()
+        for attempt in range(2):
+            headers = {'Authorization': 'Bearer ' + tokens['access_token']}
+            me = client.get('/api/v1/account/me', headers=headers).json()
+            assert me['can_administer'] is True
+            assert me['role'] == ('admin' if admin else 'user')
+            assert client.get('/api/v1/admin/users', headers=headers).status_code == (200 if admin else 403)
+            assert client.get('/api/v1/cloud/projects', headers=headers).status_code == (403 if admin else 200)
+            if not attempt:
+                tokens = client.post('/api/v1/auth/refresh', json={'refresh_token': tokens['refresh_token']}).json()
+
+
+def test_workspace_admin_downgrade_never_elevates_sessions(cloud_client, monkeypatch):
+    from test_cloud_auth import _database_url, ROOT, command, AlembicConfig
+    from sqlalchemy import text
+    client, engine = cloud_client
+    _admin(engine)
+    create_user(engine, username='Normal', email='normal@example.test')
+    for username in ('Normal', 'Admin'):
+        assert login(client, username).status_code == 200
+    monkeypatch.setenv('NFPROGRESS_DATABASE_URL', _database_url())
+    cfg = AlembicConfig(str(ROOT / 'alembic.ini'))
+    command.downgrade(cfg, 'project_pause')
+    with engine.connect() as db:
+        assert db.execute(text('SELECT username FROM users JOIN auth_sessions ON users.id = user_id '
+                               'WHERE revoked_at IS NULL')).scalars().all() == ['Normal']
+    command.upgrade(cfg, 'head')
+    with engine.connect() as db:
+        assert db.execute(text('SELECT admin_mode FROM auth_sessions')).scalars().all() == [False, False]

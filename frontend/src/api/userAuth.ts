@@ -11,6 +11,7 @@ export interface CurrentUserAccount {
   username: string
   email: string
   email_verified: boolean
+  can_administer?: boolean
   role: string
   status: string
   created_at: string

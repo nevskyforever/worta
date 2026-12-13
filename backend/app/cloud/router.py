@@ -217,7 +217,8 @@ def accept_invitation(payload: InvitationAcceptRequest, request: Request,
 def login(payload: LoginRequest, session: Session = Depends(get_cloud_session),
           service: AuthenticationService = Depends(get_authentication_service)) -> TokenResponse:
     try:
-        result = service.login(session, username=payload.username, password=payload.password)
+        result = service.login(session, username=payload.username, password=payload.password,
+                               admin_mode=payload.admin_mode)
     except AuthenticationError:
         raise _authentication_failure() from None
     return TokenResponse(access_token=result.access_token, refresh_token=result.refresh_token,
@@ -287,8 +288,8 @@ def logout(current: AuthenticatedUser = Depends(get_current_user),
 @router.get('/account/me', response_model=AccountResponse)
 def account_me(current: AuthenticatedUser = Depends(get_current_user)) -> AccountResponse:
     user = current.user
-    return AccountResponse(id=user.id, username=user.username, email=user.email,
-        email_verified=user.email_verified, role=user.role, status=user.status, created_at=user.created_at)
+    return AccountResponse(can_administer=user.role == 'admin', id=user.id, username=user.username, email=user.email,
+        email_verified=user.email_verified, role='admin' if current.session.admin_mode else 'user', status=user.status, created_at=user.created_at)
 
 
 @router.get('/legal/documents/status', response_model=LegalDocumentStatusResponse)

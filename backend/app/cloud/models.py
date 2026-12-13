@@ -364,6 +364,7 @@ class EncryptedBlob(Base):
 
 class AuthSession(Base):
     __tablename__ = 'auth_sessions'
+    admin_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)

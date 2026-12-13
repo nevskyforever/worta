@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CloudProjectList from './CloudProjectList.vue'
+import AdminPanelButton from './AdminPanelButton.vue'
 import CloudAccountActions from './CloudAccountActions.vue'
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
@@ -212,6 +213,7 @@ onBeforeUnmount(() => {
     <p v-if="cloud.authenticated" class="cloud-sync-card__account">
       {{ t('Подключён аккаунт') }}: <strong>{{ cloud.username }}</strong>
     </p>
+    <AdminPanelButton v-if="cloud.authenticated && cloud.canAdminister" />
     <p v-if="cloud.errorMessage" class="cloud-sync-card__error" role="alert">{{ t(cloud.errorMessage) }}</p>
     <DiagnosticDetails v-if="cloud.errorMessage" :code="cloud.errorCode" subsystem="sync" />
     <p v-if="localError" class="cloud-sync-card__error" role="alert">{{ localError }}</p>
