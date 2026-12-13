@@ -1,3 +1,4 @@
+import { drawTotal } from './gameItemEffects'
 import { applyBank } from './gameBank'
 import { questCatalog } from './gameQuests'
 import { applyAward } from './gameAwards'
@@ -305,7 +306,17 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
   if(a.kind==='inventory'){
     if (e.header.rule !== 'native-game-v1') fail()
     const account=state as AccountGameBase
-    if (a.operation === 'use' && e.version === 15) {
+    let winnings = 0
+    if (e.version === 16) {
+      if (a.operation !== 'use' || progressMicros(a.unit_price) !== 0n || !a.result) fail()
+      const effects = account.item_effects ??= { draws: [], potions: [] }
+      if (typeof a.result === 'string') {
+        for (let i=0; i<a.count; i++) effects.potions.push([a.item_id, a.result])
+      } else {
+        winnings = drawTotal(a.result)
+        effects.draws.push(...a.result)
+      }
+    } else if (a.operation === 'use' && e.version === 15) {
       if (a.category !== 'Предметы' || progressMicros(a.unit_price) !== 0n) fail()
       applyEquipment(account, a.item_id, a.count)
     } else if (a.operation === 'use') {
@@ -313,7 +324,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
       if (e.version !== 4 || a.category !== 'Зелья' || !effect || progressMicros(a.unit_price) !== 0n) fail()
       account[effect.field] = decimal(Math.min(effect.cap, amount(account[effect.field]) + effect.gain * a.count))
     }
-    const delta=progressMicros(a.unit_price)*BigInt(a.count)*(a.operation==='buy'?-1n:1n)
+    const delta=BigInt(winnings)*1000000n + progressMicros(a.unit_price)*BigInt(a.count)*(a.operation==='buy'?-1n:1n)
     if(delta!==progressMicros(a.coins_delta))fail()
     const position=account.inventory.findIndex(item=>item.category===a.category&&item.item_id===a.item_id)
     if((position<0?0:account.inventory[position]!.count)!==a.before_count)fail()
@@ -324,7 +335,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(coins<0n||coins>1000000000000000000n)fail()
     account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
     // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.equipment ? 15 : account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    validateGameEvent({...e,version:account.item_effects ? 16 : account.equipment ? 15 : account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id

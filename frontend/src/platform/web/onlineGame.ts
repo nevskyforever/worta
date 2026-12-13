@@ -1,3 +1,4 @@
+import { drawTotal, rollTicket, timedEffect } from '@/cloud/gameItemEffects'
 import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, AccountGameBase, ProjectGameEvent } from '@/cloud/gameCodec'
 import { streakLossAfter } from '@/cloud/gameCodec'
@@ -136,15 +137,19 @@ export function inventoryTrade(game: OnlineGame, device: string, index: number, 
       || money(offer.buy * quantity) > Number(game.state.coins) : offer.count < quantity))
     throw new Error('trade_unavailable')
   const {category, name: item_id, count: before} = offer
+  const start = new Date().toISOString().slice(0,19) + 'Z'
+  const result = operation !== 'use' ? undefined : item_id === 'Лотерейный билет'
+    ? Array.from({length:quantity}, rollTicket) : timedEffect(item_id, start) ? start : undefined
+  const winnings = Array.isArray(result) ? drawTotal(result) : 0
   const price = operation === 'use' ? 0 : offer[operation]
   const id = crypto.randomUUID()
   const event: AccountGameEvent = {
-    version: operation === 'use' ? (category === 'Предметы' ? 15 : 4) : 1,
+    version: result ? 16 : operation === 'use' ? (category === 'Предметы' ? 15 : 4) : 1,
     header: { ...game.head, event_id: id, entity_id: 'game:' + id, device_id: device, rule: 'native-game-v1',
       revision: game.head.revision + 1, parents: [game.head.event_id], updated_at: canonicalizeSyncTimestamp(new Date().toISOString()) },
     action: { kind: 'inventory', operation, category, item_id, count: quantity, unit_price: price.toFixed(6),
       before_count: before, after_count: before + (operation === 'buy' ? quantity : -quantity),
-      coins_delta: ((operation === 'buy' ? -price : price) * quantity).toFixed(6) },
+       ...(result ? { result } : {}), coins_delta: (winnings + (operation === 'buy' ? -price : price) * quantity).toFixed(6) },
   }
   transitionGame(event, game.state)
   return event

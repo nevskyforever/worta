@@ -1,3 +1,4 @@
+import { drawTotal, timedEffect, type ItemEffects } from './gameItemEffects'
 import {validateBank, validateBankAction, type Bank, type BankAction} from './gameBank'
 import { questCatalog, type QuestAction } from './gameQuests'
 import { validateAwards, validateAwardAction, type Awards, type AwardAction } from './gameAwards'
@@ -33,6 +34,7 @@ export interface AccountGameBase {
   ideas?: IdeaOutcome[]
   daily?: {focus:boolean;current:DailyOption|null;options:DailyOption[];history:string[]}
   specialty?: Specialty
+  item_effects?: ItemEffects
   equipment?: { shields:number; medal:number; ink:number; compass:number; mastery:number }
   sessions?: GameSessions
   weekly?: { key:string; week_start:string; progress:string; completed:boolean; writing_days:string[] }
@@ -73,13 +75,13 @@ export type AccountGameAction =
   | { kind: 'reward'; reward_id: string; project_id: string; project_action_id: string; reward: GameReward }
   | { kind: 'creative_surge'; before_inspiration: string }
   | { kind: 'skill'; skill_id: keyof AccountGameBase['skills']; points: number; before_available: number }
-  | { kind: 'inventory'; operation: 'buy' | 'sell' | 'use'; category: string; item_id: string; count: number; unit_price: string; before_count: number; after_count: number; coins_delta: string }
+  | { kind: 'inventory'; operation: 'buy' | 'sell' | 'use'; category: string; item_id: string; count: number; unit_price: string; before_count: number; after_count: number; coins_delta: string; result?: string | ItemEffects['draws'] }
   | { kind: 'global_streak'; writing_day: string; project_action_ids: string[]; before: StreakBase; after: StreakBase; reward: GameReward }
   | { kind: 'freeze'; writing_day: string; project_id: string | null; project_action_id: string | null; before_count: number; after_count: number; before: StreakBase | null; after: StreakBase | null }
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -233,10 +235,18 @@ function base(v: unknown, version: unknown) {
   const quests=has(8,'active_quests')
   const awards=has(7,'awards')
   const extended=has(5,'cabinet')
-  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(hasWeek ? ['weekly'] : []), ...(hasSessions ? ['sessions'] : []), ...(hasSpecialty ? ['specialty'] : []), ...(has(13,'daily') ? ['daily'] : []), ...(has(14,'ideas') ? ['ideas'] : []), ...(version===15 ? ['equipment'] : [])])
+  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(hasWeek ? ['weekly'] : []), ...(hasSessions ? ['sessions'] : []), ...(hasSpecialty ? ['specialty'] : []), ...(has(13,'daily') ? ['daily'] : []), ...(has(14,'ideas') ? ['ideas'] : []), ...(has(15,'equipment') ? ['equipment'] : []), ...(version===16 ? ['item_effects'] : [])])
   if (awards) validateAwards(b.awards)
   if (bank) validateBank(b.bank)
-  if (version===15) {
+  if (version===16) {
+    const effects = exact(b.item_effects, ['potions','draws'])
+    drawTotal(effects.draws)
+    if (!Array.isArray(effects.potions) || effects.potions.length > 10000
+      || (!effects.potions.length && !(effects.draws as unknown[]).length)
+      || effects.potions.some(row => !Array.isArray(row) || row.length !== 2
+        || typeof row[0] !== 'string' || !sessionTime(row[1]) || !timedEffect(row[0], row[1]))) fail()
+  }
+  if (has(15,'equipment')) {
     const p = exact(b.equipment,['shields','medal','ink','compass','mastery'])
     if (!integer(p.shields,3) || !integer(p.medal,1) || !integer(p.ink,3)
       || !integer(p.compass,4) || !integer(p.mastery) || !Object.values(p).some(Boolean)
@@ -295,11 +305,11 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   const e = exact(value, ['version', 'header', 'action']), raw = e.header as Record<string, unknown>
   const project = raw?.scope === 'project'
   const h = exact(raw, project ? [...COMMON, 'project_id', 'stage_id', 'bootstrap_id', 'metadata_event_id', 'stage_event_ids'] : [...COMMON, 'entity_type'])
-  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14 || e.version === 15) && h.scope === 'account'
+  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14 || e.version === 15 || e.version === 16) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
     e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
-    || (e.version === 4 || e.version === 15) && (e.action as Record<string, unknown>)?.kind === 'inventory'
+    || (e.version === 4 || e.version === 15 || e.version === 16) && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
     || e.version === 14 && (e.action as Record<string,unknown>)?.kind==='creative'
     || e.version === 13 && ['daily','challenge_focus'].includes(String((e.action as Record<string,unknown>)?.kind))
@@ -400,7 +410,16 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
         if (e.version !== 3 || typeof a.skill_id !== 'string' || !['productivity','profitability','endurance'].includes(a.skill_id)
           || !integer(a.points, 10000) || !a.points || !integer(a.before_available)) fail()
         break
-      case 'inventory': exact(a, ['kind', 'operation', 'category', 'item_id', 'count', 'unit_price', 'before_count', 'after_count', 'coins_delta']); if ((a.operation === 'use' && e.version !== 4 && e.version !== 15) || !['buy', 'sell', 'use'].includes(String(a.operation)) || !identity(a.category) || !identity(a.item_id) || !integer(a.count, 10000) || Number(a.count) < 1 || !integer(a.before_count, 10000) || !integer(a.after_count, 10000) || a.after_count !== Number(a.before_count) + (a.operation === 'buy' ? Number(a.count) : -Number(a.count))) fail(); amount(a.unit_price); amount(a.coins_delta, true); break
+      case 'inventory': exact(a, ['kind', 'operation', 'category', 'item_id', 'count', 'unit_price', 'before_count', 'after_count', 'coins_delta', ...(e.version === 16 ? ['result'] : [])])
+        if (e.version === 16) {
+          if (a.operation !== 'use') fail()
+          if (a.category === 'Предметы' && a.item_id === 'Лотерейный билет') {
+            drawTotal(a.result)
+            if ((a.result as unknown[]).length !== a.count) fail()
+          } else if (a.category !== 'Зелья' || typeof a.item_id !== 'string'
+            || typeof a.result !== 'string' || !sessionTime(a.result) || !timedEffect(a.item_id, a.result)) fail()
+        }
+        if ((a.operation === 'use' && e.version !== 4 && e.version !== 15 && e.version !== 16) || !['buy', 'sell', 'use'].includes(String(a.operation)) || !identity(a.category) || !identity(a.item_id) || !integer(a.count, 10000) || Number(a.count) < 1 || !integer(a.before_count, 10000) || !integer(a.after_count, 10000) || a.after_count !== Number(a.before_count) + (a.operation === 'buy' ? Number(a.count) : -Number(a.count))) fail(); amount(a.unit_price); amount(a.coins_delta, true); break
       case 'global_streak': exact(a, ['kind', 'writing_day', 'project_action_ids', 'before', 'after', 'reward']); if (!day(a.writing_day)) fail(); heads(a.project_action_ids, e.version !== 2); streak(a.before); streak(a.after); reward(a.reward); if (e.version === 2) validateLoss(a); break
       case 'freeze': exact(a, ['kind', 'writing_day', 'project_id', 'project_action_id', 'before_count', 'after_count', 'before', 'after']); if (!day(a.writing_day) || !integer(a.before_count, 10000) || Number(a.before_count) < 1 || a.after_count !== Number(a.before_count) - 1) fail(); if (a.project_id === null ? a.project_action_id !== null || a.before === null || a.after === null : !identity(a.project_id) || !uuid(a.project_action_id) || a.before !== null || a.after !== null) fail(); if (a.project_id === null) { streak(a.before); streak(a.after) } break
       default: fail('game_action_unsupported')

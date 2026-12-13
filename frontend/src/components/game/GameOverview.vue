@@ -273,7 +273,7 @@ watch(clock, () => {
           {{ t('Сейчас активных усилений нет.') }}
         </p>
         <ul v-else class="buff-list">
-          <li v-for="buff in activeBuffs.positive" :key="`${buff.name}:${buff.started_at}`">
+          <li v-for="(buff, index) in activeBuffs.positive" :key="`${buff.name}:${buff.started_at}:${index}`">
             <strong>{{ t(buff.name) }}<span v-if="buff.stacks > 1"> ×{{ buff.stacks }}</span></strong>
             <span>{{ t(buff.description) }}</span>
             <time v-if="remainingLabel(buff)" class="buff-timer">{{ remainingLabel(buff) }}</time>

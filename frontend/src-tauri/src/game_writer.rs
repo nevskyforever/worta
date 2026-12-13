@@ -213,6 +213,8 @@ pub fn capture_account_action(
     }
     if matches!(intent, AccountIntent::Inventory(item)
         if !(matches!(item.operation.as_str(), "buy" | "sell")
+            || (item.operation == "use" && item.category == "Предметы" && item.item_id=="Лотерейный билет")
+            || (item.operation == "use" && item.category=="Зелья" && crate::game::timed_buff(&item.item_id,now).is_some())
             || (item.operation == "use" && item.category == "Предметы"
                 && crate::game::equipment_effect(&item.item_id).is_some())
             || (item.operation == "use" && item.category == "Зелья"
@@ -336,7 +338,16 @@ pub fn capture_account_action(
                     .map_err(|_| "game_invalid_rule")?
                     - progress_codec::micros(base["coins"].as_str().ok_or("game_invalid_rule")?)
                         .map_err(|_| "game_invalid_rule")?;
-                json!({"version":if consume && intent.category=="Предметы" {15} else if consume { 4 } else { 1 },"header":header,"action":{"kind":"inventory","operation":intent.operation,"category":intent.category,"item_id":intent.item_id,"count":intent.count,"unit_price":progress_codec::decimal(price),"before_count":count(&base),"after_count":count(&next),"coins_delta":progress_codec::decimal(delta)}})
+                let mut event=json!({"version":if consume && intent.category=="Предметы" {15} else if consume { 4 } else { 1 },"header":header,"action":{"kind":"inventory","operation":intent.operation,"category":intent.category,"item_id":intent.item_id,"count":intent.count,"unit_price":progress_codec::decimal(price),"before_count":count(&base),"after_count":count(&next),"coins_delta":progress_codec::decimal(delta)}});
+                if consume && details.get("lottery_draws").is_some() {
+                    event["version"]=json!(16);
+                    event["action"]["result"]=details["lottery_draws"].clone();
+                } else if consume && crate::game::timed_buff(&intent.item_id,now).is_some() {
+                    event["version"]=json!(16);
+                    event["action"]["result"]=next["item_effects"]["potions"].as_array()
+                        .and_then(|a|a.last()).ok_or("invalid_game_payload")?[1].clone();
+                }
+                event
             }
         };
         game_sync::preserve(db, a, &e, "unsealed")?;
@@ -812,6 +823,29 @@ mod tests {
         assert_eq!(state["equipment"],json!({"shields":3,"medal":1,"ink":1,"compass":1,"mastery":2}));
         assert_eq!(state["sessions"]["spark"],true);
         assert_eq!(state["inventory"],json!([{"category":"Предметы","item_id":"Нить ритуала","count":1}]));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_inventory_timed_buffs_and_draws_replay_without_rerolling() {
+        let mut source=json!({"gamer":crate::game_projection::defaults()});
+        source["gamer"]["items"]=json!({"Предметы":{"Лотерейный билет":2},"Зелья":{"Часовое зелье познания":1}});
+        let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
+        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
+        for (category,item,count) in [("Зелья","Часовое зелье познания",1),("Предметы","Лотерейный билет",2)] {
+            crate::game::GameApplicationService::inventory_sqlite(
+                &mut db,category.into(),item.into(),count,"use").unwrap();
+        }
+        let raw: String=db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",[],|r|r.get(0)).unwrap();
+        let state:Value=serde_json::from_str(&raw).unwrap();
+        assert_eq!(state["item_effects"]["potions"][0][0],"Часовое зелье познания");
+        assert_eq!(state["item_effects"]["draws"].as_array().unwrap().len(),2);
+        let native=crate::game_projection::materialize_account(&json!({}),&state).unwrap();
+        assert_eq!(crate::game_projection::account_base(&native).unwrap(),state);
+        let mut forged=state["item_effects"]["draws"].clone();
+        forged[0]["prize"]=json!(101);
+        assert!(crate::game_codec::draw_total(&forged).is_err());
         drop(db);
         std::fs::remove_file(path).unwrap();
     }

@@ -808,12 +808,28 @@ fn transition_with_source(
             "inventory" => {
                 if h["rule"] != "native-game-v1"
                     || !(matches!(a["operation"].as_str(), Some("buy" | "sell"))
-                        || ((e["version"] == 4 || e["version"] == 15) && a["operation"] == "use"))
+                        || ((e["version"] == 4 || e["version"] == 15 || e["version"]==16) && a["operation"] == "use"))
                 {
                     return Err("game_unsupported_local_mutation".into());
                 }
+                let mut winnings=0;
                 if a["operation"] == "use" {
-                    if e["version"] == 15 {
+                    if e["version"]==16 {
+                        if amount(&a["unit_price"])?!=0 {return Err("game_invalid_rule".into());}
+                        if state.get("item_effects").is_none() {
+                            state["item_effects"]=json!({"potions":[],"draws":[]});
+                        }
+                        if a["category"]=="Предметы" {
+                            winnings=codec::draw_total(&a["result"])?;
+                            state["item_effects"]["draws"].as_array_mut().ok_or("invalid_game_payload")?
+                                .extend(a["result"].as_array().ok_or("invalid_game_payload")?.iter().cloned());
+                        } else {
+                            let rows=state["item_effects"]["potions"].as_array_mut().ok_or("invalid_game_payload")?;
+                            for _ in 0..a["count"].as_u64().unwrap() {
+                                rows.push(json!([a["item_id"],a["result"]]));
+                            }
+                        }
+                    } else if e["version"] == 15 {
                         let mut native=crate::game_projection::materialize_account(&json!({}),&state)?;
                         if a["category"]!="Предметы" || amount(&a["unit_price"])? != 0
                             || !crate::game::apply_equipment(native["gamer"].as_object_mut().ok_or("invalid_game_payload")?,
@@ -826,7 +842,7 @@ fn transition_with_source(
                         }
                     } else { apply_consumable(&mut state, a)?; }
                 }
-                let expected = amount(&a["unit_price"])?
+                let expected = winnings + amount(&a["unit_price"])?
                     * a["count"].as_i64().unwrap() as i128
                     * if a["operation"] == "buy" { -1 } else { 1 };
                 if expected != amount(&a["coins_delta"])? {

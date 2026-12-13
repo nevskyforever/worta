@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isTimedPotion } from '@/cloud/gameItemEffects'
 import { consumableEffect, equipmentCapacity } from '@/cloud/gameProjectTransition'
 import { itemPresentation } from '@/platform/web/itemPresentation'
 import CreditConfirmDialog from '@/components/game/CreditConfirmDialog.vue'
@@ -18,6 +19,7 @@ const props = defineProps<{
   bankWritable: boolean
   borrow: (tenths: number, days: number) => Promise<boolean | undefined>
   consumablesWritable: boolean
+  itemEffectWritable?: boolean
   equipmentWritable?: boolean
   inventoryCategory?: string
   state: AccountGameBase
@@ -38,7 +40,8 @@ const shop = computed<ShopCatalog>(() => {
       price: item.buy, sell_price: item.sell, buy: true, can_buy: item.canBuy,
       available_for_level: state.level >= item.level, credit_allowed: item.name !== 'Лотерейный билет',
       maximum_quantity: shopCatalog[item.index]![4], sellable: true,
-      usable: category === 'Предметы'
+      usable: item.name === 'Лотерейный билет' || isTimedPotion(item.name)
+        ? !!props.itemEffectWritable : category === 'Предметы'
         ? !!props.equipmentWritable && equipmentCapacity(state, item.name) > 0
         : props.consumablesWritable && category === 'Зелья' && !!consumableEffect(item.name, Number(state.max_health)),
     })),
@@ -89,7 +92,7 @@ function request(command: InventoryCommand, operation: 'buy' | 'sell' | 'use') {
   const item = shop.value.categories.find(row => row.key === command.category)?.items.find(row => row.key === command.item_id)
   if (!item) return
   if (operation === 'use' && command.category === 'Предметы'
-    && command.count > equipmentCapacity(props.state, command.item_id)) {
+    && command.item_id !== 'Лотерейный билет' && command.count > equipmentCapacity(props.state, command.item_id)) {
     notifications.error(t('Этот предмет нельзя использовать напрямую.'))
     return
   }

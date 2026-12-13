@@ -380,3 +380,29 @@ it('uses equipment once, enforces caps and consumes session protection and medal
   expect(game.state.equipment).toBeUndefined()
   expect(game.state.sessions?.spark).toBe(false)
 })
+
+it('replays the saved potion time and lottery result and rejects altered draws or prices', () => {
+  const {account_id, device_id} = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  const ticket = 'Лотерейный билет'
+  const potion = 'Часовое зелье познания'
+  game.state.inventory = [{category:'Зелья',item_id:potion,count:2}, {category:'Предметы',item_id:ticket,count:1}]
+  const use = inventoryTrade(game,device_id,shopCatalog.findIndex(row=>row[1]===potion),'use',2)
+  expect(use.version).toBe(16)
+  const after = applyOnlineGame(game,use,descriptor(use),account_id)
+  if (use.action.kind !== 'inventory') throw new Error()
+  expect(after.state.item_effects?.potions).toEqual([[potion,use.action.result],[potion,use.action.result]])
+  expect(()=>frameGameEvent({...use,action:{...use.action,result:'9999-12-31T23:59:59Z'}} as AccountGameEvent)).toThrow()
+  const event = inventoryTrade(after,device_id,shopCatalog.findIndex(row=>row[1]===ticket),'use')
+  const opened = unframeGameEvent(frameGameEvent(event),'account') as AccountGameEvent
+  const play = (e: AccountGameEvent) => applyOnlineGame(after,e,descriptor(e),account_id)
+  const state = play(opened).state
+  expect(state).toEqual(play(event).state)
+  expect(state.item_effects?.draws).toHaveLength(1)
+  const draw = state.item_effects!.draws[0]!
+  expect(Number(state.coins)).toBeCloseTo(Number(after.state.coins)+draw.prize)
+  for (const patch of [{result:[]},{result:[{...draw,prize:33}]},{result:[{...draw,player_numbers:[1,1,2,3,4]}]},
+    {coins_delta:'0.500000'},{unit_price:'1.000000'}]) {
+    expect(()=>play({...event,action:{...event.action,...patch}} as AccountGameEvent)).toThrow()
+  }
+})

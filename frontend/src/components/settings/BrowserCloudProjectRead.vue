@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
 import { progressStageId } from '@/core/projects/calculations'
 import { inject } from 'vue'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
@@ -295,6 +296,8 @@ function displayWebProject(read: BrowserCloudProjectRead) {
 }
 const gameWritable = ref(false)
 const gameWriteFailed = ref(false)
+const lotteryDraws = ref<LotteryDraw[]>([])
+const itemEffectWritable = ref(false)
 const equipmentWritable = ref(false)
 const consumablesWritable = ref(false)
 const awardsWritable = ref(false)
@@ -318,6 +321,7 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   sessionsWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
+  itemEffectWritable.value = false
   equipmentWritable.value = false
   consumablesWritable.value = false
   if (!ready || !props.session.gameActionWriteReady) return
@@ -354,6 +358,8 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   const creative = await props.session.gameActionWriteReady(probe.signal, 14).catch(() => false)
   if (probe.signal.aborted) return
   creativeWritable.value = creative
+  const effects = await props.session.gameActionWriteReady(probe.signal, 16).catch(() => false)
+  if (!probe.signal.aborted) itemEffectWritable.value = effects
   const equipment = await props.session.gameActionWriteReady(probe.signal, 15).catch(() => false)
   if (!probe.signal.aborted) equipmentWritable.value = equipment
 })
@@ -636,13 +642,15 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   return { ...map, data }
 }
 async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start', quantity = 1) {
-  if (trade === 'use' && !consumablesWritable.value && !equipmentWritable.value) return
+  if (trade === 'use' && !consumablesWritable.value && !equipmentWritable.value && !itemEffectWritable.value) return
   if (!controller || publishing.value || gameWriteFailed.value || !result.value || (trade === 'start') === !!result.value.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
   try {
+    const previous = result.value.game?.state.item_effects?.draws.length ?? 0
     const updated = await props.session.tradeGame(props.projectId, result.value.cursor, index, trade, signal, quantity)
     if (signal.aborted || props.session.status !== 'unlocked') return
+    if (trade === 'use') lotteryDraws.value = updated.game?.state.item_effects?.draws.slice(previous) ?? []
     displayWebProject(updated)
     emit('updated', updated)
     return true
@@ -896,6 +904,8 @@ async function openRecovery(): Promise<void> {
   bankWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
+  lotteryDraws.value = []
+  itemEffectWritable.value = false
   equipmentWritable.value = false
   consumablesWritable.value = false
   gameWriteFailed.value = false
@@ -1173,11 +1183,12 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             @activate-surge="performGameAction('creative_surge')"
             :interactive-inventory="!!(gameWritable && result?.game && !showProject)" />
           <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
+          <LotteryTicketDialog :draws="lotteryDraws" @close="lotteryDraws = []" />
           <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
             :bank-writable="bankWritable" :borrow="(tenths, days) => performGameAction({kind:'bank', operation:'credit', tenths, days, flag:false})"
-            :equipment-writable="equipmentWritable" :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
+            :item-effect-writable="itemEffectWritable" :equipment-writable="equipmentWritable" :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
           <BrowserProjectGameRead :day="planningDay" v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>
       </template>

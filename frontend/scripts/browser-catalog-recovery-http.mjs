@@ -749,10 +749,21 @@ try {
       await inventory.locator('select').selectOption('Предметы')
       await inventory.locator('.count-badge').filter({hasText:'×2'}).waitFor()
       const consume = page.waitForResponse(r => r.url().includes('account/push?web_game_version=15'))
-      await inventory.getByRole('button', {name:/Использовать|Use/}).click()
+      const thread = inventory.locator('.item-card').filter({hasText:'×2'})
+      await thread.getByRole('button', {name:/Использовать|Use/}).click()
       assert.equal((await consume).status(),200)
-      await inventory.locator('.count-badge').filter({hasText:'×1'}).waitFor()
+      const useEffect = async row => {
+        const response = page.waitForResponse(r => r.url().includes('account/push?web_game_version=16'))
+        await row.getByRole('button', {name:/Использовать|Use/}).click()
+        assert.equal((await response).status(), 200)
+      }
+      await useEffect(inventory.locator('.item-card').filter({hasText:/Лотерейный билет|Lottery Ticket/i}))
+      await page.locator('.lottery-dialog__result').waitFor()
+      await page.locator('.lottery-dialog__card button').click()
+      await inventory.locator('select').selectOption('Зелья')
+      await useEffect(inventory.locator('.item-card'))
       await panel.locator('[data-game-tab="overview"]').click()
+      await panel.locator('.buff-timer').waitFor()
       await panel.locator('.resource-card').filter({hasText:/Щиты: 1|Shields: 1/}).waitFor()
     }
   } else if (fixture.onlineProject) {

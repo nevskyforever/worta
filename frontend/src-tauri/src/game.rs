@@ -1638,6 +1638,20 @@ fn effect_fields(value: &Value) -> Option<&Map<String, Value>> {
     tagged_fields_immutable(value).or_else(|| value.as_object())
 }
 
+pub(crate) fn timed_buff(key: &str, now: &str) -> Option<Value> {
+    let (period, effect) = key.split_once(" зелье ")?;
+    let duration = match period {
+        "Часовое" => 60, "Суточное" => 1440, "Недельное" => 10080, _ => return None,
+    };
+    let (target, value) = match effect {
+        "доходности" => ("coins", 0.5), "супердоходности" => ("coins", 10.0),
+        "просвещения" => ("exp", 10.0), "познания" => ("exp", 1.0), _ => return None,
+    };
+    Some(json!({"__type__":"game_data.Buff","fields":{"name":key,"description":"Временный бонус предмета.",
+        "buff_type":"positive","target_cf":target,"value":value,"duration_minutes":duration,
+        "start_time":now,"end_time":effect_end_time(now, duration)?,"source":key,"stackable":false}}))
+}
+
 fn effect_end_time(start: &str, duration_minutes: i64) -> Option<String> {
     let end = iso_epoch_seconds(start)?.checked_add(duration_minutes.checked_mul(60)?)?;
     // Limit formatting to the supported four-digit calendar years.
@@ -3411,38 +3425,6 @@ impl GameApplicationService {
                 "Эликсир вдохновения" => {
                     add_capped(gamer, "inspiration", 100.0, 100.0)
                 }
-                "Часовое зелье познания"
-                | "Суточное зелье познания"
-                | "Недельное зелье познания"
-                | "Часовое зелье просвещения"
-                | "Суточное зелье просвещения"
-                | "Недельное зелье просвещения"
-                | "Часовое зелье доходности"
-                | "Суточное зелье доходности"
-                | "Недельное зелье доходности"
-                | "Часовое зелье супердоходности"
-                | "Суточное зелье супердоходности"
-                | "Недельное зелье супердоходности" => {
-                    let (target, value) = if item.key.contains("доходности") {
-                        if item.key.contains("супер") {
-                            ("coins", 10.0)
-                        } else {
-                            ("coins", 0.5)
-                        }
-                    } else if item.key.contains("просвещения") {
-                        ("exp", 10.0)
-                    } else {
-                        ("exp", 1.0)
-                    };
-                    let duration_minutes = if item.key.contains("Часовое") {
-                        60
-                    } else if item.key.contains("Суточное") {
-                        1_440
-                    } else {
-                        10_080
-                    };
-                    array_mut(gamer, "buffs").push(json!({"__type__":"game_data.Buff","fields":{"name":item.key,"description":"Временный бонус предмета.","buff_type":"positive","target_cf":target,"value":value,"duration_minutes":duration_minutes,"start_time":now,"end_time":effect_end_time(now, duration_minutes),"source":item.key,"stackable":false}}));
-                }
                 "Лотерейный билет" => {
                     if !result.get("lottery_draws").is_some_and(Value::is_array) {
                         result["lottery_draws"] = json!([]);
@@ -3458,7 +3440,9 @@ impl GameApplicationService {
                         .push(draw.clone());
                     array_mut(gamer, "lottery_history").push(draw);
                 }
-                _ => {}
+                key => {
+                    if let Some(buff) = timed_buff(key, now) { array_mut(gamer, "buffs").push(buff); }
+                }
             }
         }
         let message = format!("Использовано: {} x{}.", item.key, count);

@@ -167,6 +167,7 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "daily_challenge","daily_challenge_options","daily_challenge_history","challenge_reward_bonus",
         "writing_session_streak",
         "writing_session_history",
+        "buffs", "lottery_history",
         "session_reward_bonus",
         "session_grade_boosts", "session_streak_shields",
         "manuscript_reward_bonus", "specialization_mastery_book_bonus",
@@ -319,6 +320,17 @@ pub fn account_base(source: &Value) -> Result<Value> {
             let value=number(&row[k])?;
             row[k]=json!(value);
         }
+    }
+    let mut potions=Vec::new();
+    for row in get("buffs").as_array().ok_or("invalid_game_payload")? {
+        let key=row["fields"]["name"].as_str().ok_or("invalid_game_payload")?;
+        let at=row["fields"]["start_time"].as_str().ok_or("invalid_game_payload")?;
+        if crate::game::timed_buff(key,at).as_ref()!=Some(row) {return unsupported();}
+        potions.push(json!([key,at]));
+    }
+    let draws=g.get("lottery_history").cloned().unwrap_or_else(||json!([]));
+    if !potions.is_empty() || draws!=json!([]) {
+        base["item_effects"]=json!({"potions":potions,"draws":draws});
     }
     let streak=integer(get("writing_session_streak"))?;
     let bonus=number(get("session_reward_bonus"))?;
@@ -529,6 +541,18 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
     }
     let d = defaults();
     let sessions=&base["sessions"];
+    let saved=&base["item_effects"];
+    let mut buffs=Vec::new();
+    if let Some(rows)=saved["potions"].as_array() {
+        for row in rows {
+            buffs.push(crate::game::timed_buff(row[0].as_str().ok_or("invalid_game_payload")?,
+                row[1].as_str().ok_or("invalid_game_payload")?).ok_or("invalid_game_payload")?);
+        }
+    }
+    gmap.insert("buffs".into(), Value::Array(buffs));
+    if gmap.contains_key("lottery_history") || saved["draws"].as_array().is_some_and(|a|!a.is_empty()) {
+        gmap.insert("lottery_history".into(),saved.get("draws").cloned().unwrap_or_else(||json!([])));
+    }
     let equipment = &base["equipment"];
     for (field, key) in [("session_streak_shields","shields"), ("session_grade_boosts","medal"),
                          ("specialization_mastery_book_bonus","mastery")] {

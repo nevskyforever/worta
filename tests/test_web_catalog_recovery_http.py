@@ -1,5 +1,5 @@
 """Real Web UI opens one encrypted cloud project from the catalog."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import socket
@@ -399,6 +399,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['daily_events'] = True
         support['account']['creative_events'] = True
         support['account']['equipment_events'] = True
+        support['account']['item_effect_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -407,7 +408,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert all(result == 'applied' for result in progress.receive(*sync_args))
         gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
         if start_in_web == 'completion':
-            gamer['items'] = {'Предметы': {'Нить ритуала': 2}}
+            gamer['items'] = {'Предметы': {'Нить ритуала': 2, 'Лотерейный билет': 1}, 'Зелья': {'Часовое зелье познания': 1}}
             gamer['pending_creative_event']='unexpected_idea'
             gamer['inspiration'] = 60
             choices = [dict(option_id=kind+':normal', type=kind, difficulty='normal', date='2026-12-13',
@@ -439,6 +440,13 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         if finish:
             assert state['gamer']['daily_challenge']['option_id'] == 'symbols:normal'
             assert state['gamer']['session_streak_shields'] == 1
+            draw, = state['gamer']['lottery_history']
+            assert draw['matches'] == len(set(draw['player_numbers']) & set(draw['winning_numbers']))
+            assert draw['prize'] == [0, 0, 20, 100, 2500, 100000][draw['matches']]
+            buff, = state['gamer']['buffs']
+            assert buff['fields']['name'] == 'Часовое зелье познания'
+            assert (datetime.fromisoformat(buff['fields']['end_time']) -
+                    datetime.fromisoformat(buff['fields']['start_time'])) == timedelta(hours=1)
             assert state['gamer']['items']['Предметы']['Нить ритуала'] == 1
             assert state['gamer']['inspiration'] == 15
             assert 'pending_creative_event' not in state['gamer']
@@ -448,10 +456,12 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
             assert state['gamer']['specialization'] == 'ritualist'
             assert state['gamer']['specialization_ability_effects']['ritualist'] is True
             # 60 inspiration adds 6% to 200 + 10 writing coins.
-            assert state['gamer']['coins'] == 1397.6
+            assert state['gamer']['coins'] == 1397.6 + draw['prize']
             assert state['gamer']['complete_bonus_projects'] == ['project:' + project]
             games.receive_mixed(*sync_args)
-            assert games.game(*args, 'state')['gamer']['coins'] == 1397.6
+            replay = games.game(*args, 'state')['gamer']
+            assert replay['coins'] == 1397.6 + draw['prize']
+            assert replay['lottery_history'] == [draw] and replay['buffs'] == [buff]
             return
         assert state['gamer']['coins'] == 307
         assert state['gamer']['inspiration'] == 10

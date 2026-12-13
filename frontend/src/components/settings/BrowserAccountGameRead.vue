@@ -2,6 +2,7 @@
 import { questView, type QuestAction } from '@/cloud/gameQuests'
 import AwardsBankPanel from '@/components/game/AwardsBankPanel.vue'
 import { awardView, nextAwardId, type AwardAction } from '@/cloud/gameAwards'
+import { timedEffect } from '@/cloud/gameItemEffects'
 import { inventoryEffects } from '@/platform/web/inventoryEffects'
 import { itemPresentation } from '@/platform/web/itemPresentation'
 import { streakView } from '@/platform/web/streakView'
@@ -176,7 +177,12 @@ const growthSkills = computed<GameSkills>(() => {
   }
 })
 const status = computed(() => streakView(props.value.global_streak, props.day).status)
-const buffs = computed(() => inventoryEffects(props.value.inventory))
+const buffs = computed(() => {
+  const view = inventoryEffects(props.value.inventory)
+  const timed = props.value.item_effects?.potions.map(([name, at]) => timedEffect(name, at)!) ?? []
+  view.positive = [...timed, ...view.positive]
+  return view
+})
 const profile = computed(() => {
   const account = props.value
   return {

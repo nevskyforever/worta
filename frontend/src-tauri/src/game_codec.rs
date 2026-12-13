@@ -94,7 +94,27 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("equipment").is_some() {15} else if base.get("ideas").is_some() {14} else if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("item_effects").is_some() {16} else if base.get("equipment").is_some() {15} else if base.get("ideas").is_some() {14} else if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+}
+
+pub(crate) fn draw_total(value:&Value) -> Result<i128> {
+    let draws=value.as_array().ok_or("invalid_game_payload")?;
+    if draws.len()>10000 {return bad();}
+    let mut coins=0;
+    for draw in draws {
+        exact(draw,&["player_numbers","winning_numbers","matches","prize"])?;
+        for field in ["player_numbers","winning_numbers"] {
+            let ns=draw[field].as_array().ok_or("invalid_game_payload")?;
+            if ns.len()!=5 || ns.iter().any(|n|!integer(n,30) || *n==0)
+                || ns.windows(2).any(|p|p[0].as_u64()>=p[1].as_u64()) {return bad();}
+        }
+        let winning=draw["winning_numbers"].as_array().unwrap();
+        let hits=draw["player_numbers"].as_array().unwrap().iter().filter(|n|winning.contains(n)).count();
+        let prize=match hits {2=>20,3=>100,4=>2500,5=>100000,_=>0};
+        if draw["matches"]!=hits || draw["prize"]!=prize {return bad();}
+        coins+=i128::from(prize)*1_000_000;
+    }
+    Ok(coins)
 }
 
 fn idea(row:&Value)->bool {
@@ -178,7 +198,21 @@ fn base(v: &Value, version: u64) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if version == 15 {
+    if version == 16 {
+        keys.push("item_effects");
+        let p=&v["item_effects"];
+        exact(p,&["potions","draws"])?;
+        draw_total(&p["draws"])?;
+        let rows=p["potions"].as_array().ok_or("invalid_game_payload")?;
+        if rows.len()>10000 || rows.is_empty() && p["draws"]==json!([]) {return bad();}
+        for row in rows {
+            if row.as_array().map(Vec::len)!=Some(2) || !session_time(&row[1])
+                || crate::game::timed_buff(row[0].as_str().unwrap_or(""),row[1].as_str().unwrap()).is_none() {
+                return bad();
+            }
+        }
+    }
+    if version == 15 || version>15 && v.get("equipment").is_some() {
         keys.push("equipment");
         let p = &v["equipment"];
         exact(p, &["shields","medal","ink","compass","mastery"])?;
@@ -450,7 +484,7 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
-        || (e["version"] == 15 && !project && matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local")))
+        || ((e["version"] == 15 || e["version"] == 16) && !project && matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local")))
         || (e["version"] == 14 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
             || e["action"]["kind"]=="creative" && h["rule"]=="native-game-v1"))
         || (e["version"] == 13 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
@@ -469,7 +503,7 @@ pub fn validate(e: &Value) -> Result<()> {
             || e["action"]["kind"] == "award" && h["rule"] == "native-game-v1"))
         || (e["version"] == 6 && !project
             && e["action"]["kind"] == "creative_surge" && h["rule"] == "native-game-v1")
-        || (e["version"] == 4 || e["version"] == 15)
+        || (e["version"] == 4 || e["version"] == 15 || e["version"] == 16)
             && !project
             && e["action"]["kind"] == "inventory"
             && e["action"]["operation"] == "use"
@@ -768,9 +802,7 @@ pub fn validate(e: &Value) -> Result<()> {
             }
         }
         (false, "inventory") => {
-            exact(
-                a,
-                &[
+            let mut keys=vec![
                     "kind",
                     "operation",
                     "category",
@@ -780,10 +812,20 @@ pub fn validate(e: &Value) -> Result<()> {
                     "before_count",
                     "after_count",
                     "coins_delta",
-                ],
-            )?;
+                ];
+            if e["version"]==16 {
+                keys.push("result");
+                if a["category"]=="Предметы" && a["item_id"]=="Лотерейный билет" {
+                    draw_total(&a["result"])?;
+                    if a["count"]!=a["result"].as_array().unwrap().len() {return bad();}
+                } else if a["category"]!="Зелья" || !session_time(&a["result"])
+                    || crate::game::timed_buff(a["item_id"].as_str().unwrap_or(""),a["result"].as_str().unwrap()).is_none() {
+                    return bad();
+                }
+            }
+            exact(a,&keys)?;
             if !matches!(a["operation"].as_str(), Some("buy" | "sell" | "use"))
-                || (a["operation"] == "use" && e["version"] != 4 && e["version"] != 15)
+                || (a["operation"] == "use" && e["version"] != 4 && e["version"] != 15 && e["version"] != 16)
                 || !id(&a["category"])
                 || !id(&a["item_id"])
                 || !integer(&a["count"], 10000)
