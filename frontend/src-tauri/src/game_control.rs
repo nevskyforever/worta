@@ -11,6 +11,7 @@ pub enum Request {
     Begin {
         now: String,
     },
+    Reconcile { now: String },
     Pending {
         sealed: bool,
     },
@@ -348,6 +349,10 @@ pub fn ordinary(
         Request::Begin { now } => {
             game_migration::capture(db, scope, &now)?;
             view(db, scope)
+        }
+        Request::Reconcile { now } => {
+            game_sync::reconcile_genesis(db,scope,&now)?;
+            Ok(Value::Null)
         }
         Request::Pending { sealed } => Ok(json!(game_transport::pending(db, scope, sealed)?)),
         Request::Seal {

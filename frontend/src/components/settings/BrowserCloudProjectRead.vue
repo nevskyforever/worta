@@ -369,7 +369,8 @@ watch(() => gameWritable.value && panel.value === 'game' && !!gameSource.value?.
   if (probe.signal.aborted) return
   const awards = await props.session.gameActionWriteReady(probe.signal, 7).catch(() => false)
   const quests = await props.session.gameActionWriteReady(probe.signal, 8).catch(() => false)
-  const bank = await props.session.gameActionWriteReady(probe.signal, 9).catch(() => false)
+  const savings=gameSource.value?.game?.state.legacy?.savings
+  const bank = await props.session.gameActionWriteReady(probe.signal, savings && !savings.closed ? 19 : 9).catch(() => false)
   if (!probe.signal.aborted) awardsWritable.value = awards
   if (!probe.signal.aborted) questsWritable.value = quests
   if (!probe.signal.aborted) bankWritable.value = bank

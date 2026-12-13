@@ -274,7 +274,7 @@ opened from the Help menu in `main_UI.py`.
 
 ## Verifying changes
 
-* Do not perform GUI testing without the user's explicit authorization for the current task. This includes launching an application for visual or interactive testing, computer-use automation, and browser tests through Playwright or similar tools. Prior authorization for another task does not authorize a new task.
+* Do not perform GUI testing without the user's explicit authorization in the current chat. This includes launching an application for visual or interactive testing, computer-use automation, and browser tests through Playwright or similar tools. Once granted, GUI authorization applies to subsequent tasks in this chat within its stated scope. Do not ask again unless the user revokes or limits it.
 * Without that authorization, use non-GUI checks and report any unverified visual or interactive behavior.
 
 After making changes:
@@ -295,7 +295,7 @@ path; do not terminate an unrelated application or a production build.
 
 For changes to the Vue interface that affect user interaction, verify the flow
 in Chromium through Playwright when practical and only when the user has explicitly
-authorized GUI testing for this task. Use `Run Web.sh` to start the local application.
+authorized GUI testing in this chat. Use `Run Web.sh` to start the local application.
 If Chromium is not installed, ask the user for permission before installing it.
 
 ## LOCAL-FIRST TESTING POLICY — MANDATORY FOR ALL FUTURE CODEX TASKS
@@ -363,7 +363,7 @@ for independent GitHub Actions acceptance:
   Preserve its branding, layout and responsive styles when changing the
   workspace or authentication logic.
 * Check changes against both interfaces, including narrow windows, empty
-  states and errors. The per-task GUI permission rule still applies.
+  states and errors. The per-chat GUI permission rule still applies.
 
 ## WEB ONLINE-ONLY PRODUCT POLICY — MANDATORY
 

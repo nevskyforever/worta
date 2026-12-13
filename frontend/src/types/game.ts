@@ -382,6 +382,7 @@ export interface BankCredit {
 }
 
 export interface BankDeposit {
+  legacy?: boolean
   principal: number
   interest_rate: number
   interest: number

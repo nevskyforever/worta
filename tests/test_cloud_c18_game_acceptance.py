@@ -65,7 +65,7 @@ def emit_game(client, tmp, token, path, identity, user, amk, lose=False, expecte
             endpoint += '?native_game_version=3'
         elif item['event']['version'] == 4:
             endpoint += '?native_game_version=4'
-        elif item['event']['version'] in (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
+        elif item['event']['version'] in (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19):
             endpoint += f"?native_game_version={item['event']['version']}"
         response = client.post(endpoint, headers=_headers(token), json=body)
         assert response.status_code == expected_status, response.text
@@ -220,6 +220,41 @@ def test_legacy_bonus_snapshot_retries_and_restores_without_rewards(cloud_client
         assert gamer['exp'] == 1000 and gamer['coins'] == 80
         assert len(gamer['buffs']) == 1
         assert gamer['buffs'][0]['fields'] == dict(bonus, start_time=bonus['start_time']['value'])
+    assert projections(a) == projections(b)
+
+
+def test_legacy_deposit_return_once_across_devices(cloud_client, tmp_path):
+    client, _, user, token, headers, a, ia, b, ib, amk, _ = _game_pair(cloud_client, tmp_path)
+    for identity in (ia, ib):
+        caps = declaration(identity['device_id'])
+        caps['account'].update(legacy_buff_events=True, savings_events=True)
+        assert client.put('/api/v3/sync/encrypted/game-reader-capabilities',
+                          headers=headers, json=caps).status_code == 204
+    gamer = json.loads((ROOT/'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+    opened = dict(__type__='date', value='2020-09-04')
+    paid = dict(__type__='date', value='2020-09-07')
+    gamer['coins'] = 80
+    gamer['bank_account']['fields']['deposit'] = dict(__type__='game_data.Deposit', fields=dict(
+        give_date=opened, deposit_sum=500000, days_until_return=30, interest_rate_on_deposit=0.548,
+        interest=79499.2, withdrawn_interest=8265.1, last_interest_notice_date=paid,
+        last_interest_withdraw_date=paid, interest_withdrawals=[dict(date=paid, amount=8265.1)],
+        topups=[], allow_interest_withdrawal=True))
+    assert game(tmp_path, a, ia, user, 'init', source=dict(gamer=gamer)) is True
+    command(tmp_path, a, ia, user, 'begin', now=NOW)
+    emit_game(client, tmp_path, token, a, ia, user, amk)
+    for path, identity in ((a, ia), (b, ib)):
+        receive_mixed(client, tmp_path, token, path, identity, user, amk)
+    game(tmp_path, a, ia, user, 'bank_process')
+    game(tmp_path, a, ia, user, 'bank_process')
+    sent = emit_game(client, tmp_path, token, a, ia, user, amk, lose=True)
+    assert len(sent) == 1 and 'native_game_version=19' in sent[0][0]
+    for path, identity in ((a, ia), (b, ib)):
+        receive_mixed(client, tmp_path, token, path, identity, user, amk)
+        restored = game(tmp_path, path, identity, user, 'state')['gamer']
+        assert restored['coins'] == 579579.2
+        fields = restored['bank_account']['fields']
+        assert fields['deposit'] is None and len(fields['deposit_history']) == 1
+        assert fields['deposit_history'][0]['original_deposit'] == gamer['bank_account']['fields']['deposit']
     assert projections(a) == projections(b)
 
 

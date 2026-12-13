@@ -280,7 +280,7 @@
   },
   {
     "children": [],
-    "content": "<html><body><h2>Migração de bônus do jogo</h2><p>Atualize o aplicativo e abra a versão web nos dispositivos conectados. Inicie a sincronização nas configurações do aplicativo para computador. Os bônus permanentes são mantidos e os temporários conservam o prazo original. Efeitos expirados e recompensas já recebidas não são concedidos novamente. Depósitos antigos com saques de juros ficam disponíveis apenas para consulta.</p></body></html>",
+    "content": "<html><body><h2>Migração de bônus do jogo</h2><p>Atualize o aplicativo e abra a versão web nos dispositivos conectados. Inicie a sincronização nas configurações do aplicativo para computador. Os bônus permanentes são mantidos e os temporários conservam o prazo original. Efeitos expirados e recompensas já recebidas não são concedidos novamente. Resgate o depósito no banco no vencimento. Os juros já retirados foram descontados.</p></body></html>",
     "key": "cloud_bonus_migration",
     "title": "Migração de bônus do jogo"
   }

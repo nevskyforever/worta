@@ -226,6 +226,7 @@ class SyncDevice(Base):
     account_game_item_effect_events: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
     account_game_route_token_events: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
     account_game_legacy_buff_events: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
+    account_game_savings_events: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
     account_game_codec_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
     account_game_reader_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
     account_game_compression_zero: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))

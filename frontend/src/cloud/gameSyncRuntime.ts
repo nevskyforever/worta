@@ -1,6 +1,7 @@
 import { compressionBlocker } from './frameCompression'
 import {invoke} from '@tauri-apps/api/core'
-import {encryptedSyncV3Api} from '@/api/encryptedSyncV3'
+import {gameStep} from './syncActivity'
+import {encryptedSyncV3Api,type V3MetadataPushItem} from '@/api/encryptedSyncV3'
 import {encryptObjectBytes,decryptObjectBytes} from '@/crypto'
 import {encryptAccountObject,decryptAccountObject} from '@/crypto/accountObjectCrypto'
 import {KeyNotProvisionedError} from '@/auth/keyContext'
@@ -65,6 +66,7 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
   }
   async sealGame(account:string,device:string):Promise<number>{
     const {scope,context}=await this.gameGate(account,device)
+    await native(scope,{action:'reconcile',now:now()});this.assertCurrent(context)
     const rows=await native<Pending[]>(scope,{action:'pending',sealed:false});this.assertCurrent(context)
     for(const row of rows){
       const original=Uint8Array.from(row.frame);let frame:Uint8Array=original
@@ -87,25 +89,50 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
   async uploadGame(account:string,device:string):Promise<number>{
     const {scope,context}=await this.gameGate(account,device)
     const rows=await native<Pending[]>(scope,{action:'pending',sealed:true});this.assertCurrent(context)
-    for(const row of rows){
+    const offset=gameStep.value.done
+    gameStep.value={done:offset,total:offset+rows.length}
+    for(let i=0;i<rows.length;){
+      const row=rows[i]!
       const h=row.event.header
       if(h.account_id!==context.userId||h.device_id!==device||!row.nonce||!row.ciphertext)throw new GameSyncError('game_scope_mismatch')
       // Recheck the paired gate before EACH request, including its account half.
       await this.gameGate(account,device);this.assertCurrent(context)
-      const version = row.event.version === 18 || row.event.version === 17 || row.event.version === 16 || row.event.version === 15 || row.event.version === 14 || row.event.version === 13 || row.event.version === 12 || row.event.version === 11 || row.event.version === 10 || row.event.version === 9 || row.event.version === 8 || row.event.version === 7 || row.event.version === 6 || row.event.version === 5 || row.event.version === 4 || row.event.version === 3 ? row.event.version : undefined
+      const version = row.event.version === 19 || row.event.version === 18 || row.event.version === 17 || row.event.version === 16 || row.event.version === 15 || row.event.version === 14 || row.event.version === 13 || row.event.version === 12 || row.event.version === 11 || row.event.version === 10 || row.event.version === 9 || row.event.version === 8 || row.event.version === 7 || row.event.version === 6 || row.event.version === 5 || row.event.version === 4 || row.event.version === 3 ? row.event.version : undefined
       if (version) {
         const gate = await this.auth.authorized(t => encryptedSyncV3Api.gameReaderGate(t, version))
         this.assertCurrent(context)
         if (!gate.value.ready) throw new GameSyncError('game_readers_not_ready')
       }
+      // Only group independent project captures. Account events and dependent
+      // gameplay retain their own reader check, request and receipt.
+      const items:V3MetadataPushItem[]=[]
+      let bytes=0
+      if(h.scope==='project'){
+        for(const candidate of rows.slice(i)){
+          const header=candidate.event.header
+          if(header.scope!=='project'||!candidate.nonce||!candidate.ciphertext)break
+          if(items.length && (h.revision!==1 || header.revision!==1 || candidate.event.version!==1
+            || version || bytes+candidate.ciphertext.length>512*1024))break
+          if(header.account_id!==context.userId||header.device_id!==device)throw new GameSyncError('game_scope_mismatch')
+          bytes+=candidate.ciphertext.length
+          items.push({event:{event_id:header.event_id,project_id:header.project_id,entity_id:header.entity_id,
+            entity_type:'project_game',operation:'event',revision:header.revision,updated_at:header.updated_at,deleted_at:null},
+            object:{crypto_version:1,aad_version:1,nonce:Uint8Array.from(candidate.nonce),ciphertext:Uint8Array.from(candidate.ciphertext)}})
+        }
+      }
       const nonce=Uint8Array.from(row.nonce),ciphertext=Uint8Array.from(row.ciphertext)
       const response=h.scope==='project'
-        ?await this.auth.authorized(t=>encryptedSyncV3Api.pushGame(t,device,[{event:{event_id:h.event_id,project_id:h.project_id,entity_id:h.entity_id,entity_type:'project_game',operation:'event',revision:h.revision,updated_at:h.updated_at,deleted_at:null},object:{crypto_version:1,aad_version:1,nonce,ciphertext}}]))
+        ?await this.auth.authorized(t=>encryptedSyncV3Api.pushGame(t,device,items))
         :await this.auth.authorized(t=>encryptedSyncV3Api.pushAccount(t,device,[{event:{event_id:h.event_id,canonical_user_id:h.account_id,scope:'account',entity_id:h.entity_id,entity_type:'account_game',operation:'upsert',revision:h.revision,updated_at:h.updated_at,deleted_at:null},object:{crypto_version:2,aad_version:2,nonce,ciphertext}}],version))
       this.assertCurrent(context)
-      const r=response.value.results[0]
-      if(response.value.results.length!==1||r?.event_id!==h.event_id)throw new GameSyncError('game_exact_replay_mismatch')
-      await native(scope,{action:'receipt',event_id:h.event_id,server_sequence:r.server_sequence,duplicate:r.duplicate,now:now()});this.assertCurrent(context)
+      const receipts=response.value.results
+      if(receipts.length!==(items.length||1)||receipts.some((r,k)=>r.event_id!==rows[i+k]?.event.header.event_id))
+        throw new GameSyncError('game_exact_replay_mismatch')
+      for(const r of receipts){
+        await native(scope,{action:'receipt',event_id:r.event_id,server_sequence:r.server_sequence,duplicate:r.duplicate,now:now()})
+        this.assertCurrent(context)
+        gameStep.value={done:offset+(++i),total:offset+rows.length}
+      }
     }
     return rows.length
   }
@@ -116,7 +143,7 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
     let listed=0,applied=0,conflicts=0,hasRemainingWork=false;const blocked:string[]=[]
     for(let pass=0;pass<passes;pass++){
       const rows=await native<Incoming[]>(scope,{action:'received',limit});this.assertCurrent(context)
-      if(!rows.length)break
+      if(!rows.length){hasRemainingWork=false;break}
       listed+=rows.length;hasRemainingWork=rows.length===limit
       for(const row of rows){let frame:Uint8Array|undefined,applying=false
         try{

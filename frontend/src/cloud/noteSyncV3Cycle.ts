@@ -139,7 +139,12 @@ export class NoteSyncV3Cycle {
       hasRemainingWork ||= count === 8
     })
     if(this.progress) await stage('seal_progress',async()=>{const count=await this.progress!.sealProgress(accountId,deviceId);hasRemainingWork ||= count===8})
-    if(gameAvailable)await stage('seal_game',async()=>{const count=await this.game!.sealGame(accountId,deviceId);hasRemainingWork ||= count===8})
+    // Bound a pass, but don't repeat every other reader handshake for each eight stages.
+    const drainGame = async (send:()=>Promise<number>) => {
+      for(let page=0;page<5;page++) if(await send()<8) return
+      hasRemainingWork=true
+    }
+    if(gameAvailable)await stage('seal_game',()=>drainGame(()=>this.game!.sealGame(accountId,deviceId)))
     if(this.documents) await stage('seal_documents',async()=>{const count=await this.documents!.sealDocuments(accountId,deviceId);hasRemainingWork ||= count===8})
     if(this.maps) await stage('seal_maps',async()=>{const count=await this.maps!.sealMaps(accountId,deviceId);hasRemainingWork ||= count===8})
     if (abort) return result()
@@ -156,7 +161,7 @@ export class NoteSyncV3Cycle {
     if(abort)return result()
     if(this.contentNotes?.uploadNotes) await stage('upload_content_notes',async()=>{await this.contentNotes!.uploadNotes!(accountId,deviceId)})
     if(this.progress) await stage('upload_progress',async()=>{const count=await this.progress!.uploadProgress(accountId,deviceId);hasRemainingWork ||= count===8})
-    if(gameAvailable)await stage('upload_game',async()=>{const count=await this.game!.uploadGame(accountId,deviceId);hasRemainingWork ||= count===8})
+    if(gameAvailable)await stage('upload_game',()=>drainGame(()=>this.game!.uploadGame(accountId,deviceId)))
     if(this.documents) await stage('upload_documents',async()=>{const count=await this.documents!.uploadDocuments(accountId,deviceId);hasRemainingWork ||= count===8})
     if(this.maps) await stage('upload_maps',async()=>{const count=await this.maps!.uploadMaps(accountId,deviceId);hasRemainingWork ||= count===8})
     for (let page = 0; page < limits.maxPullPages; page += 1) {

@@ -354,7 +354,7 @@ export class BrowserCloudAccountSession {
     return this.commitAccountGame(current, event, active)
   }
 
-  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 = 3) {
+  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 19 = 3) {
     const { request, scope } = this.unlockedSync(signal)
     // A browser joining an existing Desktop workspace can be an unregistered writer.
     const check = () => request(token => encryptedSyncV3Api.gameReaderGate(token, version))
@@ -365,15 +365,17 @@ export class BrowserCloudAccountSession {
   }
 
   async performGameAction(projectId: string | null, cursor: number, action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').DailyRequest | import('@/cloud/gameCodec').CreativeRequest, signal: AbortSignal) {
-    const version = action === 'creative_surge' ? 6 : 'skill' in action ? 3 : action.kind==='creative' ? 14 : action.kind==='daily' || action.kind==='challenge_focus' ? 13 : action.kind==='specialization' ? 12 : action.kind.startsWith('session_') ? 11 : action.kind === 'weekly' ? 10 : action.kind === 'bank' ? 9 : action.kind === 'quest' ? 8 : 7
+    let version: 3|6|7|8|9|10|11|12|13|14|19 = action === 'creative_surge' ? 6 : 'skill' in action ? 3 : action.kind==='creative' ? 14 : action.kind==='daily' || action.kind==='challenge_focus' ? 13 : action.kind==='specialization' ? 12 : action.kind.startsWith('session_') ? 11 : action.kind === 'weekly' ? 10 : action.kind === 'bank' ? 9 : action.kind === 'quest' ? 8 : 7
     const { request, scope, signal: active } = this.unlockedSync(signal)
     const current = await this.readGameSource(projectId, active)
+    const savings=current.game?.state.legacy?.savings
+    if(version===9 && savings && !savings.closed) version=19
     if (!current.game || (current.projectId !== null && !current.planHead) || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
       || (await this.preferences(active)).values.game_mode === false
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token, version))).ready)
       throw new BrowserCloudReadError('server_changed')
     if (typeof action === 'object' && 'operation' in action && action.operation === 'process') {
-      const deposit = current.game.state.bank?.deposit
+      const deposit = savings && !savings.closed ? {opened:savings.open[0],days:savings.open[2]} : current.game.state.bank?.deposit
       if (!deposit || Date.now() < Date.parse(deposit.opened) + deposit.days*86400000) return current
     }
     const event = action === 'creative_surge' ? accountAction(current.game, scope.deviceId)
@@ -407,7 +409,7 @@ export class BrowserCloudAccountSession {
       await request(token => encryptedSyncV3Api.tradeGame(token, scope.deviceId, { object, event: {
         canonical_user_id: h.account_id, event_id: h.event_id, entity_type: 'account_game', entity_id: h.entity_id,
         updated_at: h.updated_at, scope: 'account', revision: h.revision, operation: 'upsert', deleted_at: null,
-      } }, cursor, current.projectId === null ? current.catalogEpoch : current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 17 || event.version === 16 || event.version === 15 ? event.version : undefined))
+      } }, cursor, current.projectId === null ? current.catalogEpoch : current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 19 || event.version === 17 || event.version === 16 || event.version === 15 ? event.version : undefined))
     } finally { frame.fill(0) }
     const verified = await this.readGameSource(projectId, active)
     check()

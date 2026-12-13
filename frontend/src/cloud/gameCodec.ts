@@ -83,7 +83,7 @@ export type AccountGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -237,10 +237,11 @@ function base(v: unknown, version: unknown) {
   const quests=has(8,'active_quests')
   const awards=has(7,'awards')
   const extended=has(5,'cabinet')
-  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(hasWeek ? ['weekly'] : []), ...(hasSessions ? ['sessions'] : []), ...(hasSpecialty ? ['specialty'] : []), ...(has(13,'daily') ? ['daily'] : []), ...(has(14,'ideas') ? ['ideas'] : []), ...(has(15,'equipment') ? ['equipment'] : []), ...(version===18 ? ['legacy'] : []), ...(has(16,'item_effects') ? ['item_effects'] : [])])
+  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(hasWeek ? ['weekly'] : []), ...(hasSessions ? ['sessions'] : []), ...(hasSpecialty ? ['specialty'] : []), ...(has(13,'daily') ? ['daily'] : []), ...(has(14,'ideas') ? ['ideas'] : []), ...(has(15,'equipment') ? ['equipment'] : []), ...(version===18 || version===19 ? ['legacy'] : []), ...(has(16,'item_effects') ? ['item_effects'] : [])])
   if (awards) validateAwards(b.awards)
   if (bank) validateBank(b.bank)
-  if (version===18) {
+  if (version===18 || version===19) {
+    if ((version===19)!==Object.hasOwn((b.legacy as LegacyGame)?.savings??{}, "closed")) fail()
     try { validateLegacy(b.legacy as LegacyGame,b.active_quests,b.bank) } catch { fail() }
   }
   if (has(16,'item_effects')) {
@@ -310,7 +311,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   const e = exact(value, ['version', 'header', 'action']), raw = e.header as Record<string, unknown>
   const project = raw?.scope === 'project'
   const h = exact(raw, project ? [...COMMON, 'project_id', 'stage_id', 'bootstrap_id', 'metadata_event_id', 'stage_event_ids'] : [...COMMON, 'entity_type'])
-  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14 || e.version === 15 || e.version === 16 || e.version === 18) && h.scope === 'account'
+  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14 || e.version === 15 || e.version === 16 || e.version === 18 || e.version === 19) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
     e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
@@ -321,7 +322,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     || e.version === 12 && (e.action as Record<string,unknown>)?.kind === 'specialization'
     || e.version === 11 && ['session_start','session_cancel','session_finish','session_spark'].includes(String((e.action as Record<string,unknown>)?.kind))
     || e.version === 10 && (e.action as Record<string, unknown>)?.kind === 'weekly'
-    || e.version === 9 && (e.action as Record<string, unknown>)?.kind === 'bank'
+    || (e.version === 9 || e.version === 19) && (e.action as Record<string, unknown>)?.kind === 'bank'
     || e.version === 8 && (e.action as Record<string, unknown>)?.kind === 'quest'
     || e.version === 7 && (e.action as Record<string, unknown>)?.kind === 'award'
     || e.version === 6 && (e.action as Record<string, unknown>)?.kind === 'creative_surge'
@@ -394,7 +395,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
         weekly(exact(a,['kind','key','week_start']))
         break
       case 'bank':
-        if (e.version !== 9) fail()
+        if (e.version !== 9 && e.version !== 19) fail()
         validateBankAction(a)
         break
       case 'quest':

@@ -280,7 +280,7 @@
   },
   {
     "children": [],
-    "content": "<html><body><h2>Transfert des bonus de jeu</h2><p>Mettez à jour l’application et ouvrez la version web sur les appareils connectés. Lancez la synchronisation dans les paramètres de l’application de bureau. Les bonus permanents sont conservés et les effets temporaires gardent leur échéance initiale. Les effets expirés et les récompenses déjà reçues ne sont pas réattribués. Les anciens dépôts avec retraits d’intérêts sont en lecture seule.</p></body></html>",
+    "content": "<html><body><h2>Transfert des bonus de jeu</h2><p>Mettez à jour l’application et ouvrez la version web sur les appareils connectés. Lancez la synchronisation dans les paramètres de l’application de bureau. Les bonus permanents sont conservés et les effets temporaires gardent leur échéance initiale. Les effets expirés et les récompenses déjà reçues ne sont pas réattribués. Récupérez votre dépôt à la banque à échéance. Les intérêts déjà retirés sont pris en compte.</p></body></html>",
     "key": "cloud_bonus_migration",
     "title": "Transfert des bonus de jeu"
   }

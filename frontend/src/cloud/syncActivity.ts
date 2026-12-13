@@ -7,7 +7,9 @@ export function startCycle(continuing: boolean) {
   const prior = syncActivity.value
   syncActivity.value = { stage: '', cycle: continuing ? prior.cycle + 1 : 1, started: Date.now() }
 }
+export const gameStep=shallowRef({done:0,total:0})
 export function reportStage(stage: string) {
+  gameStep.value={done:0,total:0}
   syncActivity.value = { ...syncActivity.value, stage }
 }
 

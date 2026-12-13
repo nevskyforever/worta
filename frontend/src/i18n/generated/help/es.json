@@ -280,7 +280,7 @@
   },
   {
     "children": [],
-    "content": "<html><body><h2>Migración de bonificaciones del juego</h2><p>Actualiza la aplicación y abre la versión web en los dispositivos conectados. Inicia la sincronización en los ajustes de escritorio. Las bonificaciones permanentes se conservan y las temporales mantienen su vencimiento original. No se vuelven a otorgar efectos caducados ni recompensas recibidas. Los depósitos antiguos con retiradas de intereses son de solo lectura.</p></body></html>",
+    "content": "<html><body><h2>Migración de bonificaciones del juego</h2><p>Actualiza la aplicación y abre la versión web en los dispositivos conectados. Inicia la sincronización en los ajustes de escritorio. Las bonificaciones permanentes se conservan y las temporales mantienen su vencimiento original. No se vuelven a otorgar efectos caducados ni recompensas recibidas. Recupera el depósito en el banco al vencimiento. Los intereses retirados ya se han descontado.</p></body></html>",
     "key": "cloud_bonus_migration",
     "title": "Migración de bonificaciones del juego"
   }

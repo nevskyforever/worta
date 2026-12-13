@@ -90,14 +90,15 @@ const bankPreview = ref<ReturnType<typeof previewBank> | null>(null)
 const notifications = useNotificationsStore()
 watch(() => props.value, () => { bankPreview.value = null })
 function bankAction(operation: BankOperation, amount = 0, days = 0, flag = false) {
-  if (!props.bankWritable || props.value.legacy?.savings) return
+  if (!props.bankWritable) return
   const cost = operation === 'repay' ? bank.value.credit?.remaining ?? 0
     : ['deposit','top_up','pay'].includes(operation) ? amount : 0
   if (cost > Number(props.value.coins)) {
     notifications.error(t('Недостаточно монет. Нужно: {0}',{0:locale.formatNumber(cost,1)}))
     return
   }
-  const deposit = props.value.bank?.deposit
+  const saved=props.value.legacy?.savings
+  const deposit = saved && !saved.closed ? {opened:saved.open[0],days:saved.open[2]} : props.value.bank?.deposit
   if (operation === 'withdraw' && !flag && deposit && Date.now() < Date.parse(deposit.opened)+deposit.days*86400000) {
     notifications.error(t('Срок вклада еще не наступил'))
     return
@@ -224,7 +225,7 @@ const freezes = computed(() => ({
     </div>
     </template>
     <AwardsBankPanel v-if="view === 'bank'" view="bank" :awards="awards" :bank="bank"
-      :busy="!bankWritable || !!value.legacy?.savings" :preview="bankPreview"
+      :busy="!bankWritable" :preview="bankPreview"
       @preview-bank="bankPreview=previewBank($event,Number(value.coins))"
       @open-credit="(amount,days) => bankAction('credit',amount,days)"
       @open-deposit="(amount,days,interest) => bankAction('deposit',amount,days,interest)"

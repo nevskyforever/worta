@@ -88,6 +88,17 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.metadata.ackOnce).toHaveBeenCalledOnce()
   })
 
+  it('drains 38 game captures with one reader handshake and stops on a short page',async()=>{
+    const h=await setup(true,true,true,true,true,true)
+    for(const phase of [h.game.sealGame,h.game.uploadGame]){
+      for(const size of [8,8,8,8,6])phase.mockResolvedValueOnce(size)
+    }
+    await h.cycle.runOnce('local',DEVICE)
+    expect(h.game.declareGameSupport).toHaveBeenCalledOnce()
+    expect(h.game.sealGame).toHaveBeenCalledTimes(5)
+    expect(h.game.uploadGame).toHaveBeenCalledTimes(5)
+  })
+
   it('continues every family through several blockers without migration consent',async()=>{
     const h=await setup(true,true,true,true,true,true)
     for(let pass=0;pass<2;pass++){

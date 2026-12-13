@@ -280,7 +280,7 @@
   },
   {
     "children": [],
-    "content": "<html><body><h2>Spielboni übertragen</h2><p>Aktualisiere die App und öffne die Webversion auf den verbundenen Geräten. Starte die Synchronisierung in den Desktop-Einstellungen. Dauerhafte Boni bleiben erhalten. Befristete Effekte behalten ihr Ablaufdatum. Abgelaufene Effekte und erhaltene Belohnungen werden nicht erneut vergeben. Alte Einlagen mit Zinsabhebungen sind schreibgeschützt.</p></body></html>",
+    "content": "<html><body><h2>Spielboni übertragen</h2><p>Aktualisiere die App und öffne die Webversion auf den verbundenen Geräten. Starte die Synchronisierung in den Desktop-Einstellungen. Dauerhafte Boni bleiben erhalten. Befristete Effekte behalten ihr Ablaufdatum. Abgelaufene Effekte und erhaltene Belohnungen werden nicht erneut vergeben. Hole deine Einlage bei Fälligkeit in der Bank ab. Frühere Zinsabhebungen sind bereits berücksichtigt.</p></body></html>",
     "key": "cloud_bonus_migration",
     "title": "Spielboni übertragen"
   }

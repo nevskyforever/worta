@@ -83,11 +83,11 @@ function confirmEarlyWithdrawal(): void {
     </article>
     <article>
       <span>{{ t('Ставка вклада') }}</span>
-      <strong>{{ bank.deposit_rate === undefined ? '—' : `${locale.formatNumber(bank.deposit_rate)}%` }}</strong>
+      <strong>{{ bank.deposit_rate === undefined ? '—' : `${locale.formatNumber(bank.deposit_rate, 3)}%` }}</strong>
     </article>
   </div>
 
-  <form v-if="!bank.credit || !bank.deposit" class="bank-form" @submit.prevent="openProduct">
+  <form v-if="!bank.deposit?.legacy && (!bank.credit || !bank.deposit)" class="bank-form" @submit.prevent="openProduct">
     <label>
       <span>{{ t('Продукт') }}</span>
       <select v-model="productType">
@@ -190,7 +190,7 @@ function confirmEarlyWithdrawal(): void {
         <div><dt>{{ t('Доступные проценты') }}</dt><dd>{{ locale.formatNumber(bank.deposit.available_interest) }}</dd></div>
         <div><dt>{{ t('Дата возврата') }}</dt><dd>{{ locale.formatDate(bank.deposit.return_date) }}</dd></div>
       </dl>
-      <label>
+      <label v-if="!bank.deposit.legacy">
         <span>{{ t('Сумма пополнения') }}</span>
         <input v-model.number="transactionAmount" type="number" min="0.1" step="0.1" />
       </label>
@@ -198,6 +198,7 @@ function confirmEarlyWithdrawal(): void {
         <button
           class="nf-button"
           type="button"
+          v-if="!bank.deposit.legacy"
           :disabled="busy || transactionAmount <= 0"
           @click="emit('topUpDeposit', transactionAmount)"
         >

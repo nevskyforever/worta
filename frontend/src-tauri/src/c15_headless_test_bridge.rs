@@ -1345,6 +1345,9 @@ fn game_bridge(request: &Value) -> Value {
             "finish_session" => serde_json::to_value(
                 crate::game::GameApplicationService::finish_session_sqlite(&mut db).map_err(|e|e.to_string())?,
             ).map_err(|e|e.to_string()),
+            "bank_process" => serde_json::to_value(
+                crate::game::GameApplicationService::process_bank_sqlite(&mut db).map_err(|e|e.to_string())?,
+            ).map_err(|e|e.to_string()),
             "bank_top_up" => serde_json::to_value(
                 crate::game::GameApplicationService::bank_amount_sqlite(&mut db,
                     crate::game::BankAmountRequest { amount:required_i64(request,"amount") as f64 },true,

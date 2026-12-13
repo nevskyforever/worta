@@ -124,6 +124,10 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
   }
   if(!parent)fail()
   const state=structuredClone(parent)
+  if(a.kind==='resolution' && e.header.scope==='account'){
+    if(e.header.parents.length!==1 || e.header.parents[0]!==a.selected_event_id) fail()
+    return state
+  }
   if(e.header.scope==='project'){
     verifyProjectReward(e as ProjectGameEvent)
     if(a.kind==='writing')return state
@@ -284,7 +288,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.weekly = {key:a.key, week_start:a.week_start, progress:'0.000000', completed:false, writing_days:[]}
     return account
   }
-  if (a.kind === 'bank') return applyBank(state as AccountGameBase,a)
+  if (a.kind === 'bank') return applyBank(state as AccountGameBase,a,e.version)
   if (a.kind === 'quest') {
     const account = state as AccountGameBase
     const quest = questCatalog.get(a.id)
@@ -348,7 +352,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(coins<0n||coins>1000000000000000000n)fail()
     account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
     // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.legacy ? 18 : account.item_effects ? 16 : account.equipment ? 15 : account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    validateGameEvent({...e,version:account.legacy?.savings?.closed ? 19 : account.legacy ? 18 : account.item_effects ? 16 : account.equipment ? 15 : account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id

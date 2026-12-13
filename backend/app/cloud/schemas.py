@@ -888,6 +888,7 @@ class AccountGameReaderSupport(ProjectGameReaderSupport):
     item_effect_events: bool = Field(default=False, strict=True)
     route_token_events: bool = Field(default=False, strict=True)
     legacy_buff_events: bool = Field(default=False, strict=True)
+    savings_events: bool = Field(default=False, strict=True)
     codec_id: Literal[13]
     codec_version: Literal[0, 1, 2]
     reader_version: Literal[0, 1, 2]

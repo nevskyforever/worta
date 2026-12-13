@@ -116,3 +116,21 @@ it('accepts a Native freeze only on the next day without increasing maximum or r
   expect(() => transitionGame(freeze, base)).toThrow('game_invalid_rule')
   expect(base.inventory[0]?.count).toBe(2)
 })
+
+it('replays a single-tip recovery and settles a legacy deposit once at its net value',()=>{
+  const first=event('account-genesis') as AccountGameEvent
+  const account=transitionGame(first) as AccountGameBase
+  account.legacy={buffs:[],coefficients:['1.000000','1.000000','0.000000'],completed:{},receipts:{},
+    savings:{score:600,credit:[],deposits:[],open:['2026-09-04',5000000,30,548,794992,82651,'2026-09-07',[['2026-09-07',82651]]]}}
+  const header={...first.header,rule:'native-game-v1' as const,revision:2,parents:[first.header.event_id],
+    event_id:'19ed6b28-fd9c-421b-a5dc-ac74d7ffe476',entity_id:'game:19ed6b28-fd9c-421b-a5dc-ac74d7ffe476'}
+  const recovery:AccountGameEvent={version:1,header,action:{kind:'resolution',selected_event_id:first.header.event_id}}
+  expect(transitionGame(recovery,account)).toEqual(account)
+  const close:AccountGameEvent={version:19,header,action:{kind:'bank',operation:'process',tenths:0,days:0,flag:false,at:'2026-10-04T00:00:00Z'}}
+  expect(()=>transitionGame({...close,version:9},account)).toThrow()
+  const after=transitionGame(close,account) as AccountGameBase
+  expect(Number(after.coins)).toBeCloseTo(Number(account.coins)+579499.2)
+  expect(()=>transitionGame(close,after)).toThrow()
+  expect(transitionGame({...first,version:19,action:{kind:'genesis',base:after}})).toEqual(after)
+  expect(()=>transitionGame({...first,version:18,action:{kind:'genesis',base:after}})).toThrow()
+})

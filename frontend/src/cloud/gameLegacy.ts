@@ -10,6 +10,7 @@ export interface LegacyGame {
   completed: Record<string,[string,string]>
   receipts: Record<string,true|null>
   savings: null | {
+    closed?:string
     score:number
     credit:[string,number,number][]
     deposits:[string,number,number,number][]
@@ -73,8 +74,14 @@ export function validateLegacy(v:LegacyGame, active:unknown, bank:unknown) {
   }
   const b=v.savings
   if(b===null) return
-  check(bank===undefined)
-  keys(b,'credit deposits open score')
+  if (Object.hasOwn(b,'closed')) {
+    keys(b,'credit deposits open score closed')
+    check(typeof b.closed==='string' && b.closed.length===20 && b.closed.endsWith('Z')
+      && timestamp(b.closed.slice(0,19)+'.000000Z') && b.closed.slice(0,10)>=b.open[0])
+  } else {
+    check(bank===undefined)
+    keys(b,'credit deposits open score')
+  }
   uint(b.score,1000)
   rows(b.credit,3); rows(b.deposits,4)
   for(const [day,...values] of [...b.credit,...b.deposits]) { date(day); values.forEach(n=>uint(n)) }

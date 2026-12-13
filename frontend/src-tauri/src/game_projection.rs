@@ -354,6 +354,10 @@ pub fn account_base(source: &Value) -> Result<Value> {
         let at=crate::game_legacy::clock(&row["fields"]["start_time"])?;
         if let Some(mut canonical)=crate::game::timed_buff(key,&at) {
             if row["fields"]["end_time"].is_null() { canonical["fields"]["end_time"]=Value::Null; }
+            // Canonical JSON serializes integral potion multipliers as 10 instead of 10.0.
+            if canonical["fields"]["value"].as_f64() == row["fields"]["value"].as_f64() {
+                canonical["fields"]["value"]=row["fields"]["value"].clone();
+            }
             if &canonical!=row {return unsupported();}
             potions.push(json!([key,at]));
         } else {
@@ -389,13 +393,18 @@ pub fn account_base(source: &Value) -> Result<Value> {
         weekly["progress"] = json!(progress);
         base["weekly"] = weekly;
     }
-    match crate::game_bank::project(get("bank_account"), &d["bank_account"]) {
+    if let Some((saved,current))=crate::game_legacy::split_archive(get("bank_account"),&d["bank_account"])? {
+        legacy["savings"]=saved;
+        migrated=true;
+        if let Some(bank)=crate::game_bank::project(&current,&d["bank_account"])? { base["bank"]=bank; }
+    } else { match crate::game_bank::project(get("bank_account"), &d["bank_account"]) {
         Ok(Some(bank)) => base["bank"]=bank,
         Ok(None) => (),
         Err(_) => {
             legacy["savings"]=crate::game_legacy::capture_bank(get("bank_account"))?;
             migrated=true;
         }
+    }
     }
     // Only the active state and start time are portable. Compare every other
     // quest field (including rewards and requirements) with the audited catalog.
@@ -653,7 +662,11 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
     } else if gmap.contains_key("weekly_challenge") {
         gmap.insert("weekly_challenge".into(),Value::Null);
     }
-    if !base["legacy"]["savings"].is_null() {
+    if base["legacy"]["savings"].get("closed").is_some() {
+        let template=d["bank_account"].clone();
+        let current=match base.get("bank"){ Some(b)=>crate::game_bank::restore(b,template)?,None=>template };
+        gmap.insert("bank_account".into(),crate::game_legacy::archived(&base["legacy"]["savings"],current)?);
+    } else if !base["legacy"]["savings"].is_null() {
         gmap.insert("bank_account".into(),crate::game_legacy::bank(&base["legacy"]["savings"])?);
     } else if let Some(bank) = base.get("bank") {
         gmap.insert("bank_account".into(),crate::game_bank::restore(bank,d["bank_account"].clone())?);
@@ -759,6 +772,8 @@ mod tests {
         saved[0]["fields"]["start_time"]=json!({"__type__":"datetime","value":start});
         let mut potion=crate::game::timed_buff("Часовое зелье просвещения","2026-11-22T12:43:03Z").unwrap();
         potion["fields"]["end_time"]=Value::Null;
+        // The compatibility JSON writer emits integral floats as integer tokens.
+        potion["fields"]["value"]=json!(10);
         saved.push(potion);
         let mut source=json!({"gamer":defaults()});
         source["gamer"]["buffs"]=json!(saved);

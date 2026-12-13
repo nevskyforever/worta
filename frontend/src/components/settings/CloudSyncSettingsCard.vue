@@ -3,7 +3,7 @@ import CloudProjectList from './CloudProjectList.vue'
 import AdminPanelButton from './AdminPanelButton.vue'
 import CloudAccountActions from './CloudAccountActions.vue'
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
-import { syncActivity } from '@/cloud/syncActivity'
+import { gameStep, syncActivity } from '@/cloud/syncActivity'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
 import { cloudOutline, lockClosedOutline, syncOutline, warningOutline } from 'ionicons/icons'
@@ -228,7 +228,7 @@ onBeforeUnmount(() => {
       <IonIcon :icon="cloud.status === 'key_locked' ? lockClosedOutline : cloudOutline" aria-hidden="true" />
       <div v-if="running" class="exchange" data-testid="sync-progress">
         <strong v-if="currentProject">{{ currentProject }} · {{ cloud.syncProgress.project }}/{{ cloud.syncProgress.count }}</strong>
-        <span>{{ activity }}</span>
+        <span>{{ activity }}<template v-if="syncActivity.stage==='upload_game' && gameStep.total"> · {{ gameStep.done }}/{{ gameStep.total }}</template></span>
         <progress :aria-label="t('Синхронизация')" :max="cloud.syncProgress.total || 1"
           :value="cloud.syncingAll && cloud.syncProgress.total ? cloud.syncProgress.step : undefined" />
       </div>

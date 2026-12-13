@@ -762,8 +762,13 @@ fn transition_with_source(
                     "progress":"0.000000","completed":false,"writing_days":[]});
             }
             "bank" => {
-                if !state["legacy"]["savings"].is_null() { return Err("game_invalid_rule".into()); }
-                let delta = crate::game_bank::apply(&mut state, a)?;
+                let saved=&state["legacy"]["savings"];
+                let open=!saved.is_null() && saved.get("closed").is_none();
+                if open!=(e["version"]==19) {return Err("game_invalid_rule".into());}
+                let delta=if open {
+                    if !matches!(a["operation"].as_str(),Some("withdraw"|"process")) {return Err("game_invalid_rule".into());}
+                    crate::game_legacy::settle(&mut state["legacy"]["savings"],text(a,"at")?,a["flag"]==true)? as i128 * 100000
+                } else {crate::game_bank::apply(&mut state, a)?};
                 change(&mut state, "coins", delta)?;
             }
             "quest" => {
@@ -1452,6 +1457,9 @@ pub fn apply(
         // authentication above now proves the event, including that earlier row.
         tx.execute("DELETE FROM cloud_game_blockers WHERE account_id=?1 AND event_id=?2",params![a,id])?;
         if plan.outcome=="applied" && e["action"]["kind"]=="resolution" {
+            // The authenticated resolution now proves the migration. Keep the
+            // original candidate, conflict and receipt as immutable evidence.
+            tx.execute("UPDATE cloud_game_migrations SET candidate_id=?1 WHERE account_id=?2 AND owner_key=?3 AND lifecycle='conflict'",params![id,a,key])?;
             // The immutable branch/conflict receipts remain. Only the visible
             // blocker closed by this authenticated full-tip decision is cleared.
             tx.execute("DELETE FROM cloud_game_blockers WHERE account_id=?1 AND owner_key=?2 AND code='game_noncommutative_conflict'",params![a,key])?;
@@ -1529,6 +1537,38 @@ pub fn ack_proven(db: &Connection, a: &str, sequence: i64) -> rusqlite::Result<b
 
 /// Exact full-tip CAS. Queueing never marks the decision authoritative before echo.
 /// An outer immediate transaction serializes this check with incoming branches.
+// Only repair a proven self-echo of the original account capture. Independent
+// edits, unresolved forks and absent receipts still require a human decision.
+pub fn reconcile_genesis(db: &mut Connection, scope: &metadata::MetadataScope, now: &str) -> Result<()> {
+    let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(sql)?;
+    let a=&scope.account_id;
+    let row:Option<(String,i64)>=tx.query_row(
+        "SELECT e.event_id,e.server_sequence FROM cloud_game_migrations m
+         JOIN cloud_game_events e ON e.account_id=m.account_id AND e.event_id=m.candidate_id
+         JOIN cloud_game_candidates c ON c.account_id=m.account_id AND c.candidate_id=m.candidate_id
+         WHERE m.account_id=?1 AND m.owner_key='account' AND m.lifecycle='conflict'
+         AND e.state='conflict_preserved' AND c.base_json IS NOT NULL
+         AND NOT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND owner_key='account' AND event_id<>e.event_id)",
+        [a],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(sql)?;
+    let Some((id,seq))=row else {return Ok(())};
+    let heads=tips(&tx,a,"account")?;
+    let e=event(&tx,a,&id)?;
+    if heads!=[id.clone()] || e["version"]!=18 || e["action"]["kind"]!="genesis"
+        || e["header"]["device_id"]!=scope.device_id || !ack_proven(&tx,a,seq).map_err(sql)? {
+        return Ok(());
+    }
+    let (_,current)=local_source(&tx)?;
+    if !local_matches(&tx,a,&e,&current)? ||
+        crate::game_projection::account_base(&current)?!=rebuild_chain(&tx,a,"account",&id)? {
+        return Ok(());
+    }
+    let next=metadata::new_event_id().map_err(|_|"game_storage_error")?;
+    let h=crate::game_migration::header(&tx,scope,None,None,&next,&heads,"native-game-v1",now)?;
+    let resolution=json!({"version":1,"header":h,"action":{"kind":"resolution","selected_event_id":id}});
+    queue_resolution(&tx,a,&resolution,&heads,&Value::Null)?;
+    tx.commit().map_err(sql)
+}
+
 pub fn queue_resolution(
     db: &Connection,
     account: &str,

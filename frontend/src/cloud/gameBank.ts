@@ -74,35 +74,46 @@ export function previewBank(p:BankProductRequest,coins:number) {
 }
 export function bankView(state:AccountGameBase):BankState {
   const saved=state.legacy?.savings
-  if (saved) {
-    const [opened,principal,,rate,interest,withdrawn]=saved.open
+  if (saved && !saved.closed) {
+    const [opened,principal,days,rate,interest]=saved.open
     return {credit_score:saved.score,credit_limit:0,max_credit_days:36500,credit_rate:2,deposit_rate:rate/1000,
       can_open_credit:false,can_open_deposit:false,credit:null,credit_history_count:saved.credit.length,
       deposit_history_count:saved.deposits.length,overdue_days_total:0,
-      deposit:{principal:principal/10,interest_rate:rate/1000,interest:interest/10,total:(principal+interest-withdrawn)/10,
-        available_interest:0,allow_interest_withdrawal:false,status:'OK',opened_at:opened,return_date:null}}
+      deposit:{legacy:true,principal:principal/10,interest_rate:rate/1000,interest:interest/10,total:(principal+interest)/10,
+        available_interest:0,allow_interest_withdrawal:false,status:'OK',opened_at:opened,return_date:new Date(Date.parse(opened)+days*86400000).toISOString().slice(0,10)}}
   }
   const d=state.bank?.deposit,c=state.bank?.credit
   const dep=d?interest(d.principal/10,d.days,false):0
   const fee=c?interest(c.principal/10,c.days,true):0
   const total=c?money(c.principal/10+fee):0
   return {
-    credit_score:600,credit_limit:0,max_credit_days:36500,credit_rate:2,deposit_rate:1,
+    credit_score:saved?.score??600,credit_limit:0,max_credit_days:36500,credit_rate:2,deposit_rate:1,
     can_open_credit:state.level>=3&&!c,can_open_deposit:!d&&Number(state.coins)>0,
     credit:c?{principal:c.principal/10,interest_rate:2,interest:fee,total,
       remaining:Math.max(0,total-c.paid/10),daily_payment:money(Math.max(0,total/c.days)),
       status:'OK',opened_at:c.opened,return_date:null,paid_amount:c.paid/10,overdue_days:0}:null,
     deposit:d?{principal:d.principal/10,interest_rate:1,interest:dep,total:money(d.principal/10+dep),
-      available_interest:0,allow_interest_withdrawal:d.withdraw,status:'OK',opened_at:d.opened,return_date:null}:null,
-    credit_history_count:0,deposit_history_count:0,overdue_days_total:0,
+      available_interest:0,allow_interest_withdrawal:d.withdraw,status:'OK',opened_at:d.opened,return_date:new Date(Date.parse(d.opened)+d.days*86400000).toISOString().slice(0,10)}:null,
+    credit_history_count:saved?.credit.length??0,deposit_history_count:(saved?saved.deposits.length+1:0)+(state.bank?.history.length??0),overdue_days_total:0,
   }
 }
-export function applyBank(state:AccountGameBase,a:BankAction){
-  if(state.legacy?.savings) invalid()
+export function applyBank(state:AccountGameBase,a:BankAction,version=9){
+  const saved=state.legacy?.savings
+  const open=saved && !saved.closed
+  if(Boolean(open)!==(version===19)) invalid()
   const bank:Bank=state.bank??{deposit:null,credit:null,history:[]}
   const {tenths:n,days,at,flag}=a
   let delta=0
-  switch(a.operation){
+  if(open){
+    if(a.operation!=='process' && a.operation!=='withdraw') invalid()
+    const [opened,principal,term,,netInterest]=saved.open
+    const elapsed=Date.parse(at)-Date.parse(opened)
+    const mature=elapsed>=term*86400000
+    if(elapsed<0 || !mature && !flag) invalid()
+    // Legacy contracts already deduct each historical withdrawal before compounding.
+    delta=principal+(mature?netInterest:0)
+    saved.closed=at
+  }else switch(a.operation){
     case 'credit':
       if(bank.credit||state.level<3) invalid()
       bank.credit={opened:at,principal:n,days,paid:0}

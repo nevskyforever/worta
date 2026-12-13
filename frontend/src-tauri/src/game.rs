@@ -1467,7 +1467,23 @@ fn session_projection(value: Option<&Value>, now: &str) -> Value {
     })
 }
 
+fn legacy_deposit(gamer:&Map<String,Value>)->bool {
+    gamer.get("bank_account").is_some_and(|b| b["fields"]["deposit"]["fields"].get("interest_withdrawals").is_some())
+}
+
+fn return_legacy_deposit(gamer:&mut Map<String,Value>,now:&str,early:bool)->GameResult<f64>{
+    let invalid=|_|GameError::InvalidState("Некорректный банковский счёт.".into());
+    let mut saved=crate::game_legacy::capture_bank(&gamer["bank_account"]).map_err(invalid)?;
+    let total=crate::game_legacy::settle(&mut saved,now,early)
+        .map_err(|_|GameError::CooldownActive("Срок вклада еще не наступил.".into()))? as f64/10.;
+    let template=crate::game_projection::defaults()["bank_account"].clone();
+    gamer.insert("bank_account".into(),crate::game_legacy::archived(&saved,template).map_err(invalid)?);
+    add_number(gamer,"coins",total);
+    Ok(total)
+}
+
 fn bank_projection(gamer: &Map<String, Value>, level: i64) -> Value {
+    let legacy=legacy_deposit(gamer);
     let account = gamer.get("bank_account").and_then(tagged_fields_immutable);
     let credit = account
         .and_then(|fields| fields.get("credit"))
@@ -1501,14 +1517,16 @@ fn bank_projection(gamer: &Map<String, Value>, level: i64) -> Value {
             let rate = number_field(fields, "interest_rate_on_deposit", 1.0).max(0.0);
             let days = integer_field(fields, "days_until_return", 1).max(1);
             let interest = rounded_money(principal * ((1.0 + rate / 100.0).powi(days as i32) - 1.0));
-            let available = number_field(fields, "interest", interest).max(0.0);
-            json!({"principal":principal,"interest_rate":rate,"interest":interest,"total":rounded_money(principal+interest),"available_interest":available,"allow_interest_withdrawal":fields.get("allow_interest_withdrawal").and_then(Value::as_bool).unwrap_or(true),"status":"OK","opened_at":fields.get("give_date").map(|value| text_value(Some(value), "")),"return_date":Value::Null})
+            let interest=if legacy {number_field(fields,"interest",0.)} else {interest};
+            let available=if legacy {0.} else {number_field(fields,"interest",0.).max(0.)};
+            let due=crate::streaks::date_days(&text_value(fields.get("give_date"),"")).map(|d|crate::streaks::date_from_days(d+days));
+            json!({"principal":principal,"interest_rate":rate,"interest":interest,"total":rounded_money(principal+interest),"available_interest":available,"legacy":legacy,"allow_interest_withdrawal":!legacy && fields.get("allow_interest_withdrawal").and_then(Value::as_bool).unwrap_or(true),"status":"OK","opened_at":fields.get("give_date").map(|value| text_value(Some(value), "")),"return_date":due})
         });
     let credit_score = account
         .and_then(|fields| fields.get("credit_score"))
         .and_then(Value::as_i64)
         .unwrap_or(600);
-    json!({"credit_score":credit_score,"credit_limit":0,"max_credit_days":36500,"credit_rate":2,"deposit_rate":1,"can_open_credit":level>=3 && credit.is_none(),"can_open_deposit":deposit.is_none() && number_field(gamer,"coins",0.0)>0.0,"credit":credit,"deposit":deposit,"credit_history_count":0,"deposit_history_count":0,"overdue_days_total":0})
+    json!({"credit_score":credit_score,"credit_limit":0,"max_credit_days":36500,"credit_rate":2,"deposit_rate":if legacy {deposit.as_ref().map(|d|d["interest_rate"].clone()).unwrap_or(json!(1))} else {json!(1)},"can_open_credit":!legacy && level>=3 && credit.is_none(),"can_open_deposit":deposit.is_none() && number_field(gamer,"coins",0.0)>0.0,"credit":credit,"deposit":deposit,"credit_history_count":account.and_then(|f|f.get("credit_history")?.as_array()).map_or(0,Vec::len),"deposit_history_count":account.and_then(|f|f.get("deposit_history")?.as_array()).map_or(0,Vec::len),"overdue_days_total":0})
 }
 
 fn skills_projection(gamer: &Map<String, Value>) -> Value {
@@ -3203,8 +3221,22 @@ impl GameApplicationService {
     }
 
     pub fn process_bank_events(_auto_pay: bool) -> GameResult<GameCommandResponse> {
-        Self::mutate_portable(false, Self::bank_intent("process",0.0,0,false), |state, _rng, now| {
+        let mut db=crate::open_projects_database().map_err(GameError::Database)?;
+        Self::process_bank_sqlite(&mut db)
+    }
+
+    pub(crate) fn process_bank_sqlite(db:&mut Connection)->GameResult<GameCommandResponse>{
+        Self::mutate_portable_sqlite(db,false, Self::bank_intent("process",0.0,0,false), |state, _rng, now| {
             let gamer = gamer_object(state)?;
+            if legacy_deposit(gamer) {
+                let d=&gamer["bank_account"]["fields"]["deposit"]["fields"];
+                let start=crate::streaks::date_days(&text_value(d.get("give_date"),""));
+                let today=now.get(..10).and_then(crate::streaks::date_days);
+                if !start.zip(today).is_some_and(|(s,t)| t>=s+d["days_until_return"].as_i64().unwrap_or(i64::MAX/2)) {return Ok((None,None));}
+                let interest=d["interest"].clone();
+                let total=return_legacy_deposit(gamer,now,false)?;
+                return Ok((Some(format!("Срок вклада завершен. На счет возвращено {total} монет.")),Some(json!({"amount":total,"interest":interest}))));
+            }
             let matured = gamer
                 .get("bank_account")
                 .and_then(tagged_fields_immutable)
@@ -4949,6 +4981,7 @@ impl GameApplicationService {
             deposit && request.allow_interest_withdrawal.unwrap_or(true));
         Self::mutate_portable(false, intent, move |state, _rng, now| {
             let gamer = gamer_object(state)?;
+            if legacy_deposit(gamer) {return Err(GameError::InvalidState("Некорректный банковский продукт.".into()));}
             if deposit && number_field(gamer, "coins", 0.0) < amount {
                 return Err(GameError::InsufficientFunds("Недостаточно монет.".into()));
             }
@@ -5008,6 +5041,7 @@ impl GameApplicationService {
                 return Err(GameError::InsufficientFunds("Недостаточно монет.".into()));
             }
             let key = if deposit { "deposit" } else { "credit" };
+            if legacy_deposit(gamer) {return Err(GameError::InvalidState("Некорректный банковский продукт.".into()));}
             let new_value = {
                 let bank = gamer
                     .get_mut("bank_account")
@@ -5068,6 +5102,11 @@ impl GameApplicationService {
         Self::mutate_portable(false, intent, move |state, _rng, now| {
             let gamer = gamer_object(state)?;
             let key = if deposit { "deposit" } else { "credit" };
+            if deposit && legacy_deposit(gamer) {
+                if interest_only {return Err(GameError::InvalidState("Некорректный банковский продукт.".into()));}
+                let total=return_legacy_deposit(gamer,now,allow_early)?;
+                return Ok((Some("Банковская операция выполнена.".into()),Some(json!({"amount":total}))));
+            }
             let value = {
                 let bank = gamer
                     .get_mut("bank_account")

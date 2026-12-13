@@ -284,7 +284,7 @@ pub fn capture_account_action(
                 "version":10,"header":header,"action":{"kind":"weekly","key":next["weekly"]["key"],"week_start":next["weekly"]["week_start"]}
             }),
             AccountIntent::Bank { operation, amount, days, flag, at } => json!({
-                "version":9,"header":header,"action":{"kind":"bank","operation":operation,"tenths":(amount*10.0).round() as i64,"days":days,"flag":flag,"at":at}
+                "version":if !base["legacy"]["savings"].is_null() && base["legacy"]["savings"].get("closed").is_none(){19}else{9},"header":header,"action":{"kind":"bank","operation":operation,"tenths":(amount*10.0).round() as i64,"days":days,"flag":flag,"at":at}
             }),
             AccountIntent::Quest { id, start } => json!({
                 "version":8,"header":header,"action":{"kind":"quest","id":id,"start":start,"started_at":next["active_quests"][id.as_str()]}
