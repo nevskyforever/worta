@@ -1365,6 +1365,44 @@ try {
     await fresh.getByTestId('edit-project').click()
     assert.equal(await page.locator('#edit-project-auto-freeze').isChecked(), false)
     assert.equal(await page.locator('#edit-project-streak-enabled').isChecked(), true)
+  } else if (fixture.planConflict) {
+    const { card, id } = await createProject()
+    const first = await open(card, id)
+    await first.getByTestId('edit-project').click()
+    const form = page.locator('#project-edit-form')
+    await form.locator('#edit-project-name').fill('Версия автора')
+    const original = context
+    const peer = await launch(profile + '-settings-peer')
+    const peerContext = context
+    context = original
+    try {
+      const second = await open(await unlock(peer), id)
+      const save = window => window.locator('button[form="project-edit-form"]')
+      for (const [goal, keep] of [['62000', true], ['64000', false]]) {
+        await peer.bringToFront()
+        await second.getByTestId('edit-project').click()
+        await peer.locator('#edit-project-goal').fill(goal)
+        await save(peer).click()
+        await peer.locator('#project-edit-form').waitFor({state:'hidden'})
+        await page.bringToFront()
+        await save(page).click()
+        const conflict = form.locator('.project-revision')
+        await conflict.waitFor()
+        assert.equal(await save(page).isDisabled(), true)
+        await conflict.locator('summary').click()
+        await conflict.locator('dd').filter({ hasText: goal }).waitFor()
+        await conflict.locator('button').nth(keep ? 1 : 0).click()
+        await conflict.waitFor({state:'hidden'})
+        assert.equal(await form.locator('#edit-project-goal').inputValue(), goal)
+        assert.equal(await form.locator('#edit-project-name').inputValue(), keep ? 'Версия автора' : fixture.expectedProjectName)
+      }
+      await form.locator('#edit-project-name').fill('После проверки')
+      await save(page).click()
+      await form.waitFor({state:'hidden'})
+      await first.getByTestId('edit-project').click()
+      assert.equal(await form.locator('#edit-project-name').inputValue(), 'После проверки')
+      assert.equal(await form.locator('#edit-project-goal').inputValue(), '64000')
+    } finally { await peerContext.close() }
   } else if (fixture.shopRoundtrip) {
     const { card, id } = await createProject()
     const panel = await open(card, id)
@@ -1378,6 +1416,8 @@ try {
     await projectStatus.locator('[data-metadata-state="active"]').waitFor()
     assert.equal(await projectStatus.locator('div > strong').first().innerText(), fixture.expectedProjectName)
     assert.ok((await projectStatus.locator('small').first().innerText()).includes(id))
+    await projectStatus.locator('summary').last().click()
+    await projectStatus.locator('dd').filter({hasText:fixture.expectedProjectName}).waitFor()
     const historyUrl = '**/api/v3/recovery/encrypted/history?*'
     await page.route(historyUrl, route => route.fulfill({ status: 503 }))
     await projectStatus.locator('.metadata-authority > button').click()

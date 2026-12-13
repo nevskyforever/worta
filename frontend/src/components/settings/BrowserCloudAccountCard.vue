@@ -859,7 +859,7 @@ const accountProjects = computed(() => {
     const read = cloudProjectMetadata.value[projectId]
     const loading = cloudProjectMetadataLoading.value[projectId]
     const error = cloudProjectMetadataError.value[projectId]
-    return { projectId, name: read?.metadata.name ?? null, origin: 'remote' as const,
+    return { projectId, name: read?.metadata.name ?? null, origin: 'remote' as const, metadata: !loading && !error ? read?.metadata : undefined,
       status: loading ? 'loading' : error || !read ? 'blocked' : 'active', error }
   })
 })

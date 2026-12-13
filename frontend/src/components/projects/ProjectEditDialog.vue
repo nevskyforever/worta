@@ -18,6 +18,7 @@ import {
 const props = withDefaults(
   defineProps<{
     cloudPlan?: boolean
+    serverConflict?: boolean
     balanceEditable?: boolean
     open: boolean
     project: Project
@@ -37,12 +38,20 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: []
+  reconcile: []
   submit: [payload: ProjectUpdate]
 }>()
 
 const locale = useLocaleStore()
 const t = locale.translate
 const validationErrors = ref<string[]>([])
+const nameInput = ref<HTMLInputElement | null>(null)
+const conflictSummary = ref<HTMLElement | null>(null)
+watch(() => props.serverConflict, async active => {
+  if (!active) return
+  await nextTick()
+  conflictSummary.value?.focus()
+})
 const errorSummary = ref<HTMLElement | null>(null)
 const sourceUnit = ref<UnitCode>('symbols')
 const planningUpdateInProgress = ref(false)
@@ -78,6 +87,7 @@ const canRecalculatePlan = computed(() => {
 
 const coverEdited = ref(false)
 
+let baseline: typeof form
 function fill(): void {
   const project = props.project
   form.name = project.name
@@ -100,6 +110,27 @@ function fill(): void {
   form.coverImage = project.cover_image
   form.workMethod = project.work_method
   validationErrors.value = []
+  baseline = { ...form }
+}
+
+// The parent swaps in a newly authenticated project before the next render.
+// Carry only fields actually changed by this editor into the review step.
+async function reconcile(keepEdits: boolean) {
+  const changes = Object.fromEntries(Object.entries(form).filter(([key, value]) =>
+    key === 'coverImage' ? coverEdited.value : value !== baseline[key as keyof typeof form]))
+  emit('reconcile')
+  await nextTick()
+  if (!props.open || props.serverConflict) return
+  planningUpdateInProgress.value = true
+  try {
+    fill()
+    if (keepEdits) {
+      Object.assign(form, changes)
+      coverEdited.value = 'coverImage' in changes
+      sourceUnit.value = form.unit
+    }
+  } finally { planningUpdateInProgress.value = false }
+  nameInput.value?.focus()
 }
 
 function numberFrom(value: string | number): number {
@@ -152,6 +183,7 @@ function updatePlanFromTotal(): void {
 }
 
 function updatePlanFromGoal(): void {
+  if (planningUpdateInProgress.value && props.cloudPlan) return
   const personalGoal = numberFrom(form.personalGoal)
   if (personalGoal <= 0) {
     updateDailyGoal()
@@ -206,6 +238,7 @@ function toggleNoDeadline(): void {
 }
 
 async function submit(): Promise<void> {
+  if (props.serverConflict || props.submitting) return
   const errors: string[] = []
   const name = form.name.trim()
   const goal = numberFrom(form.goal)
@@ -345,14 +378,20 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <strong>{{ t('Проверьте форму') }}</strong>
           <ul><li v-for="error in validationErrors" :key="error">{{ error }}</li></ul>
         </div>
-        <div v-if="apiError" class="workspace-form-error" role="alert">
+        <div v-if="serverConflict" ref="conflictSummary" class="workspace-form-error project-revision" role="alert" tabindex="-1">
+          <p>{{ t('Настройки изменились на сервере. Можно загрузить их или перенести свои правки и проверить перед сохранением.') }}</p>
+          <slot name="server-version" />
+          <button type="button" class="nf-button nf-button--secondary" @click="reconcile(false)">{{ t('Загрузить настройки сервера') }}</button>
+          <button type="button" class="nf-button" @click="reconcile(true)">{{ t('Перенести мои правки') }}</button>
+        </div>
+        <div v-else-if="apiError" class="workspace-form-error" role="alert">
           <strong>{{ t('Не удалось сохранить проект') }}</strong>
           <p>{{ apiError }}</p>
         </div>
 
         <label class="workspace-field workspace-field--wide" for="edit-project-name">
           <span>{{ t('Название') }}</span>
-          <input id="edit-project-name" v-model="form.name" maxlength="300" autocomplete="off" />
+          <input id="edit-project-name" ref="nameInput" v-model="form.name" maxlength="300" autocomplete="off" />
         </label>
         <ProjectCoverEditor
           v-model="form.coverImage"
@@ -472,7 +511,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <button class="nf-button nf-button--secondary" type="button" :disabled="submitting" @click="requestClose">
             {{ t('Отмена') }}
           </button>
-          <button class="nf-button" type="submit" form="project-edit-form" :disabled="submitting">
+          <button class="nf-button" type="submit" form="project-edit-form" :disabled="submitting || serverConflict">
             <IonSpinner v-if="submitting" name="crescent" aria-hidden="true" />
             {{ submitting ? t('Сохраняем…') : t('Сохранить') }}
           </button>

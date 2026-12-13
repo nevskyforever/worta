@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import ProjectMetadataSummary, { fields } from './ProjectMetadataSummary.vue'
 import FriendlyStatus from './FriendlyStatus.vue'
 import DiagnosticDetails from './DiagnosticDetails.vue'
 import { useCloudSessionStore } from '@/stores/cloudSession'
@@ -21,20 +22,6 @@ async function previewCover(eventId:string,metadata:ProjectMetadata){
  catch{error.value=true}
 }
 
-const fields: Array<{ key: keyof ProjectMetadata; label: string; kind: 'string' | 'number' | 'boolean' | 'nullable' }> = [
-  { key: 'name', label: 'Название', kind: 'string' },
-  { key: 'goal', label: 'Цель', kind: 'number' },
-  { key: 'infinite', label: 'Бесконечный проект', kind: 'boolean' },
-  { key: 'unit', label: 'Единица прогресса', kind: 'string' },
-  { key: 'deadline', label: 'Дедлайн', kind: 'nullable' },
-  { key: 'status', label: 'Статус', kind: 'string' },
-  { key: 'personal_goal', label: 'Личная цель', kind: 'number' },
-  { key: 'auto_freeze', label: 'Автозаморозка', kind: 'boolean' },
-  { key: 'streak_enabled', label: 'Серия', kind: 'boolean' },
-  { key: 'work_method', label: 'Метод работы', kind: 'string' },
-  { key: 'stages_enabled', label: 'Этапы', kind: 'boolean' },
-  { key: 'combine_stage_mindmaps', label: 'Объединение карт этапов', kind: 'boolean' },
-]
 async function action(operation: () => Promise<unknown>): Promise<void> {
   if (pending.value || cloud.busy) return
   pending.value = true; error.value = false
@@ -58,12 +45,6 @@ function edit(): void {
   const source = view.value?.authenticated ?? view.value?.local
   if (source) draft.value = { ...source }
 }
-function display(value: ProjectMetadata[keyof ProjectMetadata]): string {
-  if (typeof value === 'boolean') return t(value ? 'Да' : 'Нет')
-  if (value === null) return '—'
-  const names: Record<string, string> = { manual: 'Вручную', sync: 'Синхронизация', app: 'В приложении', symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook' }
-  return typeof value === 'string' && names[value] ? t(names[value]) : String(value)
-}
 function setField(key: keyof ProjectMetadata, kind: string, event: Event): void {
   if (!draft.value) return
   const input = event.target as HTMLInputElement
@@ -86,13 +67,11 @@ function setField(key: keyof ProjectMetadata, kind: string, event: Event): void 
         <button class="nf-button nf-button--secondary" v-if="cloud.metadataTransportMode === 2" type="button" :disabled="pending || cloud.busy" @click="action(async () => { await cloud.cutoverMetadataTransport(); await cloud.inspectProjectMetadata(projectId) })">{{ t('Включить синхронизацию настроек') }}</button>
       </div>
       <p v-if="view.local">{{ t('Локальная версия') }}</p>
-      <dl v-if="view.local">
-        <template v-for="field in fields" :key="field.key"><dt>{{ t(field.label) }}</dt><dd>{{ field.key === 'name' ? view.local[field.key] : display(view.local[field.key]) }}</dd></template>
-      </dl>
+      <ProjectMetadataSummary v-if="view.local" :metadata="view.local" />
       <div v-for="branch in view.branches" :key="branch.event_id" class="metadata-branch">
         <p>{{ t('Проверенная облачная версия') }}:  <span v-if="branch.local_candidate">({{ t('Локальная версия') }})</span></p>
         <DiagnosticDetails :code="view.state" subsystem="migrations" operation="conflict_resolution" />
-        <dl><template v-for="field in fields" :key="field.key"><dt>{{ t(field.label) }}</dt><dd>{{ field.key === 'name' ? branch.metadata[field.key] : display(branch.metadata[field.key]) }}</dd></template></dl>
+        <ProjectMetadataSummary :metadata="branch.metadata" />
         <p v-if="branch.metadata.cover_reference===null">{{t('Версия без обложки')}}</p>
         <button v-if="branch.metadata.cover_reference" class="nf-button nf-button--secondary" type="button" @click="previewCover(branch.event_id,branch.metadata)">{{t('Показать обложку этой версии')}}</button>
         <img v-if="coverPreviews[branch.event_id]" :src="coverPreviews[branch.event_id]" :alt="t('Обложка')" style="max-width:100px;aspect-ratio:2/3;object-fit:contain" />
@@ -135,8 +114,6 @@ function setField(key: keyof ProjectMetadata, kind: string, event: Event): void 
 <style scoped>
 .metadata-authority, .metadata-actions, form { display: grid; gap: var(--nf-space-2); }
 h4, p { margin: 0; }
-dl { display: grid; grid-template-columns: minmax(8rem, 1fr) 2fr; gap: .3rem 1rem; }
-dd { margin: 0; overflow-wrap: anywhere; }
 .metadata-branch { padding: var(--nf-space-2); border: 1px solid var(--nf-color-border); }
 label { display: flex; justify-content: space-between; gap: 1rem; }
 </style>

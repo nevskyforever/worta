@@ -7,6 +7,7 @@ import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { todayIsoDate } from '@/utils/projectPlanning'
 import { combineMaps } from '@/platform/web/mapCombined'
 import { mapAnnotationsForSave, mapCards, patchMapNote } from '@/platform/web/mapNotes'
+import ProjectMetadataSummary from './ProjectMetadataSummary.vue'
 import ProjectEditDialog from '@/components/projects/ProjectEditDialog.vue'
 import type { ProjectUpdate } from '@/types/api'
 import { cloudMapForSave } from '@/components/notes/mindMapBridge'
@@ -50,7 +51,7 @@ import type { BrowserProgressView } from '@/platform/web/progressView'
 import { cloudDocumentForReading, cloudNoteCard, readCloudWorkspaceProject } from '@/platform/web/cloudWorkspaceReader'
 import { BrowserCloudReadError, MaterialRevisionConflict, type BrowserCloudProjectRead } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
-import { BrowserReplayError } from '@/platform/web/replayRecords'
+import { BrowserReplayError, replaySame } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
 const props = withDefaults(defineProps<{ checkpoint?: () => Promise<boolean>; initialProgressStage?: string; coverImage?: string | null; session: BrowserCloudAccountSession; projectId?: string; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>(), { projectId: '' })
@@ -445,6 +446,15 @@ async function refreshPlan(updated: BrowserCloudProjectRead) {
   if (props.session.status === 'unlocked' && !disposed) emit('updated', updated)
 }
 const planDraft = ref<string | null>(null)
+const planConflict = shallowRef<BrowserCloudProjectRead | null>(null)
+watch(planDraft, () => { planConflict.value = null }, { flush: 'sync' })
+function reconcilePlan() {
+  const updated = planConflict.value
+  if (!updated || props.session.status !== 'unlocked' || controller?.signal.aborted) return
+  displayWebProject(updated)
+  emit('updated', updated)
+  editPlan()
+}
 let balanceEventId: string
 function editPlan() {
   if (!canEditPlan.value || !writable.value.stage) return
@@ -507,7 +517,8 @@ async function changeStatus(status: 'в архиве' | 'активен' | 'за
 async function publishPlan(patch: ProjectUpdate, eventId = planDraft.value) {
   if (!eventId || !planRead.value || publishing.value || !controller) return
   const { signal } = controller
-  const prior = planRead.value.metadata
+  const initial = planRead.value
+  const prior = initial.metadata
   duplicateName.value = false
   publishing.value = true; failed.value = false
   try {
@@ -526,6 +537,22 @@ async function publishPlan(patch: ProjectUpdate, eventId = planDraft.value) {
     planDraft.value = null
   } catch (cause) {
     if (signal.aborted) return
+    if (cause instanceof BrowserCloudReadError && cause.code === 'server_changed'
+      && initial.planHead && !initial.nativeBootstrap && eventId === planDraft.value) {
+      const current = await props.session.readCloudProject(props.projectId, signal, 'recovery').catch(() => null)
+      if (signal.aborted || props.session.status !== 'unlocked' || eventId !== planDraft.value) return
+      if (current?.planHead && current.materials && !current.nativeBootstrap && current.cursor > initial.cursor
+        && current.planHead.epoch === initial.planHead.epoch
+        && current.planHead.header.bootstrap_id === initial.planHead.header.bootstrap_id
+        && current.metadata.status === prior.status && current.metadata.unit === prior.unit
+        && current.metadata.stages_enabled === prior.stages_enabled
+        && replaySame(current.metadata.cover_reference ?? null, prior.cover_reference ?? null)
+        && replaySame(current.structure ?? null, initial.structure ?? null)
+        && replaySame(current.progressHeads ?? [], initial.progressHeads ?? [])) {
+        planConflict.value = current
+        return
+      }
+    }
     duplicateName.value = cause instanceof BrowserCloudReadError && cause.code === 'duplicate_project_name'
     failed.value = !duplicateName.value
   } finally { publishing.value = false }
@@ -1140,7 +1167,15 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       :project="projectWithCover" :game-mode-enabled="gameEnabled && !!preferences?.snapshot.value" :submitting="publishing"
       :balance-editable="!planRead?.nativeMetadataHead && progressWritable && !current?.entries.length"
       :api-error="duplicateName ? t('Проект с таким именем уже существует.') : planDraft && failed ? t('Не удалось сохранить изменения.') : null"
-      @close="planDraft = null" @submit="publishPlan" />
+      :server-conflict="!!planConflict" @reconcile="reconcilePlan"
+      @close="planDraft = null" @submit="publishPlan">
+      <template #server-version>
+        <details v-if="planConflict">
+          <summary>{{ t('Проверенная облачная версия') }}</summary>
+          <ProjectMetadataSummary :metadata="planConflict.metadata" />
+        </details>
+      </template>
+    </ProjectEditDialog>
     <StageDialog v-if="snapshotDetail" cloud :balance-editable="balanceEditable" :open="!!stageDraft"
       :project-unit="snapshotDetail.project.unit" :planning-date="snapshotDetail.project.planning_date"
       :stage="editingStage" :submitting="publishing" :global-streak-enabled="streakEnabled && (recovery?.accountGame?.global_streak.enabled ?? true)"

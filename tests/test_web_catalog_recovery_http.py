@@ -211,6 +211,14 @@ def test_web_streak_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
 
 
 @pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_web_project_settings_conflict(cloud_client, tmp_path, monkeypatch, browser):
+    client, engine = cloud_client
+    create_user(engine)
+    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
+    run_browser(client, tmp_path, {"webCreate": True, "planConflict": True, "expectedProjectName": "Черновик"})
+
+
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
 def test_web_shop_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
     client, engine = cloud_client
     create_user(engine)

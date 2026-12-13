@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
 import AppShell from '@/layouts/AppShell.vue'
+import ProjectMetadataSummary from '@/components/settings/ProjectMetadataSummary.vue'
 import CloudProjectList from '@/components/settings/CloudProjectList.vue'
 import FriendlyStatus from '@/components/settings/FriendlyStatus.vue'
 import CloudAccountActions from '@/components/settings/CloudAccountActions.vue'
@@ -136,6 +137,10 @@ function syncRoute(status: typeof session.status): void {
             <p v-if="project.status === 'loading'" role="status">{{ t('Загружаем с сервера…') }}</p>
             <FriendlyStatus v-else-if="project.status === 'active'" domain="metadata" code="active" subsystem="projects" />
             <FriendlyStatus v-else :code="project.error || 'unknown_error'" subsystem="projects" />
+            <details v-if="project.metadata">
+              <summary>{{ t('Проверенная облачная версия') }}</summary>
+              <ProjectMetadataSummary :metadata="project.metadata" />
+            </details>
           </section>
         </CloudProjectList>
       </section>
