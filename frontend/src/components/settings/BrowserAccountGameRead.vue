@@ -7,6 +7,8 @@ import { streakView } from '@/platform/web/streakView'
 import {computed,ref,watch} from 'vue'
 import {bankView, previewBank, type BankOperation, type BankRequest} from '@/cloud/gameBank'
 import {useNotificationsStore} from '@/stores/notifications'
+import ChallengesPanel from '@/components/game/ChallengesPanel.vue'
+import catalog from '@/cloud/weeklyChallenges.json'
 import GrowthPanel from '@/components/game/GrowthPanel.vue'
 import CabinetPanel from '@/components/game/CabinetPanel.vue'
 import { cabinetProjection } from '@/platform/web/cabinetProjection'
@@ -18,14 +20,20 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 const inspiration = computed(() => ({
   abilities: [{
     key: 'creative_surge', name: 'Творческий импульс', description: '+25% к следующей записи.',
     cost: 30, bonus: 0.25, active: Number(props.value.writing_bonus) > 0,
   }],
 }))
-const emit = defineEmits<{ bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const weekly = computed(() => {
+  const selected = props.value.weekly
+  const definition = catalog.find(item => item.key === selected?.key)
+  return {catalog, current: selected && definition
+    ? {...definition, ...selected, progress:Number(selected.progress)} : null}
+})
+const emit = defineEmits<{ weekly:[key:string]; bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
 const quests = computed(() => questView(props.value.active_quests))
 const awards = computed(() => awardView(props.value))
 function saveAward(id: string | null, name: string, price: number, inflation: boolean) {
@@ -149,6 +157,10 @@ const freezes = computed(() => ({
       @sell-award="(id,count) => emit('award', {kind:'award',operation:'sell',id,count})"
       @use-award="(id,count) => emit('award', {kind:'award',operation:'use',id,count})" />
     <CabinetPanel v-if="view === 'cabinet'" :manuscripts="manuscripts" />
+    <!-- Only the default empty daily snapshot is admitted by game_projection.rs. -->
+    <ChallengesPanel v-if="view === 'challenges'" :weekly="weekly" :busy="!weeklyWritable"
+      :daily="{current:null, options:[], history:[], change_cost:15}" :inspiration="Number(value.inspiration)"
+      @start-weekly="$emit('weekly',$event)" />
     <GrowthPanel v-if="view === 'growth'" :skills="growthSkills" :level="value.level"
       :quests="quests" :quests-busy="!questsWritable"
       @start-quest="id => emit('quest', {kind:'quest', id, start:true})"

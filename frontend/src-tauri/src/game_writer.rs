@@ -187,6 +187,7 @@ pub struct InventoryIntent {
 }
 pub enum AccountIntent {
     Award { operation: String, id: String, count: i64 },
+    Weekly,
     Bank { operation: &'static str, amount: f64, days: i64, flag: bool, at: String },
     Quest { id: String, start: bool },
     CreativeSurge,
@@ -248,6 +249,9 @@ pub fn capture_account_action(
         let id = metadata::new_event_id().map_err(|_| "game_storage_error")?;
         let header = game_migration::header(db, scope, None, None, &id, &parents, "native-game-v1", now)?;
         let e = match intent {
+            AccountIntent::Weekly => json!({
+                "version":10,"header":header,"action":{"kind":"weekly","key":next["weekly"]["key"],"week_start":next["weekly"]["week_start"]}
+            }),
             AccountIntent::Bank { operation, amount, days, flag, at } => json!({
                 "version":9,"header":header,"action":{"kind":"bank","operation":operation,"tenths":(amount*10.0).round() as i64,"days":days,"flag":flag,"at":at}
             }),

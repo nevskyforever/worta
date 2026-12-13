@@ -137,6 +137,12 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.global_streak=structuredClone(a.after)
     return account
   }
+  if (a.kind === 'weekly') {
+    const account = state as AccountGameBase
+    if (account.weekly) fail()
+    account.weekly = {key:a.key, week_start:a.week_start, progress:'0.000000', completed:false, writing_days:[]}
+    return account
+  }
   if (a.kind === 'bank') return applyBank(state as AccountGameBase,a)
   if (a.kind === 'quest') {
     const account = state as AccountGameBase
@@ -184,7 +190,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(coins<0n||coins>1000000000000000000n)fail()
     account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
     // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    validateGameEvent({...e,version:account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id
@@ -198,6 +204,17 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.coins=decimal(tenth(amount(account.coins)+amount(reward.coins)))
     account.writing_bonus='0.000000'
     if(e.header.rule==='native-game-v1'){
+      const weekly = account.weekly
+      if (weekly?.key === 'symbols' && !weekly.completed) {
+        const progress = progressMicros(weekly.progress) + progressMicros(source.action.fact.delta)
+        weekly.progress = decimal(Number(progress) / 1e6)
+        if (progress >= 10_000_000_000n) {
+          weekly.completed = true
+          change('coins', 500_000_000n)
+          change('experience', 1_500_000_000n)
+          account.inspiration = decimal(Math.min(100, amount(account.inspiration) + 20))
+        }
+      }
       const n=account.productive_actions+1
       if(n>=3&&account.creative_event_pending==='absent'){account.productive_actions=0;account.creative_event_pending='unexpected_idea'}else account.productive_actions=n
     }

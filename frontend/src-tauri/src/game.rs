@@ -2751,6 +2751,19 @@ fn weekly_challenge_payload(value: &Value) -> Option<Value> {
     }))
 }
 
+#[test]
+fn game_weekly_catalog_matches_web() {
+    let web: Value = serde_json::from_str(include_str!("../../src/cloud/weeklyChallenges.json")).unwrap();
+    let desktop = weekly_challenge_projection(&Map::new());
+    assert_eq!(desktop["catalog"].as_array().unwrap().len(),web.as_array().unwrap().len());
+    for (native,item) in desktop["catalog"].as_array().unwrap().iter().zip(web.as_array().unwrap()) {
+        for field in ["key","name","description","target"] { assert_eq!(native[field],item[field]); }
+        for field in ["coins","experience","inspiration"] {
+            assert_eq!(native["reward"][field].as_f64(),item["reward"][field].as_f64());
+        }
+    }
+}
+
 fn weekly_challenge_projection(gamer: &Map<String, Value>) -> Value {
     let current = gamer
         .get("weekly_challenge")
@@ -4301,7 +4314,7 @@ impl GameApplicationService {
                 "Неизвестное недельное испытание.".into(),
             ));
         }
-        Self::mutate(move |state, _rng, now| {
+        Self::mutate_portable(false, Some(crate::game_writer::AccountIntent::Weekly), move |state, _rng, now| {
             let gamer = gamer_object(state)?;
             if gamer
                 .get("weekly_challenge")

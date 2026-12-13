@@ -393,6 +393,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['awards_events'] = True
         support['account']['quests_events'] = True
         support['account']['bank_events'] = True
+        support['account']['weekly_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -452,6 +453,8 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert state['gamer']['health'] == 95
         assert state['gamer']['coins'] == 205.5
         assert state['gamer']['inspiration'] == 0
+        assert state['gamer']['weekly_challenge']['key'] == 'symbols'
+        assert state['gamer']['weekly_challenge']['progress'] == 0
         assert state['gamer']['writing_reward_bonus'] == 0.25
         consumed = tmp_path / 'consume-surge'
         consumed.mkdir()
@@ -462,6 +465,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert state['gamer']['writing_reward_bonus'] == 0
         # Past the deadline, 2200 exceeds the 2000 goal and restarts the streak.
         assert len(state['global_streak']['global_streaks']) == 1
+        assert state['gamer']['weekly_challenge']['progress'] == 200
         assert state['gamer']['coins'] == 205.5 + 12.5 + 50 + 10
         assert state['gamer']['cabinet_relics'] == gamer['cabinet_relics']
         assert state['gamer']['manuscript_journeys'] == gamer['manuscript_journeys']

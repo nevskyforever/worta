@@ -154,6 +154,20 @@ it('replays personal awards at the current price and rejects stale or excessive 
   expect(game.state.awards).toEqual({items:[],inventory:[{name:item.name,count:0}]})
 })
 
+it('binds a weekly challenge to a Monday and rejects repeat selection or supplied rewards', () => {
+  const {account_id, device_id} = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  const request = {kind:'weekly', key:'symbols'} as const
+  const event = accountAction(game, device_id, request)
+  const next = applyOnlineGame(game,event,descriptor(event),account_id)
+  expect(next.state.weekly?.progress).toBe('0.000000')
+  expect(() => accountAction(next, device_id, request)).toThrow()
+  expect(() => accountAction(game, device_id, {...request,key:'other'})).toThrow()
+  expect(() => frameGameEvent({...event,version:1})).toThrow()
+  expect(() => validateGameEvent({...event,action:{...event.action,week_start:'2026-12-13'}})).toThrow()
+  expect(() => validateGameEvent({...event,action:{...event.action,reward:999}})).toThrow()
+})
+
 it('accepts only a supported quest transition for an eligible account', () => {
   const {account_id, device_id} = genesis.header
   const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)

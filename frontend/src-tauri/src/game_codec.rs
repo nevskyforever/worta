@@ -94,9 +94,19 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
 }
 
+fn weekly(v: &Value) -> Result<()> {
+    let start = &v["week_start"];
+    if !matches!(v["key"].as_str(), Some("symbols" | "days" | "sessions" | "editing"))
+        || !day(start)
+        || crate::game::iso_epoch_seconds(&format!("{}T00:00:00Z", start.as_str().unwrap()))
+            .is_none_or(|t| (t.div_euclid(86400)+3).rem_euclid(7) != 0) {
+        return bad();
+    }
+    Ok(())
+}
 fn base(v: &Value, version: u64) -> Result<()> {
     let mut keys = vec![
             "coins",
@@ -118,11 +128,20 @@ fn base(v: &Value, version: u64) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if version == 9 {
+    if version == 10 {
+        keys.push("weekly");
+        let w = &v["weekly"];
+        exact(w, &["key", "week_start", "progress", "completed","writing_days"])?;
+        weekly(w)?;
+        amount(&w["progress"],false)?;
+        if !w["completed"].is_boolean() || !w["writing_days"].as_array()
+            .is_some_and(|days| days.len() <= 7 && days.iter().all(day)) { return bad(); }
+    }
+    if version == 9 || version > 9 && v.get("bank").is_some() {
         keys.push("bank");
         crate::game_bank::validate(&v["bank"])?;
     }
-    if version == 8 || version == 9 && v.get("active_quests").is_some() {
+    if version == 8 || version >= 9 && v.get("active_quests").is_some() {
         keys.push("active_quests");
         let quests = v["active_quests"].as_object().ok_or("invalid_game_payload")?;
         if quests.is_empty() || quests.len() > 65 { return bad(); }
@@ -323,6 +342,8 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
+        || (e["version"] == 10 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
+            || e["action"]["kind"] == "weekly" && h["rule"] == "native-game-v1"))
         || (e["version"] == 9 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
             || e["action"]["kind"] == "bank" && h["rule"] == "native-game-v1"))
         || (e["version"] == 8 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
@@ -578,6 +599,10 @@ pub fn validate(e: &Value) -> Result<()> {
                 return bad();
             }
             reward(&a["reward"], false)?;
+        }
+        (false, "weekly") if e["version"] == 10 => {
+            exact(a,&["kind","key","week_start"])?;
+            weekly(a)?;
         }
         (false, "bank") if e["version"] == 9 => crate::game_bank::action(a)?,
         (false, "quest") if e["version"] == 8 => {

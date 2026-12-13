@@ -579,6 +579,16 @@ fn transition_with_source(
                     "experience",
                     amount(&decimal(tenth(float(&a["reward"]["experience"])?))?)?,
                 )?;
+                if writing && state["weekly"]["key"] == "symbols" && state["weekly"]["completed"] == false {
+                    let weekly = &mut state["weekly"];
+                    change(weekly, "progress", amount(&source["action"]["fact"]["delta"])?)?;
+                    if amount(&weekly["progress"])? >= 10_000_000_000 {
+                        weekly["completed"] = json!(true);
+                        change(&mut state,"coins",500_000_000)?;
+                        change(&mut state,"experience",1_500_000_000)?;
+                        state["inspiration"] = decimal((float(&state["inspiration"])? + 20.0).min(100.0))?;
+                    }
+                }
                 loop {
                     let level = state["level"].as_u64().ok_or("invalid_game_payload")?;
                     let threshold = 8000 * level * level * 1_000_000;
@@ -653,6 +663,11 @@ fn transition_with_source(
                     }
                     change(&mut state, field, debit)?;
                 }
+            }
+            "weekly" => {
+                if state.get("weekly").is_some() { return Err("game_invalid_rule".into()); }
+                state["weekly"] = json!({"key":a["key"],"week_start":a["week_start"],
+                    "progress":"0.000000","completed":false,"writing_days":[]});
             }
             "bank" => {
                 let delta = crate::game_bank::apply(&mut state, a)?;
@@ -1880,6 +1895,25 @@ mod tests {
             stable_action_id(a, "writing", &json!(["a", "bc"]))
         );
     }
+    #[test]
+    fn game_weekly_marathon_matches_desktop_once() {
+        let (writing, reward) = pair();
+        let mut base = vectors().into_iter()
+            .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
+            .unwrap()["action"]["base"].clone();
+        base["weekly"] = json!({"key":"symbols","week_start":"2026-09-28","progress":"9900.000000","writing_days":[],"completed":false});
+        let parent = reward["header"]["parents"][0].as_str().unwrap().to_string();
+        let apply = |state: Value| transition_with_source(&reward, &BTreeMap::from([(parent.clone(),state)]), Some(&writing)).unwrap();
+        let after = apply(base.clone());
+        assert_eq!(after["weekly"]["progress"],"10000.000000");
+        assert_eq!(after["weekly"]["completed"],true);
+        assert_eq!(after["inspiration"],"20.000000");
+        base["weekly"] = after["weekly"].clone();
+        let done = apply(base);
+        assert_eq!(amount(&after["coins"]).unwrap()-amount(&done["coins"]).unwrap(),500_000_000);
+        assert_eq!(amount(&after["experience"]).unwrap()-amount(&done["experience"]).unwrap(),1_500_000_000);
+    }
+
     #[test]
     fn game_native_rule_projection_matches_existing_reward_and_level_effects() {
         let (mut p, mut r) = pair();

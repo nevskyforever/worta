@@ -1,0 +1,46 @@
+[
+  {
+    "key": "symbols",
+    "name": "Марафон",
+    "description": "Написать 10 000 символов за неделю.",
+    "target": 10000,
+    "reward": {
+      "coins": 500,
+      "experience": 1500,
+      "inspiration": 20
+    }
+  },
+  {
+    "key": "days",
+    "name": "Ритм",
+    "description": "Писать в четыре разных дня за неделю.",
+    "target": 4,
+    "reward": {
+      "coins": 400,
+      "experience": 1200,
+      "inspiration": 20
+    }
+  },
+  {
+    "key": "sessions",
+    "name": "Чистый поток",
+    "description": "Завершить пять успешных писательских сессий.",
+    "target": 5,
+    "reward": {
+      "coins": 450,
+      "experience": 1350,
+      "inspiration": 20
+    }
+  },
+  {
+    "key": "editing",
+    "name": "Редакторская неделя",
+    "description": "Завершить три успешные сессии с намерением отредактировать текст.",
+    "target": 3,
+    "reward": {
+      "coins": 425,
+      "experience": 1300,
+      "inspiration": 20
+    }
+  }
+]

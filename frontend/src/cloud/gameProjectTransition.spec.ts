@@ -3,6 +3,23 @@ import golden from './__fixtures__/gameCodecV1.json'
 import type { ProjectGameEvent, AccountGameEvent, AccountGameBase } from './gameCodec'
 import { transitionGame, verifyProjectReward, gameOwner, gameActionId, type ProjectGameState } from './gameProjectTransition'
 const event=(name:string)=>structuredClone(golden.examples.find(e=>e.name===name)!.event)
+it('credits the native marathon once when the last 100 symbols cross the target', () => {
+  const account = transitionGame(event('account-genesis') as AccountGameEvent) as AccountGameBase
+  account.weekly = { key:'symbols',week_start:'2026-09-28',progress:'9900.000000',writing_days:[],completed:false }
+  const writing = event('progress-reward-source') as ProjectGameEvent
+  const reward = event('linked-reward') as AccountGameEvent
+  if (reward.action.kind !== 'reward') throw Error('fixture')
+  reward.action.project_action_id = writing.header.event_id
+  reward.action.reward_id = 'reward:' + writing.header.event_id
+  const after = transitionGame(reward,account,writing) as AccountGameBase
+  expect(after.weekly).toMatchObject({progress:'10000.000000',completed:true})
+  expect(Number(after.coins)-Number(account.coins)).toBe(510)
+  expect(Number(after.experience)-Number(account.experience)).toBe(2000)
+  expect(after.inspiration).toBe('20.000000')
+  const done = transitionGame(reward,{...account,weekly:after.weekly},writing) as AccountGameBase
+  expect(Number(done.coins)-Number(account.coins)).toBe(10)
+  expect(done.weekly).toEqual(after.weekly)
+})
 it('retains Native project streak/capture and validates writing reward without granting account resources',()=>{
  const genesis=event('project-genesis') as ProjectGameEvent,before=structuredClone(genesis)
  const state=transitionGame(genesis) as ProjectGameState

@@ -134,7 +134,7 @@ function documentText(node: Record<string, unknown>): string {
 const unitLabels: Record<string, string> = {
   symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
 }
-const onlineTabs = gameTabs.filter(item => ['overview', 'inventory', 'shop', 'growth', 'cabinet', 'awards', 'bank'].includes(item.key))
+const onlineTabs = gameTabs.filter(item => ['overview', 'challenges', 'inventory', 'shop', 'growth', 'cabinet', 'awards', 'bank'].includes(item.key))
 const gameTab = ref(initialGameTab(onlineTabs))
 watch(gameTab, saveGameTab)
 const missingGame = {
@@ -299,6 +299,7 @@ const gameWriteFailed = ref(false)
 const consumablesWritable = ref(false)
 const awardsWritable = ref(false)
 const questsWritable = ref(false)
+const weeklyWritable = ref(false)
 const bankWritable = ref(false)
 const surgeWritable = ref(false)
 const skillsWritable = ref(false)
@@ -306,6 +307,7 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   awardsWritable.value = false
   questsWritable.value = false
   bankWritable.value = false
+  weeklyWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
   consumablesWritable.value = false
@@ -327,9 +329,12 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   if (!probe.signal.aborted) awardsWritable.value = awards
   if (!probe.signal.aborted) questsWritable.value = quests
   if (!probe.signal.aborted) bankWritable.value = bank
+  if (probe.signal.aborted) return
+  const weekly = await props.session.gameActionWriteReady(probe.signal, 10).catch(() => false)
+  if (!probe.signal.aborted) weeklyWritable.value = weekly
 })
-async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest) {
-  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind === 'bank' ? bankWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
+async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string}) {
+  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind === 'weekly' ? weeklyWritable.value : action.kind === 'bank' ? bankWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
   if (!controller || gameWriteFailed.value || !ready || publishing.value || !result.value?.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
@@ -1097,6 +1102,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             @award="performGameAction"
             @quest="performGameAction"
             @bank="performGameAction"
+            :weekly-writable="weeklyWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            @weekly="performGameAction({kind:'weekly',key:$event})"
             :surge-writable="surgeWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             @increase-skill="performGameAction({skill:$event})"
             @activate-surge="performGameAction('creative_surge')"

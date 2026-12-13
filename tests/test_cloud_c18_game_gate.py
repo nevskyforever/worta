@@ -114,6 +114,13 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
         request['account'].update(skill_events=True, consumable_events=True, cabinet_events=True, creative_surge_events=True, awards_events=True, quests_events=True, bank_events=True)
         assert client.put(PATH, headers=headers, json=request).status_code == 204
     assert client.get(bank, headers=headers).json() == dict(ready=True, missing_devices=0)
+    weekly = PATH + '?web_game_version=10'
+    assert client.get(weekly, headers=headers).json() == dict(ready=False, missing_devices=3)
+    for device in devices:
+        request = declaration(device)
+        request['account'].update(skill_events=True, consumable_events=True, cabinet_events=True, creative_surge_events=True, awards_events=True, quests_events=True, bank_events=True, weekly_events=True)
+        assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(weekly, headers=headers).json() == dict(ready=True, missing_devices=0)
     assert client.put(PATH, headers=headers, json=declaration(devices[2])).status_code == 204
     assert client.get(skills, headers=headers).json() == dict(ready=False, missing_devices=1)
     assert client.get(PATH, headers=headers).json() == dict(ready=True, missing_devices=0)
@@ -145,7 +152,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     device = str(uuid4())
     assert client.put(f'/api/v1/sync/devices/{device}', headers=headers).status_code == 200
     config = Config(str(ROOT / 'alembic.ini'))
-    assert ScriptDirectory.from_config(config).get_heads() == ['game_bank']
+    assert ScriptDirectory.from_config(config).get_heads() == ['game_weekly']
     command.downgrade(config, 'c18_progress_readers')
     with engine.connect() as db:
         before = db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all()
@@ -154,7 +161,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     with engine.connect() as db:
         assert db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all() == before
         assert db.execute(text('SELECT project_game_frame_version,project_game_codec_version,project_game_reader_version,project_game_compression_zero,account_game_frame_version,account_game_codec_version,account_game_reader_version,account_game_compression_zero FROM sync_devices')).one() == (0, 0, 0, False, 0, 0, 0, False)
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_bank'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_weekly'
     accept_current_legal_documents(client,headers)
     assert client.get(PATH, headers=headers).json() == dict(ready=False, missing_devices=1)
 
@@ -202,7 +209,7 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     progress = _event(entity_type='progress', entity_id='project', operation='event')
     assert client.post(push, headers=headers, json=_request(devices[0], progress)).status_code == 200
     assert client.put(PATH, headers=headers, json=declaration(devices[2])).status_code == 204
-    for version in (3, 4, 5, 6, 7, 8, 9):
+    for version in (3, 4, 5, 6, 7, 8, 9, 10):
         blocked = client.post(account_push, headers=headers, json=account_request,
                               params=dict(native_game_version=version))
         assert blocked.status_code == 409 and blocked.json()['detail']['code'] == 'game_readers_not_ready'

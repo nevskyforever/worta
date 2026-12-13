@@ -550,11 +550,22 @@ try {
       assert.ok((await activated).ok())
       await boost.locator('.status').waitFor()
       assert.ok(await boost.locator('button').isDisabled())
+      await card.locator('[data-game-tab="challenges"]').click()
+      const choices = card.locator('.challenge-grid .option-card')
+      assert.equal(await choices.count(),4)
+      const selectedWeek = page.waitForResponse(r => r.url().includes('account/push?web_game_version=10'))
+      await choices.first().locator('button:enabled').click()
+      const response = await selectedWeek
+      assert.equal(response.status(),200)
+      assert.ok(!response.request().postData().includes('week_start'))
+      await card.locator('.current-challenge progress[value="0"]').waitFor()
     }
   } else if (fixture.awards) {
     await page.clock.setFixedTime(new Date(Date.now() + 3*86400000))
     const panel = await unlock(page)
     await page.locator('a[href="/cloud?section=game"]:visible').first().click()
+    await panel.locator('[data-game-tab="challenges"]').click()
+    await panel.locator('.current-challenge progress[value="200"]').waitFor()
     await panel.locator('[data-game-tab="awards"]').click()
     const form = panel.locator('.award-form')
     const row = name => panel.locator('.award-card').filter({hasText:name})
