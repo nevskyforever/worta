@@ -48,7 +48,7 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; catalog?: Record<string, BrowserCloudProjectRead | null>; initialAction?: { action: string; cursor: number }; initialDocument?: string; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
+const props = defineProps<{ coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; catalog?: Record<string, BrowserCloudProjectRead | null>; initialAction?: { action: string; cursor: number }; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ cover: [id: string, blob: string, url: string]; back: []; invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const notifications = useNotificationsStore()
 const locale = useLocaleStore(), t = locale.translate
@@ -145,7 +145,7 @@ const missingGame = {
   fr: 'Publiez votre profil de jeu depuis l’application de bureau et actualisez le projet pour ouvrir le jeu.',
   pt_BR: 'Publique seu perfil de jogo no aplicativo de desktop e atualize o projeto para abrir o jogo.',
 }
-const fromHub = props.section === 'notes' || props.section === 'maps'
+const fromHub = !props.projectOrigin && (props.section === 'notes' || props.section === 'maps')
 const panel = ref(props.section ?? 'project')
 const resource = computed(() => props.workspace && (panel.value === 'notes' || panel.value === 'maps'))
 function navigate(section: NonNullable<typeof props.section>) {
@@ -204,7 +204,7 @@ function canLeave() {
   return !publishing.value && (!dirty.value || window.confirm(t('Есть несохранённые изменения.')))
 }
 const projectBack = ref<HTMLButtonElement | null>(null)
-defineExpose({ canLeave, fromHub, focusBack: () => projectBack.value?.focus() })
+defineExpose({ canLeave, fromHub, selectedStage, selectedDocument, focusBack: () => projectBack.value?.focus() })
 function warnUnsaved(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = true }
 }
@@ -698,6 +698,8 @@ async function openRecovery(): Promise<void> {
         emit('updated', opened.metadata)
         const requested = opened.metadata.materials?.documents.find(doc => doc.id === (hadRecovery ? priorDocument : props.initialDocument))
         if (!hadRecovery && props.initialDocument && !requested) throw new Error('document_unavailable')
+        if (!hadRecovery && props.initialStage && opened.metadata.structure?.stages.some(row => row.header.entity_id === props.initialStage))
+          selectStage(props.initialStage)
         if (requested) {
           selectStage(requested.stage_id)
           selectedDocument.value = requested.id
@@ -723,7 +725,7 @@ async function openRecovery(): Promise<void> {
       nativeStageBalance.value = opened.stageBalance === true
       const requested = value.documents?.find(document => document.id === priorDocument)
       if (!hadRecovery && props.initialDocument && !requested) throw new Error('document_unavailable')
-      const remembered = hadRecovery ? priorSelection : requested ? requested.stage_id : props.workspace && (showProject.value || resource.value) ? null : rememberedStage()
+      const remembered = hadRecovery ? priorSelection : requested ? requested.stage_id : props.workspace && (showProject.value || resource.value) ? props.initialStage ?? null : rememberedStage()
       selectedStage.value = remembered === null || value.stages.some(stage => stage.id === remembered)
         ? remembered! : props.workspace ? null : value.games?.some(game=>game.event.header.stage_id===null) || value.progress?.some(progress => progress.stage_id === null) || value.notes.some(note => note.stage_id === null) || value.documents?.some(document => document.stage_id === null) || value.maps?.some(map => map.project_id === props.projectId && map.stage_id === null) ? null : value.stages[0]?.id ?? null
       selectedDocument.value = value.documents?.some(document => document.id === priorDocument && document.stage_id === selectedStage.value) ? priorDocument : null

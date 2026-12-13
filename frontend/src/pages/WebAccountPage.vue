@@ -28,8 +28,34 @@ const canLeave = () => session.status !== 'unlocked' || (accountCard.value?.canL
 onBeforeRouteUpdate(canLeave)
 onBeforeRouteLeave(canLeave)
 
+// Like the three Desktop section paths, scoped to this unlocked tab.
+type Card = InstanceType<typeof BrowserCloudAccountCard>
+const positions = new Map<string, { path: string; location: ReturnType<Card['locationInSection']> }>()
+const projects = '/cloud'
+const remembered = new Set([projects, '/cloud?section=maps', '/cloud?section=notes'])
+async function navigate(home: string) {
+  const card = accountCard.value
+  if (!card || !unlocked.value) return
+  const path = route.fullPath
+  const origin = card.projectResource ? projects : path
+  const prior = card.locationInSection()
+  const target = origin === home ? undefined : positions.get(home)
+  const destination = target?.path ?? home
+  if (destination === path) {
+    if (!canLeave()) return
+  } else if (await router.push(destination)) return
+  if (!unlocked.value || card !== accountCard.value || route.fullPath !== destination) return
+  if (remembered.has(origin)) {
+    if (prior && origin !== home) positions.set(origin, { path, location: prior })
+    else positions.delete(origin)
+  }
+  if (remembered.has(home) || home === '/cloud?section=texts')
+    await card.restoreSection(target?.location ?? null, home === projects)
+}
+
 function syncRoute(status: typeof session.status): void {
   unlocked.value = status === 'unlocked'
+  if (!unlocked.value) positions.clear()
   const target = status === 'unlocked' ? 'web-workspace' : 'web-login'
   if (route.name !== target && route.meta.webAccount) void router.replace({ name: target,
     ...(unlocked.value && route.hash && (section.value === 'notes' || section.value === 'maps')
@@ -38,7 +64,7 @@ function syncRoute(status: typeof session.status): void {
 </script>
 
 <template>
-  <AppShell cloud-workspace :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @projects="accountCard?.showProjects()" @new-project="accountCard?.newProject()">
+  <AppShell cloud-workspace :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @cloud-navigate="navigate" @new-project="accountCard?.newProject()">
     <template #account>
       <section v-if="accountCard" aria-labelledby="web-account-heading">
         <h2 id="web-account-heading">{{ t('Зашифрованное рабочее пространство') }}</h2>

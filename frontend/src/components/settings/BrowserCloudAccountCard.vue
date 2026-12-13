@@ -170,6 +170,9 @@ const todaySymbols = computed(() => {
   return Number(total) / 1e6
 })
 const initialDocument = ref<string>()
+const initialStage = ref<string>()
+const projectOrigin = ref(false)
+const readerGeneration = ref(0)
 const search = ref('')
 const statusFilter = ref<ProjectStatus | 'all'>('all')
 const sort = ref<ProjectSort>('manual')
@@ -316,7 +319,7 @@ watch([selectedCloudProject, status, () => props.section], () => {
   }
 })
 
-const reader = ref<{ canLeave(): boolean; fromHub: boolean; focusBack(): void } | null>(null)
+const reader = ref<{ canLeave(): boolean; fromHub: boolean; selectedStage: string | null; selectedDocument: string | null; focusBack(): void } | null>(null)
 // Desktop opens manuscripts under /projects, even when selected in the texts list.
 const projectResource = computed(() => props.section === 'texts' && !!selectedCloudProject.value
   || !!resourceKind.value && reader.value?.fromHub === false)
@@ -388,7 +391,31 @@ function selectProjectAction(action: ContextAction) {
   if (read) void openProject(id, undefined, { action: action.id, cursor: read.cursor })
 }
 watch([status, () => props.section, selectedCloudProject], () => { projectContext.value = null })
+function locationInSection() {
+  const id = selectedCloudProject.value
+  if (!id) return null
+  return { id, stage: reader.value?.selectedStage ?? undefined,
+    document: props.section === 'texts' ? reader.value?.selectedDocument ?? initialDocument.value : undefined }
+}
+
+// Called only after the router has accepted the unsaved-changes guard.
+async function restoreSection(location: ReturnType<typeof locationInSection>, fromProject: boolean) {
+  if (status.value !== 'unlocked') return
+  const target = location && cloudProjects.value?.cloud_project_ids.includes(location.id) ? location : null
+  if (!target) return closeProject()
+  initialAction.value = undefined
+  initialDocument.value = target.document
+  initialStage.value = target.stage
+  projectOrigin.value = fromProject
+  readerGeneration.value++
+  selectedCloudProject.value = target.id
+  await nextTick()
+  reader.value?.focusBack?.()
+}
+
 async function openProject(id: string, documentId?: string, action?: { action: string; cursor: number }): Promise<void> {
+  projectOrigin.value = false
+  initialStage.value = undefined
   initialAction.value = action
   initialDocument.value = documentId
   selectedCloudProject.value = id
@@ -398,10 +425,15 @@ async function openProject(id: string, documentId?: string, action?: { action: s
 }
 
 async function showProjects(): Promise<void> {
+  if (canLeave()) await closeProject()
+}
+async function closeProject() {
   const id = selectedCloudProject.value
-  if (!id || !canLeave()) return
+  if (!id) return
   initialDocument.value = undefined
   selectedCloudProject.value = null
+  initialStage.value = undefined
+  projectOrigin.value = false
   await nextTick()
   if (cloudCatalogController && cloudProjectMetadata.value[id]?.nativeMetadataHead && !cloudProjectMetadata.value[id]?.planHead)
     void loadCloudProjectMetadata([id], cloudCatalogController, cloudCatalogGeneration)
@@ -414,7 +446,7 @@ async function newProject() {
   cloudCreateError.value = null
   planOpen.value = true
 }
-defineExpose({ busy, error, lock, logout, newProject, showProjects, canLeave, globalStreak, projectResource })
+defineExpose({ busy, error, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource })
 const cloudCatalogOpen = ref(false)
 const cloudCatalogBusy = ref(false)
 const cloudCatalogError = ref<string | null>(null)
@@ -445,6 +477,8 @@ function clearCloudCatalog(): void {
   catalogFailure.value = false
   initialDocument.value = undefined
   selectedCloudProject.value = null
+  initialStage.value = undefined
+  projectOrigin.value = false
   cloudCatalogGeneration += 1
   cloudCatalogController?.abort()
   cloudCatalogController = null
@@ -494,6 +528,8 @@ async function loadCloudProjectMetadata(ids: string[], controller: AbortControll
 async function loadCloudCatalog(): Promise<void> {
   initialDocument.value = undefined
   selectedCloudProject.value = null
+  initialStage.value = undefined
+  projectOrigin.value = false
   cloudCatalogController?.abort()
   const controller = new AbortController(), generation = ++cloudCatalogGeneration
   cloudCatalogController = controller
@@ -844,7 +880,7 @@ watch(status, next => {
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
       <section v-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
-        <BrowserCloudProjectRead @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-action="initialAction" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
+        <BrowserCloudProjectRead @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-action="initialAction" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />

@@ -563,7 +563,7 @@ try {
     await panel.getByTestId('start-game').click()
     await panel.getByTestId('cloud-game-coins').waitFor()
     await page.locator('a[href="/cloud"]:visible').first().click()
-    await open(card, id)
+    await card.locator(`[data-project-id="${id}"] [data-testid="cloud-project-back"]`).waitFor()
     const record = async (value, count, credits) => {
       await panel.locator('#progress-new-total').fill(value)
       const pending = page.waitForRequest('**/workspace/push?*')
@@ -618,7 +618,7 @@ try {
     await panel.getByTestId('start-game').click()
     await panel.getByTestId('cloud-game-coins').waitFor()
     await page.locator('a[href="/cloud"]:visible').first().click()
-    await open(card, id)
+    await card.locator(`[data-project-id="${id}"] [data-testid="cloud-project-back"]`).waitFor()
     await panel.locator('#progress-new-total').fill('2000')
     await panel.locator('.progress-entry-form button[type=submit]').click()
     await panel.locator('.history-table tbody tr').waitFor()
@@ -799,7 +799,8 @@ try {
     await panel.getByRole('tabpanel').locator('.character-quick-stats').waitFor()
     await panel.locator('[data-game-tab="inventory"][aria-selected="true"]').waitFor()
     await page.locator('a[href="/cloud"]:visible').first().click()
-    panel = await open(card, id)
+    await panel.locator('[data-testid="cloud-project-back"]').waitFor()
+    assert.equal(await panel.getAttribute('data-project-id'), id)
     const recordText = async total => {
       await panel.locator('[data-panel="texts"]').click()
       if (total === 21) {
@@ -1042,6 +1043,9 @@ try {
       await panel.getByTestId('game-empty').waitFor()
       assert.equal(await panel.getByTestId('cloud-project-metadata').count(), 0)
       await page.locator('a[href="/cloud"]:visible').first().click()
+      await panel.getByTestId('cloud-project-back').waitFor()
+      assert.equal(await panel.getAttribute('data-project-id'), id)
+      await page.locator('a[href="/cloud"]:visible').first().click()
       await open(card, secondId)
       await card.getByTestId('cloud-project-metadata').getByRole('heading', { name: secondName }).waitFor()
       await card.getByTestId('cloud-project-metadata').locator('.progress-hero strong').filter({ hasText: /65[\s,.]?432/ }).waitFor()
@@ -1182,7 +1186,13 @@ try {
       } else {
         if (section === 'maps') await mapFrame(card).locator('me-tpc').first().waitFor()
         else await card.locator('.new-note-button').waitFor()
-        await card.locator('.notes-back-link').click()
+        await goTo('help')
+        await page.locator('.help-article').waitFor()
+        await goTo(section)
+        await card.locator('.notes-back-link').waitFor()
+        assert.equal(await card.getByTestId('cloud-project-read').getAttribute('data-project-id'), secondId)
+        await goTo(section)
+        await rows.nth(1).waitFor()
       }
     }
     await goTo('help')
@@ -1193,6 +1203,8 @@ try {
     assert.match(await page.locator('.help-article').innerText(), /Shift/)
     await goTo('settings')
     assert.equal(await page.locator('#settings-theme').inputValue(), 'dark')
+    await page.locator('a.navigation-link[href="/cloud"]').click()
+    await card.getByTestId('cloud-project-metadata').getByRole('heading', { name: 'First revision' }).waitFor()
     await page.locator('a.navigation-link[href="/cloud"]').click()
     await card.getByTestId('server-cloud-project-catalog').waitFor()
     const boxes = await card.locator('.project-card').evaluateAll(cards => cards.map(c => c.getBoundingClientRect()))

@@ -39,7 +39,7 @@ import type { GameState } from '@/types/game'
 const CloudSettings = defineAsyncComponent(() => import('@/pages/SettingsPage.vue'))
 const cloudSettings = inject(webSettingsKey,null)
 const props = defineProps<{ cloudWorkspace?: boolean; locked?: boolean; projectResource?: boolean; cloudStreak?: GlobalStreakSummary | null }>()
-const emit = defineEmits<{ projects: []; newProject: [] }>()
+const emit = defineEmits<{ cloudNavigate: [home: string]; newProject: [] }>()
 const { online } = useNetworkStatus()
 const route = useRoute()
 const router = useRouter()
@@ -182,11 +182,15 @@ watch(() => route.fullPath, (path) => {
   } catch { /* optional */ }
 }, { immediate: true })
 
+function cloudNavigation(event: MouseEvent, home: string) {
+  if (!props.cloudWorkspace || props.locked || event.defaultPrevented || event.button !== 0 ||
+    event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  emit('cloudNavigate', home)
+}
+
 function returnToSectionHome(event: MouseEvent, home: string): void {
-  if (props.cloudWorkspace) {
-    if (home === '/cloud' || home === '/cloud?section=notes' || home === '/cloud?section=maps' || home === '/cloud?section=texts' || (route.fullPath === home && home !== '/cloud?section=game')) emit('projects')
-    return
-  }
+  if (props.cloudWorkspace) return
   const currentPath = route.fullPath.split(/[?#]/, 1)[0] ?? ''
   if (currentPath !== home && !currentPath.startsWith(`${home}/`)) return
 
@@ -214,7 +218,8 @@ function handleShortcut(event: KeyboardEvent): void {
   if (!modified && key !== 'delete') return
   if (modified && key === 'h' && !event.shiftKey) {
     event.preventDefault()
-    void router.push(props.cloudWorkspace ? '/cloud?section=help' : { name: 'help' })
+    if (props.cloudWorkspace) emit('cloudNavigate', '/cloud?section=help')
+    else void router.push({ name: 'help' })
     return
   }
   if (modified && key === 'n') {
@@ -401,7 +406,7 @@ watchEffect(() => {
   <div ref="appShell" class="app-shell" :class="{ 'app-shell--sidebar-collapsed': sidebarCollapsed, 'app-shell--cloud': cloudWorkspace, 'app-shell--locked': locked }">
     <aside v-if="!locked" class="sidebar" :aria-label="t('Основная навигация')">
       <div class="sidebar-header">
-        <RouterLink class="brand" :to="cloudWorkspace ? '/cloud' : '/projects'" :aria-label="`worta · ${t('Проекты')}`" @click="cloudWorkspace && returnToSectionHome($event, '/cloud')">
+        <RouterLink class="brand" :to="cloudWorkspace ? '/cloud' : '/projects'" :aria-label="`worta · ${t('Проекты')}`" @click.capture="cloudNavigation($event, '/cloud')">
           <img class="brand-mark" :src="appIcon" alt="" />
           <span>
             <strong>worta</strong>
@@ -447,6 +452,7 @@ watchEffect(() => {
           :class="{ 'router-link-active': cloudWorkspace && activeCloudPath === item.to }"
           :aria-label="t(item.label)"
           :title="sidebarCollapsed ? t(item.label) : undefined"
+          @click.capture="cloudNavigation($event, item.home)"
           @click="returnToSectionHome($event, item.home)"
         >
           <IonIcon :icon="item.icon" aria-hidden="true" />
@@ -511,7 +517,7 @@ watchEffect(() => {
         :aria-current-value="cloudWorkspace && activeCloudPath !== item.to ? 'false' : 'page'"
         :class="{ 'router-link-active': cloudWorkspace && activeCloudPath === item.to }"
         :aria-label="t(item.label)"
-        @click="cloudWorkspace && returnToSectionHome($event, item.home)"
+        @click.capture="cloudNavigation($event, item.home)"
       >
         <IonIcon :icon="item.icon" aria-hidden="true" />
         <span>{{ t(item.mobileLabel) }}</span>
