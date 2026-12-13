@@ -26,19 +26,27 @@ case "$MODE" in
   "") ;;
   --data-dir)
     if [ "$#" -ne 2 ] || [ -z "${2:-}" ]; then
-      echo "Использование: $0 [--fresh|--staging|--legacy|--clean|--data-dir PATH|--check]"
+      echo "Использование: $0 [--fresh|--staging [--data-dir PATH]|--legacy|--clean|--data-dir PATH|--check]"
       exit 2
     fi
     DATA_ROOT="$2"
     ;;
-  --fresh|--staging|--legacy|--clean|--check)
+  --staging)
+    if [ "$#" -eq 3 ] && [ "$2" = "--data-dir" ] && [ -n "$3" ]; then
+      DATA_ROOT="$3"
+    elif [ "$#" -ne 1 ]; then
+      echo "Использование: $0 --staging [--data-dir PATH]" >&2
+      exit 2
+    fi
+    ;;
+  --fresh|--legacy|--clean|--check)
     if [ "$#" -ne 1 ]; then
-      echo "Использование: $0 [--fresh|--staging|--legacy|--clean|--data-dir PATH|--check]"
+      echo "Использование: $0 [--fresh|--staging [--data-dir PATH]|--legacy|--clean|--data-dir PATH|--check]"
       exit 2
     fi
     ;;
   *)
-    echo "Использование: $0 [--fresh|--staging|--legacy|--clean|--data-dir PATH|--check]"
+    echo "Использование: $0 [--fresh|--staging [--data-dir PATH]|--legacy|--clean|--data-dir PATH|--check]"
     exit 2
     ;;
 esac
@@ -134,10 +142,14 @@ if [ "$MODE" = "--clean" ]; then
   exit 0
 fi
 
-if [ "$MODE" != "--check" ] && lsof -nP -iTCP:5173 -sTCP:LISTEN >/dev/null 2>&1; then
-  PORT_PID="$(lsof -nP -iTCP:5173 -sTCP:LISTEN -t | head -n 1)"
+DEV_PORT=5173
+if [ "$MODE" = "--staging" ]; then
+  DEV_PORT=5174
+fi
+if [ "$MODE" != "--check" ] && lsof -nP -iTCP:"$DEV_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  PORT_PID="$(lsof -nP -iTCP:"$DEV_PORT" -sTCP:LISTEN -t | head -n 1)"
   PORT_COMMAND="$(ps -p "$PORT_PID" -o command= 2>/dev/null || true)"
-  echo "Порт 5173 уже занят процессом из другого запуска: ${PORT_COMMAND:-PID $PORT_PID}." >&2
+  echo "Порт $DEV_PORT уже занят процессом из другого запуска: ${PORT_COMMAND:-PID $PORT_PID}." >&2
   echo "Остановите старый Tauri/Vite и повторите запуск из $ROOT_DIR." >&2
   exit 1
 fi
@@ -190,14 +202,19 @@ TAURI_OVERRIDE=()
 if [ "$MODE" = "--staging" ]; then
   export WORTA_DESKTOP_STAGING=1
   export VITE_API_BASE_URL=''
-  TAURI_OVERRIDE=(--config "$(node -e '
+  TAURI_OVERRIDE=(--no-watch --config "$(node -e '
     const { app } = require(process.argv[1]);
     console.log(JSON.stringify({
       identifier: "app.nfprogress.tracker.staging",
-      build: { beforeDevCommand: "npm run dev -- --strictPort" },
-      app: { windows: app.windows.map(window => ({ ...window, incognito: true })) },
+      build: {
+        beforeDevCommand: "npm run dev -- --strictPort --port " + process.argv[2],
+        devUrl: "http://127.0.0.1:" + process.argv[2],
+      },
+      app: { windows: app.windows.map(window => ({
+        ...window, title: "worta staging — " + process.argv[3], incognito: true,
+      })) },
     }));
-  ' "$TAURI_CONFIG")")
+  ' "$TAURI_CONFIG" "$DEV_PORT" "$(basename -- "$DATA_ROOT")")")
 fi
 # Для обычной разработки incremental-артефакты и debug-символы не нужны:
 # они со временем раздувают target на несколько гигабайт.

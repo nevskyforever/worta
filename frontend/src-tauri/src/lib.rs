@@ -22,6 +22,7 @@ mod daily_goals;
 mod diagnostics;
 mod document_codec;
 mod document_sync;
+mod cloud_credentials;
 mod documents;
 mod frame_compression;
 mod game;
@@ -288,6 +289,11 @@ fn resolve_external_binding(
 #[tauri::command]
 fn poll_external_binding(scope: documents::DocumentScope) -> Result<serde_json::Value, String> {
     documents::poll_external_binding(scope)
+}
+
+#[tauri::command]
+fn create_and_bind_word(command: documents::DocumentFileCommand) -> Result<serde_json::Value, String> {
+    documents::create_and_bind_word(command)
 }
 
 #[tauri::command]
@@ -7735,6 +7741,7 @@ pub fn run() {
             record_document_progress,
             rename_document,
             delete_document,
+            create_and_bind_word,
             bind_document_file,
             resolve_external_binding,
             poll_external_binding,
@@ -7760,6 +7767,9 @@ pub fn run() {
             game_notifications,
             mark_game_notification_read,
             mark_all_game_notifications_read,
+            cloud_credentials::read_cloud_credential,
+            cloud_credentials::write_cloud_credential,
+            cloud_credentials::clear_cloud_credential,
             append_diagnostics,
             diagnostic_stats,
             diagnostic_text,

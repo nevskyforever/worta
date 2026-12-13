@@ -5,7 +5,7 @@ import {useLocaleStore} from '@/stores/locale'
 import type {ProgressOwnerView,ProgressDecision,ProgressChain} from '@/cloud/progressSyncRuntime'
 import {progressMicros} from '@/cloud/progressCodec'
 import FriendlyStatus from './FriendlyStatus.vue'
-const props=defineProps<{projectId:string}>(),cloud=useCloudSessionStore(),t=useLocaleStore().translate
+const props=defineProps<{projectId:string, resolutionOnly?:boolean}>(),cloud=useCloudSessionStore(),t=useLocaleStore().translate
 const pending=ref(false),error=ref<string|null>(null),selected=ref<Record<string,string>>({}),targets=ref<Record<string,string>>({}),corrected=ref<Record<string,string>>({})
 const view=computed(()=>cloud.progressAuthority[props.projectId])
 async function run(action:()=>Promise<void>){pending.value=true;error.value=null;try{await action()}catch(e){error.value=e instanceof Error?e.message:String(e)}finally{pending.value=false}}
@@ -23,34 +23,34 @@ async function decide(owner:ProgressOwnerView,operation:ProgressDecision['operat
 <template>
  <section class="progress-authority">
   <h4>{{t('Синхронизация истории прогресса')}}</h4>
-  <p>{{t('Записи сохраняют действия и предыдущее значение. Одновременный прогресс на двух устройствах не складывается автоматически.')}}</p>
-  <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="run(()=>cloud.inspectProgress(projectId))">{{t('Проверить состояние')}}</button>
-  <button class="nf-button" :disabled="pending||cloud.busy" @click="run(()=>cloud.beginProgress(projectId))">{{t('Опубликовать прогресс')}}</button>
-  <article v-for="owner in view?.owners||[]" :key="owner.entity_id">
+  <p v-if="!props.resolutionOnly">{{t('Записи сохраняют действия и предыдущее значение. Одновременный прогресс на двух устройствах не складывается автоматически.')}}</p>
+  <button v-if="!props.resolutionOnly" class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending||cloud.busy" @click="run(()=>cloud.inspectProgress(projectId))">{{t('Проверить состояние')}}</button>
+  <button v-if="!props.resolutionOnly" class="nf-button" :disabled="cloud.synchronizing || pending||cloud.busy" @click="run(()=>cloud.beginProgress(projectId))">{{t('Опубликовать прогресс')}}</button>
+  <article v-for="owner in (view?.owners ?? []).filter(item => !props.resolutionOnly || item.state === 'conflict')" :key="owner.entity_id">
    <h5>{{owner.stage_id?t('Прогресс этапа'):t('Прогресс проекта')}}</h5>
-   <FriendlyStatus :code="owner.blocker||owner.state" domain="catalog" subsystem="sync" />
+   <FriendlyStatus v-if="!props.resolutionOnly" :code="owner.blocker||owner.state" domain="catalog" subsystem="sync" />
    <template v-if="owner.versions.length">
     <label>{{t('Выберите историю')}}<select :value="selected[owner.entity_id]||owner.versions[0]?.event_id" @change="selected[owner.entity_id]=($event.target as HTMLSelectElement).value"><option v-for="(v,index) in owner.versions" :key="v.event_id" :value="v.event_id">{{t('Сохранённая версия')}} {{index+1}} — {{total(v.chain)}} {{t('символов')}}</option></select></label>
     <ol><li v-for="f in chosen(owner)?.chain.entries||[]" :key="f.entry_id">{{f.writing_day}}: {{f.delta}} → {{f.new_total}} {{t('символов')}}</li></ol>
     <template v-if="owner.state==='conflict'">
-     <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy||!localChain(owner)" @click="keepLocal(owner)">{{t('Оставить историю этого устройства')}}</button>
+     <button class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending||cloud.busy||!localChain(owner)" @click="keepLocal(owner)">{{t('Оставить историю этого устройства')}}</button>
      <p>{{t('Истории прогресса разошлись. Выберите одну или явно перенесите действия из другой истории.')}}</p>
-     <button class="nf-button" :disabled="pending||cloud.busy" @click="decide(owner,'select')">{{t('Оставить выбранную историю')}}</button>
+     <button class="nf-button" :disabled="cloud.synchronizing || pending||cloud.busy" @click="decide(owner,'select')">{{t('Оставить выбранную историю')}}</button>
      <ol><li v-for="id in actions(owner)" :key="id">{{owner.versions.flatMap(v=>v.chain.entries).find(f=>f.entry_id===id)?.writing_day}}: {{owner.versions.flatMap(v=>v.chain.entries).find(f=>f.entry_id===id)?.delta}} {{t('символов')}}</li></ol>
      <p v-if="owner.versions.length>2">{{t('Сначала выберите историю. Перенос действий доступен для двух веток.')}}</p>
      <p>{{t('Результат переноса действий')}}: {{rebaseTotal(owner)}} {{t('символов')}}</p>
-     <button class="nf-button" :disabled="pending||cloud.busy||!actions(owner).length" @click="decide(owner,'rebase')">{{t('Перенести действия на выбранную историю')}}</button>
+     <button class="nf-button" :disabled="cloud.synchronizing || pending||cloud.busy||!actions(owner).length" @click="decide(owner,'rebase')">{{t('Перенести действия на выбранную историю')}}</button>
     </template>
-    <template v-if="owner.state==='active'">
+    <template v-if="!props.resolutionOnly && owner.state==='active'">
      <label>{{t('Историческая запись')}}<select v-model="targets[owner.entity_id]"><option v-for="f in chosen(owner)?.chain.entries||[]" :key="f.entry_id" :value="f.entry_id">{{f.writing_day}}: {{f.delta}} → {{f.new_total}}</option></select></label>
      <p>{{t('Последующие действия будут перенесены явно. Оригинальная история останется сохранённой.')}}</p>
-     <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy||!targets[owner.entity_id]" @click="decide(owner,'tombstone')">{{t('Удалить запись и перенести последующие действия')}}</button>
+     <button class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending||cloud.busy||!targets[owner.entity_id]" @click="decide(owner,'tombstone')">{{t('Удалить запись и перенести последующие действия')}}</button>
      <label>{{t('Исправленная прибавка в символах')}}<input v-model="corrected[owner.entity_id]" inputmode="decimal"></label>
-     <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy||!targets[owner.entity_id]" @click="decide(owner,'correct')">{{t('Исправить запись и перенести последующие действия')}}</button>
+     <button class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending||cloud.busy||!targets[owner.entity_id]" @click="decide(owner,'correct')">{{t('Исправить запись и перенести последующие действия')}}</button>
     </template>
    </template>
   </article>
-  <FriendlyStatus v-if="error" :code="error" subsystem="sync" />
+  <FriendlyStatus v-if="!props.resolutionOnly && error" :code="error" subsystem="sync" />
  </section>
 </template>
 <style scoped>.progress-authority,article{display:grid;gap:.5rem}h4,h5,p{margin:0}select,input{max-width:100%}ol{max-height:20rem;overflow:auto}</style>

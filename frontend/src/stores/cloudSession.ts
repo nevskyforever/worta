@@ -18,7 +18,8 @@ import { computed, ref } from 'vue'
 import type { CurrentUserCryptoRecord } from '@/api/accountCrypto'
 import { ApiError } from '@/api/client'
 import { projectsApi } from '@/api/projects'
-import { StaleAuthContextError } from '@/auth/userAuth'
+import { KeyNotProvisionedError } from '@/auth/keyContext'
+import { AuthenticationRequiredError, StaleAuthContextError } from '@/auth/userAuth'
 import {
   AccountCryptoAlreadyProvisionedError,
   AccountCryptoProvisioningConflictError,
@@ -32,6 +33,7 @@ import {
   type CloudRegistryReconciliation,
 } from '@/cloud/projectBootstrap'
 import { NoteSyncRuntime, type NoteSyncRuntimeUnlockResult } from '@/cloud/noteSyncRuntime'
+import { desktopCloudCredentials, type DesktopCloudCredential, type DesktopCloudCredentials, type DesktopCloudKey } from '@/cloud/desktopCloudCredentials'
 import { isSyncNetworkFailure } from '@/cloud/syncNetworkFailure'
 import type { NoteSyncProductionResult } from '@/cloud/noteSyncTransportRouter'
 import type { MetadataAuthorityView, MetadataDecisionKind, MetadataMigrationStatus } from '@/infrastructure/sqlite/projectMetadataMigrationRepository'
@@ -84,6 +86,7 @@ interface LocalProjectSummary {
 }
 
 export interface CloudSessionRuntime {
+  readonly credentials?: DesktopCloudCredentials
   gameAuthority?():Promise<GameAuthorityView>
   beginGameMigration?():Promise<GameAuthorityView>
   chooseGameHistory?(decision:GameDecision):Promise<void>
@@ -93,12 +96,17 @@ export interface CloudSessionRuntime {
   beginProgressMigration?(projectId:string):Promise<ProgressAuthorityView>
   chooseProgressHistory?(decision:ProgressDecision):Promise<string>
 
-  login(username: string, password: string): Promise<{ context: { username: string } }>
+  login(username: string, password: string, rememberDesktop?: boolean): Promise<{ context: { username: string, userId?: string } }>
+  restoreSession?(accountId: string, refreshToken: string): ReturnType<CloudSessionRuntime['login']>
+  rememberedSession?(provisioned: boolean): DesktopCloudCredential
+  rememberedKey?(): Promise<DesktopCloudKey>
+  unlockRemembered?(key: DesktopCloudKey): Promise<NoteSyncRuntimeUnlockResult>
   cryptoRecord(): Promise<CurrentUserCryptoRecord>
   beginCryptoProvisioning(encryptionPassword: string): Promise<PendingAccountCryptoProvisioning>
   submitCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord>
   reconcileCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord | null>
   unlock(passphrase: string): Promise<NoteSyncRuntimeUnlockResult>
+  localProjectBindings?(account: string): Promise<readonly CloudProjectBootstrapRecord[]>
   reconcileProjects(): Promise<CloudRegistryReconciliation>
   preflightLocalProject(projectId: string): Promise<Array<{ note_id: string, code: string }>>
   bootstrapLocalProject(projectId: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress>
@@ -140,14 +148,18 @@ export interface CloudSessionRuntime {
   dispose(): Promise<void>
 }
 
-let runtimeFactory: () => CloudSessionRuntime = () => new NoteSyncRuntime()
+function createDesktopRuntime(): CloudSessionRuntime {
+  return Object.assign(new NoteSyncRuntime(), { credentials: desktopCloudCredentials })
+}
+
+let runtimeFactory: () => CloudSessionRuntime = createDesktopRuntime
 let projectLoader: () => Promise<LocalProjectSummary[]> = async () => (
   (await projectsApi.list({})).map(project => ({ id: project.id, name: project.name }))
 )
 
 /** Test-only injection; production continues to construct the single runtime directly. */
 export function configureCloudSessionRuntimeFactoryForTests(factory: (() => CloudSessionRuntime) | null): void {
-  runtimeFactory = factory ?? (() => new NoteSyncRuntime())
+  runtimeFactory = factory ?? createDesktopRuntime
 }
 
 /** Test-only injection for the existing platform project reader. */
@@ -169,11 +181,23 @@ function safeErrorMessage(error: unknown): string {
   return 'Операция облачной синхронизации не завершена. Повторите её после проверки подключения.'
 }
 
+const readerGateCodes = [
+  'document_readers_not_ready',
+  'content_note_readers_not_ready',
+  'map_readers_not_ready',
+  'progress_readers_not_ready',
+  'game_readers_not_ready',
+] as const
+
+function readerGateCode(codes: readonly string[]): string | undefined {
+  return readerGateCodes.find(code => codes.includes(code))
+}
+
 function safeBootstrapReason(code: string): string { return presentStatus('error', code).description }
 function safeRegistryReason(code: string): string { return presentStatus('error', code).description }
 
 function isAuthenticationFailure(error: unknown): boolean {
-  return (error instanceof ApiError && error.status === 401) || error instanceof StaleAuthContextError
+  return (error instanceof ApiError && error.status === 401) || error instanceof StaleAuthContextError || error instanceof AuthenticationRequiredError
 }
 
 function statusForRecord(record: CloudProjectBootstrapRecord): CloudProjectUiStatus {
@@ -194,6 +218,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   let syncFlight: { readonly epoch: number, readonly promise: Promise<void> } | null = null
   let projectFlight: { readonly epoch: number, readonly promise: Promise<void> } | null = null
   let unlockFlight: { readonly epoch: number, readonly promise: Promise<void> } | null = null
+  let credentialQueue = Promise.resolve()
+  let savedSession: DesktopCloudCredential | null = null
+  let validatedSession = false
   let unlocked = false
   let lifecycleEpoch = 0
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null
@@ -214,6 +241,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const hasRemainingWork = ref(false)
   const lastCycleAt = ref<string | null>(null)
   const busy = ref(false)
+  const synchronizing = ref(false)
   const projects = ref<CloudProjectView[]>([])
   const metadataTransportMode = ref<1 | 2 | 3 | null>(null)
   const catalogAuthority=ref<CatalogView|null>(null)
@@ -225,6 +253,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const authenticated = computed(() => username.value !== null)
 
   function resetVisibleSession(): void {
+    savedSession = null
+    validatedSession = false
     unlocked = false
     pendingNoteProjects.clear()
     readyNoteProjects.clear()
@@ -291,6 +321,16 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     errorCode.value = technicalCode(error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown_error')
     hasRemainingWork.value = false
     if (isAuthenticationFailure(error)) {
+      if (savedSession) {
+        // An expired short-lived access token does not prove that the saved
+        // Desktop grant was revoked. The next sync checks the grant itself.
+        validatedSession = false
+        unlocked = false
+        stopRecovery()
+        status.value = savedSession.key ? 'retryable_error' : savedSession.provisioned ? 'key_locked' : 'provisioning'
+        errorMessage.value = 'Не удалось связаться с сервером. Можно безопасно повторить операцию.'
+        return
+      }
       lifecycleEpoch += 1
       stopRecovery()
       clearPending()
@@ -303,6 +343,76 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       || error instanceof CloudProjectBootstrapBlockedError ? 'blocked' : 'retryable_error'
   }
 
+  function useVault<T>(
+    credentials: DesktopCloudCredentials,
+    operation: (vault: DesktopCloudCredentials) => Promise<T>,
+  ): Promise<T | undefined> {
+    // Order writes and clears even if sign-out or lock races an in-flight save.
+    const result = credentialQueue.then(() => operation(credentials)).catch(() => {
+      diagnostics.record('encryption', 'credential_storage', 'failed', undefined,
+        { error_code: 'cloud_credentials_unavailable' }, 'warning')
+      return undefined
+    })
+    credentialQueue = result.then(() => undefined)
+    return result
+  }
+
+  async function restoreCredentials(credentials: DesktopCloudCredentials): Promise<void> {
+    const epoch = lifecycleEpoch
+    busy.value = true
+    try {
+      const saved = await useVault(credentials, vault => vault.read())
+      if (!saved || !current(epoch)) return
+      savedSession = saved
+      username.value = saved.username
+      hasProvisionedKey.value = saved.provisioned
+      status.value = saved.key ? 'ready' : saved.provisioned ? 'key_locked' : 'provisioning'
+      if (saved.key) {
+        try {
+          const local = await requireRuntime().localProjectBindings?.(saved.account) ?? []
+          if (!current(epoch)) return
+          await applyRegistry({
+            readyForCycle: false, readyForNormalCycle: false, reasons: [], local, remote: [], currentCursor: 0,
+          }, epoch, false)
+        } catch (error) {
+          diagnostics.record('projects', 'project_import', 'failed', undefined, safeError(error), 'warning')
+        }
+      }
+    } finally {
+      if (current(epoch)) busy.value = false
+    }
+  }
+
+  async function saveSession(epoch: number, session: DesktopCloudCredential): Promise<void> {
+    const credentials = requireRuntime().credentials
+    if (!credentials || !current(epoch)) return
+    savedSession = session
+    await useVault(credentials, vault => vault.write(session))
+  }
+
+  async function reconnectSavedSession(epoch: number): Promise<void> {
+    const activeRuntime = requireRuntime()
+    const saved = savedSession
+    if (!saved || !activeRuntime.restoreSession) return
+    try {
+      const result = await activeRuntime.restoreSession(saved.account, saved.refresh_token)
+      if (!current(epoch)) return
+      validatedSession = true
+      username.value = result.context.username
+      const rotated = activeRuntime.rememberedSession?.(saved.provisioned)
+      if (rotated) await saveSession(epoch, { ...rotated, key: saved.key })
+    } catch (error) {
+      if (current(epoch)) {
+        validatedSession = false
+        if (error instanceof ApiError && error.status === 401 && activeRuntime.credentials) {
+          savedSession = null
+          await useVault(activeRuntime.credentials, vault => vault.clear())
+        }
+      }
+      throw error
+    }
+  }
+
   function initialize(): void {
     if (currentPlatform() !== 'tauri' || !desktopCloudEnabled()) {
       supported.value = false
@@ -310,38 +420,51 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       return
     }
     supported.value = true
-    if (runtime === null) runtime = runtimeFactory()
+    const starting = runtime === null
+    if (starting) runtime = runtimeFactory()
     if (noteListener === null) {
       noteListener = Promise.resolve().then(() => onLocalNoteWrite(queueNoteSync))
       // Login awaits registration and reports failures through the existing status.
       void noteListener.catch(() => undefined)
     }
     if (status.value === 'unavailable') status.value = 'logged_out'
+    if (starting && runtime?.credentials) void restoreCredentials(runtime.credentials)
   }
 
-  async function login(accountUsername: string, accountPassword: string): Promise<void> {
+  async function login(account: string, password: string): Promise<void> {
     const activeRuntime = requireRuntime()
     const epoch = ++lifecycleEpoch
     stopRecovery()
-    unlocked = false
-    pendingNoteProjects.clear()
+    resetVisibleSession()
     busy.value = true
-    errorMessage.value = null
     clearPending()
-    projects.value = []
     try {
       if (noteListener) await noteListener
       if (!current(epoch)) return
-      const result = await activeRuntime.login(accountUsername, accountPassword)
+      const result = activeRuntime.credentials
+        ? await activeRuntime.login(account, password, true)
+        : await activeRuntime.login(account, password)
       if (!current(epoch)) return
-      username.value = result.context.username
+      validatedSession = true
       const record = await activeRuntime.cryptoRecord()
       if (!current(epoch)) return
+      username.value = result.context.username
       hasProvisionedKey.value = record.provisioned
       status.value = record.provisioned ? 'key_locked' : 'provisioning'
+      if (activeRuntime.credentials) {
+        const session = activeRuntime.rememberedSession?.(record.provisioned)
+        if (session) await saveSession(epoch, session)
+      }
     } catch (error) {
-      setFailure(error, epoch)
-      throw error
+      if (current(epoch)) {
+        resetVisibleSession()
+        status.value = 'logged_out'
+        errorMessage.value = error instanceof ApiError && error.status === 0
+          ? safeErrorMessage(error)
+          : 'Не удалось войти.'
+        diagnostics.record('encryption', 'credential_storage', 'failed', undefined, safeError(error), 'warning')
+        throw error
+      }
     } finally {
       if (current(epoch)) busy.value = false
     }
@@ -354,6 +477,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     busy.value = true
     errorMessage.value = null
     try {
+      if (!validatedSession) await reconnectSavedSession(epoch)
+      if (!current(epoch)) throw new StaleAuthContextError()
       const prepared = await activeRuntime.beginCryptoProvisioning(encryptionPassword)
       if (!current(epoch)) {
         prepared.dispose()
@@ -425,7 +550,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     blockedEvents.value = result.blocked.map(() => 'Есть зашифрованное событие, требующее отдельного безопасного решения.')
     hasRemainingWork.value = result.hasRemainingWork
     lastCycleAt.value = new Date().toISOString()
-    if (result.blocked.length > 0) status.value = 'blocked'
+    const gate = readerGateCode([...result.blocked, ...result.errors.map(error => error.code)])
+    if (gate) errorMessage.value = presentStatus('error', gate).description
+    if (result.blocked.length > 0 || gate) status.value = 'blocked'
     else if (result.errors.length > 0) status.value = 'retryable_error'
     else if (result.hasRemainingWork) status.value = 'remaining_work'
     else status.value = 'completed'
@@ -465,8 +592,12 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           for (const error of result.errors.slice(0, 8)) diagnostics.record('sync', 'sync_cycle', 'failed', correlation, safeError(error), 'error')
           return result
         }, correlation)
-        if (current(epoch)) await refreshProjects()
-        if (current(epoch) && result.transport_version === 3) {
+        const networkInterrupted = result.blocked.length === 0 && result.errors.length > 0
+          && result.errors.every(error => error.code === 'network_error' || error.code === 'request_timeout')
+        const requestTimedOut = result.errors.some(error => error.code === 'request_timeout')
+        const connectionAvailable = !networkInterrupted && !requestTimedOut
+        if (current(epoch) && connectionAvailable) await refreshProjects()
+        if (current(epoch) && connectionAvailable && result.transport_version === 3) {
           const gameChanged=(result.cycle.gameApply?.applied??0)+(result.cycle.gameApply?.conflicts??0)
           // A local deferred mutation can block authority without creating any
           // Game inbox event. Refresh an inspected view even in an idle cycle.
@@ -482,13 +613,15 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
         applyCycle(result, epoch)
         if (current(epoch) && recoveryToken === recoveryGeneration) {
-          if (result.blocked.length === 0 && result.errors.length > 0
-            && result.errors.every(error => error.code === 'network_error')) {
+          if (networkInterrupted) {
             errorMessage.value = 'Не удалось связаться с сервером. Можно безопасно повторить операцию.'
             scheduleRecovery(epoch, recoveryToken)
           } else {
             stopRecovery()
           }
+        }
+        if (current(epoch) && synchronizing.value && requestTimedOut) {
+          throw new ApiError(0, 'request_timeout', 'Не удалось связаться с сервером. Можно безопасно повторить операцию.')
         }
       } catch (error) {
         setFailure(error, epoch)
@@ -513,12 +646,20 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     errorMessage.value = null
     let promise!: Promise<void>
     promise = (async () => { try {
-      const result = await diagnostics.run('encryption', 'unlock', () => requireRuntime().unlock(encryptionPassword))
+      if (!validatedSession) await reconnectSavedSession(epoch)
+      if (!current(epoch)) return
+      const activeRuntime = requireRuntime()
+      const result = await diagnostics.run('encryption', 'unlock', () => activeRuntime.unlock(encryptionPassword))
       if (!current(epoch)) return
       await applyRegistry(result.registry, epoch)
       if (!current(epoch)) return
       unlocked = true
       status.value = result.registry.readyForNormalCycle ? 'ready' : 'blocked'
+      if (savedSession && activeRuntime.rememberedKey) {
+        const key = await activeRuntime.rememberedKey()
+        if (current(epoch) && savedSession) await saveSession(epoch, { ...savedSession, provisioned: true, key })
+      }
+      if (!current(epoch)) return
       if (result.registry.readyForNormalCycle && result.registry.local.some(project => project.phase === 'ready')) {
         // The normal C21 cycle revalidates authentication, key lease and registry.
         // Its failure is presented by runCycle; do not hold the unlock UI open.
@@ -526,6 +667,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       }
     } catch (error) {
       setFailure(error, epoch)
+      if (current(epoch) && authenticated.value && !unlocked) status.value = 'key_locked'
       throw error
     } finally {
       if (unlockFlight?.promise === promise) unlockFlight = null
@@ -535,7 +677,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     return promise
   }
 
-  async function applyRegistry(registry: CloudRegistryReconciliation, epoch: number): Promise<void> {
+  async function applyRegistry(registry: CloudRegistryReconciliation, epoch: number, verified = true): Promise<void> {
     const localProjects = await projectLoader()
     if (!current(epoch)) return
     const localById = new Map(localProjects.map(project => [project.id, project]))
@@ -564,7 +706,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       }
       let issues: Array<{ note_id: string, code: string }> = []
       try {
-        issues = await requireRuntime().preflightLocalProject(project.id)
+        if (verified) issues = await requireRuntime().preflightLocalProject(project.id)
       } catch (error) {
         if (isAuthenticationFailure(error)) throw error
         issues = [{ note_id: '', code: 'invalid_note_payload' }]
@@ -593,6 +735,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     }
 
     projects.value = next.sort((left, right) => (left.name ?? left.projectId).localeCompare(right.name ?? right.projectId))
+    if (!verified) return
     readyNoteProjects.clear()
     for (const record of registry.local) if (record.phase === 'ready') readyNoteProjects.add(record.project_id)
     blockedEvents.value = [...new Set(registry.reasons.map(safeRegistryReason))]
@@ -720,6 +863,192 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     if (!hasProvisionedKey.value) throw new Error('Encryption provisioning is required before sync.')
     if (!unlocked || !authenticated.value) throw new Error('Cloud session must be unlocked before sync.')
     await diagnostics.run('sync', 'retry', () => runCycle(() => requireRuntime().retry(), correlation, requiredRecovery), correlation)
+  }
+
+  async function synchronizeCloud(
+    selectedProjectIds: readonly string[],
+    importNames: Readonly<Record<string, string>> = {},
+  ): Promise<void> {
+    const epoch = lifecycleEpoch
+    if ((!unlocked && !savedSession?.key) || !authenticated.value || busy.value || synchronizing.value
+      || syncFlight?.epoch === epoch || noteFlight?.epoch === epoch || projectFlight?.epoch === epoch) return
+    const activeRuntime = requireRuntime()
+    const stillUnlocked = () => current(epoch) && unlocked
+    let needsAttention = false
+    const readerBlockers = new Set<string>()
+    synchronizing.value = true
+
+    async function attempt(action: () => Promise<unknown>, gate?: string): Promise<void> {
+      if (!stillUnlocked() || (gate && readerBlockers.has(gate))) return
+      try {
+        await action()
+      } catch (error) {
+        if (isAuthenticationFailure(error) || isSyncNetworkFailure(error)) throw error
+        needsAttention = true
+        const context = safeError(error)
+        if (gate && context.error_code === gate) readerBlockers.add(gate)
+        diagnostics.record('sync', 'retry', 'failed', undefined, context, 'warning')
+      }
+    }
+
+    try {
+      if (savedSession?.key && activeRuntime.unlockRemembered) {
+        const key = savedSession.key
+        unlocked = false
+        await reconnectSavedSession(epoch)
+        if (!current(epoch)) return
+        try {
+          const result = await activeRuntime.unlockRemembered(key)
+          if (!current(epoch)) return
+          await applyRegistry(result.registry, epoch)
+          if (!current(epoch)) return
+          unlocked = true
+        } catch (error) {
+          if (error instanceof KeyNotProvisionedError && current(epoch) && savedSession) {
+            await saveSession(epoch, { ...savedSession, key: null })
+            if (current(epoch)) status.value = 'key_locked'
+            return
+          }
+          throw error
+        }
+      } else {
+        await refreshProjects()
+      }
+      const issues = projects.value.filter(project => project.status === 'unsupported')
+      needsAttention = issues.length > 0
+      for (const code of new Set([...blockedEventCodes.value, ...issues.map(project => project.reasonCode ?? 'unknown_error')])) {
+        diagnostics.record('sync', 'retry', 'blocker', undefined, { error_code: code }, 'warning')
+      }
+      for (const project of projects.value) {
+        if (project.status === 'import_available') {
+          await attempt(() => importProject(project.projectId, importNames[project.projectId] ?? ''))
+        } else if (project.status === 'paused' && selectedProjectIds.includes(project.projectId)) {
+          await attempt(() => resumeProject(project.projectId))
+        } else if (project.mode !== null && project.status !== 'initial_sync_completed'
+          && project.status !== 'paused' && project.status !== 'blocked') {
+          await attempt(() => resumeProject(project.projectId))
+        } else if (selectedProjectIds.includes(project.projectId) && project.status === 'local_only') {
+          await attempt(async () => {
+            if (await prepareProjectConnection(project.projectId)) await bootstrapProject(project.projectId)
+            else needsAttention = true
+          })
+        }
+      }
+
+      if (!stillUnlocked()) return
+      await retry()
+      const connected = projects.value.filter(project => project.status === 'initial_sync_completed')
+      if (!stillUnlocked() || !canRunCycle.value || !connected.length) return
+
+      const mode = await activeRuntime.metadataTransportMode()
+      if (mode === 1 && stillUnlocked()) await prepareMetadataTransport()
+      if (stillUnlocked()) {
+        await declareMetadataReaderReady()
+        if (mode !== 3 && stillUnlocked()) await cutoverMetadataTransport()
+      }
+
+      for (const { projectId } of connected) {
+        await attempt(async () => {
+          await inspectProjectMetadata(projectId)
+          if (!stillUnlocked()) return
+          const view = metadataAuthority.value[projectId]
+          if (view?.state === 'local_legacy_only' || view?.state === 'local_candidate_ready') {
+            await beginMetadataMigration(projectId)
+          }
+          const published = metadataAuthority.value[projectId]
+          if (stillUnlocked() && published?.state === 'local_matches_authenticated' && published.head_event_id && published.local) {
+            await adoptMetadata(projectId, published.head_event_id, published.local)
+          }
+        })
+        await attempt(async () => {
+          await inspectStructure(projectId)
+          if (!stillUnlocked()) return
+          if (['structural_local', 'candidate_captured'].includes(structuralAuthority.value[projectId]?.state ?? '')) {
+            await beginStructure(projectId)
+            // Stage creation and order are separate authenticated events.
+            if (stillUnlocked()) await retry()
+          }
+        })
+        await attempt(() => activeRuntime.beginDocumentMigration?.(projectId) ?? Promise.resolve(), 'document_readers_not_ready')
+        await attempt(() => activeRuntime.beginNoteMigration?.(projectId) ?? Promise.resolve(), 'content_note_readers_not_ready')
+        await attempt(() => activeRuntime.beginMapMigration?.(projectId) ?? Promise.resolve(), 'map_readers_not_ready')
+        await attempt(async () => {
+          await inspectProgress(projectId)
+          if (stillUnlocked() && progressAuthority.value[projectId]?.owners.some(owner => ['local', 'blocked'].includes(owner.state))) {
+            await activeRuntime.beginProgressMigration?.(projectId)
+          }
+        })
+        await attempt(async () => {
+          await inspectCover(projectId)
+          const cover = coverAuthority.value[projectId]
+          if (stillUnlocked() && cover?.has_local_cover && !cover.active && !cover.pending) await beginCover(projectId)
+        })
+      }
+      await attempt(() => activeRuntime.beginCatalogMigration?.() ?? Promise.resolve())
+      await attempt(async () => {
+        if (!activeRuntime.gameAuthority || !activeRuntime.beginGameMigration) return
+        try {
+          await inspectGame()
+        } catch (error) {
+          if (error === 'game_codec_not_activated' || error instanceof Error && error.message === 'game_codec_not_activated') return
+          throw error
+        }
+        if (stillUnlocked()) await activeRuntime.beginGameMigration()
+      })
+      await attempt(() => retry())
+      for (let pass = 0; pass < 2 && stillUnlocked() && status.value === 'remaining_work'; pass += 1) {
+        await attempt(() => retry())
+      }
+      await attempt(() => inspectCatalog())
+      await attempt(async () => {
+        if (gameAuthority.value) await inspectGame()
+        const blockers = [...(catalogAuthority.value?.blockers ?? []), ...(gameAuthority.value?.blockers ?? [])]
+        for (const code of new Set(blockers)) {
+          needsAttention = true
+          diagnostics.record('sync', 'retry', 'blocker', undefined, { error_code: technicalCode(code) }, 'warning')
+        }
+      })
+      for (const { projectId } of connected) {
+        await attempt(async () => {
+          await inspectProjectMetadata(projectId)
+          await inspectStructure(projectId)
+          await inspectNotes(projectId)
+          await inspectDocuments(projectId)
+          await inspectMaps(projectId)
+          await inspectProgress(projectId)
+          await inspectCover(projectId)
+          const blockers = [
+            ...(metadataAuthority.value[projectId]?.blockers ?? []),
+            ...(structuralAuthority.value[projectId]?.blockers ?? []),
+            ...(noteAuthority.value[projectId]?.candidates.map(candidate => candidate.blocker) ?? []),
+            documentAuthority.value[projectId]?.blocker,
+            ...(documentAuthority.value[projectId]?.owners.map(owner => owner.blocker) ?? []),
+            ...(mapAuthority.value[projectId]?.owners.map(owner => owner.blocker) ?? []),
+            ...(progressAuthority.value[projectId]?.owners.map(owner => owner.blocker) ?? []),
+            ...(coverAuthority.value[projectId]?.blockers ?? []),
+          ]
+          for (const code of new Set(blockers)) {
+            if (!code || code === 'content_note_map_owned') continue
+            needsAttention = true
+            diagnostics.record('sync', 'retry', 'blocker', undefined, { error_code: technicalCode(code) }, 'warning')
+          }
+        })
+      }
+    } catch (error) {
+      setFailure(error, epoch)
+      diagnostics.record('sync', 'retry', 'failed', undefined, safeError(error), 'warning')
+    } finally {
+      if (stillUnlocked() && needsAttention && status.value === 'completed') {
+        hasRemainingWork.value = true
+        status.value = 'remaining_work'
+      }
+      const gate = readerGateCode([...readerBlockers])
+      if (stillUnlocked() && gate && (status.value === 'remaining_work' || status.value === 'blocked' || !errorMessage.value)) {
+        errorMessage.value = presentStatus('error', gate).description
+        status.value = 'blocked'
+      }
+      synchronizing.value = false
+    }
   }
 
   function queueNoteSync(projectId: string): void {
@@ -952,7 +1281,14 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     readyNoteProjects.clear()
     clearPending()
     try {
-      await requireRuntime().lock()
+      const activeRuntime = requireRuntime()
+      busy.value = true
+      const forgetting = savedSession && saveSession(epoch, { ...savedSession, key: null })
+      try {
+        await activeRuntime.lock()
+      } finally {
+        await forgetting
+      }
     } finally {
       if (current(epoch)) {
         blockedEvents.value = []
@@ -975,7 +1311,20 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     readyNoteProjects.clear()
     clearPending()
     try {
-      await runtime?.logout()
+      busy.value = true
+      const activeRuntime = runtime
+      const credentials = activeRuntime?.credentials
+      const saved = savedSession
+      savedSession = null
+      const forgetting = credentials && useVault(credentials, vault => vault.clear())
+      try {
+        if (saved && activeRuntime?.restoreSession) {
+          await activeRuntime.restoreSession(saved.account, saved.refresh_token)
+        }
+        await activeRuntime?.logout()
+      } finally {
+        await forgetting
+      }
     } finally {
       if (current(epoch)) {
         resetVisibleSession()
@@ -1020,7 +1369,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     documentAuthority,inspectDocuments,beginDocuments,chooseDocumentVersion,moveDocument,deleteDocument,
     mapAuthority,inspectMaps,beginMaps,chooseMapVersion,
     noteAuthority,noteConflicts,inspectNotes,beginNotes,chooseNoteVersion,
-    retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
+    retry, synchronizeCloud, synchronizing, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
     beginMetadataMigration, adoptMetadata, decideMetadata, lock, logout, dispose,
   }
 })

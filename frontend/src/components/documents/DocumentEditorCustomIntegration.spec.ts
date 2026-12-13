@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { documentsApi } from '@/api/documents'
 import { projectsApi } from '@/api/projects'
-import { pickDesktopWordFile } from '@/platform/files'
+import { pickDesktopWordFile, pickDesktopWordSavePath } from '@/platform/files'
 import { useNotificationsStore } from '@/stores/notifications'
 import { projectFixture } from '@/test/fixtures'
 import { gameStateFixture } from '@/test/gameFixtures'
@@ -13,6 +13,8 @@ import NFDocumentEditor from './editor/NFDocumentEditor.vue'
 import DocumentEditorView from './DocumentEditorView.vue'
 
 const { onBeforeRouteLeave } = vi.hoisted(() => ({ onBeforeRouteLeave: vi.fn() }))
+const invoke = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 const positionStorage = new Map<string, string>()
 
 vi.mock('vue-router', () => ({
@@ -84,6 +86,37 @@ function mountEditor(project = projectFixture(), document = documentFixture, sta
 }
 
 describe('DocumentEditorView custom editor integration', () => {
+  it('creates a linked Word file only after saving the current document without writing the old binding', async () => {
+    const wrapper = mountEditor(projectFixture(), { ...documentFixture, docx_path: '/old.docx' })
+    await flushPromises()
+    vi.mocked(pickDesktopWordSavePath).mockResolvedValueOnce('/new.docx')
+    invoke.mockResolvedValueOnce({ ...documentFixture, docx_path: '/new.docx', sync_state: 'synced' })
+    expect(wrapper.find('[data-action="create-word"]').exists()).toBe(false)
+    await wrapper.get('button[aria-label="Связать с файлом Word"]').trigger('click')
+    await wrapper.get('[data-action="create-word"]').trigger('click')
+    await flushPromises()
+    expect(documentsApi.save).toHaveBeenCalled()
+    expect(documentsApi.writeDocxContent).not.toHaveBeenCalled()
+    expect(invoke).toHaveBeenCalledWith('create_and_bind_word', { command: { projectId: 'project-id', stageId: null, path: '/new.docx' } })
+    wrapper.unmount()
+  })
+
+  it('replaces visible editor text after importing the Word conflict version', async () => {
+    const wordContent: TiptapDocument = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Импорт из Word' }] }] }
+    const wrapper = mountEditor(projectFixture(), { ...documentFixture, docx_path: '/word.docx', sync_state: 'external_proposal' })
+    await flushPromises()
+    const beforeImport = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
+    beforeImport.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Старая локальная правка' }] }] }, true)
+    vi.mocked(documentsApi.resolveExternal).mockResolvedValueOnce({ ...documentFixture, content: wordContent, docx_path: '/word.docx', sync_state: 'synced' })
+    await wrapper.get('[data-action="import"]').trigger('click')
+    await flushPromises()
+    const api = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
+    expect(api.getJSON()).toMatchObject(wordContent)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(documentsApi.save).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
     vi.useFakeTimers()
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:copy') })
@@ -125,6 +158,8 @@ describe('DocumentEditorView custom editor integration', () => {
       ...documentFixture, docx_path: path, sync_state: 'external_proposal',
     })
     await wrapper.get('button[aria-label="Связать с файлом Word"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-action="existing-word"]').trigger('click')
     await flushPromises()
     expect(documentsApi.link).toHaveBeenCalledWith({ projectId: 'project-id' }, path)
     expect(wrapper.get('.local-word-binding').text()).toContain('Word отличается от WORTA')

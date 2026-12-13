@@ -5,6 +5,7 @@ import {useLocaleStore} from '@/stores/locale'
 import type {GameOwnerView} from '@/cloud/gameSyncRuntime'
 import FriendlyStatus from './FriendlyStatus.vue'
 import {onDataChange} from '@/services/dataChanges'
+const props = defineProps<{ resolutionOnly?: boolean }>()
 const cloud=useCloudSessionStore(),t=useLocaleStore().translate
 const pending=ref(false),error=ref<string|null>(null),selected=ref<Record<string,string>>({}),reward=ref(''),confirmReversal=ref(false)
 const account=computed(()=>cloud.gameAuthority?.owners.find(o=>o.owner_key==='account'))
@@ -22,26 +23,26 @@ async function compensate(){const owner=account.value;if(!owner||!reward.value||
 <template>
  <section class="game-authority">
   <h4>{{t('Синхронизация игрового прогресса')}}</h4>
-  <p>{{t('Публикация сохраняет прежние награды без повторной выплаты. Подключённые проекты и история аккаунта передаются вместе; локальные проекты не подключаются автоматически.')}}</p>
+  <p v-if="!props.resolutionOnly">{{t('Публикация сохраняет прежние награды без повторной выплаты. Подключённые проекты и история аккаунта передаются вместе; локальные проекты не подключаются автоматически.')}}</p>
   <div class="actions">
-   <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="run(()=>cloud.inspectGame())">{{t('Проверить состояние')}}</button>
-   <button class="nf-button" :disabled="pending||cloud.busy" @click="run(()=>cloud.beginGame())">{{t('Опубликовать игровой прогресс')}}</button>
+   <button v-if="!props.resolutionOnly" class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending||cloud.busy" @click="run(()=>cloud.inspectGame())">{{t('Проверить состояние')}}</button>
+   <button v-if="!props.resolutionOnly" class="nf-button" :disabled="cloud.synchronizing || pending||cloud.busy" @click="run(()=>cloud.beginGame())">{{t('Опубликовать игровой прогресс')}}</button>
   </div>
-  <FriendlyStatus v-for="code in cloud.gameAuthority?.blockers||[]" :key="code" :code="code" domain="catalog" subsystem="sync" />
-  <article v-for="(owner,index) in cloud.gameAuthority?.owners||[]" :key="owner.owner_key">
+  <FriendlyStatus v-if="!props.resolutionOnly" v-for="code in cloud.gameAuthority?.blockers||[]" :key="code" :code="code" domain="catalog" subsystem="sync" />
+  <article v-for="(owner,index) in (cloud.gameAuthority?.owners ?? []).filter(item => !props.resolutionOnly || item.state === 'conflict')" :key="owner.owner_key">
    <h5>{{label(owner)}} <span v-if="owner.owner_key!=='account'">{{index}}</span></h5>
-   <FriendlyStatus :code="owner.blocker||(owner.state==='conflict'?'game_noncommutative_conflict':owner.state)" domain="catalog" subsystem="sync" />
+   <FriendlyStatus v-if="!props.resolutionOnly" :code="owner.blocker||(owner.state==='conflict'?'game_noncommutative_conflict':owner.state)" domain="catalog" subsystem="sync" />
    <template v-if="owner.state==='conflict'&&owner.versions.length">
     <p>{{t('Игровые действия разошлись. Выберите сохранённую историю; остальные ветки останутся в истории.')}}</p>
     <label>{{t('Выберите историю')}}<select v-model="selected[owner.owner_key]"><option v-for="(version,i) in owner.versions" :key="version.event_id" :value="version.event_id">{{t('Сохранённая версия')}} {{i+1}} <template v-if="owner.owner_key==='account'">— {{t('Монеты')}}: {{amount(version.snapshot,'coins')}}; {{t('Опыт')}}: {{amount(version.snapshot,'experience')}}</template></option></select></label>
-    <button class="nf-button" :disabled="pending||cloud.busy" @click="choose(owner)">{{t('Оставить выбранную историю')}}</button>
+    <button class="nf-button" :disabled="cloud.synchronizing || pending||cloud.busy" @click="choose(owner)">{{t('Оставить выбранную историю')}}</button>
    </template>
-   <button v-if="owner.tips.length===1" class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="run(()=>cloud.rebuildGameProjection(owner.owner_key))">{{t('Восстановить игровую проекцию из истории')}}</button>
+   <button v-if="!props.resolutionOnly && owner.tips.length===1" class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending||cloud.busy" @click="run(()=>cloud.rebuildGameProjection(owner.owner_key))">{{t('Восстановить игровую проекцию из истории')}}</button>
   </article>
-  <template v-if="account?.state==='active'&&cloud.gameAuthority?.rewards.length">
+  <template v-if="!props.resolutionOnly && account?.state==='active'&&cloud.gameAuthority?.rewards.length">
    <label>{{t('Награда для отмены')}}<select v-model="reward"><option value="">{{t('Выберите награду')}}</option><option v-for="(item,i) in cloud.gameAuthority.rewards" :key="item.event_id" :value="item.event_id">{{i+1}} — {{item.date.slice(0,10)}}; {{t('Монеты')}}: {{item.reward.coins}}; {{t('Опыт')}}: {{item.reward.experience}}</option></select></label>
    <label><input v-model="confirmReversal" type="checkbox">{{t('Подтверждаю отмену награды отдельным действием. Оригинальная награда останется в истории.')}}</label>
-   <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy||!reward||!confirmReversal" @click="compensate">{{t('Отменить выбранную награду')}}</button>
+   <button class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending||cloud.busy||!reward||!confirmReversal" @click="compensate">{{t('Отменить выбранную награду')}}</button>
   </template>
   <div v-if="error" role="alert"><FriendlyStatus :code="error" domain="catalog" subsystem="sync" /></div>
  </section>

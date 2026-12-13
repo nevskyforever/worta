@@ -6460,6 +6460,19 @@ for _external_language,_external_index in zip(("en","es","de","fr","pt_BR"),rang
     TRANSLATION_OVERRIDES[_external_language].update({source:values[_external_index] for source,values in _EXTERNAL_PENDING_TRANSLATIONS.items()})
 
 
+for _language, _labels in {
+    "en": ("Cloud sync", "Sync with cloud", "Upload project to the cloud"),
+    "es": ("Sincronización en la nube", "Sincronizar con la nube", "Subir proyecto a la nube"),
+    "de": ("Cloud-Synchronisierung", "Mit der Cloud synchronisieren", "Projekt in die Cloud hochladen"),
+    "fr": ("Synchronisation cloud", "Synchroniser avec le cloud", "Envoyer le projet dans le cloud"),
+    "pt_BR": ("Sincronização na nuvem", "Sincronizar com a nuvem", "Enviar projeto para a nuvem"),
+}.items():
+    TRANSLATION_OVERRIDES[_language].update(zip(
+        ("Облачная синхронизация", "Синхронизировать с облаком", "Отправить проект в облако"),
+        _labels,
+    ))
+
+
 _WEB_READING_HELP = '<html><body>\n<h2>Чтение облачных документов в Web</h2>\n<p>Войдите в облачный аккаунт и разблокируйте ключ. Откройте «Тексты» или «Заметки», выберите проект, затем «Проект» или нужный этап.</p>\n<p>Тексты открываются с форматированием. Чтобы получить изменения с Desktop, нажмите «Обновить». Для чтения требуется соединение с сервером. Блокировка ключа скрывает содержимое.</p>\n</body></html>'
 for _language, _article in {
     'en': '<html><body>\n<h2>Reading cloud documents on Web</h2>\n<p>Sign in to your cloud account and unlock the key. Open Texts or Notes, choose a project, then select Project or a stage.</p>\n<p>Texts open with formatting. Click Refresh to load changes from Desktop. Reading requires a server connection. Locking the key hides the content.</p>\n</body></html>',

@@ -70,6 +70,10 @@ export class CloudProjectBootstrapCoordinator {
     return this.repository.preflight(projectId)
   }
 
+  listLocal(accountId: string): Promise<CloudProjectBootstrapRecord[]> {
+    return this.repository.list(accountId)
+  }
+
   async reconcile(identity: BootstrapIdentity): Promise<CloudRegistryReconciliation> {
     const context = this.auth.requireContext()
     const [remoteResult, local] = await Promise.all([

@@ -44,8 +44,14 @@ def test_production_cloud_excludes_legacy_routes_and_plaintext_storage(tmp_path,
     with TestClient(app) as client:
         paths = client.get('/openapi.json').json()['paths']
         assert all(path.startswith(('/api/v1/', '/api/v2/', '/api/v3/'))
-                   or path in {'/health', '/ready'}
+                   or path in {'/health', '/ready', '/api/settings',
+                               '/api/settings/user-agreement/accept'}
                    for path in paths)
+        settings = client.get('/api/settings').json()
+        assert settings['editable_keys'] == []
+        assert settings['capabilities']['local_file_sync'] is False
+        assert client.patch('/api/settings', json={'language': 'en'}).json() == settings
+        assert client.post('/api/settings/user-agreement/accept', json={}).json() == settings
         assert '/api/v1/auth/login' in paths
         assert '/api/v1/admin/users' in paths
         for headers in ({}, {'X-NFProgress-Token': 'anything'}):

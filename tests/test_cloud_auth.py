@@ -131,6 +131,28 @@ def login(client, username='Arthur', password='correct horse battery staple'):
     return client.post('/api/v1/auth/login', json={'username': username, 'password': password})
 
 
+def test_desktop_session_reuses_saved_grant_until_revoked(cloud_client):
+    client, engine = cloud_client
+    create_user(engine)
+    session = client.post('/api/v1/auth/login', json={
+        'username': 'Arthur', 'password': 'correct horse battery staple',
+        'remember_desktop': True,
+    })
+    assert session.status_code == 200
+    device_token = session.json()['refresh_token']
+    with Session(engine) as database:
+        assert database.query(AuthSession).one().expires_at > utc_now() + timedelta(days=365)
+
+    for _ in range(2):
+        verified = client.post('/api/v1/auth/refresh', json={'refresh_token': device_token})
+        assert verified.status_code == 200
+        assert verified.json()['refresh_token'] == device_token
+
+    access = verified.json()['access_token']
+    assert client.post('/api/v1/auth/logout', headers={'Authorization': f'Bearer {access}'}).status_code == 204
+    assert client.post('/api/v1/auth/refresh', json={'refresh_token': device_token}).status_code == 401
+
+
 def accept_current_legal_documents(client, headers, language='ru'):
     status = client.get(f'/api/v1/legal/documents/status?language={language}', headers=headers)
     assert status.status_code == 200, status.text

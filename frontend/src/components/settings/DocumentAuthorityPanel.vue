@@ -8,7 +8,7 @@ import {projectsApi} from '@/api/projects'
 import type {DocumentOwnerView} from '@/cloud/documentSyncRuntime'
 import type {PortableDocument} from '@/cloud/documentCodec'
 import FriendlyStatus from './FriendlyStatus.vue'
-const props=defineProps<{projectId:string}>(),cloud=useCloudSessionStore(),locale=useLocaleStore(),t=locale.translate
+const props=defineProps<{projectId:string, resolutionOnly?:boolean}>(),cloud=useCloudSessionStore(),locale=useLocaleStore(),t=locale.translate
 const pending=ref(false),error=ref<string|null>(null),stages=ref<Array<{id:string;name:string}>>([]),targets=ref<Record<string,string>>({})
 const view=computed(()=>cloud.documentAuthority[props.projectId]),preview=useEditor({extensions:createDocumentEditorExtensions(),editable:false,content:{type:'doc',content:[{type:'paragraph'}]}})
 async function run(action:()=>Promise<void>){pending.value=true;error.value=null;try{await action()}catch(e){error.value=e instanceof Error?e.message:String(e)}finally{pending.value=false}}
@@ -21,32 +21,32 @@ async function move(owner:DocumentOwnerView){await run(()=>cloud.moveDocument(pr
 <template>
  <section class="document-authority">
   <h4>{{t('Синхронизация документов')}}</h4>
-  <p>{{t('Документы публикуются по вашему действию. Файлы Word и Scrivener привязываются отдельно на каждом устройстве.')}}</p>
-  <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="inspect(false)">{{t('Проверить состояние')}}</button>
-  <button class="nf-button" :disabled="pending||cloud.busy" @click="inspect(true)">{{t('Опубликовать документы')}}</button>
-  <FriendlyStatus v-if="view?.blocker" :code="view.blocker" subsystem="sync" />
-  <article v-for="owner in view?.owners||[]" :key="owner.entity_id">
+  <p v-if="!props.resolutionOnly">{{t('Документы публикуются по вашему действию. Файлы Word и Scrivener привязываются отдельно на каждом устройстве.')}}</p>
+  <button v-if="!props.resolutionOnly" class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending||cloud.busy" @click="inspect(false)">{{t('Проверить состояние')}}</button>
+  <button v-if="!props.resolutionOnly" class="nf-button" :disabled="cloud.synchronizing || pending||cloud.busy" @click="inspect(true)">{{t('Опубликовать документы')}}</button>
+  <FriendlyStatus v-if="!props.resolutionOnly && view?.blocker" :code="view.blocker" subsystem="sync" />
+  <article v-for="owner in (view?.owners ?? []).filter(item => !props.resolutionOnly || item.state === 'conflict')" :key="owner.entity_id">
    <h5>{{(owner.local as PortableDocument|null)?.title||t(owner.state==='blocked'?'Синхронизация документов':'Документ удалён')}}</h5>
-   <FriendlyStatus :code="owner.blocker||owner.state" domain="catalog" subsystem="sync" />
+   <FriendlyStatus v-if="!props.resolutionOnly" :code="owner.blocker||owner.state" domain="catalog" subsystem="sync" />
    <template v-if="owner.state==='conflict'">
     <p>{{t('Сохранены полные версии документа. Название, текст и область выбираются вместе.')}}</p>
-    <button class="nf-button nf-button--secondary" :disabled="pending" @click="show(owner.local as PortableDocument|null)">{{t('Версия этого устройства')}}</button>
-    <button class="nf-button" :disabled="pending||cloud.busy" @click="choose(owner,'local')">{{t('Оставить версию этого устройства')}}</button>
+    <button class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending" @click="show(owner.local as PortableDocument|null)">{{t('Версия этого устройства')}}</button>
+    <button class="nf-button" :disabled="cloud.synchronizing || pending||cloud.busy" @click="choose(owner,'local')">{{t('Оставить версию этого устройства')}}</button>
     <details v-for="version in owner.versions" :key="version.event_id">
      <summary>{{t('Сохранённая версия')}} {{version.revision}} — {{version.document?.title||t('Документ удалён')}}</summary>
      <p>{{stages.find(s=>s.id===(version.document?.stage_id??version.stage_id))?.name||((version.document?.stage_id??version.stage_id)?t('Этап'):t('Проект'))}}</p>
-     <button class="nf-button nf-button--secondary" :disabled="pending" @click="show(version.document)">{{t('Просмотреть текст')}}</button>
-     <button class="nf-button" :disabled="pending||cloud.busy" @click="choose(owner,version.event_id)">{{t('Использовать эту версию')}}</button>
+     <button class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending" @click="show(version.document)">{{t('Просмотреть текст')}}</button>
+     <button class="nf-button" :disabled="cloud.synchronizing || pending||cloud.busy" @click="choose(owner,version.event_id)">{{t('Использовать эту версию')}}</button>
     </details>
    </template>
-   <template v-if="owner.state==='active' && owner.local">
+   <template v-if="!props.resolutionOnly && owner.state==='active' && owner.local">
     <label>{{t('Перенести документ')}}<select v-model="targets[owner.entity_id]"><option value="">{{t('Проект')}}</option><option v-for="stage in stages" :key="stage.id" :value="stage.id">{{stage.name}}</option></select></label>
-    <button class="nf-button" :disabled="pending||cloud.busy" @click="move(owner)">{{t('Перенести документ')}}</button>
-    <button class="nf-button nf-button--secondary" :disabled="pending||cloud.busy" @click="run(()=>cloud.deleteDocument(projectId,owner.entity_id,expected(owner)))">{{t('Удалить документ')}}</button>
+    <button class="nf-button" :disabled="cloud.synchronizing || pending||cloud.busy" @click="move(owner)">{{t('Перенести документ')}}</button>
+    <button class="nf-button nf-button--secondary" :disabled="cloud.synchronizing || pending||cloud.busy" @click="run(()=>cloud.deleteDocument(projectId,owner.entity_id,expected(owner)))">{{t('Удалить документ')}}</button>
    </template>
   </article>
   <EditorContent :editor="preview" />
-  <FriendlyStatus v-if="error" :code="error" subsystem="sync" />
+  <FriendlyStatus v-if="!props.resolutionOnly && error" :code="error" subsystem="sync" />
  </section>
 </template>
 <style scoped>.document-authority,article{display:grid;gap:.5rem}h4,h5,p{margin:0}select{max-width:100%}</style>

@@ -33,6 +33,22 @@ describe('normal-user authentication runtime', () => {
     expect(api.logout).toHaveBeenCalledWith('access-0')
   })
 
+  it('exchanges the saved token and checks the restored account', async () => {
+    const accountId = '00000000-0000-0000-0000-000000000101'
+    const api = transport([user(accountId, 'one'), user('00000000-0000-0000-0000-000000000102', 'two')])
+    const auth = new NormalUserAuthRuntime(api)
+
+    const context = await auth.restoreSession(accountId, 'saved-token')
+    expect(api.refresh).toHaveBeenCalledWith('saved-token')
+    expect(api.login).not.toHaveBeenCalled()
+    expect(auth.refreshTokenFor(context)).toBe('refresh-r-0')
+
+    const restarted = new NormalUserAuthRuntime(api)
+    await expect(restarted.restoreSession(accountId, 'refresh-r-0')).rejects.toThrow()
+    expect(restarted.state).toBe('unauthenticated')
+    expect(api.logout).toHaveBeenCalledWith('access-r-1')
+  })
+
   it('invalidates the prior generation on account switch and token replacement', async () => {
     const api = transport([
       user('00000000-0000-0000-0000-000000000101', 'one'),

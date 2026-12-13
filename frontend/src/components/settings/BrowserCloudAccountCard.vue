@@ -428,7 +428,7 @@ watch(status, next => {
     <p v-if="connectedUsername && !workspacePage">{{ t('Подключён аккаунт') }}: <strong>{{ connectedUsername }}</strong></p>
     <p v-if="error" role="alert">{{ error }}</p>
     <form v-if="status === 'logged_out'" class="browser-cloud-account__inputs" @submit.prevent="signIn">
-      <label>{{ t('Имя пользователя или e-mail') }} <input v-model="username" autocomplete="username" /></label>
+      <label>{{ t('Имя пользователя') }} <input v-model="username" autocomplete="username" /></label>
       <label>{{ t('Пароль аккаунта') }} <input ref="accountPasswordInput" type="password" autocomplete="current-password" required /></label>
       <button class="nf-button" type="submit" :disabled="busy || !username">{{ t('Войти в облачный аккаунт') }}</button>
       <RouterLink v-if="props.session" :to="{ name: 'web-password-reset' }">{{ t('Восстановление пароля') }}</RouterLink>

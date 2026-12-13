@@ -15,6 +15,7 @@ vi.mock('@tauri-apps/api/event', () => ({
   }),
 }))
 
+import type { DesktopCloudCredential } from '@/cloud/desktopCloudCredentials'
 import type { CurrentUserCryptoRecord } from '@/api/accountCrypto'
 import { diagnostics } from '@/diagnostics/service'
 import { ApiError } from '@/api/client'
@@ -127,6 +128,102 @@ describe('desktop cloud session owner', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('restores the account and unlocked state offline and checks the saved session at sync', async () => {
+    let saved: DesktopCloudCredential | null = null
+    const credentials = {
+      read: async () => saved,
+      write: async (value: DesktopCloudCredential) => { saved = value },
+      clear: async () => { saved = null },
+    }
+    const context = { username: 'normal-user', userId: 'account-id' }
+    const key = { context_id: 'context', master_key: 'test-key' }
+    const instance = {
+      ...runtime(), credentials,
+      localProjectBindings: vi.fn(async () => []),
+      restoreSession: vi.fn(async () => ({ context })),
+      rememberedSession: (provisioned: boolean) => ({
+        account: context.userId, username: context.username, refresh_token: 'device-token', provisioned,
+      }),
+      rememberedKey: vi.fn(async () => key),
+      unlockRemembered: vi.fn(async () => ({ identity: {} as never, registry: READY_REGISTRY })),
+    }
+    vi.mocked(instance.login).mockResolvedValue({ context })
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+
+    function launch() {
+      setActivePinia(createPinia())
+      const session = useCloudSessionStore()
+      session.initialize()
+      return session
+    }
+
+    const initial = launch()
+    await vi.waitFor(() => expect(initial.busy).toBe(false))
+    await initial.login('writer', 'account-password')
+    expect(instance.login).toHaveBeenCalledWith('writer', 'account-password', true)
+    await initial.unlock('encryption-password')
+    expect(await credentials.read()).toMatchObject({ refresh_token: 'device-token', key })
+    await initial.dispose()
+
+    configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Проект без сети' }])
+    const restarted = launch()
+    await vi.waitFor(() => {
+      expect(restarted.busy).toBe(false)
+      expect(restarted.status).toBe('ready')
+    })
+    expect(restarted.projects).toEqual([expect.objectContaining({ projectId: PROJECT, status: 'local_only' })])
+    expect(restarted.canRunCycle).toBe(false)
+    expect(instance.localProjectBindings).toHaveBeenCalledWith('account-id')
+    expect(instance.preflightLocalProject).not.toHaveBeenCalled()
+    expect(restarted.username).toBe(context.username)
+    expect(instance.restoreSession).not.toHaveBeenCalled()
+    expect(instance.unlockRemembered).not.toHaveBeenCalled()
+
+    await restarted.synchronizeCloud([])
+    expect(instance.restoreSession).toHaveBeenCalledWith('account-id', 'device-token')
+    expect(instance.unlockRemembered).toHaveBeenCalledWith(key)
+    expect(instance.unlock).toHaveBeenCalledOnce()
+    expect(instance.retry).toHaveBeenCalledOnce()
+    expect(instance.preflightLocalProject).toHaveBeenCalledWith(PROJECT)
+
+    vi.mocked(instance.retry).mockRejectedValueOnce(new ApiError(401, 'invalid_token', 'access token expired'))
+    await restarted.synchronizeCloud([])
+    expect(restarted.status).toBe('retryable_error')
+    expect(restarted.username).toBe(context.username)
+    expect(await credentials.read()).toMatchObject({ refresh_token: 'device-token', key })
+
+    vi.mocked(instance.restoreSession).mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
+    await restarted.synchronizeCloud([])
+    expect(restarted.status).toBe('retryable_error')
+    expect(await credentials.read()).toMatchObject({ refresh_token: 'device-token', key })
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+
+    await restarted.lock()
+    await restarted.dispose()
+    const locked = launch()
+    await vi.waitFor(() => expect(locked.status).toBe('key_locked'))
+    expect(instance.restoreSession).toHaveBeenCalledTimes(3)
+    await locked.logout()
+    expect(await credentials.read()).toBeNull()
+    await locked.dispose()
+
+    const signedOut = launch()
+    await vi.waitFor(() => expect(signedOut.busy).toBe(false))
+    expect(signedOut.status).toBe('logged_out')
+    expect(instance.login).toHaveBeenCalledOnce()
+    await signedOut.dispose()
+
+    await credentials.write({ account: context.userId, username: context.username, refresh_token: 'revoked', provisioned: true, key })
+    const revoked = launch()
+    await vi.waitFor(() => expect(revoked.status).toBe('ready'))
+    vi.mocked(instance.restoreSession).mockRejectedValueOnce(new ApiError(401, 'invalid_token', 'revoked'))
+    await revoked.synchronizeCloud([])
+    expect(revoked.status).toBe('logged_out')
+    expect(await credentials.read()).toBeNull()
+    expect(instance.unlockRemembered).toHaveBeenCalledTimes(2)
+    await revoked.dispose()
+  })
+
   async function noteSetup() {
     const instance = runtime()
     const connected = registry({ local: [bootstrapRecord()] })
@@ -206,6 +303,22 @@ describe('desktop cloud session owner', () => {
     inFlight.resolve(EMPTY_CYCLE)
     await vi.advanceTimersByTimeAsync(0)
     expect(store.status).toBe('completed')
+    await store.dispose()
+  })
+
+  it('keeps known blockers and skips reconciliation after a sync request times out', async () => {
+    const { instance, store } = await noteSetup()
+    vi.mocked(instance.reconcileProjects).mockClear()
+    vi.mocked(instance.retry).mockResolvedValueOnce({
+      ...EMPTY_CYCLE,
+      blocked: ['document_readers_not_ready'],
+      errors: [{ stage: 'pull', code: 'request_timeout' }],
+      hasRemainingWork: true,
+    })
+    await store.retry()
+    expect(instance.reconcileProjects).not.toHaveBeenCalled()
+    expect(store.status).toBe('blocked')
+    expect(store.blockedEventCodes).toContain('document_readers_not_ready')
     await store.dispose()
   })
 

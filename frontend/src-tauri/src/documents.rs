@@ -838,6 +838,36 @@ fn require_existing_connected_binding_document(
     Ok(())
 }
 
+fn create_new_word_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let temporary = path.with_file_name(format!(".worta-word-{}-{}.tmp", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos()));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|e| e.to_string())?;
+    let result = (|| {
+        file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+        // Linking publishes the complete file exclusively, including against a concurrent creator.
+        fs::hard_link(&temporary, path).map_err(|e| format!("Не удалось создать файл: {e}"))
+    })();
+    drop(file);
+    let _ = fs::remove_file(&temporary);
+    result
+}
+
+pub fn create_and_bind_word(command: DocumentFileCommand) -> Result<Value, String> {
+    let (connection, _) = open()?;
+    validate_scope(&connection, &command.project_id, command.stage_id.as_deref())?;
+    let document = document_row(&connection, &command.project_id, command.stage_id.as_deref())?
+        .ok_or_else(|| "document_binding_requires_saved_document".to_string())?;
+    let content = &document["content"];
+    validate_content(content)?;
+    let path = canonical_existing_or_parent(&command.path)?;
+    if path.extension().and_then(|v| v.to_str()).map(|v| v.eq_ignore_ascii_case("docx")) != Some(true) {
+        return Err("Поддерживаются только документы Word .docx.".into());
+    }
+    let bytes = build_docx(content)?;
+    create_new_word_file(&path, &bytes)?;
+    drop(connection);
+    bind_document_file(command)
+}
+
 pub fn bind_document_file(command: DocumentFileCommand) -> Result<Value, String> {
     let path = canonical_existing_file(&command.path, "Word")?;
     if path
@@ -2278,6 +2308,10 @@ fn unsafe_zip_name(name: &str) -> bool {
         })
 }
 
+fn word_property_enabled(event: &quick_xml::events::BytesStart<'_>) -> bool {
+    !matches!(attr(event, "val").as_deref(), Some("false" | "0" | "off" | "none"))
+}
+
 fn parse_docx(bytes: &[u8]) -> Result<(Value, usize), String> {
     let mut archive = zip_safety(bytes)?;
     let mut xml = Vec::new();
@@ -2322,6 +2356,12 @@ fn parse_docx(bytes: &[u8]) -> Result<(Value, usize), String> {
                         run_text.clear();
                         run_marks.clear();
                     }
+                    "b" | "i" | "u" | "strike" if word_property_enabled(&event) => {
+                        let name = match local_name(event.name().as_ref()) {
+                            "b" => "bold", "i" => "italic", "u" => "underline", _ => "strike",
+                        };
+                        run_marks.push(serde_json::json!({"type":name}));
+                    }
                     "pStyle" => {
                         if let Some(value) = attr(&event, "val") {
                             heading = value
@@ -2341,10 +2381,10 @@ fn parse_docx(bytes: &[u8]) -> Result<(Value, usize), String> {
             Event::Empty(event) => match local_name(event.name().as_ref()) {
                 "br" => paragraph_content.push(serde_json::json!({"type":"hardBreak"})),
                 "tab" => run_text.push('\t'),
-                "b" => run_marks.push(serde_json::json!({"type":"bold"})),
-                "i" => run_marks.push(serde_json::json!({"type":"italic"})),
-                "u" => run_marks.push(serde_json::json!({"type":"underline"})),
-                "strike" => run_marks.push(serde_json::json!({"type":"strike"})),
+                "b" if word_property_enabled(&event) => run_marks.push(serde_json::json!({"type":"bold"})),
+                "i" if word_property_enabled(&event) => run_marks.push(serde_json::json!({"type":"italic"})),
+                "u" if word_property_enabled(&event) => run_marks.push(serde_json::json!({"type":"underline"})),
+                "strike" if word_property_enabled(&event) => run_marks.push(serde_json::json!({"type":"strike"})),
                 "pStyle" => {
                     if let Some(value) = attr(&event, "val") {
                         heading = value
@@ -2982,6 +3022,33 @@ mod tests {
                 }
             ]
         })
+    }
+
+
+    #[test]
+    fn new_word_file_never_overwrites_an_existing_target() {
+        let root = std::env::temp_dir().join(format!("worta-new-word-{}", now().replace(':', "-")));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("new.docx");
+        create_new_word_file(&path, b"first").unwrap();
+        assert!(create_new_word_file(&path, b"replacement").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn docx_import_respects_explicitly_disabled_run_properties() {
+        for value in ["false", "0", "off", "none"] {
+            let xml = format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:b w:val="{value}"/><w:i w:val="{value}"></w:i><w:strike w:val="{value}"/><w:u w:val="{value}"/></w:rPr><w:t>Plain</w:t></w:r><w:r><w:rPr><w:b/><w:i w:val="true"/><w:strike w:val="1"/><w:u w:val="single"/></w:rPr><w:t>Styled</w:t></w:r></w:p></w:body></w:document>"#);
+            let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            writer.start_file("word/document.xml", SimpleFileOptions::default()).unwrap();
+            writer.write_all(xml.as_bytes()).unwrap();
+            let bytes = writer.finish().unwrap().into_inner();
+            let (document, _) = parse_docx(&bytes).unwrap();
+            assert!(document["content"][0]["content"][0].get("marks").is_none());
+            assert_eq!(document["content"][0]["content"][1]["marks"].as_array().unwrap().len(), 4);
+        }
     }
 
     fn insert_app_project(connection: &rusqlite::Connection, project_id: &str) {

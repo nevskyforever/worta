@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -1159,6 +1159,11 @@ class RegistrationService:
         )
 
 
+# AuthSession.expires_at is non-nullable. Reserve this exact UTC value for
+# revocable Desktop sessions; ordinary Web grants still rotate and expire.
+DESKTOP_SESSION_EXPIRY = datetime(9999, 1, 1, tzinfo=timezone.utc)
+
+
 class AuthenticationService:
     def __init__(self, token_service: TokenService, passwords: PasswordService | None = None) -> None:
         self._tokens = token_service
@@ -1170,7 +1175,7 @@ class AuthenticationService:
     def _usable(user: User, session: AuthSession, now: datetime) -> bool:
         return user.status == 'active' and session.revoked_at is None and session.expires_at > now
 
-    def login(self, session: Session, *, username: str, password: str) -> IssuedTokens:
+    def login(self, session: Session, *, username: str, password: str, remember_desktop: bool = False) -> IssuedTokens:
         user = self._users.get_by_normalized_username(session, username)
         if user is None:
             self._passwords.verify_dummy(password)
@@ -1181,7 +1186,8 @@ class AuthenticationService:
         if updated_hash is not None:
             user.password_hash = updated_hash
         now = utc_now()
-        auth_session = AuthSession(user_id=user.id, expires_at=now + SESSION_LIFETIME, last_used_at=now)
+        expires = DESKTOP_SESSION_EXPIRY if remember_desktop and user.role == 'user' else now + SESSION_LIFETIME
+        auth_session = AuthSession(user_id=user.id, expires_at=expires, last_used_at=now)
         session.add(auth_session)
         session.flush()
         issued, raw_refresh_token = self._issue_refresh(session, auth_session, now)
@@ -1204,6 +1210,15 @@ class AuthenticationService:
                 auth_session = self._auth.get_session(session, refresh.session_id, lock=True)
                 if auth_session is None:
                     raise AuthenticationError()
+                if auth_session.expires_at == DESKTOP_SESSION_EXPIRY:
+                    user = self._users.get_by_id(session, auth_session.user_id)
+                    if (user is None or user.role != 'user' or not self._usable(user, auth_session, now)
+                            or refresh.revoked_at is not None or refresh.used_at is not None
+                            or refresh.expires_at <= now
+                            or not self._tokens.verify_refresh_secret(secret, refresh.token_hash)):
+                        raise AuthenticationError()
+                    auth_session.last_used_at = now
+                    return self._issued(user, auth_session, raw_token)
                 # Any previously consumed token signals replay, even if a prior
                 # rotation already revoked it. Locking serializes concurrent use.
                 if refresh.used_at is not None or refresh.replaced_by_id is not None:

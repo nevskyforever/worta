@@ -49,6 +49,7 @@ export default defineConfig(({ command, mode }) => ({
   server: {
     host: '127.0.0.1',
     port: 5173,
+    ...(process.env.WORTA_DESKTOP_STAGING === '1' ? { hmr: false, watch: null } : {}),
     proxy: process.env.WORTA_DESKTOP_STAGING === '1' ? stagingProxy : {
       '/api': 'http://127.0.0.1:8000',
       '/health': 'http://127.0.0.1:8000',

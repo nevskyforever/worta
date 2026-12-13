@@ -1,3 +1,5 @@
+import { decodeBase64Url, encodeBase64Url } from '@/api/base64url'
+import type { DesktopCloudCredential, DesktopCloudKey } from '@/cloud/desktopCloudCredentials'
 import {ProgressSyncRuntime,type ProgressAuthorityView,type ProgressDecision} from './progressSyncRuntime'
 import {GameSyncRuntime,type GameAuthorityView,type GameDecision,type GameCompensation} from './gameSyncRuntime'
 import {DocumentSyncRuntime,type DocumentAuthorityView,type DocumentDecision} from './documentSyncRuntime'
@@ -10,7 +12,7 @@ import { KeyNotProvisionedError, RuntimeKeyContext, type AuthoritativeKeyContext
 import { NormalUserAuthRuntime, StaleAuthContextError, type AuthContextSnapshot } from '@/auth/userAuth'
 import { SQLiteCloudAccountBindingRepository, type CloudAccountBindingRepository } from '@/infrastructure/sqlite/cloudAccountBindingRepository'
 import { SQLiteCloudIdentityRepository, type CloudIdentity, type CloudIdentityRepository } from '@/infrastructure/sqlite/cloudIdentityRepository'
-import { SQLiteCloudProjectBootstrapRepository } from '@/infrastructure/sqlite/cloudProjectBootstrapRepository'
+import { SQLiteCloudProjectBootstrapRepository, type CloudProjectBootstrapRecord } from '@/infrastructure/sqlite/cloudProjectBootstrapRepository'
 import { SQLiteNoteSyncAckRepository } from '@/infrastructure/sqlite/noteSyncAckRepository'
 import { SQLiteNoteSyncInboxRepository } from '@/infrastructure/sqlite/noteSyncInboxRepository'
 import { SQLiteNoteSyncIntentRepository } from '@/infrastructure/sqlite/noteSyncIntentRepository'
@@ -19,6 +21,7 @@ import { SQLiteNoteSyncRemoteApplyRepository } from '@/infrastructure/sqlite/not
 import { SQLiteNoteSyncResolutionUploadRepository } from '@/infrastructure/sqlite/noteSyncResolutionUploadRepository'
 import { NoteSyncDeviceAckAdapter } from './noteSyncDeviceAck'
 import { accountCryptoApi, type CurrentUserCryptoRecord } from '@/api/accountCrypto'
+import { syncApi } from '@/api/sync'
 import { PendingAccountCryptoProvisioning } from './accountCryptoProvisioning'
 import { NoteSyncInboxRemoteApplier } from './noteSyncInboxApply'
 import { DurableNoteSyncInbox } from './noteSyncInbox'
@@ -69,6 +72,7 @@ interface RuntimeKeyManager {
 }
 
 interface ProjectBootstrapGate {
+  listLocal?(accountId: string): Promise<readonly CloudProjectBootstrapRecord[]>
   reconcile(identity: { localAccountId: string, deviceId: string }): Promise<CloudRegistryReconciliation>
   preflightLocalProject(projectId: string): Promise<Array<{ note_id: string, code: string }>>
   runReadyCycle(identity: { localAccountId: string, deviceId: string }): Promise<NoteSyncProductionResult>
@@ -148,11 +152,46 @@ export class NoteSyncRuntime {
     this.catalog = composition.catalog
   }
 
-  async login(username: string, password: string): Promise<NoteSyncRuntimeLoginResult> {
+  async login(username: string, password: string, rememberDesktop = false): Promise<NoteSyncRuntimeLoginResult> {
     this.assertNotDisposed()
-    const context = await this.auth.login(username, password)
+    const context = await this.auth.login(username, password, rememberDesktop)
     const identity = await this.provisionFor(context)
     return { context, identity }
+  }
+
+  async restoreSession(accountId: string, refreshToken: string): Promise<NoteSyncRuntimeLoginResult> {
+    this.assertNotDisposed()
+    const context = await this.auth.restoreSession(accountId, refreshToken)
+    const identity = await this.provisionFor(context)
+    return { context, identity }
+  }
+
+  rememberedSession(provisioned: boolean): DesktopCloudCredential {
+    const context = this.auth.requireContext()
+    return { account: context.userId, username: context.username, refresh_token: this.auth.refreshTokenFor(context), provisioned }
+  }
+
+  async rememberedKey(): Promise<DesktopCloudKey> {
+    const context = this.auth.requireContext()
+    const identity = await this.readFor(context)
+    const lease = this.keys.leaseForAccount(identity.local_account_id)
+    if (!lease) throw new KeyNotProvisionedError()
+    this.assertLease(context, identity, lease)
+    return lease.use(async key => ({ context_id: lease.keyContextId, master_key: encodeBase64Url(key) }))
+  }
+
+  async unlockRemembered(saved: DesktopCloudKey): Promise<NoteSyncRuntimeUnlockResult> {
+    if (!(this.keys instanceof RuntimeKeyContext)) throw new KeyNotProvisionedError()
+    const context = this.auth.requireContext()
+    const identity = await this.readFor(context)
+    const key = decodeBase64Url(saved.master_key, { expectedLength: 32 })
+    try {
+      const lease = await this.keys.restoreKey(identity.local_account_id, saved.context_id, key)
+      this.assertLease(context, identity, lease)
+      return { identity, registry: await this.bootstrap.reconcile(this.bootstrapIdentity(identity)) }
+    } finally {
+      key.fill(0)
+    }
   }
 
   /** Reads the authenticated user's immutable E2EE bootstrap record. */
@@ -194,6 +233,14 @@ export class NoteSyncRuntime {
     return this.runFor(context, identity, options)
   }
 
+  async localProjectBindings(canonicalUserId: string): Promise<readonly CloudProjectBootstrapRecord[]> {
+    this.assertNotDisposed()
+    const identity = await this.identityRepository.read(canonicalUserId)
+    if (!identity || !this.bootstrap.listLocal) return []
+    return (await this.bootstrap.listLocal(identity.local_account_id))
+      .filter(record => record.device_id === identity.device_id)
+  }
+
   async reconcileProjects(): Promise<CloudRegistryReconciliation> {
     this.assertNotDisposed()
     const context = this.auth.requireContext()
@@ -225,7 +272,19 @@ export class NoteSyncRuntime {
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
     this.assertUnlocked(context, identity)
-    const snapshot = await this.metadata.importSnapshot(identity.local_account_id, identity.device_id, projectId)
+    await this.auth.authorized(token => syncApi.registerDevice(token, identity.device_id))
+    this.assertUnlocked(context, identity)
+    const account = identity.local_account_id
+    const device = identity.device_id
+    if (await this.metadata.mode(account, device) === 3) {
+      await this.metadata.declareReaderReady(account, device)
+      await this.contentNotes.declareSupport(account, device)
+      await this.documents.declareSupport(account, device)
+      await this.maps.declareSupport(account, device)
+      await this.progress.declareSupport(account, device)
+      this.assertUnlocked(context, identity)
+    }
+    const snapshot = await this.metadata.importSnapshot(account, device, projectId)
     this.assertUnlocked(context, identity)
     const name = snapshot?.metadata?.name ?? (snapshot ? projectId : displayName)
     if (!name.trim()) throw new TypeError('legacy_import_name_required')
