@@ -48,7 +48,7 @@ import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-const props = defineProps<{ coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; catalog?: Record<string, BrowserCloudProjectRead | null>; initialAction?: { action: string; cursor: number }; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
+const props = defineProps<{ coverImage?: string | null; session: BrowserCloudAccountSession; projectId: string; catalog?: Record<string, BrowserCloudProjectRead | null>; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>()
 const emit = defineEmits<{ cover: [id: string, blob: string, url: string]; back: []; invalidated: []; updated: [project: BrowserCloudProjectRead]; navigate: [section: NonNullable<typeof props.section>] }>()
 const notifications = useNotificationsStore()
 const locale = useLocaleStore(), t = locale.translate
@@ -319,7 +319,6 @@ async function changeStatus(status: 'в архиве' | 'активен' | 'за
   const { signal } = controller
   publishing.value = true
   try {
-    const { name, unit, goal, deadline, personal_goal } = read.metadata
     let updated
     if (stageId) {
       if (status !== 'завершен') return
@@ -329,8 +328,7 @@ async function changeStatus(status: 'в архиве' | 'активен' | 'за
       stageDraft.value = null
       updated = await props.session.saveWebStage(edit, signal)
     } else {
-      updated = await props.session.updateWebProject(props.projectId, read.cursor, crypto.randomUUID(), name,
-        { unit: unit as import('@/platform/web/cloudProjectMetadataCreate').CloudProjectPlan['unit'], goal, deadline, personal_goal }, signal, status)
+      updated = await props.session.changeProjectStatus(read, status, signal)
     }
     if (!signal.aborted && props.session.status === 'unlocked') {
       await refreshPlan(updated)
@@ -789,18 +787,16 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
 }
 onMounted(async () => {
   if (!props.autoOpenRecovery) return open()
-  const requested = props.initialAction
+  const requested = props.initialEditCursor
   await openRecovery()
-  if (!requested || controller?.signal.aborted || props.session.status !== 'unlocked') return
+  if (requested === undefined || controller?.signal.aborted || props.session.status !== 'unlocked') return
   const read = planRead.value
-  if (!read || !canEditPlan.value || !writable.value.stage || requested.cursor !== read.cursor
+  if (!read || !canEditPlan.value || !writable.value.stage || requested !== read.cursor
     || read.metadata.status === 'завершен' || read.metadata.name === 'Общий проект') {
     failed.value = true
     return
   }
-  if (requested.action === 'edit') editPlan()
-  if (requested.action === 'archive') await changeStatus(read.metadata.status === 'в архиве' ? 'активен' : 'в архиве')
-  if (requested.action === 'complete') await changeStatus('завершен')
+  editPlan()
 })
 watch(() => props.projectId, () => { if (props.autoOpenRecovery) void openRecovery() })
 onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); result.value = null; recovery.value = null; selectedDocument.value = null })

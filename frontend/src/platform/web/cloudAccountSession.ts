@@ -482,6 +482,14 @@ export class BrowserCloudAccountSession {
     } finally { jpeg.fill(0) }
   }
 
+  async changeProjectStatus(read: BrowserCloudProjectRead, status: 'в архиве' | 'активен' | 'завершен', signal: AbortSignal) {
+    const { name, unit, goal, deadline, personal_goal } = read.metadata
+    if (name === 'Общий проект' || read.metadata.status === 'завершен' || !(await this.materialCapabilities(signal)).stage)
+      throw new BrowserCloudReadError('unsupported_history')
+    return this.updateWebProject(read.projectId, read.cursor, crypto.randomUUID(), name,
+      { unit: unit as CloudProjectPlan['unit'], goal, deadline, personal_goal }, signal, status)
+  }
+
   async updateWebProject(projectId: string, cursor: number, eventId: string, name: string,
     plan: CloudProjectPlan, signal: AbortSignal, status?: 'в архиве' | 'активен' | 'завершен', cover?: string | null) {
     const operation = this.unlockedSync(signal)

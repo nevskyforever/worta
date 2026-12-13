@@ -361,7 +361,7 @@ const projectGroups = computed(() => [{id:null, name:t('Без папки')}, ..
   ...group, projects:visibleProjects.value.filter(item => (catalog.value?.membership.get(item.id) ?? null) === group.id),
 })).filter(group => group.id || group.projects.length))
 const projectContext = ref<{ id: string; x: number; y: number } | null>(null)
-const initialAction = ref<{ action: string; cursor: number }>()
+const initialEditCursor = ref<number>()
 const projectActions = computed<ContextAction[]>(() => {
   const read = projectContext.value && cloudProjectMetadata.value[projectContext.value.id]
   if (!read || (!read.planHead && !read.nativeMetadataHead && !catalog.value)) return []
@@ -382,7 +382,7 @@ const projectActions = computed<ContextAction[]>(() => {
   if (current) actions.push({id:'folder:',label:t('Убрать из папки')})
   return actions
 })
-function selectProjectAction(action: ContextAction) {
+async function selectProjectAction(action: ContextAction) {
   const id = projectContext.value?.id
   if (!id || !projectActions.value.some(item => item.id === action.id || item.children?.some(child => child.id === action.id))) return
   const read = cloudProjectMetadata.value[id]
@@ -391,7 +391,23 @@ function selectProjectAction(action: ContextAction) {
     void writeCatalog({kind:'folder_membership', id, folder:action.id.slice(7) || null})
     return
   }
-  if (read) void openProject(id, undefined, { action: action.id, cursor: read.cursor })
+  if (!read || catalogSaving.value) return
+  if (action.id === 'edit') return openProject(id, undefined, read.cursor)
+  if (action.id !== 'archive' && action.id !== 'complete') return
+  const signal = cloudCatalogController?.signal
+  if (!signal || signal.aborted) return
+  const nextStatus = action.id === 'complete' ? 'завершен' : read.metadata.status === 'в архиве' ? 'активен' : 'в архиве'
+  if (nextStatus === 'завершен' && !window.confirm(t(
+    'Завершить проект «{name}»? После этого он будет доступен только для просмотра.', { name: read.metadata.name },
+  ))) return
+  catalogSaving.value = true
+  catalogFailure.value = false
+  try {
+    const verified = await session.changeProjectStatus(read, nextStatus, signal)
+    if (!signal.aborted && session.status === 'unlocked') cloudProjectMetadata.value[id] = verified
+  } catch {
+    if (!signal.aborted) catalogFailure.value = true
+  } finally { catalogSaving.value = false }
 }
 watch([status, () => props.section, selectedCloudProject], () => { projectContext.value = null })
 function locationInSection() {
@@ -406,7 +422,7 @@ async function restoreSection(location: ReturnType<typeof locationInSection>, fr
   if (status.value !== 'unlocked') return
   const target = location && cloudProjects.value?.cloud_project_ids.includes(location.id) ? location : null
   if (!target) return closeProject()
-  initialAction.value = undefined
+  initialEditCursor.value = undefined
   initialDocument.value = target.document
   initialStage.value = target.stage
   projectOrigin.value = fromProject
@@ -416,14 +432,14 @@ async function restoreSection(location: ReturnType<typeof locationInSection>, fr
   reader.value?.focusBack?.()
 }
 
-async function openProject(id: string, documentId?: string, action?: { action: string; cursor: number }): Promise<void> {
+async function openProject(id: string, documentId?: string, editCursor?: number): Promise<void> {
   projectOrigin.value = false
   initialStage.value = undefined
-  initialAction.value = action
+  initialEditCursor.value = editCursor
   initialDocument.value = documentId
   selectedCloudProject.value = id
   await nextTick()
-  initialAction.value = undefined
+  initialEditCursor.value = undefined
   reader.value?.focusBack?.()
 }
 
@@ -887,7 +903,7 @@ watch(status, next => {
         :message="t('Включите игровой режим в настройках, чтобы получать опыт, монеты и испытания.')"
         :icon="sparklesOutline" />
       <section v-else-if="workspacePage && selectedCloudProject" class="web-projects__detail" :class="{ 'opened-project': section === 'project' }">
-        <BrowserCloudProjectRead @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-action="initialAction" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
+        <BrowserCloudProjectRead @back="showProjects" ref="reader" :cover-image="coverFor(selectedCloudProject)" @cover="(id, blob, url) => covers[id] = { blob, url }" :key="selectedCloudProject + readerGeneration" :initial-stage="initialStage" :project-origin="projectOrigin" :project-id="selectedCloudProject" :initial-document="initialDocument" :initial-edit-cursor="initialEditCursor" :catalog="cloudProjectMetadata" :session="session" auto-open-recovery workspace :game-only="section === 'game'" :section="section" @updated="cloudProjectMetadata[$event.projectId] = $event" @navigate="emit('navigate', $event)" @invalidated="refresh(); clearCloudCatalog()" />
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="cloudCatalogBusy || Object.values(cloudProjectMetadataLoading).some(Boolean)" :title="t('Загружаем с сервера…')" loading />

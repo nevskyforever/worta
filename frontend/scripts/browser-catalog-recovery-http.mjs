@@ -583,10 +583,27 @@ try {
     await folder().getByText('Книги').waitFor()
     await folder().locator('[data-cloud-project-id]').waitFor()
     const unfiled = card.locator('[data-folder-id=""] .project-card__drag-handle')
+    await card.locator('#project-status-filter').selectOption('активен')
+    const writes = []
+    const observe = r => { if (r.url().includes('/account/push?')) writes.push(r.url()) }
+    page.on('request', observe)
+    await unfiled.dispatchEvent('pointerdown', {pointerId:53, clientX:5, clientY:5, button:0})
+    const target = folder().locator('.project-card')
+    const point = await target.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return {pointerId:53, clientX:box.left + box.width/2, clientY:box.top + box.height/2}
+    })
+    await target.dispatchEvent('pointermove', point)
+    await target.dispatchEvent('pointercancel', point)
+    await target.dispatchEvent('pointerup', point)
+    await unfiled.waitFor()
     const moved = page.waitForResponse(r => r.url().includes('/account/push?'))
     await unfiled.dragTo(folder().locator('.project-card'), {steps:12})
     assert.equal((await moved).status(),200)
     await folder().locator('[data-cloud-project-id]').nth(1).waitFor()
+    page.off('request', observe)
+    assert.equal(writes.length, 1)
+    await card.locator('#project-status-filter').selectOption('all')
     assert.equal(await folder().locator('[data-cloud-project-id]').first().getAttribute('data-cloud-project-id'),id)
     page.once('dialog', d => d.accept())
     await folder().locator('.project-folder__delete').click()
@@ -818,6 +835,13 @@ try {
     assert.equal((await reopened.innerText()).trim(), '')
   } else if (fixture.progressRoundtrip) {
     let { card, id } = await createProject()
+    const tile = card.locator(`[data-cloud-project-id="${id}"]`)
+    for (const [action, expected] of [[/^В архив$|^To the archive$/i, /В архиве|In the archive/i], [/Вернуть в активные|Return to active/i, /Активен|Active/i]]) {
+      await tile.click({button:'right'})
+      await page.getByRole('menuitem', {name:action}).click()
+      await tile.locator('.project-card__status').filter({hasText:expected}).waitFor()
+      assert.equal(await card.getByTestId('cloud-project-read').count(), 0)
+    }
     await card.locator(`[data-cloud-project-id="${id}"]`).click({button:'right'})
     await page.getByRole('menuitem', {name:/Изменить|Edit/i}).click()
     let panel = card.getByTestId('cloud-project-read')
