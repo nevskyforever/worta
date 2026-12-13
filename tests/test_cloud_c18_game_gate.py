@@ -65,6 +65,7 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
     assert client.get(PATH, headers=headers).json() == dict(ready=False, missing_devices=1)
     assert client.put(PATH, headers=headers, json=declaration(devices[2])).status_code == 204
     assert client.get(PATH, headers=headers).json() == dict(ready=True, missing_devices=0)
+    consumables = PATH + '?web_game_version=4'
     skills = PATH + '?web_game_version=3'
     assert client.get(skills, headers=headers).json() == dict(ready=False, missing_devices=3)
     for device in devices:
@@ -72,6 +73,12 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
         request['account']['skill_events'] = True
         assert client.put(PATH, headers=headers, json=request).status_code == 204
     assert client.get(skills, headers=headers).json() == dict(ready=True, missing_devices=0)
+    assert client.get(consumables, headers=headers).json() == dict(ready=False, missing_devices=3)
+    for device in devices:
+        request = declaration(device)
+        request['account'].update(skill_events=True, consumable_events=True)
+        assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(consumables, headers=headers).json() == dict(ready=True, missing_devices=0)
     assert client.put(PATH, headers=headers, json=declaration(devices[2])).status_code == 204
     assert client.get(skills, headers=headers).json() == dict(ready=False, missing_devices=1)
     assert client.get(PATH, headers=headers).json() == dict(ready=True, missing_devices=0)
@@ -103,7 +110,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     device = str(uuid4())
     assert client.put(f'/api/v1/sync/devices/{device}', headers=headers).status_code == 200
     config = Config(str(ROOT / 'alembic.ini'))
-    assert ScriptDirectory.from_config(config).get_heads() == ['game_skills']
+    assert ScriptDirectory.from_config(config).get_heads() == ['game_consumables']
     command.downgrade(config, 'c18_progress_readers')
     with engine.connect() as db:
         before = db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all()
@@ -112,7 +119,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     with engine.connect() as db:
         assert db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all() == before
         assert db.execute(text('SELECT project_game_frame_version,project_game_codec_version,project_game_reader_version,project_game_compression_zero,account_game_frame_version,account_game_codec_version,account_game_reader_version,account_game_compression_zero FROM sync_devices')).one() == (0, 0, 0, False, 0, 0, 0, False)
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_skills'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_consumables'
     accept_current_legal_documents(client,headers)
     assert client.get(PATH, headers=headers).json() == dict(ready=False, missing_devices=1)
 
@@ -197,6 +204,9 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     native['device_id'] = devices[0]
     denied_native = client.post(account_push, headers=headers, params={'native_game_version': 3}, json=native)
     assert denied_native.status_code == 409 and denied_native.json()['detail']['code'] == 'game_readers_not_ready'
+    for parameters in ({**snapshot, 'web_game_version': 4}, {'native_game_version': 4}):
+        denied = client.post(account_push, headers=headers, params=parameters, json=native if 'native_game_version' in parameters else edit)
+        assert denied.status_code == 409 and denied.json()['detail']['code'] == 'game_readers_not_ready'
     denied_skill = client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 3}, json=edit)
     assert denied_skill.status_code == 409 and denied_skill.json()['detail']['code'] == 'game_readers_not_ready'
     for invalid in [dict(expected_cursor=2), dict(expected_epoch=1), dict(game_parent=str(uuid4()))]:

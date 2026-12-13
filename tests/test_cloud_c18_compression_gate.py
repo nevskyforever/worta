@@ -88,7 +88,7 @@ def test_upgrade_populated_old_registry_safe_defaults_and_reversible_before_acti
     headers=_headers(login(client).json()['access_token']);device=str(uuid4())
     assert client.put(f'/api/v1/sync/devices/{device}',headers=headers).status_code==200
     config=Config(str(ROOT/'alembic.ini'))
-    assert ScriptDirectory.from_config(config).get_heads()==['game_skills']
+    assert ScriptDirectory.from_config(config).get_heads()==['game_consumables']
     command.downgrade(config,'c18_cover_readers')
     with engine.connect() as db:
         before=db.execute(text('SELECT user_id,device_id,last_ack_sequence FROM sync_devices')).all()
@@ -100,7 +100,8 @@ def test_upgrade_populated_old_registry_safe_defaults_and_reversible_before_acti
         assert db.execute(text('SELECT user_id,device_id,last_ack_sequence FROM sync_devices')).all()==before
         assert db.execute(text('SELECT compression_id1 FROM sync_devices')).scalar_one() is False
         assert db.execute(text('SELECT compression_id1_required FROM sync_user_state')).scalar_one() is False
-        assert {c['name'] for c in inspect(db).get_columns('sync_devices')}==columns|{'compression_id1','account_game_skill_events'}
+        assert {c['name'] for c in inspect(db).get_columns('sync_devices')}==columns|{'compression_id1','account_game_skill_events','account_game_consumable_events'}
+        assert db.execute(text('SELECT account_game_consumable_events FROM sync_devices')).scalar_one() is False
         assert db.execute(text('SELECT account_game_skill_events FROM sync_devices')).scalar_one() is False
         assert {c['name'] for c in inspect(db).get_columns('sync_user_state')}==state_columns|{'compression_id1_required'}
         # The later Game v2 migration extends precisely these two checks.

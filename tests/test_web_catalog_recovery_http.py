@@ -387,6 +387,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         games.support(client, headers, device)
         support = games.declaration(device)
         support['account']['skill_events'] = True
+        support['account']['consumable_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -412,7 +413,11 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
             games.receive_mixed(*sync_args)
             assert games.game(*args, 'state')['gamer']['coins'] == 1385
             return
-        assert state['gamer']['coins'] == 510
+        assert state['gamer']['coins'] == 307
+        assert state['gamer']['inspiration'] == 10
+        games.game(*args, 'inventory', category='Зелья', item_id='Искра вдохновения', count=1, operation='use')
+        assert len(games.emit_game(*sync_args)) == 1
+        games.receive_mixed(*sync_args)
         assert state['gamer']['skills']['productivity'] == 1
         assert state['gamer']['available_skill_points'] == 1
         games.game(*args, 'skill', skill_id='endurance', points=1)
@@ -428,7 +433,8 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert state['gamer']['available_skill_points'] == 0
         assert state['gamer']['skills']['endurance'] == 1
         assert state['gamer']['health'] == 95
-        assert state['gamer']['coins'] == 510
+        assert state['gamer']['coins'] == 307
+        assert state['gamer']['inspiration'] == 20
         return
     if map_roundtrip:
         import test_cloud_c18_map_acceptance as maps

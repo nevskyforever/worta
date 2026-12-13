@@ -214,7 +214,7 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Boutique du jeu sur le Web</h2>\n<p>Ouvrez Jeu → Magasin. Choisissez la quantité et cliquez sur Acheter. Vérifiez le prix puis confirmez ou choisissez Ajouter au panier. Maintenez Shift en cliquant sur Acheter pour ajouter directement au panier.</p>\n<p>Il faut une connexion, un profil de jeu vérifié et des appareils compatibles. Chaque ligne du panier est facturée séparément. En cas de coupure, rouvrez l’inventaire et vérifiez vos achats avant de réessayer. Vous pouvez aussi y vendre des objets. Synchronisez sur Desktop pour recevoir les changements.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Boutique du jeu sur le Web</h2>\n<p>Ouvrez Jeu → Magasin. Choisissez la quantité et cliquez sur Acheter. Vérifiez le prix puis confirmez ou choisissez Ajouter au panier. Maintenez Shift en cliquant sur Acheter pour ajouter directement au panier.</p>\n<p>Dans Jeu, ouvrez Inventaire, choisissez Potions, indiquez la quantité et sélectionnez Utiliser. Les potions instantanées de santé et d’inspiration sont disponibles sur le Web si tous les appareils les prennent en charge. La potion est consommée même si la jauge est pleine.</p>\n<p>Il faut une connexion, un profil de jeu vérifié et des appareils compatibles. Chaque ligne du panier est facturée séparément. En cas de coupure, rouvrez l’inventaire et vérifiez vos achats avant de réessayer. Vous pouvez aussi y vendre des objets. Synchronisez sur Desktop pour recevoir les changements.</p>\n</body></html>",
     "key": "web_game_shop",
     "title": "Boutique du jeu sur le Web"
   },

@@ -296,14 +296,19 @@ function displayWebProject(read: BrowserCloudProjectRead) {
 }
 const gameWritable = ref(false)
 const gameWriteFailed = ref(false)
+const consumablesWritable = ref(false)
 const skillsWritable = ref(false)
 watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game, async (ready, _, cleanup) => {
   skillsWritable.value = false
-  if (!ready || !props.session.skillWriteReady) return
+  consumablesWritable.value = false
+  if (!ready || !props.session.gameActionWriteReady) return
   const probe = new AbortController()
   cleanup(() => probe.abort())
-  const enabled = await props.session.skillWriteReady(probe.signal).catch(() => false)
+  const enabled = await props.session.gameActionWriteReady(probe.signal).catch(() => false)
   if (!probe.signal.aborted) skillsWritable.value = enabled
+  if (probe.signal.aborted) return
+  const usable = await props.session.gameActionWriteReady(probe.signal, 4).catch(() => false)
+  if (!probe.signal.aborted) consumablesWritable.value = usable
 })
 async function increaseSkill(id: string) {
   if (!controller || gameWriteFailed.value || !skillsWritable.value || publishing.value || !result.value?.game || editing.value) return
@@ -568,7 +573,8 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   if (!saved) throw new Error(t('Не удалось сохранить изменения.'))
   return { ...map, data }
 }
-async function tradeItem(index: number, trade: 'buy' | 'sell' | 'start', quantity = 1) {
+async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start', quantity = 1) {
+  if (trade === 'use' && !consumablesWritable.value) return
   if (!controller || publishing.value || gameWriteFailed.value || !result.value || (trade === 'start') === !!result.value.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
@@ -798,6 +804,7 @@ async function openRecovery(): Promise<void> {
   planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
   gameWritable.value = false
   skillsWritable.value = false
+  consumablesWritable.value = false
   gameWriteFailed.value = false
   nativeMetadata.value = null
   nativeStageBalance.value = false; progressSaved.value = false
@@ -1051,7 +1058,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
-            :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
+            :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
           <BrowserProjectGameRead :day="planningDay" v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>
       </template>

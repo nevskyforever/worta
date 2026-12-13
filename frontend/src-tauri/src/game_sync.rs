@@ -414,6 +414,38 @@ pub fn dependencies(db: &Connection, account: &str, user: &str, e: &Value) -> Re
     }
     verify_effect(e)
 }
+// Only immediate effects whose entire result is represented in the account
+// projection. Timed buffs, random effects and other categories remain local.
+pub fn consumable_effect(item: &str, health: i128) -> Option<(&'static str, i128, i128)> {
+    Some(match item {
+        "Микро зелье здоровья" => ("health", 5_000_000, health),
+        "Малое зелье здоровья" => ("health", 10_000_000, health),
+        "Среднее зелье здоровья" => ("health", 25_000_000, health),
+        "Большое зелье здоровья" => ("health", 50_000_000, health),
+        "Зелье воскрешения" => ("health", health, health),
+        "Зелье вдохновения" => ("inspiration", 25_000_000, 100_000_000),
+        "Искра вдохновения" => ("inspiration", 10_000_000, 100_000_000),
+        "Большое зелье вдохновения" => ("inspiration", 50_000_000, 100_000_000),
+        "Эликсир вдохновения" => ("inspiration", 100_000_000, 100_000_000),
+        _ => return None,
+    })
+}
+
+fn apply_consumable(state: &mut Value, action: &Value) -> Result<()> {
+    if action["category"] != "Зелья" || amount(&action["unit_price"])? != 0
+        || amount(&action["coins_delta"])? != 0
+    {
+        return Err("game_invalid_rule".into());
+    }
+    let (field, gain, cap) = consumable_effect(
+        action["item_id"].as_str().ok_or("invalid_game_payload")?, amount(&state["max_health"])?,
+    ).ok_or("game_unsupported_local_mutation")?;
+    let count = action["count"].as_i64().ok_or("invalid_game_payload")?;
+    let next = (amount(&state[field])? + gain * i128::from(count)).min(cap);
+    state[field] = json!(progress_codec::decimal(next));
+    Ok(())
+}
+
 /// Pure causal transition. Deferred action families fail closed until their complete
 /// semantic effects (including health/challenges) have an admitted typed projection.
 pub fn transition(e: &Value, parents: &BTreeMap<String, Value>) -> Result<Value> {
@@ -635,9 +667,13 @@ fn transition_with_source(
             }
             "inventory" => {
                 if h["rule"] != "native-game-v1"
-                    || !matches!(a["operation"].as_str(), Some("buy" | "sell"))
+                    || !(matches!(a["operation"].as_str(), Some("buy" | "sell"))
+                        || (e["version"] == 4 && a["operation"] == "use"))
                 {
                     return Err("game_unsupported_local_mutation".into());
+                }
+                if a["operation"] == "use" {
+                    apply_consumable(&mut state, a)?;
                 }
                 let expected = amount(&a["unit_price"])?
                     * a["count"].as_i64().unwrap() as i128

@@ -104,17 +104,17 @@ export function spendSkill(game: OnlineGame, device: string, key: string): Accou
   return event
 }
 
-export function inventoryTrade(game: OnlineGame, device: string, index: number, operation: 'buy' | 'sell', quantity = 1): AccountGameEvent {
+export function inventoryTrade(game: OnlineGame, device: string, index: number, operation: 'buy' | 'sell' | 'use', quantity = 1): AccountGameEvent {
   const offer = shopOffer(game.state, index)
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000
     || (operation === 'buy' ? !offer.canBuy || offer.count + quantity > shopCatalog[index]![4]
       || money(offer.buy * quantity) > Number(game.state.coins) : offer.count < quantity))
     throw new Error('trade_unavailable')
   const {category, name: item_id, count: before} = offer
-  const price = offer[operation]
+  const price = operation === 'use' ? 0 : offer[operation]
   const id = crypto.randomUUID()
   const event: AccountGameEvent = {
-    version: 1,
+    version: operation === 'use' ? 4 : 1,
     header: { ...game.head, event_id: id, entity_id: 'game:' + id, device_id: device, rule: 'native-game-v1',
       revision: game.head.revision + 1, parents: [game.head.event_id], updated_at: canonicalizeSyncTimestamp(new Date().toISOString()) },
     action: { kind: 'inventory', operation, category, item_id, count: quantity, unit_price: price.toFixed(6),

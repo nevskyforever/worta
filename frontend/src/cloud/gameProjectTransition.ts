@@ -15,6 +15,20 @@ export async function gameActionId(account: string, kind: string, source: unknow
     return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`
   } finally { bytes.fill(0) }
 }
+export function consumableEffect(item: string, maximumHealth: number) {
+  switch (item) {
+    case 'Микро зелье здоровья': return { field: 'health', gain: 5, cap: maximumHealth } as const
+    case 'Малое зелье здоровья': return { field: 'health', gain: 10, cap: maximumHealth } as const
+    case 'Среднее зелье здоровья': return { field: 'health', gain: 25, cap: maximumHealth } as const
+    case 'Большое зелье здоровья': return { field: 'health', gain: 50, cap: maximumHealth } as const
+    case 'Зелье воскрешения': return { field: 'health', gain: maximumHealth, cap: maximumHealth } as const
+    case 'Зелье вдохновения': return { field: 'inspiration', gain: 25, cap: 100 } as const
+    case 'Искра вдохновения': return { field: 'inspiration', gain: 10, cap: 100 } as const
+    case 'Большое зелье вдохновения': return { field: 'inspiration', gain: 50, cap: 100 } as const
+    case 'Эликсир вдохновения': return { field: 'inspiration', gain: 100, cap: 100 } as const
+  }
+}
+
 const amount = (value:string) => Number(progressMicros(value))/1e6
 const decimal = (value:number):string => {
   if(!Number.isFinite(value)||value<0||value>1e12)fail()
@@ -129,8 +143,13 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     return account
   }
   if(a.kind==='inventory'){
-    if(e.header.rule!=='native-game-v1'||!['buy','sell'].includes(a.operation))fail()
+    if (e.header.rule !== 'native-game-v1') fail()
     const account=state as AccountGameBase
+    if (a.operation === 'use') {
+      const effect = consumableEffect(a.item_id, amount(account.max_health))
+      if (e.version !== 4 || a.category !== 'Зелья' || !effect || progressMicros(a.unit_price) !== 0n) fail()
+      account[effect.field] = decimal(Math.min(effect.cap, amount(account[effect.field]) + effect.gain * a.count))
+    }
     const delta=progressMicros(a.unit_price)*BigInt(a.count)*(a.operation==='buy'?-1n:1n)
     if(delta!==progressMicros(a.coins_delta))fail()
     const position=account.inventory.findIndex(item=>item.category===a.category&&item.item_id===a.item_id)

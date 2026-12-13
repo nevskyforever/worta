@@ -8,6 +8,27 @@ const genesis = fixtures.examples.find(item => item.name === 'account-genesis')!
 const descriptor = ({ header: h }: AccountGameEvent) => ({
   ...h, canonical_user_id: h.account_id, operation: 'upsert' as const, deleted_at: null, server_sequence: h.revision,
 })
+it.each([[0, 'health'], [6, 'inspiration']] as const)('uses potion %i exactly once and caps %s', (index, field) => {
+  const {account_id, device_id} = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  game.state[field] = '97.000000'
+  const buy = inventoryTrade(game, device_id, index, 'buy', 2)
+  const bought = applyOnlineGame(game, buy, descriptor(buy), account_id)
+  const event = inventoryTrade(bought, device_id, index, 'use', 2)
+  const opened = unframeGameEvent(frameGameEvent(event), 'account') as AccountGameEvent
+  const next = applyOnlineGame(bought, opened, descriptor(event), account_id)
+  expect(next.state[field]).toBe('100.000000')
+  expect(next.state.coins).toBe(bought.state.coins)
+  expect(next.state.inventory).toEqual(game.state.inventory)
+  expect(() => frameGameEvent({...event,version:1})).toThrow()
+  expect(() => applyOnlineGame(next, opened, descriptor(event), account_id)).toThrow()
+  if (event.action.kind !== 'inventory') throw new Error('expected inventory')
+  for (const patch of [{unit_price:'1.000000',coins_delta:'2.000000'}, {category:'Предметы'}, {item_id:'unknown'}]) {
+    const invalid = {...event,action:{...event.action,...patch}}
+    expect(() => applyOnlineGame(bought, invalid, descriptor(event), account_id)).toThrow()
+  }
+})
+
 it('binds a skill spend to one reader version, parent and available balance', () => {
   const {account_id, device_id} = genesis.header
   const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)

@@ -214,7 +214,7 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Tienda del juego en la Web</h2>\n<p>Abre Juego → Tienda. Elige la cantidad y pulsa Comprar. Revisa el precio y confirma o pulsa Añadir al carrito. Mantén Shift al pulsar Comprar para añadir directamente al carrito.</p>\n<p>Necesitas conexión, un perfil de juego verificado y compatibilidad en todos los dispositivos. Cada línea del carrito se cobra por separado. Si se corta la conexión, vuelve a abrir el inventario y comprueba las compras antes de repetirlas. Allí también puedes vender objetos. Sincroniza en Desktop para recibir los cambios.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Tienda del juego en la Web</h2>\n<p>Abre Juego → Tienda. Elige la cantidad y pulsa Comprar. Revisa el precio y confirma o pulsa Añadir al carrito. Mantén Shift al pulsar Comprar para añadir directamente al carrito.</p>\n<p>En Juego, abre Inventario, elige Pociones, indica la cantidad y pulsa Usar. Puedes usar pociones instantáneas de salud e inspiración en la web cuando todos tus dispositivos lo admitan. La poción se consume incluso si ya has alcanzado el máximo.</p>\n<p>Necesitas conexión, un perfil de juego verificado y compatibilidad en todos los dispositivos. Cada línea del carrito se cobra por separado. Si se corta la conexión, vuelve a abrir el inventario y comprueba las compras antes de repetirlas. Allí también puedes vender objetos. Sincroniza en Desktop para recibir los cambios.</p>\n</body></html>",
     "key": "web_game_shop",
     "title": "Tienda del juego en la Web"
   },

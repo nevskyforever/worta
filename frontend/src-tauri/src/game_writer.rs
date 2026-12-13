@@ -198,7 +198,10 @@ pub fn capture_account_action(
     result: Option<&Value>,
     now: &str,
 ) -> Result<bool> {
-    if matches!(intent, AccountIntent::Inventory(item) if !matches!(item.operation.as_str(), "buy" | "sell")) {
+    if matches!(intent, AccountIntent::Inventory(item)
+        if !(matches!(item.operation.as_str(), "buy" | "sell")
+            || (item.operation == "use" && item.category == "Зелья"
+                && game_sync::consumable_effect(&item.item_id, 0).is_some()))) {
         return Ok(false);
     }
     let mut q=db.prepare("SELECT m.account_id,b.canonical_user_id,s.device_id FROM cloud_game_migrations m JOIN cloud_account_bindings b ON b.local_account_id=m.account_id JOIN cloud_sync_state s ON s.account_id=m.account_id WHERE m.owner_key='account' AND m.lifecycle='active' LIMIT 2").map_err(sql)?;
@@ -261,14 +264,17 @@ pub fn capture_account_action(
                 {
                     return Err("game_invalid_rule".into());
                 }
-                let price = details["unit_price"].as_f64().ok_or("game_invalid_rule")?;
+                let consume = intent.operation == "use";
+                let price = if consume { 0.0 } else {
+                    details["unit_price"].as_f64().ok_or("game_invalid_rule")?
+                };
                 let price =
                     progress_codec::micros(&format!("{price:.6}")).map_err(|_| "game_invalid_rule")?;
                 let delta = progress_codec::micros(next["coins"].as_str().ok_or("game_invalid_rule")?)
                     .map_err(|_| "game_invalid_rule")?
                     - progress_codec::micros(base["coins"].as_str().ok_or("game_invalid_rule")?)
                         .map_err(|_| "game_invalid_rule")?;
-                json!({"version":1,"header":header,"action":{"kind":"inventory","operation":intent.operation,"category":intent.category,"item_id":intent.item_id,"count":intent.count,"unit_price":progress_codec::decimal(price),"before_count":count(&base),"after_count":count(&next),"coins_delta":progress_codec::decimal(delta)}})
+                json!({"version":if consume { 4 } else { 1 },"header":header,"action":{"kind":"inventory","operation":intent.operation,"category":intent.category,"item_id":intent.item_id,"count":intent.count,"unit_price":progress_codec::decimal(price),"before_count":count(&base),"after_count":count(&next),"coins_delta":progress_codec::decimal(delta)}})
             }
         };
         game_sync::preserve(db, a, &e, "unsealed")?;
@@ -701,6 +707,28 @@ mod tests {
         let reopened=crate::sqlite::open_database(&path).unwrap();assert_eq!(reopened.query_row("SELECT payload_json FROM game_state",[],|r|r.get::<_,String>(0)).unwrap(),raw);drop(reopened);
         let reopened=crate::sqlite::open_database(&peer_path).unwrap();assert_eq!(reopened.query_row("SELECT payload_json FROM game_state",[],|r|r.get::<_,String>(0)).unwrap(),peer_raw);drop(reopened);
         std::fs::remove_file(&peer_path).unwrap();std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn game_consumable_command_caps_resources_and_removes_used_items() {
+        let mut source=json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
+        source["gamer"]["health"] = json!(91);
+        source["gamer"]["inspiration"] = json!(5);
+        source["gamer"]["items"] = json!({"Зелья":{"Микро зелье здоровья":2,"Искра вдохновения":2}});
+        let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
+        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
+        for (item, count) in [("Микро зелье здоровья", 2), ("Искра вдохновения", 1)] {
+            crate::game::GameApplicationService::inventory_sqlite(
+                &mut db, "Зелья".into(), item.into(), count, "use",
+            ).unwrap();
+        }
+        let raw: String = db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'", [], |r| r.get(0)).unwrap();
+        let state: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(state["health"], "100.000000");
+        assert_eq!(state["inspiration"], "15.000000");
+        assert_eq!(state["inventory"], json!([{"category":"Зелья","item_id":"Искра вдохновения","count":1}]));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

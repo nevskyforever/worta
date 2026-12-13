@@ -277,6 +277,11 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
+        || e["version"] == 4
+            && !project
+            && e["action"]["kind"] == "inventory"
+            && e["action"]["operation"] == "use"
+            && h["rule"] == "native-game-v1"
         || e["version"] == 3
             && !project
             && e["action"]["kind"] == "skill"
@@ -546,6 +551,7 @@ pub fn validate(e: &Value) -> Result<()> {
                 ],
             )?;
             if !matches!(a["operation"].as_str(), Some("buy" | "sell" | "use"))
+                || (a["operation"] == "use" && e["version"] != 4)
                 || !id(&a["category"])
                 || !id(&a["item_id"])
                 || !integer(&a["count"], 10000)

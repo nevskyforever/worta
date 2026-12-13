@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { consumableEffect } from '@/cloud/gameProjectTransition'
 import { itemPresentation } from '@/platform/web/itemPresentation'
 import { computed, ref, watch } from 'vue'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
@@ -12,12 +13,13 @@ import type { GameItem, InventoryCommand, ShopCatalog } from '@/types/game'
 import { cartCapacity, clampCartCount, reconcileCart, type CartEntry } from '@/utils/gameCart'
 
 const props = defineProps<{
+  consumablesWritable: boolean
   inventoryCategory?: string
   state: AccountGameBase
   view: string
   busy: boolean
   failed: boolean
-  trade: (index: number, operation: 'buy' | 'sell', count: number) => Promise<boolean | undefined>
+  trade: (index: number, operation: 'buy' | 'sell' | 'use', count: number) => Promise<boolean | undefined>
 }>()
 defineEmits<{ refresh: []; freeze: []; inventoryCategory: [category: string] }>()
 const t = useLocaleStore().translate
@@ -29,7 +31,8 @@ const shop = computed<ShopCatalog>(() => {
     name: category, key: category, items: offers.filter(item => item.category === category).map(item => ({
       id: String(item.index), key: item.name, ...itemPresentation(item.name), category, count: item.count, level: item.level,
       price: item.buy, sell_price: item.sell, buy: true, can_buy: item.canBuy,
-      maximum_quantity: shopCatalog[item.index]![4], sellable: true, usable: false,
+      maximum_quantity: shopCatalog[item.index]![4], sellable: true,
+      usable: props.consumablesWritable && category === 'Зелья' && !!consumableEffect(item.name, Number(state.max_health)),
     })),
   }))
   return { categories, custom_awards: { items: [] } }
@@ -73,11 +76,11 @@ function add(item: GameItem, count: number) {
   change(item.id, count + (existing?.count ?? 0))
   pending.value = null
 }
-function request(command: InventoryCommand, operation: 'buy' | 'sell') {
+function request(command: InventoryCommand, operation: 'buy' | 'sell' | 'use') {
   if (locked.value) return
   const item = shop.value.categories.find(row => row.key === command.category)?.items.find(row => row.key === command.item_id)
   if (!item) return
-  if (operation === 'sell') void props.trade(Number(item.id), operation, command.count)
+  if (operation !== 'buy') void props.trade(Number(item.id), operation, command.count)
   else pending.value = { item, count: command.count }
 }
 async function confirm() {
@@ -113,6 +116,6 @@ watch(() => props.view, () => { pending.value = null })
   <section v-if="view === 'shop' || view === 'inventory'" :data-testid="view === 'shop' ? 'game-shop' : 'cloud-game-inventory'">
     <InventoryShopPanel :key="view" :inventory="inventory" :shop="shop" :busy="locked" :view="view"
       :initial-inventory-category="inventoryCategory" @inventory-category="$emit('inventoryCategory', $event)"
-      :can-open-credit="false" @freeze="$emit('freeze')" @buy="request($event, 'buy')" @sell="request($event, 'sell')" @add-to-cart="add" />
+      :can-open-credit="false" @freeze="$emit('freeze')" @buy="request($event, 'buy')" @use="request($event, 'use')" @sell="request($event, 'sell')" @add-to-cart="add" />
   </section>
 </template>

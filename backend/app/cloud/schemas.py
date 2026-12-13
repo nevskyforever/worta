@@ -871,6 +871,7 @@ class ProjectGameReaderSupport(BaseModel):
 
 class AccountGameReaderSupport(ProjectGameReaderSupport):
     skill_events: bool = Field(default=False, strict=True)
+    consumable_events: bool = Field(default=False, strict=True)
     codec_id: Literal[13]
     codec_version: Literal[0, 1, 2]
     reader_version: Literal[0, 1, 2]

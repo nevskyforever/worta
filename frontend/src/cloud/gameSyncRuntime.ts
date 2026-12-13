@@ -92,16 +92,16 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
       if(h.account_id!==context.userId||h.device_id!==device||!row.nonce||!row.ciphertext)throw new GameSyncError('game_scope_mismatch')
       // Recheck the paired gate before EACH request, including its account half.
       await this.gameGate(account,device);this.assertCurrent(context)
-      const skill = row.event.action.kind === 'skill'
-      if (skill) {
-        const gate = await this.auth.authorized(t => encryptedSyncV3Api.gameReaderGate(t, true))
+      const version = row.event.version === 4 || row.event.version === 3 ? row.event.version : undefined
+      if (version) {
+        const gate = await this.auth.authorized(t => encryptedSyncV3Api.gameReaderGate(t, version))
         this.assertCurrent(context)
         if (!gate.value.ready) throw new GameSyncError('game_readers_not_ready')
       }
       const nonce=Uint8Array.from(row.nonce),ciphertext=Uint8Array.from(row.ciphertext)
       const response=h.scope==='project'
         ?await this.auth.authorized(t=>encryptedSyncV3Api.pushGame(t,device,[{event:{event_id:h.event_id,project_id:h.project_id,entity_id:h.entity_id,entity_type:'project_game',operation:'event',revision:h.revision,updated_at:h.updated_at,deleted_at:null},object:{crypto_version:1,aad_version:1,nonce,ciphertext}}]))
-        :await this.auth.authorized(t=>encryptedSyncV3Api.pushAccount(t,device,[{event:{event_id:h.event_id,canonical_user_id:h.account_id,scope:'account',entity_id:h.entity_id,entity_type:'account_game',operation:'upsert',revision:h.revision,updated_at:h.updated_at,deleted_at:null},object:{crypto_version:2,aad_version:2,nonce,ciphertext}}],skill))
+        :await this.auth.authorized(t=>encryptedSyncV3Api.pushAccount(t,device,[{event:{event_id:h.event_id,canonical_user_id:h.account_id,scope:'account',entity_id:h.entity_id,entity_type:'account_game',operation:'upsert',revision:h.revision,updated_at:h.updated_at,deleted_at:null},object:{crypto_version:2,aad_version:2,nonce,ciphertext}}],version))
       this.assertCurrent(context)
       const r=response.value.results[0]
       if(response.value.results.length!==1||r?.event_id!==h.event_id)throw new GameSyncError('game_exact_replay_mismatch')

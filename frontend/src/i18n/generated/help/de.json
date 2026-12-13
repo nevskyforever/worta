@@ -214,7 +214,7 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>Spielladen im Web</h2>\n<p>Öffne Spiel → Shop. Wähle die Menge und klicke auf Kaufen. Prüfe den Preis und bestätige oder wähle In den Warenkorb legen. Mit Shift und einem Klick auf Kaufen legst du die Ware direkt in den Warenkorb.</p>\n<p>Du brauchst eine Verbindung, ein geprüftes Spielprofil und Formatunterstützung auf allen Geräten. Jede Position wird einzeln abgerechnet. Öffne bei Verbindungsabbruch das Inventar erneut und prüfe vor dem nächsten Versuch deine Käufe. Dort kannst du auch Gegenstände verkaufen. Synchronisiere in Desktop, um die Änderungen zu erhalten.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>Spielladen im Web</h2>\n<p>Öffne Spiel → Shop. Wähle die Menge und klicke auf Kaufen. Prüfe den Preis und bestätige oder wähle In den Warenkorb legen. Mit Shift und einem Klick auf Kaufen legst du die Ware direkt in den Warenkorb.</p>\n<p>Öffne im Spiel das Inventar, wähle Tränke, gib die Menge ein und klicke auf Verwenden. Wenn alle Geräte dies unterstützen, kannst du im Web sofort wirkende Tränke für Gesundheit und Inspiration verwenden. Auch bei voller Anzeige wird der Trank verbraucht.</p>\n<p>Du brauchst eine Verbindung, ein geprüftes Spielprofil und Formatunterstützung auf allen Geräten. Jede Position wird einzeln abgerechnet. Öffne bei Verbindungsabbruch das Inventar erneut und prüfe vor dem nächsten Versuch deine Käufe. Dort kannst du auch Gegenstände verkaufen. Synchronisiere in Desktop, um die Änderungen zu erhalten.</p>\n</body></html>",
     "key": "web_game_shop",
     "title": "Spielladen im Web"
   },
