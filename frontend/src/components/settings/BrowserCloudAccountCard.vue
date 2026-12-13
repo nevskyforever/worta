@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import { streakView } from '@/platform/web/streakView'
 import ProjectsHeader from "@/components/projects/ProjectsHeader.vue"
@@ -489,6 +490,7 @@ function refresh(): void {
 }
 
 function clearCloudCatalog(): void {
+  recoveryKey.value = null
   progressStages.clear()
   void nextTick(() => documentViews.clear())
   clearProjectPointerDrag()
@@ -833,6 +835,7 @@ watch(() => props.workspacePage, workspacePage => {
 }, { immediate: true })
 
 watch(status, next => {
+  if (next === 'unlocked') recoveryKey.value = null
   emit('statusChange', next)
   if (next === 'unlocked') void checkSyncMode()
   else { resetSyncSetup(); resetCloudCreate() }
@@ -1052,16 +1055,13 @@ watch(status, next => {
         <button class="nf-button" type="submit" :disabled="provisioningBusy">{{ t('Создать ключ шифрования') }}</button>
         <p v-if="provisioningError" role="alert">{{ provisioningError }}</p>
       </form>
+      <RecoveryKeyConfirmation v-else-if="recoveryKey && status !== 'unlocked'" :recovery-key-text="recoveryKey"
+        :busy="busy || provisioningBusy" @confirm="recoveryKey = null" />
       <form v-else-if="status !== 'unlocked'" class="browser-cloud-account__inputs" @submit.prevent="unlock">
         <label>{{ t('Пароль шифрования') }} <input ref="encryptionPasswordInput" type="password" autocomplete="off" required /></label>
       <label v-if="props.session" class="browser-preference"><input v-model="trust" type="checkbox" /> {{ t('Доверять этому устройству') }}</label>
         <button class="nf-button" type="submit" :disabled="busy">{{ t('Разблокировать') }}</button>
       </form>
-      <section v-if="recoveryKey" class="browser-cloud-account__catalog" aria-live="polite">
-        <h3>{{ t('Ключ восстановления') }}</h3>
-        <textarea readonly style="width:100%" :value="recoveryKey"></textarea>
-        <button class="nf-button" type="button" @click="recoveryKey = null">{{ t('Закрыть') }}</button>
-      </section>
       <button v-if="status === 'unlocked' && !workspacePage" class="nf-button nf-button--secondary" type="button" data-testid="cloud-account-lock" :disabled="busy" @click="lock">{{ t('Заблокировать ключ') }}</button>
       <button v-if="status === 'unlocked' && !props.session" class="nf-button" type="button" :disabled="busy" @click="toggleWorkspace">
         {{ workspaceOpen ? t('Закрыть рабочее пространство') : words.localWorkspace }}

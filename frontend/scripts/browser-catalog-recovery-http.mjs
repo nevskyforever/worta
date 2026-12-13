@@ -56,7 +56,7 @@ try {
     if (process.env.WORTA_TEST_SCREENSHOTS) {
       await page.locator('.state-panel[aria-busy="true"]').waitFor({ state: 'detached' })
       await page.evaluate(() => document.fonts.ready.then(() => undefined))
-      await page.screenshot({ path: `${process.env.WORTA_TEST_SCREENSHOTS}/${name}.png`, animations: 'disabled', mask: [page.locator('textarea[readonly]')] })
+      await page.screenshot({ path: `${process.env.WORTA_TEST_SCREENSHOTS}/${name}.png`, animations: 'disabled', mask: [page.locator('textarea[readonly], .cloud-sync-card__recovery-key')] })
     }
   }
 
@@ -77,8 +77,13 @@ try {
         await input.fill('test-encryption-password')
       }
       await card.locator('form button[type="submit"]').click()
-    }
-    if (provision) {
+      const recovery = card.locator('.cloud-sync-card__recovery')
+      await recovery.waitFor()
+      await capture('recovery-confirmation')
+      assert.equal(await card.locator('input[autocomplete="off"]').count(), 0)
+      assert.ok(await recovery.locator('output').evaluate(el => el.textContent.trim().length > 32))
+      await recovery.locator('button').click()
+      await recovery.waitFor({state:'detached'})
       await card.getByRole('checkbox').check()
       assert.ok(await card.locator('input[autocomplete="off"]').evaluate(el =>
         Math.abs(el.getBoundingClientRect().x + el.offsetWidth / 2 - innerWidth / 2) <= 2))
@@ -118,6 +123,10 @@ try {
     }
     if (fixture.clearDocument) await form.locator('#project-work-method').selectOption('app')
     if (fixture.progressRoundtrip) {
+      if (process.env.WORTA_TEST_SCREENSHOTS) {
+        await page.emulateMedia({ colorScheme: 'dark' })
+        await capture('create-manual')
+      }
       await form.locator('#project-work-method').selectOption('app')
       await form.locator('#project-total').fill('4')
       await capture('create-project')
@@ -1558,8 +1567,6 @@ try {
       assert.equal(await card.locator(`[data-cloud-project-id="${secondId}"]`).evaluate(button => button === document.activeElement), true)
       assert.ok(!(await card.getByTestId('server-cloud-project-catalog').innerText()).includes(id))
     }
-    await card.locator('textarea[readonly] + button').click()
-    await card.locator('textarea[readonly]').waitFor({ state: 'detached' })
     await page.locator('.sidebar-toggle[aria-expanded="false"]').click()
     await page.locator('.sidebar-controls select').last().selectOption('dark')
     await page.locator('.sidebar-controls select').first().selectOption('ru')

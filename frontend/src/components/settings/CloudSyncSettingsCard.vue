@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
 import { cloudOutline, lockClosedOutline, syncOutline, warningOutline } from 'ionicons/icons'
@@ -279,19 +280,11 @@ onBeforeUnmount(() => {
       </button>
     </form>
 
-    <div v-else-if="hasPendingOnboarding" class="cloud-sync-card__recovery" role="region" :aria-label="t('ключ восстановления')">
-      <p class="cloud-sync-card__warning">
-        <IonIcon :icon="warningOutline" aria-hidden="true" />
-        {{ t('Сохраните этот ключ восстановления самостоятельно до продолжения. Он не сохраняется приложением и не передаётся серверу.') }}
-      </p>
-      <output class="cloud-sync-card__recovery-key">{{ recoveryKeyText }}</output>
-      <p>{{ t('Восстановление доступа через ключ восстановления пока не реализовано. Не удаляйте его и не рассчитывайте на автоматическое восстановление.') }}</p>
-      <div class="cloud-sync-card__actions">
-        <button class="nf-button" type="button" :disabled="cloud.busy" @click="confirmRecoveryKey">{{ t('Я сохранил(а) ключ восстановления') }}</button>
-        <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="reconcileProvisioning">{{ t('Проверить статус на сервере') }}</button>
-        <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="cancelProvisioning">{{ t('Отменить настройку') }}</button>
-      </div>
-    </div>
+    <RecoveryKeyConfirmation v-else-if="hasPendingOnboarding" :recovery-key-text="recoveryKeyText"
+      :busy="cloud.busy" @confirm="confirmRecoveryKey">
+      <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="reconcileProvisioning">{{ t('Проверить статус на сервере') }}</button>
+      <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="cancelProvisioning">{{ t('Отменить настройку') }}</button>
+    </RecoveryKeyConfirmation>
 
     <form v-else-if="cloud.status === 'key_locked'" class="cloud-sync-card__form" @submit.prevent="unlock">
       <label>
@@ -395,7 +388,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .cloud-sync-card { display: grid; gap: var(--nf-space-3); }
 .cloud-sync-card__status, .cloud-sync-card__warning { display: flex; gap: var(--nf-space-2); align-items: flex-start; }
-.cloud-sync-card__status p, .cloud-sync-card__warning, .cloud-sync-card__account, .cloud-sync-card__recovery p, .cloud-sync-card__scope-note p, .cloud-project p { margin: 0; }
+.cloud-sync-card__status p, .cloud-sync-card__warning, .cloud-sync-card__account, .cloud-sync-card__scope-note p, .cloud-project p { margin: 0; }
 .cloud-sync-card__status { color: var(--nf-color-text-muted); }
 .cloud-sync-card__status svg, .cloud-sync-card__warning svg { flex: 0 0 auto; margin-top: .15rem; }
 .cloud-sync-card__warning { color: var(--nf-color-warning, #9a6500); line-height: 1.45; }
@@ -404,8 +397,6 @@ onBeforeUnmount(() => {
 .cloud-sync-card__form input, .cloud-sync-card__inline-form input { width: 100%; }
 .cloud-sync-card__actions { display: flex; flex-wrap: wrap; gap: var(--nf-space-2); align-items: center; }
 .cloud-sync-card__error { margin: 0; color: var(--nf-color-danger, #b42318); }
-.cloud-sync-card__recovery { display: grid; gap: var(--nf-space-3); }
-.cloud-sync-card__recovery-key { overflow-wrap: anywhere; padding: var(--nf-space-3); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-2); background: var(--nf-color-canvas-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .cloud-sync-card__scope-note { display: grid; gap: var(--nf-space-2); padding: var(--nf-space-3); border-left: 3px solid var(--nf-color-warning, #9a6500); background: var(--nf-color-canvas-muted); }
 .cloud-sync-card__projects { display: grid; gap: var(--nf-space-3); }
 .cloud-sync-card__projects h3 { margin: 0; }
