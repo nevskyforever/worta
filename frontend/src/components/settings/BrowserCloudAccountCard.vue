@@ -912,7 +912,7 @@ defineExpose({ busy, error, connectedUsername, refreshingProjects, projectRefres
         <p v-if="cloudCreateError" role="alert">{{ cloudCreateError }}</p>
       </form>
       <ProjectCreateDialog v-if="workspacePage && status === 'unlocked' && planOpen" open cloud-plan
-        :global-streak-enabled="globalStreak?.enabled ?? streakEnabled" :game-mode-enabled="gameEnabled && !!globalStreak" :planning-date="planningDay"
+        :global-streak-enabled="globalStreak?.enabled ?? streakEnabled" :game-mode-enabled="gameEnabled && !!preferences?.snapshot.value" :planning-date="planningDay"
         :initial-name="cloudProjectName" :submitting="cloudCreateBusy" :api-error="cloudCreateError"
         @submit="createCloudProject" @close="planOpen = false" />
       <StatePanel v-if="workspacePage && section === 'game' && !gameEnabled" data-testid="game-disabled"
