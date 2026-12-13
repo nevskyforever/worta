@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { calculateLocalStatistics } from '@/services/statisticsAdapter'
 import { projectDetail } from './projectDetail'
 import { presentProgress } from './progressView'
 
@@ -14,6 +15,37 @@ const progress = stages.map(({id}, i) => presentProgress({
 const snapshot = { project, stages, progress, notes: [], documents: [], maps: [], games: [], accountGame: null, cursor: 1 }
 
 describe('cloud project detail', () => {
+  it.each([
+    ['symbols', 1], ['A4', 1800], ['author_list', 40000], ['ficbook_pages', 4500],
+  ] as const)('matches Desktop statistics and day rollover for %s', (unit, factor) => {
+    const owner = { ...project, unit }
+    const chain = presentProgress({
+      project_id: 'p', stage_id: null, event_id: 'p', base_total: '0.000000',
+      entries: [{ entry_id: 'first', unit, occurred_at: day + 'T09:00:00Z', writing_time: null,
+        writing_day: day, new_total: (factor * 2).toFixed(6), delta: (factor * 2).toFixed(6) }],
+    }, owner, day)
+    const data = {...snapshot, project: owner, stages: [], progress: [chain]}
+    const view = projectDetail(data, true, new Date(2026, 10, 23))
+    expect(view.project.added_today).toBe(2)
+    const next = projectDetail(data, true, new Date(2026, 10, 24))
+    expect(next.project.added_today).toBe(0)
+    const statistics = next.statistics('')!
+    expect(statistics.timeline).toEqual([{date: day, symbols: 2 * factor, value: 2}])
+    expect(statistics.metrics).toMatchObject({total: 2, days_since_start: 2, active_days_percent: 50})
+    expect(calculateLocalStatistics(next.project)).toMatchObject(statistics)
+  })
+
+  it('shows verified stage series independently of project and account totals', () => {
+    const games = [{
+      event: {header: {stage_id: 'a'}},
+      state: {streak: {enabled: true, maximum: 7, freezes: 2, history: [{day, frozen: false}]}},
+    }] as unknown as Parameters<typeof projectDetail>[0]['games']
+    const view = projectDetail({...snapshot, games}, false, new Date(2026, 10, 23))
+    expect(view.statistics('a')?.metrics).toMatchObject({current_streak: 1, max_streak: 7, freezes_used: 2})
+    expect(view.statistics('b')?.metrics).not.toHaveProperty('current_streak')
+    expect(view.statistics('')?.metrics).not.toHaveProperty('current_streak')
+  })
+
   it('combines stage totals and daily changes without adding stage entries to project history', () => {
     const view = projectDetail(snapshot, false, new Date(2026, 10, 23))
     expect(view.project).toMatchObject({total: 450, progress: 45, today_goal: 400, progress_entries: []})

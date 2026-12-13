@@ -2,7 +2,7 @@ import { calculatePureStatistics } from '@/core/statistics/calculations'
 import type { StatisticsInput } from '@/core/statistics/types'
 import type { Project, Statistics } from '@/types/api'
 
-function inputFor(project: Project, stageId?: string): StatisticsInput {
+export function statisticsInputFor(project: Project, stageId?: string): StatisticsInput {
   const entity = stageId
     ? project.stages.find((stage) => stage.id === stageId) ?? project
     : project
@@ -31,7 +31,7 @@ export function adaptStatistics(
   serverStatistics: Statistics,
   stageId?: string,
 ): Statistics {
-  const pure = calculatePureStatistics(inputFor(project, stageId))
+  const pure = calculatePureStatistics(statisticsInputFor(project, stageId))
   return {
     ...serverStatistics,
     ...pure,
@@ -46,7 +46,7 @@ export function calculateLocalStatistics(project: Project, stageId?: string): St
   const entity = stageId
     ? project.stages.find((stage) => stage.id === stageId) ?? project
     : project
-  const pure = calculatePureStatistics(inputFor(project, stageId))
+  const pure = calculatePureStatistics(statisticsInputFor(project, stageId))
   return {
     ...pure,
     metrics: {

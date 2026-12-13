@@ -1,3 +1,4 @@
+import { statisticsInputFor } from '@/services/statisticsAdapter'
 import { streakView } from './streakView'
 import { progressPercentage, remainingToGoal, todayIsoDate } from '@/core/projects/calculations'
 import { calculatePureStatistics } from '@/core/statistics/calculations'
@@ -73,12 +74,19 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
   function statistics(id: string) {
     const scope = stages.find(stage => stage.id === id) ?? project
     if (unknown.includes(scope.id)) return null
-    return calculatePureStatistics({
-      entityId: scope.id, createdAt: scope.created_at, planningDate: day, unit: scope.unit, total: scope.total,
-      progressEntries: (scope.stages.length ? scope.stages : [scope]).flatMap(item => item.progress_entries.map(f => ({
-        createdAt: f.created_at, writingDay: f.writing_day, addedSymbols: f.added_symbols,
-      }))),
-    })
+    const stageId = scope === project ? undefined : scope.id
+    const pure = calculatePureStatistics(statisticsInputFor(project, stageId))
+    const game = snapshot.games?.find(value => value.event.header.stage_id === (stageId ?? null))
+    if (!game) return pure
+    return {
+      ...pure,
+      metrics: {
+        ...pure.metrics,
+        current_streak: scope.streak_length,
+        max_streak: scope.max_streak,
+        freezes_used: game.state.streak.freezes,
+      },
+    }
   }
   return {project, unknown, statistics}
 }

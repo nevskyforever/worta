@@ -261,7 +261,7 @@ function displayWebProject(read: BrowserCloudProjectRead) {
   })
   recovery.value = { cursor: read.cursor, stages, notes: materials.notes, documents: materials.documents,
     maps: materials.maps, games: read.games ?? [], progress, accountGame: read.game?.state ?? null,
-    project: { ...metadata, id: read.projectId, created_at: null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
+    project: { ...metadata, id: read.projectId, created_at: read.createdAt ?? null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
 const gameWritable = ref(false)

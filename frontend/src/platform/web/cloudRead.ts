@@ -29,6 +29,7 @@ export class BrowserCloudReadError extends Error {
 }
 export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
 export interface BrowserCloudProjectRead {
+  readonly createdAt?: string
   readonly updatedAt?: string
   readonly catalogEpoch?: number
   readonly catalog?: WebCatalog
@@ -332,7 +333,9 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
         id, stage_id, updated_at: contents.heads.find(head => head.entity_type === 'document' && head.entity_id === id)?.updated_at ?? null,
       })) } : {}),
       ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
-        ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const } : {}),
+        // A native reservation may be published years after the actual creation.
+        ...(selected.initial_event_count === 0 ? { nativeBootstrap: true as const }
+          : { createdAt: histories.get(projectId)![0]!.header.updated_at }),
         ...(!contents && !structure ? {empty: true as const} : {}),
       } : {}),
       ...(preview ? {

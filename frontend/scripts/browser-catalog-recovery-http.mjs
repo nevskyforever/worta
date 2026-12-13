@@ -549,6 +549,11 @@ try {
       await route.continue()
     }, { times: 1 })
     await record('2000', 1, 2)
+    const metrics = panel.locator('.metric-grid dd')
+    // Project series start at zero even when the account earned its first global day.
+    assert.deepEqual((await metrics.allInnerTexts()).slice(7, 9), ['0', '0'])
+    assert.equal(await metrics.nth(11).innerText(), '0')
+    assert.ok(Number(await metrics.nth(12).innerText()) >= 1)
     assert.equal(rejected, 409)
     await record('2100', 2, 1)
     await game()

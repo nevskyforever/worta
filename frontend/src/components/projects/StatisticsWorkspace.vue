@@ -61,8 +61,11 @@ function formatMetric(key: MetricKey): string {
     const referenceMonday = new Date(2024, 0, 1 + value.weekday)
     return new Intl.DateTimeFormat(locale.localeTag, { weekday: 'long' }).format(referenceMonday)
   }
-  if (!('current_streak' in metrics) && !metrics.days_since_start
-      && (key === 'days_since_start' || key === 'active_days_percent')) return '—'
+  if ((key === 'days_since_start' || key === 'active_days_percent') && !metrics.days_since_start) {
+    const owner = props.statistics?.entity_id === props.project?.id
+      ? props.project : props.project?.stages.find(stage => stage.id === props.statistics?.entity_id)
+    if (!('current_streak' in metrics) || owner?.created_at === null) return '—'
+  }
   const value = (metrics as Partial<StatisticsMetrics>)[key]
   if (typeof value !== 'number') return '—'
   if (key === 'total') return formatValue(value, props.statistics?.unit ?? 'symbols')

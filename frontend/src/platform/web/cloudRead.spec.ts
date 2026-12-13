@@ -109,7 +109,9 @@ it('authenticates a resolved fork and updates beyond the second page', async () 
     items: rows.slice(since, since + limit).map(({event, object}) => ({event, object: {...object,
       nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
   }))
-  expect((await read('recovery')).planHead?.header.event_id).toBe(rows[204]!.event.event_id)
+  const view = await read('recovery')
+  expect(view.planHead?.header.event_id).toBe(rows[204]!.event.event_id)
+  expect(view.createdAt).toBe(base.header.updated_at)
   rows[200]!.object.ciphertext[0]! ^= 1
   await expect(read()).rejects.toThrow()
 })
