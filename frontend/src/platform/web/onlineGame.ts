@@ -1,6 +1,7 @@
 import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, AccountGameBase, ProjectGameEvent } from '@/cloud/gameCodec'
-import { transitionGame } from '@/cloud/gameProjectTransition'
+import { streakLossAfter } from '@/cloud/gameCodec'
+import { gameActionId, transitionGame } from '@/cloud/gameProjectTransition'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 
 export interface OnlineGame {
@@ -109,4 +110,19 @@ export function inventoryTrade(game: OnlineGame, device: string, index: number, 
   }
   transitionGame(event, game.state)
   return event
+}
+
+// game_writer::capture_loss uses the prior streak as identity, even on a later retry.
+export async function missedWritingDay(game: OnlineGame, device: string, writingDay: string): Promise<AccountGameEvent | undefined> {
+  const before = game.state.global_streak
+  const after = streakLossAfter(before, writingDay)
+  if (!after) return
+  const id = await gameActionId(game.head.account_id, 'global_streak_loss', before)
+  return {
+    version: 2,
+    header: { ...game.head, event_id: id, entity_id: 'game:' + id, device_id: device, rule: 'native-game-v1',
+      revision: game.head.revision + 1, parents: [game.head.event_id], updated_at: canonicalizeSyncTimestamp(new Date().toISOString()) },
+    action: { kind: 'global_streak', writing_day: writingDay, before, after, project_action_ids: [],
+      reward: { coins: '0.000000', experience: '0.000000' } },
+  }
 }

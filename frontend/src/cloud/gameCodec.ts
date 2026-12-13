@@ -80,13 +80,19 @@ function heads(v: unknown, nonempty = false): asserts v is string[] {
   if (!Array.isArray(v) || v.length > GAME_LIMITS.parents || nonempty && !v.length || v.some((s, i) => !uuid(s) || i > 0 && String(v[i - 1]) >= String(s))) fail()
 }
 function reward(v: unknown, signed = false) { const r = exact(v, ['coins', 'experience']); amount(r.coins, signed); amount(r.experience, signed) }
-function validateLoss(a: Record<string, unknown>) {
-  const before = a.before as StreakBase, after = a.after as StreakBase
+export function streakLossAfter(before: StreakBase, writingDay: string): StreakBase | undefined {
   const last = before.history.at(-1)?.day
-  if (!last || !before.enabled || (a.project_action_ids as unknown[]).length || canonical(a.reward) !== canonical({coins:'0.000000',experience:'0.000000'})) fail()
-  const lossDay = new Date(Date.parse(last + 'T00:00:00Z') + 2 * 86400000).toISOString().slice(0,10)
-  if (String(a.writing_day) < lossDay || before.lost_day !== null && before.lost_day >= last) fail()
-  if (canonical(after) !== canonical({...before, history:[], freezes:0, maximum:Math.max(before.maximum,before.history.length), lost_day:lossDay, lost_length:before.history.length})) fail()
+  if (!last || !before.enabled || !day(writingDay) || (before.lost_day && before.lost_day >= last)) return
+  const lost_day = new Date(Date.parse(last + 'T00:00:00Z') + 2 * 86400000).toISOString().slice(0,10)
+  if (writingDay < lost_day) return
+  return { ...before, history: [], freezes: 0, maximum: Math.max(before.maximum, before.history.length),
+    lost_day, lost_length: before.history.length }
+}
+function validateLoss(a: Record<string, unknown>) {
+  const expected = streakLossAfter(a.before as StreakBase, String(a.writing_day))
+  if (!expected || (a.project_action_ids as unknown[]).length ||
+      canonical(a.reward) !== canonical({coins:'0.000000',experience:'0.000000'}) ||
+      canonical(a.after) !== canonical(expected)) fail()
 }
 function streak(v: unknown) {
   const s = exact(v, ['history', 'maximum', 'freezes', 'enabled', 'last_reward_day', 'lost_day', 'lost_length'])

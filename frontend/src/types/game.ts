@@ -135,6 +135,7 @@ export interface GameNotification {
   tag: string | null
   created_at: string | null
   status: 'new' | 'read'
+  loss?: { damage: number; revived: boolean }
   reward?: { kind: string; coins: number; experience: number }
 }
 

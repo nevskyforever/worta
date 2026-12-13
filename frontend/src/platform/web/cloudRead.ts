@@ -251,7 +251,13 @@ export async function readBrowserCloudProject(input: ReadInput): Promise<Browser
         if (!game || !source) fail('unsupported_history_family')
         activity.verifyGrowth(source, game.state, descriptor.server_sequence, a)
       }
+      const priorState = game?.state
       game = applyOnlineGame(game, event, descriptor, context.userId, source)
+      if (a.kind === 'global_streak' && event.version === 2 && priorState) {
+        const damage = Math.min(Number(priorState.health), a.after.lost_length * 5)
+        notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
+          text: '', loss: { damage, revived: damage === Number(priorState.health) && Number(game.state.health) > 0 } })
+      }
       if (a.kind === 'global_streak' && event.version === 1) {
         const kind = a.after.history.length === 1 ? 'global_streak_started' : 'global_streak_continued'
         notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',

@@ -321,6 +321,23 @@ try {
     await panel.locator('.note-card').filter({hasText:'Герой на карте'}).getByText('Desktop revision').waitFor()
     await panel.locator('.workspace-tabs button:last-child').click()
     await mapFrame(panel).locator('me-tpc').filter({hasText:'Desktop revision'}).first().waitFor()
+  } else if (fixture.missedDay) {
+    await page.clock.setFixedTime(new Date(Date.now() + 3 * 86400000))
+    const card = await unlock(page)
+    let settlements = 0
+    page.on('request', request => {
+      if (request.url().includes('account/push?web_game_version=1')) settlements++
+    })
+    await page.locator('a[href="/cloud?section=game"]:visible').first().click()
+    await card.getByTestId('cloud-account-streak').locator('strong').filter({hasText:/^0$/}).waitFor()
+    assert.equal(await card.locator('.overview progress').nth(1).getAttribute('value'), '95')
+    await page.locator('a[href="/cloud"]:visible').first().click()
+    await page.locator('a[href="/cloud?section=game"]:visible').first().click()
+    assert.equal(await card.locator('.overview progress').nth(1).getAttribute('value'), '95')
+    assert.equal(settlements, 1)
+    await page.getByTestId('notification-trigger').click()
+    await page.locator('.notification-center__item').filter({hasText:'🥺'}).waitFor()
+    assert.equal(await page.locator('.notification-center__item').filter({hasText:'🥺'}).count(), 1)
   } else if (fixture.writeDay) {
     const panel = await open(await unlock(page), fixture.writeDay)
     for (const [i, total] of ['2000','2100'].entries()) {

@@ -20,6 +20,7 @@ import type { StageEdit } from '@/platform/web/stageAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
+import { streakLossAfter } from '@/cloud/gameCodec'
 import BrowserGameShop from './BrowserGameShop.vue'
 import { readSavedGameTab, saveGameTab } from '@/components/game/gameTab'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
@@ -650,12 +651,26 @@ async function openRecovery(): Promise<void> {
         }
         if (opened.metadata.planHead) {
           const gate = await props.session.materialCapabilities(active.signal).catch(() => null)
-          const ready = await props.session.progressWriteReady?.(active.signal).catch(() => false)
-          if (!active.signal.aborted) progressWritable.value = !!ready
+          const progressReady = await props.session.progressWriteReady?.(active.signal).catch(() => false)
+          if (!active.signal.aborted) progressWritable.value = !!progressReady
           if (gate && !active.signal.aborted) writable.value = gate
           if (!active.signal.aborted && props.session.gameWriteReady) {
             const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
             if (!active.signal.aborted && props.session.status === 'unlocked') gameWritable.value = ready
+            const streak = opened.metadata.game?.state.global_streak
+            if (!active.signal.aborted && gameWritable.value && (showProject.value || props.gameOnly)
+              && streak && streakLossAfter(streak, planningDay.value)) {
+              // No writes from a stale cursor if the server response is lost.
+              gameWritable.value = false
+              progressWritable.value = false
+              const updated = await props.session.refreshGameDay(props.projectId, opened.metadata.cursor, active.signal)
+              if (active.signal.aborted || props.session.status !== 'unlocked') return
+              displayWebProject(updated)
+              gameWritable.value = true
+              progressWritable.value = !!progressReady
+              emit('updated', updated)
+              window.dispatchEvent(new Event('worta-notifications'))
+            }
           }
         }
       }

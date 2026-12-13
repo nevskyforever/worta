@@ -389,6 +389,15 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         state = games.game(*args, 'state')
         assert len(state['global_streak']['global_streaks']) == 1
         assert state['gamer']['coins'] == 510
+        missed = tmp_path / 'missed-day'
+        missed.mkdir()
+        run_browser(client, missed, {'missedDay': True})
+        games.receive_mixed(*sync_args)
+        state = games.game(*args, 'state')
+        assert state['global_streak']['global_streaks'] == []
+        assert state['global_streak']['last_global_streak_lose_len'] == 1
+        assert state['gamer']['health'] == 95
+        assert state['gamer']['coins'] == 510
         return
     if map_roundtrip:
         import test_cloud_c18_map_acceptance as maps

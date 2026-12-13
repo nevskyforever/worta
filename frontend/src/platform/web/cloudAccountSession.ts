@@ -11,8 +11,8 @@ import type { GameNotifications } from '@/types/game'
 import { browserAuthApi } from '@/api/userAuth'
 import { deviceTrust, forgetDevice } from './deviceTrust'
 import { ONLINE_EVENT_LIMIT } from './cloudRead'
-import { createGameProfile, inventoryTrade } from './onlineGame'
-import { frameGameEvent } from '@/cloud/gameCodec'
+import { createGameProfile, inventoryTrade, missedWritingDay } from './onlineGame'
+import { frameGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
 import { encryptAccountObject } from '@/crypto/accountObjectCrypto'
 import { transitionGame } from '@/cloud/gameProjectTransition'
 import { ApiError } from '@/api/client'
@@ -319,13 +319,30 @@ export class BrowserCloudAccountSession {
   }
 
   async tradeGame(projectId: string, cursor: number, index: number, trade: 'buy' | 'sell' | 'start', signal: AbortSignal, quantity = 1) {
-    const { request, scope, lease, signal: active, check } = this.unlockedSync(signal)
+    const { request, scope, signal: active } = this.unlockedSync(signal)
     const current = await this.readCloudProject(projectId, active, 'recovery')
     if ((trade === 'start') === !!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
       throw new BrowserCloudReadError('server_changed')
     const event = trade === 'start' ? createGameProfile(scope.canonicalUserId, scope.deviceId)
       : inventoryTrade(current.game!, scope.deviceId, index, trade, quantity)
+    return this.commitAccountGame(current, event, active)
+  }
+
+  async refreshGameDay(projectId: string, cursor: number, signal: AbortSignal) {
+    const { request, scope, signal: active } = this.unlockedSync(signal)
+    const current = await this.readCloudProject(projectId, active, 'recovery')
+    if (!current.game || !current.planHead || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
+      || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
+      throw new BrowserCloudReadError('server_changed')
+    const settings = await this.preferences(active)
+    const event = await missedWritingDay(current.game, scope.deviceId, writingDate(new Date(), settings.values.start_day_time))
+    return event ? this.commitAccountGame(current, event, active) : current
+  }
+
+  private async commitAccountGame(current: BrowserCloudProjectRead, event: AccountGameEvent, signal: AbortSignal) {
+    const { request, scope, lease, signal: active, check } = this.unlockedSync(signal)
+    const { projectId, cursor } = current
     const expected = transitionGame(event, current.game?.state)
     const h = event.header
     const frame = frameGameEvent(event)

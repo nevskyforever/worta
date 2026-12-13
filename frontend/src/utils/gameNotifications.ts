@@ -25,6 +25,12 @@ export function gameHistoryMessage(
   translate: (source: string, parameters?: Record<string, string | number>) => string,
   formatNumber: (value: number) => string,
 ): string {
+  if (notification.loss) {
+    const message = translate('🥺 СТРИК ПОТЕРЯН\nУрон за потерю глобального стрика: {0}❤️', {
+      0: formatNumber(notification.loss.damage),
+    })
+    return notification.loss.revived ? message + '\n' + translate('Зелье воскрешения') : message
+  }
   const { reward } = notification
   if (reward && Object.hasOwn(progressRewardMessages, reward.kind)) {
     return translate(progressRewardMessages[reward.kind]!, {

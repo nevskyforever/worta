@@ -55,3 +55,19 @@ it('records a whole quantity in one verified inventory transition', () => {
   expect(sold.state.coins).toBe('228.400000')
   expect(sold.state.inventory).toEqual(game.state.inventory)
 })
+
+it('matches the native calendar loss and cannot charge the same missed day again', async () => {
+  const { missedWritingDay } = await import('./onlineGame')
+  const { account_id, device_id } = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  expect(await missedWritingDay(game, device_id, '2026-10-02')).toBeUndefined()
+  const event = (await missedWritingDay(game, device_id, '2026-10-03'))!
+  const retry = (await missedWritingDay(game, crypto.randomUUID(), '2026-10-08'))!
+  expect(retry.header.event_id).toBe(event.header.event_id)
+  const opened = unframeGameEvent(frameGameEvent(event), 'account') as AccountGameEvent
+  const next = applyOnlineGame(game, opened, descriptor(event), account_id)
+  expect(next.state.health).toBe('95.000000')
+  expect(next.state.global_streak).toMatchObject({ history: [], maximum: 1, lost_length: 1, lost_day: '2026-10-03' })
+  expect(await missedWritingDay(next, device_id, '2026-10-04')).toBeUndefined()
+  expect(() => applyOnlineGame(next, retry, descriptor(retry), account_id)).toThrow()
+})
