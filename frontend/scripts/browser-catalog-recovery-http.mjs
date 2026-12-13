@@ -1197,6 +1197,8 @@ try {
     const afterLoan = await unlock(page)
     await game()
     await afterLoan.getByTestId('cloud-game-coins').filter({hasText:/^0$/}).waitFor()
+    await afterLoan.locator('.buff-list strong').filter({ hasText: '💃' }).waitFor()
+    await afterLoan.locator('.buff-summary-card').first().waitFor()
     await afterLoan.locator('[data-game-tab="growth"]').click()
     await afterLoan.locator('#growth-tab-specialization').click()
     await afterLoan.locator('.feature-card--selected h3').filter({hasText:/Ритуалист|Ritualist/}).waitFor()

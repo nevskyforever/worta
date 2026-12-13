@@ -84,7 +84,7 @@ const items: [string, string, string, (string | null)?][] = [
 
 ]
 
-function normalized(key: string) {
+export function normalized(key: string) {
   return key.replace(/👑|💎|❄️|💸|🧪|⭐️?/gu, '').toLowerCase().trim()
 }
 

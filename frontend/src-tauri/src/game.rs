@@ -2615,6 +2615,25 @@ fn relic_progress(gamer: &Map<String, Value>, definition: &RelicDefinition) -> i
 }
 
 #[test]
+fn game_web_inventory_effects_match_native_definitions() {
+    let web: Value = serde_json::from_str(include_str!("../../src/cloud/inventoryEffects.json")).unwrap();
+    let mut effects = json!({});
+    let keys = CATALOG.iter().map(|item| (item.category, item.key))
+        .chain(REWARD_METADATA.iter().map(|item| ("Награды", item.0)))
+        .chain(QUEST_REWARD_BUFFS.iter().map(|item| ("Награды", item.0)));
+    for (category, key) in keys {
+        let definitions = inventory_buff_definitions(category, key);
+        if definitions.is_empty() { continue; }
+        effects[category][key] = json!(definitions.into_iter().map(|buff| {
+            assert_eq!(buff.buff_type, "positive");
+            json!({"name":buff.name, "description":buff.description, "target":buff.target,
+                "value":buff.value, "stackable":buff.stackable})
+        }).collect::<Vec<_>>());
+    }
+    assert_eq!(effects, web);
+}
+
+#[test]
 fn game_web_cabinet_catalog_matches_native_projection() {
     let web: Value = serde_json::from_str(include_str!("../../src/cloud/cabinetCatalog.json")).unwrap();
     let data = json!({"cabinet_relics":RELIC_DEFINITIONS.iter().map(|item| item.key).collect::<Vec<_>>()});

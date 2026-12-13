@@ -2,6 +2,7 @@
 import { questView, type QuestAction } from '@/cloud/gameQuests'
 import AwardsBankPanel from '@/components/game/AwardsBankPanel.vue'
 import { awardView, nextAwardId, type AwardAction } from '@/cloud/gameAwards'
+import { inventoryEffects } from '@/platform/web/inventoryEffects'
 import { itemPresentation } from '@/platform/web/itemPresentation'
 import { streakView } from '@/platform/web/streakView'
 import {computed,ref,watch} from 'vue'
@@ -175,6 +176,7 @@ const growthSkills = computed<GameSkills>(() => {
   }
 })
 const status = computed(() => streakView(props.value.global_streak, props.day).status)
+const buffs = computed(() => inventoryEffects(props.value.inventory))
 const profile = computed(() => {
   const account = props.value
   return {
@@ -196,7 +198,7 @@ const freezes = computed(() => ({
   <section data-testid="cloud-account-game">
     <CharacterQuickStats v-if="view && view !== 'all' && view !== 'overview'" cloud
       :profile="profile" />
-    <GameOverview v-if="view === 'overview'" cloud :profile="profile" :bank="bank" :streak-freezes="freezes" :busy="false" />
+    <GameOverview v-if="view === 'overview'" cloud :profile="profile" :buffs="buffs" :bank="bank" :streak-freezes="freezes" :busy="false" />
     <template v-if="!view || view === 'all'">
     <h4>{{ t('Параметры персонажа') }}</h4>
     <div class="resource-grid">
