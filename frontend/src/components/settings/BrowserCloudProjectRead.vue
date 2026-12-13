@@ -858,7 +858,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
           <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"
             :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
-            :failed="tradeFailed" :trade="tradeItem" @refresh="openRecovery" />
+            :failed="tradeFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
           <BrowserProjectGameRead :day="planningDay" v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>
       </template>

@@ -13,12 +13,12 @@ import type {
   SpecializationsState,
 } from '@/types/game'
 
-defineProps<{
-  inspiration: InspirationState
+const props = defineProps<{
+  inspiration?: InspirationState
   inspirationPoints: number
-  specializations: SpecializationsState
+  specializations?: SpecializationsState
   skills: GameSkills
-  quests: GameQuests
+  quests?: GameQuests
   level: number
   busy: boolean
 }>()
@@ -37,7 +37,7 @@ type GrowthTab = 'inspiration' | 'specialization' | 'skills' | 'quests'
 
 const locale = useLocaleStore()
 const t = locale.translate
-const tab = ref<GrowthTab>('inspiration')
+const tab = ref<GrowthTab>(props.inspiration ? 'inspiration' : 'skills')
 const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
   { key: 'inspiration', label: 'Вдохновение' },
   { key: 'specialization', label: 'Специализация' },
@@ -55,7 +55,7 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
 
     <div class="growth-tabs" role="tablist" :aria-label="t('Раздел развития')">
       <button
-        v-for="item in tabs"
+        v-for="item in tabs.filter(entry => entry.key === 'specialization' ? specializations : props[entry.key])"
         :key="item.key"
         :id="`growth-tab-${item.key}`"
         type="button"
@@ -76,7 +76,7 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
       tabindex="0"
     >
       <InspirationPanel
-        v-if="tab === 'inspiration'"
+        v-if="tab === 'inspiration' && inspiration"
         :inspiration="inspiration"
         :points="inspirationPoints"
         :busy="busy"
@@ -84,7 +84,7 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
         @resolve="(choice) => emit('resolveCreativeEvent', choice)"
       />
       <SpecializationPanel
-        v-else-if="tab === 'specialization'"
+        v-else-if="tab === 'specialization' && specializations"
         :specializations="specializations"
         :level="level"
         :busy="busy"
@@ -98,7 +98,7 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
         @increase="(id) => emit('increaseSkill', id)"
       />
       <QuestsPanel
-        v-else
+        v-else-if="quests"
         :quests="quests"
         :level="level"
         :busy="busy"

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { streakView } from '@/platform/web/streakView'
 import { computed } from 'vue'
+import GrowthPanel from '@/components/game/GrowthPanel.vue'
+import GameOverview from '@/components/game/GameOverview.vue'
 import CharacterQuickStats from '@/components/game/CharacterQuickStats.vue'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
-import type { GameInventory } from '@/types/game'
+import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
 const props=defineProps<{day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean}>()
 const locale=useLocaleStore(),t=locale.translate
@@ -23,14 +25,48 @@ const inventory=computed<GameInventory>(()=>{
 })
 const skills=[['productivity','Продуктивность'],['profitability','Доходность'],['endurance','Выносливость']] as const
 const coefficients=computed(()=>[['Монеты',props.value.coin_coefficient],['Опыт',props.value.experience_coefficient],['Восстановление',props.value.health_recovery_coefficient]] as const)
+// Same projection as game.rs::skills_projection. The account stream has no skill-spend event.
+const growthSkills = computed<GameSkills>(() => {
+  const targets = { productivity: 'exp', profitability: 'coins', endurance: 'health_recovery' }
+  const account = props.value
+  return {
+    available_points: account.available_skill_points,
+    points_per_level: 2,
+    items: skills.map(([key, name]) => ({
+      key, name, target: targets[key], points: account.skills[key], bonus: account.skills[key] * 0.25,
+    })),
+    coefficients: ([
+      ['coins', account.coin_coefficient],
+      ['exp', account.experience_coefficient],
+      ['health_recovery', account.health_recovery_coefficient],
+    ] as const).map(([key, amount]) => ({
+      name: key, key, description: '', value: Number(amount), base_value: Number(amount),
+    })),
+  }
+})
 const status = computed(() => streakView(props.value.global_streak, props.day).status)
+const profile = computed(() => {
+  const account = props.value
+  return {
+    level: account.level, coins: Number(account.coins), experience: Number(account.experience),
+    next_level_experience: account.level < 99 ? 8000 * account.level ** 2 : null,
+    health: Number(account.health), max_health: Number(account.max_health),
+    inspiration: Number(account.inspiration), max_inspiration: 100,
+    pending_bonuses: { writing: Number(account.writing_bonus) },
+  }
+})
+const freezes = computed(() => ({
+  inventory_count: props.value.inventory.find(item =>
+    item.category === 'Предметы' && item.item_id === 'Заморозка')?.count ?? 0,
+  global_available: false, projects: [],
+}))
 </script>
 <template>
   <section data-testid="cloud-account-game">
     <CharacterQuickStats v-if="view && view !== 'all' && view !== 'overview'" cloud
-      :profile="{ level: value.level, coins: Number(value.coins), health: Number(value.health), max_health: Number(value.max_health),
-        inspiration: Number(value.inspiration), max_inspiration: 100 }" />
-    <template v-if="!view || view === 'all' || view === 'overview'">
+      :profile="profile" />
+    <GameOverview v-if="view === 'overview'" cloud :profile="profile" :streak-freezes="freezes" :busy="false" />
+    <template v-if="!view || view === 'all'">
     <h4>{{ t('Параметры персонажа') }}</h4>
     <div class="resource-grid">
       <article class="resource-card">
@@ -52,7 +88,9 @@ const status = computed(() => streakView(props.value.global_streak, props.day).s
       </article>
     </div>
     </template>
-    <template v-if="!view || view === 'all' || view === 'growth'">
+    <GrowthPanel v-if="view === 'growth'" :skills="growthSkills" :level="value.level"
+      :inspiration-points="profile.inspiration" busy />
+    <template v-if="!view || view === 'all'">
     <h5>{{ t('Навыки') }}</h5>
     <dl><template v-for="[key,label] in skills" :key="key"><dt>{{ t(label) }}</dt><dd>{{ value.skills[key] }}</dd></template></dl>
     <details><summary>{{ t('Подробные коэффициенты') }}</summary><dl><template v-for="[label,amount] in coefficients" :key="label"><dt>{{ t(label) }}</dt><dd>{{ number(amount) }}</dd></template></dl></details>

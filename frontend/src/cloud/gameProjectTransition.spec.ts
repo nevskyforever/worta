@@ -79,3 +79,23 @@ it('applies Native standalone streak loss once, including health and resurrectio
  const revived=transitionGame(loss,low) as AccountGameBase
  expect(revived.health).toBe(low.max_health);expect(revived.inventory).toEqual([])
 })
+
+it('accepts a Native freeze only on the next day without increasing maximum or rewarding it', () => {
+  const base = transitionGame(event('account-genesis') as AccountGameEvent) as AccountGameBase
+  const freeze = event('global-freeze') as AccountGameEvent
+  const action = freeze.action
+  if (action.kind !== 'freeze' || !action.after) throw Error('fixture')
+  base.inventory = [{ category: 'Предметы', item_id: 'Заморозка', count: 2 }]
+  // The format fixture has a higher maximum. Native settlement preserves it.
+  expect(() => transitionGame(freeze, base)).toThrow('game_invalid_rule')
+  action.after.maximum = base.global_streak.maximum
+  const next = transitionGame(freeze, base) as AccountGameBase
+  expect(next.inventory[0]?.count).toBe(1)
+  expect(next.coins).toBe(base.coins)
+  expect(next.global_streak).toEqual(action.after)
+  expect(() => transitionGame(freeze, next)).toThrow('game_invalid_rule')
+  action.writing_day = '2026-10-03'
+  action.after.history[1]!.day = action.writing_day
+  expect(() => transitionGame(freeze, base)).toThrow('game_invalid_rule')
+  expect(base.inventory[0]?.count).toBe(2)
+})

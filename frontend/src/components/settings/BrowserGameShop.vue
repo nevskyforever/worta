@@ -17,7 +17,7 @@ const props = defineProps<{
   failed: boolean
   trade: (index: number, operation: 'buy' | 'sell', count: number) => Promise<boolean | undefined>
 }>()
-defineEmits<{ refresh: [] }>()
+defineEmits<{ refresh: []; freeze: [] }>()
 const t = useLocaleStore().translate
 const notifications = useNotificationsStore()
 const shop = computed<ShopCatalog>(() => {
@@ -110,6 +110,6 @@ watch(() => props.view, () => { pending.value = null })
   </p>
   <section v-if="view === 'shop' || view === 'inventory'" :data-testid="view === 'shop' ? 'game-shop' : 'cloud-game-inventory'">
     <InventoryShopPanel :key="view" :inventory="inventory" :shop="shop" :busy="locked" :view="view"
-      :can-open-credit="false" hide-freeze @buy="request($event, 'buy')" @sell="request($event, 'sell')" @add-to-cart="add" />
+      :can-open-credit="false" @freeze="$emit('freeze')" @buy="request($event, 'buy')" @sell="request($event, 'sell')" @add-to-cart="add" />
   </section>
 </template>

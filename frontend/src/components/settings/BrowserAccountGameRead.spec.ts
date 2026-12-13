@@ -29,3 +29,22 @@ it('shows real account balances and canonical inventory in six languages, with n
  expect(wrapper.get('.count-badge').text()).toBe('×3')
  expect(value.inventory[0]!.count).toBe(2)
 })
+
+it('projects only confirmed overview and growth fields, including the level cap', async () => {
+  const event = golden.examples.find(v => v.name === 'account-genesis')!.event
+  const value = structuredClone(event.action.base) as AccountGameBase
+  value.level = 99
+  value.writing_bonus = '0.250000'
+  value.skills.endurance = 3
+  const wrapper = mount(BrowserAccountGameRead, {
+    props: { value, view: 'overview' }, global: { plugins: [createPinia()], stubs: { AnimatedNumber: true } },
+  })
+  expect(wrapper.get('.level-card small').text()).toContain('Максимальный уровень')
+  expect(wrapper.get('.tag-list').text()).toContain('25%')
+  expect(wrapper.findAll('.resource-card')).toHaveLength(4)
+  expect(wrapper.find('.buff-columns').exists()).toBe(false)
+  await wrapper.setProps({ view: 'growth' })
+  expect(wrapper.get('#growth-panel-skills').text()).toContain('75%')
+  expect(wrapper.findAll('.feature-card button:disabled')).toHaveLength(3)
+  expect(wrapper.findAll('.growth-tabs button')).toHaveLength(1)
+})

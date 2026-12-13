@@ -6,10 +6,15 @@ import AnimatedNumber from '@/components/ui/AnimatedNumber.vue'
 import type { BankState, GameBuffs, GameProfile, StreakFreezesState } from '@/types/game'
 
 const props = defineProps<{
-  profile: GameProfile
-  bank: BankState
-  buffs: GameBuffs
-  streakFreezes: StreakFreezesState
+  profile: Pick<GameProfile, 'level' | 'experience' | 'next_level_experience' | 'coins' | 'health' |
+    'max_health' | 'inspiration' | 'max_inspiration'> & Partial<Pick<GameProfile,
+    'writing_session_streak' | 'session_streak_shields' | 'session_grade_boosts'>> & {
+      pending_bonuses: Partial<GameProfile['pending_bonuses']>
+    }
+  cloud?: boolean
+  bank?: BankState
+  buffs?: GameBuffs
+  streakFreezes: Omit<StreakFreezesState, 'date'>
   busy: boolean
 }>()
 
@@ -47,8 +52,8 @@ function remainingSeconds(buff: GameBuffs['positive'][number]): number | null {
 }
 
 const activeBuffs = computed(() => ({
-  positive: props.buffs.positive.filter((buff) => (remainingSeconds(buff) ?? 1) > 0),
-  negative: props.buffs.negative.filter((buff) => (remainingSeconds(buff) ?? 1) > 0),
+  positive: (props.buffs?.positive ?? []).filter((buff) => (remainingSeconds(buff) ?? 1) > 0),
+  negative: (props.buffs?.negative ?? []).filter((buff) => (remainingSeconds(buff) ?? 1) > 0),
 }))
 
 const selectedFreezeProject = computed(() =>
@@ -115,12 +120,14 @@ function remainingLabel(buff: GameBuffs['positive'][number]): string | null {
 onMounted(() => { clockTimer = setInterval(() => { clock.value = Date.now() }, 1_000) })
 onBeforeUnmount(() => clearInterval(clockTimer))
 watch(() => props.buffs, (buffs) => {
+  if (!buffs) return
   effectsReceivedAt.value = Date.now()
   const parsed = Date.parse(buffs.server_time)
   serverOffset.value = Number.isNaN(parsed) ? 0 : parsed - effectsReceivedAt.value
   expiredSignature = ''
 }, { immediate: true })
 watch(clock, () => {
+  if (!props.buffs) return
   const expired = [...props.buffs.positive, ...props.buffs.negative]
     .filter((buff) => (remainingSeconds(buff) ?? 1) <= 0)
     .map((buff) => `${buff.name}:${buff.started_at}`)
@@ -137,14 +144,15 @@ watch(clock, () => {
     <div class="resource-grid">
       <article class="level-card resource-card">
         <p>{{ t('Уровень') }}</p>
-        <strong><AnimatedNumber :value="profile.level" /></strong>
+        <strong v-if="cloud" data-testid="cloud-game-level">{{ profile.level }}</strong>
+        <strong v-else><AnimatedNumber :value="profile.level" /></strong>
         <progress
           :value="levelProgress"
           max="100"
           :aria-label="t('Опыт до следующего уровня')"
         />
         <small v-if="profile.next_level_experience !== null">
-          {{ locale.formatNumber(profile.experience, 0) }} /
+          <span :data-testid="cloud ? 'cloud-game-experience' : undefined">{{ locale.formatNumber(profile.experience, cloud ? 2 : 0) }}</span> /
           {{ locale.formatNumber(profile.next_level_experience, 0) }} {{ t('опыта') }}
         </small>
         <small v-else>{{ t('Максимальный уровень') }}</small>
@@ -152,11 +160,12 @@ watch(clock, () => {
 
       <article class="resource-card">
         <p>{{ t('Монеты') }}</p>
-        <strong><AnimatedNumber :value="profile.coins" /></strong>
-        <small v-if="bank.credit">
+        <strong v-if="cloud" data-testid="cloud-game-coins">{{ locale.formatNumber(profile.coins, 2) }}</strong>
+        <strong v-else><AnimatedNumber :value="profile.coins" /></strong>
+        <small v-if="bank?.credit">
           {{ t('Кредит') }}: {{ locale.formatNumber(bank.credit.remaining) }}
         </small>
-        <small v-if="bank.deposit">
+        <small v-if="bank?.deposit">
           {{ t('Вклад') }}: {{ locale.formatNumber(bank.deposit.total) }}
         </small>
       </article>
@@ -184,7 +193,7 @@ watch(clock, () => {
         />
       </article>
 
-      <article class="resource-card">
+      <article v-if="profile.writing_session_streak !== undefined" class="resource-card">
         <p>{{ t('Стрик сессий') }}</p>
         <strong><AnimatedNumber :value="profile.writing_session_streak" /></strong>
         <small>
@@ -259,7 +268,7 @@ watch(clock, () => {
       </article>
     </section>
 
-    <div class="buff-columns">
+    <div v-if="buffs" class="buff-columns">
       <section class="summary-panel buff-panel">
         <h2>{{ t('Активные усиления') }}</h2>
         <p v-if="activeBuffs.positive.length === 0" class="empty-copy">

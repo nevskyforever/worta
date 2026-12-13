@@ -100,6 +100,16 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(e.header.rule!=='native-game-v1'||a.project_id!==null||a.before===null||a.after===null)fail()
     const account=state as AccountGameBase
     if(canonical(account.global_streak)!==canonical(a.before))fail()
+    // Match game_codec::global_freeze_after before spending the item.
+    const history = a.before.history
+    const last = history.at(-1)
+    if (!a.before.enabled || !last || Date.parse(a.writing_day) - Date.parse(last.day) !== 86_400_000) fail()
+    const expected = {
+      ...a.before,
+      history: [...history, { day: a.writing_day, frozen: true }],
+      freezes: history.filter(entry => entry.frozen).length + 1,
+    }
+    if (canonical(a.after) !== canonical(expected)) fail()
     const index=account.inventory.findIndex(item=>item.category==='Предметы'&&item.item_id==='Заморозка')
     if(index<0||account.inventory[index]!.count!==a.before_count)fail()
     if(a.after_count===0)account.inventory.splice(index,1);else account.inventory[index]!.count=a.after_count
