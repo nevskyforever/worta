@@ -87,9 +87,20 @@ export function combineMaps(project: JsonObject, stages: Stage[], maps: BrowserP
       part.nodeData = restore(node, id)
       part.nodeData.topic = source.nodeData.topic
       if (source.nodeData.root !== undefined) part.nodeData.root = source.nodeData.root
-      for (const key of connections) part[key] = (part[key] ?? []).filter(ref =>
-        key === 'arrows' ? !originals.has('nfprogress-arrow-' + id + '-' + ref.id)
-          : !originals.has('nfprogress-summary-' + id + '-' + ref.id))
+      // A stage's free nodes stay in the source map. Retain their hidden
+      // arrows unless a visible endpoint was removed in the combined view.
+      const retained = new Set<string>()
+      function collect(node: Branch) {
+        retained.add(node.id)
+        node.children.forEach(collect)
+      }
+      collect(part.nodeData)
+      if (Array.isArray(part.freeNodes)) (part.freeNodes as Branch[]).forEach(collect)
+      part.arrows = (part.arrows ?? []).filter(ref =>
+        !originals.has('nfprogress-arrow-' + id + '-' + ref.id)
+        && retained.has(String(ref.from)) && retained.has(String(ref.to)))
+      part.summaries = (part.summaries ?? []).filter(ref =>
+        !originals.has('nfprogress-summary-' + id + '-' + ref.id) && retained.has(String(ref.parent)))
       result.set(id, part)
       return false
     })

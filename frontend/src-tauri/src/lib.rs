@@ -1497,32 +1497,33 @@ fn split_combined_map(
         .ok_or_else(|| "У объединённой карты отсутствует корневой узел.".to_string())?;
     let mut project_map = combined.clone();
     project_map["nodeData"] = project_root;
-    project_map["arrows"] = serde_json::Value::Array(
-        combined
-            .get("arrows")
-            .and_then(|items| items.as_array())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter(|item| item.get("nfprogressStageId").is_none())
-                    .map(strip_map_internal)
-                    .collect()
-            })
-            .unwrap_or_default(),
-    );
-    project_map["summaries"] = serde_json::Value::Array(
-        combined
-            .get("summaries")
-            .and_then(|items| items.as_array())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter(|item| item.get("nfprogressStageId").is_none())
-                    .map(strip_map_internal)
-                    .collect()
-            })
-            .unwrap_or_default(),
-    );
+    // New arrows and summaries have no stage marker. Derive ownership
+    // from their endpoints just as the Web editor does.
+    let mut owners = std::collections::HashMap::new();
+    for (stage_id, root) in &roots {
+        let mut nodes = std::collections::HashSet::new();
+        mindmap::collect_node_ids(root, &mut nodes);
+        for id in nodes {
+            owners.insert(id, stage_id.as_str());
+        }
+    }
+    let mut by_stage = std::collections::HashMap::<_, Vec<_>>::new();
+    for (key, endpoint) in [("arrows", "from"), ("summaries", "parent")] {
+        let mut refs = Vec::new();
+        for item in combined[key].as_array().into_iter().flatten() {
+            let owner = |field: &str| item[field].as_str().and_then(|id| owners.get(id).copied());
+            let stage = owner(endpoint);
+            if key == "arrows" && stage != owner("to") {
+                return Err("map_reference_missing".into());
+            }
+            if let Some(id) = stage {
+                by_stage.entry((id, key)).or_default().push(item);
+            } else {
+                refs.push(strip_map_internal(item));
+            }
+        }
+        project_map[key] = serde_json::Value::Array(refs);
+    }
     let mut stage_maps = std::collections::HashMap::new();
     for stage in stages {
         if let Some(root) = roots.get(&stage.id) {
@@ -1530,6 +1531,8 @@ fn split_combined_map(
                 .map(mindmap::normalize)
                 .transpose()?
                 .unwrap_or_else(|| new_stored_map(&stage.name, &format!("stage-map-{}", stage.id)));
+            let mut visible = std::collections::HashSet::new();
+            mindmap::collect_node_ids(&existing["nodeData"], &mut visible);
             let original_topic = existing
                 .get("nodeData")
                 .and_then(|node_data| node_data.get("topic"))
@@ -1546,61 +1549,53 @@ fn split_combined_map(
             {
                 existing["nodeData"]["topic"] = stage.name.clone().into();
             }
-            existing["arrows"] = serde_json::Value::Array(
-                combined
-                    .get("arrows")
-                    .and_then(|items| items.as_array())
+            // The combined view omits free stage nodes. Keep their connections
+            // unless the user removed the visible endpoint of a connection.
+            let mut retained = std::collections::HashSet::new();
+            for node in existing["freeNodes"].as_array().into_iter().flatten() {
+                mindmap::collect_node_ids(node, &mut retained);
+            }
+            retained.extend(ids.values().cloned());
+            for (key, kind, fields) in [
+                ("arrows", "arrow", &["from", "to"][..]),
+                ("summaries", "summary", &["parent"][..]),
+            ] {
+                let mut refs = Vec::new();
+                let mut originals = std::collections::HashMap::new();
+                for item in existing[key].as_array().into_iter().flatten() {
+                    let Some(id) = item["id"].as_str() else {
+                        continue;
+                    };
+                    if fields
+                        .iter()
+                        .all(|&field| item[field].as_str().is_some_and(|id| visible.contains(id)))
+                    {
+                        originals.insert(format!("nfprogress-{kind}-{}-{id}", stage.id), id);
+                    } else if fields
+                        .iter()
+                        .all(|&field| item[field].as_str().is_some_and(|id| retained.contains(id)))
+                    {
+                        refs.push(item.clone());
+                    }
+                }
+                for item in by_stage
+                    .get(&(stage.id.as_str(), key))
                     .into_iter()
                     .flatten()
-                    .filter(|item| {
-                        item.get("nfprogressStageId")
-                            .and_then(|value| value.as_str())
-                            == Some(stage.id.as_str())
-                    })
-                    .map(|item| {
-                        let mut restored = strip_map_internal(item);
-                        if let Some(value) = item
-                            .get("from")
-                            .and_then(|value| value.as_str())
-                            .and_then(|id| ids.get(id))
-                        {
-                            restored["from"] = value.clone().into();
+                {
+                    let mut restored = strip_map_internal(item);
+                    if let Some(&id) = item["id"].as_str().and_then(|id| originals.get(id)) {
+                        restored["id"] = id.into();
+                    }
+                    for &field in fields {
+                        if let Some(id) = item[field].as_str().and_then(|id| ids.get(id)) {
+                            restored[field] = id.clone().into();
                         }
-                        if let Some(value) = item
-                            .get("to")
-                            .and_then(|value| value.as_str())
-                            .and_then(|id| ids.get(id))
-                        {
-                            restored["to"] = value.clone().into();
-                        }
-                        restored
-                    })
-                    .collect(),
-            );
-            existing["summaries"] = serde_json::Value::Array(
-                combined
-                    .get("summaries")
-                    .and_then(|items| items.as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter(|item| {
-                        item.get("nfprogressStageId")
-                            .and_then(|value| value.as_str())
-                            == Some(stage.id.as_str())
-                    })
-                    .map(|item| {
-                        let mut restored = strip_map_internal(item);
-                        if let Some(value) = item
-                            .get("parent")
-                            .and_then(|value| value.as_str())
-                            .and_then(|id| ids.get(id))
-                        {
-                            restored["parent"] = value.clone().into();
-                        }
-                        restored
-                    })
-                    .collect(),
-            );
+                    }
+                    refs.push(restored);
+                }
+                existing[key] = serde_json::Value::Array(refs);
+            }
             stage_maps.insert(stage.id.clone(), existing);
         }
     }

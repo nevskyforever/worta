@@ -1485,7 +1485,12 @@ mod tests {
         .unwrap();
         metadata::preserve_authenticated_event(&mut db, A, "P1", m.to_string().as_bytes(), NOW)
             .unwrap();
-        let sm = json!({"nodeData":{"id":"stage-root","topic":"Stage","children":[]},"freeNodes":[],"arrows":[],"summaries":[]});
+        let sm = json!({
+            "nodeData":{"id":"stage-root","topic":"Stage","children":[{"id":"leaf","topic":"Leaf","children":[]}]},
+            "freeNodes":[{"id":"floating","topic":"Keep","children":[],"nfprogressNote":true}],
+            "arrows":[{"id":"hidden","from":"leaf","to":"floating"},{"id":"shown","from":"stage-root","to":"leaf"}],
+            "summaries":[{"id":"note-summary","label":"Keep","parent":"floating","start":0,"end":0,"nfprogressFreeSelf":true}]
+        });
         db.execute("INSERT INTO stages(id,project_id,name,infinite,unit,status,payload_json) VALUES('S','P1','Stage',1,'symbols','active',?1)",[json!({"mindmap":sm}).to_string()]).unwrap();
         db.execute("INSERT INTO stage_order VALUES('S','P1',0)", [])
             .unwrap();
@@ -1497,6 +1502,31 @@ mod tests {
             )
         };
         let mut data = crate::compose_combined_map(&project, &stages).unwrap();
+        let (_, split) = crate::split_combined_map(&project, &stages, &data).unwrap();
+        assert_eq!(split["S"]["arrows"], sm["arrows"]);
+        assert_eq!(split["S"]["summaries"], sm["summaries"]);
+        let mut removed = data.clone();
+        removed["arrows"] = json!([]);
+        let (_, split) = crate::split_combined_map(&project, &stages, &removed).unwrap();
+        assert_eq!(split["S"]["arrows"], json!([sm["arrows"][0]]));
+        let mut arrow = data["arrows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["nfprogressStageId"] == "S")
+            .unwrap()
+            .clone();
+        arrow.as_object_mut().unwrap().remove("nfprogressStageId");
+        arrow["id"] = json!("new-arrow");
+        removed["arrows"] = json!([arrow]);
+        let (main, split) = crate::split_combined_map(&project, &stages, &removed).unwrap();
+        assert_eq!(main["arrows"], json!([]));
+        assert_eq!(
+            split["S"]["arrows"][1],
+            json!({"id":"new-arrow","from":"stage-root","to":"leaf"})
+        );
+        removed["arrows"][0]["to"] = removed["nodeData"]["id"].clone();
+        assert!(crate::split_combined_map(&project, &stages, &removed).is_err());
         data["nodeData"]["topic"] = json!("Changed project");
         let before = source(&db, "P1", None).unwrap();
         let before_stage = owner(&db, "P1", Some("S")).unwrap();

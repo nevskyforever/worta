@@ -408,7 +408,7 @@ pub fn set_note_text(value: &Value, node_id: &str, text: &str) -> Option<Value> 
     changed.then_some(map)
 }
 
-fn collect_node_ids(value: &Value, ids: &mut HashSet<String>) {
+pub(crate) fn collect_node_ids(value: &Value, ids: &mut HashSet<String>) {
     if let Some(id) = value.get("id").and_then(Value::as_str) {
         ids.insert(id.to_string());
     }

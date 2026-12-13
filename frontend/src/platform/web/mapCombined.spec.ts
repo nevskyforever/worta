@@ -28,6 +28,27 @@ it('restores stable stage IDs and preserves separate drawings and floating items
   expect(view.changes(changed).map(edit => edit.stageId)).toEqual([null, 's'])
   expect(view.changes(changed, changed)).toEqual([])
 })
+it('preserves hidden note links but removes references to a deleted stage branch', () => {
+  const hidden = {id:'hidden', from:'one', to:'free'}
+  const summary = {id:'summary', parent:'free', start:0, end:0, nfprogressFreeSelf:true, label:'Keep'}
+  const annotations = { free:{note_id:'note',title:'Keep',color:'',pinned:false,archived:false,sort_order:0,
+    created_at:'2026-12-13T04:30:00.000000Z',metadata:{},tags:[],checklist:[]} }
+  const source = {...map, annotations, data:{...map.data, freeNodes:[{...map.data.freeNodes[0]!, nfprogressNote:true}],
+    arrows:[hidden, ...map.data.arrows], summaries:[summary]}}
+  const view = combineMaps(project, stages, [source])
+  const changed = structuredClone(view.data)
+  changed.arrows = []
+  const edited = view.changes(changed)[0]!.data
+  expect(edited.arrows).toEqual([hidden])
+  expect(edited.summaries).toEqual([summary])
+  expect(validateMap(edited, annotations).get('free')).toBe('Keep')
+  changed.nodeData.children[0]!.children = []
+  const removed = view.changes(changed)[0]!.data
+  expect(removed.arrows).toEqual([])
+  expect(removed.summaries).toEqual([summary])
+  expect(validateMap(removed, annotations).get('free')).toBe('Keep')
+})
+
 it('prevents loss of stage roots and edits to completed branches', () => {
   const view = combineMaps(project, stages, [map])
   const changed = structuredClone(view.data)
