@@ -1225,6 +1225,27 @@ try {
       await card.locator('.project-folder__title').filter({hasText:'Личный дневник'}).waitFor()
       await page.locator('#folder-name').waitFor({state:'hidden'})
     } finally { await parallelContext.close() }
+    const detail = await open(card, id)
+    for (const [unit, previous, converted] of [['A4', '30', '1'], ['symbols', '1', '30']]) {
+      await detail.getByTestId('edit-project').click()
+      const total = page.locator('#edit-project-total')
+      assert.equal(await total.isDisabled(), true)
+      assert.equal(await total.inputValue(), previous)
+      await page.locator('#edit-project-unit').selectOption(unit)
+      assert.equal(await total.inputValue(), converted)
+      page.once('dialog', dialog => dialog.accept())
+      const saved = page.waitForResponse(r => r.url().includes('/workspace/push?'))
+      await page.locator('button[form="project-edit-form"]').click()
+      const response = await saved
+      assert.equal(response.status(), 200)
+      assert.deepEqual(response.request().postDataJSON().items.map(i => i.event.entity_type), ['project_metadata'])
+      await total.waitFor({state:'hidden'})
+      await detail.getByTestId('edit-project').click()
+      assert.equal(await total.inputValue(), converted)
+      await page.locator('.workspace-dialog-modal ion-footer button').first().click()
+      await total.waitFor({state:'hidden'})
+    }
+    await detail.locator('.history-table tbody tr').filter({hasText:'+20'}).waitFor()
   } else if (fixture.completion) {
     const { card, id } = await createProject()
     const panel = await open(card, id)

@@ -8,6 +8,8 @@ import { todayIsoDate } from '@/utils/projectPlanning'
 import { combineMaps } from '@/platform/web/mapCombined'
 import { mapAnnotationsForSave, mapCards, patchMapNote } from '@/platform/web/mapNotes'
 import ProjectMetadataSummary from './ProjectMetadataSummary.vue'
+import { progressDisplay } from '@/cloud/progressTransition'
+import { progressMicros } from '@/cloud/progressCodec'
 import ProjectEditDialog from '@/components/projects/ProjectEditDialog.vue'
 import type { ProjectUpdate } from '@/types/api'
 import { cloudMapForSave } from '@/components/notes/mindMapBridge'
@@ -268,6 +270,10 @@ watch(progressSelection, id => {
 const progressStage = computed(() => selectedStage.value ?? (progressSelection.value || null))
 const progressEntity = computed(() => progressStage.value === null ? snapshotDetail.value?.project
   : snapshotDetail.value?.project.stages.find(stage => stage.id === progressStage.value))
+function recordedTotal(unit: import('@/types/api').UnitCode) {
+  const fact = current.value?.entries.at(-1)
+  return fact ? progressDisplay(progressMicros(fact.new_total), unit, fact.unit) : undefined
+}
 const progressChain = computed(() => recovery.value?.progress?.find(chain => chain.stage_id === progressStage.value))
 const canWriteProgress = computed(() => !!progressEntity.value
   && !['завершен', 'в архиве'].includes(progressEntity.value.status)
@@ -1197,7 +1203,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     <button v-if="workspace && error" class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
     <ProjectEditDialog v-if="projectWithCover" :open="!!planDraft" cloud-plan :global-streak-enabled="streakEnabled && (recovery?.accountGame?.global_streak.enabled ?? true)"
       :project="projectWithCover" :game-mode-enabled="gameEnabled && !!preferences?.snapshot.value" :submitting="publishing"
-      :balance-editable="!planRead?.nativeMetadataHead && progressWritable && !current?.entries.length"
+      :recorded-total="recordedTotal" :balance-editable="!planRead?.nativeMetadataHead && progressWritable && !current?.entries.length"
       :api-error="duplicateName ? t('Проект с таким именем уже существует.') : planDraft && failed ? t('Не удалось сохранить изменения.') : null"
       :server-conflict="!!planConflict" @reconcile="reconcilePlan"
       @close="planDraft = null" @submit="publishPlan">

@@ -81,6 +81,24 @@ describe('ProjectEditDialog', () => {
     expect((wrapper.get('#edit-project-personal-goal').element as HTMLInputElement).value).toBe('0.3')
   })
 
+  it('changes the display unit without rewriting a locked opening balance', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mount(ProjectEditDialog, {
+      props: { open: true, cloudPlan: true, balanceEditable: false,
+        project: projectFixture({ goal: 36000, total: 1801, personal_goal: 0, deadline: null }) },
+      global: { plugins: [createPinia()], stubs: ionicStubs },
+    })
+    await wrapper.get('#edit-project-unit').setValue('A4')
+    const total = wrapper.get<HTMLInputElement>('#edit-project-total').element
+    expect(total.disabled).toBe(true)
+    expect(total.value).toBe('2')
+    await wrapper.get('form').trigger('submit')
+    const patch = wrapper.emitted('submit')?.[0]?.[0]
+    expect(patch).toMatchObject({ unit: 'A4', goal: 20 })
+    expect(patch).not.toHaveProperty('total')
+    wrapper.unmount()
+  })
+
   it('updates the current value without forcing a daily-plan reset', async () => {
     const wrapper = mount(ProjectEditDialog, {
       props: { open: true, project: projectFixture({ total: 1_200 }) },

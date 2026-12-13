@@ -21,6 +21,7 @@ const props = withDefaults(
     cloudPlan?: boolean
     serverConflict?: boolean
     balanceEditable?: boolean
+    recordedTotal?: (unit: UnitCode) => number | undefined
     open: boolean
     project: Project
     submitting?: boolean
@@ -202,7 +203,8 @@ function updateUnit(): void {
   planningUpdateInProgress.value = true
   try {
     form.goal = String(convertProjectUnit(numberFrom(form.goal), oldUnit, newUnit))
-    form.total = String(convertProjectUnit(numberFrom(form.total), oldUnit, newUnit))
+    const recorded = props.balanceEditable ? undefined : props.recordedTotal?.(newUnit)
+    form.total = String(recorded ?? convertProjectUnit(numberFrom(form.total), oldUnit, newUnit))
     form.personalGoal = String(convertProjectUnit(numberFrom(form.personalGoal), oldUnit, newUnit))
     sourceUnit.value = newUnit
   } finally {
@@ -303,7 +305,9 @@ async function submit(): Promise<void> {
     if (!form.infinite && (props.project.goal === null || Math.abs(goal - props.project.goal) >= 0.000001)) {
       payload.goal = goal
     }
-    if (Math.abs(total - props.project.total) >= 0.000001) payload.total = total
+    // A unit change updates the preview even for immutable progress history.
+    // In that case the stored symbol facts remain the source of the total.
+    if (props.balanceEditable && Math.abs(total - props.project.total) >= 0.000001) payload.total = total
   }
   if (form.recalculatePlan && canRecalculatePlan.value) payload.recalculate_plan = true
   emit('submit', payload)
