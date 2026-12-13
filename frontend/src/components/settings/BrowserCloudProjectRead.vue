@@ -295,6 +295,7 @@ function displayWebProject(read: BrowserCloudProjectRead) {
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
 const gameWritable = ref(false)
+const gameWriteFailed = ref(false)
 const skillsWritable = ref(false)
 watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game, async (ready, _, cleanup) => {
   skillsWritable.value = false
@@ -305,7 +306,7 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   if (!probe.signal.aborted) skillsWritable.value = enabled
 })
 async function increaseSkill(id: string) {
-  if (!controller || !skillsWritable.value || publishing.value || !result.value?.game || editing.value) return
+  if (!controller || gameWriteFailed.value || !skillsWritable.value || publishing.value || !result.value?.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
   try {
@@ -315,10 +316,11 @@ async function increaseSkill(id: string) {
     emit('updated', updated)
     notifications.success(t('Изменения сохранены'))
   } catch {
-    if (!signal.aborted) notifications.error(t('Не удалось сохранить изменения.'))
+    // The response can be lost after the point has been spent. Require a
+    // fresh authenticated game view before any further account action.
+    if (!signal.aborted) gameWriteFailed.value = true
   } finally { publishing.value = false }
 }
-const tradeFailed = ref(false)
 const writable = ref({ stage: false, document: false, map: false, note: false })
 const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
 const publishing = ref(false)
@@ -567,10 +569,9 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   return { ...map, data }
 }
 async function tradeItem(index: number, trade: 'buy' | 'sell' | 'start', quantity = 1) {
-  if (!controller || publishing.value || !result.value || (trade === 'start') === !!result.value.game || editing.value) return
+  if (!controller || publishing.value || gameWriteFailed.value || !result.value || (trade === 'start') === !!result.value.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
-  tradeFailed.value = false
   try {
     const updated = await props.session.tradeGame(props.projectId, result.value.cursor, index, trade, signal, quantity)
     if (signal.aborted || props.session.status !== 'unlocked') return
@@ -578,7 +579,7 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'start', quantit
     emit('updated', updated)
     return true
   } catch {
-    if (!signal.aborted) tradeFailed.value = true
+    if (!signal.aborted) gameWriteFailed.value = true
   } finally { publishing.value = false }
 }
 type CardEdit = Extract<MaterialEdit, {kind: 'map' | 'note'}>
@@ -797,7 +798,7 @@ async function openRecovery(): Promise<void> {
   planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
   gameWritable.value = false
   skillsWritable.value = false
-  tradeFailed.value = false
+  gameWriteFailed.value = false
   nativeMetadata.value = null
   nativeStageBalance.value = false; progressSaved.value = false
   progressWritable.value = false; progressSaveFailed.value = false
@@ -1025,8 +1026,10 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </div>
       <template v-if="(!workspace && showProject) || panel === 'game'" >
         <section v-if="panel === 'game' && gameWritable && result && !recovery.accountGame" class="cloud-reader__panel" data-testid="game-empty">
-          <button class="nf-button" type="button" data-testid="start-game" :disabled="publishing" @click="tradeItem(0, 'start')">{{ t('Игровой режим') }} · {{ t('Начать') }}</button>
-          <p v-if="tradeFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
+          <button class="nf-button" type="button" data-testid="start-game" :disabled="publishing || gameWriteFailed" @click="tradeItem(0, 'start')">{{ t('Игровой режим') }} · {{ t('Начать') }}</button>
+          <p v-if="gameWriteFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}
+            <button type="button" class="nf-button" @click="openRecovery">{{ t('Обновить') }}</button>
+          </p>
         </section>
         <StatePanel v-else-if="panel === 'game' && !recovery.accountGame && !recovery.games?.some(value => value.event.header.stage_id === selectedStage)"
           data-testid="game-empty" :title="t('Игровой режим')" :message="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
@@ -1041,14 +1044,14 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           :aria-labelledby="gameOnly && recovery.accountGame ? `game-tab-${gameTab}` : undefined">
           <BrowserAccountGameRead :hide-streak="!streakEnabled" :day="planningDay" v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
-            :skills-writable="skillsWritable && gameWritable && !publishing && !!result?.game"
+            :skills-writable="skillsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             @increase-skill="increaseSkill"
             :interactive-inventory="!!(gameWritable && result?.game && !showProject)" />
           <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
           <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :state="result.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
-            :failed="tradeFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
+            :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
           <BrowserProjectGameRead :day="planningDay" v-if="showProject || gameTab === 'overview'" v-for="value in recovery.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
         </div>
       </template>

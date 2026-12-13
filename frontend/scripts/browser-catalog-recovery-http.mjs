@@ -928,9 +928,34 @@ try {
     assert.equal(await panel.locator('#growth-panel-skills .notice strong').innerText(), '2')
     const skills = panel.locator('#growth-panel-skills .feature-card')
     await skills.first().locator('button:enabled').waitFor()
+    const skillEndpoint = '**/account/push?web_game_version=3*'
+    const rejectSkill = route => route.fulfill({ status: 503 })
+    await page.route(skillEndpoint, rejectSkill)
+    const refreshGame = panel.locator('[role=alert] button')
+    await skills.first().locator('button').click()
+    await refreshGame.waitFor()
+    assert.equal(await panel.locator('#growth-panel-skills button:disabled').count(), 3)
+    await page.unroute(skillEndpoint, rejectSkill)
+    await refreshGame.click()
+    await skills.first().locator('button:enabled').waitFor()
+    assert.equal(await panel.locator('#growth-panel-skills .notice strong').innerText(), '2')
+    await page.evaluate(() => {
+      const original = window.fetch
+      window.fetch = async (...args) => {
+        const response = await original(...args)
+        if (response.ok && response.url.includes('account/push?web_game_version=3')) {
+          window.fetch = original
+          throw new TypeError('Skill response lost')
+        }
+        return response
+      }
+    })
     const spent = page.waitForResponse(r => r.url().includes('account/push?web_game_version=3'))
     await skills.first().locator('button').click()
     assert.ok((await spent).ok())
+    await refreshGame.waitFor()
+    assert.equal(await panel.locator('#growth-panel-skills button:disabled').count(), 3)
+    await refreshGame.click()
     await skills.first().locator('.skill-level').filter({hasText:/^1$/}).waitFor()
     assert.equal(await panel.locator('#growth-panel-skills .notice strong').innerText(), '1')
     await panel.locator('#growth-panel-skills summary').click()
