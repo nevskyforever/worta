@@ -13,15 +13,16 @@ import type {
   SpecializationsState,
 } from '@/types/game'
 
-const props = defineProps<{
-  inspiration?: InspirationState
+const props = withDefaults(defineProps<{
+  inspirationBusy?: boolean
+  inspiration?: Pick<InspirationState, 'abilities'> & Partial<Pick<InspirationState, 'creative_event'>>
   inspirationPoints: number
   specializations?: SpecializationsState
   skills: GameSkills
   quests?: GameQuests
   level: number
   busy: boolean
-}>()
+}>(), { inspirationBusy: undefined })
 
 const emit = defineEmits<{
   activateInspiration: [abilityId: string]
@@ -79,7 +80,7 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
         v-if="tab === 'inspiration' && inspiration"
         :inspiration="inspiration"
         :points="inspirationPoints"
-        :busy="busy"
+        :busy="inspirationBusy ?? busy"
         @activate="(id) => emit('activateInspiration', id)"
         @resolve="(choice) => emit('resolveCreativeEvent', choice)"
       />

@@ -13,8 +13,14 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
-defineEmits<{ increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const props=defineProps<{ surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const inspiration = computed(() => ({
+  abilities: [{
+    key: 'creative_surge', name: 'Творческий импульс', description: '+25% к следующей записи.',
+    cost: 30, bonus: 0.25, active: Number(props.value.writing_bonus) > 0,
+  }],
+}))
+defineEmits<{ activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
 const locale=useLocaleStore(),t=locale.translate
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
 const inventory=computed<GameInventory>(()=>{
@@ -98,6 +104,8 @@ const freezes = computed(() => ({
     </template>
     <CabinetPanel v-if="view === 'cabinet'" :manuscripts="manuscripts" />
     <GrowthPanel v-if="view === 'growth'" :skills="growthSkills" :level="value.level"
+      :inspiration="inspiration" :inspiration-busy="!surgeWritable"
+      @activate-inspiration="$event === 'creative_surge' && $emit('activateSurge')"
       :inspiration-points="profile.inspiration" :busy="!skillsWritable" @increase-skill="$emit('increaseSkill', $event)" />
     <template v-if="!view || view === 'all'">
     <h5>{{ t('Навыки') }}</h5>

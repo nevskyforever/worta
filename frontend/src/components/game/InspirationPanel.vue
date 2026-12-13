@@ -3,7 +3,7 @@ import { useLocaleStore } from '@/stores/locale'
 import type { InspirationState } from '@/types/game'
 
 defineProps<{
-  inspiration: InspirationState
+  inspiration: Pick<InspirationState, 'abilities'> & Partial<Pick<InspirationState, 'creative_event'>>
   points: number
   busy: boolean
 }>()

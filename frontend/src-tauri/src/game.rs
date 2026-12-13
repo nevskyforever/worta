@@ -4327,7 +4327,8 @@ impl GameApplicationService {
                 ))
             }
         };
-        Self::mutate(move |state, _rng, _now| {
+        let intent = (ability_id == "creative_surge").then_some(crate::game_writer::AccountIntent::CreativeSurge);
+        Self::mutate_portable(false, intent, move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
             if number_field(gamer, field, 0.0) > 0.0 {
                 return Err(GameError::AlreadyClaimed(

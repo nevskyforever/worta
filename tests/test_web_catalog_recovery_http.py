@@ -389,6 +389,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['skill_events'] = True
         support['account']['consumable_events'] = True
         support['account']['cabinet_events'] = True
+        support['account']['creative_surge_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -427,9 +428,12 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         games.game(*args, 'skill', skill_id='endurance', points=1)
         assert len(games.emit_game(*sync_args)) == 1
         games.receive_mixed(*sync_args)
+        before_surge = games.game(*args, 'state')['gamer']
+        assert before_surge['coins'] == 307
+        assert before_surge['inspiration'] == 20
         missed = tmp_path / 'missed-day'
         missed.mkdir()
-        run_browser(client, missed, {'missedDay': True})
+        run_browser(client, missed, {'missedDay': True, 'activateSurge': True})
         games.receive_mixed(*sync_args)
         state = games.game(*args, 'state')
         assert state['global_streak']['global_streaks'] == []
@@ -437,8 +441,19 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert state['gamer']['available_skill_points'] == 0
         assert state['gamer']['skills']['endurance'] == 1
         assert state['gamer']['health'] == 95
-        assert state['gamer']['coins'] == 307
-        assert state['gamer']['inspiration'] == 20
+        assert state['gamer']['coins'] == 205.5
+        assert state['gamer']['inspiration'] == 0
+        assert state['gamer']['writing_reward_bonus'] == 0.25
+        consumed = tmp_path / 'consume-surge'
+        consumed.mkdir()
+        run_browser(client, consumed, {'consumeSurge': project})
+        games.receive_mixed(*sync_args)
+        games.receive_mixed(*sync_args)
+        state = games.game(*args, 'state')
+        assert state['gamer']['writing_reward_bonus'] == 0
+        # Past the deadline, 2200 exceeds the 2000 goal and restarts the streak.
+        assert len(state['global_streak']['global_streaks']) == 1
+        assert state['gamer']['coins'] == 205.5 + 12.5 + 50 + 10
         assert state['gamer']['cabinet_relics'] == gamer['cabinet_relics']
         assert state['gamer']['manuscript_journeys'] == gamer['manuscript_journeys']
         return

@@ -654,6 +654,13 @@ fn transition_with_source(
                     change(&mut state, field, debit)?;
                 }
             }
+            "creative_surge" => {
+                if state["inspiration"] != a["before_inspiration"] || amount(&state["writing_bonus"])? != 0 {
+                    return Err("game_invalid_rule".into());
+                }
+                change(&mut state, "inspiration", -30_000_000)?;
+                state["writing_bonus"] = json!("0.250000");
+            }
             "skill" => {
                 let key = text(a, "skill_id")?;
                 let points = a["points"].as_u64().ok_or("invalid_game_payload")?;
@@ -1553,6 +1560,25 @@ mod tests {
                 .unwrap_or(0);
             assert_eq!(actual, left);
         }
+    }
+    #[test]
+    fn game_surge_requires_a_funded_parent_and_cannot_stack() {
+        let (g, mut event, parent) = loss_fixture();
+        let mut base = g["action"]["base"].clone();
+        base["inspiration"] = json!("75.000000");
+        base["writing_bonus"] = json!("0.000000");
+        let states = BTreeMap::from([(parent.clone(), base)]);
+        event["version"] = json!(6);
+        event["action"] = json!({"kind":"creative_surge","before_inspiration":"75.000000"});
+        assert_eq!(codec::unframe(&codec::frame(&event).unwrap(), false).unwrap(), event);
+        let next = transition(&event, &states).unwrap();
+        assert_eq!(next["inspiration"], "45.000000");
+        assert_eq!(next["writing_bonus"], "0.250000");
+        event["action"]["before_inspiration"] = json!("45.000000");
+        assert!(transition(&event, &states).is_err());
+        assert!(transition(&event, &BTreeMap::from([(parent, next)])).is_err());
+        event["version"] = json!(1);
+        assert!(codec::validate(&event).is_err());
     }
     #[test]
     fn skill_spend_is_versioned_and_bound_to_parent_balance() {

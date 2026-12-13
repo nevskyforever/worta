@@ -306,6 +306,8 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
+        || (e["version"] == 6 && !project
+            && e["action"]["kind"] == "creative_surge" && h["rule"] == "native-game-v1")
         || e["version"] == 4
             && !project
             && e["action"]["kind"] == "inventory"
@@ -553,6 +555,12 @@ pub fn validate(e: &Value) -> Result<()> {
                 return bad();
             }
             reward(&a["reward"], false)?;
+        }
+        (false, "creative_surge") => {
+            exact(a, &["kind", "before_inspiration"])?;
+            if e["version"] != 6 || amount(&a["before_inspiration"], false)? < 30_000_000 {
+                return bad();
+            }
         }
         (false, "skill") => {
             exact(a, &["kind", "skill_id", "points", "before_available"])?;

@@ -134,6 +134,13 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.global_streak=structuredClone(a.after)
     return account
   }
+  if (a.kind === 'creative_surge') {
+    const account = state as AccountGameBase
+    if (account.inspiration !== a.before_inspiration || amount(account.inspiration) < 30 || amount(account.writing_bonus) !== 0) fail()
+    account.inspiration = decimal(amount(account.inspiration) - 30)
+    account.writing_bonus = '0.250000'
+    return account
+  }
   if (a.kind === 'skill') {
     const account = state as AccountGameBase
     if (a.before_available !== account.available_skill_points || a.points > a.before_available

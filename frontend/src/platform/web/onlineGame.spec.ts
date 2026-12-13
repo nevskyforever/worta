@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import fixtures from '@/cloud/__fixtures__/gameCodecV1.json'
 import { frameGameEvent, unframeGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
-import { spendSkill, applyOnlineGame, inventoryTrade, shopCatalog, shopOffer } from './onlineGame'
+import { creativeSurge, spendSkill, applyOnlineGame, inventoryTrade, shopCatalog, shopOffer } from './onlineGame'
 
 const genesis = fixtures.examples.find(item => item.name === 'account-genesis')!.event as AccountGameEvent
 const descriptor = ({ header: h }: AccountGameEvent) => ({
@@ -27,6 +27,24 @@ it.each([[0, 'health'], [6, 'inspiration']] as const)('uses potion %i exactly on
     const invalid = {...event,action:{...event.action,...patch}}
     expect(() => applyOnlineGame(bought, invalid, descriptor(event), account_id)).toThrow()
   }
+})
+
+it('binds the surge to verified inspiration and rejects stacking or replay', () => {
+  const {account_id, device_id} = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  game.state.inspiration = '29.999999'
+  expect(() => creativeSurge(game, device_id)).toThrow()
+  game.state.inspiration = '75.000000'
+  const event = creativeSurge(game, device_id)
+  const opened = unframeGameEvent(frameGameEvent(event), 'account') as AccountGameEvent
+  const next = applyOnlineGame(game, opened, descriptor(event), account_id)
+  expect(next.state.inspiration).toBe('45.000000')
+  expect(next.state.writing_bonus).toBe('0.250000')
+  expect(() => creativeSurge(next, device_id)).toThrow()
+  expect(() => frameGameEvent({...event,version:1})).toThrow()
+  expect(() => applyOnlineGame(next, opened, descriptor(event), account_id)).toThrow()
+  game.state.inspiration = '76.000000'
+  expect(() => applyOnlineGame(game, opened, descriptor(event), account_id)).toThrow()
 })
 
 it('binds a skill spend to one reader version, parent and available balance', () => {

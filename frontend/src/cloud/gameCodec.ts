@@ -51,6 +51,7 @@ export type ProjectGameAction =
 export type AccountGameAction =
   | { kind: 'genesis' | 'adopt_local'; base: AccountGameBase }
   | { kind: 'reward'; reward_id: string; project_id: string; project_action_id: string; reward: GameReward }
+  | { kind: 'creative_surge'; before_inspiration: string }
   | { kind: 'skill'; skill_id: keyof AccountGameBase['skills']; points: number; before_available: number }
   | { kind: 'inventory'; operation: 'buy' | 'sell' | 'use'; category: string; item_id: string; count: number; unit_price: string; before_count: number; after_count: number; coins_delta: string }
   | { kind: 'global_streak'; writing_day: string; project_action_ids: string[]; before: StreakBase; after: StreakBase; reward: GameReward }
@@ -58,7 +59,7 @@ export type AccountGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -148,6 +149,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
     || e.version === 4 && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
+    || e.version === 6 && (e.action as Record<string, unknown>)?.kind === 'creative_surge'
     || e.version === 3 && (e.action as Record<string, unknown>)?.kind === 'skill'
   )) || !uuid(h.account_id) || !uuid(h.device_id) || !uuid(h.event_id) || !identity(h.entity_id) || !timestamp(h.updated_at) || !integer(h.revision, Number.MAX_SAFE_INTEGER) || Number(h.revision) < 1 || !['legacy-game-v1', 'native-game-v1', 'python-game-v1'].includes(String(h.rule))) fail()
   heads(h.parents)
@@ -183,6 +185,10 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     switch (a.kind) {
       case 'genesis': case 'adopt_local': exact(a, ['kind', 'base']); base(a.base, e.version === 5); break
       case 'reward': exact(a, ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']); if (!identity(a.project_id) || !uuid(a.project_action_id) || a.reward_id !== `reward:${a.project_action_id}`) fail(); reward(a.reward); break
+      case 'creative_surge':
+        exact(a, ['kind', 'before_inspiration'])
+        if (e.version !== 6 || amount(a.before_inspiration) < 30_000_000n) fail()
+        break
       case 'skill':
         exact(a, ['kind', 'skill_id', 'points', 'before_available'])
         if (e.version !== 3 || typeof a.skill_id !== 'string' || !['productivity','profitability','endurance'].includes(a.skill_id)

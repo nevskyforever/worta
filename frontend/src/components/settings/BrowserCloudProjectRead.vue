@@ -297,8 +297,10 @@ function displayWebProject(read: BrowserCloudProjectRead) {
 const gameWritable = ref(false)
 const gameWriteFailed = ref(false)
 const consumablesWritable = ref(false)
+const surgeWritable = ref(false)
 const skillsWritable = ref(false)
 watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game, async (ready, _, cleanup) => {
+  surgeWritable.value = false
   skillsWritable.value = false
   consumablesWritable.value = false
   if (!ready || !props.session.gameActionWriteReady) return
@@ -309,13 +311,17 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   if (probe.signal.aborted) return
   const usable = await props.session.gameActionWriteReady(probe.signal, 4).catch(() => false)
   if (!probe.signal.aborted) consumablesWritable.value = usable
+  if (probe.signal.aborted) return
+  const surge = await props.session.gameActionWriteReady(probe.signal, 6).catch(() => false)
+  if (!probe.signal.aborted) surgeWritable.value = surge
 })
-async function increaseSkill(id: string) {
-  if (!controller || gameWriteFailed.value || !skillsWritable.value || publishing.value || !result.value?.game || editing.value) return
+async function spendGrowthPoints(action: {skill: string} | 'creative_surge') {
+  const ready = action === 'creative_surge' ? surgeWritable.value : skillsWritable.value
+  if (!controller || gameWriteFailed.value || !ready || publishing.value || !result.value?.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
   try {
-    const updated = await props.session.increaseSkill(props.projectId, result.value.cursor, id, signal)
+    const updated = await props.session.spendGrowthPoints(props.projectId, result.value.cursor, action, signal)
     if (signal.aborted || props.session.status !== 'unlocked') return
     displayWebProject(updated)
     emit('updated', updated)
@@ -803,6 +809,7 @@ async function openRecovery(): Promise<void> {
   result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = true; busy.value = true
   planDraft.value = null; stageDraft.value = null; editing.value = null; writable.value = { stage: false, document: false, map: false, note: false }
   gameWritable.value = false
+  surgeWritable.value = false
   skillsWritable.value = false
   consumablesWritable.value = false
   gameWriteFailed.value = false
@@ -1052,7 +1059,9 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <BrowserAccountGameRead :hide-streak="!streakEnabled" :day="planningDay" v-if="recovery.accountGame" :value="recovery.accountGame" :view="showProject ? 'all' : gameTab"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :skills-writable="skillsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
-            @increase-skill="increaseSkill"
+            :surge-writable="surgeWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            @increase-skill="spendGrowthPoints({skill:$event})"
+            @activate-surge="spendGrowthPoints('creative_surge')"
             :interactive-inventory="!!(gameWritable && result?.game && !showProject)" />
           <p v-if="panel === 'game' && gameTab === 'shop' && recovery.accountGame && !gameWritable">{{ readOnlyLabels[locale.language] }}</p>
           <BrowserGameShop v-if="gameWritable && result?.game && recovery.accountGame"

@@ -186,6 +186,7 @@ pub struct InventoryIntent {
     pub count: i64,
 }
 pub enum AccountIntent {
+    CreativeSurge,
     Inventory(InventoryIntent),
     Skill { skill_id: String, points: i64 },
 }
@@ -241,6 +242,9 @@ pub fn capture_account_action(
         let id = metadata::new_event_id().map_err(|_| "game_storage_error")?;
         let header = game_migration::header(db, scope, None, None, &id, &parents, "native-game-v1", now)?;
         let e = match intent {
+            AccountIntent::CreativeSurge => json!({
+                "version":6,"header":header,"action":{"kind":"creative_surge","before_inspiration":base["inspiration"]}
+            }),
             AccountIntent::Skill { skill_id, points } => json!({
                 "version":3,"header":header,"action":{"kind":"skill","skill_id":skill_id,
                 "points":points,"before_available":base["available_skill_points"]}
