@@ -6,7 +6,7 @@ import {
   addOutline,
   alertCircleOutline,
   arrowBackOutline,
-  documentTextOutline,
+  journalOutline,
   gitBranchOutline,
   searchOutline,
 } from 'ionicons/icons'
@@ -303,7 +303,7 @@ onBeforeUnmount(workspace.invalidate)
             aria-controls="notes-panel"
             @click="showNotes"
           >
-            <IonIcon :icon="documentTextOutline" aria-hidden="true" />
+            <IonIcon :icon="journalOutline" aria-hidden="true" />
             {{ t('Заметки') }}
             <span>{{ workspace.notes.value.length }}</span>
           </button>
@@ -403,7 +403,7 @@ onBeforeUnmount(workspace.invalidate)
             :message="search
               ? t('Попробуйте изменить запрос или показать архивные карточки.')
               : t('Создайте первую карточку или добавьте плавающую заметку на карте.')"
-            :icon="documentTextOutline"
+            :icon="journalOutline"
           />
         </section>
 

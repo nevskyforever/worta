@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { IonContent, IonIcon, IonPage, onIonViewWillEnter } from '@ionic/vue'
-import { documentTextOutline, gitBranchOutline, searchOutline } from 'ionicons/icons'
+import { journalOutline, gitBranchOutline, searchOutline } from 'ionicons/icons'
 
 import ProjectResourceTile from '@/components/projects/ProjectResourceTile.vue'
 import StatePanel from '@/components/ui/StatePanel.vue'
@@ -46,7 +46,7 @@ const title = computed(() => kind.value === 'maps' ? t('Карты проект�
 const description = computed(() => kind.value === 'maps'
   ? t('Выберите проект, чтобы открыть и редактировать его карту.')
   : t('Выберите проект, чтобы открыть и редактировать его заметки.'))
-const icon = computed(() => kind.value === 'maps' ? gitBranchOutline : documentTextOutline)
+const icon = computed(() => kind.value === 'maps' ? gitBranchOutline : journalOutline)
 
 function target(project: ResourceProject) {
   return { name: kind.value === 'maps' ? 'global-project-map' : 'global-project-notes', params: { projectId: project.id } }

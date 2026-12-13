@@ -17,7 +17,7 @@ import { cloudMapForSave } from '@/components/notes/mindMapBridge'
 import BrowserDocumentEditor from './BrowserDocumentEditor.vue'
 import type { ProgressAction } from '@/platform/web/workspaceProgress'
 import { IonIcon } from '@ionic/vue'
-import { documentTextOutline, createOutline, archiveOutline, refreshOutline, checkmarkCircleOutline, trashOutline, arrowBackOutline } from 'ionicons/icons'
+import { documentTextOutline, journalOutline, createOutline, archiveOutline, refreshOutline, checkmarkCircleOutline, trashOutline, arrowBackOutline } from 'ionicons/icons'
 import { useNotificationsStore } from '@/stores/notifications'
 import { progressChangeNotification } from '@/utils/progressNotifications'
 import { gameHistoryMessage } from '@/utils/gameNotifications'
@@ -1280,7 +1280,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :displayed-streak-scope="displayedStreak?.parent_project_id ? 'stage' : 'project'" :project="detail.project" :detail-entity="entity" cloud :is-shared-project="sharedProject"
             :unknown-total="detail.unknown.includes(entity.id)">
             <nav class="project-actions" :aria-label="t('Действия проекта')">
-              <button v-if="selectedStage || !recovery.stages.length" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="documentTextOutline" />{{ t('Заметки и карта') }}</button>
+              <button v-if="selectedStage || !recovery.stages.length" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="journalOutline" />{{ t('Заметки и карта') }}</button>
               <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
               <ProgressShareMenu v-if="!detail.unknown.includes(entity.id)"
                 :label="t('Поделиться прогрессом «{name}»', { name: entity.name })"

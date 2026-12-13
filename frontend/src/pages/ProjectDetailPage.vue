@@ -18,6 +18,7 @@ import {
   checkmarkCircleOutline,
   createOutline,
   documentTextOutline,
+  journalOutline,
   refreshOutline,
   trashOutline,
 } from 'ionicons/icons'
@@ -708,7 +709,7 @@ onBeforeUnmount(() => {
                   ...(isStageDetail ? { query: { stageId: detailEntity.id } } : {}),
                 }"
               >
-                <IonIcon :icon="documentTextOutline" aria-hidden="true" />{{ t('Заметки и карта') }}
+                <IonIcon :icon="journalOutline" aria-hidden="true" />{{ t('Заметки и карта') }}
               </RouterLink>
               <button
                 v-if="canOpenText"

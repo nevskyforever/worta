@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { documentTextOutline, journalOutline } from 'ionicons/icons'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +15,7 @@ import type { SettingsResponse } from '@/types/content'
 import AppShell from './AppShell.vue'
 
 const routerMock = vi.hoisted(() => ({
-  route: { meta: { title: 'Проекты' }, path: '/projects', fullPath: '/projects', name: 'projects' },
+  route: { query: {}, meta: { title: 'Проекты' }, path: '/projects', fullPath: '/projects', name: 'projects' },
   push: vi.fn().mockResolvedValue(undefined),
 }))
 
@@ -65,12 +66,13 @@ function response(
   }
 }
 
-function mountShell() {
+function mountShell(cloudWorkspace = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
   return {
     pinia,
     wrapper: mount(AppShell, {
+      props: { cloudWorkspace },
       global: {
         plugins: [pinia],
         stubs: {
@@ -155,6 +157,21 @@ describe('AppShell preferences', () => {
     await flushPromises()
     expect(capable.text()).toContain('Режим разработчика')
     capable.unmount()
+  })
+
+  it.each([false, true])('distinguishes notes from texts in both menus (cloud %s)', async cloud => {
+    const { wrapper } = mountShell(cloud)
+    const check = () => {
+      for (const menu of ['.primary-navigation', '.mobile-navigation']) {
+        for (const [label, icon] of [['Заметки', journalOutline], ['Тексты', documentTextOutline]]) {
+          expect(wrapper.get(menu + ' [aria-label="' + label + '"] ion-icon-stub').attributes('icon')).toBe(icon)
+        }
+      }
+    }
+    check()
+    await wrapper.get('.sidebar-toggle').trigger('click')
+    check()
+    wrapper.unmount()
   })
 
   it('shows global project map and note workspaces in navigation', () => {

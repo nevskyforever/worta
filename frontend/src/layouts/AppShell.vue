@@ -10,6 +10,7 @@ import {
   cloudOfflineOutline,
   codeSlashOutline,
   documentTextOutline,
+  journalOutline,
   folderOpenOutline,
   gitBranchOutline,
   helpCircleOutline,
@@ -93,7 +94,7 @@ try {
 const navigationItems = computed(() => props.cloudWorkspace ? [
   { to: '/cloud', home: '/cloud', label: 'Проекты', mobileLabel: 'Проекты', icon: folderOpenOutline },
   { to: '/cloud?section=maps', home: '/cloud?section=maps', label: 'Карты', mobileLabel: 'Карты', icon: gitBranchOutline },
-  { to: '/cloud?section=notes', home: '/cloud?section=notes', label: 'Заметки', mobileLabel: 'Заметки', icon: documentTextOutline },
+  { to: '/cloud?section=notes', home: '/cloud?section=notes', label: 'Заметки', mobileLabel: 'Заметки', icon: journalOutline },
   { to: '/cloud?section=texts', home: '/cloud?section=texts', label: 'Тексты', mobileLabel: 'Тексты', icon: documentTextOutline },
   { to: '/cloud?section=game', home: '/cloud?section=game', label: 'Игра', mobileLabel: 'Игра', icon: sparklesOutline },
   { to: '/cloud?section=help', home: '/cloud?section=help', label: 'Помощь', mobileLabel: 'Помощь', icon: helpCircleOutline },
@@ -101,7 +102,7 @@ const navigationItems = computed(() => props.cloudWorkspace ? [
 ] : [
   { to: lastProjectPath.value, home: '/projects', label: 'Проекты', mobileLabel: 'Проекты', icon: folderOpenOutline },
   { to: lastMapsPath.value, home: '/maps', label: 'Карты', mobileLabel: 'Карты', icon: gitBranchOutline },
-  { to: lastNotesPath.value, home: '/notes', label: 'Заметки', mobileLabel: 'Заметки', icon: documentTextOutline },
+  { to: lastNotesPath.value, home: '/notes', label: 'Заметки', mobileLabel: 'Заметки', icon: journalOutline },
   { to: '/texts', home: '/texts', label: 'Тексты', mobileLabel: 'Тексты', icon: documentTextOutline },
   { to: '/game', home: '/game', label: 'Игра', mobileLabel: 'Игра', icon: sparklesOutline },
   { to: '/help', home: '/help', label: 'Помощь', mobileLabel: 'Помощь', icon: helpCircleOutline },
