@@ -265,6 +265,7 @@ export interface WritingSessionState {
 }
 
 export interface InspirationAbility {
+  unavailable?: boolean
   key: string
   name: string
   description: string

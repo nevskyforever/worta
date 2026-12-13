@@ -137,6 +137,46 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.global_streak=structuredClone(a.after)
     return account
   }
+  if (a.kind === 'session_start' || a.kind === 'session_finish' || a.kind === 'session_cancel' || a.kind === 'session_spark') {
+    const account=state as AccountGameBase
+    const sessions: import('./gameCodec').GameSessions = account.sessions ?? {active:null, history:[], streak:0, spark:false}
+    if (a.kind === 'session_start') {
+      if (sessions.active) fail()
+      sessions.active = {...a.session}
+    } else if (a.kind === 'session_spark') {
+      if (sessions.spark || amount(account.inspiration)<25) fail()
+      sessions.spark = true
+      account.inspiration = decimal(amount(account.inspiration)-25)
+    } else {
+      if (!sessions.active) fail()
+      const {started_at, ...row} = sessions.active
+      sessions.active=null
+      if (a.kind==='session_finish') {
+        const ratio=amount(row.progress)/row.target_symbols
+        const grade=ratio>=1.5?'gold':ratio>=1.25?'silver':ratio>=1?'bronze':'failed'
+        const successful=grade!=='failed'
+        sessions.streak=successful ? sessions.streak+1 : 0
+        if (sessions.streak>1_000_000) fail()
+        const mode={sprint:1.15,flow:1,deep:1.25,editing:1.2}[row.mode]
+        const factor=(sessions.spark?1.25:1)*mode*{gold:1.30,silver:1.15,bronze:1,failed:0}[grade]
+          *(1+Math.min(sessions.streak-1,5)*0.03)
+        const coins=decimal(Math.round(25*factor*10)/10)
+        const exp=decimal(Math.round(250*factor))
+        if (successful) {
+          sessions.spark=false
+          account.coins=decimal(amount(account.coins)+amount(coins))
+          account.experience=decimal(amount(account.experience)+amount(exp))
+          account.inspiration=decimal(Math.min(100,amount(account.inspiration)+10))
+          applyLevels(account)
+        }
+        sessions.history.push({...row,finished_at:a.at,grade,successful,coins,exp})
+        sessions.history=sessions.history.slice(-20)
+      }
+    }
+    if (!sessions.active && !sessions.spark && !sessions.history.length && !sessions.streak) delete account.sessions
+    else account.sessions=sessions
+    return account
+  }
   if (a.kind === 'weekly') {
     const account = state as AccountGameBase
     if (account.weekly) fail()
@@ -190,7 +230,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(coins<0n||coins>1000000000000000000n)fail()
     account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
     // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    validateGameEvent({...e,version:account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id
@@ -204,6 +244,8 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     account.coins=decimal(tenth(amount(account.coins)+amount(reward.coins)))
     account.writing_bonus='0.000000'
     if(e.header.rule==='native-game-v1'){
+      const active=account.sessions?.active
+      if (active) active.progress=decimal(amount(active.progress)+amount(source.action.fact.delta))
       const weekly = account.weekly
       if (weekly?.key === 'symbols' && !weekly.completed) {
         const progress = progressMicros(weekly.progress) + progressMicros(source.action.fact.delta)
@@ -227,6 +269,14 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
   if(e.header.rule==='python-game-v1'){change('experience',progressMicros(reward.experience));return account}
   if(e.header.rule!=='native-game-v1')fail()
   change('experience',progressMicros(decimal(tenth(amount(reward.experience)))))
+  return applyLevels(account)
+}
+function applyLevels(account: AccountGameBase) {
+  const change=(key:'coins'|'experience',delta:bigint)=>{
+    const value=progressMicros(account[key])+delta
+    if(value<0n || value>1000000000000000000n) fail()
+    account[key]=value/1000000n+'.'+String(value%1000000n).padStart(6,'0')
+  }
   while(account.level<99&&progressMicros(account.experience)>=BigInt(8000*account.level*account.level)*1000000n){
     const level=account.level
     change('experience',-BigInt(8000*level*level)*1000000n)

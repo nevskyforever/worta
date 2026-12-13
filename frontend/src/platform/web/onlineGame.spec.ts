@@ -222,3 +222,41 @@ it('requires level three for credit, applies partial payment and settles the rem
   expect(game.state.coins).toBe('0.000000')
   expect(game.state.bank).toBeUndefined()
 })
+
+it('binds session rewards to confirmed progress and consumes spark once on success', () => {
+  const {account_id, device_id} = genesis.header
+  let game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  const start = {kind:'session_start', config:{mode:'flow', duration_minutes:25,
+    target_symbols:100, intention:'Написать новую сцену'}} as const
+  const submit = (action: import('@/cloud/gameCodec').SessionRequest) => {
+    const event = accountAction(game, device_id, action)
+    game = applyOnlineGame(game, event, descriptor(event), account_id)
+    return event
+  }
+  expect(() => submit({...start, config:{...start.config,mode:'deep'}})).toThrow()
+  game.state.inspiration = '50.000000'
+  submit({kind:'session_spark'})
+  expect(game.state.inspiration).toBe('25.000000')
+  expect(() => submit({kind:'session_spark'})).toThrow()
+  const event = submit(start)
+  expect(() => validateGameEvent({...event, action:{kind:'session_start',
+    session:{...start.config,started_at:'2026-12-13T10:00:00Z',progress:'100.000000'}}})).toThrow()
+  expect(() => submit(start)).toThrow()
+  submit({kind:'session_cancel'})
+  expect(game.state.sessions).toMatchObject({spark:true,history:[],active:null})
+  submit(start)
+  submit({kind:'session_finish'})
+  expect(game.state.sessions).toMatchObject({spark:true,history:[{grade:'failed',coins:'0.000000'}]})
+  submit(start)
+  game.state.sessions!.active!.progress = '100.000000'
+  submit({kind:'session_finish'})
+  expect(game.state.sessions).toMatchObject({spark:false,streak:1})
+  expect(game.state.sessions!.history.at(-1)).toMatchObject({grade:'bronze',coins:'31.300000'})
+  expect(() => submit({kind:'session_finish'})).toThrow()
+  for (let i=0;i<20;i++) {
+    submit(start)
+    submit({kind:'session_finish'})
+  }
+  expect(game.state.sessions!.history).toHaveLength(20)
+  expect(game.state.sessions!.streak).toBe(0)
+})

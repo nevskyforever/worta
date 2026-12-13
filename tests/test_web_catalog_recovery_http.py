@@ -394,6 +394,7 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         support['account']['quests_events'] = True
         support['account']['bank_events'] = True
         support['account']['weekly_events'] = True
+        support['account']['sessions_events'] = True
         assert client.put(api + 'game-reader-capabilities', headers=headers, json=support).status_code == 204
         args = (tmp_path, db, identity, user)
         sync_args = (client, tmp_path, token, db, identity, user, amk)
@@ -502,6 +503,21 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
         assert after['quests'] == gamer['quests']
         assert after['bank_account'] == gamer['bank_account']
         assert after['coins'] == 263
+        assert after['writing_session']['progress'] == 200
+        games.game(*args, 'finish_session')
+        assert len(games.emit_game(*sync_args)) == 1
+        games.receive_mixed(*sync_args)
+        finished = tmp_path / 'session-result'
+        finished.mkdir()
+        run_browser(client, finished, {'sessionResult': True})
+        games.receive_mixed(*sync_args)
+        games.receive_mixed(*sync_args)
+        settled = games.game(*args, 'state')['gamer']
+        assert settled['coins'] == 288
+        assert not settled.get('writing_session')
+        assert settled['writing_session_streak'] == 1
+        assert len(settled['writing_session_history']) == 1
+        assert settled['writing_session_history'][0]['grade'] == 'bronze'
         return
     if map_roundtrip:
         import test_cloud_c18_map_acceptance as maps

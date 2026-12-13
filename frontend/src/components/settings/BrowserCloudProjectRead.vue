@@ -134,8 +134,7 @@ function documentText(node: Record<string, unknown>): string {
 const unitLabels: Record<string, string> = {
   symbols: 'Символы', A4: 'Листы A4', author_list: 'Авторские листы', ficbook_pages: 'Страницы Ficbook',
 }
-const onlineTabs = gameTabs.filter(item => ['overview', 'challenges', 'inventory', 'shop', 'growth', 'cabinet', 'awards', 'bank'].includes(item.key))
-const gameTab = ref(initialGameTab(onlineTabs))
+const gameTab = ref(initialGameTab(gameTabs))
 watch(gameTab, saveGameTab)
 const missingGame = {
   ru: 'Чтобы открыть игру, опубликуйте игровой профиль из настольного приложения и обновите проект.',
@@ -299,6 +298,7 @@ const gameWriteFailed = ref(false)
 const consumablesWritable = ref(false)
 const awardsWritable = ref(false)
 const questsWritable = ref(false)
+const sessionsWritable = ref(false)
 const weeklyWritable = ref(false)
 const bankWritable = ref(false)
 const surgeWritable = ref(false)
@@ -308,6 +308,7 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   questsWritable.value = false
   bankWritable.value = false
   weeklyWritable.value = false
+  sessionsWritable.value = false
   surgeWritable.value = false
   skillsWritable.value = false
   consumablesWritable.value = false
@@ -332,9 +333,12 @@ watch(() => gameWritable.value && panel.value === 'game' && !!result.value?.game
   if (probe.signal.aborted) return
   const weekly = await props.session.gameActionWriteReady(probe.signal, 10).catch(() => false)
   if (!probe.signal.aborted) weeklyWritable.value = weekly
+  if (probe.signal.aborted) return
+  const sessions = await props.session.gameActionWriteReady(probe.signal, 11).catch(() => false)
+  if (!probe.signal.aborted) sessionsWritable.value = sessions
 })
-async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string}) {
-  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind === 'weekly' ? weeklyWritable.value : action.kind === 'bank' ? bankWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
+async function performGameAction(action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest) {
+  const ready = action === 'creative_surge' ? surgeWritable.value : 'skill' in action ? skillsWritable.value : action.kind.startsWith('session_') ? sessionsWritable.value : action.kind === 'weekly' ? weeklyWritable.value : action.kind === 'bank' ? bankWritable.value : action.kind === 'quest' ? questsWritable.value : awardsWritable.value
   if (!controller || gameWriteFailed.value || !ready || publishing.value || !result.value?.game || editing.value) return
   const signal = controller.signal
   publishing.value = true
@@ -1086,7 +1090,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           data-testid="game-empty" :title="t('Игровой режим')" :message="recovery.games?.length ? t('Выберите этап') : missingGame[locale.language]" />
         <h3 v-if="!gameOnly && (recovery.accountGame || recovery.games?.length)">{{ t('Игровой режим') }}</h3>
         <nav v-if="panel === 'game' && recovery.accountGame" class="game-tabs" role="tablist" :aria-label="t('Разделы игрового режима')">
-          <button v-for="{ label, key } in onlineTabs" :key="key" type="button" :class="{active: gameTab === key}"
+          <button v-for="{ label, key } in gameTabs" :key="key" type="button" :class="{active: gameTab === key}"
             role="tab" :id="`game-tab-${key}`" :aria-controls="`game-panel-${key}`"
             :data-game-tab="key" :aria-selected="gameTab === key" @click="gameTab = key">{{ t(label) }}</button>
         </nav>
@@ -1102,6 +1106,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             @award="performGameAction"
             @quest="performGameAction"
             @bank="performGameAction"
+            :sessions-writable="sessionsWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
+            @session="performGameAction"
             :weekly-writable="weeklyWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"
             @weekly="performGameAction({kind:'weekly',key:$event})"
             :surge-writable="surgeWritable && gameWritable && !gameWriteFailed && !publishing && !!result?.game"

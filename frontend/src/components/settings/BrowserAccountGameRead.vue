@@ -7,6 +7,9 @@ import { streakView } from '@/platform/web/streakView'
 import {computed,ref,watch} from 'vue'
 import {bankView, previewBank, type BankOperation, type BankRequest} from '@/cloud/gameBank'
 import {useNotificationsStore} from '@/stores/notifications'
+import WritingSessionPanel from '@/components/game/WritingSessionPanel.vue'
+import sessionCatalog from '@/cloud/sessionCatalog.json'
+import type { WritingSessionState, WritingSessionMode } from '@/types/game'
 import ChallengesPanel from '@/components/game/ChallengesPanel.vue'
 import catalog from '@/cloud/weeklyChallenges.json'
 import GrowthPanel from '@/components/game/GrowthPanel.vue'
@@ -20,11 +23,14 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ sessionsWritable?:boolean; weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 const inspiration = computed(() => ({
   abilities: [{
     key: 'creative_surge', name: 'Творческий импульс', description: '+25% к следующей записи.',
     cost: 30, bonus: 0.25, active: Number(props.value.writing_bonus) > 0,
+  }, {
+    key:'session_spark', name:'Искра сессии', description:'+25% к следующей сессии.',
+    cost:25, bonus:0.25, active:!!props.value.sessions?.spark, unavailable:!props.sessionsWritable,
   }],
 }))
 const weekly = computed(() => {
@@ -33,7 +39,34 @@ const weekly = computed(() => {
   return {catalog, current: selected && definition
     ? {...definition, ...selected, progress:Number(selected.progress)} : null}
 })
-const emit = defineEmits<{ weekly:[key:string]; bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const emit = defineEmits<{ session:[request:import('@/cloud/gameCodec').SessionRequest]; weekly:[key:string]; bank:[action: BankRequest]; quest:[action: QuestAction]; award: [action: AwardAction]; activateSurge: []; increaseSkill: [id: string]; inventoryCategory: [category: string] }>()
+const session = computed<WritingSessionState>(() => {
+  const values = props.value.sessions
+  const active = values?.active
+  const now = Date.now()
+  const end = active ? Date.parse(active.started_at)+active.duration_minutes*60000 : now
+  return {
+    active: active ? {...active, progress:Number(active.progress), ends_at:new Date(end).toISOString(),
+      remaining_seconds:Math.max(0, Math.ceil((end-now)/1000))} : null,
+    history: (values?.history ?? []).map(row=>({...row,progress:Number(row.progress),coins:Number(row.coins),experience:Number(row.exp)})),
+    server_time:new Date(now).toISOString(), streak:values?.streak ?? 0,
+    modes:sessionCatalog.modes as WritingSessionMode[], intentions:sessionCatalog.intentions,
+    allowed_durations_minutes:[15,25,45,60],
+    grades:[
+      { key:'gold',name:'Золото',target_ratio:1.5,reward_multiplier:1.3 },
+      { key:'silver',name:'Серебро',target_ratio:1.25,reward_multiplier:1.15 },
+      { key:'bronze',name:'Бронза',target_ratio:1,reward_multiplier:1 },
+    ],
+  }
+})
+// The parent keeps the timer running across game tabs, like GamePage.
+watch(() => [props.sessionsWritable, session.value.active?.ends_at] as const, ([ready,end],_,cleanup)=>{
+  if (!ready || !end) return
+  const delay=Date.parse(end)-Date.now()
+  if(delay>2147483500) return
+  const timer=setTimeout(()=>emit('session',{kind:'session_finish'}), Math.max(0,delay)+50)
+  cleanup(()=>clearTimeout(timer))
+},{immediate:true})
 const quests = computed(() => questView(props.value.active_quests))
 const awards = computed(() => awardView(props.value))
 function saveAward(id: string | null, name: string, price: number, inflation: boolean) {
@@ -105,7 +138,8 @@ const profile = computed(() => {
     next_level_experience: account.level < 99 ? 8000 * account.level ** 2 : null,
     health: Number(account.health), max_health: Number(account.max_health),
     inspiration: Number(account.inspiration), max_inspiration: 100,
-    pending_bonuses: { writing: Number(account.writing_bonus) },
+    writing_session_streak: account.sessions?.streak ?? 0, session_streak_shields:0, session_grade_boosts:0,
+    pending_bonuses: { writing: Number(account.writing_bonus), session: account.sessions?.spark ? 0.25 : 0 },
   }
 })
 const freezes = computed(() => ({
@@ -157,6 +191,10 @@ const freezes = computed(() => ({
       @sell-award="(id,count) => emit('award', {kind:'award',operation:'sell',id,count})"
       @use-award="(id,count) => emit('award', {kind:'award',operation:'use',id,count})" />
     <CabinetPanel v-if="view === 'cabinet'" :manuscripts="manuscripts" />
+    <WritingSessionPanel v-if="view === 'sessions'" :session="session" :busy="!sessionsWritable"
+      @start="config=>emit('session',{kind:'session_start',config})"
+      @cancel="emit('session',{kind:'session_cancel'})"
+      @finish="emit('session',{kind:'session_finish'})" />
     <!-- Only the default empty daily snapshot is admitted by game_projection.rs. -->
     <ChallengesPanel v-if="view === 'challenges'" :weekly="weekly" :busy="!weeklyWritable"
       :daily="{current:null, options:[], history:[], change_cost:15}" :inspiration="Number(value.inspiration)"
@@ -166,7 +204,7 @@ const freezes = computed(() => ({
       @start-quest="id => emit('quest', {kind:'quest', id, start:true})"
       @abandon-quest="id => emit('quest', {kind:'quest', id, start:false})"
       :inspiration="inspiration" :inspiration-busy="!surgeWritable"
-      @activate-inspiration="$event === 'creative_surge' && $emit('activateSurge')"
+      @activate-inspiration="$event === 'creative_surge' ? $emit('activateSurge') : $emit('session',{kind:'session_spark'})"
       :inspiration-points="profile.inspiration" :busy="!skillsWritable" @increase-skill="$emit('increaseSkill', $event)" />
     <template v-if="!view || view === 'all'">
     <h5>{{ t('Навыки') }}</h5>

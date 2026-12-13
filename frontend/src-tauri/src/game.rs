@@ -2752,6 +2752,13 @@ fn weekly_challenge_payload(value: &Value) -> Option<Value> {
 }
 
 #[test]
+fn game_session_catalog_matches_web() {
+    let web: Value = serde_json::from_str(include_str!("../../src/cloud/sessionCatalog.json")).unwrap();
+    let desktop = json!({"modes": SESSION_MODE_DEFINITIONS.iter().map(|(key,name,description,reward_bonus)| json!({"key":key,"name":name,"description":description,"reward_bonus":reward_bonus})).collect::<Vec<_>>(), "intentions": SESSION_INTENTION_DEFINITIONS.iter().map(|(key,description)| json!({"key":key,"name":key,"description":description})).collect::<Vec<_>>()});
+    assert_eq!(web, desktop);
+}
+
+#[test]
 fn game_weekly_catalog_matches_web() {
     let web: Value = serde_json::from_str(include_str!("../../src/cloud/weeklyChallenges.json")).unwrap();
     let desktop = weekly_challenge_projection(&Map::new());
@@ -3026,7 +3033,19 @@ impl GameApplicationService {
         let now = Self::now(&tx)?;
         let effects_now = Self::local_now(&tx)?;
         let mut rng = OsGameRng;
+        // A pre-upgrade timer stays local. Only a new start on a migrated
+        // account can opt this timer into the authenticated event chain.
+        let intent = match intent {
+            Some(crate::game_writer::AccountIntent::Session("session_finish" | "session_cancel"))
+                if state["gamer"]["writing_session"]["portable"] != true => None,
+            other => other,
+        };
         let (message, result) = mutator(&mut state, &mut rng, &now)?;
+        if matches!(intent,Some(crate::game_writer::AccountIntent::Session("session_start")))
+            && tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_migrations WHERE owner_key='account' AND lifecycle='active')",[], |r|r.get::<_,bool>(0))
+                .map_err(|e|GameError::Database(e.to_string()))? {
+            state["gamer"]["writing_session"]["portable"]=json!(true);
+        }
         if let Some(message) = message.as_deref().filter(|text| !text.trim().is_empty()) {
             let id = crate::new_note_id().map_err(GameError::Database)?;
             append_game_notification(
@@ -4111,7 +4130,7 @@ impl GameApplicationService {
                 "Редакторский проход требует намерения отредактировать текст.".into(),
             ));
         }
-        Self::mutate(move |state, _rng, now| {
+        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Session("session_start")),move |state, _rng, now| {
             let gamer = gamer_object(state)?;
             if gamer
                 .get("writing_session")
@@ -4127,129 +4146,137 @@ impl GameApplicationService {
     }
 
     pub fn finish_session() -> GameResult<GameCommandResponse> {
-        Self::mutate(|state, _rng, now| {
-            let gamer = gamer_object(state)?;
-            let session = gamer
-                .remove("writing_session")
-                .filter(|value| !value.is_null())
-                .ok_or_else(|| {
-                    GameError::InvalidState("Нет активной писательской сессии.".into())
-                })?;
-            let session_object = session
-                .as_object()
-                .ok_or_else(|| GameError::InvalidState("Некорректная сессия.".into()))?;
-            let progress = number_field(session_object, "progress", 0.0).max(0.0);
-            let target = number_field(session_object, "target_symbols", 1.0).max(1.0);
-            let ratio = progress / target;
-            let (grade, multiplier, successful) = if ratio >= 1.5 {
-                ("gold", 1.30, true)
-            } else if ratio >= 1.25 {
-                ("silver", 1.15, true)
-            } else if ratio >= 1.0 {
-                ("bronze", 1.0, true)
+        let mut db=crate::open_projects_database().map_err(GameError::Database)?;
+        Self::finish_session_sqlite(&mut db)
+    }
+
+    pub(crate) fn finish_session_sqlite(db: &mut Connection) -> GameResult<GameCommandResponse> {
+        Self::mutate_portable_sqlite(db,false,Some(crate::game_writer::AccountIntent::Session("session_finish")),
+            |state, _rng, now| Self::finish_session_state(state,now))
+    }
+
+    pub(crate) fn finish_session_state(state:&mut Value, now:&str) -> GameResult<(Option<String>,Option<Value>)> {
+        let gamer = gamer_object(state)?;
+        let session = gamer
+            .remove("writing_session")
+            .filter(|value| !value.is_null())
+            .ok_or_else(|| {
+                GameError::InvalidState("Нет активной писательской сессии.".into())
+            })?;
+        let session_object = session
+            .as_object()
+            .ok_or_else(|| GameError::InvalidState("Некорректная сессия.".into()))?;
+        let progress = number_field(session_object, "progress", 0.0).max(0.0);
+        let target = number_field(session_object, "target_symbols", 1.0).max(1.0);
+        let ratio = progress / target;
+        let (grade, multiplier, successful) = if ratio >= 1.5 {
+            ("gold", 1.30, true)
+        } else if ratio >= 1.25 {
+            ("silver", 1.15, true)
+        } else if ratio >= 1.0 {
+            ("bronze", 1.0, true)
+        } else {
+            ("failed", 0.0, false)
+        };
+        let (grade, multiplier) = if successful
+            && integer_field(gamer, "session_grade_boosts", 0) > 0
+            && grade != "gold"
+        {
+            gamer.insert("session_grade_boosts".into(), json!(0));
+            if grade == "bronze" {
+                ("silver", 1.15)
             } else {
-                ("failed", 0.0, false)
-            };
-            let (grade, multiplier) = if successful
-                && integer_field(gamer, "session_grade_boosts", 0) > 0
-                && grade != "gold"
-            {
-                gamer.insert("session_grade_boosts".into(), json!(0));
-                if grade == "bronze" {
-                    ("silver", 1.15)
-                } else {
-                    ("gold", 1.30)
-                }
-            } else {
-                (grade, multiplier)
-            };
-            let mut protected = false;
-            if !successful {
-                let ritualist_protection = gamer.get("specialization").and_then(Value::as_str)
-                    == Some("ritualist")
-                    && gamer
-                        .get("specialization_ability_effects")
-                        .and_then(Value::as_object)
-                        .and_then(|effects| effects.get("ritualist"))
-                        .and_then(Value::as_bool)
-                        == Some(true);
-                if ritualist_protection {
-                    object_map(gamer, "specialization_ability_effects")
-                        .insert("ritualist".into(), json!(false));
-                    protected = true;
-                } else {
-                    let shields = integer_field(gamer, "session_streak_shields", 0);
-                    if shields > 0 {
-                        gamer.insert("session_streak_shields".into(), json!(shields - 1));
-                        protected = true;
-                    } else {
-                        gamer.insert("writing_session_streak".into(), json!(0));
-                    }
-                }
+                ("gold", 1.30)
             }
-            let mut coins = 0.0;
-            let mut exp = 0.0;
-            if successful {
-                let mode = text_value(session_object.get("mode"), "flow");
-                let mode_bonus = match mode.as_str() {
-                    "sprint" => 0.15,
-                    "deep" => 0.25,
-                    "editing" => 0.20,
-                    _ => 0.0,
-                };
-                let streak = integer_field(gamer, "writing_session_streak", 0) + 1;
-                let streak_multiplier = 1.0 + (streak.saturating_sub(1).min(5) as f64) * 0.03;
-                let bonus = number_field(gamer, "session_reward_bonus", 0.0);
-                let specialization = text_value(gamer.get("specialization"), "");
-                let ability_active = gamer
+        } else {
+            (grade, multiplier)
+        };
+        let mut protected = false;
+        if !successful {
+            let ritualist_protection = gamer.get("specialization").and_then(Value::as_str)
+                == Some("ritualist")
+                && gamer
                     .get("specialization_ability_effects")
                     .and_then(Value::as_object)
-                    .and_then(|effects| effects.get(&specialization))
+                    .and_then(|effects| effects.get("ritualist"))
                     .and_then(Value::as_bool)
-                    == Some(true)
-                    && matches!(specialization.as_str(), "ritualist" | "editor");
-                let ability_multiplier = if ability_active { 1.30 } else { 1.0 };
-                if ability_active {
-                    object_map(gamer, "specialization_ability_effects")
-                        .insert(specialization, json!(false));
-                }
-                let reward = (1.0 + bonus)
-                    * (1.0 + mode_bonus)
-                    * multiplier
-                    * streak_multiplier
-                    * ability_multiplier;
-                coins = rounded_money(25.0 * reward);
-                exp = (250.0 * reward).round();
-                add_number(gamer, "coins", coins);
-                add_experience(gamer, exp);
-                add_capped(gamer, "inspiration", 10.0, 100.0);
-                gamer.insert("writing_session_streak".into(), json!(streak));
-                gamer.insert("session_reward_bonus".into(), json!(0.0));
-            }
-            let history = array_mut(gamer, "writing_session_history");
-            history.push(json!({"finished_at":now,"mode":session_object.get("mode").cloned().unwrap_or(json!("flow")),"intention":session_object.get("intention").cloned().unwrap_or(json!("")),"duration_minutes":session_object.get("duration_minutes").cloned().unwrap_or(json!(0)),"target_symbols":session_object.get("target_symbols").cloned().unwrap_or(json!(0)),"progress":progress,"grade":grade,"successful":successful,"coins":coins,"exp":exp}));
-            if history.len() > 20 {
-                history.drain(0..history.len() - 20);
-            }
-            let message = if successful {
-                format!(
-                    "Сессия завершена! Получено {} монет, {} опыта и 10 вдохновения.",
-                    coins, exp
-                )
-            } else if protected {
-                "Сессия завершена. Цель не достигнута — Нить ритуала сохранила серию.".into()
+                    == Some(true);
+            if ritualist_protection {
+                object_map(gamer, "specialization_ability_effects")
+                    .insert("ritualist".into(), json!(false));
+                protected = true;
             } else {
-                "Сессия завершена. Цель не достигнута — штрафа нет.".into()
+                let shields = integer_field(gamer, "session_streak_shields", 0);
+                if shields > 0 {
+                    gamer.insert("session_streak_shields".into(), json!(shields - 1));
+                    protected = true;
+                } else {
+                    gamer.insert("writing_session_streak".into(), json!(0));
+                }
+            }
+        }
+        let mut coins = 0.0;
+        let mut exp = 0.0;
+        if successful {
+            let mode = text_value(session_object.get("mode"), "flow");
+            let mode_bonus = match mode.as_str() {
+                "sprint" => 0.15,
+                "deep" => 0.25,
+                "editing" => 0.20,
+                _ => 0.0,
             };
-            Ok((
-                Some(message),
-                Some(json!({"successful":successful,"grade":grade,"coins":coins,"experience":exp})),
-            ))
-        })
+            let streak = integer_field(gamer, "writing_session_streak", 0) + 1;
+            let streak_multiplier = 1.0 + (streak.saturating_sub(1).min(5) as f64) * 0.03;
+            let bonus = number_field(gamer, "session_reward_bonus", 0.0);
+            let specialization = text_value(gamer.get("specialization"), "");
+            let ability_active = gamer
+                .get("specialization_ability_effects")
+                .and_then(Value::as_object)
+                .and_then(|effects| effects.get(&specialization))
+                .and_then(Value::as_bool)
+                == Some(true)
+                && matches!(specialization.as_str(), "ritualist" | "editor");
+            let ability_multiplier = if ability_active { 1.30 } else { 1.0 };
+            if ability_active {
+                object_map(gamer, "specialization_ability_effects")
+                    .insert(specialization, json!(false));
+            }
+            let reward = (1.0 + bonus)
+                * (1.0 + mode_bonus)
+                * multiplier
+                * streak_multiplier
+                * ability_multiplier;
+            coins = rounded_money(25.0 * reward);
+            exp = (250.0 * reward).round();
+            add_number(gamer, "coins", coins);
+            add_experience(gamer, exp);
+            add_capped(gamer, "inspiration", 10.0, 100.0);
+            gamer.insert("writing_session_streak".into(), json!(streak));
+            gamer.insert("session_reward_bonus".into(), json!(0.0));
+        }
+        let history = array_mut(gamer, "writing_session_history");
+        history.push(json!({"finished_at":now,"mode":session_object.get("mode").cloned().unwrap_or(json!("flow")),"intention":session_object.get("intention").cloned().unwrap_or(json!("")),"duration_minutes":session_object.get("duration_minutes").cloned().unwrap_or(json!(0)),"target_symbols":session_object.get("target_symbols").cloned().unwrap_or(json!(0)),"progress":progress,"grade":grade,"successful":successful,"coins":coins,"exp":exp}));
+        if history.len() > 20 {
+            history.drain(0..history.len() - 20);
+        }
+        let message = if successful {
+            format!(
+                "Сессия завершена! Получено {} монет, {} опыта и 10 вдохновения.",
+                coins, exp
+            )
+        } else if protected {
+            "Сессия завершена. Цель не достигнута — Нить ритуала сохранила серию.".into()
+        } else {
+            "Сессия завершена. Цель не достигнута — штрафа нет.".into()
+        };
+        Ok((
+            Some(message),
+            Some(json!({"successful":successful,"grade":grade,"coins":coins,"experience":exp})),
+        ))
     }
 
     pub fn cancel_session() -> GameResult<GameCommandResponse> {
-        Self::mutate(|state, _rng, _now| {
+        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Session("session_cancel")),|state, _rng, _now| {
             gamer_object(state)?
                 .remove("writing_session")
                 .filter(|value| !value.is_null())
@@ -4347,7 +4374,11 @@ impl GameApplicationService {
                 ))
             }
         };
-        let intent = (ability_id == "creative_surge").then_some(crate::game_writer::AccountIntent::CreativeSurge);
+        let intent = match ability_id.as_str() {
+            "creative_surge" => Some(crate::game_writer::AccountIntent::CreativeSurge),
+            "session_spark" => Some(crate::game_writer::AccountIntent::Session("session_spark")),
+            _=>None,
+        };
         Self::mutate_portable(false, intent, move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
             if number_field(gamer, field, 0.0) > 0.0 {

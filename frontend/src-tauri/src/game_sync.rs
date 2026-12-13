@@ -579,6 +579,9 @@ fn transition_with_source(
                     "experience",
                     amount(&decimal(tenth(float(&a["reward"]["experience"])?))?)?,
                 )?;
+                if writing && !state["sessions"]["active"].is_null() {
+                    change(&mut state["sessions"]["active"], "progress", amount(&source["action"]["fact"]["delta"])?)?;
+                }
                 if writing && state["weekly"]["key"] == "symbols" && state["weekly"]["completed"] == false {
                     let weekly = &mut state["weekly"];
                     change(weekly, "progress", amount(&source["action"]["fact"]["delta"])?)?;
@@ -662,6 +665,40 @@ fn transition_with_source(
                         return Err("game_invalid_rule".into());
                     }
                     change(&mut state, field, debit)?;
+                }
+            }
+            "session_start" | "session_finish" | "session_cancel" | "session_spark" => {
+                let mut native=crate::game_projection::materialize_account(&json!({}),&state)?;
+                let gamer=&mut native["gamer"];
+                match kind {
+                    "session_start" if gamer["writing_session"].is_null() => {
+                        let mut row=a["session"].clone();
+                        row["progress"]=json!(0);
+                        row["clock_source"]=json!("wall");
+                        row["portable"]=json!(true);
+                        gamer["writing_session"]=row;
+                    }
+                    "session_cancel" if !gamer["writing_session"].is_null() => {
+                        gamer["writing_session"]=Value::Null;
+                    }
+                    "session_spark" if state["sessions"]["spark"] != true && float(&state["inspiration"])? >= 25.0 => {
+                        gamer["session_reward_bonus"]=json!(0.25);
+                        gamer["inspiration"]=json!(float(&state["inspiration"])?-25.0);
+                    }
+                    "session_finish" => {
+                        crate::game::GameApplicationService::finish_session_state(&mut native,text(a,"at")?)
+                            .map_err(|_|"game_invalid_rule")?;
+                    }
+                    _=>return Err("game_invalid_rule".into()),
+                }
+                let next=crate::game_projection::account_base(&native)?;
+                for key in ["coins","experience","inspiration","level","available_skill_points","health","max_health"] {
+                    state[key]=next[key].clone();
+                }
+                if let Some(sessions)=next.get("sessions") {
+                    state["sessions"]=sessions.clone();
+                } else {
+                    state.as_object_mut().ok_or("invalid_game_payload")?.remove("sessions");
                 }
             }
             "weekly" => {

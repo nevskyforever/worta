@@ -187,6 +187,7 @@ pub struct InventoryIntent {
 }
 pub enum AccountIntent {
     Award { operation: String, id: String, count: i64 },
+    Session(&'static str),
     Weekly,
     Bank { operation: &'static str, amount: f64, days: i64, flag: bool, at: String },
     Quest { id: String, start: bool },
@@ -249,6 +250,15 @@ pub fn capture_account_action(
         let id = metadata::new_event_id().map_err(|_| "game_storage_error")?;
         let header = game_migration::header(db, scope, None, None, &id, &parents, "native-game-v1", now)?;
         let e = match intent {
+            AccountIntent::Session(kind) => {
+                let action=match *kind {
+                    "session_start"=>json!({"kind":kind,"session":next["sessions"]["active"]}),
+                    "session_finish"=>json!({"kind":kind,"at":next["sessions"]["history"].as_array()
+                        .and_then(|rows|rows.last()).ok_or("invalid_game_payload")?["finished_at"]}),
+                    _=>json!({"kind":kind}),
+                };
+                json!({"version":11,"header":header,"action":action})
+            },
             AccountIntent::Weekly => json!({
                 "version":10,"header":header,"action":{"kind":"weekly","key":next["weekly"]["key"],"week_start":next["weekly"]["week_start"]}
             }),

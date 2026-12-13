@@ -94,7 +94,36 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+}
+
+fn session_time(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| s.len() == 20 && s.ends_with('Z')
+        && metadata::timestamp(&format!("{}.000000Z", s.trim_end_matches('Z'))))
+}
+
+fn session_row(v: &Value, history: bool) -> Result<()> {
+    let mut keys = vec!["mode","duration_minutes","target_symbols","intention","progress"];
+    let mode = v["mode"].as_str().ok_or("invalid_game_payload")?;
+    let duration = v["duration_minutes"].as_i64().ok_or("invalid_game_payload")?;
+    if !matches!(duration,15|25|45|60) || !matches!(mode,"sprint"|"flow"|"editing"|"deep")
+        || mode == "sprint" && duration != 15 || mode == "deep" && duration < 45
+        || !v["target_symbols"].as_u64().is_some_and(|n|(1..=100_000_000).contains(&n))
+        || !v["intention"].as_str().is_some_and(|s|s.chars().count()<=200)
+        || mode=="editing" && v["intention"]!="Отредактировать текст" {return bad();}
+    amount(&v["progress"],false)?;
+    if history {
+        keys.extend(["finished_at","successful","grade","coins","exp"]);
+        if !session_time(&v["finished_at"]) || !v["successful"].is_boolean()
+            || !matches!(v["grade"].as_str(),Some("bronze"|"silver"|"gold"|"failed"))
+            || (v["grade"]=="failed") != (v["successful"]==false) {return bad();}
+        amount(&v["coins"],false)?;
+        amount(&v["exp"],false)?;
+    } else {
+        keys.push("started_at");
+        if !session_time(&v["started_at"]) {return bad();}
+    }
+    exact(v,&keys)
 }
 
 fn weekly(v: &Value) -> Result<()> {
@@ -128,7 +157,16 @@ fn base(v: &Value, version: u64) -> Result<()> {
             "productive_actions",
             "creative_event_pending",
         ];
-    if version == 10 {
+    if version == 11 {
+        keys.push("sessions");
+        let s=&v["sessions"];
+        exact(s,&["active","streak","history","spark"])?;
+        let rows=s["history"].as_array().ok_or("invalid_game_payload")?;
+        if rows.len()>20 || !s["spark"].is_boolean() || !s["streak"].as_u64().is_some_and(|n|n<=1_000_000) {return bad();}
+        if !s["active"].is_null() {session_row(&s["active"],false)?;}
+        for row in rows {session_row(row,true)?;}
+    }
+    if version == 10 || version > 10 && v.get("weekly").is_some() {
         keys.push("weekly");
         let w = &v["weekly"];
         exact(w, &["key", "week_start", "progress", "completed","writing_days"])?;
@@ -342,6 +380,8 @@ pub fn validate(e: &Value) -> Result<()> {
     exact(h, &keys)?;
     if !(e["version"] == 1
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
+        || (e["version"] == 11 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
+            || matches!(e["action"]["kind"].as_str(),Some("session_start"|"session_finish"|"session_cancel"|"session_spark")) && h["rule"]=="native-game-v1"))
         || (e["version"] == 10 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
             || e["action"]["kind"] == "weekly" && h["rule"] == "native-game-v1"))
         || (e["version"] == 9 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
@@ -599,6 +639,16 @@ pub fn validate(e: &Value) -> Result<()> {
                 return bad();
             }
             reward(&a["reward"], false)?;
+        }
+        (false,"session_start") if e["version"] == 11 => {
+            exact(a,&["kind","session"])?;
+            session_row(&a["session"],false)?;
+            if a["session"]["progress"]!="0.000000" {return bad();}
+        }
+        (false,"session_cancel"|"session_spark") if e["version"] == 11 => exact(a,&["kind"])?,
+        (false,"session_finish") if e["version"] == 11 => {
+            exact(a,&["kind","at"])?;
+            if !session_time(&a["at"]) {return bad();}
         }
         (false, "weekly") if e["version"] == 10 => {
             exact(a,&["kind","key","week_start"])?;

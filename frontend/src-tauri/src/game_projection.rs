@@ -162,6 +162,9 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "inspiration",
         "items",
         "complete_bonus_projects",
+        "writing_session_streak",
+        "writing_session_history",
+        "session_reward_bonus",
         "weekly_challenge",
         "bank_account",
         "quests",
@@ -275,6 +278,28 @@ pub fn account_base(source: &Value) -> Result<Value> {
         _ => return unsupported(),
     };
     let mut base = json!({"coins":number(get("coins"))?,"experience":number(get("exp"))?,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    let mut active = Value::Null;
+    let session = get("writing_session");
+    if session["portable"] == true {
+        active = session.clone();
+        let fields=active.as_object_mut().ok_or("invalid_game_payload")?;
+        fields.remove("portable");
+        if fields.remove("clock_source")!=Some(json!("wall")) {return unsupported();}
+        active["progress"]=json!(number(&session["progress"])?);
+    }
+    let mut history=get("writing_session_history").clone();
+    for row in history.as_array_mut().ok_or("game_legacy_extension_unsupported")? {
+        for k in ["progress","coins","exp"] {
+            let value=number(&row[k])?;
+            row[k]=json!(value);
+        }
+    }
+    let streak=integer(get("writing_session_streak"))?;
+    let bonus=number(get("session_reward_bonus"))?;
+    if !matches!(bonus.as_str(),"0.000000"|"0.250000") { return unsupported(); }
+    if !active.is_null() || history!=json!([]) || streak>0 || bonus=="0.250000" {
+        base["sessions"]=json!({"active":active,"history":history,"streak":streak,"spark":bonus=="0.250000"});
+    }
     if !get("weekly_challenge").is_null() {
         let mut weekly = get("weekly_challenge").clone();
         let progress = number(&weekly["progress"])?;
@@ -462,6 +487,25 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
         _ => return Err("invalid_game_payload".into()),
     }
     let d = defaults();
+    let sessions=&base["sessions"];
+    let local=&gmap.get("writing_session").unwrap_or(&Value::Null);
+    if !sessions["active"].is_null() {
+        if !local.is_null() && local["portable"]!=true {return Err("game_legacy_local_conflict".into());}
+        let mut row=sessions["active"].clone();
+        row["progress"]=numeric(&row["progress"])?;
+        row["portable"]=json!(true);
+        row["clock_source"]=json!("wall");
+        gmap.insert("writing_session".into(),row);
+    } else if local["portable"]==true {gmap.remove("writing_session");}
+    if !sessions.is_null() || gmap.contains_key("writing_session_history") {
+        let mut history=sessions["history"].as_array().cloned().unwrap_or_default();
+        for row in &mut history {
+            for k in ["progress","coins","exp"] {row[k]=numeric(&row[k])?;}
+        }
+        gmap.insert("writing_session_history".into(),json!(history));
+        gmap.insert("writing_session_streak".into(),json!(sessions["streak"].as_u64().unwrap_or(0)));
+        gmap.insert("session_reward_bonus".into(),json!(if sessions["spark"]==true {0.25} else {0.0}));
+    }
     if let Some(weekly) = base.get("weekly") {
         let mut restored = weekly.clone();
         restored["progress"] = numeric(&weekly["progress"])?;
@@ -622,5 +666,13 @@ mod tests {
         assert_eq!(materialize_account(&projected, &base).unwrap(), projected);
         assert_eq!(base["completion_claims"], json!(["project:P"]));
         assert_eq!(base["experience"], "555.000000");
+        let mut cloud = base.clone();
+        cloud["sessions"] = json!({"active":{"started_at":"2026-12-13T10:00:00Z",
+            "duration_minutes":25,"target_symbols":100,"mode":"flow","progress":"20.000000",
+            "intention":"Написать новую сцену"},"streak":0,"history":[],"spark":false});
+        assert_eq!(materialize_account(&source, &cloud).unwrap_err(), "game_legacy_local_conflict");
+        let synced = materialize_account(&json!({}), &cloud).unwrap();
+        assert_eq!(synced["gamer"]["writing_session"]["portable"], true);
+        assert_eq!(account_base(&synced).unwrap()["sessions"], cloud["sessions"]);
     }
 }

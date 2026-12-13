@@ -30,6 +30,7 @@ export interface AccountGameBase {
   global_streak: StreakBase
   health: string; max_health: string; coin_coefficient: string; experience_coefficient: string; health_recovery_coefficient: string
   writing_bonus: string; productive_actions: number
+  sessions?: GameSessions
   weekly?: { key:string; week_start:string; progress:string; completed:boolean; writing_days:string[] }
   bank?: Bank
   active_quests?: Record<string,string>
@@ -56,6 +57,7 @@ export type ProjectGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export type AccountGameAction =
+  | SessionEvent
   | {kind:'weekly';key:string;week_start:string}
   | BankAction
   | QuestAction & {started_at:string | null}
@@ -70,7 +72,7 @@ export type AccountGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -134,19 +136,56 @@ function validateCabinet(value: unknown) {
     previous = current
   }
 }
+type SessionConfig = import('@/types/game').WritingSessionStart
+type ActiveSession = SessionConfig & {started_at:string;progress:string}
+type SessionResult = SessionConfig & {finished_at:string;progress:string;successful:boolean;grade:string;coins:string;exp:string}
+export type GameSessions = {active:ActiveSession|null; streak:number; spark:boolean; history:SessionResult[]}
+export type SessionRequest = {kind:'session_start'; config:SessionConfig} | {kind:'session_cancel'} | {kind:'session_finish'} | {kind:'session_spark'}
+export type SessionEvent = {kind:'session_start';session:ActiveSession} | {kind:'session_cancel'} | {kind:'session_finish';at:string} | {kind:'session_spark'}
+function sessionTime(v:unknown) {
+  return typeof v==='string' && v.length===20 && v.endsWith('Z') && timestamp(v.slice(0,19)+'.000000Z')
+}
+function sessionRow(value:unknown, history=false) {
+  const v=exact(value,['mode','intention','duration_minutes','target_symbols','progress',
+    ...(history ? ['finished_at','successful','grade','coins','exp'] : ['started_at'])])
+  const minutes=v.duration_minutes
+  if (typeof minutes!=='number' || ![15,25,45,60].includes(minutes)
+      || typeof v.mode!=='string' || !['sprint','flow','deep','editing'].includes(v.mode)
+      || !integer(v.target_symbols,100_000_000) || Number(v.target_symbols)<1
+      || typeof v.intention!=='string' || Array.from(v.intention).length>200
+      || v.mode==='sprint' && minutes!==15 || v.mode==='deep' && minutes<45
+      || v.mode==='editing' && v.intention!=='Отредактировать текст') fail()
+  amount(v.progress)
+  if (history) {
+    if (!sessionTime(v.finished_at) || typeof v.successful!=='boolean'
+        || typeof v.grade!=='string' || !['bronze','silver','gold','failed'].includes(v.grade)
+        || v.successful === (v.grade==='failed')) fail()
+    amount(v.coins)
+    amount(v.exp)
+  } else if (!sessionTime(v.started_at)) fail()
+  return v
+}
 function weekly(v: Record<string,unknown>) {
   if (typeof v.key !== 'string' || !['symbols','days','sessions','editing'].includes(v.key)
     || !day(v.week_start) || new Date(v.week_start).getUTCDay() !== 1) fail()
 }
 function base(v: unknown, version: unknown) {
-  const bank = version === 9 || version === 10 && !!v && Object.hasOwn(v,'bank')
-  const quests = version === 8 || (version === 9 || version === 10) && !!v && Object.hasOwn(v,'active_quests')
-  const awards = version === 7 || (version === 8 || version === 9 || version === 10) && !!v && Object.hasOwn(v,'awards')
-  const extended = version === 5 || (version === 7 || version === 8 || version === 9 || version === 10) && !!v && Object.hasOwn(v,'cabinet')
-  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(version === 10 ? ['weekly'] : [])])
+  const hasWeek = version === 10 || version === 11 && !!v && Object.hasOwn(v,'weekly')
+  const bank = version === 9 || (version === 10 || version === 11) && !!v && Object.hasOwn(v,'bank')
+  const quests = version === 8 || (version === 9 || version === 10 || version === 11) && !!v && Object.hasOwn(v,'active_quests')
+  const awards = version === 7 || (version === 8 || version === 9 || version === 10 || version === 11) && !!v && Object.hasOwn(v,'awards')
+  const extended = version === 5 || (version === 7 || version === 8 || version === 9 || version === 10 || version === 11) && !!v && Object.hasOwn(v,'cabinet')
+  const b = exact(v, ['coins', 'experience', 'level', 'available_skill_points', 'skill_points_awarded_for_level', 'skills', 'inspiration', 'inventory', 'completion_claims', 'global_streak', 'health', 'max_health', 'coin_coefficient', 'experience_coefficient', 'health_recovery_coefficient', 'writing_bonus', 'productive_actions', 'creative_event_pending', ...(extended ? ['cabinet'] : []), ...(awards ? ['awards'] : []), ...(quests ? ['active_quests'] : []), ...(bank ? ['bank'] : []), ...(hasWeek ? ['weekly'] : []), ...(version === 11 ? ['sessions'] : [])])
   if (awards) validateAwards(b.awards)
   if (bank) validateBank(b.bank)
-  if (version === 10) {
+  if (version === 11) {
+    const s = exact(b.sessions,['active','history','streak','spark'])
+    if (!integer(s.streak,1_000_000) || typeof s.spark !== 'boolean'
+        || !Array.isArray(s.history) || s.history.length>20) fail()
+    if(s.active!==null) sessionRow(s.active)
+    for(const row of s.history) sessionRow(row,true)
+  }
+  if (hasWeek) {
     const row = exact(b.weekly,['key','week_start','progress','completed','writing_days'])
     weekly(row)
     amount(row.progress)
@@ -176,12 +215,13 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   const e = exact(value, ['version', 'header', 'action']), raw = e.header as Record<string, unknown>
   const project = raw?.scope === 'project'
   const h = exact(raw, project ? [...COMMON, 'project_id', 'stage_id', 'bootstrap_id', 'metadata_event_id', 'stage_event_ids'] : [...COMMON, 'entity_type'])
-  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10) && h.scope === 'account'
+  if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
     e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
     || e.version === 4 && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
+    || e.version === 11 && ['session_start','session_cancel','session_finish','session_spark'].includes(String((e.action as Record<string,unknown>)?.kind))
     || e.version === 10 && (e.action as Record<string, unknown>)?.kind === 'weekly'
     || e.version === 9 && (e.action as Record<string, unknown>)?.kind === 'bank'
     || e.version === 8 && (e.action as Record<string, unknown>)?.kind === 'quest'
@@ -222,6 +262,18 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     switch (a.kind) {
       case 'genesis': case 'adopt_local': exact(a, ['kind', 'base']); base(a.base, e.version); break
       case 'reward': exact(a, ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']); if (!identity(a.project_id) || !uuid(a.project_action_id) || a.reward_id !== `reward:${a.project_action_id}`) fail(); reward(a.reward); break
+      case 'session_start':
+        exact(a,['kind','session'])
+        if (e.version!==11 || sessionRow(a.session).progress!=='0.000000') fail()
+        break
+      case 'session_cancel': case 'session_spark':
+        exact(a,['kind'])
+        if (e.version!==11) fail()
+        break
+      case 'session_finish':
+        exact(a,['kind','at'])
+        if (e.version!==11 || !sessionTime(a.at)) fail()
+        break
       case 'weekly':
         if (e.version !== 10) fail()
         weekly(exact(a,['kind','key','week_start']))

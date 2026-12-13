@@ -54,7 +54,7 @@ const t = locale.translate
       <button
         class="nf-button"
         type="button"
-        :disabled="busy || ability.active || points < ability.cost"
+        :disabled="busy || ability.unavailable || ability.active || points < ability.cost"
         @click="emit('activate', ability.key)"
       >
         {{ t('Активировать за {count}', { count: ability.cost }) }}
