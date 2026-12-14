@@ -4,6 +4,8 @@ import { syncApi } from '@/api/sync'
 import { encodeBase64Url } from '@/api/base64url'
 import { encryptObjectBytes } from '@/crypto'
 import { KeyNotProvisionedError } from '@/auth/keyContext'
+import { SQLiteNoteSyncResolutionRepository } from '@/infrastructure/sqlite/noteSyncResolutionRepository'
+import { sealPendingNoteResolutions } from './noteSyncResolutionSealing'
 import { ContentNoteReader } from './contentNoteReader'
 import { unframeContentNote } from './contentNoteCodec'
 import { canonicalizeSyncTimestamp } from './syncTimestamp'
@@ -67,7 +69,13 @@ export class ContentNoteRuntime extends ContentNoteReader {
         await invoke('seal_content_note',{scope,eventId:item.event_id,frame:Array.from(bytes),envelope:{crypto_version:1,aad_version:1,nonce:encodeBase64Url(sealed.nonce),ciphertext:encodeBase64Url(sealed.ciphertext)}})
       })}finally{bytes.fill(0);original.fill(0)}
     }
-    return pending.length
+    // Project HTML decisions have a separate durable outbox. Its native query
+    // excludes framed decisions, which were sealed in the loop above.
+    const resolutions = await sealPendingNoteResolutions(new SQLiteNoteSyncResolutionRepository(), this.keys, accountId)
+    this.assertCurrent(context)
+    if (resolutions === null) throw new KeyNotProvisionedError()
+    // Either full batch means another pass may be necessary.
+    return Math.max(pending.length, resolutions)
   }
   async uploadNotes(accountId:string,deviceId:string):Promise<number>{
     const {scope}=await this.gate(accountId,deviceId)

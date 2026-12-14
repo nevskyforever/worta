@@ -4,6 +4,7 @@ import type { DocumentEvent, PortableDocument } from '@/cloud/documentCodec'
 import type { MapEvent } from '@/cloud/mapCodec'
 import type { MetadataHeader } from '@/cloud/projectMetadataCodec'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
+import { decodeNoteSyncResolutionV2 } from '@/cloud/noteSyncResolutionV2Codec'
 import { decodeNoteSyncPlaintext, noteSyncEligibility } from '@/cloud/noteSyncCodec'
 import { decryptObjectBytes, type AccountMasterKey, type ObjectCryptoEnvelope } from '@/crypto'
 import { openBrowserCanonicalObject } from './canonicalReaders'
@@ -39,19 +40,32 @@ export function emptyMaterials(): WebMaterials {
 
 function invalid(): never { throw new Error('invalid_material_history') }
 
-export async function appendInitialDesktopNote(amk: AccountMasterKey, view: WebMaterials, userId: string,
-  wire: V3Descriptor, object: ObjectCryptoEnvelope) {
-  if (wire.entity_type !== 'note' || wire.operation !== 'upsert' || wire.deleted_at !== null || wire.revision !== 1
-    || view.notes.some(note => note.id === wire.entity_id)) invalid()
+async function openLegacyNote(amk: AccountMasterKey, userId: string, wire: V3Descriptor, object: ObjectCryptoEnvelope) {
+  if (wire.entity_type !== 'note' || !['upsert', 'delete', 'resolution'].includes(wire.operation)) invalid()
   const bytes = await decryptObjectBytes(amk, { userId, projectId: wire.project_id, entityId: wire.entity_id, entityType: 'note' }, object)
   try {
-    const event = decodeNoteSyncPlaintext(bytes)
-    if (event.mutation !== 'create' || !noteSyncEligibility(event).eligible
-      || event.header.event_id !== wire.event_id || event.header.entity_id !== wire.entity_id
-      || event.header.project_id !== wire.project_id || event.header.updated_at !== canonicalizeSyncTimestamp(wire.updated_at)) invalid()
-    view.notes.push({ ...event.note, revision: wire.revision })
-    view.heads.push(wire)
+    const event = wire.operation === 'resolution' ? decodeNoteSyncResolutionV2(bytes) : decodeNoteSyncPlaintext(bytes)
+    const h = event.header
+    if (h.event_id !== wire.event_id || h.entity_id !== wire.entity_id || h.project_id !== wire.project_id
+      || h.operation !== wire.operation || h.revision !== wire.revision
+      || h.updated_at !== canonicalizeSyncTimestamp(wire.updated_at)) invalid()
+    if (event.version === 1) {
+      if (!noteSyncEligibility(event).eligible
+        || event.header.deleted_at !== (wire.deleted_at === null ? null : canonicalizeSyncTimestamp(wire.deleted_at))) invalid()
+    } else if (wire.deleted_at !== null || !noteSyncEligibility(event.result).eligible
+      || event.resolution.strategy === 'keep_both' && !noteSyncEligibility({ note: event.resolution.retained_note }).eligible) invalid()
+    return event
   } finally { bytes.fill(0) }
+}
+
+export async function appendInitialDesktopNote(amk: AccountMasterKey, view: WebMaterials, userId: string,
+  wire: V3Descriptor, object: ObjectCryptoEnvelope) {
+  if (wire.operation !== 'upsert' || wire.deleted_at !== null || wire.revision !== 1
+    || view.notes.some(note => note.id === wire.entity_id)) invalid()
+  const event = await openLegacyNote(amk, userId, wire, object)
+  if (event.mutation !== 'create') invalid()
+  view.notes.push({ ...event.note, revision: wire.revision })
+  view.heads.push(wire)
 }
 
 // A Desktop notification scan needs proof of note ancestry, never a winning
@@ -68,10 +82,9 @@ export interface NotificationNoteHistory {
   notes: Map<string, NoteBranches>
 }
 
-function verifyNotificationNote(history: NotificationNoteHistory, frame: ContentNoteEvent,
+function verifyNotificationNote(history: NotificationNoteHistory, event: ContentNoteEvent['event'],
   prior: V3Descriptor | undefined, initial: NativeLegacyNote | undefined) {
-  const { event } = frame
-  const note = contentNoteRecord(frame)
+  const note = event.version === 1 ? event.note : event.result.note
   const h = event.header
   let chain = history.notes.get(h.entity_id)
   if (!chain) {
@@ -104,10 +117,11 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
   structure: WebStructure | undefined, wire: V3Descriptor, object: ObjectCryptoEnvelope,
   notificationNotes?: NotificationNoteHistory) {
   const kind = wire.entity_type
-  if (wire.operation !== 'event' || wire.deleted_at !== null || wire.project_id !== metadata.project_id
-    || !['note', 'map', 'document'].includes(kind)) invalid()
-  const decoded = await openBrowserCanonicalObject(amk, { accountId: metadata.account_id,
-    projectId: wire.project_id, entityId: wire.entity_id, entityType: kind, eventId: wire.event_id }, object)
+  // Desktop continues to publish unframed project HTML notes after
+  // bootstrap. Only the read-only notification scan accepts this route.
+  const legacy = kind === 'note' && notificationNotes && wire.operation !== 'event'
+  if (wire.project_id !== metadata.project_id || !['note', 'map', 'document'].includes(kind)
+    || (!legacy && (wire.operation !== 'event' || wire.deleted_at !== null))) invalid()
   const index = view.heads.findIndex(row => row.entity_type === kind && row.entity_id === wire.entity_id)
   const prior = view.heads[index]
   if (prior && prior.server_sequence >= wire.server_sequence) invalid()
@@ -122,15 +136,20 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
         || deps.stage_event_ids[0] !== stage.header.event_id || !structure?.order?.stage_ids?.includes(stageId))) invalid()
   }
   const timestamp = canonicalizeSyncTimestamp(wire.updated_at)
-  if (kind === 'note') {
-    const frame = decoded as ContentNoteEvent
+  const openFrame = () => openBrowserCanonicalObject(amk, { accountId: metadata.account_id,
+    projectId: wire.project_id, entityId: wire.entity_id, entityType: kind, eventId: wire.event_id }, object)
+  if (legacy) {
+    const event = await openLegacyNote(amk, metadata.account_id, wire, object)
+    verifyNotificationNote(notificationNotes, event, prior, view.notes.find(note => note.id === wire.entity_id))
+  } else if (kind === 'note') {
+    const frame = await openFrame() as ContentNoteEvent
     const { event, device_id, dependencies } = frame
     if (event.header.revision !== wire.revision || canonicalizeSyncTimestamp(event.header.updated_at) !== timestamp
       || device_id !== wire.device_id) invalid()
     checkDependencies(contentNoteRecord(frame).stage_id, dependencies)
     const previous = view.notes.findIndex(note => note.id === wire.entity_id)
     if (notificationNotes) {
-      verifyNotificationNote(notificationNotes, frame, prior, view.notes[previous])
+      verifyNotificationNote(notificationNotes, event, prior, view.notes[previous])
     } else {
       if (event.version !== 1 || (prior ? event.mutation === 'create' : event.mutation !== 'create')
         || event.header.parent_event_id !== (prior?.event_id ?? null)) invalid()
@@ -140,7 +159,7 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
       else view.notes[previous < 0 ? view.notes.length : previous] = { ...event.note, revision: wire.revision }
     }
   } else {
-    const event = decoded as DocumentEvent | MapEvent
+    const event = await openFrame() as DocumentEvent | MapEvent
     const h = event.header
     if (event.mutation !== 'upsert' || h.device_id !== wire.device_id || h.updated_at !== timestamp
       || h.operation !== (prior ? 'update' : 'create') || h.revision !== wire.revision || h.generation !== h.revision

@@ -678,8 +678,13 @@ pub(crate) fn conflicts(
         for (event, operation, revision, snapshot) in tips {
             let n =
                 wire_note(serde_json::from_str(&snapshot).map_err(|_| "invalid_note_payload")?)?;
-            if !new_scope(&n) {
-                continue;
+            // Project HTML notes use the legacy writer but share the same
+            // conflict ledger and guarded resolution command as framed notes.
+            if n["source_type"] != "project"
+                || !n["source_map_id"].is_null()
+                || !n["source_node_id"].is_null()
+            {
+                return Err("content_note_scope_mismatch".into());
             }
             versions
                 .push(json!({"event_id":event,"operation":operation,"revision":revision,"note":n}));

@@ -5,7 +5,11 @@ import { useLocaleStore } from '@/stores/locale'
 import FriendlyStatus from './FriendlyStatus.vue'
 import type { ContentNoteConflict } from '@/cloud/contentNoteRuntime'
 const props=defineProps<{ decisionsOnly?: boolean; projectId:string}>()
-const cloud=useCloudSessionStore(),t=useLocaleStore().translate
+const cloud=useCloudSessionStore(),locale=useLocaleStore(),t=locale.translate
+function deletionTime(value?: string) {
+  if (!value || !Number.isFinite(Date.parse(value))) return ''
+  return new Date(value).toLocaleString(locale.localeTag)
+}
 const view=computed(()=>cloud.noteAuthority[props.projectId])
 const pending=ref(false),error=ref<string|null>(null)
 async function action(publish:boolean){
@@ -34,7 +38,7 @@ async function choose(group:ContentNoteConflict,selected:string){
       <h5>{{ group.versions.find(v=>v.note.title)?.note.title || t('Заметка') }}</h5>
       <p>{{ t('Сохранены разные версии заметки. Выберите версию, которую хотите использовать.') }}</p>
       <div v-for="version in group.versions" :key="version.event_id">
-        <pre>{{ version.operation==='delete' ? t('Заметка удалена') : version.note.content }}</pre>
+        <pre>{{ version.operation==='delete' ? [t('Заметка удалена'), deletionTime(version.note.deleted_at)].filter(Boolean).join(' · ') : version.note.content }}</pre>
         <button class="nf-button" :disabled="pending||cloud.busy" @click="choose(group,version.event_id)">{{ t('Использовать эту версию') }}</button>
       </div>
     </article>

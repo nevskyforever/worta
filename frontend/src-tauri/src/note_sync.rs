@@ -827,6 +827,55 @@ mod remote_apply_tests {
         (local.event_id, UPDATE_EVENT.into())
     }
 
+    #[test]
+    fn project_html_delete_conflict_is_selectable_and_queued_for_legacy_sealing() {
+        let mut db = database();
+        apply_create(&mut db);
+        prepare_local_branch(&db, NoteSyncOperation::Delete, "");
+        let remote = received(
+            &mut db,
+            plaintext(
+                DELETE_EVENT,
+                Some(CREATE_EVENT),
+                2,
+                "delete",
+                "2026-01-03T00:00:00.000000Z",
+                "",
+            ),
+            2,
+            REMOTE_DEVICE,
+        );
+        assert_eq!(
+            apply_verified_received_note(&mut db, &remote).unwrap(),
+            ApplyVerifiedReceivedNoteResult::Conflict
+        );
+        let scope = crate::project_metadata_sync::MetadataScope {
+            account_id: ACCOUNT.into(),
+            canonical_user_id: CANONICAL_USER.into(),
+            device_id: PULLING_DEVICE.into(),
+        };
+        let groups = crate::content_note_writer::conflicts(db.connection(), &scope, "p").unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["versions"].as_array().unwrap().len(), 2);
+        let command = crate::content_note_writer::prepare_choice(
+            db.connection_mut_for_test(),
+            &scope,
+            "p",
+            &groups[0],
+            DELETE_EVENT,
+            "2026-01-04T00:00:00.000000Z",
+        )
+        .unwrap();
+        apply_prepared_note_conflict_resolution(&mut db, &command).unwrap();
+        let pending =
+            list_unsealed_note_resolution_intents(db.connection_mut_for_test(), ACCOUNT, 8).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].entity_id, "n");
+        assert!(crate::content_note_writer::conflicts(db.connection(), &scope, "p")
+            .unwrap()
+            .is_empty());
+    }
+
     fn seed_three_tip_applying_resolution(
         connection: &mut PrivilegedRemoteApplyConnection,
     ) -> String {

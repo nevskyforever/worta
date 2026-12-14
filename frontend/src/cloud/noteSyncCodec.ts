@@ -225,8 +225,7 @@ export function decodeNoteSyncPlaintext(bytes: Uint8Array): NoteSyncPlaintext {
   return parsed
 }
 
-export function noteSyncEligibility(value: NoteSyncPlaintext): NoteSyncEligibility {
-  const note = value.note
+export function noteSyncEligibility({ note }: { note: NoteSyncRoute }): NoteSyncEligibility {
   if (note.stage_id !== null || note.source_type !== 'project'
     || note.source_map_id !== null || note.source_node_id !== null) {
     return { eligible: false, error: 'dependency_not_synced' }
