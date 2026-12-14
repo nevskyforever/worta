@@ -209,7 +209,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="settings-card cloud-sync-card" aria-labelledby="cloud-sync-title">
     <div class="settings-card__heading">
-      <h2 id="cloud-sync-title">{{ t('Зашифрованное рабочее пространство') }}</h2>
+      <h2 id="cloud-sync-title">{{ t('Облачная синхронизация') }}</h2>
     </div>
 
     <div class="cloud-sync-card__status" :data-status="cloud.status" role="status">

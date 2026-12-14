@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
-import { replayV1Fixture } from './replay-v1-fixture.mjs'
+import { replayV1Fixture, expectedReplayUpgrade } from './replay-v1-fixture.mjs'
 import { seedMetadataAccount } from './replay-metadata-fixture.mjs'
 
 const origin = new URL(process.argv[2]).origin, backend = new URL(process.argv[3]).origin
@@ -126,9 +126,8 @@ try {
   await page.evaluate(async row => { const open = indexedDB.open('worta-web-replay', 1); await new Promise(resolve => { open.onsuccess = resolve }); const db = open.result, tx = db.transaction('inbox', 'readwrite'); tx.objectStore('inbox').put(row); await new Promise(resolve => { tx.oncomplete = resolve }); db.close() }, v1.rows.inbox[0])
   checks.push('corrupt-v1-migration-refuses-without-data-loss')
   assert.equal(await openCurrent(page, scope), null)
-  const migrated = await cache(page); assert.equal(migrated.version, 6)
-  const expected = structuredClone(v1); expected.version = 6
-  expected.rows.replayManifest = expected.rows.replayManifest.map(value => ({ ...value, record_version: 6, contract_version: 6, metadata_cursor: 0, applied_cursor: 0, source_seeds: [] }))
+  const migrated = await cache(page); assert.equal(migrated.version, 11)
+  const expected = expectedReplayUpgrade(v1)
   assert.deepEqual(migrated, expected); checks.push('v1-v6-only-manifest-change-ciphertext-preserved')
   assert.equal(await page.evaluate(async ({ scope, module }) => { try { const old = await import(/* @vite-ignore */ module); await old.openBrowserReplayStorage(scope, new AbortController().signal, () => true); return null } catch (e) { return e.code } }, { scope, module: frozen.url }), 'unsupported_version')
   assert.deepEqual(await cache(page), migrated); checks.push('genuine-v1-client-refuses-v6-without-writes')

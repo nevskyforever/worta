@@ -133,7 +133,7 @@ function syncRoute(status: typeof session.status): void {
   <AppShell cloud-workspace :project-open="accountCard?.projectOpen" :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @cloud-navigate="navigate" @new-project="accountCard?.newProject()">
     <template #account>
       <section v-if="accountCard" class="cloud-sync-card" aria-labelledby="web-account-heading">
-        <div class="settings-card__heading"><h2 id="web-account-heading">{{ t('Зашифрованное рабочее пространство') }}</h2></div>
+        <div class="settings-card__heading"><h2 id="web-account-heading">{{ t('Облачная синхронизация') }}</h2></div>
         <p v-if="accountCard.connectedUsername" class="cloud-sync-card__account">{{ t('Подключён аккаунт') }}: <strong>{{ accountCard.connectedUsername }}</strong></p>
         <AdminPanelButton v-if="unlocked && session.canAdminister" />
         <CloudAccountActions :busy="accountCard.busy" :refreshing="accountCard.refreshingProjects"

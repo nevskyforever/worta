@@ -9,7 +9,8 @@ from alembic import command
 from alembic.config import Config as AlembicConfig
 from pydantic import ValidationError
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from test_cloud_auth import migrated_database
 
 from backend.app.cloud.models import EncryptedObject, UserCrypto
 from backend.app.cloud.schemas import (CurrentUserCryptoResponse, ObjectEnvelopeDto, PasswordWrappedAmkDto,
@@ -253,3 +254,114 @@ def test_c13_postgresql_migration_constraints_isolation_and_roundtrip(monkeypatc
         with engine.begin() as connection:
             _drop_all(connection)
         engine.dispose()
+
+
+def test_sync_storage_upgrade_preserves_history_and_unique_cursor(migrated_database):
+    engine = migrated_database
+    config = AlembicConfig(str(ROOT / 'alembic.ini'))
+    payloads = [os.urandom(size) for size in (16, 3000, 9000)]
+    history = text('''SELECT server_sequence, nonce, ciphertext FROM sync_events
+                      JOIN encrypted_objects USING (user_id, event_id) ORDER BY server_sequence''')
+    storage = text("""SELECT a.attstorage, a.attstattarget, coalesce('toast_tuple_target=4080' = ANY(c.reloptions), false),
+                             to_regclass('public.ix_sync_events_user_sequence') IS NOT NULL
+                      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+                      WHERE c.oid = 'public.encrypted_objects'::regclass AND a.attname = 'ciphertext'""")
+    command.downgrade(config, 'game_loss_v2')
+    with engine.begin() as db:
+        _insert_user(db, USER_ONE, 'Storage')
+        for seq, payload in enumerate(payloads, 1):
+            event_id = f'00000000-0000-0000-0000-{seq:012d}'
+            _insert_event(db, USER_ONE, event_id, seq)
+            db.execute(text('''INSERT INTO encrypted_objects
+                (user_id,event_id,crypto_version,aad_version,nonce,ciphertext)
+                VALUES (:owner,:event,1,1,:nonce,:data)'''),
+                dict(owner=USER_ONE, event=event_id, nonce=os.urandom(24), data=payload))
+        before = db.execute(history).all()
+        assert db.execute(storage).one() == ('x', -1, False, True)
+        db.execute(text('ALTER TABLE sync_events DROP CONSTRAINT uq_sync_events_user_sequence'))
+    with pytest.raises(DBAPIError, match='Missing valid unique sync sequence index'):
+        command.upgrade(config, 'head')
+    with engine.begin() as db:
+        assert db.execute(storage).one() == ('x', -1, False, True)
+        db.execute(text('ALTER TABLE sync_events ADD CONSTRAINT uq_sync_events_user_sequence '
+                        'UNIQUE (user_id, server_sequence)'))
+        db.execute(text('DROP INDEX ix_sync_events_user_sequence'))
+        db.execute(text('CREATE INDEX ix_sync_events_user_sequence ON sync_events (event_id)'))
+    with pytest.raises(DBAPIError, match='Unexpected sync sequence index definition'):
+        command.upgrade(config, 'head')
+    with engine.begin() as db:
+        assert db.execute(storage).one() == ('x', -1, False, True)
+        # A DBA may have already removed the duplicate on an existing deployment.
+        db.execute(text('DROP INDEX ix_sync_events_user_sequence'))
+    for _ in range(2):
+        command.upgrade(config, 'head')
+        command.upgrade(config, 'head')
+        with engine.connect() as db:
+            assert db.execute(storage).one() == ('e', 1, True, False)
+            assert db.execute(history).all() == before
+            with db.begin_nested() as probe:
+                _insert_event(db, USER_ONE, BAD_EVENT_ID, 4)
+                db.execute(text("""INSERT INTO encrypted_objects
+                    (user_id,event_id,crypto_version,aad_version,nonce,ciphertext)
+                    VALUES (:owner,:event,1,1,:nonce,:data)"""),
+                    dict(owner=USER_ONE, event=BAD_EVENT_ID, nonce=os.urandom(24), data=payloads[-1]))
+                assert db.execute(history).all()[-1].ciphertext == payloads[-1]
+                probe.rollback()
+            with pytest.raises(IntegrityError, match='uq_sync_events_user_sequence'):
+                _insert_event(db, USER_ONE, BAD_EVENT_ID, 1)
+        command.downgrade(config, 'game_loss_v2')
+        with engine.connect() as db:
+            assert db.execute(storage).one() == ('x', -1, False, True)
+            assert db.execute(history).all() == before
+
+
+def test_project_lookup_upgrade_preserves_long_ids_and_cursor_index(migrated_database):
+    config = AlembicConfig(str(ROOT / 'alembic.ini'))
+    engine = migrated_database
+    command.downgrade(config, 'sync_storage')
+    with engine.begin() as db:
+        _insert_user(db, USER_ONE, 'Lookup')
+        _insert_event(db, USER_ONE, EVENT_ID, 1)
+        # Both identifiers can reach 2 KiB independently. Use distinct code points
+        # so the test doesn't depend on a compressible repeated string.
+        identifier = ''.join(chr(0x20000 + i) for i in range(512))
+        db.execute(text('UPDATE sync_events SET project_id=:p, entity_id=:e, entity_type=:t'),
+                   dict(p=identifier, e=identifier[::-1], t=identifier[:128]))
+        history = text('SELECT * FROM sync_events ORDER BY user_id, server_sequence')
+        before = db.execute(history).all()
+        db.execute(text('CREATE INDEX ix_sync_events_project_type ON sync_events (entity_id)'))
+    with pytest.raises(DBAPIError, match='Unexpected sync project index definition'):
+        command.upgrade(config, 'head')
+    with engine.begin() as db:
+        db.execute(text('DROP INDEX ix_sync_events_project_type'))
+    for _ in range(2):
+        command.upgrade(config, 'head')
+        command.upgrade(config, 'head')
+        with engine.connect() as db:
+            indexes = {i['name']: i for i in inspect(db).get_indexes('sync_events')}
+            assert indexes['ix_sync_events_project_type']['column_names'] == [
+                'user_id', 'project_id', 'entity_type',
+            ]
+            assert indexes['uq_sync_events_user_sequence']['unique']
+            assert db.execute(history).all() == before
+        command.downgrade(config, 'sync_storage')
+        with engine.connect() as db:
+            assert db.scalar(text("SELECT to_regclass('public.ix_sync_events_project_type')")) is None
+            assert db.execute(history).all() == before
+
+
+@pytest.mark.parametrize('previous', ['game_savings', 'sync_project_lookup'])
+def test_merge_both_sync_histories(migrated_database, previous):
+    config = AlembicConfig(str(ROOT / 'alembic.ini'))
+    command.downgrade(config, 'game_loss_v2')
+    command.upgrade(config, previous)
+    with migrated_database.begin() as db:
+        _insert_user(db, USER_ONE, 'Upgrade')
+        _insert_event(db, USER_ONE, EVENT_ID, 1)
+    command.upgrade(config, 'head')
+    command.upgrade(config, 'head')
+    with migrated_database.connect() as db:
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'merge_sync_game'
+        assert db.scalar(text('SELECT server_sequence FROM sync_events WHERE event_id=:event'), {'event': EVENT_ID}) == 1
+        assert db.scalar(text("SELECT to_regclass('public.ix_sync_events_project_type')")) is not None
+        assert 'account_game_savings_events' in {col['name'] for col in inspect(db).get_columns('sync_devices')}

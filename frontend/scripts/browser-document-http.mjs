@@ -129,7 +129,7 @@ try {
     const continuedLine=new Promise(ok=>input.once('line',ok))
     console.log(JSON.stringify({phase:'interrupted_between_pages'}))
     update=JSON.parse(await continuedLine);input.close()
-    await context.close();page=await launch();panel=await loginAndOpen(page)
+    await context.close();page=await launch()
     page.setDefaultTimeout(600000)
     // Capture the real transaction state before its first write, then abort at
     // encrypted projection replacement. No cursor/proof is assigned by the test.
@@ -145,7 +145,9 @@ try {
       IDBObjectStore.prototype.put=function(value,...args){const r=window.originalDocumentPut.call(this,value,...args)
         if(this.name==='documentProjection'&&value.head_event_id===eventId){window.documentUpdateAborted=true;r.addEventListener('success',()=>this.transaction.abort(),{once:true})}return r}
     },update.items[initialCursor].event.event_id)
-    await panel.locator('[data-testid="cloud-notes-open"]').click();await panel.locator('[role="alert"]').waitFor()
+    // Selecting the project starts recovery immediately after a browser restart.
+    panel=await loginAndOpen(page)
+    await panel.locator('[role="alert"]').waitFor()
     const aborted=await page.evaluate(()=>{IDBObjectStore.prototype.add=window.originalDocumentAdd;IDBObjectStore.prototype.put=window.originalDocumentPut;return {fired:window.documentUpdateAborted,before:window.documentBeforeCommit}})
     assert.equal(aborted.fired,true);const pending=await snapshot(page);assert.deepEqual(pending,aborted.before)
     assert.deepEqual(pending.documentProjection,first.documentProjection);assert.deepEqual(pending.documentLedger,first.documentLedger)

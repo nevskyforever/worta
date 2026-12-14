@@ -133,7 +133,7 @@ try {
   assert.ok(!result.error, JSON.stringify(result))
   assert.equal(result.projectOpened, false)
   const after = await cache(page)
-  assert.equal(after.version, 8)
+  assert.equal(after.version, 11)
   assert.equal(after.rows.replayManifest[0].applied_cursor, fixture.count)
   assert.equal(after.rows.inbox.filter(row => row.state === 'note_proven').length, 7)
   assert.equal(after.rows.legacyNoteHistory.length, 10)

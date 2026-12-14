@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
-import { replayV2Fixture } from './replay-v1-fixture.mjs'
+import { replayV2Fixture, expectedReplayUpgrade } from './replay-v1-fixture.mjs'
 import { seedMetadataAccount } from './replay-metadata-fixture.mjs'
 import { seedStructuralAccount } from './replay-structural-fixture.mjs'
 const origin = new URL(process.argv[2]).origin, backend = new URL(process.argv[3]).origin
@@ -89,7 +89,7 @@ try {
   assert.equal(await openCurrent(page, scope), 'corrupt_record'); assert.deepEqual(await cache(page), bad)
   await replace(page, 'worta-web-replay', { ownerHeads: v2.rows.ownerHeads }); checks.push('corrupt-v2-migration-no-cleanup')
   assert.equal(await openCurrent(page, scope), null)
-  const v3 = structuredClone(v2); v3.version = 6; v3.rows.replayManifest = v3.rows.replayManifest.map(row => ({ ...row, record_version: 6, contract_version: 6, applied_cursor: row.metadata_cursor, source_seeds: [] }))
+  const v3 = expectedReplayUpgrade(v2)
   assert.deepEqual(await cache(page), v3); checks.push('v2-v6-exact-wire-and-real-owner-proof-preservation')
   const oldFailure = await page.evaluate(async ({ scope, url }) => { try { const { openBrowserReplayStorage } = await import(/* @vite-ignore */ url); const store = await openBrowserReplayStorage(scope, new AbortController().signal, () => true); await store.close(); return null } catch (e) { return e.code } }, { scope, url: frozen.storage })
   assert.equal(oldFailure, 'unsupported_version'); assert.deepEqual(await cache(page), v3); checks.push('genuine-v2-client-refuses-v6')

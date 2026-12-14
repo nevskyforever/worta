@@ -16,12 +16,12 @@ import type { ProjectNote, ProjectNotePatch } from '@/types/notes'
 import type { SupportedLanguage } from '@/types/api'
 
 const unavailableCopy: Record<SupportedLanguage, string> = {
-  ru: 'Прогресс и игровой режим в защищённом пространстве пока недоступны.',
-  en: 'Progress and game mode are not yet available in the encrypted workspace.',
-  es: 'El progreso y el modo de juego aún no están disponibles en el espacio cifrado.',
-  de: 'Fortschritt und Spielmodus sind im verschlüsselten Arbeitsbereich noch nicht verfügbar.',
-  fr: 'La progression et le mode jeu ne sont pas encore disponibles dans cet espace chiffré.',
-  pt_BR: 'O progresso e o modo de jogo ainda não estão disponíveis no espaço criptografado.',
+  ru: 'Прогресс и игровой режим пока недоступны.',
+  en: 'Progress and game mode are not yet available.',
+  es: 'El progreso y el modo de juego aún no están disponibles.',
+  de: 'Fortschritt und Spielmodus sind noch nicht verfügbar.',
+  fr: 'La progression et le mode jeu ne sont pas encore disponibles.',
+  pt_BR: 'O progresso e o modo de jogo ainda não estão disponíveis.',
 }
 const documentCopy: Record<SupportedLanguage, { project: string; stage: string }> = {
   ru: { project: 'Открыть текст проекта', stage: 'Открыть текст этапа' },
@@ -363,7 +363,7 @@ onBeforeUnmount(() => {
     <header class="encrypted-workspace__header">
       <div>
         <p>{{ t('Отдельный режим разработчика') }} · {{ t('Только локально') }}</p>
-        <h3 id="encrypted-workspace-title">{{ t('Зашифрованное рабочее пространство') }}</h3>
+        <h3 id="encrypted-workspace-title">{{ t('Рабочее пространство') }}</h3>
         <span>{{ t('Не синхронизируется. Данные не переносятся из старого Web-хранилища.') }}</span>
       </div>
       <button class="nf-button nf-button--secondary" type="button" :disabled="mutating" @click="closeWorkspace">

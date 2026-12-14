@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
 import { seedSourceAccount } from './replay-source-seed-fixture.mjs'
-import { replayV3Fixture } from './replay-v1-fixture.mjs'
+import { replayV3Fixture, expectedReplayUpgrade } from './replay-v1-fixture.mjs'
 
 const origin = new URL(process.argv[2]).origin, backend = new URL(process.argv[3]).origin
 assert.equal(new URL(origin).hostname, '127.0.0.1'); assert.equal(new URL(backend).hostname, '127.0.0.1')
@@ -100,9 +100,8 @@ try {
     assert.deepEqual(await cache(page), v3); checks.push(`v3-v6-${kind}-migration-rollback`)
   }
   assert.equal((await page.evaluate(() => reader.receiveCloudAccountHistory(new AbortController().signal))).ownerProofs, 0)
-  const before = await cache(page); assert.equal(before.version, 10)
-  const migrated = structuredClone(before)
-  migrated.rows.replayManifest = migrated.rows.replayManifest.map(value => ({ ...value, record_version: 6, contract_version: 6, source_seeds: [] }))
+  const before = await cache(page); assert.equal(before.version, 11)
+  const migrated = expectedReplayUpgrade(v3)
   assert.deepEqual(before, migrated); checks.push('genuine-v3-to-v6-migration-preserves-all-ciphertext')
   phase = 'seed'
   for (const kind of ['quota', 'abort']) {
@@ -123,7 +122,7 @@ try {
   assert.deepEqual(first, { kind: 'encrypted_note_source_seed', status: 'seeded', projectOpened: false,
     ready: false, declarationAllowed: false, writerAuthorized: false })
   const seeded = await cache(page), manifest = seeded.rows.replayManifest[0]
-  assert.equal(seeded.version, 10); assert.equal(seeded.rows.localProjects.length, 1)
+  assert.equal(seeded.version, 11); assert.equal(seeded.rows.localProjects.length, 1)
   assert.equal(seeded.rows.localNotes.length, 0); assert.equal(seeded.rows.legacyNoteHistory.length, 0)
   assert.equal(manifest.source_seeds.length, 1); assert.equal(manifest.source_seeds[0].initial_event_count, 2)
   assert.equal(manifest.source_seeds[0].initial_max_server_sequence, 2)

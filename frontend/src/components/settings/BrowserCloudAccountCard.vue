@@ -992,7 +992,7 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
       @folder="editFolder(newFolderId(), '')" />
     <GameHeader v-else-if="workspacePage && section === 'game'" heading-id="browser-cloud-account-title" />
     <div v-else-if="!workspacePage" class="settings-card__heading">
-      <div><h2 id="browser-cloud-account-title">{{ t('Зашифрованное рабочее пространство') }}</h2></div>
+      <div><h2 id="browser-cloud-account-title">{{ t('Облачная синхронизация') }}</h2></div>
       <p v-if="!props.session">{{ t('Веб-приложение') }} · {{ words.cloudProjects }}</p>
     </div>
     <p :data-status="status" :hidden="workspacePage && status === 'unlocked'" aria-live="polite">
