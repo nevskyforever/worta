@@ -1,0 +1,142 @@
+name: worta Desktop 6.0 beta
+run-name: worta 6.0 beta 1 · ${{ github.ref_name }} · ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-beta-6
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Require the 6.0 branch
+        if: github.ref != 'refs/heads/6.0'
+        run: |
+          echo "::error::Choose branch 6.0 for the beta workflow"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Check version and sync clients
+        working-directory: frontend
+        run: |
+          node -e "if (require('./src-tauri/tauri.conf.json').version !== '6.0.0') process.exit(1)"
+          npm ci
+          npm run typecheck
+          npm test -- src/cloud/ src/stores/cloudSession.spec.ts src/pages/ProjectsPage.spec.ts src/components/settings/
+
+  package:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+            platform: windows-x64
+          - os: macos-15
+            target: aarch64-apple-darwin
+            bundle: dmg
+            platform: macos-arm64
+          - os: macos-15
+            target: x86_64-apple-darwin
+            bundle: dmg
+            platform: macos-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      NFPROGRESS_BUILD_PROFILE: beta
+      VITE_API_BASE_URL: https://app.worta.ru
+      VITE_DESKTOP_CLOUD: '1'
+      CARGO_INCREMENTAL: '0'
+      TARGET: ${{ matrix.target }}
+      BUNDLE: ${{ matrix.bundle }}
+      PLATFORM: ${{ matrix.platform }}
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
+        with:
+          targets: ${{ matrix.target }}
+      - run: npm ci
+      - name: Test native synchronization on the runner
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib sync
+      - name: Build isolated beta installer
+        shell: bash
+        run: |
+          node <<'JS'
+          const config = require('./src-tauri/tauri.conf.json')
+          const productName = 'worta 6.0 beta 1'
+          const csp = config.app.security.csp.replace('https://worta.ru;', 'https://worta.ru https://app.worta.ru;')
+          if (!csp.includes('https://app.worta.ru')) throw Error('Missing cloud endpoint')
+          require('fs').writeFileSync('beta.json', JSON.stringify({
+            productName, identifier: 'app.nfprogress.tracker.beta6',
+            app: { windows: config.app.windows.map(w => ({ ...w, title: productName })), security: { csp } },
+            bundle: { windows: { nsis: { installMode: 'currentUser' } } }
+          }))
+          JS
+          npm run tauri -- build --target "$TARGET" --bundles "$BUNDLE" --config beta.json
+      - name: Verify macOS image and architecture
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          root="src-tauri/target/$TARGET/release/bundle"
+          hdiutil verify "$root"/dmg/*.dmg
+          arch=x86_64
+          if [[ "$TARGET" == aarch64-* ]]; then arch=arm64; fi
+          mountpoint=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" "$root"/dmg/*.dmg
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          lipo "$mountpoint"/*.app/Contents/MacOS/nfprogress-desktop -verify_arch "$arch"
+          test "$(plutil -extract CFBundleIdentifier raw "$mountpoint"/*.app/Contents/Info.plist)" = app.nfprogress.tracker.beta6
+      - name: Verify NSIS installation on the disposable runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem "src-tauri/target/$env:TARGET/release/bundle/nsis/*-setup.exe")
+          if ($files.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $dir = Join-Path $env:RUNNER_TEMP 'worta-beta'
+          $process = Start-Process $files[0].FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path "$dir/nfprogress-desktop.exe")) { throw 'NSIS installation failed' }
+      - name: Record source commit and SHA-256
+        shell: bash
+        run: |
+          node <<'JS'
+          const fs = require('fs')
+          const dir = 'src-tauri/target/' + process.env.TARGET + '/release/bundle/' + process.env.BUNDLE
+          const ext = process.env.BUNDLE === 'nsis' ? '.exe' : '.dmg'
+          const files = fs.readdirSync(dir).filter(name => name.endsWith(ext))
+          if (files.length !== 1) throw Error('Expected one installer')
+          const name = 'worta-6.0.0-beta.1-' + process.env.PLATFORM + ext
+          fs.mkdirSync('beta-output')
+          const path = 'beta-output/' + name
+          fs.copyFileSync(dir + '/' + files[0], path)
+          const hash = require('crypto').createHash('sha256').update(fs.readFileSync(path)).digest('hex')
+          fs.writeFileSync('beta-output/SHA256SUMS', hash + '  ' + name + '\n')
+          fs.writeFileSync('beta-output/SOURCE', process.env.GITHUB_SHA + '\n')
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, name + ' · ' + hash + '\n')
+          JS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: worta-6.0.0-beta.1-${{ matrix.platform }}-${{ github.sha }}
+          path: frontend/beta-output/
+          if-no-files-found: error
+          retention-days: 14
