@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { EmptyCatalogRead } from '@/platform/web/cloudRead'
 import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
+import { phoneLayout, useLayoutQuery } from '@/composables/useLayoutQuery'
 import { progressStageId } from '@/core/projects/calculations'
 import { inject, nextTick, shallowRef } from 'vue'
 import { webProjectSyncKey } from './projectSync'
@@ -695,6 +696,17 @@ async function saveStageEdit(edit: StageEdit, signal: AbortSignal) {
     if (!signal.aborted) failed.value = true
   } finally { publishing.value = false }
 }
+const phone = useLayoutQuery(phoneLayout)
+
+async function openResource(resource: 'texts' | 'notes' | 'maps', stage?: string) {
+  if (stage) {
+    await changeStage(stage)
+    if (disposed || selectedStage.value !== stage || entity.value?.id !== stage) return
+  }
+  if (resource === 'texts') await openTextEditor()
+  else navigate(resource)
+}
+
 async function openTextEditor() {
   const owner = entity.value
   const stageId = selectedStage.value
@@ -906,7 +918,7 @@ async function writeNote(id: string | null, patch: ProjectNotePatch, options: { 
 // A lost response can be confirmed on retry by the same event IDs and cursor.
 let lastOrder: { key: string; events: string[] } | null = null
 const cloudNotes = {
-  projectId: props.projectId, stageId: selectedStage, fromHub, map: props.section === 'maps',
+  projectId: props.projectId, stageId: selectedStage, fromHub, get map() { return panel.value === 'maps' },
   name: computed(() => selectedStageInfo.value?.name ?? recovery.value?.project.name ?? ''),
   selectStage: changeStage, changed(value: boolean) { dirty.value = value },
   back() { if (fromHub) emit('back'); else navigate('project') },
@@ -1275,13 +1287,14 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <p v-if="result && showTexts && !writable.document">{{ t('Для публикации документов все зарегистрированные устройства должны поддерживать синхронизацию документов.') }}</p>
       <div v-if="detail && entity" data-testid="cloud-project-metadata">
         <div :data-testid="current ? 'cloud-progress-read' : undefined">
-          <ProjectOverview :displayed-streak-entity="displayedStreak"
+          <ProjectOverview :phone="phone && workspace" :text-disabled="publishing || progressSaving || entity.work_method === 'sync'"
+            @open="openResource" :displayed-streak-entity="displayedStreak"
             :displayed-streak-scope="displayedStreak?.parent_project_id ? 'stage' : 'project'" :project="detail.project" :detail-entity="entity" cloud :is-shared-project="sharedProject"
             :unknown-total="detail.unknown.includes(entity.id)">
-            <nav class="project-actions" :aria-label="t('Действия проекта')">
-              <button v-if="selectedStage || !recovery.stages.length" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="journalOutline" />{{ t('Заметки и карта') }}</button>
-              <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
-              <ProgressShareMenu v-if="!detail.unknown.includes(entity.id)"
+            <nav class="project-actions" :class="{ 'project-actions--wide': workspace && !phone }" :aria-label="t('Действия проекта')">
+              <button v-if="!(phone && workspace) && (selectedStage || !recovery.stages.length)" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="journalOutline" />{{ t('Заметки и карта') }}</button>
+              <button v-if="!(phone && workspace) && (selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
+              <ProgressShareMenu v-if="!detail.unknown.includes(entity.id)" :caption="phone && workspace ? t('Поделиться') : undefined"
                 :label="t('Поделиться прогрессом «{name}»', { name: entity.name })"
                 :title="entity.infinite ? t('Для проекта без цели нельзя создать картинку прогресса') : undefined"
                 :busy="sharingProgress" :disabled="entity.infinite"
@@ -1367,7 +1380,10 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :state="gameSource.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
             :bank-writable="bankWritable" :borrow="(tenths, days) => performGameAction({kind:'bank', operation:'credit', tenths, days, flag:false})"
             :token-writable="tokenWritable" :item-effect-writable="itemEffectWritable" :equipment-writable="equipmentWritable" :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
-          <BrowserProjectGameRead :day="planningDay" v-if="!gameOnly && (showProject || gameTab === 'overview')" v-for="value in recovery?.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
+          <template v-if="!gameOnly && (showProject || gameTab === 'overview')">
+            <BrowserProjectGameRead v-for="value in recovery?.games?.filter(value => value.event.header.stage_id === selectedStage)"
+              :key="value.event.header.event_id" :day="planningDay" :value="value" />
+          </template>
         </GameTabPanel>
       </template>
       <template v-if="recovery">
@@ -1425,6 +1441,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 .detail-workspace > .back-link { align-self: start; }
 .back-link { justify-self: start; background: transparent; margin-bottom: calc(var(--nf-space-5) - var(--nf-space-4)); }
 .project-actions { margin-bottom: 3.5rem; }
+.project-actions.project-actions--wide { display: flex; }
 .cloud-reader { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-4); min-width: 0; overflow-wrap: anywhere; }
 .cloud-reader h3, .cloud-reader h4, .cloud-reader h5, .cloud-reader p { margin: 0; }
 .cloud-reader h3 { font: 1.5rem var(--nf-font-serif); }

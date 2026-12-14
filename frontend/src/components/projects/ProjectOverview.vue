@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { remainingToGoal } from '@/core/projects/calculations'
+import PhoneProjectActions from './PhoneProjectActions.vue'
 import { IonIcon } from '@ionic/vue'
 import { calendarClearOutline, documentTextOutline, layersOutline } from 'ionicons/icons'
 import type { Project } from '@/types/api'
@@ -16,21 +19,25 @@ const props = defineProps<{
   displayedStreakEntity?: Project | null
   displayedStreakScope?: 'project' | 'stage'
   cloud?: boolean
+  phone?: boolean
+  textDisabled?: boolean
   unknownTotal?: boolean
 }>()
+const emit = defineEmits<{ open: [resource: 'texts' | 'notes' | 'maps', stage?: string] }>()
+const remaining = computed(() => remainingToGoal(props.detailEntity))
 const locale = useLocaleStore()
 const t = locale.translate
 const presentation = useProjectPresentation(() => props.detailEntity)
 </script>
 
 <template>
-  <header class="detail-header">
+  <header class="detail-header" :class="{ compact: phone, tablet: cloud && !phone }">
     <div>
       <p class="detail-status">{{ presentation.statusLabel }}</p>
       <p v-if="detailEntity.id !== project.id" class="detail-parent">{{ project.name }}</p>
       <h1>{{ detailEntity.name }}</h1>
     </div>
-    <ProgressRing v-if="!unknownTotal"
+    <ProgressRing v-if="!phone && !unknownTotal"
       size="large"
       :value="isSharedProject && detailEntity.infinite ? 100 : presentation.progress"
       :infinite="detailEntity.infinite"
@@ -39,18 +46,27 @@ const presentation = useProjectPresentation(() => props.detailEntity)
     />
   </header>
 
-  <slot />
-  <section class="progress-hero" :aria-label="t('Прогресс проекта')">
-    <div><span>{{ t('Написано') }}</span><strong><template v-if="unknownTotal">—</template><template v-else><AnimatedNumber :data-testid="cloud ? 'cloud-progress-total' : undefined" :value="detailEntity.total" :digits="detailEntity.unit === 'symbols' ? 0 : 2" /> {{ locale.formatUnit(detailEntity.unit, detailEntity.total) }}</template></strong></div>
-    <div><span>{{ t('Цель') }}</span><strong>{{ presentation.goalLabel }}<template v-if="!detailEntity.infinite && detailEntity.goal !== null">&nbsp;{{ locale.formatUnit(detailEntity.unit, detailEntity.goal) }}</template></strong></div>
+  <slot v-if="!phone" />
+  <section class="progress-hero" :class="{ compact: phone, tablet: cloud && !phone }" :aria-label="t('Прогресс проекта')">
+    <div><span>{{ t('Написано') }}</span><strong><template v-if="unknownTotal">—</template><template v-else><AnimatedNumber :data-testid="cloud ? 'cloud-progress-total' : undefined" :value="detailEntity.total" :digits="detailEntity.unit === 'symbols' ? 0 : 2" /><br v-if="phone" /> {{ locale.formatUnit(detailEntity.unit, detailEntity.total) }}</template></strong></div>
+    <div><span>{{ t('Цель') }}</span><strong>{{ presentation.goalLabel }}<template v-if="!detailEntity.infinite && detailEntity.goal !== null"><br v-if="phone" /><template v-else>&nbsp;</template>{{ locale.formatUnit(detailEntity.unit, detailEntity.goal) }}</template></strong></div>
+    <template v-if="phone && !unknownTotal && remaining !== null">
+      <div class="meter">
+        <ProgressBar :value="presentation.progress" :label="t('Прогресс')" />
+        <b>{{ presentation.progressLabel }}</b>
+      </div>
+      <small>{{ t('Осталось') }} {{ locale.formatNumber(remaining, detailEntity.unit === 'symbols' ? 0 : 2) }} {{ locale.formatUnit(detailEntity.unit, remaining) }}</small>
+    </template>
     <ProgressBar
-      v-if="!detailEntity.infinite && !unknownTotal"
+      v-if="!phone && !detailEntity.infinite && !unknownTotal"
       :value="presentation.progress"
       :label="`${t('Прогресс')}: ${presentation.progressLabel}`"
     />
+    <PhoneProjectActions v-if="phone" :stages="project.id === detailEntity.id ? project.stages : []"
+      :text-disabled="!!textDisabled" @open="(resource, stage) => emit('open', resource, stage)"><slot /></PhoneProjectActions>
   </section>
 
-  <section class="detail-facts" :aria-label="t('Сведения о проекте')">
+  <section class="detail-facts" :class="{ compact: phone, tablet: cloud && !phone }" :aria-label="t('Сведения о проекте')">
     <div class="fact-card"><IonIcon :icon="calendarClearOutline" aria-hidden="true" /><span>{{ t('Срок') }}</span><strong>{{ locale.formatDate(detailEntity.deadline) }}</strong></div>
     <div class="fact-card"><IonIcon :icon="documentTextOutline" aria-hidden="true" /><span>{{ t('Записей прогресса') }}</span><strong>{{ unknownTotal ? '—' : locale.formatNumber(detailEntity.progress_entries.length, 0) }}</strong></div>
     <div v-if="detailEntity.today_goal !== null" class="fact-card"><IonIcon :icon="layersOutline" aria-hidden="true" /><span>{{ t('Цель на сегодня') }}</span><strong>{{ locale.formatNumber(detailEntity.today_goal, project.unit === 'symbols' ? 0 : 2) }} {{ locale.formatUnit(detailEntity.unit, detailEntity.today_goal) }}</strong></div>
@@ -84,9 +100,22 @@ const presentation = useProjectPresentation(() => props.detailEntity)
 .detail-streak { width: 100%; border-radius: var(--nf-radius-md); }
 
 @media (max-width: 42rem) {
-  .detail-header { display: grid; }
-  .progress-hero { grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-3); }
+  .detail-header:not(.tablet, .compact) { display: grid; }
+  .progress-hero:not(.tablet, .compact) { grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-3); }
   .detail-header :deep(.progress-ring) { justify-self: start; }
-  .detail-facts { grid-template-columns: 1fr; }
+  .detail-facts:not(.tablet, .compact) { grid-template-columns: 1fr; }
 }
+.detail-header.compact { padding-right: 3rem; }
+.compact .detail-status { margin-bottom: .4rem; }
+.progress-hero.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: .8rem; gap: .65rem; padding: .9rem; }
+.progress-hero.compact > div:nth-child(2) { border-left: 1px solid var(--nf-color-border); padding-left: .75rem; }
+.progress-hero.compact strong { font-size: .86rem; font-weight: 400; overflow-wrap: anywhere; }
+.progress-hero.compact strong::first-line { font-size: 1.22rem; font-weight: 750; }
+.progress-hero .meter { display: flex; grid-column: 1 / -1; align-items: center; gap: .7rem; color: var(--nf-color-primary); }
+.meter :deep(.progress-bar) { flex: 1; }
+.progress-hero small { grid-column: 1 / -1; color: var(--nf-color-text-muted); }
+.detail-facts.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
+.compact .fact-card { display: flex; flex-direction: column; padding: .6rem; }
+.compact .fact-card ion-icon { display: none; }
+.compact .detail-streak { grid-column: 1 / -1; }
 </style>

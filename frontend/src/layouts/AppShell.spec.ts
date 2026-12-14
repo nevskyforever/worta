@@ -159,6 +159,27 @@ describe('AppShell preferences', () => {
     capable.unmount()
   })
 
+  it('switches the cloud navigation on tablet rotation without changing the saved sidebar preference', async () => {
+    const media = Object.assign(new EventTarget(), { matches: true })
+    const match = vi.fn((query: string) => query.includes('orientation: portrait') ? media : undefined)
+    vi.stubGlobal('matchMedia', match)
+    try {
+      const { wrapper } = mountShell(true)
+      try {
+        expect(wrapper.get('.app-shell').classes()).toContain('app-shell--bottom')
+        media.matches = false
+        media.dispatchEvent(new Event('change'))
+        await flushPromises()
+        expect(wrapper.get('.app-shell').classes()).not.toContain('app-shell--bottom')
+        expect(wrapper.get('.app-shell').classes()).toContain('app-shell--sidebar-collapsed')
+      } finally {
+        wrapper.unmount()
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([false, true])('distinguishes notes from texts in both menus (cloud %s)', async cloud => {
     const { wrapper } = mountShell(cloud)
     const check = () => {

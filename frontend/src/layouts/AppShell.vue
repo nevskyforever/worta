@@ -2,6 +2,7 @@
 import { shortcutKey } from "@/utils/shortcutKey"
 import { webSettingsKey } from "@/platform/web/webSettingsAdapter"
 import { inject, defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { useLayoutQuery, webBottomNavigation } from '@/composables/useLayoutQuery'
 import { useRoute, useRouter } from 'vue-router'
 import { IonIcon, IonRouterOutlet } from '@ionic/vue'
 import {
@@ -74,6 +75,7 @@ const lastMapsPath = ref('/maps')
 const lastNotesPath = ref('/notes')
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'nfprogress.sidebar-collapsed'
 const sidebarCollapsed = ref(true)
+const bottomNavigation = useLayoutQuery(props.cloudWorkspace ? webBottomNavigation : '(max-width: 61.99rem)')
 const appShell = ref<HTMLElement | null>(null)
 let sidebarAnimationFrame: number | undefined
 let sidebarAnimationToken = 0
@@ -209,7 +211,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 function handleShortcut(event: KeyboardEvent): void {
   if (isTypingTarget(event.target) || props.locked) return
-  if (props.cloudWorkspace && document.querySelector('ion-modal.show-modal, [role="dialog"][aria-modal="true"]')) return
+  if (props.cloudWorkspace && document.querySelector('ion-modal.show-modal, dialog[open], [role="dialog"][aria-modal="true"]')) return
   const key = shortcutKey(event)
   if (!key) return
   const modified = event.ctrlKey || event.metaKey
@@ -406,7 +408,7 @@ watchEffect(() => {
 <template>
   <a v-if="!locked" class="skip-link" href="#main-content">{{ t('Перейти к содержимому') }}</a>
 
-  <div ref="appShell" class="app-shell" :class="{ 'app-shell--sidebar-collapsed': sidebarCollapsed, 'app-shell--cloud': cloudWorkspace, 'app-shell--locked': locked }">
+  <div ref="appShell" class="app-shell" :class="{ 'app-shell--bottom': bottomNavigation, 'app-shell--sidebar-collapsed': sidebarCollapsed, 'app-shell--cloud': cloudWorkspace, 'app-shell--locked': locked }">
     <aside v-if="!locked" class="sidebar" :aria-label="t('Основная навигация')">
       <div class="sidebar-header">
         <RouterLink class="brand" :to="cloudWorkspace ? '/cloud' : '/projects'" :aria-label="`worta · ${t('Проекты')}`" @click.capture="cloudNavigation($event, '/cloud')">

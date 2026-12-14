@@ -7,6 +7,7 @@ import { useLocaleStore } from '@/stores/locale'
 
 const props = withDefaults(defineProps<{
   label: string
+  caption?: string
   disabled?: boolean
   busy?: boolean
   buttonClass?: string
@@ -84,6 +85,7 @@ onBeforeUnmount(() => {
       @click="toggle"
     >
       <IonIcon :icon="shareSocialOutline" aria-hidden="true" />
+      {{ caption }}
       <IonIcon class="progress-share-menu__chevron" :icon="chevronDownOutline" aria-hidden="true" />
     </button>
 

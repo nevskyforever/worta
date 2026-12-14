@@ -313,54 +313,52 @@ a {
   background: var(--nf-color-primary-soft);
 }
 
-@media (min-width: 62rem) {
-  .app-shell--sidebar-collapsed .sidebar {
+.app-shell--sidebar-collapsed:not(.app-shell--bottom) {
+  .sidebar {
     padding-inline: var(--nf-space-2);
   }
 
-  .app-shell--sidebar-collapsed .sidebar-header {
+  .sidebar-header {
     display: grid;
     gap: var(--nf-space-3);
     justify-items: center;
   }
 
-  .app-shell--sidebar-collapsed .brand {
+  .brand {
     justify-content: center;
     width: 100%;
   }
 
-  .app-shell--sidebar-collapsed .brand > span {
+  .brand > span {
     display: none;
   }
 
-  .app-shell--sidebar-collapsed .sidebar-toggle {
+  .sidebar-toggle {
     width: 100%;
   }
 
-  .app-shell--sidebar-collapsed .primary-navigation {
+  .primary-navigation {
     margin-top: var(--nf-space-5);
   }
 
-  .app-shell--sidebar-collapsed .navigation-link {
+  .navigation-link {
     justify-content: center;
     gap: 0;
     padding-inline: var(--nf-space-2);
   }
 
-  .app-shell--sidebar-collapsed .navigation-link > span {
+  .navigation-link > span {
     display: none;
   }
 
-  .app-shell--sidebar-collapsed .sidebar-controls {
+  .sidebar-controls {
     display: none;
   }
 }
 
-@media (max-width: 61.99rem) {
-  .app-shell {
-    display: block;
-    min-height: 100dvh;
-  }
+.app-shell--bottom {
+  display: block;
+  min-height: 100dvh;
 
   .sidebar {
     display: none;
