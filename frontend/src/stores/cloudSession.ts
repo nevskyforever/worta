@@ -1274,7 +1274,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         const notes = noteAuthority.value[id]
         const emptyNotes = notes?.state === 'candidate_captured' && notes.candidates.length === 0
         if (structuralAuthority.value[id]?.state !== 'active') pendingPhase('Этапы', index + 1)
-        if (!emptyNotes && notes?.state !== 'active') pendingPhase('Заметки', index + 1)
+        if (noteConflicts.value[id]?.length || (!emptyNotes && notes?.state !== 'active')) pendingPhase('Заметки', index + 1)
         if (cover?.pending || cover?.blockers?.length || (cover?.has_local_cover && !cover.active)) pendingPhase('Обложка', index + 1)
         if (documentAuthority.value[id]?.blocker || documentAuthority.value[id]?.owners.some(o => o.state !== 'active'))
           pendingPhase('Тексты', index + 1)

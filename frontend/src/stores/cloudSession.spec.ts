@@ -190,6 +190,21 @@ describe('desktop cloud session owner', () => {
     return { instance, store, repository: new SQLiteNotesRepository(), connected }
   }
 
+  it('keeps a preserved note conflict visible after a clean transport retry until it is resolved', async () => {
+    const { instance, store } = await noteSetup()
+    const conflict = { group_id: 'g', note_id: 'n', generation: 1, local: null, versions: [] }
+    instance.noteConflicts = async () => [conflict]
+    await store.syncAll()
+    expect(store.noteConflicts[PROJECT]).toEqual([conflict])
+    expect(store.incompleteSync).toBe(true)
+    expect(store.status).toBe('remaining_work')
+    instance.noteConflicts = async () => []
+    await store.syncAll()
+    expect(store.status).toBe('completed')
+    expect(store.incompleteSync).toBe(false)
+    await store.dispose()
+  })
+
   it('keeps notification failures visible until a verified retry and merges both histories', async () => {
     const { instance, store } = await noteSetup()
     const item = { id: 'native', status: 'new' as const, text: '', tag: null, created_at: null }

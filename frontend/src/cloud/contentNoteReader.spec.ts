@@ -32,6 +32,15 @@ describe('production C18 Note reader with unchanged C11 crypto',()=>{
   expect(copied).toEqual([...frameContentNote(event())]);expect(repo.block).not.toHaveBeenCalled()
   expect(repo.apply.mock.calls[0]![0].plaintext.every((b:number)=>b===0)).toBe(true)
  })
+ it.each(['self_echo_applied','self_echo_pending','conflict','rejected'])('classifies the native %s outcome',async status=>{
+  const {reader,repo}=await setup(),own=event()
+  own.device_id=DEVICE
+  const row=await received(frameContentNote(own))
+  repo.received.mockResolvedValueOnce([{...row,source_device_id:DEVICE}])
+  repo.apply.mockResolvedValueOnce(status)
+  const applied=status==='self_echo_applied'
+  expect(await reader.readOnce('a',DEVICE)).toEqual({blocked:applied?[]:[status],hasRemainingWork:!applied,listed:1})
+ })
  it('retains unsupported authenticated frames through native classification without fallback',async()=>{
   const {reader,repo}=await setup(),frame=frameContentNote(event());frame[9]=99
   repo.received.mockResolvedValueOnce([await received(frame)]);repo.apply.mockResolvedValue('content_note_codec_unsupported')

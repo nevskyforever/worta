@@ -61,8 +61,10 @@ export class ContentNoteReader extends ProjectMetadataMigrationRuntime {
               const status=await this.repository.apply({account_id:accountId,canonical_user_id:context.userId,pulling_device_id:deviceId,
                 event_id:row.event_id,server_sequence:row.server_sequence,source_device_id:row.source_device_id,crypto_version:1,aad_version:1,nonce,ciphertext,plaintext})
               this.assertCurrent(context)
-              if(!['applied','already_applied'].includes(status)) blocked.push(status)
-              diagnostics.record('sync','sync_cycle','apply_result',undefined,{status})
+              // Native returns this only after verifying and committing our own event.
+              const outcome=status==='self_echo_applied'?'applied':status
+              if(!['applied','already_applied'].includes(outcome)) blocked.push(outcome)
+              diagnostics.record('sync','sync_cycle','apply_result',undefined,{status:outcome})
             } finally {plaintext.fill(0);nonce.fill(0);ciphertext.fill(0)}
           })
         } catch(error) {

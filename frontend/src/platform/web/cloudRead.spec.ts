@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { frameContentNote, type ContentNoteEvent } from '@/cloud/contentNoteCodec'
 import { encryptObjectBytes } from '@/crypto'
 import { encodeNoteSyncPlaintext } from '@/cloud/noteSyncCodec'
 import { sealWebStage } from './webStructure'
@@ -279,4 +280,52 @@ it('replays a catalog once, isolates missing tiles and rejects a corrupted accou
   expect(results.get('second')).toMatchObject({metadata:other.metadata, updatedAt: other.header.updated_at})
   rows[1]!.object.ciphertext[0]! ^= 1
   await expect(catalog()).rejects.toMatchObject({code: 'invalid_encrypted_history'})
+})
+
+it('verifies concurrent Desktop note edits and their resolution without choosing a branch for notifications', async () => {
+  const h = base.header
+  const note = { id: 'n', project_id: h.project_id, stage_id: null, source_type: 'project' as const, source_map_id: null,
+    source_node_id: null, title: '', content: '', content_format: 'html' as const, color: '', tags: [], pinned: false,
+    archived: false, metadata: {}, checklist: [], sort_order: 0, created_at: h.updated_at, updated_at: h.updated_at }
+  const header = { project_id: h.project_id, entity_id: note.id, entity_type: 'note' as const, updated_at: h.updated_at }
+  async function add(event: ContentNoteEvent['event']) {
+    const frame = frameContentNote({ version: 1, account_id: h.account_id, device_id: h.device_id,
+      dependencies: { bootstrap_id: h.bootstrap_id, metadata_event_id: h.event_id, stage_event_ids: [] }, event })
+    const object = await encryptObjectBytes(amk, { userId: h.account_id, projectId: h.project_id, entityId: note.id, entityType: 'note' }, frame)
+    rows.push({ event: { ...header, event_id: event.header.event_id, revision: event.header.revision,
+      device_id: h.device_id, operation: 'event', deleted_at: null, server_sequence: ++high }, object })
+  }
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: high, has_more: false,
+    items: rows.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  const root = crypto.randomUUID()
+  const parents = [crypto.randomUUID(), crypto.randomUUID()].sort()
+  await add({ version: 1, mutation: 'create', note, header: { ...header, event_id: root, operation: 'upsert',
+    revision: 1, parent_event_id: null, deleted_at: null } })
+  for (const id of parents) await add({ version: 1, mutation: 'update', note: { ...note, content: id },
+    header: { ...header, event_id: id, operation: 'upsert', revision: 2, parent_event_id: root, deleted_at: null } })
+  await expect(feed()).resolves.toStrictEqual({ notifications: [] })
+  vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({current_cursor: high, projects: [{
+    project_id: h.project_id, bootstrap_id: h.bootstrap_id, origin_device_id: h.device_id,
+    state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
+  }]}))
+  await expect(read('recovery')).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  const rename = structuredClone(base)
+  rename.header = { ...h, event_id: crypto.randomUUID(), revision: 2, generation: 2, operation: 'update', parent_event_ids: [h.event_id] }
+  rename.metadata!.name = 'Renamed'
+  rows.push(await item(rename, ++high))
+  await add({ version: 2, mutation: 'resolution', header: { ...header, operation: 'resolution', revision: 3,
+    event_id: crypto.randomUUID(), parent_event_id: parents[0]!, additional_parent_event_ids: parents.slice(1) },
+    resolution: { strategy: 'choose_version', conflict_group_id: crypto.randomUUID(), conflict_generation: 1,
+      resolved_event_ids: parents, selected_event_id: parents[0]! },
+    result: { operation: 'upsert', note: { ...note, content: parents[0]! } } })
+  await expect(feed()).resolves.toStrictEqual({ notifications: [] })
+  rows[3]!.object.ciphertext[0]! ^= 1
+  await expect(feed()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  rows[3]!.object.ciphertext[0]! ^= 1
+  await add({ version: 1, mutation: 'update', note, header: { ...header, event_id: crypto.randomUUID(),
+    operation: 'upsert', revision: 4, parent_event_id: crypto.randomUUID(), deleted_at: null } })
+  await expect(feed()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
 })

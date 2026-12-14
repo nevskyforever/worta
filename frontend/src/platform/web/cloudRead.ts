@@ -10,7 +10,7 @@ import type { BrowserProjectProgress } from './progressApply'
 import { gameActionId } from '@/cloud/gameProjectTransition'
 import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, ProjectGameEvent } from '@/cloud/gameCodec'
-import { appendInitialDesktopNote, appendWebMaterial, emptyMaterials, resourceDates, type WebMaterials } from './webMaterials'
+import { appendInitialDesktopNote, appendWebMaterial, emptyMaterials, resourceDates, type NotificationNoteHistory, type WebMaterials } from './webMaterials'
 import { appendWebStage, type WebStructure } from './webStructure'
 import { readSyncState } from './syncState'
 import { encryptedSyncV3Api, isAccountItem, parseV3Pull } from '@/api/encryptedSyncV3'
@@ -166,6 +166,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       return row.initial_event_count === 1 && row.initial_max_server_sequence === firstSequences.get(id)
     }
     const materials = new Map<string, WebMaterials>()
+    const noteHistories = notificationOnly ? new Map<string, NotificationNoteHistory>() : undefined
     const structures = new Map<string, WebStructure>()
     const updates = new Map<string, string>()
     const firstSequences = new Map<string, number>()
@@ -253,7 +254,8 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               } else {
                 if (!['document', 'map', 'note'].includes(e.entity_type)) fail('unsupported_history_family')
                 const view = materials.get(e.project_id) ?? emptyMaterials()
-                await appendWebMaterial(amk, view, metadata.header, structures.get(e.project_id), e, item.object)
+                await appendWebMaterial(amk, view, metadata.header, structures.get(e.project_id), e, item.object,
+                  noteHistories?.get(e.project_id))
                 materials.set(e.project_id, view)
               }
               check()
@@ -276,6 +278,11 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
             heads.add(h.event_id)
             tips.set(e.project_id, heads)
             history.push(event); histories.set(e.project_id, history)
+            if (noteHistories && event.metadata) {
+              const proof = noteHistories.get(e.project_id) ?? { metadataIds: new Set<string>(), notes: new Map() }
+              proof.metadataIds.add(h.event_id)
+              noteHistories.set(e.project_id, proof)
+            }
             if (!firstSequences.has(e.project_id)) firstSequences.set(e.project_id, e.server_sequence)
             ids.add(e.event_id); cursor = e.server_sequence
           }
