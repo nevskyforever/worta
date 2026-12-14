@@ -1,7 +1,6 @@
 import { desktopNotifications } from '@/cloud/desktopNotifications'
 import { useNotificationsStore } from '@/stores/notifications'
 import { phaseCode, phaseJournal, startCycle, reportStage, syncActivity } from '@/cloud/syncActivity'
-import { desktopSession } from '@/auth/desktopSession'
 import type { CoverAuthorityStatus } from '@/cloud/projectMetadataMigrationRuntime'
 import type {ProgressAuthorityView,ProgressDecision} from '@/cloud/progressSyncRuntime'
 import type {GameAuthorityView,GameDecision,GameCompensation} from '@/cloud/gameSyncRuntime'
@@ -104,7 +103,7 @@ export interface CloudSessionRuntime {
   beginCryptoProvisioning(encryptionPassword: string): Promise<PendingAccountCryptoProvisioning>
   submitCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord>
   reconcileCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord | null>
-  unlock(passphrase: string): Promise<NoteSyncRuntimeUnlockResult>
+  unlock(passphrase: string, trust?: 'save' | 'restore'): Promise<NoteSyncRuntimeUnlockResult>
   syncPreferences?(signal: AbortSignal, choice?: 'local' | 'server'): Promise<boolean>
   projectCapacity?(): Promise<{ used: number; limit: number }>
   reconcileProjects(): Promise<CloudRegistryReconciliation>
@@ -207,6 +206,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   let recoveryGeneration = 0
   let noteListener: Promise<() => void> | null = null
   const pendingNoteProjects = new Set<string>()
+  const rememberedLogin = ref(false)
   const readyNoteProjects = new Set<string>()
   let noteFlight: { readonly epoch: number, readonly promise: Promise<void> } | null = null
 
@@ -276,6 +276,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     incompleteSync.value = false
     failedPhase.value = ''
     canAdminister.value = false
+    rememberedLogin.value = false
     username.value = null
     hasProvisionedKey.value = false
     errorMessage.value = null
@@ -372,7 +373,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     }
     if (status.value === 'unavailable') {
       status.value = 'logged_out'
-      if (runtime.restoreDesktop && desktopSession.enabled()) void login('', '', false, true).catch(() => undefined)
+      if (runtime.restoreDesktop) void login('', '', false, true).catch(() => undefined)
     }
   }
 
@@ -397,11 +398,21 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       if (!result) return
       if (!current(epoch)) return
       canAdminister.value = result.context.canAdminister === true
+      rememberedLogin.value = restoring || remember
       username.value = result.context.username
       const record = await activeRuntime.cryptoRecord()
       if (!current(epoch)) return
       hasProvisionedKey.value = record.provisioned
       status.value = record.provisioned ? 'key_locked' : 'provisioning'
+      if (restoring && record.provisioned) {
+        try { await unlock('', 'restore') } catch (error) {
+          // A missing or replaced device key leaves the authenticated login intact.
+          if (current(epoch) && status.value === 'key_locked'
+            && (error === 'session_storage_unavailable' || (error instanceof Error && error.message === 'device_locked'))) {
+            errorMessage.value = null
+          }
+        }
+      }
     } catch (error) {
       setFailure(error, epoch)
       if (current(epoch) && !authenticated.value) status.value = 'logged_out'
@@ -597,7 +608,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     return promise
   }
 
-  function unlock(encryptionPassword: string): Promise<void> {
+  function unlock(encryptionPassword: string, trust?: 'save' | 'restore'): Promise<void> {
     const epoch = lifecycleEpoch
     if (unlockFlight?.epoch === epoch) return unlockFlight.promise
     if (unlocked) return Promise.resolve()
@@ -605,7 +616,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     errorMessage.value = null
     let promise!: Promise<void>
     promise = (async () => { try {
-      const result = await diagnostics.run('encryption', 'unlock', () => requireRuntime().unlock(encryptionPassword))
+      const result = await diagnostics.run('encryption', 'unlock', () => trust && rememberedLogin.value
+        ? requireRuntime().unlock(encryptionPassword, trust) : requireRuntime().unlock(encryptionPassword))
       if (!current(epoch)) return
       await applyRegistry(result.registry, epoch)
       if (!current(epoch)) return
@@ -1408,7 +1420,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     coverAuthority,inspectCover,beginCover,coverPreview,syncSavedCover,
     metadataTransportMode, metadataAuthority, structuralAuthority, inspectStructure, beginStructure, decideStructure,
     projectBootstrapEnabled, projectCapacity, registryRequests, preferenceState, syncPreferences,
-    initialize, login, prepareProvisioning, submitProvisioning, reconcileProvisioning,
+    rememberedLogin, initialize, login, prepareProvisioning, submitProvisioning, reconcileProvisioning,
     cancelProvisioning, unlock, refreshProjects, prepareProjectConnection,
     bootstrapProject, importProject, resumeProject, pauseProject,
     progressAuthority,inspectProgress,beginProgress,chooseProgressHistory,removeSyncedProgress,

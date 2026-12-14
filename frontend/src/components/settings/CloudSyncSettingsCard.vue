@@ -28,7 +28,8 @@ const cloud = useCloudSessionStore()
 const locale = useLocaleStore()
 const t = locale.translate
 
-const remember = ref(false)
+const remember = ref(true)
+const trustDevice = ref(false)
 const running = computed(() => cloud.syncingAll || cloud.status === 'syncing')
 const currentProject = computed(() => {
   if (!cloud.syncingAll || !cloud.syncProgress.project) return ''
@@ -77,7 +78,7 @@ async function signIn(): Promise<void> {
   clearProjectConfirmations()
   try {
     await cloud.login(accountUsername.value, accountPassword.value, remember.value)
-    remember.value = false
+    trustDevice.value = false
   } catch (error) {
     if (error instanceof Error && error.message === 'session_storage_unavailable') {
       localError.value = t('Не удалось сохранить вход в worta. Снимите флажок и войдите снова.')
@@ -135,7 +136,8 @@ function cancelProvisioning(): void {
 async function unlock(): Promise<void> {
   if (cloud.busy || unlockPassword.value.length === 0) return
   try {
-    await cloud.unlock(unlockPassword.value)
+    await cloud.unlock(unlockPassword.value, trustDevice.value ? 'save' : undefined)
+    trustDevice.value = false
   } catch {
     // The safe store status supplies the user-facing outcome.
   } finally {
@@ -289,6 +291,9 @@ onBeforeUnmount(() => {
       <label>
         <span>{{ t('Пароль шифрования') }}</span>
         <input v-model="unlockPassword" type="password" autocomplete="off" required />
+      </label>
+      <label v-if="cloud.rememberedLogin" class="remember">
+        <input v-model="trustDevice" type="checkbox" /> {{ t('Доверять этому устройству') }}
       </label>
       <div class="cloud-sync-card__actions">
         <button class="nf-button" type="submit" :disabled="cloud.busy">

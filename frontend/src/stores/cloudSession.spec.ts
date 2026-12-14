@@ -140,6 +140,40 @@ describe('desktop cloud session owner', () => {
     })
   }
 
+  it('restores a trusted desktop without a WebView marker and starts the usual exchange', async () => {
+    const instance = runtime()
+    activeOwners(instance)
+    instance.restoreDesktop = vi.fn().mockResolvedValue({context:{username:'writer'}})
+    const connected = registry({local:[bootstrapRecord()]})
+    vi.mocked(instance.unlock).mockResolvedValue({identity:{} as never,registry:connected})
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(connected)
+    configureCloudSessionProjectLoaderForTests(async () => [{id:PROJECT,name:'Project'}])
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await vi.waitFor(() => expect(store.status).toBe('completed'))
+    expect(instance.unlock).toHaveBeenCalledExactlyOnceWith('', 'restore')
+    expect(instance.login).not.toHaveBeenCalled()
+    expect(instance.retry).toHaveBeenCalledOnce()
+    await store.dispose()
+  })
+
+  it('retains the restored account when device unlock is missing', async () => {
+    const instance = runtime()
+    instance.restoreDesktop = vi.fn().mockResolvedValue({context:{username:'writer'}})
+    vi.mocked(instance.unlock).mockRejectedValueOnce(new Error('device_locked'))
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await vi.waitFor(() => expect(store.status).toBe('key_locked'))
+    expect(store.username).toBe('writer')
+    expect(store.errorMessage).toBeNull()
+    expect(instance.retry).not.toHaveBeenCalled()
+    await store.unlock('secret','save')
+    expect(instance.unlock).toHaveBeenLastCalledWith('secret','save')
+    await store.dispose()
+  })
+
   it('runs the same full exchange on unlock and manual sync, including capture and confirmation', async () => {
     const instance = runtime()
     activeOwners(instance)

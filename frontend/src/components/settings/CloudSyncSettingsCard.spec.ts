@@ -276,6 +276,13 @@ it('shows only project and phase during sync, and sends remember consent', async
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(instance.login).toHaveBeenCalledWith('normal-user', 'account-password', true)
+  expect(wrapper.get('.remember').text()).toContain('Доверять этому устройству')
+  expect(wrapper.get<HTMLInputElement>('.remember input').element.checked).toBe(false)
+  await wrapper.get('.remember input').setValue(true)
+  await wrapper.get('input[type=password]').setValue('encryption-password')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(instance.unlock).toHaveBeenCalledWith('encryption-password', 'save')
   cloud.syncingAll = true
   cloud.syncProgress = { projectName:'Роман', project:1, count:3, phase:'Карты', step:5, total:25 }
   await flushPromises()

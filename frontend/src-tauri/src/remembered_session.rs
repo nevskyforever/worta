@@ -125,7 +125,7 @@ impl Vault {
         let parent = self.root.parent().ok_or(())?;
         if action != "save" && !self.root.try_exists().map_err(|_| ())? {
             return match action {
-                "load" | "clear" => Ok(None),
+                "load" | "clear" | "load_key" | "forget_key" => Ok(None),
                 _ => Err(()),
             };
         }
@@ -133,20 +133,54 @@ impl Vault {
         private_dir(parent)?;
         private_dir(&self.root)?;
         let key_path = self.root.join("device.key");
-        let record = self.root.join("session.enc");
+        let unlock = self.root.join("unlock.enc");
+        if action == "forget_key" {
+            return remove(&unlock).map(|_| None);
+        }
+        let session = self.root.join("session.enc");
+        let (action, record, scope, data) = match action {
+            "save_key" | "load_key" => {
+                let (context, secret) = data.split_at_checked(64).ok_or(())?;
+                if !context.bytes().all(|b| b.is_ascii_hexdigit()) || !session.is_file() {
+                    return Err(());
+                }
+                let op = if action == "save_key" { "save" } else { "load" };
+                (
+                    op,
+                    &unlock,
+                    format!("{}/unlock/{context}", self.scope),
+                    secret,
+                )
+            }
+            _ => (action, &session, self.scope.clone(), data),
+        };
+        let check = |value: &str| {
+            if record == &session {
+                validate(value)
+            } else if value.len() == 43
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                Ok(())
+            } else {
+                Err(())
+            }
+        };
         if action == "clear" {
-            let erased = remove(&record);
+            let erased = remove(record);
+            let forgotten = remove(&unlock);
             remove(&key_path)?;
-            return erased.map(|_| None);
+            return erased.and(forgotten).map(|_| None);
         }
         let mut bytes = match action {
-            "load" => match read(&record, MAX_RECORD)? {
+            "load" => match read(record, MAX_RECORD)? {
                 Some(v) if v.len() > 28 => v,
                 None => return Ok(None),
                 _ => return Err(()),
             },
             "save" if data.len() <= MAX_RECORD - 28 => {
-                validate(data)?;
+                check(data)?;
                 Zeroizing::new(data.as_bytes().to_vec())
             }
             _ => return Err(()),
@@ -162,7 +196,7 @@ impl Vault {
             None => return Err(()),
         };
         let cipher = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).map_err(|_| ())?);
-        let aad = Aad::from(self.scope.as_bytes());
+        let aad = Aad::from(scope.as_bytes());
         if action == "save" {
             let mut iv = [0; 12];
             getrandom::fill(&mut iv).map_err(|_| ())?;
@@ -170,14 +204,14 @@ impl Vault {
                 .seal_in_place_separate_tag(Nonce::assume_unique_for_key(iv), aad, &mut bytes)
                 .map_err(|_| ())?;
             let sealed = [&iv[..], &bytes[..], tag.as_ref()].concat();
-            write(&record, &sealed, true)?;
+            write(record, &sealed, true)?;
             Ok(None)
         } else {
             let (iv, body) = bytes.split_at_mut(12);
             let nonce = Nonce::try_assume_unique_for_key(iv).map_err(|_| ())?;
             let plain = cipher.open_in_place(nonce, aad, body).map_err(|_| ())?;
             let raw = std::str::from_utf8(plain).map_err(|_| ())?;
-            validate(raw)?;
+            check(raw)?;
             Ok(Some(raw.to_owned()))
         }
     }
@@ -233,6 +267,27 @@ mod tests {
         v.access("clear", "").unwrap();
         assert!(!v.root.join("device.key").exists() && !path.exists());
         assert_eq!(v.access("clear", ""), Ok(None));
+    }
+
+    #[test]
+    fn remembered_session_unlock_survives_rotation_but_not_lock_or_logout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || Vault::new(tmp.path().to_owned(), "app", Path::new("one"));
+        let v = open();
+        let context = "a".repeat(64);
+        let secret = "B".repeat(43);
+        let input = format!("{context}{secret}");
+        v.access("save", RAW).unwrap();
+        v.access("save_key", &input).unwrap();
+        v.access("save", &RAW.replace("only", "rotated")).unwrap();
+        assert_eq!(open().access("load_key", &context), Ok(Some(secret)));
+        assert!(v.access("load_key", &"c".repeat(64)).is_err());
+        v.access("forget_key", "").unwrap();
+        assert_eq!(open().access("load_key", &context), Ok(None));
+        assert!(open().access("load", "").unwrap().is_some());
+        v.access("save_key", &input).unwrap();
+        v.access("clear", "").unwrap();
+        assert!(!v.root.join("unlock.enc").exists());
     }
 
     #[test]

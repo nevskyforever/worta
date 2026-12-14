@@ -1,24 +1,64 @@
 import { invoke } from '@tauri-apps/api/core'
+import { decodeBase64Url, encodeBase64Url } from '@/api/base64url'
+import type { KeyEncryptionKey } from '@/crypto/types'
 
-// Only the opt-in flag lives in the WebView. The credential is profile-scoped in the encrypted worta session store.
-const marker = 'worta.desktop.remember'
+// The native profile survives WebView resets and application replacement.
+let remembered = false
+let generation = 0
+// Tauri dispatches on worker threads. Keep logout and lock ordered after
+// earlier refresh/key writes, including when a previous operation failed.
+let tail: Promise<void> = Promise.resolve()
+function access(action: string, data?: string) {
+  const operation = tail.then(() => invoke<string | null>('desktop_session',
+    data === undefined ? { action } : { action, data }))
+  tail = operation.then(() => undefined, () => undefined)
+  return operation
+}
+
 export const desktopSession = {
-  enabled() {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(marker) === '1'
-  },
+  enabled: () => remembered,
   async load(): Promise<{ userId: string; token: string } | null> {
-    if (!this.enabled()) return null
-    const raw = await invoke<string | null>('desktop_session', { action: 'load' })
-    if (!raw) { localStorage.removeItem(marker); return null }
-    return JSON.parse(raw)
+    const epoch = generation
+    const raw = await access('load')
+    if (epoch !== generation) return null
+    remembered = !!raw
+    return raw ? JSON.parse(raw) : null
   },
   async save(userId: string, token: string) {
-    await invoke('desktop_session', { action: 'save', data: JSON.stringify({ userId, token }) })
-    localStorage.setItem(marker, '1')
+    const epoch = generation
+    await access('save', JSON.stringify({ userId, token }))
+    if (epoch === generation) remembered = true
   },
   async clear() {
-    if (!this.enabled()) return
-    localStorage.removeItem(marker)
-    await invoke('desktop_session', { action: 'clear' })
+    generation++
+    remembered = false
+    await access('clear')
   },
+}
+
+export async function forgetDesktopKey() {
+  generation++
+  if (remembered) await access('forget_key')
+}
+
+export function desktopTrust(mode: 'save' | 'restore') {
+  const epoch = generation
+  function check() {
+    if (!remembered || epoch !== generation) throw new Error('device_locked')
+  }
+  return (context: string) => mode === 'restore' ? {
+    async load() {
+      check()
+      const raw = await access('load_key', context)
+      check()
+      if (!raw) throw new Error('device_locked')
+      return decodeBase64Url(raw, { expectedLength: 32 }) as KeyEncryptionKey
+    },
+  } : {
+    async save(key: KeyEncryptionKey) {
+      check()
+      await access('save_key', context + encodeBase64Url(key))
+      check()
+    },
+  }
 }

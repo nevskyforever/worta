@@ -1,4 +1,4 @@
-import { desktopSession } from '@/auth/desktopSession'
+import { desktopSession, desktopTrust, forgetDesktopKey } from '@/auth/desktopSession'
 import { syncDesktopPreferences, PreferenceConflict, type PreferenceChoice } from './desktopPreferences'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import {ProgressSyncRuntime,type ProgressAuthorityView,type ProgressDecision} from './progressSyncRuntime'
@@ -65,7 +65,7 @@ interface ProductionRunner {
 }
 
 interface RuntimeKeyManager {
-  unlockWithPassphrase(localAccountId: string, passphrase: string): Promise<AuthoritativeKeyContextLease>
+  unlockWithPassphrase(localAccountId: string, passphrase: string, device?: ReturnType<typeof desktopTrust>): Promise<AuthoritativeKeyContextLease>
   leaseForAccount(localAccountId: string): AuthoritativeKeyContextLease | null
   lock(): Promise<void>
   dispose(): Promise<void>
@@ -188,11 +188,13 @@ export class NoteSyncRuntime {
   }
 
   /** Unlocks an existing wrapped AMK without starting pull, upload, or ACK. */
-  async unlock(passphrase: string): Promise<NoteSyncRuntimeUnlockResult> {
+  async unlock(passphrase: string, trust?: 'save' | 'restore'): Promise<NoteSyncRuntimeUnlockResult> {
     this.assertNotDisposed()
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
-    const lease = await this.keys.unlockWithPassphrase(identity.local_account_id, passphrase)
+    const lease = trust
+      ? await this.keys.unlockWithPassphrase(identity.local_account_id, passphrase, desktopTrust(trust))
+      : await this.keys.unlockWithPassphrase(identity.local_account_id, passphrase)
     this.assertLease(context, identity, lease)
     return { identity, registry: await this.bootstrap.reconcile(this.bootstrapIdentity(identity)) }
   }
@@ -446,7 +448,7 @@ export class NoteSyncRuntime {
 
   async lock(): Promise<void> {
     this.assertNotDisposed()
-    await this.keys.lock()
+    await Promise.all([this.keys.lock(), forgetDesktopKey()])
   }
 
   async logout(): Promise<void> {
