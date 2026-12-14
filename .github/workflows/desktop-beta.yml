@@ -13,6 +13,8 @@ concurrency:
 
 jobs:
   verify:
+    outputs:
+      baseline: ${{ steps.space.outputs.baseline }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -41,6 +43,12 @@ jobs:
           npm ci
           npm run typecheck
           npm test -- src/cloud/ src/stores/cloudSession.spec.ts src/pages/ProjectsPage.spec.ts src/components/settings/
+
+      - name: Check hosting capacity
+        id: space
+        env:
+          SSH_UPLOAD_PRIVATE_KEY: ${{ secrets.SSH_UPLOAD_PRIVATE_KEY }}
+        run: bash scripts/desktop-beta-host.sh before
 
   package:
     needs: verify
@@ -141,9 +149,25 @@ jobs:
           fs.writeFileSync('beta-output/SOURCE', process.env.GITHUB_SHA + '\n')
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, name + ' · ' + hash + '\n')
           JS
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - name: Upload verified installer to private hosting staging directory
+        working-directory: .
+        shell: bash
+        env:
+          SSH_UPLOAD_PRIVATE_KEY: ${{ secrets.SSH_UPLOAD_PRIVATE_KEY }}
+        run: bash scripts/desktop-beta-host.sh upload
+
+  publish:
+    needs: [verify, package]
+    if: always() && needs.verify.result == 'success' && github.ref == 'refs/heads/6.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: worta-6.0.0-beta.1-${{ matrix.platform }}-${{ github.sha }}
-          path: frontend/beta-output/
-          if-no-files-found: error
-          retention-days: 14
+          persist-credentials: false
+      - name: Verify public downloads and activate beta buttons
+        env:
+          SSH_UPLOAD_PRIVATE_KEY: ${{ secrets.SSH_UPLOAD_PRIVATE_KEY }}
+          BASELINE: ${{ needs.verify.outputs.baseline }}
+          BUILD_RESULT: ${{ needs.package.result }}
+        run: bash scripts/desktop-beta-host.sh finish

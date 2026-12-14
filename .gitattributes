@@ -1,1 +1,4 @@
 *.bat text eol=crlf
+
+scripts/desktop-beta-host.sh text eol=lf
+scripts/upload-release.sh text eol=lf
