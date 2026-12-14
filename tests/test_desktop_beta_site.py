@@ -35,6 +35,7 @@ def test_complete_beta_and_rollback(site, capsys):
     assert index.read_text() == PAGE
     publish(root, RELEASE, 'activate')
     page = index.read_text()
+    assert 'Запущено бета-тестирование веб-версии и облачной синхронизации по специальным приглашениям.' in page
     assert page.startswith('<div>stable</div>') and page.endswith('<footer>footer</footer>')
     for suffix in INSTALLERS:
         assert f'href="/app/beta/{RELEASE}/{PREFIX}{suffix}"' in page

@@ -31,7 +31,7 @@ def render(page: str, release: str) -> str:
         for suffix, platform in INSTALLERS.items()
     ]
     return before + '\n' + '\n'.join([
-        '          <p>Установщики доступны всем. Для облачной синхронизации нужен аккаунт по приглашению.</p>',
+        '          <p>Запущено бета-тестирование веб-версии и облачной синхронизации по специальным приглашениям.</p>',
         '        </div>', '        ' + grid, *buttons, '        ',
     ]) + after[end:]
 
