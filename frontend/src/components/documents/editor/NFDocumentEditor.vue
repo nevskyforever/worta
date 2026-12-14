@@ -4,6 +4,8 @@ import { EditorContent, useEditor } from '@tiptap/vue-3'
 import type { Editor } from '@tiptap/core'
 import type { TiptapDocument } from '@/types/documents'
 import { createDocumentEditorExtensions } from './editorExtensions'
+import type { SupportedLanguage } from '@/types/api'
+import { useWritingKeyboard } from './useWritingKeyboard'
 import NFEditorToolbar from './NFEditorToolbar.vue'
 import { calculateEditorPageGeometry, TYPEWRITER_RATIO } from './editorGeometry'
 
@@ -14,6 +16,7 @@ const props = defineProps<{
   typewriterMode?: boolean
   readOnly?: boolean
   cloud?: boolean
+  language?: SupportedLanguage
 }>()
 const emit = defineEmits<{
   update: [content: TiptapDocument]
@@ -83,6 +86,10 @@ function updateLayoutMetrics(): void {
   }
   if (contentLayer.value) contentHeight.value = Math.max(1, contentLayer.value.scrollHeight)
 }
+
+const { bottom, inset } = props.cloud && !props.readOnly
+  ? useWritingKeyboard(editor, viewport)
+  : { bottom: ref(null), inset: ref(0) }
 
 function caretOffsetFromTarget(): number | null {
   const instance = editor.value
@@ -189,8 +196,11 @@ defineExpose({ focus, getEditor, getJSON, getScrollContainer, getSelection, setC
 
 <template>
   <section class="nf-document-editor">
-    <NFEditorToolbar v-if="editor && !readOnly" :editor="editor" :translate="translate" />
-    <div ref="viewport" class="nf-document-editor__viewport">
+    <Teleport v-if="editor && !readOnly" to="body" :disabled="bottom === null">
+      <NFEditorToolbar :editor="editor" :translate="translate" :language="language" :bottom="bottom" />
+    </Teleport>
+    <div ref="viewport" class="nf-document-editor__viewport"
+      :style="inset ? { paddingBottom: inset + 'px', scrollPaddingBottom: inset + 'px' } : undefined">
       <div class="nf-document-editor__page" :style="pageStyle" @click.self="cloud && !readOnly && editor?.commands.focus('end')">
         <div ref="contentLayer" class="nf-document-editor__content-layer" :style="contentLayerStyle">
           <EditorContent v-if="editor" :editor="editor" class="nf-document-editor__content" />

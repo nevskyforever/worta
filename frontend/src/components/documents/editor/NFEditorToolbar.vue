@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { SupportedLanguage } from '@/types/api'
+import { insertWritingSymbol } from './mobileWriting'
 import type { Editor } from '@tiptap/core'
 import {
   AlignCenterOutlined,
@@ -38,8 +40,27 @@ import {
 
 const props = defineProps<{
   editor: Editor
+  bottom?: number | null
+  language?: SupportedLanguage
   translate?: (source: string) => string
 }>()
+
+const mobile = computed(() => props.bottom != null)
+const expanded = ref(false)
+watch(mobile, () => { expanded.value = false })
+const symbols = [
+  { key: 'tab', icon: '⇥' },
+  { key: 'dash', icon: '—' },
+  { key: 'quotes', icon: '«»' },
+] as const
+const labels = {
+  ru: ['Табуляция', 'Длинное тире', 'Кавычки-ёлочки'],
+  en: ['Tab', 'Em dash', 'Angle quotes'],
+  es: ['Tabulación', 'Raya', 'Comillas angulares'],
+  de: ['Tabulator', 'Geviertstrich', 'Guillemets'],
+  fr: ['Tabulation', 'Tiret cadratin', 'Guillemets'],
+  pt_BR: ['Tabulação', 'Travessão', 'Aspas angulares'],
+} satisfies Record<SupportedLanguage, string[]>
 
 const revision = ref(0)
 const t = (source: string) => props.translate?.(source) ?? source
@@ -105,7 +126,14 @@ function isAlignmentActive(alignment: EditorAlignment): boolean {
 </script>
 
 <template>
-  <div class="nf-editor-toolbar" role="toolbar" :aria-label="t('Панель форматирования')">
+  <div class="nf-editor-toolbar" :class="{ 'writing-keyboard': mobile, compact: mobile && !expanded }"
+    :style="mobile ? { bottom: bottom + 'px' } : undefined" role="toolbar" :aria-label="t('Панель форматирования')">
+    <div v-if="mobile" class="writing-symbols" @pointerdown.prevent>
+      <button v-for="(symbol, index) in symbols" :key="symbol.key" type="button"
+        :aria-label="labels[language ?? 'ru'][index]" @click="insertWritingSymbol(editor, symbol.key)">
+        {{ symbol.icon }}
+      </button>
+    </div>
     <div class="nf-editor-toolbar__group nf-editor-toolbar__group--selects">
       <label>
         <span class="nf-editor-toolbar__sr-only">{{ t('Шрифт') }}</span>
@@ -130,12 +158,12 @@ function isAlignmentActive(alignment: EditorAlignment): boolean {
       </label>
     </div>
 
-    <div class="nf-editor-toolbar__group">
+    <div class="nf-editor-toolbar__group history">
       <button type="button" :title="t('Отменить')" :aria-label="t('Отменить')" :disabled="!canUndo" @mousedown.prevent @click="editor.chain().focus().undo().run()"><UndoOutlined class="nf-editor-toolbar__icon" /></button>
       <button type="button" :title="t('Повторить')" :aria-label="t('Повторить')" :disabled="!canRedo" @mousedown.prevent @click="editor.chain().focus().redo().run()"><RedoOutlined class="nf-editor-toolbar__icon" /></button>
     </div>
 
-    <div class="nf-editor-toolbar__group">
+    <div class="nf-editor-toolbar__group marks">
       <button type="button" :title="t('Полужирный')" :aria-label="t('Полужирный')" :aria-pressed="isActive('bold')" :class="{ 'is-active': isActive('bold') }" @mousedown.prevent @click="editor.chain().focus().toggleBold().run()"><BoldOutlined class="nf-editor-toolbar__icon" /></button>
       <button type="button" :title="t('Курсив')" :aria-label="t('Курсив')" :aria-pressed="isActive('italic')" :class="{ 'is-active': isActive('italic') }" @mousedown.prevent @click="editor.chain().focus().toggleItalic().run()"><ItalicOutlined class="nf-editor-toolbar__icon" /></button>
       <button type="button" :title="t('Подчёркнутый')" :aria-label="t('Подчёркнутый')" :aria-pressed="isActive('underline')" :class="{ 'is-active': isActive('underline') }" @mousedown.prevent @click="editor.chain().focus().toggleUnderline().run()"><UnderlineOutlined class="nf-editor-toolbar__icon" /></button>
@@ -164,7 +192,7 @@ function isAlignmentActive(alignment: EditorAlignment): boolean {
       <datalist id="nf-editor-highlight-colors"><option v-for="color in EDITOR_HIGHLIGHT_COLORS" :key="color" :value="color" /></datalist>
     </div>
 
-    <div class="nf-editor-toolbar__group">
+    <div class="nf-editor-toolbar__group lists">
       <label>
         <span class="nf-editor-toolbar__sr-only">{{ t('Стиль абзаца') }}</span>
         <select :value="block" :title="t('Стиль абзаца')" :aria-label="t('Стиль абзаца')" @change="setCurrentBlock">
@@ -177,7 +205,7 @@ function isAlignmentActive(alignment: EditorAlignment): boolean {
       <button type="button" :title="t('Нумерованный список')" :aria-label="t('Нумерованный список')" :aria-pressed="isActive('orderedList')" :class="{ 'is-active': isActive('orderedList') }" @mousedown.prevent @click="editor.chain().focus().toggleOrderedList().run()"><OrderedListOutlined class="nf-editor-toolbar__icon" /></button>
     </div>
 
-    <div class="nf-editor-toolbar__group">
+    <div class="nf-editor-toolbar__group alignments">
       <button v-for="alignment in alignmentControls" :key="alignment.value" type="button" :title="t(alignment.label)" :aria-label="t(alignment.label)" :aria-pressed="isAlignmentActive(alignment.value)" :class="{ 'is-active': isAlignmentActive(alignment.value) }" @mousedown.prevent @click="setAlignment(alignment.value)"><component :is="alignment.icon" class="nf-editor-toolbar__icon" /></button>
     </div>
 
@@ -188,6 +216,8 @@ function isAlignmentActive(alignment: EditorAlignment): boolean {
       <button type="button" :title="t('Горизонтальная линия')" :aria-label="t('Горизонтальная линия')" @mousedown.prevent @click="editor.chain().focus().setHorizontalRule().run()"><MinusOutlined class="nf-editor-toolbar__icon" /></button>
       <button type="button" :title="t('Очистить форматирование')" :aria-label="t('Очистить форматирование')" @mousedown.prevent @click="clearFormatting(editor)"><ClearOutlined class="nf-editor-toolbar__icon" /></button>
     </div>
+    <button v-if="mobile" type="button" class="more" :aria-label="t('Ещё')" :aria-expanded="expanded"
+      @pointerdown.prevent @click="expanded = !expanded">{{ expanded ? '×' : '•••' }}</button>
   </div>
 </template>
 
@@ -239,5 +269,40 @@ function isAlignmentActive(alignment: EditorAlignment): boolean {
 @media (max-width: 44rem) {
   .nf-editor-toolbar { padding-inline: .2rem; }
   .nf-editor-toolbar__group { padding-inline: .2rem; }
+}
+.writing-keyboard {
+  position: fixed;
+  inset-inline: 0;
+  z-index: 1100;
+  height: 50px;
+  padding: 3px;
+  border-top: 1px solid var(--nf-color-border);
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.writing-keyboard button { height: 42px; min-width: 40px; font-size: 1rem; }
+.writing-keyboard .writing-symbols, .writing-keyboard .more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: sticky;
+  z-index: 1;
+  background: var(--nf-color-surface);
+}
+.writing-symbols { left: 0; gap: 2px; padding-right: 3px; }
+.writing-symbols button { color: var(--nf-color-accent); background: var(--nf-color-primary-soft); font-size: 1.25rem; }
+.more { right: 0; }
+.compact .nf-editor-toolbar__group { display: none; }
+.compact .marks, .compact .history { display: contents; }
+.compact .history button { order: 2; }
+.compact .more { order: 4; }
+.compact .marks button:last-child { display: none; }
+.compact button { flex: 1 1 0; min-width: 0; }
+.compact .writing-symbols { flex: 3 1 0; }
+@media (min-width: 640px) {
+  .compact .marks button:last-child { display: inline-grid; }
+  .compact .alignments, .compact .lists { display: contents; }
+  .compact .lists label { display: none; }
+  .compact .alignments button, .compact .lists button { order: 3; }
 }
 </style>

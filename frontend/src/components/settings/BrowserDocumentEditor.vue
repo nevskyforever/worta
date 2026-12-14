@@ -182,7 +182,7 @@ onBeforeUnmount(() => {
     <template #actions>
       <button v-if="failed && changed && !remote" class="nf-button" type="button" @click="flush">{{ t('Повторить') }}</button>
     </template>
-    <NFDocumentEditor ref="editor" cloud class="document-editor-view__custom-editor" :initial-content="content"
+    <NFDocumentEditor ref="editor" cloud :language="locale.language" class="document-editor-view__custom-editor" :initial-content="content"
       :translate="t" :zoom="zoom" :typewriter-mode="typewriter" @update="update" />
   </DocumentEditorFrame>
 </template>
