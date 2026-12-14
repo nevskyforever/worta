@@ -25,8 +25,18 @@ export function bundledLanguages(): LanguageOption[] {
   return languages.map((language) => ({ ...language }))
 }
 
+const loginErrors: Record<SupportedLanguage, string> = {
+  ru: 'Неверный логин, адрес электронной почты или пароль.',
+  en: 'Incorrect username, email address, or password.',
+  es: 'El nombre de usuario, el correo electrónico o la contraseña son incorrectos.',
+  de: 'Benutzername, E-Mail-Adresse oder Passwort ist falsch.',
+  fr: 'Identifiant, adresse e-mail ou mot de passe incorrect.',
+  pt_BR: 'Nome de usuário, e-mail ou senha incorretos.',
+}
+
 export async function bundledLocale(language: SupportedLanguage): Promise<LocaleCatalog> {
-  return await localeCatalogs[`../i18n/generated/locales/${language}.json`]?.() ?? {}
+  const catalog = await localeCatalogs[`../i18n/generated/locales/${language}.json`]?.() ?? {}
+  return { ...catalog, [loginErrors.ru]: loginErrors[language] }
 }
 
 export async function bundledHelp(language: SupportedLanguage): Promise<HelpSection[]> {

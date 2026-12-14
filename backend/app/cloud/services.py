@@ -1624,7 +1624,7 @@ class AuthenticationService:
         return user.status == 'active' and session.revoked_at is None and session.expires_at > now
 
     def login(self, session: Session, *, username: str, password: str, admin_mode: bool = False) -> IssuedTokens:
-        user = self._users.get_by_normalized_username(session, username)
+        user = self._users.get_for_login(session, username)
         if user is None:
             self._passwords.verify_dummy(password)
             raise AuthenticationError()

@@ -337,7 +337,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     }, delay)
   }
 
-  function setFailure(error: unknown, epoch = lifecycleEpoch): void {
+  function setFailure(error: unknown, epoch = lifecycleEpoch, signingIn = false): void {
     if (!current(epoch)) return
     errorMessage.value = safeErrorMessage(error)
     errorCode.value = technicalCode(error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown_error')
@@ -347,6 +347,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       stopRecovery()
       clearPending()
       resetVisibleSession()
+      if (signingIn && error instanceof ApiError && error.code === 'invalid_credentials') {
+        errorMessage.value = 'Неверный логин, адрес электронной почты или пароль.'
+      }
       busy.value = false
       status.value = 'logged_out'
       return
@@ -414,7 +417,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
       }
     } catch (error) {
-      setFailure(error, epoch)
+      setFailure(error, epoch, !restoring)
       if (current(epoch) && !authenticated.value) status.value = 'logged_out'
       throw error
     } finally {

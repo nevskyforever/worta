@@ -790,7 +790,9 @@ async function signIn(): Promise<void> {
       return
     }
     if (cause instanceof ApiError && cause.code === 'legal_document_version_changed') legalConfirmed.value = {}
-    error.value = safeError(cause, 'login')
+    error.value = cause instanceof ApiError && cause.status === 401 && cause.code === 'invalid_credentials'
+      ? t('Неверный логин, адрес электронной почты или пароль.')
+      : safeError(cause, 'login')
   } finally {
     refresh()
     busy.value = false

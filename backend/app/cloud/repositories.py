@@ -33,6 +33,13 @@ class UserRepository:
     def get_by_normalized_username(self, session: Session, username: str) -> User | None:
         return session.scalar(select(User).where(User.username_normalized == normalize_username(username)))
 
+    def get_for_login(self, session: Session, identifier: str) -> User | None:
+        # Preserve existing logins even if another account uses that name as its email.
+        by_name = User.username_normalized == normalize_username(identifier)
+        return session.scalar(select(User).where(
+            or_(by_name, User.email_normalized == normalize_email(identifier))
+        ).order_by(by_name.desc()).limit(1))
+
     def get_by_id(self, session: Session, user_id: object) -> User | None:
         return session.get(User, user_id)
 

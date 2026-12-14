@@ -538,3 +538,37 @@ def test_browser_session_cookie_rotation_and_logout(cloud_client):
     assert client.post('/api/v1/auth/logout', headers={'Authorization': f'Bearer {token}'}).status_code == 204
     assert client.post(base + 'restore', headers=headers).status_code == 401
     assert 'Max-Age=0' in client.post(base + 'forget', headers=headers).headers['set-cookie']
+
+
+def test_login_by_email_browser_and_desktop(cloud_client):
+    client, engine = cloud_client
+    email = 'arthur@' + 'a' * 60 + '.' + 'b' * 60 + '.test'
+    user_id = create_user(engine, email=email)
+    identifier = '  ' + email.upper() + '  '
+    tokens = login(client, identifier)
+    assert tokens.status_code == 200
+    me = client.get('/api/v1/account/me', headers={'Authorization': 'Bearer ' + tokens.json()['access_token']})
+    assert me.json()['id'] == str(user_id)
+    headers = {'x-worta-browser': '1', 'sec-fetch-site': 'same-origin'}
+    response = client.post('/api/v1/auth/browser/login', headers=headers,
+                           json={'username': identifier, 'password': 'correct horse battery staple'})
+    assert response.status_code == 200
+    assert '__Host-worta-session' in response.cookies
+    wrong = login(client, email, 'wrong')
+    assert wrong.status_code == 401
+    assert wrong.json()['detail']['code'] == 'invalid_credentials'
+    assert wrong.json() == login(client, 'unknown@example.test').json()
+    assert wrong.json() == client.post('/api/v1/auth/browser/login', headers=headers,
+                                        json={'username': email, 'password': 'wrong'}).json()
+
+
+def test_existing_username_takes_precedence_over_another_accounts_email(cloud_client):
+    client, engine = cloud_client
+    create_user(engine)
+    owner = create_user(engine, username='arthur@example.test', email='other@example.test',
+                        password='different password for this account')
+    assert login(client, 'arthur@example.test').status_code == 401
+    tokens = login(client, 'arthur@example.test', 'different password for this account')
+    me = client.get('/api/v1/account/me', headers={'Authorization': 'Bearer ' + tokens.json()['access_token']})
+    assert me.json()['id'] == str(owner)
+    assert login(client, 'Arthur').status_code == 200

@@ -140,6 +140,18 @@ describe('desktop cloud session owner', () => {
     })
   }
 
+  it('keeps the login error visible after clearing a rejected desktop session', async () => {
+    const instance = runtime()
+    vi.mocked(instance.login).mockRejectedValue(new ApiError(401, 'invalid_credentials', 'Invalid credentials.'))
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await expect(store.login('writer@example.test', 'wrong')).rejects.toBeInstanceOf(ApiError)
+    expect(store.status).toBe('logged_out')
+    expect(store.errorMessage).toBe('Неверный логин, адрес электронной почты или пароль.')
+    await store.dispose()
+  })
+
   it('restores a trusted desktop without a WebView marker and starts the usual exchange', async () => {
     const instance = runtime()
     activeOwners(instance)

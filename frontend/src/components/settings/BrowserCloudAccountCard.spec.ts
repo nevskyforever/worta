@@ -1,3 +1,4 @@
+import { ApiError } from '@/api/client'
 import { createPinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -168,5 +169,19 @@ it('offers keyboard submission only when unlocked, preserves a failed name, and 
   await wrapper.get('[data-testid="cloud-account-lock"]').trigger('click')
   await flushPromises()
   expect(wrapper.find('[data-testid="cloud-project-create"]').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+it('reports incorrect credentials instead of session expiry when signing in by email', async () => {
+  fixture.login.mockImplementationOnce(() => { throw new ApiError(401, 'invalid_credentials', 'Invalid credentials.') })
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [pinia] } })
+  await wrapper.get('input[autocomplete="username"]').setValue('one@example.test')
+  await wrapper.get('input[autocomplete="current-password"]').setValue('wrong')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Неверный логин, адрес электронной почты или пароль.')
+  expect(wrapper.text()).not.toContain('Сеанс аккаунта истёк')
   wrapper.unmount()
 })
