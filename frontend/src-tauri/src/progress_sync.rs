@@ -1754,6 +1754,7 @@ mod tests {
             selected_event_id: added.header.event_id.clone(), operation: "tombstone".into(),
             target_entry_id: Some(added.entries[0].entry_id.clone()), rebased_from: vec![], corrected_delta: None };
         let id = decide(&mut db, &scope(), &decision, NOW).unwrap();
+        assert!(crate::sync_work::families(&db, A, false).unwrap().iter().any(|kind| kind == "progress"));
         let deletion = event(&db, A, "P1", "project", &id).unwrap();
         // Simulate an unexpected local mutation after the decision was queued.
         db.execute_batch("DROP TRIGGER projects_progress_projection_guard").unwrap();

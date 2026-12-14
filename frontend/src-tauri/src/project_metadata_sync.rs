@@ -1836,12 +1836,17 @@ mod tests {
     #[test]
     fn project_metadata_lost_upload_response_self_echo_is_durable_and_ack_safe() {
         let (mut db, path) = database();
+        assert!(crate::sync_work::families(&db, ACCOUNT, false).unwrap().is_empty());
+        assert!(crate::sync_work::families(&db, ACCOUNT, true).unwrap().is_empty());
         let candidate = capture_legacy_candidate(&mut db, ACCOUNT, "project", NOW).unwrap();
         let id = prepare_metadata_genesis(&mut db, ACCOUNT, &candidate, NOW).unwrap();
         assert_eq!(unsealed_genesis(&db, ACCOUNT, DEVICE).unwrap().len(), 1);
         commit_sealed_genesis(&mut db, ACCOUNT, DEVICE, &id, &[0; 24], &[1; 32]).unwrap();
         assert_eq!(sealed_genesis(&db, ACCOUNT, DEVICE).unwrap().len(), 1);
+        assert_eq!(crate::sync_work::families(&db, ACCOUNT, false).unwrap(), ["project_metadata"]);
+        assert!(crate::sync_work::families(&db, "other", false).unwrap().is_empty());
         inbox_for_sealed(&db, &id, DEVICE, 1);
+        assert_eq!(crate::sync_work::families(&db, ACCOUNT, true).unwrap(), ["project_metadata"]);
         db.execute(
             "UPDATE cloud_sync_state SET pull_cursor=1 WHERE account_id=?1",
             [ACCOUNT],
@@ -1895,6 +1900,8 @@ mod tests {
             ),
             Err(MetadataError::Scope)
         ));
+        assert!(crate::sync_work::families(&reopened, ACCOUNT, false).unwrap().is_empty());
+        assert!(crate::sync_work::families(&reopened, ACCOUNT, true).unwrap().is_empty());
         assert_eq!(ack_candidate(&mut reopened), 1);
         assert!(received_metadata(&reopened, ACCOUNT, 8, 0)
             .unwrap()

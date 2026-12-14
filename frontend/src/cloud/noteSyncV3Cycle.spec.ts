@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
 import { ApiError } from '@/api/client'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
-import { NoteSyncV3Cycle } from './noteSyncV3Cycle'
+import { NoteSyncV3Cycle, type SyncWorkReader } from './noteSyncV3Cycle'
 
 const USER = '123e4567-e89b-42d3-a456-426614174099'
 const DEVICE = '123e4567-e89b-42d3-a456-426614174003'
 const PAGE = { committed_cursor: 1, new_events: 1, replayed_events: 0, has_more: false }
 
-async function setup(structuralEnabled = false, accountEnabled = false, contentEnabled = false, mapEnabled = false, documentEnabled = false, actionsEnabled = false, contentWriters = false) {
+async function setup(structuralEnabled = false, accountEnabled = false, contentEnabled = false, mapEnabled = false, documentEnabled = false, actionsEnabled = false, contentWriters = false, work?: SyncWorkReader) {
   const auth = new NormalUserAuthRuntime({
     login: vi.fn().mockResolvedValue({ access_token: 'token', refresh_token: 'refresh', access_expires_in: 60 }),
     refresh: vi.fn(), logout: vi.fn(), me: vi.fn().mockResolvedValue({ id: USER, username: 'u',
@@ -59,7 +59,7 @@ async function setup(structuralEnabled = false, accountEnabled = false, contentE
   const progress={declareSupport:vi.fn(),beginProgress:vi.fn(),sealProgress:vi.fn().mockResolvedValue(0),uploadProgress:vi.fn().mockResolvedValue(0),readOnce:vi.fn(async()=>{calls.push('apply_progress');return {listed:2,applied:1,conflicts:0,blocked:['progress_parent_unknown'],hasRemainingWork:true}})}
   const game={gameReaderAvailable:vi.fn().mockResolvedValue(true),declareGameSupport:vi.fn(),beginGame:vi.fn(),sealGame:vi.fn().mockResolvedValue(0),uploadGame:vi.fn().mockResolvedValue(0),readGameOnce:vi.fn(async()=>{calls.push('apply_game');return {listed:2,applied:1,conflicts:0,blocked:['game_source_dependency_unknown'],hasRemainingWork:true}})}
   const cycle = new NoteSyncV3Cycle(auth, bindings as never, identity as never, keys as never,
-    device as never, intents as never, note as never, resolution as never, noteApply as never, metadata as never, structuralEnabled ? structural as never : undefined, accountEnabled ? (contentWriters ? account : { readOnce: account.readOnce }) as never : undefined, contentEnabled ? (contentWriters ? content : { readOnce: content.readOnce }) as never : undefined, mapEnabled ? maps as never : undefined, documentEnabled ? documents as never : undefined, actionsEnabled ? progress as never : undefined, actionsEnabled ? game as never : undefined)
+    device as never, intents as never, note as never, resolution as never, noteApply as never, metadata as never, structuralEnabled ? structural as never : undefined, accountEnabled ? (contentWriters ? account : { readOnce: account.readOnce }) as never : undefined, contentEnabled ? (contentWriters ? content : { readOnce: content.readOnce }) as never : undefined, mapEnabled ? maps as never : undefined, documentEnabled ? documents as never : undefined, actionsEnabled ? progress as never : undefined, actionsEnabled ? game as never : undefined, work)
   return { progress, game, documents, account, content, structural, maps, cycle, calls, capabilities, intents, note, resolution, metadata,
     mode: (value: number) => { writerMode = value } }
 }
@@ -67,6 +67,54 @@ async function setup(structuralEnabled = false, accountEnabled = false, contentE
 afterEach(() => vi.restoreAllMocks())
 
 describe('mode-3 Note and metadata cycle', () => {
+  it('checks the server and ACK on idle retries without running clean project queues', async () => {
+    const scan = vi.fn().mockResolvedValue([])
+    const h = await setup(true, true, true, true, true, true, true, scan)
+    h.metadata.sealOnce.mockResolvedValueOnce(0)
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(h.metadata.uploadOnce).not.toHaveBeenCalled()
+    const scope = { account_id: 'local', canonical_user_id: USER, device_id: DEVICE }
+    expect(scan.mock.calls).toEqual([[scope, false], [scope, true]])
+    expect(result.stages).toContain('pull_v3')
+    expect(result.stages).toContain('ack_v3')
+    expect(h.structural.applyOnce).toHaveBeenCalledOnce()
+    expect(h.metadata.applyOnce).not.toHaveBeenCalled()
+    expect(h.intents.list).not.toHaveBeenCalled()
+    expect(h.note.uploadOnce).not.toHaveBeenCalled()
+    expect(h.game.sealGame).not.toHaveBeenCalled()
+    expect(h.content.readOnce).not.toHaveBeenCalled()
+    expect(h.progress.uploadProgress).not.toHaveBeenCalled()
+    expect(h.documents.declareSupport).toHaveBeenCalledOnce()
+    expect(h.documents.readOnce).not.toHaveBeenCalled()
+  })
+
+  it('uses independent queues before and after pull, including on the next retry', async () => {
+    const scan = vi.fn().mockResolvedValueOnce(['map']).mockResolvedValueOnce(['document'])
+      .mockResolvedValueOnce([]).mockResolvedValueOnce(['note'])
+    const h = await setup(true, true, true, true, true, true, true, scan)
+    await h.cycle.runOnce('local', DEVICE)
+    expect(h.metadata.uploadOnce).toHaveBeenCalledOnce()
+    expect(h.maps.sealMaps).toHaveBeenCalledOnce()
+    expect(h.maps.uploadMaps).toHaveBeenCalledOnce()
+    expect(h.maps.readOnce).not.toHaveBeenCalled()
+    expect(h.documents.uploadDocuments).not.toHaveBeenCalled()
+    expect(h.documents.readOnce).toHaveBeenCalledOnce()
+    expect(h.metadata.pullOnce.mock.invocationCallOrder[0]).toBeLessThan(scan.mock.invocationCallOrder[1]!)
+    await h.cycle.runOnce('local', DEVICE)
+    expect(h.maps.uploadMaps).toHaveBeenCalledOnce()
+    expect(h.documents.readOnce).toHaveBeenCalledOnce()
+    expect(h.content.readOnce).toHaveBeenCalledOnce()
+  })
+
+  it('does not acknowledge an unreadable inbox as empty', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('database'))
+    const h = await setup(true, true, true, true, true, true, true, scan)
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result.errors[0]?.stage).toBe('scan_inbox')
+    expect(result.hasRemainingWork).toBe(true)
+    expect(h.metadata.ackOnce).not.toHaveBeenCalled()
+  })
+
   it('retains a network failure separately from a capability blocker', async () => {
     const h = await setup()
     h.capabilities.mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))

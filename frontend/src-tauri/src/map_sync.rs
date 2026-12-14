@@ -1472,6 +1472,7 @@ mod tests {
             owner(&db, "P1", None).unwrap()["mindmap"]["nodeData"]["topic"],
             "Edited after seal"
         );
+        assert!(crate::sync_work::families(&db, A, false).unwrap().iter().any(|kind| kind == "map"));
         advance(&mut db, A, NOW).unwrap();
         let child = pending(&db, A, &scope().device_id, false).unwrap();
         assert_eq!(child.len(), 1);

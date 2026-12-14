@@ -18,6 +18,11 @@ import { ProjectMetadataMigrationRuntime, type MetadataApplyResult, type Metadat
 import type { StageStructuralRuntime } from './stageStructuralRuntime'
 import type { CommitInboundPageResult } from '@/infrastructure/sqlite/noteSyncInboxRepository'
 
+export type SyncWorkReader = (
+  scope: import('@/infrastructure/sqlite/projectMetadataMigrationRepository').MetadataScope,
+  incoming: boolean,
+) => Promise<string[]>
+
 export interface NoteSyncV3CycleResult {
   readonly stages: readonly string[]
   readonly noteUploaded: number
@@ -57,6 +62,7 @@ export class NoteSyncV3Cycle {
     private readonly documents?: import("./documentSyncRuntime").DocumentSyncRuntime,
     private readonly progress?: import("./progressSyncRuntime").ProgressSyncRuntime,
     private readonly game?: import("./gameSyncRuntime").GameSyncRuntime,
+    private readonly workFamilies?: SyncWorkReader,
   ) {}
 
   async runOnce(accountId: string, deviceId: string, options: NoteSyncOrchestratorOptions = {}): Promise<NoteSyncV3CycleResult> {
@@ -122,66 +128,87 @@ export class NoteSyncV3Cycle {
     if(this.game)await stage('declare_game_readers',async()=>{gameAvailable=await this.game!.gameReaderAvailable(accountId,deviceId);if(gameAvailable)await this.game!.declareGameSupport(accountId,deviceId)})
     if(this.documents) await stage('declare_document_readers',async()=>{await this.documents!.declareSupport(accountId,deviceId)})
     if(this.maps) await stage('declare_map_readers',async()=>{await this.maps!.declareSupport(accountId,deviceId)})
-    if (!await stage('seal_notes', async () => {
+    // Each snapshot belongs to this cycle only. An absent adapter uses the
+    // original full scan. Never use an empty pull as proof of an empty inbox.
+    const scope = { account_id: accountId, device_id: deviceId, canonical_user_id: context.userId }
+    const work = async (incoming: boolean) => {
+      const types = await this.workFamilies?.(scope, incoming)
+      if (!this.auth.isCurrent(context) || !lease.isCurrent()) throw new StaleAuthContextError()
+      return (type: string) => !types || types.includes(type)
+    }
+    let send: (type: string) => boolean = () => true
+    if (this.workFamilies && !await stage('scan_outbox', async () => { send = await work(false) })) return result()
+    // Catalog reconciliation and cover reader registration also run without an outbox event.
+    if (send('note') && !await stage('seal_notes', async () => {
       await mode()
       const pass = await sealPendingNoteSyncIntents(this.intents, this.keys, { limit: limits.sealLimit })
       hasRemainingWork ||= pass.listed === limits.sealLimit || pass.results.some(item => item.status.includes('failure') || item.status === 'blocked_skipped')
     })) return result()
-    await stage('seal_metadata', async () => { await mode(); const count = await this.metadata.sealOnce(accountId, deviceId); hasRemainingWork ||= count === 8 })
-    if (this.structural) await stage('seal_structure', async () => { await mode(); const count = await this.structural!.sealOnce(accountId, deviceId); hasRemainingWork ||= count === 8 })
+    // Preparing a pending cover can enqueue metadata after the snapshot.
+    let uploadMetadata = true
+    await stage('seal_metadata', async () => {
+      await mode()
+      const count = await this.metadata.sealOnce(accountId, deviceId)
+      uploadMetadata = count > 0 || send('project_metadata')
+      hasRemainingWork ||= count === 8
+    })
+    if ((send('stage') || send('stage_order')) && this.structural) await stage('seal_structure', async () => { await mode(); const count = await this.structural!.sealOnce(accountId, deviceId); hasRemainingWork ||= count === 8 })
     if (this.accountReader?.sealCatalog) await stage('seal_catalog', async () => {
       await mode()
       const count = await this.accountReader!.sealCatalog!(accountId, deviceId)
       hasRemainingWork ||= count === 8
     })
-    if (this.contentNotes?.sealNotes) await stage('seal_content_notes', async () => {
+    if (send('note') && this.contentNotes?.sealNotes) await stage('seal_content_notes', async () => {
       const count = await this.contentNotes!.sealNotes!(accountId, deviceId)
       hasRemainingWork ||= count === 8
     })
-    if(this.progress) await stage('seal_progress',async()=>{const count=await this.progress!.sealProgress(accountId,deviceId);hasRemainingWork ||= count===8})
+    if (send('progress') && this.progress) await stage('seal_progress',async()=>{const count=await this.progress!.sealProgress(accountId,deviceId);hasRemainingWork ||= count===8})
     // Bound a pass, but don't repeat every other reader handshake for each eight stages.
-    const drainGame = async (send:()=>Promise<number>) => {
-      for(let page=0;page<5;page++) if(await send()<8) return
+    const drainGame = async (processPage:()=>Promise<number>) => {
+      for(let page=0;page<5;page++) if(await processPage()<8) return
       hasRemainingWork=true
     }
-    if(gameAvailable)await stage('seal_game',()=>drainGame(()=>this.game!.sealGame(accountId,deviceId)))
-    if(this.documents) await stage('seal_documents',async()=>{const count=await this.documents!.sealDocuments(accountId,deviceId);hasRemainingWork ||= count===8})
-    if(this.maps) await stage('seal_maps',async()=>{const count=await this.maps!.sealMaps(accountId,deviceId);hasRemainingWork ||= count===8})
+    if (send('project_game') && gameAvailable)await stage('seal_game',()=>drainGame(()=>this.game!.sealGame(accountId,deviceId)))
+    if (send('document') && this.documents) await stage('seal_documents',async()=>{const count=await this.documents!.sealDocuments(accountId,deviceId);hasRemainingWork ||= count===8})
+    if (send('map') && this.maps) await stage('seal_maps',async()=>{const count=await this.maps!.sealMaps(accountId,deviceId);hasRemainingWork ||= count===8})
     if (abort) return result()
     // A lost upload response must not prevent the self echo from being pulled.
-    await stage('upload_notes', async () => { await mode(); noteUploaded = (await this.noteUploader.uploadOnce(accountId)).uploaded })
+    if (send('note')) await stage('upload_notes', async () => { await mode(); noteUploaded = (await this.noteUploader.uploadOnce(accountId)).uploaded })
     if (abort) return result()
-    await stage('upload_resolutions', async () => { await mode(); resolutionUploaded = (await this.resolutionUploader.uploadOnce(accountId)).uploaded })
+    if (send('note')) await stage('upload_resolutions', async () => { await mode(); resolutionUploaded = (await this.resolutionUploader.uploadOnce(accountId)).uploaded })
     if (abort) return result()
-    await stage('upload_metadata', async () => { await mode(); metadataUploaded = await this.metadata.uploadOnce(accountId, deviceId) })
+    if (uploadMetadata) await stage('upload_metadata', async () => { await mode(); metadataUploaded = await this.metadata.uploadOnce(accountId, deviceId) })
     if (abort) return result()
-    if (this.structural) await stage('upload_structure', async () => { await mode(); await this.structural!.uploadOnce(accountId, deviceId) })
+    if ((send('stage') || send('stage_order')) && this.structural) await stage('upload_structure', async () => { await mode(); await this.structural!.uploadOnce(accountId, deviceId) })
     if (abort) return result()
     if(this.accountReader?.uploadCatalog) await stage('upload_catalog',async()=>{await mode();await this.accountReader!.uploadCatalog!(accountId,deviceId)})
     if(abort)return result()
-    if(this.contentNotes?.uploadNotes) await stage('upload_content_notes',async()=>{await this.contentNotes!.uploadNotes!(accountId,deviceId)})
-    if(this.progress) await stage('upload_progress',async()=>{const count=await this.progress!.uploadProgress(accountId,deviceId);hasRemainingWork ||= count===8})
-    if(gameAvailable)await stage('upload_game',()=>drainGame(()=>this.game!.uploadGame(accountId,deviceId)))
-    if(this.documents) await stage('upload_documents',async()=>{const count=await this.documents!.uploadDocuments(accountId,deviceId);hasRemainingWork ||= count===8})
-    if(this.maps) await stage('upload_maps',async()=>{const count=await this.maps!.uploadMaps(accountId,deviceId);hasRemainingWork ||= count===8})
+    if (send('note') && this.contentNotes?.uploadNotes) await stage('upload_content_notes',async()=>{await this.contentNotes!.uploadNotes!(accountId,deviceId)})
+    if (send('progress') && this.progress) await stage('upload_progress',async()=>{const count=await this.progress!.uploadProgress(accountId,deviceId);hasRemainingWork ||= count===8})
+    if (send('project_game') && gameAvailable)await stage('upload_game',()=>drainGame(()=>this.game!.uploadGame(accountId,deviceId)))
+    if (send('document') && this.documents) await stage('upload_documents',async()=>{const count=await this.documents!.uploadDocuments(accountId,deviceId);hasRemainingWork ||= count===8})
+    if (send('map') && this.maps) await stage('upload_maps',async()=>{const count=await this.maps!.uploadMaps(accountId,deviceId);hasRemainingWork ||= count===8})
     for (let page = 0; page < limits.maxPullPages; page += 1) {
       if (!await stage('pull_v3', async () => { await mode(); pulled.push(await this.metadata.pullOnce(accountId, deviceId)) })) return result()
       if (!pulled.at(-1)!.has_more) break
       if (pulled.length > 1 && pulled.at(-1)!.committed_cursor <= pulled[pulled.length - 2]!.committed_cursor) { hasRemainingWork = true; break }
     }
     if (pulled.length === limits.maxPullPages && pulled.at(-1)?.has_more) hasRemainingWork = true
-    if (!await stage('apply_notes', async () => {
+    let receive: (type: string) => boolean = () => true
+    if (this.workFamilies && !await stage('scan_inbox', async () => { receive = await work(true) })) return result()
+    if (receive('note') && !await stage('apply_notes', async () => {
       await mode()
       noteApply = await this.noteApplier.runMixedInboxOnce(accountId, deviceId, { applyLimit: limits.applyLimit, maxApplyPasses: limits.maxApplyPasses })
       blocked.push(...noteApply.blocked)
       hasRemainingWork ||= noteApply.hasRemainingWork
     })) return result()
-    if (!await stage('apply_metadata', async () => {
+    if (receive('project_metadata') && !await stage('apply_metadata', async () => {
       await mode()
       metadataApply = await this.metadata.applyOnce(accountId, deviceId, limits.maxApplyPasses)
       blocked.push(...metadataApply.blocked)
       hasRemainingWork ||= metadataApply.blocked.length > 0 || metadataApply.orphans > 0 || metadataApply.listed === 8 * limits.maxApplyPasses
     })) return result()
+    // Structural retry advances frozen order intents even on an empty pull.
     if (this.structural && !await stage('apply_structure', async () => {
       await mode(); structuralApply = await this.structural!.applyOnce(accountId, deviceId, limits.maxApplyPasses)
       blocked.push(...structuralApply.blocked)
@@ -189,16 +216,16 @@ export class NoteSyncV3Cycle {
       // Frozen migration order can become ready during apply; leave a visible continuation.
       hasRemainingWork ||= structuralApply.applied > 0
     })) return result()
-    if (this.contentNotes && !await stage('apply_content_notes', async()=>{await mode();const pass=await this.contentNotes!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...pass.blocked);hasRemainingWork ||= pass.hasRemainingWork})) return result()
+    if (receive('note') && this.contentNotes && !await stage('apply_content_notes', async()=>{await mode();const pass=await this.contentNotes!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...pass.blocked);hasRemainingWork ||= pass.hasRemainingWork})) return result()
     if (this.accountReader && !await stage('apply_account', async () => {
       const account = await this.accountReader!.readOnce(accountId, deviceId, limits.applyLimit, limits.maxApplyPasses)
       blocked.push(...account.blocked)
       hasRemainingWork ||= account.hasRemainingWork || account.blocked.length > 0
     })) return result()
-    if(this.maps && !await stage('apply_maps',async()=>{mapApply=await this.maps!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...mapApply.blocked);hasRemainingWork ||= mapApply.hasRemainingWork}))return result()
-    if(this.documents && !await stage('apply_documents',async()=>{await mode();documentApply=await this.documents!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...documentApply.blocked);hasRemainingWork ||= documentApply.hasRemainingWork}))return result()
-    if(this.progress && !await stage('apply_progress',async()=>{await mode();progressApply=await this.progress!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...progressApply.blocked);hasRemainingWork ||= progressApply.hasRemainingWork}))return result()
-    if(gameAvailable&&!await stage('apply_game',async()=>{await mode();gameApply=await this.game!.readGameOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...gameApply.blocked);hasRemainingWork ||= gameApply.hasRemainingWork}))return result()
+    if (receive('map') && this.maps && !await stage('apply_maps',async()=>{mapApply=await this.maps!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...mapApply.blocked);hasRemainingWork ||= mapApply.hasRemainingWork}))return result()
+    if (receive('document') && this.documents && !await stage('apply_documents',async()=>{await mode();documentApply=await this.documents!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...documentApply.blocked);hasRemainingWork ||= documentApply.hasRemainingWork}))return result()
+    if (receive('progress') && this.progress && !await stage('apply_progress',async()=>{await mode();progressApply=await this.progress!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...progressApply.blocked);hasRemainingWork ||= progressApply.hasRemainingWork}))return result()
+    if (receive('project_game') && gameAvailable&&!await stage('apply_game',async()=>{await mode();gameApply=await this.game!.readGameOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...gameApply.blocked);hasRemainingWork ||= gameApply.hasRemainingWork}))return result()
     await stage('ack_v3', async () => { await mode(); ack = await this.metadata.ackOnce(accountId, deviceId); hasRemainingWork ||= ack.status === 'stale'; diagnostics.record('sync','sync_cycle','ack_result',undefined,{status:ack.status,pending:blocked.length}) })
     return result()
   }

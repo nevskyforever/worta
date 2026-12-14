@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core'
 import { desktopSession, desktopTrust, forgetDesktopKey } from '@/auth/desktopSession'
 import { syncDesktopPreferences, PreferenceConflict, type PreferenceChoice } from './desktopPreferences'
 import { cloudProjectsApi } from '@/api/cloudProjects'
@@ -501,7 +502,8 @@ export class NoteSyncRuntime {
     )
     const catalog=new AccountCatalogRuntime(this.auth,this.bindings,this.identityRepository,this.keys as RuntimeKeyContext)
     const v3Cycle = new NoteSyncV3Cycle(this.auth, this.bindings, this.identityRepository, this.keys as RuntimeKeyContext,
-      deviceAck, intents, v2Uploader, resolutionUploader, productionOrchestrator, metadata, structural, catalog, contentNotes, maps, documents, progress, game)
+      deviceAck, intents, v2Uploader, resolutionUploader, productionOrchestrator, metadata, structural, catalog, contentNotes, maps, documents, progress, game,
+      (scope, incoming) => invoke<string[]>('sync_work_families', { scope, incoming }))
     const router = dependencies.router ?? new NoteSyncTransportRouter(this.auth, orchestrator, v2Cycle, uploader, v2Uploader, encryptedSyncV2Api, v3Cycle)
     const bootstrap = new CloudProjectBootstrapCoordinator(
       this.auth,

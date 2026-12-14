@@ -1277,6 +1277,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       phase('Подтверждение', 0, count * 7 + 2)
       // Native cover transfers take at most two projects per cycle. Continue
       // while the queue shrinks, without spinning on an invalid source.
+      const verifyAfterExchange = pending || !!failure || incompleteSync.value
       for (let pass = 0; pending && pass < 13; pass++) {
         check()
         await retry()
@@ -1291,15 +1292,18 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         pending = status.value === 'remaining_work'
           || (status.value === 'completed' && covers.size > 0 && covers.size < previous)
       }
-      // Verify persisted self echoes after the shared cycles, including earlier interrupted runs.
-      for (const id of ids) await attempt(async () => {
-        for (const inspect of [inspectCover, inspectProgress, inspectDocuments, inspectMaps, inspectNotes]) {
-          check(id)
-          await inspect(id)
-        }
-      })
-      await attempt(inspectCatalog)
-      await attempt(inspectGame)
+      // The first inspection already follows the initial pull and any interrupted
+      // run. Read again only if another exchange or an incomplete check warrants it.
+      if (verifyAfterExchange) {
+        for (const id of ids) await attempt(async () => {
+          for (const inspect of [inspectCover, inspectProgress, inspectDocuments, inspectMaps, inspectNotes]) {
+            check(id)
+            await inspect(id)
+          }
+        })
+        await attempt(inspectCatalog)
+        await attempt(inspectGame)
+      }
       if (runtime.notificationHistory) await attempt(async () => {
         phase('Уведомления', 0, count * 7 + 3)
         const result = await desktopNotifications(notificationHistory)(new AbortController().signal, [], true)

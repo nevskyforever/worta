@@ -48,6 +48,7 @@ mod progress_sync;
 mod project_cover_sync;
 #[allow(dead_code)]
 mod project_metadata_sync;
+mod sync_work;
 #[allow(dead_code)]
 mod project_repository;
 mod sqlite;
@@ -3377,6 +3378,16 @@ fn metadata_connection(
     )
     .map_err(|e| e.to_string())?;
     Ok(connection)
+}
+
+#[tauri::command]
+fn sync_work_families(
+    scope: project_metadata_sync::MetadataScope,
+    incoming: bool,
+) -> Result<Vec<String>, String> {
+    let db = metadata_connection(&scope)?;
+    sync_work::families(&db, &scope.account_id, incoming)
+        .map_err(|_| "sync_work_query_failed".to_string())
 }
 
 #[tauri::command]
@@ -7961,6 +7972,7 @@ pub fn run() {
             record_project_metadata_compression_blocker,
             project_cover_command,
             apply_authenticated_project_metadata,
+            sync_work_families,
             read_project_metadata_authority,
             read_project_metadata_import,
             commit_project_metadata_import_page,
