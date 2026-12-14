@@ -2,3 +2,4 @@
 
 scripts/desktop-beta-host.sh text eol=lf
 scripts/upload-release.sh text eol=lf
+scripts/build-desktop-beta.sh text eol=lf

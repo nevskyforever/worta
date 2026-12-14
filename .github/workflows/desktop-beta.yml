@@ -13,8 +13,6 @@ concurrency:
 
 jobs:
   verify:
-    outputs:
-      baseline: ${{ steps.space.outputs.baseline }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -44,8 +42,7 @@ jobs:
           npm run typecheck
           npm test -- src/cloud/ src/stores/cloudSession.spec.ts src/pages/ProjectsPage.spec.ts src/components/settings/
 
-      - name: Check hosting capacity
-        id: space
+      - name: Verify local Intel build for this commit
         env:
           SSH_UPLOAD_PRIVATE_KEY: ${{ secrets.SSH_UPLOAD_PRIVATE_KEY }}
         run: bash scripts/desktop-beta-host.sh before
@@ -64,10 +61,6 @@ jobs:
             target: aarch64-apple-darwin
             bundle: dmg
             platform: macos-arm64
-          - os: macos-15
-            target: x86_64-apple-darwin
-            bundle: dmg
-            platform: macos-intel
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     env:
@@ -97,31 +90,7 @@ jobs:
       - name: Build isolated beta installer
         shell: bash
         run: |
-          node <<'JS'
-          const config = require('./src-tauri/tauri.conf.json')
-          const productName = 'worta 6.0 beta 1'
-          const csp = config.app.security.csp.replace('https://worta.ru;', 'https://worta.ru https://app.worta.ru;')
-          if (!csp.includes('https://app.worta.ru')) throw Error('Missing cloud endpoint')
-          require('fs').writeFileSync('beta.json', JSON.stringify({
-            productName, identifier: 'app.nfprogress.tracker.beta6',
-            app: { windows: config.app.windows.map(w => ({ ...w, title: productName })), security: { csp } },
-            bundle: { windows: { nsis: { installMode: 'currentUser' } } }
-          }))
-          JS
-          npm run tauri -- build --target "$TARGET" --bundles "$BUNDLE" --config beta.json
-      - name: Verify macOS image and architecture
-        if: runner.os == 'macOS'
-        run: |
-          set -euo pipefail
-          root="src-tauri/target/$TARGET/release/bundle"
-          hdiutil verify "$root"/dmg/*.dmg
-          arch=x86_64
-          if [[ "$TARGET" == aarch64-* ]]; then arch=arm64; fi
-          mountpoint=$(mktemp -d)
-          hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" "$root"/dmg/*.dmg
-          trap 'hdiutil detach "$mountpoint"' EXIT
-          lipo "$mountpoint"/*.app/Contents/MacOS/nfprogress-desktop -verify_arch "$arch"
-          test "$(plutil -extract CFBundleIdentifier raw "$mountpoint"/*.app/Contents/Info.plist)" = app.nfprogress.tracker.beta6
+          bash ../scripts/build-desktop-beta.sh
       - name: Verify NSIS installation on the disposable runner
         if: runner.os == 'Windows'
         shell: pwsh
@@ -168,6 +137,5 @@ jobs:
       - name: Verify public downloads and activate beta buttons
         env:
           SSH_UPLOAD_PRIVATE_KEY: ${{ secrets.SSH_UPLOAD_PRIVATE_KEY }}
-          BASELINE: ${{ needs.verify.outputs.baseline }}
           BUILD_RESULT: ${{ needs.package.result }}
         run: bash scripts/desktop-beta-host.sh finish
