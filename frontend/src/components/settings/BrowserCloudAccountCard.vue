@@ -1233,6 +1233,8 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
 .web-projects__catalog .project-card__link { width: 100%; height: 100%; padding: 0; background: transparent; text-align: start; border: 0; cursor: pointer; }
 /* Tablet browsers can have a very short viewport under the tab bar. */
 @media (min-width: 600px) and (any-pointer: coarse) {
+  .web-projects__catalog .project-grid { grid-auto-rows: 1fr; }
+  .web-projects__catalog .project-card { align-self: stretch; }
   .web-projects__catalog .project-card__link--with-cover {
     display: grid;
     grid-template-columns: min(30%, 128px) minmax(0, 1fr);
@@ -1244,7 +1246,8 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
     object-fit: contain;
     border-radius: var(--nf-radius-sm);
   }
-  .project-card__link--with-cover :deep(.project-card__content) {
+  .web-projects__catalog .project-card__link--with-cover :deep(.project-card__content) {
+    align-self: stretch;
     min-width: 0;
     height: auto;
     min-height: 0;
@@ -1257,8 +1260,13 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
     gap: .25rem;
   }
   .project-card__link--with-cover :deep(.project-card__body) { margin-top: .5rem; }
-  .project-card__link--with-cover :deep(.project-card__title-row) { min-height: 0; margin-bottom: .5rem; }
-  .project-card__link--with-cover :deep(h2) { font-size: 1.1rem; }
+  .web-projects__catalog .project-card__link--with-cover :deep(.project-card__title-row) {
+    font-size: 1.1rem;
+    line-height: 1.15;
+    min-height: 2.3em;
+    margin-bottom: .5rem;
+  }
+  .project-card__link--with-cover :deep(h2) { font-size: inherit; }
   .project-card__link--with-cover :deep(.project-card__progress-copy),
   .project-card__link--with-cover :deep(.project-card__meta) { flex-wrap: wrap; gap: .25rem .5rem; }
   .project-card__link--with-cover :deep(.project-card__meta) { padding-top: .75rem; }
