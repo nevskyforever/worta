@@ -74,3 +74,15 @@ def test_rollback_preserves_later_site_edits(site):
     with pytest.raises(ValueError, match='Site changed'):
         publish(root, RELEASE, 'rollback')
     assert index.read_text() == 'edited'
+
+
+def test_login_stays_in_header_outside_collapsible_menu_after_beta_update():
+    from scripts.site_login import LINK, add_login
+
+    header = '<head>  </head><header class="site-header"><nav>Downloads</nav></header>'
+    page = add_login(header + PAGE)
+    assert add_login(page) == page
+    assert page.count(LINK) == 1
+    assert page.index('</nav>') < page.index(LINK) < page.index('</header>')
+    from scripts.desktop_beta_site import render
+    assert LINK in render(page, RELEASE)
