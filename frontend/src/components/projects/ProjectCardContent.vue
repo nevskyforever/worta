@@ -11,6 +11,7 @@ import type { UnitCode } from '@/types/api'
 const props = defineProps<{
   project: { name: string; unit: UnitCode; total: number | null; goal: number | null; infinite: boolean
     deadline: string | null; stages_enabled: boolean; cover_image?: string | null }
+  compact?: boolean
   statusLabel: string
   progress: number
   isOverdue: boolean
@@ -51,7 +52,7 @@ const progressAriaLabel = computed(() =>
           <h2>{{ project.name }}</h2>
         </div>
         <div v-if="project.total !== null" class="project-card__progress-copy">
-          <strong><AnimatedNumber :value="project.total" :digits="project.unit === 'symbols' ? 0 : 2" /> {{ locale.formatUnit(project.unit, project.total) }}</strong>
+          <strong><AnimatedNumber :value="project.total" :digits="project.unit === 'symbols' ? 0 : 2" /><template v-if="!compact || project.infinite"> {{ locale.formatUnit(project.unit, project.total) }}</template></strong>
           <span>
             /
             <template v-if="project.infinite">{{ t('Без лимита') }}</template>

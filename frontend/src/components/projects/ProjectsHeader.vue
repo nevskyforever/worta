@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { IonIcon, IonSpinner } from '@ionic/vue'
-import { addOutline, refreshOutline } from 'ionicons/icons'
+import { addOutline, folderOpenOutline, refreshOutline } from 'ionicons/icons'
 import { useLocaleStore } from '@/stores/locale'
 
 withDefaults(defineProps<{
   headingId?: string
+  phone?: boolean
   localSyncAvailable?: boolean
   syncAllRunning?: boolean
   allowCreate?: boolean
@@ -17,7 +18,7 @@ const t = useLocaleStore().translate
 </script>
 
 <template>
-  <header class="page-header">
+  <header class="page-header" :class="{ phone }">
     <div>
       <p class="page-eyebrow">{{ t('Рабочее пространство') }}</p>
       <h1 :id="headingId">{{ t('Проекты') }}</h1>
@@ -43,6 +44,7 @@ const t = useLocaleStore().translate
         {{ t('Новый проект') }}
       </button>
       <button class="nf-button nf-button--secondary" type="button" v-if="allowFolder" data-testid="new-folder" :disabled="savingFolder" @click="emit('folder')">
+        <IonIcon v-if="phone" :icon="folderOpenOutline" aria-hidden="true" />
         {{ t('Новая папка') }}
       </button>
     </div>
@@ -143,4 +145,9 @@ const t = useLocaleStore().translate
     font-size: 1.25rem;
   }
 }
+.page-header.phone { align-items: center; gap: .5rem; flex-wrap: wrap; }
+.phone .page-eyebrow, .phone .page-introduction { display: none; }
+.phone .page-header__actions { flex-direction: row-reverse; flex-wrap: nowrap; }
+.phone .nf-button { width: 2.75rem; min-width: 2.75rem; padding: 0; font-size: 0; }
+.phone .nf-button ion-icon { font-size: 1.35rem; }
 </style>

@@ -2,6 +2,7 @@
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import { projectStreakView, streakView } from '@/platform/web/streakView'
+import { phoneLayout, useLayoutQuery } from '@/composables/useLayoutQuery'
 import ProjectsHeader from "@/components/projects/ProjectsHeader.vue"
 import { cardPercentage, compareProjects } from '@/core/projects/catalog'
 import ProjectResults from '@/components/projects/ProjectResults.vue'
@@ -175,6 +176,22 @@ const initialStage = ref<string>()
 const projectOrigin = ref(false)
 const readerGeneration = ref(0)
 const search = ref('')
+const phone = useLayoutQuery(phoneLayout)
+const touchTablet = useLayoutQuery('(min-width: 600px) and (any-pointer: coarse)')
+const phoneCatalog = computed(() => phone.value && props.workspacePage && props.section === 'project')
+const layoutKey = 'worta.web.phone.projectView'
+const compact = ref(true)
+onMounted(() => {
+  if (!props.workspacePage) return
+  try { compact.value = localStorage.getItem(layoutKey) !== 'large' }
+  catch { /* Storage may be disabled in private browsing. */ }
+})
+function toggleLayout() {
+  compact.value = !compact.value
+  try { localStorage.setItem(layoutKey, compact.value ? 'compact' : 'large') }
+  catch { /* Keep the choice for this session. */ }
+}
+const compactCards = computed(() => phone.value ? phoneCatalog.value && compact.value : touchTablet.value)
 const statusFilter = ref<ProjectStatus | 'all'>('all')
 const sort = ref<ProjectSort>('manual')
 watch([() => !!preferences?.snapshot.value, () => props.section], ([,section]) => {
@@ -988,7 +1005,7 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
 
 <template>
   <section :class="workspacePage && !selectedCloudProject && section === 'project' ? 'web-projects projects-workspace' : workspacePage ? (section === 'game' ? 'web-projects game-workspace' : 'web-projects') : 'settings-card'" :aria-label="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? t('Проект') : undefined" :aria-labelledby="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
-    <ProjectsHeader v-if="workspacePage && !selectedCloudProject && section === 'project'" heading-id="browser-cloud-account-title"
+    <ProjectsHeader :phone="phoneCatalog" v-if="workspacePage && !selectedCloudProject && section === 'project'" heading-id="browser-cloud-account-title"
       :allow-create="status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
       :allow-folder="!!catalog || loadingEmptyCatalog" :saving-folder="catalogSaving || loadingEmptyCatalog" @create="newProject"
       @folder="editFolder(newFolderId(), '')" />
@@ -1078,10 +1095,10 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
         @retry="loadCloudCatalog" @open="openProject" />
       <StatePanel v-else-if="workspacePage && cloudCatalogOpen && preparingCatalog"
         data-testid="project-catalog-loading" :title="t('Загружаем проекты')" loading />
-      <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
+      <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :class="{ 'phone-catalog': phoneCatalog }" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
-        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" />
-        <ProjectToolbar v-if="!section || section === 'project'" v-model:search="search" :status="statusFilter" :sort="sort"
+        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :phone="phoneCatalog" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" />
+        <ProjectToolbar :phone="phoneCatalog" :compact="compact" @toggle-layout="toggleLayout" v-if="!section || section === 'project'" v-model:search="search" :status="statusFilter" :sort="sort"
           @update:status="changeFilter($event,sort)" @update:sort="changeFilter(statusFilter,$event)" />
         <div v-else class="project-toolbar">
           <label class="search-field">
@@ -1094,7 +1111,7 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
           :has-filters="!!search.trim() || statusFilter !== 'all'" :has-folders="!!folders.length"
           :unavailable="section === 'project' && syncMode === 3 ? undefined : words.noCloudProjects"
           @create="newProject" @reset="search = ''; changeFilter('all',sort)" @retry="loadCloudCatalog">
-          <div class="project-folders">
+          <div class="project-folders" :class="{ 'compact-cards': compactCards }">
             <section v-for="group in projectGroups" :key="group.id ?? 'unfiled'" class="project-folder" @dragover="draggedId && $event.preventDefault()" @drop.prevent="dropCard($event,group.id)" :data-folder-id="group.id ?? ''">
               <header v-if="folders.length" class="project-folder__header">
                 <h2 class="project-folder__title">
@@ -1124,7 +1141,7 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
                     class="project-card__link" :class="{ 'project-card__link--with-cover': card?.project.cover_image }" :data-cloud-project-id="id"
                     :aria-label="t('Открыть проект') + ': ' + name" @click="openProject(id)">
                     <img v-if="card?.project.cover_image" class="project-card__cover" :src="card.project.cover_image" alt="" />
-                    <ProjectCardContent v-if="card" :project="card.project" :status-label="t(card.status)" :progress="cardPercentage(card.progress)"
+                    <ProjectCardContent v-if="card" :compact="phoneCatalog && compact" :project="card.project" :status-label="t(card.status)" :progress="cardPercentage(card.progress)"
                       :is-overdue="card.overdue" :stage-count="card.stageCount">
                       <StreakBadge v-if="card.streak" class="project-card__streak" :length="card.streak.length"
                         :status="card.streak.status" scope="project" compact />
@@ -1231,46 +1248,60 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
 }
 .projects-workspace .project-folders { justify-self: stretch; min-width: 0; }
 .web-projects__catalog .project-card__link { width: 100%; height: 100%; padding: 0; background: transparent; text-align: start; border: 0; cursor: pointer; }
-/* Tablet browsers can have a very short viewport under the tab bar. */
-@media (min-width: 600px) and (any-pointer: coarse) {
-  .web-projects__catalog .project-grid { grid-auto-rows: 1fr; }
-  .web-projects__catalog .project-card { align-self: stretch; }
-  .web-projects__catalog .project-card__link--with-cover {
-    display: grid;
-    grid-template-columns: min(30%, 128px) minmax(0, 1fr);
-    align-items: center;
-    padding: .75rem;
-    gap: .875rem;
-  }
-  .project-card__link--with-cover .project-card__cover {
-    object-fit: contain;
-    border-radius: var(--nf-radius-sm);
-  }
-  .web-projects__catalog .project-card__link--with-cover :deep(.project-card__content) {
-    align-self: stretch;
-    min-width: 0;
-    height: auto;
-    min-height: 0;
-    padding: 0;
-    overflow-wrap: anywhere;
-  }
-  .project-card__link--with-cover :deep(.project-card__header) {
-    min-height: 2.5rem;
-    flex-wrap: wrap;
-    gap: .25rem;
-  }
-  .project-card__link--with-cover :deep(.project-card__body) { margin-top: .5rem; }
-  .web-projects__catalog .project-card__link--with-cover :deep(.project-card__title-row) {
-    font-size: 1.1rem;
-    line-height: 1.15;
-    min-height: 2.3em;
-    margin-bottom: .5rem;
-  }
-  .project-card__link--with-cover :deep(h2) { font-size: inherit; }
-  .project-card__link--with-cover :deep(.project-card__progress-copy),
-  .project-card__link--with-cover :deep(.project-card__meta) { flex-wrap: wrap; gap: .25rem .5rem; }
-  .project-card__link--with-cover :deep(.project-card__meta) { padding-top: .75rem; }
+.phone-catalog .project-grid { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+.phone-catalog :deep(.results-summary) { margin: .5rem 0; font-size: .75rem; }
+.phone-catalog .compact-cards .project-card__link--with-cover {
+  grid-template-columns: min(27%, 104px) minmax(0, 1fr);
+  gap: .65rem;
+  padding: .6rem;
 }
+.phone-catalog .compact-cards .project-card:not(.project-card--with-cover) :deep(.project-card__content) {
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  padding: .75rem;
+  overflow-wrap: anywhere;
+}
+.phone-catalog .compact-cards :deep(.project-card__progress-copy) { justify-content: flex-start; }
+.phone-catalog .compact-cards :deep(.project-card__meta) { padding-top: .5rem; flex-wrap: wrap; }
+.phone-catalog .compact-cards .project-card__drag-handle { top: .55rem; right: .55rem; }
+.compact-cards .project-grid { grid-auto-rows: 1fr; }
+.compact-cards .project-card { align-self: stretch; }
+.compact-cards .project-card__link--with-cover {
+  display: grid;
+  grid-template-columns: min(30%, 128px) minmax(0, 1fr);
+  align-items: center;
+  padding: .75rem;
+  gap: .875rem;
+}
+.compact-cards .project-card__link--with-cover .project-card__cover {
+  object-fit: contain;
+  border-radius: var(--nf-radius-sm);
+}
+.compact-cards .project-card__link--with-cover :deep(.project-card__content) {
+  align-self: stretch;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.compact-cards .project-card__link--with-cover :deep(.project-card__header) {
+  min-height: 2.5rem;
+  flex-wrap: wrap;
+  gap: .25rem;
+}
+.compact-cards .project-card__link--with-cover :deep(.project-card__body) { margin-top: .5rem; }
+.compact-cards .project-card__link--with-cover :deep(.project-card__title-row) {
+  font-size: 1.1rem;
+  line-height: 1.15;
+  min-height: 2.3em;
+  margin-bottom: .5rem;
+}
+.compact-cards .project-card__link--with-cover :deep(h2) { font-size: inherit; }
+.compact-cards .project-card__link--with-cover :deep(.project-card__progress-copy),
+.compact-cards .project-card__link--with-cover :deep(.project-card__meta) { flex-wrap: wrap; gap: .25rem .5rem; }
+.compact-cards .project-card__link--with-cover :deep(.project-card__meta) { padding-top: .75rem; }
 .web-projects__catalog > small { margin-top: 1rem; }
 [role="alert"] { color: var(--ion-color-danger); }
 </style>

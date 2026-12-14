@@ -185,3 +185,39 @@ it('reports incorrect credentials instead of session expiry when signing in by e
   expect(wrapper.text()).not.toContain('Сеанс аккаунта истёк')
   wrapper.unmount()
 })
+
+it('starts with compact phone cards and remembers large covers without resetting search', async () => {
+  fixture.status = 'unlocked'
+  const saved = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+  })
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('599px') }))
+  const open = async () => {
+    const pinia = createPinia()
+    useLocaleStore(pinia).language = 'ru'
+    const view = mount(BrowserCloudAccountCard, {
+      props: { workspacePage: true, section: 'project' }, global: { plugins: [pinia] },
+    })
+    await flushPromises()
+    return view
+  }
+  try {
+    const first = await open()
+    expect(first.get('.view-switch').attributes('aria-label')).toBe('Крупные обложки')
+    expect(first.find('.compact-cards').exists()).toBe(true)
+    await first.get('#project-search').setValue('test')
+    await first.get('.view-switch').trigger('click')
+    expect((first.get('#project-search').element as HTMLInputElement).value).toBe('test')
+    first.unmount()
+    const second = await open()
+    expect(second.get('.view-switch').attributes('aria-label')).toBe('Компактный список')
+    expect(second.find('.compact-cards').exists()).toBe(false)
+    await second.get('.view-switch').trigger('click')
+    expect(second.find('.compact-cards').exists()).toBe(true)
+    second.unmount()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
