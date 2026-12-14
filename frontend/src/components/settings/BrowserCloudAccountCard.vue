@@ -1231,6 +1231,38 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
 }
 .projects-workspace .project-folders { justify-self: stretch; min-width: 0; }
 .web-projects__catalog .project-card__link { width: 100%; height: 100%; padding: 0; background: transparent; text-align: start; border: 0; cursor: pointer; }
+/* Tablet browsers can have a very short viewport under the tab bar. */
+@media (min-width: 600px) and (any-pointer: coarse) {
+  .web-projects__catalog .project-card__link--with-cover {
+    display: grid;
+    grid-template-columns: min(30%, 128px) minmax(0, 1fr);
+    align-items: center;
+    padding: .75rem;
+    gap: .875rem;
+  }
+  .project-card__link--with-cover .project-card__cover {
+    object-fit: contain;
+    border-radius: var(--nf-radius-sm);
+  }
+  .project-card__link--with-cover :deep(.project-card__content) {
+    min-width: 0;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  .project-card__link--with-cover :deep(.project-card__header) {
+    min-height: 2.5rem;
+    flex-wrap: wrap;
+    gap: .25rem;
+  }
+  .project-card__link--with-cover :deep(.project-card__body) { margin-top: .5rem; }
+  .project-card__link--with-cover :deep(.project-card__title-row) { min-height: 0; margin-bottom: .5rem; }
+  .project-card__link--with-cover :deep(h2) { font-size: 1.1rem; }
+  .project-card__link--with-cover :deep(.project-card__progress-copy),
+  .project-card__link--with-cover :deep(.project-card__meta) { flex-wrap: wrap; gap: .25rem .5rem; }
+  .project-card__link--with-cover :deep(.project-card__meta) { padding-top: .75rem; }
+}
 .web-projects__catalog > small { margin-top: 1rem; }
 [role="alert"] { color: var(--ion-color-danger); }
 </style>
