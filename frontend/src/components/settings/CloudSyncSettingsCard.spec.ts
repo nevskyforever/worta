@@ -77,13 +77,38 @@ describe('CloudSyncSettingsCard', () => {
     wrapper.unmount()
   })
 
+  it('allows another password and sync attempt after decryption failed', async () => {
+    const pinia = createPinia(); setActivePinia(pinia)
+    const instance = runtime()
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const cloud = useCloudSessionStore(); cloud.initialize()
+    await cloud.login('user', 'test')
+    vi.mocked(instance.unlock).mockRejectedValueOnce(Object.assign(new Error(), {code: 'decrypt_failed'}))
+    const wrapper = mount(CloudSyncSettingsCard, {
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+    })
+    await wrapper.get('input[type=password]').setValue('wrong')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(cloud.status).toBe('key_locked')
+    expect(wrapper.text()).toContain('Проверьте пароль шифрования')
+    expect(wrapper.get('button[type=submit]').text()).toBe('Синхронизировать')
+    expect((wrapper.get('input[type=password]').element as HTMLInputElement).value).toBe('')
+    await wrapper.get('input[type=password]').setValue('correct')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(instance.unlock).toHaveBeenLastCalledWith('correct')
+    expect(cloud.status).toBe('ready')
+    wrapper.unmount()
+  })
+
   it('keeps one sync command after a failed notification load and shows only real decisions', async () => {
     const pinia = createPinia(); setActivePinia(pinia)
     configureCloudSessionRuntimeFactoryForTests(runtime)
     const cloud = useCloudSessionStore(); cloud.initialize()
     await cloud.login('user', 'test')
     await cloud.unlock('key')
-    cloud.canRunCycle = true
+    cloud.canRunCycle = false
     cloud.incompleteSync = true
     cloud.status = 'retryable_error'
     cloud.failedPhase = 'Уведомления'

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectsApi } from '@/api/projects'
 import { integrationsApi } from '@/api/integrations'
 import { settingsApi } from '@/api/settings'
+import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useNotificationsStore } from '@/stores/notifications'
 import { projectFixture } from '@/test/fixtures'
 
@@ -404,6 +405,18 @@ describe('ProjectsPage streak summaries', () => {
       kind: 'success',
       message: 'Синхронизировано: 1 проектов, 0 источников. Добавлено: 100 символов.',
     }))
+    const cloud = useCloudSessionStore()
+    cloud.$patch({ supported: true, username: 'test', hasProvisionedKey: true, status: 'retryable_error' })
+    const sync = vi.spyOn(cloud, 'syncAll').mockResolvedValue()
+    await button.trigger('click')
+    await flushPromises()
+    expect(sync).toHaveBeenCalledOnce()
+    expect(integrationsApi.runAllSync).toHaveBeenCalledTimes(2)
+    cloud.status = 'key_locked'
+    await button.trigger('click')
+    await flushPromises()
+    expect(pushRoute).toHaveBeenCalledWith({ name: 'settings' })
+    expect(sync).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
 })

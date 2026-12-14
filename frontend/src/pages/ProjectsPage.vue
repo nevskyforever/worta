@@ -28,6 +28,7 @@ import { apiErrorMessage } from '@/api/client'
 import { integrationsApi } from '@/api/integrations'
 import { settingsApi } from '@/api/settings'
 import { useLocaleStore } from '@/stores/locale'
+import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useNotificationsStore } from '@/stores/notifications'
 import { useProjectsStore } from '@/stores/projects'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
@@ -96,7 +97,11 @@ const streaksEnabled = ref(false)
 const gameModeEnabled = ref(false)
 const globalStreak = ref<GlobalStreakSummary | null>(null)
 const localSyncAvailable = ref(false)
-const syncAllRunning = ref(false)
+const cloud = useCloudSessionStore()
+const cloudConnected = computed(() => cloud.supported && cloud.authenticated && cloud.hasProvisionedKey)
+const syncingSources = ref(false)
+const syncAllRunning = computed(() => syncingSources.value || (cloudConnected.value &&
+  (cloud.busy || cloud.syncingAll || cloud.status === 'syncing')))
 const preferencesReady = ref(false)
 const createPlanningDate = ref(todayIsoDate())
 const cardVersions = ref<Record<string, number>>({})
@@ -292,10 +297,23 @@ async function initializeWorkspace(): Promise<void> {
 }
 
 async function synchronizeAll(): Promise<void> {
-  if (!localSyncAvailable.value || syncAllRunning.value) return
-  syncAllRunning.value = true
+  if ((!localSyncAvailable.value && !cloudConnected.value) || syncAllRunning.value) return
+  syncingSources.value = true
   try {
-    const result = await integrationsApi.runAllSync()
+    // Capture file changes before publishing the connected projects.
+    if (localSyncAvailable.value) await synchronizeSources()
+    if (cloudConnected.value) {
+      if (cloud.status === 'key_locked') {
+        await router.push({ name: 'settings' })
+      } else {
+        await cloud.syncAll()
+        if (cloud.status === 'completed' && !cloud.incompleteSync) {
+          notifications.success(t('Обмен изменениями завершён'))
+        } else {
+          notifications.warning(t(cloud.errorMessage || 'Не удалось завершить действие'))
+        }
+      }
+    }
     await Promise.all([
       store.load(currentListQuery()),
       showTodaySummary.value
@@ -305,6 +323,16 @@ async function synchronizeAll(): Promise<void> {
         ? projectsApi.globalStreak().then((summary) => { globalStreak.value = summary }).catch(() => undefined)
       : Promise.resolve(),
     ])
+  } catch (error) {
+    notifications.error(t(apiErrorMessage(error)))
+  } finally {
+    syncingSources.value = false
+  }
+}
+
+async function synchronizeSources(): Promise<void> {
+  try {
+    const result = await integrationsApi.runAllSync()
     const summary = syncBatchNotification(result, t, locale.formatNumber, locale.formatUnit)
     notifications.show(summary.message, summary.kind)
     const latestGame = [...result.items]
@@ -314,8 +342,6 @@ async function synchronizeAll(): Promise<void> {
     if (latestGame) announceDataChange('game-sync')
   } catch (error) {
     notifications.error(t(apiErrorMessage(error)))
-  } finally {
-    syncAllRunning.value = false
   }
 }
 
@@ -616,7 +642,7 @@ onBeforeUnmount(() => {
   <IonPage>
     <IonContent :fullscreen="true" class="projects-content">
       <div class="projects-workspace">
-        <ProjectsHeader :local-sync-available="localSyncAvailable" :sync-all-running="syncAllRunning"
+        <ProjectsHeader :local-sync-available="localSyncAvailable || cloudConnected" :sync-all-running="syncAllRunning"
           @sync="synchronizeAll" @create="openCreateDialog" @folder="openCreateFolderDialog" />
 
         <WorkspaceSummaries :symbols="showTodaySummary ? todaySummary?.symbols : undefined"

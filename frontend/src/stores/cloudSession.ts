@@ -598,6 +598,12 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       } else void syncPreferences()
     } catch (error) {
       setFailure(error, epoch)
+      if (current(epoch) && authenticated.value && hasProvisionedKey.value) {
+        status.value = 'key_locked'
+        if (errorCode.value === 'decrypt_failed') {
+          errorMessage.value = 'Не удалось разблокировать ключ. Проверьте пароль шифрования.'
+        }
+      }
       throw error
     } finally {
       if (unlockFlight?.promise === promise) unlockFlight = null

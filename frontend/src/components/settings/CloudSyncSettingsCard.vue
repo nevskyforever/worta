@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
       <div class="cloud-sync-card__actions">
         <button class="nf-button" type="submit" :disabled="cloud.busy">
           <IonSpinner v-if="cloud.busy" name="crescent" aria-hidden="true" />
-          {{ cloud.busy ? t('Разблокируем…') : t('Разблокировать') }}
+          {{ cloud.busy ? t('Разблокируем…') : cloud.errorMessage ? t('Синхронизировать') : t('Разблокировать') }}
         </button>
         <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
       </div>
@@ -310,7 +310,7 @@ onBeforeUnmount(() => {
         <p>{{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}</p>
       </div>
       <CloudAccountActions hide-refresh :busy="cloud.busy || cloud.syncingAll" @refresh="refreshProjects" @lock="lock" @logout="logout">
-        <button v-if="cloud.canRunCycle && cloud.status !== 'syncing' && !cloud.syncingAll" class="nf-button" type="button" :disabled="cloud.busy" @click="retry">
+        <button v-if="!running" class="nf-button" type="button" :disabled="cloud.busy" @click="retry">
           <IonIcon :icon="syncOutline" aria-hidden="true" />
           {{ t('Синхронизировать') }}
         </button>
