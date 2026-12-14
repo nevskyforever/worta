@@ -1,3 +1,5 @@
+import json
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,7 @@ def site(tmp_path: Path):
     stage.mkdir()
     for suffix in INSTALLERS:
         (stage / (PREFIX + suffix)).write_bytes(suffix.encode())
+    (stage / (PREFIX + 'windows-x64.exe.sig')).write_text('signature')
     return tmp_path, stage, root / 'index.html'
 
 
@@ -28,7 +31,7 @@ def test_complete_beta_and_rollback(site, capsys):
     root, stage, index = site
     publish(root, RELEASE, 'prepare')
     assert not stage.exists()
-    assert len(capsys.readouterr().out.splitlines()) == 3
+    assert len(capsys.readouterr().out.splitlines()) == 4
     assert index.read_text() == PAGE
     publish(root, RELEASE, 'activate')
     page = index.read_text()
@@ -36,7 +39,18 @@ def test_complete_beta_and_rollback(site, capsys):
     for suffix in INSTALLERS:
         assert f'href="/app/beta/{RELEASE}/{PREFIX}{suffix}"' in page
     assert (index.parent / 'releases.json').read_text() == 'stable'
+    folder = index.parent / 'app/beta'
+    mac = json.loads((folder / 'update_manifest.json').read_text())
+    for key, suffix in [('macos_arm', 'macos-arm64.zip'), ('macos_intel', 'macos-intel.zip')]:
+        assert mac[key]['sha256'] == hashlib.sha256(suffix.encode()).hexdigest()
+        assert mac[key]['size'] == len(suffix)
+        assert mac[key]['url'].endswith('/beta/' + RELEASE + '/' + PREFIX + suffix)
+    win = json.loads((folder / 'latest.json').read_text())['platforms']['windows-x86_64']
+    assert win['signature'] == 'signature'
+    assert win['url'].endswith('/beta/' + RELEASE + '/' + PREFIX + 'windows-x64.exe')
     publish(root, RELEASE, 'rollback')
+    assert not (folder / 'latest.json').exists()
+    assert not (folder / 'update_manifest.json').exists()
     assert index.read_text() == PAGE
 
 

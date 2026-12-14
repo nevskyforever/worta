@@ -6613,7 +6613,11 @@ async fn fetch_update_manifest() -> Result<serde_json::Value, String> {
         .build()
         .map_err(|error| format!("Не удалось настроить проверку обновлений: {error}"))?;
     let response = client
-        .get(UPDATE_MANIFEST_URL)
+        .get(if option_env!("NFPROGRESS_BUILD_PROFILE") == Some("beta") {
+            "https://worta.ru/app/beta/update_manifest.json"
+        } else {
+            UPDATE_MANIFEST_URL
+        })
         .send()
         .await
         .map_err(|error| format!("Не удалось получить манифест обновления: {error}"))?
@@ -7642,7 +7646,12 @@ async fn install_macos_update(
     sha256: String,
     size: u64,
 ) -> Result<bool, String> {
-    if !url.starts_with("https://worta.ru/app/") {
+    let beta = option_env!("NFPROGRESS_BUILD_PROFILE") == Some("beta");
+    if !url.starts_with("https://worta.ru/app/")
+        || url.starts_with("https://worta.ru/app/beta/") != beta
+        || url.contains("..")
+        || url.contains(['%', '\\', '?', '#'])
+    {
         return Err("Недопустимый адрес обновления macOS.".to_string());
     }
     if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) || size == 0 {

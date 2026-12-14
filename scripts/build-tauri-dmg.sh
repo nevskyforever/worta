@@ -23,7 +23,14 @@ esac
 
 FRONTEND_DIR="$(cd -- "$FRONTEND_DIR" && pwd -P)"
 BUILD_TARGET_DIR="$FRONTEND_DIR/src-tauri/target"
-node "$ROOT_DIR/scripts/sync-tauri-versions.mjs" --frontend-dir "$FRONTEND_DIR"
+APP_NAME=worta
+build_args=(--bundles app)
+if [[ "${NFPROGRESS_BUILD_PROFILE:-}" == beta ]]; then
+  APP_NAME="worta Beta"
+  build_args+=(--config "${BETA_CONFIG:?}")
+else
+  node "$ROOT_DIR/scripts/sync-tauri-versions.mjs" --frontend-dir "$FRONTEND_DIR"
+fi
 VERSION="$(node "$ROOT_DIR/scripts/sync-tauri-versions.mjs" --version-only)"
 OUTPUT_PATH="${2:-$BUILD_TARGET_DIR/$TARGET/release/bundle/dmg/nfprogress-$VERSION-$TARGET.dmg}"
 case "$OUTPUT_PATH" in
@@ -40,11 +47,11 @@ if [ -z "${NFPROGRESS_TAURI_FRONTEND_DIR:-}" ]; then
   # The standalone command keeps only the verified DMG at its usual path.
   BUILD_TARGET_DIR="$STAGING_DIR/target"
 fi
-APP_PATH="$BUILD_TARGET_DIR/$TARGET/release/bundle/macos/worta.app"
+APP_PATH="$BUILD_TARGET_DIR/$TARGET/release/bundle/macos/$APP_NAME.app"
 
 cd "$FRONTEND_DIR"
 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$BUILD_TARGET_DIR" \
-  npx tauri build --target "$TARGET" --bundles app
+  npx tauri build --target "$TARGET" "${build_args[@]}"
 
 if [ ! -d "$APP_PATH" ]; then
   echo "Tauri did not produce the expected app bundle: $APP_PATH"
@@ -55,9 +62,9 @@ fi
 
 mkdir -p "$(dirname "$OUTPUT_PATH")"
 mkdir "$STAGING_DIR/image"
-ditto "$APP_PATH" "$STAGING_DIR/image/worta.app"
+ditto "$APP_PATH" "$STAGING_DIR/image/$APP_NAME.app"
 ln -s /Applications "$STAGING_DIR/image/Applications"
-hdiutil create -volname "worta" -srcfolder "$STAGING_DIR/image" -ov -format UDZO "$STAGING_DIR/worta.dmg"
+hdiutil create -volname "$APP_NAME" -srcfolder "$STAGING_DIR/image" -ov -format UDZO "$STAGING_DIR/worta.dmg"
 hdiutil verify "$STAGING_DIR/worta.dmg"
 mv -f -- "$STAGING_DIR/worta.dmg" "$OUTPUT_PATH"
 

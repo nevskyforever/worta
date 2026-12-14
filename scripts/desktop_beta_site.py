@@ -1,5 +1,7 @@
 """Run over SSH in the worta hosting root. Activate a complete beta atomically."""
 import hashlib
+import json
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
@@ -8,8 +10,8 @@ import tempfile
 
 INSTALLERS = {
     'windows-x64.exe': 'Windows x64',
-    'macos-arm64.dmg': 'macOS Apple Silicon',
-    'macos-intel.dmg': 'macOS Intel',
+    'macos-arm64.zip': 'macOS Apple Silicon',
+    'macos-intel.zip': 'macOS Intel',
 }
 PREFIX = 'worta-6.0.0-beta.1-'
 HEADING = '<h2 id="beta-downloads">worta 6.0 beta 1</h2>'
@@ -43,6 +45,7 @@ def publish(root: Path, release: str, action: str) -> None:
     target = site / 'app' / 'beta' / release
     backup = root / ('.index-before-' + release)
     files = [PREFIX + suffix for suffix in INSTALLERS]
+    files.append(PREFIX + 'windows-x64.exe.sig')
     if action == 'cleanup':
         if stage.is_dir() and not stage.is_symlink():
             for name in files:
@@ -67,24 +70,63 @@ def publish(root: Path, release: str, action: str) -> None:
         stage.rename(target)
         return
     current = index.read_text()
+    manifests = ['latest.json', 'update_manifest.json']
+    paths = [target.parent / name for name in manifests] + [index]
     if action == 'activate':
         if not all((target / name).is_file() for name in files):
             raise ValueError('Missing installer')
         updated = render(current, release)
+        base = f'https://worta.ru/app/beta/{release}/{PREFIX}'
+        common = dict(version='6.0.0', notes='Обновление 6.0 beta 1\n\nТеперь выбранные проекты можно синхронизировать между устройствами. Для доступа к облаку нужно приглашение.')
+        windows = dict(common, pub_date=datetime.now(timezone.utc).isoformat(),
+                       platforms={'windows-x86_64': {
+                           'url': base + 'windows-x64.exe',
+                           'signature': (target / files[-1]).read_text().strip(),
+                       }})
+        if not windows['platforms']['windows-x86_64']['signature']:
+            raise ValueError('Missing updater signature')
+        mac = common.copy()
+        for key, suffix in [('macos_arm', 'macos-arm64.zip'), ('macos_intel', 'macos-intel.zip')]:
+            path = target / (PREFIX + suffix)
+            with path.open('rb') as stream:
+                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            mac[key] = dict(version=common['version'], url=base + suffix,
+                            sha256=digest, size=path.stat().st_size)
+        values = [json.dumps(windows), json.dumps(mac), updated]
+        old = [path.read_text() if path.exists() else None for path in paths]
+        if old[-1] != current:
+            raise ValueError('Concurrent site edit')
         with backup.open('x') as stream:
-            stream.write(current)
+            json.dump([old, values], stream)
     elif action == 'rollback':
-        updated = backup.read_text()
-        if current != render(updated, release):
+        values, old = json.loads(backup.read_text())
+        if any(path.read_text() != value for path, value in zip(paths, old)):
             raise ValueError('Site changed after activation')
     else:
         raise ValueError('Unknown action')
+    changed = []
+    try:
+        for path, previous, value in zip(paths, old, values):
+            replace_file(root, path, previous, value)
+            changed.append((path, value, previous))
+    except Exception:
+        for entry in reversed(changed):
+            replace_file(root, *entry)
+        raise
+
+
+def replace_file(root: Path, index: Path, current: str | None, updated: str | None) -> None:
+    if updated is None:
+        if (index.read_text() if index.exists() else None) != current:
+            raise ValueError('Concurrent site edit')
+        index.unlink()
+        return
     with tempfile.NamedTemporaryFile(mode='w', dir=root, delete=False) as stream:
         temp = Path(stream.name)
         stream.write(updated)
     try:
         temp.chmod(0o644)
-        if index.read_text() != current:
+        if (index.read_text() if index.exists() else None) != current:
             raise ValueError('Concurrent site edit')
         os.replace(temp, index)
     finally:

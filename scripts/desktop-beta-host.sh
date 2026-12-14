@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Local Intel build and manual 6.0 workflow. Never update stable manifests.
+# Local macOS build and manual 6.0 workflow. Never update stable manifests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
 root=/home/n/nevskyfore/worta
-intel="worta-6.0.0-beta.1-macos-intel.dmg"
-source_dir="$root/.intel-$GITHUB_SHA"
-if [[ "$1" == intel ]]; then
+intel="worta-6.0.0-beta.1-macos-intel.zip"
+arm="worta-6.0.0-beta.1-macos-arm64.zip"
+source_dir="$root/.mac-$GITHUB_SHA"
+if [[ "$1" == mac ]]; then
   export SSH_UPLOAD_DIR="$source_dir"
   export SSH_UPLOAD_KEY_PATH="${SSH_UPLOAD_KEY_PATH:-$HOME/.ssh/worta_hosting}"
 else
@@ -18,7 +19,7 @@ fi
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-if [[ "$1" != intel ]]; then
+if [[ "$1" != mac ]]; then
   export SSH_UPLOAD_KEY_PATH="$tmp/hosting"
   printf '%s\n' "${SSH_UPLOAD_PRIVATE_KEY:?}" > "$SSH_UPLOAD_KEY_PATH"
   unset SSH_UPLOAD_PRIVATE_KEY
@@ -54,39 +55,38 @@ upload_file() {
   done
   return 1
 }
-verify_intel() {
-  remote "cd '$source_dir' && sha256sum -c SHA256SUMS"
+verify_mac() {
+  remote "cd '$source_dir' && test \"\$(wc -l < SHA256SUMS)\" -eq 2 && grep -Fq '  $arm' SHA256SUMS && grep -Fq '  $intel' SHA256SUMS && sha256sum -c SHA256SUMS"
 }
 case "$1" in
-  intel)
-    file="$intel"
-    images=(frontend/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/"worta 6.0 beta 1_6.0.0_"*.dmg)
-    [[ ${#images[@]} == 1 ]]
-    path="${images[0]}"
-    test -s "$path"
-    hash=$(sha256sum "$path" | cut -d' ' -f1)
+  mac)
+    for file in "$arm" "$intel"; do
+      target=aarch64-apple-darwin
+      if [[ "$file" == "$intel" ]]; then target=x86_64-apple-darwin; fi
+      path="frontend/src-tauri/target/$target/release/bundle/$file"
+      python3 scripts/verify-tauri-artifact.py "$path" "$GITHUB_SHA"
+      echo "$(shasum -a 256 "$path" | cut -d' ' -f1)  $file $path" >> "$tmp/mac"
+    done
     start_write
-    upload_file
-    remote "cd '$source_dir' && echo '$hash  $file' > SHA256SUMS && sha256sum -c SHA256SUMS"
+    while read -r hash file path; do
+      upload_file </dev/null
+    done < "$tmp/mac"
+    remote "cd '$source_dir' && cat > SHA256SUMS && sha256sum -c SHA256SUMS" < <(cut -d' ' -f1-3 "$tmp/mac")
+    verify_mac
     ;;
   before)
-    verify_intel
+    verify_mac
     ;;
   upload)
-    case "$PLATFORM" in
-      windows-x64) ext=exe ;;
-      macos-arm64) ext=dmg ;;
-      *) exit 2 ;;
-    esac
-    file="worta-6.0.0-beta.1-$PLATFORM.$ext"
-    path="frontend/beta-output/$file"
-    size=$(wc -c < "$path")
-    ((size > 0 && size <= 256 * 1024 * 1024))
-    read -r hash name < frontend/beta-output/SHA256SUMS
-    [[ "$hash" =~ ^[a-f0-9]{64}$ && "$name" == "$file" ]]
+    [[ "$PLATFORM" == windows-x64 ]]
     [[ "$(cat frontend/beta-output/SOURCE)" == "$GITHUB_SHA" ]]
+    (cd frontend/beta-output && sha256sum -c SHA256SUMS)
     start_write
-    upload_file
+    for file in worta-6.0.0-beta.1-windows-x64.exe{,.sig}; do
+      path="frontend/beta-output/$file"
+      hash=$(sha256sum "$path" | cut -d' ' -f1)
+      upload_file
+    done
     ;;
   finish)
     start_write
@@ -94,11 +94,11 @@ case "$1" in
       host cleanup
       exit 1
     fi
-    verify_intel
-    remote "cd '$source_dir' && cp '$intel' '$SSH_UPLOAD_DIR/' && cd '$SSH_UPLOAD_DIR' && sha256sum -c '$source_dir/SHA256SUMS'"
+    verify_mac
+    remote "cd '$source_dir' && cp '$arm' '$intel' '$SSH_UPLOAD_DIR/' && cd '$SSH_UPLOAD_DIR' && sha256sum -c '$source_dir/SHA256SUMS'"
     host prepare > "$tmp/checksums"
     cat "$tmp/checksums"
-    [[ $(wc -l < "$tmp/checksums") -eq 3 ]]
+    [[ $(wc -l < "$tmp/checksums") -eq 4 ]]
     while read -r hash file; do
       [[ "$hash" =~ ^[a-f0-9]{64}$ && "$file" =~ ^worta-[a-zA-Z0-9.-]+$ ]]
       curl --fail --silent --show-error --retry 2 --max-time 240 \
@@ -106,6 +106,13 @@ case "$1" in
       echo "$hash  $tmp/$file" | sha256sum -c -
     done < "$tmp/checksums"
     host activate
+    for manifest in update_manifest.json latest.json; do
+      if ! curl -fsS --retry 2 --max-time 45 "https://worta.ru/app/beta/$manifest?beta=$release" -o "$tmp/$manifest" ||
+         ! grep -Fq "/app/beta/$release/" "$tmp/$manifest"; then
+        host rollback
+        exit 1
+      fi
+    done
     if ! curl -fsS --retry 2 --max-time 45 "https://worta.ru/?beta=$release" -o "$tmp/home" ||
        [[ $(grep -cF "/app/beta/$release/" "$tmp/home") -ne 3 ]]; then
       host rollback
