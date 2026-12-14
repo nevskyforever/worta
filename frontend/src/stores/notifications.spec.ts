@@ -46,6 +46,23 @@ describe('notifications store', () => {
     expect(store.notifications).toHaveLength(5)
   })
 
+  it('keeps one sync result across timers, cloud history remounts and other notices until dismissed', () => {
+    const store = useNotificationsStore()
+    const sync = store.beginSync()
+    for (let i=0; i<7; i++) store.show(String(i))
+    vi.advanceTimersByTime(60_000)
+    expect(store.notifications).toEqual([sync])
+    store.clear()
+    sync.syncPhase = 'finished'
+    sync.kind = 'error'
+    sync.message = 'Ошибка'
+    store.error('Ошибка')
+    vi.advanceTimersByTime(60_000)
+    expect(store.notifications).toEqual([sync])
+    store.dismiss(sync.id)
+    expect(store.notifications).toEqual([])
+  })
+
   it('shares authoritative persistent game history with all UI surfaces', () => {
     const store = useNotificationsStore()
     store.setGameHistory({

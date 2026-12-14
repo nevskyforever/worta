@@ -10,6 +10,7 @@ import { useNotificationsStore } from '@/stores/notifications'
 import { projectFixture } from '@/test/fixtures'
 
 import ProjectsPage from './ProjectsPage.vue'
+import NotificationStack from '@/components/ui/NotificationStack.vue'
 
 const replaceRoute = vi.fn()
 const pushRoute = vi.fn()
@@ -380,9 +381,10 @@ describe('ProjectsPage streak summaries', () => {
         error: null,
       }],
     })
+    const pinia = createPinia()
     const wrapper = mount(ProjectsPage, {
       global: {
-        plugins: [createPinia()],
+        plugins: [pinia],
         stubs: {
           IonContent: { template: '<div><slot /></div>' },
           IonIcon: true,
@@ -407,16 +409,67 @@ describe('ProjectsPage streak summaries', () => {
     }))
     const cloud = useCloudSessionStore()
     cloud.$patch({ supported: true, username: 'test', hasProvisionedKey: true, status: 'retryable_error' })
-    const sync = vi.spyOn(cloud, 'syncAll').mockResolvedValue()
+    const stack = mount(NotificationStack, {global: {plugins:[pinia], stubs:{IonIcon:true}}})
+    const notices = useNotificationsStore()
+    let complete!: () => void
+    const sync = vi.spyOn(cloud, 'syncAll').mockImplementationOnce(async () => {
+      cloud.syncingAll = true
+      cloud.syncProgress = {projectName:'Роман', project:2, count:4, phase:'Заметки', step:6, total:24}
+      await new Promise<void>(resolve => { complete = resolve })
+      cloud.syncingAll = false
+      cloud.status = 'completed'
+    })
     await button.trigger('click')
     await flushPromises()
     expect(sync).toHaveBeenCalledOnce()
     expect(integrationsApi.runAllSync).toHaveBeenCalledTimes(2)
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(stack.findAll('article')).toHaveLength(1)
+    const active = stack.get('article').element
+    expect(stack.text()).toContain('Роман · 2/4')
+    expect(stack.text()).toContain('Заметки')
+    expect(stack.get('progress').attributes('value')).toBe('6')
+    expect(stack.find('button').exists()).toBe(false)
+    cloud.syncProgress.phase = 'Карты'
+    await flushPromises()
+    expect(stack.text()).toContain('Карты')
+    complete()
+    await flushPromises()
+    expect(stack.get('article').element).toBe(active)
+    expect(stack.text()).toContain('Обмен изменениями завершён')
+    expect(stack.text()).toContain('Добавлено: 100 символов')
+    expect(stack.find('progress').exists()).toBe(false)
+    await stack.get('button').trigger('click')
+    expect(notices.notifications).toHaveLength(0)
+    sync.mockImplementationOnce(async () => {
+      cloud.status = 'retryable_error'
+      cloud.failedPhase = 'Уведомления'
+      cloud.incompleteSync = true
+    })
+    await button.trigger('click')
+    await flushPromises()
+    expect(stack.get('[role=alert]').text()).toContain('Уведомления · Не удалось завершить действие')
+    expect(stack.text()).not.toContain('Обмен изменениями завершён')
+    await stack.get('button').trigger('click')
+    expect(notices.notifications).toHaveLength(0)
+    vi.mocked(integrationsApi.runAllSync).mockResolvedValueOnce({ checked: 1, changed: 0, failed: 1, items: [] })
+    sync.mockImplementationOnce(async () => {
+      cloud.status = 'completed'
+      cloud.incompleteSync = false
+    })
+    await button.trigger('click')
+    await flushPromises()
+    expect(stack.findAll('article')).toHaveLength(1)
+    expect(stack.get('.notification--warning').text()).toContain('Не удалось синхронизировать источников: 1')
+    expect(stack.text()).toContain('Синхронизация с облаком · Обмен изменениями завершён')
+    sync.mockClear()
     cloud.status = 'key_locked'
     await button.trigger('click')
     await flushPromises()
     expect(pushRoute).toHaveBeenCalledWith({ name: 'settings' })
-    expect(sync).toHaveBeenCalledOnce()
+    expect(sync).not.toHaveBeenCalled()
+    expect(stack.text()).toContain('Введите пароль шифрования')
+    stack.unmount()
     wrapper.unmount()
   })
 })

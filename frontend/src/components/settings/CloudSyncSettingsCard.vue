@@ -3,7 +3,7 @@ import CloudProjectList from './CloudProjectList.vue'
 import AdminPanelButton from './AdminPanelButton.vue'
 import CloudAccountActions from './CloudAccountActions.vue'
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
-import { gameStep, syncActivity } from '@/cloud/syncActivity'
+import CloudSyncProgress from './CloudSyncProgress.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
 import { cloudOutline, lockClosedOutline, syncOutline, warningOutline } from 'ionicons/icons'
@@ -31,18 +31,6 @@ const t = locale.translate
 const remember = ref(true)
 const trustDevice = ref(false)
 const running = computed(() => cloud.syncingAll || cloud.status === 'syncing')
-const currentProject = computed(() => {
-  if (!cloud.syncingAll || !cloud.syncProgress.project) return ''
-  return cloud.syncProgress.projectName || t('Проект')
-})
-const activity = computed(() => {
-  if (cloud.syncingAll && cloud.syncProgress.phase !== 'Подтверждение') return t(cloud.syncProgress.phase)
-  const resource = syncActivity.value.stage.split('_')[1]
-  const labels: Record<string, string> = { notes: 'Заметки', content: 'Заметки', metadata: 'Параметры проекта',
-    structure: 'Этапы', catalog: 'Список проектов', maps: 'Карты', game: 'Синхронизация игрового прогресса',
-    progress: 'Прогресс', documents: 'Тексты' }
-  return t(labels[resource ?? ''] ?? (cloud.syncingAll ? cloud.syncProgress.phase : 'Синхронизация'))
-})
 const accountUsername = ref('')
 const accountPassword = ref('')
 const encryptionPassword = ref('')
@@ -226,12 +214,7 @@ onBeforeUnmount(() => {
 
     <div class="cloud-sync-card__status" :data-status="cloud.status" role="status">
       <IonIcon :icon="cloud.status === 'key_locked' ? lockClosedOutline : cloudOutline" aria-hidden="true" />
-      <div v-if="running" class="exchange" data-testid="sync-progress">
-        <strong v-if="currentProject">{{ currentProject }} · {{ cloud.syncProgress.project }}/{{ cloud.syncProgress.count }}</strong>
-        <span>{{ activity }}<template v-if="syncActivity.stage==='upload_game' && gameStep.total"> · {{ gameStep.done }}/{{ gameStep.total }}</template></span>
-        <progress :aria-label="t('Синхронизация')" :max="cloud.syncProgress.total || 1"
-          :value="cloud.syncingAll && cloud.syncProgress.total ? cloud.syncProgress.step : undefined" />
-      </div>
+      <CloudSyncProgress v-if="running" />
       <strong v-else-if="cloud.incompleteSync && cloud.failedPhase && cloud.status === 'retryable_error'" class="cloud-sync-card__error" role="alert">
         {{ t(cloud.failedPhase) }} · {{ t('Не удалось завершить действие') }}
       </strong>
@@ -375,9 +358,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.exchange { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; font-variant-numeric: tabular-nums; }
-.exchange strong { overflow-wrap: anywhere; color: var(--nf-color-text); }
-.exchange progress { width: 100%; height: .75rem; accent-color: var(--nf-color-primary, #4563eb); }
 .cloud-sync-card__form label.remember { display: flex; align-items: center; gap: .5rem; }
 .cloud-sync-card__form .remember input { width: 1.15rem; height: 1.15rem; }
 .cloud-sync-card { display: grid; gap: var(--nf-space-3); }

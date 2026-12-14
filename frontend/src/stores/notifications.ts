@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import type { GameNotifications } from '@/types/game'
@@ -9,6 +9,7 @@ export interface AppNotification {
   id: string
   kind: NotificationKind
   message: string
+  syncPhase?: 'files' | 'cloud' | 'refresh' | 'finished'
 }
 
 const DEFAULT_DURATION_SECONDS = 10
@@ -58,20 +59,34 @@ export const useNotificationsStore = defineStore('notifications', () => {
     notifications.value = notifications.value.filter((notification) => notification.id !== id)
   }
 
+  function makeRoom(): void {
+    if (notifications.value.length < 5) return
+    const oldest = notifications.value.find(item => !item.syncPhase)
+    if (oldest) dismiss(oldest.id)
+  }
+
+  function beginSync(): AppNotification {
+    const previous = notifications.value.find(item => item.syncPhase)
+    if (previous) dismiss(previous.id)
+    makeRoom()
+    const notice = reactive<AppNotification>({
+      id: `sync-${sequence++}`, kind: 'info', message: '', syncPhase: 'files',
+    })
+    notifications.value.push(notice)
+    return notice
+  }
+
   function show(message: string, kind: NotificationKind = 'info'): string | null {
     const normalizedMessage = message.trim()
     if (!normalizedMessage) return null
 
     const duplicate = notifications.value.find(
-      (notification) => notification.kind === kind && notification.message === normalizedMessage,
+      (notification) => !notification.syncPhase && notification.kind === kind && notification.message === normalizedMessage,
     )
     if (duplicate) dismiss(duplicate.id)
 
     const id = `notice-${Date.now()}-${sequence++}`
-    if (notifications.value.length >= 5) {
-      const oldest = notifications.value[0]
-      if (oldest) dismiss(oldest.id)
-    }
+    makeRoom()
     notifications.value = [
       ...notifications.value,
       { id, kind, message: normalizedMessage },
@@ -96,7 +111,8 @@ export const useNotificationsStore = defineStore('notifications', () => {
   function clear(): void {
     for (const timer of timers.values()) clearTimeout(timer)
     timers.clear()
-    notifications.value = []
+    // The cloud history component remounts when connection status changes.
+    notifications.value = notifications.value.filter(item => item.syncPhase)
   }
 
   return {
@@ -106,6 +122,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     setDurationSeconds,
     setGameHistory,
     dismiss,
+    beginSync,
     show,
     success,
     error,

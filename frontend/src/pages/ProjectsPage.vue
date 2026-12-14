@@ -32,7 +32,7 @@ import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useNotificationsStore } from '@/stores/notifications'
 import { useProjectsStore } from '@/stores/projects'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
-import { syncBatchNotification } from '@/utils/syncNotifications'
+import { syncBatchNotification, type SyncBatchNotification } from '@/utils/syncNotifications'
 import { todayIsoDate, writingDayIsoDate } from '@/utils/projectPlanning'
 import type {
   GlobalStreakSummary,
@@ -99,8 +99,8 @@ const globalStreak = ref<GlobalStreakSummary | null>(null)
 const localSyncAvailable = ref(false)
 const cloud = useCloudSessionStore()
 const cloudConnected = computed(() => cloud.supported && cloud.authenticated && cloud.hasProvisionedKey)
-const syncingSources = ref(false)
-const syncAllRunning = computed(() => syncingSources.value || (cloudConnected.value &&
+const syncAllRunning = computed(() =>
+  notifications.notifications.some(item => item.syncPhase && item.syncPhase !== 'finished') || (cloudConnected.value &&
   (cloud.busy || cloud.syncingAll || cloud.status === 'syncing')))
 const preferencesReady = ref(false)
 const createPlanningDate = ref(todayIsoDate())
@@ -298,22 +298,43 @@ async function initializeWorkspace(): Promise<void> {
 
 async function synchronizeAll(): Promise<void> {
   if ((!localSyncAvailable.value && !cloudConnected.value) || syncAllRunning.value) return
-  syncingSources.value = true
+  const notice = notifications.beginSync()
+  const messages: string[] = []
+  let kind: 'success' | 'warning' | 'error' = 'success'
+  const includeCloud = cloudConnected.value
   try {
     // Capture file changes before publishing the connected projects.
-    if (localSyncAvailable.value) await synchronizeSources()
-    if (cloudConnected.value) {
+    if (localSyncAvailable.value) {
+      try {
+        const summary = await synchronizeSources()
+        messages.push(summary.message)
+        kind = summary.kind
+      } catch (error) {
+        kind = 'error'
+        messages.push(t(apiErrorMessage(error)))
+      }
+    }
+    if (includeCloud) {
       if (cloud.status === 'key_locked') {
+        if (kind === 'success') kind = 'warning'
+        messages.push(t('Введите пароль шифрования'))
         await router.push({ name: 'settings' })
       } else {
-        await cloud.syncAll()
-        if (cloud.status === 'completed' && !cloud.incompleteSync) {
-          notifications.success(t('Обмен изменениями завершён'))
+        notice.syncPhase = 'cloud'
+        if (cloudConnected.value) await cloud.syncAll()
+        if (cloudConnected.value && cloud.status === 'completed' && !cloud.incompleteSync) {
+          const done = t('Обмен изменениями завершён')
+          messages.push(kind === 'success' ? done : [t('Синхронизация с облаком'), done].join(' · '))
         } else {
-          notifications.warning(t(cloud.errorMessage || 'Не удалось завершить действие'))
+          const pending = cloud.status === 'remaining_work'
+          if (kind !== 'error') kind = pending ? 'warning' : 'error'
+          const reason = cloud.errorMessage || (pending
+            ? 'Остались изменения для отправки или получения.' : 'Не удалось завершить действие')
+          messages.push([t(cloud.failedPhase || 'Синхронизация с облаком'), t(reason)].join(' · '))
         }
       }
     }
+    notice.syncPhase = 'refresh'
     await Promise.all([
       store.load(currentListQuery()),
       showTodaySummary.value
@@ -324,25 +345,25 @@ async function synchronizeAll(): Promise<void> {
       : Promise.resolve(),
     ])
   } catch (error) {
-    notifications.error(t(apiErrorMessage(error)))
+    kind = 'error'
+    messages.push(t(apiErrorMessage(error)))
   } finally {
-    syncingSources.value = false
+    notice.message = messages.join('\n')
+    notice.kind = kind
+    notice.syncPhase = 'finished'
   }
 }
 
-async function synchronizeSources(): Promise<void> {
-  try {
-    const result = await integrationsApi.runAllSync()
-    const summary = syncBatchNotification(result, t, locale.formatNumber, locale.formatUnit)
-    notifications.show(summary.message, summary.kind)
-    const latestGame = [...result.items]
-      .reverse()
-      .find((item) => item.progress?.game)?.progress?.game
-    if (latestGame) notifications.setGameHistory(latestGame.state.notifications)
-    if (latestGame) announceDataChange('game-sync')
-  } catch (error) {
-    notifications.error(t(apiErrorMessage(error)))
+async function synchronizeSources(): Promise<SyncBatchNotification> {
+  const result = await integrationsApi.runAllSync()
+  const latestGame = [...result.items]
+    .reverse()
+    .find((item) => item.progress?.game)?.progress?.game
+  if (latestGame) {
+    notifications.setGameHistory(latestGame.state.notifications)
+    announceDataChange('game-sync')
   }
+  return syncBatchNotification(result, t, locale.formatNumber, locale.formatUnit)
 }
 
 function clearFilters(): void {

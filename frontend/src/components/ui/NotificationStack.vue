@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import CloudSyncProgress from '@/components/settings/CloudSyncProgress.vue'
 import { IonIcon } from '@ionic/vue'
 import {
   alertCircleOutline,
@@ -37,7 +38,7 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
     class="notification-stack"
     :aria-label="t('Уведомления')"
     aria-live="polite"
-    aria-relevant="additions"
+    aria-relevant="additions text"
   >
     <article
       v-for="notification in notifications.notifications"
@@ -47,11 +48,21 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
       :role="notification.kind === 'error' ? 'alert' : 'status'"
     >
       <IonIcon :icon="icons[notification.kind]" aria-hidden="true" />
-      <div>
-        <strong>{{ labels[notification.kind] }}</strong>
+      <div v-if="notification.syncPhase && notification.syncPhase !== 'finished'" class="sync-status">
+        <strong>{{ t('Синхронизация выполняется') }}</strong>
+        <CloudSyncProgress v-if="notification.syncPhase === 'cloud'" />
+        <template v-else>
+          <span>{{ notification.syncPhase === 'files' ? t('Синхронизация файлов') : t('Список проектов') }}</span>
+          <progress :aria-label="t('Синхронизация')" />
+        </template>
+      </div>
+      <div v-else>
+        <strong v-if="notification.syncPhase">{{ t('Синхронизация') }} · {{ labels[notification.kind] }}</strong>
+        <strong v-else>{{ labels[notification.kind] }}</strong>
         <p>{{ notification.message }}</p>
       </div>
       <button
+        v-if="!notification.syncPhase || notification.syncPhase === 'finished'"
         type="button"
         :aria-label="t('Закрыть уведомление')"
         @click="notifications.dismiss(notification.id)"
@@ -110,6 +121,18 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
   font-size: 1.25rem;
 }
 
+.sync-status {
+  display: grid;
+  gap: var(--nf-space-2);
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+.sync-status > progress {
+  width: 100%;
+  accent-color: var(--nf-color-primary);
+}
+
 .notification strong,
 .notification p {
   margin: 0;
@@ -121,6 +144,8 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
 }
 
 .notification p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   margin-top: 0.12rem;
   color: var(--nf-color-text-muted);
   font-size: 0.85rem;
