@@ -6453,7 +6453,9 @@ fn sqlite_data_root() -> Result<PathBuf, String> {
             home.join(".local").join("share").join("nfprogress")
         }
     };
-    if build_profile() == "test" {
+    if option_env!("NFPROGRESS_BUILD_PROFILE") == Some("beta") {
+        Ok(root.join("beta-6"))
+    } else if build_profile() == "test" {
         Ok(root.join("test_data"))
     } else {
         Ok(root)
