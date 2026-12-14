@@ -71,6 +71,7 @@ describe('mobile writing commands', () => {
     const bar = document.querySelector<HTMLElement>('.writing-keyboard')
     expect(Boolean(bar)).toBe(cloud)
     if (bar) {
+      expect(bar.querySelectorAll('.writing-symbols button svg[stroke="currentColor"] path')).toHaveLength(3)
       expect(bar.style.bottom).toBe('300px')
       bar.querySelector<HTMLButtonElement>('[aria-label="Кавычки-ёлочки"]')!.click()
       expect(editor.getText()).toBe('«»')

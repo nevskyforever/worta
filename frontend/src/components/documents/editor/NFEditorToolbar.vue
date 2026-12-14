@@ -49,9 +49,9 @@ const mobile = computed(() => props.bottom != null)
 const expanded = ref(false)
 watch(mobile, () => { expanded.value = false })
 const symbols = [
-  { key: 'tab', icon: '⇥' },
-  { key: 'dash', icon: '—' },
-  { key: 'quotes', icon: '«»' },
+  { key: 'tab', path: 'M2 12h14m-5-5 5 5-5 5M21 5v14' },
+  { key: 'dash', path: 'M3 12h18' },
+  { key: 'quotes', path: 'M6 7l-4 5 4 5m4-10-4 5 4 5m4-10 4 5-4 5m4-10 4 5-4 5' },
 ] as const
 const labels = {
   ru: ['Табуляция', 'Длинное тире', 'Кавычки-ёлочки'],
@@ -131,7 +131,10 @@ function isAlignmentActive(alignment: EditorAlignment): boolean {
     <div v-if="mobile" class="writing-symbols" @pointerdown.prevent>
       <button v-for="(symbol, index) in symbols" :key="symbol.key" type="button"
         :aria-label="labels[language ?? 'ru'][index]" @click="insertWritingSymbol(editor, symbol.key)">
-        {{ symbol.icon }}
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+          stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path :d="symbol.path" />
+        </svg>
       </button>
     </div>
     <div class="nf-editor-toolbar__group nf-editor-toolbar__group--selects">
@@ -290,7 +293,7 @@ function isAlignmentActive(alignment: EditorAlignment): boolean {
   background: var(--nf-color-surface);
 }
 .writing-symbols { left: 0; gap: 2px; padding-right: 3px; }
-.writing-symbols button { color: var(--nf-color-accent); background: var(--nf-color-primary-soft); font-size: 1.25rem; }
+.writing-symbols button { background: var(--nf-color-primary-soft); }
 .more { right: 0; }
 .compact .nf-editor-toolbar__group { display: none; }
 .compact .marks, .compact .history { display: contents; }
