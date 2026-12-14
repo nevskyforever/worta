@@ -7,7 +7,7 @@ import type {ProgressAuthorityView,ProgressDecision} from '@/cloud/progressSyncR
 import type {GameAuthorityView,GameDecision,GameCompensation} from '@/cloud/gameSyncRuntime'
 import type {DocumentAuthorityView,DocumentDecision} from '@/cloud/documentSyncRuntime'
 import type {MapAuthorityView,MapDecision} from '@/cloud/mapSyncRuntime'
-import type { ContentNoteConflict, ContentNoteMigrationView } from '@/cloud/contentNoteRuntime'
+import type { ContentNoteMigrationView } from '@/cloud/contentNoteRuntime'
 import type { CatalogDecision,CatalogView } from '@/infrastructure/sqlite/accountCatalogRepository'
 import { diagnostics } from '@/diagnostics/service'
 import { safeError } from '@/diagnostics/events'
@@ -126,8 +126,7 @@ export interface CloudSessionRuntime {
   chooseMapVersion?(decision:MapDecision,keepLocal?:boolean):Promise<void>
   projectNoteAuthority?(projectId:string):Promise<ContentNoteMigrationView>
   beginNoteMigration?(projectId:string):Promise<ContentNoteMigrationView>
-  noteConflicts?(projectId:string):Promise<ContentNoteConflict[]>
-  chooseNoteVersion?(projectId:string,decision:ContentNoteConflict,selected:string):Promise<void>
+  resolveNoteConflicts?(projectIds: readonly string[]): Promise<number>
   projectStructuralAuthority(projectId: string): Promise<StructuralView>
   beginStageMigration(projectId: string): Promise<StructuralView>
   decideStructure(projectId: string, decision: StructuralDecision): Promise<string>
@@ -295,7 +294,6 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     documentAuthority.value = {}
     mapAuthority.value = {}
     noteAuthority.value = {}
-    noteConflicts.value = {}
     catalogAuthority.value=null
     canRunCycle.value = false
   }
@@ -502,6 +500,24 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     else status.value = 'completed'
   }
 
+  async function refreshAfterCycle(result: NoteSyncProductionResult, epoch: number) {
+    if (current(epoch)) await refreshProjects()
+    if (current(epoch) && result.transport_version === 3) {
+      const gameChanged=(result.cycle.gameApply?.applied??0)+(result.cycle.gameApply?.conflicts??0)
+      // A local deferred mutation can block authority without creating any
+      // Game inbox event. Refresh an inspected view even in an idle cycle.
+      if(gameAuthority.value)await inspectGame()
+      if(gameChanged>0&&current(epoch))announceDataChange('game')
+      const progressChanged=(result.cycle.progressApply?.applied??0)+(result.cycle.progressApply?.conflicts??0)
+      if(progressChanged>0)for(const projectId of Object.keys(progressAuthority.value)){if(!current(epoch))break;await inspectProgress(projectId)}
+      const documentsChanged=(result.cycle.documentApply?.applied??0)+(result.cycle.documentApply?.conflicts??0)
+      if(documentsChanged>0)for(const projectId of Object.keys(documentAuthority.value)){if(!current(epoch))break;await inspectDocuments(projectId)}
+      const mapsChanged=(result.cycle.mapApply?.applied??0)+(result.cycle.mapApply?.conflicts??0)
+      if(mapsChanged>0)for(const projectId of Object.keys(mapAuthority.value)){if(!current(epoch))break;await inspectMaps(projectId)}
+      if(current(epoch)&&((result.cycle.metadataApply?.applied??0)+(result.cycle.structuralApply?.applied??0)+mapsChanged+documentsChanged+progressChanged)>0)announceDataChange('projects')
+    }
+  }
+
   async function runCycle(operation: () => Promise<NoteSyncProductionResult>, correlation?: string, requiredRecovery?: number): Promise<void> {
     const epoch = lifecycleEpoch
     if (syncFlight?.epoch === epoch) return syncFlight.promise
@@ -520,7 +536,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           if (status.value === 'syncing') status.value = canRunCycle.value ? 'ready' : 'blocked'
           return
         }
-        const result = await diagnostics.run('sync', 'sync_cycle', async correlation => {
+        const exchange = () => diagnostics.run('sync', 'sync_cycle', async correlation => {
           const result = await operation()
           diagnostics.record('sync', 'sync_cycle', 'sync_result', correlation, { duration_ms: Date.now() - syncActivity.value.started, cycle: syncActivity.value.cycle, count: result.blocked.length, pending: result.errors.length, retry: result.hasRemainingWork }, result.blocked.length || result.errors.length ? 'warning' : 'info')
           if (result.transport_version === 3) {
@@ -537,20 +553,24 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           for (const error of result.errors.slice(0, 8)) diagnostics.record('sync', 'sync_cycle', 'failed', correlation, safeError(error), 'error')
           return result
         }, correlation)
-        if (current(epoch)) await refreshProjects()
-        if (current(epoch) && result.transport_version === 3) {
-          const gameChanged=(result.cycle.gameApply?.applied??0)+(result.cycle.gameApply?.conflicts??0)
-          // A local deferred mutation can block authority without creating any
-          // Game inbox event. Refresh an inspected view even in an idle cycle.
-          if(gameAuthority.value)await inspectGame()
-          if(gameChanged>0&&current(epoch))announceDataChange('game')
-          const progressChanged=(result.cycle.progressApply?.applied??0)+(result.cycle.progressApply?.conflicts??0)
-          if(progressChanged>0)for(const projectId of Object.keys(progressAuthority.value)){if(!current(epoch))break;await inspectProgress(projectId)}
-          const documentsChanged=(result.cycle.documentApply?.applied??0)+(result.cycle.documentApply?.conflicts??0)
-          if(documentsChanged>0)for(const projectId of Object.keys(documentAuthority.value)){if(!current(epoch))break;await inspectDocuments(projectId)}
-          const mapsChanged=(result.cycle.mapApply?.applied??0)+(result.cycle.mapApply?.conflicts??0)
-          if(mapsChanged>0)for(const projectId of Object.keys(mapAuthority.value)){if(!current(epoch))break;await inspectMaps(projectId)}
-          if(current(epoch)&&((result.cycle.metadataApply?.applied??0)+(result.cycle.structuralApply?.applied??0)+mapsChanged+documentsChanged+progressChanged)>0)announceDataChange('projects')
+        let result = await exchange()
+        await refreshAfterCycle(result, epoch)
+        if (!current(epoch)) return
+        // Resolve only after pulling the current history. This also covers
+        // conflicts left by older builds and background retries after edits.
+        const runtime = requireRuntime()
+        if (unlocked && canRunCycle.value && readyNoteProjects.size && runtime.resolveNoteConflicts
+          && result.transport_version === 3 && !result.errors.length && !result.cycle.noteApply?.errors.length
+          && result.cycle.pulled.at(-1)?.has_more === false && result.blocked.every(code => code === 'conflict')) {
+          const resolved = await diagnostics.run('sync', 'conflict_resolution',
+            () => runtime.resolveNoteConflicts!([...readyNoteProjects]), correlation)
+          if (current(epoch) && resolved) {
+            announceDataChange('projects')
+            // A local decision is not a successful sync. Seal and upload it,
+            // then process the server echo through the normal guarded cycle.
+            result = await exchange()
+            await refreshAfterCycle(result, epoch)
+          }
         }
         applyCycle(result, epoch)
         if (current(epoch) && recoveryToken === recoveryGeneration) {
@@ -870,7 +890,6 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   async function beginCatalog():Promise<void>{await diagnostics.run('migrations','catalog_migration',async correlation=>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.beginCatalogMigration)throw new Error('catalog_runtime_unavailable');await runtime.beginCatalogMigration();if(!current(epoch))return;await retry(correlation);if(!current(epoch))return;await inspectCatalog();announceDataChange('projects')})}
   async function decideCatalog(decision:CatalogDecision):Promise<void>{await diagnostics.run('projects','conflict_resolution',async correlation=>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.decideCatalog)throw new Error('catalog_runtime_unavailable');await runtime.decideCatalog(decision);if(!current(epoch))return;await retry(correlation);if(!current(epoch))return;await inspectCatalog();announceDataChange('projects')})}
 
-  const noteConflicts=ref<Record<string,ContentNoteConflict[]>>({})
   const progressAuthority=ref<Record<string,ProgressAuthorityView>>({})
   async function notificationHistory(signal: AbortSignal, mark: string[]) {
     const runtime = requireRuntime()
@@ -921,8 +940,13 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   async function beginMaps(projectId:string):Promise<void>{await diagnostics.run('migrations','map_migration',async correlation=>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.beginMapMigration)throw new Error('map_runtime_unavailable');await runtime.beginMapMigration(projectId);if(!current(epoch))return;await retry(correlation);if(current(epoch))await inspectMaps(projectId)})}
   async function chooseMapVersion(decision:MapDecision,keepLocal?:boolean):Promise<void>{await diagnostics.run('sync','map_resolution',async()=>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.chooseMapVersion)throw new Error('map_runtime_unavailable');await runtime.chooseMapVersion(decision,keepLocal);if(!current(epoch))return;await retry();if(!current(epoch))return;await inspectMaps(decision.project_id);if(current(epoch))announceDataChange('projects')})}
   const noteAuthority=ref<Record<string,ContentNoteMigrationView>>({})
-  async function inspectNotes(projectId:string):Promise<void>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.projectNoteAuthority)throw new Error('content_note_runtime_unavailable');const view=await runtime.projectNoteAuthority(projectId);if(current(epoch)){noteAuthority.value={...noteAuthority.value,[projectId]:view};if(runtime.noteConflicts){const groups=await runtime.noteConflicts(projectId);if(current(epoch))noteConflicts.value={...noteConflicts.value,[projectId]:groups}}}}
-  async function chooseNoteVersion(projectId:string,decision:ContentNoteConflict,selected:string):Promise<void>{const runtime=requireRuntime();if(!runtime.chooseNoteVersion)throw new Error('content_note_runtime_unavailable');await diagnostics.run('sync','conflict_resolution',async()=>{const epoch=lifecycleEpoch;await runtime.chooseNoteVersion!(projectId,decision,selected);if(!current(epoch))return;await retry();if(!current(epoch))return;await inspectNotes(projectId);if(current(epoch))announceDataChange('projects')})}
+  async function inspectNotes(projectId: string): Promise<void> {
+    const epoch = lifecycleEpoch
+    const runtime = requireRuntime()
+    if (!runtime.projectNoteAuthority) throw new Error('content_note_runtime_unavailable')
+    const view = await runtime.projectNoteAuthority(projectId)
+    if (current(epoch)) noteAuthority.value = { ...noteAuthority.value, [projectId]: view }
+  }
   async function beginNotes(projectId:string):Promise<void>{await diagnostics.run('migrations','note_migration',async correlation=>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.beginNoteMigration)throw new Error('content_note_runtime_unavailable');await runtime.beginNoteMigration(projectId);if(!current(epoch))return;await retry(correlation);if(current(epoch))await inspectNotes(projectId)})}
 
   async function inspectStructure(projectId: string): Promise<void> {
@@ -1280,7 +1304,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         const notes = noteAuthority.value[id]
         const emptyNotes = notes?.state === 'candidate_captured' && notes.candidates.length === 0
         if (structuralAuthority.value[id]?.state !== 'active') pendingPhase('Этапы', index + 1)
-        if (noteConflicts.value[id]?.length || (!emptyNotes && notes?.state !== 'active')) pendingPhase('Заметки', index + 1)
+        if (!emptyNotes && notes?.state !== 'active') pendingPhase('Заметки', index + 1)
         if (cover?.pending || cover?.blockers?.length || (cover?.has_local_cover && !cover.active)) pendingPhase('Обложка', index + 1)
         if (documentAuthority.value[id]?.blocker || documentAuthority.value[id]?.owners.some(o => o.state !== 'active'))
           pendingPhase('Тексты', index + 1)
@@ -1391,7 +1415,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     notificationHistory,gameAuthority,inspectGame,beginGame,chooseGameHistory,compensateGameReward,rebuildGameProjection,
     documentAuthority,inspectDocuments,beginDocuments,chooseDocumentVersion,moveDocument,deleteDocument,
     mapAuthority,inspectMaps,beginMaps,chooseMapVersion,
-    noteAuthority,noteConflicts,inspectNotes,beginNotes,chooseNoteVersion,
+    noteAuthority,inspectNotes,beginNotes,
     syncAll, syncingAll, syncProgress, incompleteSync, failedPhase, retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
     beginMetadataMigration, adoptMetadata, decideMetadata, lock, logout, dispose,
   }

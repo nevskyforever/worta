@@ -333,8 +333,23 @@ pub(crate) fn view(
     let active:Option<bool>=db.query_row("SELECT activated FROM cloud_content_note_migrations WHERE account_id=?1 AND project_id=?2",params![scope.account_id,p],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
     let mut q=db.prepare("SELECT c.note_id,c.blocker,e.event_id,o.lifecycle,r.outcome,e.blocker,json_extract(c.source_json,'$.title') FROM cloud_content_note_candidates c LEFT JOIN cloud_content_note_writer_events e ON e.event_id=c.event_id LEFT JOIN cloud_sync_outbox o ON o.event_id=e.event_id LEFT JOIN cloud_content_note_receipts r ON r.account_id=c.account_id AND r.event_id=c.event_id WHERE c.account_id=?1 AND c.project_id=?2 AND NOT EXISTS(SELECT 1 FROM cloud_content_note_candidates later WHERE later.account_id=c.account_id AND later.project_id=c.project_id AND later.note_id=c.note_id AND later.rowid>c.rowid) ORDER BY c.note_id").map_err(|e|e.to_string())?;
     let candidates=q.query_map(params![scope.account_id,p],|r|Ok(json!({"title":r.get::<_,Option<String>>(6)?,"note_id":r.get::<_,String>(0)?,"blocker":r.get::<_,Option<String>>(1)?.or(r.get(5)?),"event_id":r.get::<_,Option<String>>(2)?,"publication":r.get::<_,Option<String>>(3)?,"outcome":r.get::<_,Option<String>>(4)?}))).map_err(|e|e.to_string())?.collect::<rusqlite::Result<Vec<_>>>().map_err(|e|e.to_string())?;
+    // A locally applied decision still needs an upload receipt and its
+    // authenticated self echo. Both legacy and framed notes use this outbox.
+    let pending_resolution: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM cloud_sync_note_resolution_outbox r
+             WHERE r.account_id=?1 AND r.device_id=?2 AND r.project_id=?3
+             AND (r.lifecycle!='accepted' OR NOT EXISTS(
+               SELECT 1 FROM cloud_sync_inbox i WHERE i.account_id=r.account_id
+               AND i.event_id=r.resolution_event_id AND i.state='applied')))",
+            params![scope.account_id, scope.device_id, p],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     let state = if conflict {
         "conflict"
+    } else if pending_resolution {
+        "publication_pending"
     } else if active.is_none() && !imported {
         "content_local"
     } else if candidates

@@ -11,7 +11,6 @@ import { cloudOutline, lockClosedOutline, syncOutline, warningOutline } from 'io
 import { MetadataImportContinuationError } from '@/cloud/projectMetadataMigrationRuntime'
 import FriendlyStatus from './FriendlyStatus.vue'
 import AccountCatalogAuthorityPanel from './AccountCatalogAuthorityPanel.vue'
-import ContentNoteAuthorityPanel from './ContentNoteAuthorityPanel.vue'
 import MapAuthorityPanel from './MapAuthorityPanel.vue'
 import DocumentAuthorityPanel from './DocumentAuthorityPanel.vue'
 import ProgressAuthorityPanel from './ProgressAuthorityPanel.vue'
@@ -31,9 +30,6 @@ const t = locale.translate
 
 const remember = ref(false)
 const running = computed(() => cloud.syncingAll || cloud.status === 'syncing')
-const noteDecisions = computed(() => cloud.projects.filter(project =>
-  project.origin === 'local' && !['paused', 'local_only'].includes(project.status)
-  && cloud.noteConflicts[project.projectId]?.length))
 const currentProject = computed(() => {
   if (!cloud.syncingAll || !cloud.syncProgress.project) return ''
   return cloud.syncProgress.projectName || t('Проект')
@@ -320,13 +316,7 @@ onBeforeUnmount(() => {
         <IonSpinner v-else-if="cloud.syncingAll || cloud.status === 'syncing'" name="crescent" :aria-label="t('Синхронизация')" />
       </CloudAccountActions>
 
-      <template v-if="cloud.projectBootstrapEnabled && !running">
-        <p v-for="project in noteDecisions" :key="project.projectId" class="cloud-sync-card__warning">
-          <strong>{{ project.name || t('Проект') }}</strong> · {{ t('Сохранены разные версии заметки. Выберите версию, которую хотите использовать.') }}
-        </p>
-      </template>
       <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects" :capacity="cloud.projectCapacity"
-        :expanded-project-ids="noteDecisions.map(project => project.projectId)"
         :error="localError || (cloud.errorMessage && t(cloud.errorMessage))"
         @open="!cloud.busy && !cloud.registryRequests && cloud.status !== 'syncing' && refreshProjects()" @import="requestImport" @close="clearProjectConfirmations"
         :empty-message="t('Локальных и облачных проектов для подключения пока нет.')" v-slot="{ project }">
@@ -358,7 +348,6 @@ onBeforeUnmount(() => {
             <template v-if="project.origin !== 'remote'">
               <MapAuthorityPanel v-if="cloud.mapAuthority[project.projectId]?.owners.some(o => o.state === 'conflict')" decisions-only :project-id="project.projectId" />
               <DocumentAuthorityPanel v-if="cloud.documentAuthority[project.projectId]?.owners.some(o => o.state === 'conflict')" decisions-only :project-id="project.projectId" />
-              <ContentNoteAuthorityPanel v-if="cloud.noteConflicts[project.projectId]?.length" decisions-only :project-id="project.projectId" />
               <StageStructuralAuthorityPanel v-if="cloud.structuralAuthority[project.projectId]?.entities?.some(e => e.conflict && e.tips.length)" decisions-only :project-id="project.projectId" />
               <ProjectMetadataAuthorityPanel v-if="['genesis_conflict', 'metadata_conflict', 'local_differs_from_authenticated'].includes(cloud.metadataAuthority[project.projectId]?.state ?? '')" decisions-only :project-id="project.projectId" />
             </template>

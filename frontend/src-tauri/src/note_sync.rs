@@ -870,6 +870,10 @@ mod remote_apply_tests {
         let pending =
             list_unsealed_note_resolution_intents(db.connection_mut_for_test(), ACCOUNT, 8).unwrap();
         assert_eq!(pending.len(), 1);
+        assert_eq!(
+            crate::content_note_writer::view(db.connection(), &scope, "p").unwrap()["state"],
+            "publication_pending"
+        );
         assert_eq!(pending[0].entity_id, "n");
         assert!(crate::content_note_writer::conflicts(db.connection(), &scope, "p")
             .unwrap()

@@ -5,7 +5,7 @@ import {ProgressSyncRuntime,type ProgressAuthorityView,type ProgressDecision} fr
 import {GameSyncRuntime,type GameAuthorityView,type GameDecision,type GameCompensation} from './gameSyncRuntime'
 import {DocumentSyncRuntime,type DocumentAuthorityView,type DocumentDecision} from './documentSyncRuntime'
 import {MapSyncRuntime,type MapAuthorityView,type MapDecision} from './mapSyncRuntime'
-import { ContentNoteRuntime, type ContentNoteConflict, type ContentNoteMigrationView } from './contentNoteRuntime'
+import { ContentNoteRuntime, type ContentNoteMigrationView } from './contentNoteRuntime'
 import { AccountCatalogRuntime } from './accountCatalogRuntime'
 import type { CatalogDecision,CatalogView } from '@/infrastructure/sqlite/accountCatalogRepository'
 import { AuthoritativeAccountBinding } from '@/auth/accountBinding'
@@ -355,8 +355,12 @@ export class NoteSyncRuntime {
   async projectNoteAuthority(projectId:string):Promise<ContentNoteMigrationView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.contentNotes.viewNotes(identity.local_account_id,identity.device_id,projectId)}
   async beginNoteMigration(projectId:string):Promise<ContentNoteMigrationView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.contentNotes.beginNotes(identity.local_account_id,identity.device_id,projectId)}
 
-  async noteConflicts(projectId:string):Promise<ContentNoteConflict[]>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.contentNotes.conflicts(identity.local_account_id,identity.device_id,projectId)}
-  async chooseNoteVersion(projectId:string,decision:ContentNoteConflict,selected:string):Promise<void>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);await this.contentNotes.choose(identity.local_account_id,identity.device_id,projectId,decision,selected)}
+  async resolveNoteConflicts(projectIds: readonly string[]): Promise<number> {
+    const context = this.auth.requireContext()
+    const identity = await this.readFor(context)
+    this.assertUnlocked(context, identity)
+    return this.contentNotes.resolveConflicts(identity.local_account_id, identity.device_id, projectIds)
+  }
 
   async projectStructuralAuthority(projectId: string): Promise<StructuralView> {
     const context = this.auth.requireContext()

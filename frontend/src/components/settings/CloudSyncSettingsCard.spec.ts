@@ -133,7 +133,7 @@ describe('CloudSyncSettingsCard', () => {
     wrapper.unmount()
   })
 
-  it('points to the affected project and expands its note choices until resolved', async () => {
+  it('leaves sync available without asking the writer to resolve note versions', async () => {
     const pinia = createPinia(); setActivePinia(pinia)
     configureCloudSessionRuntimeFactoryForTests(runtime)
     const cloud = useCloudSessionStore(); cloud.initialize()
@@ -142,20 +142,14 @@ describe('CloudSyncSettingsCard', () => {
     vi.spyOn(cloud, 'refreshProjects').mockResolvedValue()
     cloud.projects = [{ projectId: PROJECT, name: 'Роман', origin: 'local', status: 'initial_sync_completed',
       connectionAvailable: false, mode: 'upload_existing', reason: null }]
-    cloud.noteConflicts[PROJECT] = [{ group_id: 'g', note_id: 'n', generation: 1, local: null, versions: [
-      { event_id: 'a', revision: 2, operation: 'delete', note: {deleted_at: '2026-01-03T00:00:00Z'} },
-      { event_id: 'b', revision: 2, operation: 'delete', note: {deleted_at: '2026-01-04T00:00:00Z'} },
-    ] }]
+    cloud.noteAuthority[PROJECT] = {state:'conflict',activated:true,candidates:[]}
     const wrapper = mount(CloudSyncSettingsCard, {
       global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
     })
-    expect(wrapper.text()).toContain('Роман · Сохранены разные версии заметки')
+    expect(wrapper.findAll('button').some(b => b.text() === 'Синхронизировать' && !b.element.disabled)).toBe(true)
     await wrapper.get('[data-testid=choose-sync-projects]').trigger('click')
-    expect(wrapper.get('details[open]').text()).toContain('Использовать эту версию')
-    cloud.noteConflicts[PROJECT] = []
-    await flushPromises()
+    expect(wrapper.get('details').text()).not.toContain('Использовать эту версию')
     expect(wrapper.text()).not.toContain('Сохранены разные версии заметки')
-    expect(wrapper.find('details[open]').exists()).toBe(false)
     wrapper.unmount()
   })
 

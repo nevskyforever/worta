@@ -43,6 +43,42 @@ describe('explicit production codec8 writer',()=>{
   await runtime.beginNotes('a',DEVICE,'P')
   expect(invoke).toHaveBeenCalledWith('begin_content_note_migration',expect.objectContaining({scope:{account_id:'a',canonical_user_id:USER,device_id:DEVICE},projectId:'P'}))
  })
+ it('preserves deletions and selects the latest edit by UTC microseconds regardless of order',async()=>{
+  const {runtime,gate}=await setup()
+  const edit=(event_id:string,updated_at:string)=>({event_id,operation:'upsert',note:{updated_at}})
+  const deletion=(event_id:string,deleted_at:string)=>({event_id,operation:'delete',note:{deleted_at}})
+  const first=deletion('first','2026-01-02T03:04:05Z')
+  const last=deletion('last','2026-01-02T03:04:05.001000Z')
+  const older=edit('z','2026-01-03T08:04:05.000001+05:00')
+  const newer=edit('a','2026-01-03T03:04:05.000002Z')
+  const tie=edit('b',newer.note.updated_at)
+  const groups=[[last,first],[newer,first],[older,newer],[newer,tie],[tie,newer]].map((versions,i)=>({
+    group_id:String(i),note_id:'n'+i,local:null,generation:2,versions,
+  }))
+  vi.mocked(invoke).mockResolvedValueOnce(groups).mockResolvedValue(undefined)
+  expect(await runtime.resolveConflicts('a',DEVICE,['p'])).toBe(5)
+  expect(gate).toHaveBeenCalledOnce()
+  for(const [i,selected] of ['last','first','a','b','b'].entries()){
+    expect(invoke).toHaveBeenNthCalledWith(i+2,'choose_content_note_version',expect.objectContaining({
+      projectId:'p',decision:groups[i],selected,scope:{account_id:'a',device_id:DEVICE,canonical_user_id:USER},
+    }))
+  }
+ })
+ it('never guesses when timestamps, reader readiness or the current snapshot are invalid',async()=>{
+  const {runtime,gate}=await setup()
+  const group={versions:[{event_id:'local',operation:'upsert',note:{updated_at:'bad'}},
+    {event_id:'remote',operation:'upsert',note:{updated_at:'2026-01-01T00:00:00Z'}}]}
+  vi.mocked(invoke).mockResolvedValueOnce([group])
+  await expect(runtime.resolveConflicts('a',DEVICE,['p'])).rejects.toThrow()
+  group.versions[0]!.note.updated_at='2026-01-02T00:00:00Z'
+  gate.mockResolvedValueOnce({ready:false,missing_devices:1})
+  vi.mocked(invoke).mockResolvedValueOnce([group])
+  await expect(runtime.resolveConflicts('a',DEVICE,['p'])).rejects.toThrow('content_note_readers_not_ready')
+  expect(vi.mocked(invoke).mock.calls.every(([cmd])=>cmd==='read_content_note_conflicts')).toBe(true)
+  vi.mocked(invoke).mockResolvedValueOnce([group,group]).mockRejectedValueOnce(new Error('stale_note_resolution'))
+  await expect(runtime.resolveConflicts('a',DEVICE,['p'])).rejects.toThrow('stale_note_resolution')
+  expect(vi.mocked(invoke).mock.calls.at(-1)?.[1]).toMatchObject({selected:'local'})
+ })
  it('seals real C11 frame bytes and leaves activation to verified self echo',async()=>{
   const {runtime}=await setup();const event=structuredClone(fixture.examples[0]!.event) as ContentNoteEvent
   const frame=[...frameContentNote(event)]

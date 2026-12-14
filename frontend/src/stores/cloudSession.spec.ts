@@ -190,18 +190,51 @@ describe('desktop cloud session owner', () => {
     return { instance, store, repository: new SQLiteNotesRepository(), connected }
   }
 
-  it('keeps a preserved note conflict visible after a clean transport retry until it is resolved', async () => {
+  const noteCycle: NoteSyncProductionResult = {
+    transport_version: 3, cutover_epoch: 2, blocked: [], errors: [], hasRemainingWork: false,
+    cycle: { stages: [], noteUploaded: 0, resolutionUploaded: 0, metadataUploaded: 0,
+      pulled: [{ committed_cursor: 1, new_events: 1, replayed_events: 0, has_more: false }],
+      blocked: [], errors: [], hasRemainingWork: false },
+  }
+
+  it('automatically sends preserved note decisions in the same full sync, only for ready projects', async () => {
     const { instance, store } = await noteSetup()
-    const conflict = { group_id: 'g', note_id: 'n', generation: 1, local: null, versions: [] }
-    instance.noteConflicts = async () => [conflict]
+    const resolve = vi.fn().mockResolvedValueOnce(2).mockResolvedValue(0)
+    instance.resolveNoteConflicts = resolve
+    vi.mocked(instance.retry).mockResolvedValueOnce({ ...noteCycle, blocked: ['conflict'], hasRemainingWork: true })
+      .mockResolvedValue(noteCycle)
     await store.syncAll()
-    expect(store.noteConflicts[PROJECT]).toEqual([conflict])
-    expect(store.incompleteSync).toBe(true)
-    expect(store.status).toBe('remaining_work')
-    instance.noteConflicts = async () => []
-    await store.syncAll()
+    expect(resolve).toHaveBeenCalledExactlyOnceWith([PROJECT])
+    expect(instance.retry).toHaveBeenCalledTimes(2)
     expect(store.status).toBe('completed')
     expect(store.incompleteSync).toBe(false)
+    await store.dispose()
+  })
+
+  it('handles earlier conflicts in background retries and never reports a failed upload as synced', async () => {
+    const { instance, store } = await noteSetup()
+    const resolve = vi.fn().mockResolvedValue(1)
+    instance.resolveNoteConflicts = resolve
+    vi.mocked(instance.retry).mockResolvedValueOnce(noteCycle).mockRejectedValueOnce(new Error('failed upload'))
+    await expect(store.retry()).rejects.toThrow('failed upload')
+    expect(resolve).toHaveBeenCalledExactlyOnceWith([PROJECT])
+    expect(store.status).toBe('retryable_error')
+    await store.dispose()
+  })
+
+  it('waits for complete valid history before comparing versions and for verified publication before success', async () => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValue(0)
+    vi.mocked(instance.retry).mockResolvedValueOnce({ ...noteCycle, blocked: ['decrypt_failed'] })
+      .mockResolvedValueOnce({ ...noteCycle, cycle: { ...noteCycle.cycle, pulled: [{ ...noteCycle.cycle.pulled[0]!, has_more: true }] } })
+    await store.retry()
+    await store.retry()
+    expect(instance.resolveNoteConflicts).not.toHaveBeenCalled()
+    instance.projectNoteAuthority = async () => ({ state:'publication_pending', activated:true, candidates:[] })
+    vi.mocked(instance.retry).mockResolvedValue(noteCycle)
+    await store.syncAll()
+    expect(store.status).toBe('remaining_work')
+    expect(store.incompleteSync).toBe(true)
     await store.dispose()
   })
 

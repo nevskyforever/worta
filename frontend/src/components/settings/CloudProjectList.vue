@@ -7,7 +7,6 @@ import ProjectSyncControl from './ProjectSyncControl.vue'
 
 const props = defineProps<{
   projects: readonly T[]
-  expandedProjectIds?: readonly string[]
   emptyMessage: string
   loading?: boolean
   error?: string | null
@@ -57,8 +56,7 @@ function show() {
               <small v-if="project.origin === 'remote'">{{ t('Идентификатор') }}: {{ project.projectId }}</small>
             </div>
           </ProjectSyncControl>
-          <details v-if="['active', 'initial_sync_completed', 'paused', 'loading', 'blocked'].includes(project.status)"
-            :open="expandedProjectIds?.includes(project.projectId)">
+          <details v-if="['active', 'initial_sync_completed', 'paused', 'loading', 'blocked'].includes(project.status)">
             <summary>{{ t('Настройки проекта в облаке') }}</summary>
             <slot :project="project" />
           </details>
