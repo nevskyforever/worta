@@ -75,6 +75,7 @@ const layoutLabels = {
 <style scoped>
 .project-toolbar.phone {
   grid-template-columns: minmax(0, 1fr) repeat(3, 2.75rem);
+  align-items: stretch;
   gap: .4rem;
   margin-top: .75rem;
   padding: 0;
@@ -93,7 +94,7 @@ const layoutLabels = {
   color: var(--nf-color-text);
 }
 .phone .search-field { padding-inline: .5rem; gap: .3rem; }
-.phone .search-field input { font-size: 1rem; min-width: 0; }
+.phone .search-field input { font-size: 1rem; min-width: 0; min-height: 0; height: 100%; }
 .phone .toolbar-select, .phone .view-switch { display: grid; place-items: center; font-size: 1.25rem; }
 .phone .toolbar-select span { position: absolute; clip-path: inset(50%); }
 .phone .toolbar-select select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; font-size: 1rem; }

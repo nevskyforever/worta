@@ -27,6 +27,7 @@ const t = useLocaleStore().translate
       </p>
     </div>
     <div class="page-header__actions">
+      <slot name="notifications" />
       <button
         v-if="localSyncAvailable"
         class="nf-button nf-button--secondary sync-all-button"
@@ -146,8 +147,10 @@ const t = useLocaleStore().translate
   }
 }
 .page-header.phone { align-items: center; gap: .5rem; flex-wrap: wrap; }
+.phone > div:first-child { min-width: 0; flex: 1; }
+.phone h1 { font-size: clamp(1.2rem, 6.8vw, 1.8rem); line-height: 1.1; overflow-wrap: anywhere; }
 .phone .page-eyebrow, .phone .page-introduction { display: none; }
-.phone .page-header__actions { flex-direction: row-reverse; flex-wrap: nowrap; }
-.phone .nf-button { width: 2.75rem; min-width: 2.75rem; padding: 0; font-size: 0; }
+.phone .page-header__actions { flex-direction: row-reverse; flex-wrap: nowrap; align-items: center; gap: .4rem; }
+.phone .nf-button { width: 2.75rem; min-width: 2.75rem; height: 2.75rem; gap: 0; padding: 0; font-size: 0; }
 .phone .nf-button ion-icon { font-size: 1.35rem; }
 </style>

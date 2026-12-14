@@ -29,6 +29,7 @@ const section = computed(() => {
   return value === 'texts' || value === 'notes' || value === 'maps' || value === 'game' ? value : 'project'
 })
 const accountCard = ref<InstanceType<typeof BrowserCloudAccountCard> | null>(null)
+const notificationHost = computed(() => helpOpen.value ? null : accountCard.value?.notificationHost)
 provide(webProjectSyncKey, {
   enabled: id => accountCard.value?.syncEnabled(id),
   busy: () => !accountCard.value || accountCard.value.syncChanging,
@@ -163,7 +164,9 @@ function syncRoute(status: typeof session.status): void {
     </div>
   </AppShell>
   <template v-if="unlocked && route.name === 'web-workspace'">
-    <NotificationCenter :cloud="history" />
+    <Teleport :to="notificationHost || 'body'" :disabled="!notificationHost">
+      <NotificationCenter :cloud="history" />
+    </Teleport>
     <NotificationStack />
   </template>
 </template>

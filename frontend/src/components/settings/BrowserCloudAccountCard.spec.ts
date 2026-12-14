@@ -205,6 +205,7 @@ it('starts with compact phone cards and remembers large covers without resetting
   }
   try {
     const first = await open()
+    expect(first.vm.notificationHost).toBe(first.get('.page-header__actions .phone-notifications').element)
     expect(first.get('.view-switch').attributes('aria-label')).toBe('Крупные обложки')
     expect(first.find('.compact-cards').exists()).toBe(true)
     await first.get('#project-search').setValue('test')

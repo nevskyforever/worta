@@ -132,7 +132,7 @@ const t = locale.translate
   overflow-wrap: anywhere;
 }
 .phone .workspace-summary + .workspace-summary { border-left: 1px solid var(--nf-color-border); }
-.phone ion-icon { grid-row: 1 / 3; color: var(--nf-color-primary); font-size: 1.4rem; }
+.phone ion-icon { grid-row: 1 / 3; align-self: center; color: var(--nf-color-primary); font-size: 1.4rem; }
 .phone .workspace-summary--streak ion-icon { color: #eb740f; }
 .phone p { display: none; }
 .phone h2 { margin: 0; font: 500 .75rem var(--nf-font-sans, sans-serif); color: var(--nf-color-text-muted); }

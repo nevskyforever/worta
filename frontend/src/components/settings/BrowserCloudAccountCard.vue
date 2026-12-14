@@ -178,6 +178,7 @@ const readerGeneration = ref(0)
 const search = ref('')
 const phone = useLayoutQuery(phoneLayout)
 const touchTablet = useLayoutQuery('(min-width: 600px) and (any-pointer: coarse)')
+const notificationHost = ref<HTMLElement | null>(null)
 const phoneCatalog = computed(() => phone.value && props.workspacePage && props.section === 'project')
 const layoutKey = 'worta.web.phone.projectView'
 const compact = ref(true)
@@ -1000,7 +1001,7 @@ async function inspectProject(id: string) {
   if (!cloudCatalogController || refreshingProjects.value || !accountProjects.value?.some(row => row.projectId === id)) return
   await loadCloudProjectMetadata([id], cloudCatalogController, cloudCatalogGeneration, true)
 }
-defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
+defineExpose({ notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>
@@ -1008,7 +1009,11 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
     <ProjectsHeader :phone="phoneCatalog" v-if="workspacePage && !selectedCloudProject && section === 'project'" heading-id="browser-cloud-account-title"
       :allow-create="status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
       :allow-folder="!!catalog || loadingEmptyCatalog" :saving-folder="catalogSaving || loadingEmptyCatalog" @create="newProject"
-      @folder="editFolder(newFolderId(), '')" />
+      @folder="editFolder(newFolderId(), '')">
+      <template #notifications>
+        <div v-if="phoneCatalog" ref="notificationHost" class="phone-notifications" />
+      </template>
+    </ProjectsHeader>
     <GameHeader v-else-if="workspacePage && section === 'game'" heading-id="browser-cloud-account-title" />
     <div v-else-if="!workspacePage" class="settings-card__heading">
       <div><h2 id="browser-cloud-account-title">{{ t('Облачная синхронизация') }}</h2></div>
@@ -1248,6 +1253,16 @@ defineExpose({ selectionLoading, refreshSelection, capacity, syncEnabled, syncCh
 }
 .projects-workspace .project-folders { justify-self: stretch; min-width: 0; }
 .web-projects__catalog .project-card__link { width: 100%; height: 100%; padding: 0; background: transparent; text-align: start; border: 0; cursor: pointer; }
+.web-projects.projects-workspace:has(.phone-notifications) {
+  padding-top: calc(1rem + env(safe-area-inset-top));
+}
+.phone-notifications:empty { display: none; }
+.phone-notifications :deep(.notification-center__trigger) {
+  position: relative;
+  inset: auto;
+  width: 2.75rem;
+  height: 2.75rem;
+}
 .phone-catalog .project-grid { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
 .phone-catalog :deep(.results-summary) { margin: .5rem 0; font-size: .75rem; }
 .phone-catalog .compact-cards .project-card__link--with-cover {
