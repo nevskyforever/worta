@@ -2,10 +2,10 @@ import type { V3Descriptor } from '@/api/encryptedSyncV3'
 import { contentNoteRecord, type ContentNoteEvent } from '@/cloud/contentNoteCodec'
 import type { DocumentEvent, PortableDocument } from '@/cloud/documentCodec'
 import type { MapEvent } from '@/cloud/mapCodec'
-import type { MetadataHeader } from '@/cloud/projectMetadataCodec'
+import { canonical, type MetadataHeader } from '@/cloud/projectMetadataCodec'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { decodeNoteSyncResolutionV2 } from '@/cloud/noteSyncResolutionV2Codec'
-import { decodeNoteSyncPlaintext, noteSyncEligibility } from '@/cloud/noteSyncCodec'
+import { decodeNoteSyncPlaintext, noteSyncEligibility, type NoteSyncRecord, type NoteSyncTombstone } from '@/cloud/noteSyncCodec'
 import { decryptObjectBytes, type AccountMasterKey, type ObjectCryptoEnvelope } from '@/crypto'
 import { openBrowserCanonicalObject } from './canonicalReaders'
 import type { NativeLegacyNote } from './localAuthorityRecords'
@@ -68,22 +68,26 @@ export async function appendInitialDesktopNote(amk: AccountMasterKey, view: WebM
   view.heads.push(wire)
 }
 
-// A Desktop notification scan needs proof of note ancestry, never a winning
-// version. Keep branches local to this scan and out of the editable Web view.
+// A replay may cross pages and contain parallel Desktop and Web edits. Keep
+// snapshots only for live tips, and revision numbers for older parents.
 interface NoteBranches {
   stage: string | null
   format: string
   revisions: Map<string, number>
-  tips: Set<string>
+  deleted: Set<string>
+  tips: Map<string, NoteSyncRecord | NoteSyncTombstone>
 }
 
-export interface NotificationNoteHistory {
+export interface NoteHistory {
+  notificationOnly: boolean
   metadataIds: Set<string>
   notes: Map<string, NoteBranches>
 }
 
-function verifyNotificationNote(history: NotificationNoteHistory, event: ContentNoteEvent['event'],
+function verifyNote(history: NoteHistory, event: ContentNoteEvent['event'],
   prior: V3Descriptor | undefined, initial: NativeLegacyNote | undefined) {
+  // A retained copy has no independent Web write head.
+  if (!history.notificationOnly && event.version === 2 && event.resolution.strategy === 'keep_both') invalid()
   const note = event.version === 1 ? event.note : event.result.note
   const h = event.header
   let chain = history.notes.get(h.entity_id)
@@ -91,10 +95,12 @@ function verifyNotificationNote(history: NotificationNoteHistory, event: Content
     // The first parent may be an authenticated legacy bootstrap note.
     if (prior && !initial) invalid()
     chain = { stage: initial ? initial.stage_id : note.stage_id, format: initial?.content_format ?? note.content_format,
-      revisions: new Map(), tips: new Set() }
-    if (prior) {
+      revisions: new Map(), deleted: new Set(), tips: new Map() }
+    if (prior && initial) {
+      const { revision, ...snapshot } = initial
+      if (revision !== prior.revision) invalid()
       chain.revisions.set(prior.event_id, prior.revision)
-      chain.tips.add(prior.event_id)
+      chain.tips.set(prior.event_id, snapshot)
     }
     history.notes.set(h.entity_id, chain)
   }
@@ -104,33 +110,56 @@ function verifyNotificationNote(history: NotificationNoteHistory, event: Content
   let revision = 0
   for (const id of parents) {
     const value = chain.revisions.get(id)
-    if (!value || event.version === 2 && !chain.tips.has(id)) invalid()
+    if (!value || (event.version === 2 ? !chain.tips.has(id) : chain.deleted.has(id))) invalid()
     revision = Math.max(revision, value)
   }
   if (h.revision !== revision + 1) invalid()
+  if (event.version === 2 && 'selected_event_id' in event.resolution) {
+    const chosen = chain.tips.get(event.resolution.selected_event_id)
+    if (!chosen || canonical(chosen) !== canonical(note)) invalid()
+  }
   for (const id of parents) chain.tips.delete(id)
-  chain.tips.add(h.event_id)
+  if ('deleted_at' in note) chain.deleted.add(h.event_id)
+  chain.tips.set(h.event_id, note)
   chain.revisions.set(h.event_id, h.revision)
+}
+
+// Only expose a Web projection after the complete authenticated account scan.
+// Notifications do not project notes and may still inspect unresolved branches.
+export function projectVerifiedNotes(history: NoteHistory, view: WebMaterials) {
+  for (const head of view.heads) {
+    if (head.entity_type !== 'note') continue
+    const chain = history.notes.get(head.entity_id)
+    if (!chain) continue // Unchanged Desktop bootstrap note.
+    const note = chain.tips.get(head.event_id)
+    if (chain.tips.size !== 1 || !note) invalid()
+    const slot = view.notes.findIndex(existing => existing.id === head.entity_id)
+    if ('deleted_at' in note) {
+      if (slot >= 0) view.notes.splice(slot, 1)
+    } else {
+      view.notes[slot < 0 ? view.notes.length : slot] = { ...note, revision: head.revision }
+    }
+  }
 }
 
 export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterials, metadata: MetadataHeader,
   structure: WebStructure | undefined, wire: V3Descriptor, object: ObjectCryptoEnvelope,
-  notificationNotes?: NotificationNoteHistory) {
+  history?: NoteHistory) {
   const kind = wire.entity_type
-  // Desktop continues to publish unframed project HTML notes after
-  // bootstrap. Only the read-only notification scan accepts this route.
-  const legacy = kind === 'note' && notificationNotes && wire.operation !== 'event'
+  // Desktop may publish unframed HTML notes after bootstrap. Select the
+  // codec by descriptor only, never by retrying a failed frame decode.
+  const legacy = kind === 'note' && history && wire.operation !== 'event'
   if (wire.project_id !== metadata.project_id || !['note', 'map', 'document'].includes(kind)
     || (!legacy && (wire.operation !== 'event' || wire.deleted_at !== null))) invalid()
   const index = view.heads.findIndex(row => row.entity_type === kind && row.entity_id === wire.entity_id)
   const prior = view.heads[index]
   if (prior && prior.server_sequence >= wire.server_sequence) invalid()
-  if (!(kind === 'note' && notificationNotes) && wire.revision !== (prior?.revision ?? 0) + 1) invalid()
+  if (!(kind === 'note' && history) && wire.revision !== (prior?.revision ?? 0) + 1) invalid()
   const checkDependencies = (stageId: string | null, deps: ContentNoteEvent['dependencies']) => {
     const stage = structure?.stages.find(entry => entry.header.entity_id === stageId)
     // A native note can have been captured before an authenticated project rename.
     const knownMetadata = metadata.event_id === deps.metadata_event_id
-      || kind === 'note' && notificationNotes?.metadataIds.has(deps.metadata_event_id)
+      || kind === 'note' && history?.metadataIds.has(deps.metadata_event_id)
     if (metadata.bootstrap_id !== deps.bootstrap_id || !knownMetadata
       || (stageId === null ? deps.stage_event_ids.length !== 0 : !stage || deps.stage_event_ids.length !== 1
         || deps.stage_event_ids[0] !== stage.header.event_id || !structure?.order?.stage_ids?.includes(stageId))) invalid()
@@ -140,7 +169,7 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
     projectId: wire.project_id, entityId: wire.entity_id, entityType: kind, eventId: wire.event_id }, object)
   if (legacy) {
     const event = await openLegacyNote(amk, metadata.account_id, wire, object)
-    verifyNotificationNote(notificationNotes, event, prior, view.notes.find(note => note.id === wire.entity_id))
+    verifyNote(history, event, prior, view.notes.find(note => note.id === wire.entity_id))
   } else if (kind === 'note') {
     const frame = await openFrame() as ContentNoteEvent
     const { event, device_id, dependencies } = frame
@@ -148,8 +177,8 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
       || device_id !== wire.device_id) invalid()
     checkDependencies(contentNoteRecord(frame).stage_id, dependencies)
     const previous = view.notes.findIndex(note => note.id === wire.entity_id)
-    if (notificationNotes) {
-      verifyNotificationNote(notificationNotes, event, prior, view.notes[previous])
+    if (history) {
+      verifyNote(history, event, prior, view.notes[previous])
     } else {
       if (event.version !== 1 || (prior ? event.mutation === 'create' : event.mutation !== 'create')
         || event.header.parent_event_id !== (prior?.event_id ?? null)) invalid()
@@ -180,7 +209,7 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
   for (const map of view.maps) {
     for (const annotation of Object.values(map.annotations)) {
       const { note_id } = annotation as { note_id: string }
-      if (identities.has(note_id) || notificationNotes?.notes.has(note_id)) invalid()
+      if (identities.has(note_id) || history?.notes.has(note_id)) invalid()
       identities.add(note_id)
     }
   }

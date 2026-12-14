@@ -10,7 +10,7 @@ import type { BrowserProjectProgress } from './progressApply'
 import { gameActionId } from '@/cloud/gameProjectTransition'
 import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, ProjectGameEvent } from '@/cloud/gameCodec'
-import { appendInitialDesktopNote, appendWebMaterial, emptyMaterials, resourceDates, type NotificationNoteHistory, type WebMaterials } from './webMaterials'
+import { appendInitialDesktopNote, appendWebMaterial, emptyMaterials, resourceDates, projectVerifiedNotes, type NoteHistory, type WebMaterials } from './webMaterials'
 import { appendWebStage, type WebStructure } from './webStructure'
 import { readSyncState } from './syncState'
 import { encryptedSyncV3Api, isAccountItem, parseV3Pull } from '@/api/encryptedSyncV3'
@@ -166,7 +166,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       return row.initial_event_count === 1 && row.initial_max_server_sequence === firstSequences.get(id)
     }
     const materials = new Map<string, WebMaterials>()
-    const noteHistories = notificationOnly ? new Map<string, NotificationNoteHistory>() : undefined
+    const noteHistories = input.delivery === 'recovery' ? new Map<string, NoteHistory>() : undefined
     const structures = new Map<string, WebStructure>()
     const updates = new Map<string, string>()
     const firstSequences = new Map<string, number>()
@@ -279,7 +279,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
             tips.set(e.project_id, heads)
             history.push(event); histories.set(e.project_id, history)
             if (noteHistories && event.metadata) {
-              const proof = noteHistories.get(e.project_id) ?? { metadataIds: new Set<string>(), notes: new Map() }
+              const proof = noteHistories.get(e.project_id) ?? { notificationOnly, metadataIds: new Set<string>(), notes: new Map() }
               proof.metadataIds.add(h.event_id)
               noteHistories.set(e.project_id, proof)
             }
@@ -295,6 +295,12 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     })
     check()
     if (cursor !== registry.current_cursor) fail('history_incomplete')
+    if (noteHistories && !notificationOnly) {
+      for (const [id, history] of noteHistories) {
+        const view = materials.get(id)
+        if (view) projectVerifiedNotes(history, view)
+      }
+    }
     for (const [id, value] of structures) {
       const first = histories.get(id)?.[0]?.header
       const binding = bindings.get(id)

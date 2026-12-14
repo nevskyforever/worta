@@ -321,18 +321,28 @@ it.each(['framed', 'mixed'])('verifies %s Desktop note edits and their resolutio
   rename.header = { ...h, event_id: crypto.randomUUID(), revision: 2, generation: 2, operation: 'update', parent_event_ids: [h.event_id] }
   rename.metadata!.name = 'Renamed'
   rows.push(await item(rename, ++high))
-  await add({ version: 2, mutation: 'resolution', header: { ...header, operation: 'resolution', revision: 3,
+  const decision: ContentNoteEvent['event'] = { version: 2, mutation: 'resolution', header: { ...header, operation: 'resolution', revision: 3,
     event_id: crypto.randomUUID(), parent_event_id: parents[0]!, additional_parent_event_ids: parents.slice(1) },
     resolution: { strategy: 'choose_version', conflict_group_id: crypto.randomUUID(), conflict_generation: 1,
       resolved_event_ids: parents, selected_event_id: parents[0]! },
-    result: { operation: 'upsert', note: { ...note, content: parents[0]! } } })
+    result: { operation: 'upsert', note: { ...note, content: parents[0]! } } }
+  await add({ ...decision, result: { operation: 'upsert', note: { ...note, content: parents[1]! } } })
+  await expect(read('recovery')).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  rows.pop()
+  high--
+  await add(decision)
   await expect(feed()).resolves.toStrictEqual({ notifications: [] })
   const resolutionId = rows.at(-1)!.event.event_id
+  await expect(read('recovery')).resolves.toMatchObject({
+    writerAuthorized: false, ready: false, declarationAllowed: false,
+    materials: { notes: [{ content: parents[0], revision: 3 }], heads: [{ event_id: resolutionId }] },
+  })
   await add({ version: 1, mutation: 'delete', header: { ...header, event_id: crypto.randomUUID(),
     operation: 'delete', revision: 4, parent_event_id: resolutionId, deleted_at: h.updated_at },
     note: { id: note.id, project_id: h.project_id, source_type: 'project', stage_id: null, source_map_id: null,
       source_node_id: null, content_format: 'html', deleted_at: h.updated_at } })
   await expect(feed()).resolves.toStrictEqual({ notifications: [] })
+  await expect(read('recovery')).resolves.toMatchObject({ materials: { notes: [] } })
   if (mode === 'mixed') {
     const deletion = rows.at(-1)!.event
     deletion.deleted_at = '2026-01-03T00:00:00.000000Z'
@@ -340,9 +350,67 @@ it.each(['framed', 'mixed'])('verifies %s Desktop note edits and their resolutio
     deletion.deleted_at = h.updated_at
   }
   rows[3]!.object.ciphertext[0]! ^= 1
+  await expect(read('recovery')).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
   await expect(feed()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
   rows[3]!.object.ciphertext[0]! ^= 1
   await add({ version: 1, mutation: 'update', note, header: { ...header, event_id: crypto.randomUUID(),
     operation: 'upsert', revision: 4, parent_event_id: crypto.randomUUID(), deleted_at: null } })
   await expect(feed()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+})
+
+
+it('replays a Desktop deletion competing with a Web edit and exposes only the selected result in the catalog', async () => {
+  const h = base.header
+  const desktop = h.device_id
+  const browser = crypto.randomUUID()
+  const header = { project_id: h.project_id, entity_id: 'first', entity_type: 'note' as const, updated_at: h.updated_at }
+  const route = { id: header.entity_id, project_id: h.project_id, stage_id: null, source_type: 'project' as const,
+    source_map_id: null, source_node_id: null, content_format: 'html' as const }
+  const initial = { ...route, title: 'First', content: '', color: '', tags: [], pinned: false, archived: false,
+    metadata: {}, checklist: [], sort_order: 0, created_at: h.updated_at, updated_at: h.updated_at }
+  const deleted = { ...route, deleted_at: h.updated_at }
+  rows = []
+  async function append(event: ContentNoteEvent['event'], framed = false) {
+    const bytes = framed ? frameContentNote({ version: 1, account_id: h.account_id, device_id: browser,
+      dependencies: { bootstrap_id: h.bootstrap_id, metadata_event_id: h.event_id, stage_event_ids: [] }, event })
+      : event.version === 1 ? encodeNoteSyncPlaintext(event) : encodeNoteSyncResolutionV2(event)
+    const object = await encryptObjectBytes(amk, { userId: h.account_id, projectId: h.project_id,
+      entityId: header.entity_id, entityType: 'note' }, bytes)
+    rows.push({ object, event: { ...header, device_id: framed ? browser : desktop, event_id: event.header.event_id,
+      revision: event.header.revision, server_sequence: rows.length + 1, operation: framed ? 'event' : event.header.operation,
+      deleted_at: !framed && event.version === 1 ? event.header.deleted_at : null } })
+  }
+  const root = crypto.randomUUID()
+  const edit = crypto.randomUUID()
+  const remove = crypto.randomUUID()
+  const parents = [edit, remove].sort()
+  await append({ version: 1, mutation: 'create', note: initial, header: { ...header, event_id: root,
+    parent_event_id: null, operation: 'upsert', revision: 1, deleted_at: null } })
+  rows.push(await item(base, 2))
+  await append({ version: 1, mutation: 'update', note: { ...initial, content: 'Edited' }, header: { ...header,
+    event_id: edit, parent_event_id: root, operation: 'upsert', revision: 2, deleted_at: null } }, true)
+  await append({ version: 1, mutation: 'delete', note: deleted, header: { ...header, event_id: remove,
+    parent_event_id: root, operation: 'delete', revision: 2, deleted_at: h.updated_at } })
+  const resolved = crypto.randomUUID()
+  await append({ version: 2, mutation: 'resolution', header: { ...header, operation: 'resolution', revision: 3,
+    event_id: resolved, parent_event_id: parents[0]!, additional_parent_event_ids: parents.slice(1) },
+    resolution: { strategy: 'choose_version', conflict_group_id: crypto.randomUUID(), conflict_generation: 1,
+      resolved_event_ids: parents, selected_event_id: remove },
+    result: { operation: 'delete', note: deleted } })
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue({ current_cursor: rows.length, projects: [{
+    project_id: h.project_id, bootstrap_id: h.bootstrap_id, origin_device_id: desktop,
+    state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
+  }] })
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: rows.length, has_more: false,
+    items: rows.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  const catalog = await readBrowserCatalog({ auth, deviceId: browser, projectIds: [h.project_id],
+    signal: new AbortController().signal, current: () => active, lease: {
+      localAccountId: 'local', canonicalUserId: h.account_id, authEpoch: auth.requireContext().authEpoch,
+      keyEpoch: 1, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
+  expect(catalog.get(h.project_id)).toMatchObject({ metadata: base.metadata, nativeBootstrap: true,
+    ready: false, writerAuthorized: false, declarationAllowed: false,
+    materials: { notes: [], heads: [{ event_id: resolved, revision: 3 }] } })
 })
