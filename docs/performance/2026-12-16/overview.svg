@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="2340" viewBox="0 0 1200 2340" role="img" aria-labelledby="title desc">
+<title id="title">worta · Сколько времени экономят обновления</title>
+<desc id="desc">Синхронизация 81 накопившегося изменения прогресса заняла 13,45 секунды вместо трёх минут и пяти секунд. Диаграммы показывают время открытия проектов, передачи одной правки, обработки и шифрования данных.</desc>
+<g font-family="Arial, Helvetica, sans-serif" style="font-variant-numeric:tabular-nums">
+<rect x="0" y="0" width="1200.00" height="2340" rx="0" fill="#FAF9F4"/>
+<rect x="0" y="0" width="1200.00" height="418" rx="0" fill="#103E38"/>
+<path d="M66 74 86 31l15 18-21 25-18 5 4-5Zm0 0 17-17" stroke="#88EBC8" stroke-linejoin="round" stroke-linecap="round" stroke-width="4" fill="none"/>
+<text x="117" y="76" font-size="52" font-weight="700" letter-spacing="-2" text-anchor="start" fill="#FFFDF4" font-family="Georgia, serif">worta</text>
+<text x="1140" y="68" font-size="23" font-weight="400" letter-spacing="0" text-anchor="end" fill="#D6E6DF">Замеры скорости   /   16–17 декабря 2026</text>
+<rect x="56" y="102" width="1088.00" height="1" rx="0" fill="#3A625B"/>
+<text x="56" y="155" font-size="37" font-weight="700" letter-spacing="-0.6" text-anchor="start" fill="#FFFEF8">Когда накопилось 81 изменение прогресса</text>
+<text x="58" y="197" font-size="25" font-weight="400" letter-spacing="0" text-anchor="start" fill="#DBE9E1">Синхронизация с компьютера в браузер</text>
+<text x="54" y="281" font-size="66" font-weight="700" letter-spacing="-2" text-anchor="start" fill="#F9FCF7">3 мин 05 с</text>
+<path d="M424 256h66m-19-19 20 19-20 19" fill="none" stroke="#94B8AC" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="535" y="281" font-size="71" font-weight="700" letter-spacing="-2" text-anchor="start" fill="#88EBC8">13,45 с</text>
+<text x="57" y="330" font-size="26" font-weight="400" letter-spacing="0" text-anchor="start" fill="#E5F4ED">За один обмен удалось сэкономить 2 мин 51 с.</text>
+<circle cx="1020" cy="228" r="95" fill="none" stroke="#315951" stroke-width="15"/>
+<circle cx="1020" cy="228" r="95" transform="rotate(-90 1020 228)" stroke-dasharray="553.48 596.90" fill="none" stroke="#88EBC8" stroke-width="15" stroke-linecap="round"/>
+<text x="1020" y="231" font-size="45" font-weight="700" letter-spacing="-1.2" text-anchor="middle" fill="#88EBC8">−92,7%</text>
+<text x="1020" y="264" font-size="23" font-weight="400" letter-spacing="0" text-anchor="middle" fill="#DAECE5">времени</text>
+<rect x="42" y="366" width="1116.00" height="137" rx="22" fill="#E1F2E9"/>
+<text x="73" y="413" font-size="23" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">Запросы к серверу</text>
+<text x="73" y="463" font-size="32" font-weight="700" letter-spacing="-0.4" text-anchor="start" fill="#163934">435 → 45</text>
+<rect x="396" y="393" width="1.50" height="80" rx="0" fill="#BFD9CD"/>
+<text x="430" y="413" font-size="23" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">Чтения истории</text>
+<text x="430" y="463" font-size="32" font-weight="700" letter-spacing="-0.4" text-anchor="start" fill="#163934">253 → 19</text>
+<rect x="731" y="393" width="1.50" height="80" rx="0" fill="#BFD9CD"/>
+<text x="765" y="413" font-size="23" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">Полученные данные</text>
+<text x="765" y="463" font-size="32" font-weight="700" letter-spacing="-0.4" text-anchor="start" fill="#163934">14,59 → 1,17 МБ</text>
+<text x="56" y="566" font-size="21" font-weight="700" letter-spacing="1.5" text-anchor="start" fill="#00725E">01</text>
+<text x="112" y="566" font-size="36" font-weight="700" letter-spacing="-0.7" text-anchor="start" fill="#163934">Как быстро открываются проекты в браузере</text>
+<text x="58" y="612" font-size="21" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">Действие</text>
+<text x="634" y="612" font-size="21" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">Было</text>
+<text x="823" y="612" font-size="21" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">Стало</text>
+<text x="1141" y="612" font-size="21" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">Меньше времени</text>
+<rect x="54" y="626" width="1092.00" height="1.3" rx="0" fill="#D3E1DA"/>
+<text x="58" y="668" font-size="25" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Обновить список из 5 проектов</text>
+<text x="634" y="668" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">1,51 с</text>
+<text x="823" y="668" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">0,45 с</text>
+<rect x="864" y="652" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="652" width="129.27" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="668" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">70%</text>
+<text x="58" y="719" font-size="25" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Открыть проект из списка</text>
+<text x="634" y="719" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">0,59 с</text>
+<text x="823" y="719" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">0,39 с</text>
+<rect x="864" y="703" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="703" width="62.32" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="719" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">34%</text>
+<text x="58" y="770" font-size="25" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Открыть без кэша браузера</text>
+<text x="634" y="770" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">0,68 с</text>
+<text x="823" y="770" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">0,39 с</text>
+<rect x="864" y="754" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="754" width="79.13" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="770" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">43%</text>
+<text x="58" y="821" font-size="25" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Открыть проект с ПК впервые</text>
+<text x="634" y="821" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">2,45 с</text>
+<text x="823" y="821" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">2,06 с</text>
+<rect x="864" y="805" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="805" width="29.51" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="821" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">16%</text>
+<text x="58" y="872" font-size="25" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Обновить проект со 116 событиями</text>
+<text x="634" y="872" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">2,33 с</text>
+<text x="823" y="872" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">1,93 с</text>
+<rect x="864" y="856" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="856" width="30.97" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="872" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">17%</text>
+<rect x="42" y="899" width="1116.00" height="102" rx="18" fill="#E8EFEA"/>
+<text x="67" y="940" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Вкладка заранее получает зашифрованные данные. Для проекта со 116 событиями</text>
+<text x="67" y="976" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#163934">объём ответов при повторной загрузке сократился со 188 до 2,9 КБ.</text>
+<text x="56" y="1068" font-size="21" font-weight="700" letter-spacing="1.5" text-anchor="start" fill="#00725E">02</text>
+<text x="112" y="1068" font-size="36" font-weight="700" letter-spacing="-0.7" text-anchor="start" fill="#163934">Сколько занимает одна правка прогресса</text>
+<text x="58" y="1110" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">Более 100 событий в истории. Сравнивайте время до и после в пределах одной строки.</text>
+<text x="58" y="1160" font-size="21" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">Что изменилось</text>
+<text x="467" y="1160" font-size="22" font-weight="700" letter-spacing="0" text-anchor="start" fill="#163934">Компьютер → браузер</text>
+<text x="833" y="1160" font-size="22" font-weight="700" letter-spacing="0" text-anchor="start" fill="#163934">Браузер → компьютер</text>
+<rect x="54" y="1176" width="1092.00" height="1.3" rx="0" fill="#D3E1DA"/>
+<text x="58" y="1231" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Ускорили обработку данных</text>
+<text x="467" y="1221" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">16,22 с</text>
+<text x="570" y="1221" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">→</text>
+<text x="613" y="1221" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">11,66 с</text>
+<rect x="467" y="1232" width="234.82" height="8" rx="3" fill="#91A59D"/>
+<rect x="467" y="1244" width="168.70" height="8" rx="3" fill="#00725E"/>
+<text x="833" y="1221" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">18,19 с</text>
+<text x="936" y="1221" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">→</text>
+<text x="979" y="1221" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">12,39 с</text>
+<rect x="833" y="1232" width="263.25" height="8" rx="3" fill="#91A59D"/>
+<rect x="833" y="1244" width="179.40" height="8" rx="3" fill="#00725E"/>
+<text x="58" y="1306" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Сократили загрузку истории</text>
+<text x="467" y="1296" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">11,53 с</text>
+<text x="570" y="1296" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">→</text>
+<text x="613" y="1296" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">6,46 с</text>
+<rect x="467" y="1307" width="166.85" height="8" rx="3" fill="#91A59D"/>
+<rect x="467" y="1319" width="93.53" height="8" rx="3" fill="#00725E"/>
+<text x="833" y="1296" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">12,19 с</text>
+<text x="936" y="1296" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">→</text>
+<text x="979" y="1296" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">6,06 с</text>
+<rect x="833" y="1307" width="176.44" height="8" rx="3" fill="#91A59D"/>
+<rect x="833" y="1319" width="87.75" height="8" rx="3" fill="#00725E"/>
+<text x="58" y="1381" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Объединили запросы</text>
+<text x="467" y="1371" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">6,44 с</text>
+<text x="570" y="1371" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">→</text>
+<text x="613" y="1371" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">5,84 с</text>
+<rect x="467" y="1382" width="93.26" height="8" rx="3" fill="#91A59D"/>
+<rect x="467" y="1394" width="84.53" height="8" rx="3" fill="#00725E"/>
+<text x="833" y="1371" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">6,05 с</text>
+<text x="936" y="1371" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">→</text>
+<text x="979" y="1371" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">5,27 с</text>
+<rect x="833" y="1382" width="87.50" height="8" rx="3" fill="#91A59D"/>
+<rect x="833" y="1394" width="76.24" height="8" rx="3" fill="#00725E"/>
+<text x="58" y="1456" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Совместили проверки</text>
+<text x="467" y="1446" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">4,73 с</text>
+<text x="570" y="1446" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">→</text>
+<text x="613" y="1446" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">4,05 с</text>
+<rect x="467" y="1457" width="68.43" height="8" rx="3" fill="#91A59D"/>
+<rect x="467" y="1469" width="58.56" height="8" rx="3" fill="#00725E"/>
+<text x="833" y="1446" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">4,43 с</text>
+<text x="936" y="1446" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">→</text>
+<text x="979" y="1446" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">3,89 с</text>
+<rect x="833" y="1457" width="64.18" height="8" rx="3" fill="#91A59D"/>
+<rect x="833" y="1469" width="56.29" height="8" rx="3" fill="#00725E"/>
+<rect x="54" y="1495" width="1092.00" height="1.3" rx="0" fill="#D3E1DA"/>
+<text x="58" y="1534" font-size="24" font-weight="700" letter-spacing="0" text-anchor="start" fill="#163934">При короткой истории в последнем тесте</text>
+<text x="58" y="1574" font-size="26" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">С компьютера   2,59 с → 2,37 с</text>
+<text x="621" y="1574" font-size="26" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">Из браузера   2,57 с → 2,15 с</text>
+<text x="56" y="1659" font-size="21" font-weight="700" letter-spacing="1.5" text-anchor="start" fill="#00725E">03</text>
+<text x="112" y="1659" font-size="36" font-weight="700" letter-spacing="-0.7" text-anchor="start" fill="#163934">Подготовка, шифрование и проверка данных</text>
+<text x="58" y="1707" font-size="21" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">Что измерили отдельно</text>
+<text x="634" y="1707" font-size="21" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">Было</text>
+<text x="823" y="1707" font-size="21" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">Стало</text>
+<text x="1141" y="1707" font-size="21" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">Меньше времени</text>
+<rect x="54" y="1721" width="1092.00" height="1.3" rx="0" fill="#D3E1DA"/>
+<text x="58" y="1761" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Подготовка проекта с 30 этапами</text>
+<text x="634" y="1761" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">37,1 мс</text>
+<text x="823" y="1761" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">12,7 мс</text>
+<rect x="864" y="1745" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="1745" width="121.14" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="1761" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">66%</text>
+<text x="58" y="1807" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Шифрование 1 000 записей</text>
+<text x="634" y="1807" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">28,5 мс</text>
+<text x="823" y="1807" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">20,6 мс</text>
+<rect x="864" y="1791" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="1791" width="51.00" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="1807" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">28%</text>
+<text x="58" y="1853" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Расшифровка 1 000 записей</text>
+<text x="634" y="1853" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">12,8 мс</text>
+<text x="823" y="1853" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">7,2 мс</text>
+<rect x="864" y="1837" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="1837" width="80.50" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="1853" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">44%</text>
+<text x="58" y="1899" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Подготовка к отправке в браузере</text>
+<text x="634" y="1899" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">15,0 мс</text>
+<text x="823" y="1899" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">5,2 мс</text>
+<rect x="864" y="1883" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="1883" width="120.21" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="1899" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">65%</text>
+<text x="58" y="1945" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Обработка ответа в браузере</text>
+<text x="634" y="1945" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">52,4 мс</text>
+<text x="823" y="1945" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">3,3 мс</text>
+<rect x="864" y="1929" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="1929" width="172.41" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="1945" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">94%</text>
+<text x="58" y="1991" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Проверка истории в браузере</text>
+<text x="634" y="1991" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">89,3 мс</text>
+<text x="823" y="1991" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">2,1 мс</text>
+<rect x="864" y="1975" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="1975" width="179.67" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="1991" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">98%</text>
+<text x="58" y="2037" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Чтение 4 МиБ и подготовка ответа</text>
+<text x="634" y="2037" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">63,0 мс</text>
+<text x="823" y="2037" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">38,6 мс</text>
+<rect x="864" y="2021" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="2021" width="71.31" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="2037" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">39%</text>
+<text x="58" y="2083" font-size="24" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Проверка 4 МиБ на сервере</text>
+<text x="634" y="2083" font-size="25" font-weight="400" letter-spacing="0" text-anchor="end" fill="#506863">52,2 мс</text>
+<text x="823" y="2083" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">27,6 мс</text>
+<rect x="864" y="2067" width="184.00" height="13" rx="6" fill="#DFE9E3"/>
+<rect x="864" y="2067" width="86.69" height="13" rx="6" fill="#00725E"/>
+<text x="1141" y="2083" font-size="25" font-weight="700" letter-spacing="0" text-anchor="end" fill="#00725E">47%</text>
+<rect x="42" y="2114" width="1116.00" height="100" rx="17" fill="#E8EFEA"/>
+<text x="64" y="2154" font-size="23" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Из базы на сервер теперь передаётся 4 МиБ вместо 8 МиБ. В базе осталось 4 МиБ.</text>
+<text x="64" y="2190" font-size="23" font-weight="400" letter-spacing="0" text-anchor="start" fill="#163934">Для небольшого ответа сервера время выросло на 0,31 мс, с 8,03 до 8,34 мс.</text>
+<text x="56" y="2260" font-size="25" font-weight="700" letter-spacing="0" text-anchor="start" fill="#00725E">Сквозное шифрование и проверка каждой записи сохранены.</text>
+<text x="56" y="2295" font-size="21" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">На стенде воспроизвели задержки интернета. Для 81 изменения сравнили по одному обмену.</text>
+<text x="56" y="2323" font-size="21" font-weight="400" letter-spacing="0" text-anchor="start" fill="#506863">Скорость зависит от сети и размера проекта. Результаты отдельных тестов не складываются.</text>
+</g></svg>
