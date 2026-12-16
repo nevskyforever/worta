@@ -74,10 +74,10 @@ export interface BrowserCloudProjectRead {
 }
 function fail(code: string): never { throw new BrowserCloudReadError(code) }
 
-// Only ciphertext and its public wire descriptors live across reads in this
-// unlocked tab. A hint alone must never satisfy a network read.
+// One encrypted history covers all the tiles. Keep the original wire pages
+// in this unlocked tab, never decoded views or authorization decisions.
 export interface HistoryHints {
-  last?: { scope: string; pages: Map<number, string[]> }
+  last?: { scope: string; registry: string; pages: Map<number, string> }
 }
 const MAX_HINT_BYTES = 4 * 1024 * 1024
 
@@ -193,31 +193,40 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     const histories = new Map<string, ProjectMetadataEvent[]>()
     const ids = new Set<string>()
     let game: OnlineGame | undefined
-    const hintScope = JSON.stringify([context.userId, context.authEpoch, deviceId, lease.keyContextId,
+    const hintScope = JSON.stringify([context.userId, context.authEpoch, lease.localAccountId, deviceId, lease.keyContextId,
       lease.keyEpoch, mode.cutover_epoch])
     const hints = input.delivery === 'recovery' ? input.hints : undefined
-    const previous = hints?.last?.scope === hintScope ? hints.last.pages : undefined
-    const pages = new Map<number, string[]>()
+    const previous = hints?.last?.scope === hintScope ? hints.last : undefined
+    const pinned = JSON.stringify(registry)
+    // Only ordinary opens can reuse a preloaded page. Both online registry
+    // checks and the entire authenticated replay still run on every open.
+    const preload = input.cacheTransport && !batch && !notificationOnly && !input.stageBalance
+      && !input.proposedName && projectId !== null && previous?.registry === pinned ? previous.pages : undefined
+    const pages = new Map<number, string>()
     let cursor = 0, bytes = 0, hintBytes = 0
     await lease.use(async amk => {
       let more = true
       while (more) {
         const recover = async () => {
           const count = Math.min(100, registry.current_cursor - cursor)
-          const wires = previous?.get(cursor)
-          // A new suffix needs the original full response. A complete retained
-          // range can be checked against a fresh server challenge instead.
-          const retained = count > 0 && wires?.length === count ? { canonicalUserId: context.userId, wires } : undefined
-          const fetchPage = () => request(token => encryptedSyncV3Api.recoveryRaw(token, cursor, retained ? count : 100,
-            registry.current_cursor, mode.cutover_epoch, signal, retained))
-          const raw = await (input.cacheTransport
+          const fetchPage = () => {
+            const prior = previous?.pages.get(cursor)
+            const items: unknown[] | undefined = prior ? JSON.parse(prior).items : undefined
+            // Live refreshes always contact the server. A full retained range
+            // can be checked with a fresh challenge, a new suffix cannot.
+            const retained = count > 0 && items?.length === count
+              ? { canonicalUserId: context.userId, wires: items.map(item => JSON.stringify(item)) } : undefined
+            return request(token => encryptedSyncV3Api.recoveryRaw(token, cursor, retained ? count : 100,
+              registry.current_cursor, mode.cutover_epoch, signal, retained))
+          }
+          const raw = preload?.get(cursor) ?? await (input.cacheTransport
             ? cachedTransport(amk, ['history', context.userId, mode.cutover_epoch, registry.current_cursor, cursor, 100], signal, fetchPage)
             : fetchPage())
           const wire = JSON.parse(raw)
           const value = parseV3Pull(wire, cursor, 100)
           if (hints && count > 0 && value.items.length === count && raw.length <= MAX_HINT_BYTES - hintBytes) {
             hintBytes += new TextEncoder().encode(raw).length
-            if (hintBytes <= MAX_HINT_BYTES) pages.set(cursor, wire.items.map((item: unknown) => JSON.stringify(item)))
+            if (hintBytes <= MAX_HINT_BYTES) pages.set(cursor, raw)
           }
           return value
         }
@@ -395,10 +404,10 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     }
     const { mode: afterMode, registry: final } = await readSyncState(request, signal, input.delivery === 'recovery')
     const after = validated(final)
-    if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
+    if (JSON.stringify(after) !== pinned || afterMode.writer_transport_version !== mode.writer_transport_version
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
     check()
-    if (hints) hints.last = { scope: hintScope, pages }
+    if (hints) hints.last = { scope: hintScope, registry: pinned, pages }
     if (!batch && projectId === null) {
       return { projectId, ...(game ? {game} : {}), catalog: readCatalog(catalogEvents, histories), cursor, catalogEpoch: mode.cutover_epoch, linearAccount: true }
     }

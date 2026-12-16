@@ -265,6 +265,62 @@ it('opens an authenticated Desktop note cohort preceding metadata and rejects in
   await expect(feed()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
 })
 
+it('preloads only encrypted catalog pages and reauthenticates them between two live checks without Cache Storage', async () => {
+  const registry = { current_cursor: 1, projects: [{ project_id: 'project', bootstrap_id: base.header.bootstrap_id,
+    origin_device_id: base.header.device_id, state: 'active' as const, initial_event_count: 1, initial_max_server_sequence: 1 }] }
+  const state = vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue(registry)
+  const history = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: 1, has_more: false,
+    items: rows.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  const hints: HistoryHints = {}
+  const input = {
+    auth, hints, deviceId: base.header.device_id, signal: new AbortController().signal, current: () => active,
+    lease: { localAccountId: 'local', canonicalUserId: base.header.account_id, authEpoch: auth.requireContext().authEpoch,
+      keyEpoch: 1, keyContextId: 'key', isCurrent: () => active,
+      use: async <T>(fn: (value: AccountMasterKey) => Promise<T>) => fn(amk) },
+  }
+  const open = (cacheTransport = true) => readBrowserCloudProject({ ...input, projectId: 'project', delivery: 'recovery', cacheTransport })
+  const catalog = () => readBrowserCatalog({ ...input, projectIds: ['project'] })
+  vi.stubGlobal('caches', undefined)
+  try {
+    const tile = (await catalog()).get('project')!
+    if ('metadata' in tile) tile.metadata.name = 'Changed by UI'
+    expect(hints.last!.pages.get(0)).not.toContain(base.metadata!.name)
+    expect(await open()).toMatchObject({ metadata: base.metadata, ready: false, writerAuthorized: false })
+    expect(history).toHaveBeenCalledOnce()
+    expect(state).toHaveBeenCalledTimes(4)
+    await open(false)
+    expect(history).toHaveBeenCalledTimes(2)
+    expect(history.mock.calls.at(-1)![6]?.wires).toHaveLength(1)
+    input.lease.keyEpoch++
+    await open()
+    expect(history).toHaveBeenCalledTimes(3)
+    expect(history.mock.calls.at(-1)![6]).toBeUndefined()
+    const changed = { ...registry, projects: [{ ...registry.projects[0]!, bootstrap_id: crypto.randomUUID() }] }
+    state.mockResolvedValueOnce(registry).mockResolvedValueOnce(changed)
+    await expect(open()).rejects.toMatchObject({ code: 'server_changed' })
+    expect(hints.last).toBeUndefined()
+    await catalog()
+    state.mockResolvedValueOnce(changed)
+    await expect(open()).rejects.toMatchObject({ code: 'descriptor_mismatch' })
+    expect(history).toHaveBeenCalledTimes(5)
+    await catalog()
+    const page = JSON.parse(hints.last!.pages.get(0)!)
+    rows[0]!.object.ciphertext[0]! ^= 1
+    page.items[0].object.ciphertext = encodeBase64Url(rows[0]!.object.ciphertext)
+    hints.last!.pages.set(0, JSON.stringify(page))
+    await expect(open()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+    expect(hints.last).toBeUndefined()
+    rows[0]!.object.ciphertext[0]! ^= 1
+    await catalog()
+    state.mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
+    await expect(open()).rejects.toMatchObject({ code: 'connection_failed' })
+    expect(hints.last).toBeUndefined()
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('replays a catalog once, isolates missing tiles and rejects a corrupted account page', async () => {
   const other = structuredClone(base)
   other.header = { ...base.header, project_id: 'second', entity_id: 'second', event_id: crypto.randomUUID(),

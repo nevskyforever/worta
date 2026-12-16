@@ -341,15 +341,18 @@ export class BrowserCloudAccountSession {
   }
 
   async gameWriteReady(signal: AbortSignal) {
-    const { request, scope } = this.unlockedSync(signal)
-    const check = () => request(token => encryptedSyncV3Api.gameReaderGate(token))
-    if ((await check()).ready) return true
+    const operation = this.unlockedSync(signal)
+    if ((await operation.request(token => encryptedSyncV3Api.gameReaderGate(token))).ready) return true
+    return this.registerGameReader(operation)
+  }
+
+  private async registerGameReader({ request, scope, signal }: ReturnType<BrowserCloudAccountSession['unlockedSync']>) {
     if (!await this.progressWriteReady(signal)) return false
     const { unframeGameEvent } = await import('@/cloud/gameCodec')
     const probe = createGameProfile(scope.canonicalUserId, scope.deviceId)
     transitionGame(await unframeGameEvent(frameGameEvent(probe), 'account'))
     await request(token => encryptedSyncV3Api.gameReaderCapabilities(token, scope.deviceId))
-    return (await check()).ready
+    return (await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready
   }
 
   // The synchronous refresh listener can consume the just-verified feed.
@@ -702,14 +705,39 @@ export class BrowserCloudAccountSession {
     return verified
   }
 
+  /** Check a verified Web project on open. Never preload or cache write permissions. */
+  async workspaceCapabilities(signal: AbortSignal) {
+    const operation = this.unlockedSync(signal)
+    const { request, signal: active, check } = operation
+    // Only the three read-only probes are independent. If a reader is
+    // missing, use the existing registration and recheck path in order.
+    const [materials, progress, game] = await Promise.all([
+      request(token => encryptedSyncV3Api.materialCapabilities(token, active)).catch(() => null),
+      request(token => encryptedSyncV3Api.webProgressWriteReady(token, active)).catch(() => null),
+      request(token => encryptedSyncV3Api.gameReaderGate(token)).catch(() => null),
+    ])
+    check()
+    const gate = materials && await this.ensureMaterialReaders(operation, materials).catch(() => null)
+    check()
+    const progressReady = progress === false ? await this.registerProgressReader(operation).catch(() => false) : progress === true
+    check()
+    const gameReady = game?.ready === false ? await this.registerGameReader(operation).catch(() => false) : game?.ready === true
+    check()
+    return { gate, progressReady, gameReady }
+  }
+
   async materialCapabilities(signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
-    const check = () => operation.request(token => encryptedSyncV3Api.materialCapabilities(token, operation.signal))
-    const gate = await check()
+    const gate = await operation.request(token => encryptedSyncV3Api.materialCapabilities(token, operation.signal))
+    return this.ensureMaterialReaders(operation, gate)
+  }
+
+  private async ensureMaterialReaders(operation: ReturnType<BrowserCloudAccountSession['unlockedSync']>,
+    gate: Awaited<ReturnType<typeof encryptedSyncV3Api.materialCapabilities>>) {
     if (!gate.stage || (gate.document && gate.map)) return gate
     try {
       await declareMaterialReaders(operation.scope, operation.request)
-      return await check()
+      return await operation.request(token => encryptedSyncV3Api.materialCapabilities(token, operation.signal))
     } catch (error) {
       operation.check()
       if (error instanceof ApiError && error.code === 'sync_device_not_registered') return gate
@@ -919,10 +947,13 @@ export class BrowserCloudAccountSession {
 
   async progressWriteReady(signal: AbortSignal): Promise<boolean> {
     const operation = this.unlockedSync(signal)
-    const check = () => operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal))
-    if (await check()) return true
+    if (await operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal))) return true
+    return this.registerProgressReader(operation)
+  }
+
+  private async registerProgressReader(operation: ReturnType<BrowserCloudAccountSession['unlockedSync']>) {
     await declareProgressReader(operation.scope, operation.request)
-    return check()
+    return operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal))
   }
 
   async saveWebProgress(projectId: string, stageId: string | null, cursor: number, parentId: string | null,

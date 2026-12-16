@@ -136,6 +136,62 @@ describe('browser cloud legal gate', () => {
   })
 })
 
+describe('checks on opening a verified Web project', () => {
+  const gate = { map: true, document: true, stage: true, note: true }
+  function workspace() {
+    const session = new BrowserCloudAccountSession({ auth: authRuntime() })
+    const signal = new AbortController().signal
+    const check = vi.fn()
+    Object.assign(session, { unlockedSync: () => ({
+      signal, scope: { deviceId: crypto.randomUUID(), canonicalUserId: crypto.randomUUID() }, check,
+      request: (send: (token: string) => Promise<unknown>) => send('test'),
+    }) })
+    const materials = vi.spyOn(encryptedSyncV3Api, 'materialCapabilities').mockResolvedValue(gate)
+    const progress = vi.spyOn(encryptedSyncV3Api, 'webProgressWriteReady').mockResolvedValue(true)
+    const game = vi.spyOn(encryptedSyncV3Api, 'gameReaderGate').mockResolvedValue({ ready: true, missing_devices: 0 })
+    return { session, signal, check, materials, progress, game }
+  }
+  it('starts fresh probes together, keeps failed probes closed and discards results on revocation', async () => {
+    const { session, signal, check, materials, progress, game } = workspace()
+    let release!: () => void
+    materials.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(gate) }))
+    try {
+      const result = session.workspaceCapabilities(signal)
+      expect(progress).toHaveBeenCalledOnce()
+      expect(game).toHaveBeenCalledOnce()
+      release()
+      expect(await result).toEqual({ gate, progressReady: true, gameReady: true })
+      progress.mockRejectedValueOnce(new Error('offline'))
+      game.mockRejectedValueOnce(new Error('offline'))
+      expect(await session.workspaceCapabilities(signal)).toEqual({ gate, progressReady: false, gameReady: false })
+      check.mockImplementationOnce(() => { throw new StaleAuthContextError() })
+      await expect(session.workspaceCapabilities(signal)).rejects.toBeInstanceOf(StaleAuthContextError)
+      expect(materials).toHaveBeenCalledTimes(3)
+      expect(progress).toHaveBeenCalledTimes(3)
+      expect(game).toHaveBeenCalledTimes(3)
+    } finally { vi.restoreAllMocks(); await session.dispose() }
+  })
+
+  it('registers missing readers in dependency order and rechecks every declaration', async () => {
+    const { session, signal, materials, progress, game } = workspace()
+    materials.mockResolvedValueOnce({ ...gate, map: false })
+    progress.mockResolvedValueOnce(false)
+    game.mockResolvedValueOnce({ ready: false, missing_devices: 1 })
+    const calls: string[] = []
+    for (const kind of ['note', 'document', 'map', 'progress', 'game'] as const) {
+      vi.spyOn(encryptedSyncV3Api, `${kind}ReaderCapabilities`).mockImplementation(async () => { calls.push(kind) })
+    }
+    try {
+      const result = await session.workspaceCapabilities(signal)
+      expect(calls).toEqual(['note', 'document', 'map', 'progress', 'game'])
+      expect(result).toEqual({ gate, progressReady: true, gameReady: true })
+      expect(materials).toHaveBeenCalledTimes(2)
+      expect(progress).toHaveBeenCalledTimes(3)
+      expect(game).toHaveBeenCalledTimes(2)
+    } finally { vi.restoreAllMocks(); await session.dispose() }
+  })
+})
+
 describe('project pause confirmation', () => {
   it('reconciles an ambiguous write and rejects a different server selection', async () => {
     const session = new BrowserCloudAccountSession({ auth: authRuntime() })

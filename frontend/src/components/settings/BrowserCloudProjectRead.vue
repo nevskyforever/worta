@@ -1095,15 +1095,12 @@ async function loadRecovery(live: boolean): Promise<void> {
           selectedDocument.value = requested.id
         }
         if (opened.metadata.planHead) {
-          const gate = await props.session.materialCapabilities(active.signal).catch(() => null)
-          const progressReady = await props.session.progressWriteReady?.(active.signal).catch(() => false)
-          if (!active.signal.aborted) progressGate.value = !!progressReady
-          if (gate && !active.signal.aborted) materialGate.value = gate
-          if (!active.signal.aborted && props.session.gameWriteReady) {
-            const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
-            if (!active.signal.aborted && props.session.status === 'unlocked') gameWritable.value = ready
-            await settleWritingDay(opened.metadata, active.signal)
-          }
+          const { gate, progressReady, gameReady } = await props.session.workspaceCapabilities(active.signal)
+          if (active.signal.aborted || props.session.status !== 'unlocked') return
+          progressGate.value = progressReady
+          if (gate) materialGate.value = gate
+          gameWritable.value = gameReady
+          await settleWritingDay(opened.metadata, active.signal)
         }
       }
       return

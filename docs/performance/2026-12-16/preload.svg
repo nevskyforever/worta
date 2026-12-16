@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1070" height="572" viewBox="0 0 1070 572" role="img" aria-labelledby="t d">
+<title id="t">Сколько занимает открытие проекта в Web</title><desc id="d">С доступным кэшем время сократилось с 589 до 389 мс. При недоступном кэше с 676 до 385 мс. Показаны медианы для трёх последних проектов на стенде.</desc>
+<rect width="1070" height="572" fill="#f6f9fc" rx="18"/><g font-family="Arial, Helvetica, sans-serif">
+<text x="32" y="44" text-anchor="start" font-size="28" fill="#1b3249" font-weight="700">Сколько занимает открытие проекта в Web</text>
+<text x="1038" y="42" text-anchor="end" font-size="17" fill="#436079" font-weight="400">worta  /  17.12.2026</text>
+<text x="32" y="78" text-anchor="start" font-size="18" fill="#415b72" font-weight="400">От нажатия на карточку до готовности экрана. Медиана 15 открытий трёх последних проектов.</text>
+<rect x="26" y="106" width="1018.00" height="38" rx="4" fill="#e4edf5"/>
+<text x="40" y="131" text-anchor="start" font-size="19" fill="#1b3249" font-weight="700">Кэш браузера доступен</text>
+<text x="40" y="185" text-anchor="start" font-size="18" fill="#1b3249" font-weight="400">До изменений</text>
+<rect x="310" y="168" width="476.85" height="22" rx="4" fill="#778ba5"/>
+<text x="797.8470000000001" y="185" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">588,7 мс</text>
+<text x="40" y="230" text-anchor="start" font-size="18" fill="#1b3249" font-weight="400">Только предзагрузка</text>
+<rect x="310" y="213" width="455.54" height="22" rx="4" fill="#3578b5"/>
+<text x="776.5440000000001" y="230" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">562,4 мс</text>
+<text x="40" y="275" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">С параллельной проверкой</text>
+<rect x="310" y="258" width="315.33" height="22" rx="4" fill="#007b71"/>
+<text x="636.3330000000001" y="275" text-anchor="start" font-size="17" fill="#1b3249" font-weight="700">389,3 мс</text>
+<text x="1025" y="277" text-anchor="end" font-size="24" fill="#006c63" font-weight="700">−33,9%</text>
+<text x="1025" y="131" text-anchor="end" font-size="17" fill="#385671" font-weight="400">Последовательных ожиданий   5 → 5 → 3</text>
+<rect x="26" y="317" width="1018.00" height="38" rx="4" fill="#e4edf5"/>
+<text x="40" y="342" text-anchor="start" font-size="19" fill="#1b3249" font-weight="700">Кэш браузера недоступен</text>
+<text x="40" y="396" text-anchor="start" font-size="18" fill="#1b3249" font-weight="400">До изменений</text>
+<rect x="310" y="379" width="547.16" height="22" rx="4" fill="#778ba5"/>
+<text x="868.1550000000001" y="396" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">675,5 мс</text>
+<text x="40" y="441" text-anchor="start" font-size="18" fill="#1b3249" font-weight="400">Только предзагрузка</text>
+<rect x="310" y="424" width="424.44" height="22" rx="4" fill="#3578b5"/>
+<text x="745.44" y="441" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">524,0 мс</text>
+<text x="40" y="486" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">С параллельной проверкой</text>
+<rect x="310" y="469" width="311.85" height="22" rx="4" fill="#007b71"/>
+<text x="632.85" y="486" text-anchor="start" font-size="17" fill="#1b3249" font-weight="700">385,0 мс</text>
+<text x="1025" y="488" text-anchor="end" font-size="24" fill="#006c63" font-weight="700">−43,0%</text>
+<text x="1025" y="342" text-anchor="end" font-size="17" fill="#385671" font-weight="400">Последовательных ожиданий   6 → 5 → 3</text>
+<text x="32" y="548" text-anchor="start" font-size="17" fill="#415b72" font-weight="400">Chromium, 4 небольших проекта в каталоге. Воспроизведены задержки HTTPS до app.worta.ru.</text>
+</g></svg>
