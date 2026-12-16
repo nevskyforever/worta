@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from enum import Enum
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -12,6 +12,14 @@ POSTGRESQL_CONNECT_TIMEOUT_SECONDS = 5
 POSTGRESQL_POOL_SIZE = 2
 POSTGRESQL_MAX_OVERFLOW = 0
 POSTGRESQL_POOL_TIMEOUT_SECONDS = 3
+
+
+def _use_binary_result(cursor, statement, parameters, context) -> bool:
+    """Avoid PostgreSQL's hex expansion of BYTEA on selected psycopg reads."""
+    if not context.execution_options.get('worta_binary_result'):
+        return False
+    cursor.execute(statement, parameters, binary=True)
+    return True
 
 
 class DatabaseNotConfiguredError(RuntimeError):
@@ -47,6 +55,8 @@ class CloudDatabase:
                     'connect_timeout': POSTGRESQL_CONNECT_TIMEOUT_SECONDS,
                 }
             self._engine = create_engine(database_url, **engine_options)
+            if self._engine.dialect.driver == 'psycopg':
+                event.listen(self._engine, 'do_execute', _use_binary_result)
             self._session_factory = sessionmaker(
                 bind=self._engine,
                 autoflush=False,

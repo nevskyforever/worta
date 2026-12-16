@@ -1,0 +1,70 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from 'vitest'
+import { readSyncState } from './syncState'
+import { ApiResponseTooLargeError } from '@/api/client'
+
+const registry = { current_cursor: 0, projects: [] }
+const mode = { supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 2 }
+const send = <T>(load: (token: string) => Promise<T>) => load('fixture')
+const read = (signal = new AbortController().signal) => readSyncState(send, signal, true)
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+const combined = '/api/v1/cloud/projects/bootstrap?sync_state=1'
+
+afterEach(() => vi.restoreAllMocks())
+
+it('uses one fresh authorized GET per recovery boundary, including after a cutover', async () => {
+  const changed = { registry: { ...registry, current_cursor: 1 }, mode: { ...mode, cutover_epoch: 3 } }
+  const fetch = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(json({ registry, mode }))
+    .mockResolvedValueOnce(json(changed))
+  await expect(read()).resolves.toEqual({ registry, mode })
+  await expect(read()).resolves.toEqual(changed)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  for (const [url, options] of fetch.mock.calls) {
+    expect(url).toBe(combined)
+    expect(options?.method ?? 'GET').toBe('GET')
+    expect(new Headers(options?.headers).get('authorization')).toBe('Bearer fixture')
+    expect(options?.cache).toBe('no-store')
+    expect(options?.body).toBeUndefined()
+  }
+})
+
+it('fetches capabilities separately only when the server returned a valid legacy registry', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json(registry)).mockResolvedValueOnce(json(mode))
+  await expect(read()).resolves.toEqual({ registry, mode })
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([combined, '/api/v2/sync/encrypted/capabilities'])
+})
+
+it('rejects invalid envelopes, registries and capabilities without downgrade', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch')
+  for (const body of [null, { mode }, { registry }, { registry, mode, extra: true }, { ...registry, mode },
+    { registry, mode: { ...mode, cutover_epoch: -1 } }, { registry, mode: { ...mode, writer_transport_version: 4 } },
+    { registry: { ...registry, projects: [{}] }, mode }, { ...registry, current_cursor: -1 }]) {
+    fetch.mockResolvedValueOnce(json(body))
+    await expect(read()).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledOnce()
+    fetch.mockClear()
+  }
+})
+
+it.each([401, 403, 409, 429, 500])('propagates HTTP %i without falling back', async status => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({}, status))
+  await expect(read()).rejects.toMatchObject({ status })
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('keeps the existing registry byte bound', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json(' '.repeat(2 * 1024 * 1024)))
+  await expect(read()).rejects.toBeInstanceOf(ApiResponseTooLargeError)
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('stops before the fallback on cancellation', async () => {
+  const controller = new AbortController()
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+    controller.abort()
+    return json(registry)
+  })
+  await expect(read(controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetch).toHaveBeenCalledOnce()
+})

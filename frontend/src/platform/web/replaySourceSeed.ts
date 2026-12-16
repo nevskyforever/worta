@@ -2,8 +2,7 @@ import { authenticateReplayGames } from './gameApply'
 import { authenticateReplayProgress } from './progressApply'
 import { authenticateReplayMaps } from './mapApply'
 import { authenticateReplayDocuments } from './documentApply'
-import { cloudProjectsApi } from '@/api/cloudProjects'
-import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
+import { readSyncState } from './syncState'
 import { encryptedSyncV3Api, type V3Descriptor } from '@/api/encryptedSyncV3'
 import { decodeBase64Url } from '@/api/base64url'
 import type { NormalUserAuthRuntime } from '@/auth/userAuth'
@@ -34,6 +33,8 @@ interface SeedPort {
 }
 interface Evidence { project: NativeLocalProject; reference: ReplaySourceSeedReference }
 const fail = (code: string): never => { throw new BrowserReplayError(code) }
+const hasAppliedNotes = (snapshot: ReplaySnapshot) => snapshot.rows.some(row =>
+  ['note_proven', 'content_note_proven', 'content_note_conflict_preserved', 'note_resolution_proven', 'content_note_self_echo_proven'].includes(row.state))
 
 /** Authenticates the server's actual bootstrap cohort; it never applies any Note. */
 export async function authenticateReplaySourceSeed(scope: BrowserSyncScope, snapshot: ReplaySnapshot, projectId: string, amk: AccountMasterKey,
@@ -145,7 +146,7 @@ export async function authenticateReplaySourceSeed(scope: BrowserSyncScope, snap
 export async function seedReplayNoteSource(port: SeedPort, scope: BrowserSyncScope, projectId: string, signal: AbortSignal,
   current: () => boolean, auth: NormalUserAuthRuntime, bindings: AuthoritativeAccountBinding,
   keys: RuntimeKeyContext, delivery: 'ordinary' | 'recovery' = 'ordinary'): Promise<ReplaySourceSeedResult> {
-  const context = auth.requireContext(), lease = keys.leaseForAccount(scope.accountId)
+  const context = auth.requireContext(), lease = keys.leaseForAccount(scope.accountId), deviceId = scope.deviceId
   const check = () => {
     if (signal.aborted || !current() || !auth.isCurrent(context) || !lease?.isCurrent()
       || context.userId !== scope.canonicalUserId || lease.localAccountId !== scope.accountId
@@ -155,15 +156,20 @@ export async function seedReplayNoteSource(port: SeedPort, scope: BrowserSyncSco
   const account = await bindings.ensureForCurrentUser(scope.accountId); check()
   if (account.context.userId !== scope.canonicalUserId || account.context.authEpoch !== context.authEpoch) fail('session_closed')
   let snapshot = await port.read(); check()
+  // Only revision-one sources can be fully authenticated from the snapshot
+  // alone. Preserve both owner reads whenever port.readSource is involved.
+  const reopen = delivery === 'recovery' && snapshot.manifest?.source_seeds?.some(seed => seed.project_id === projectId)
+    && snapshot.sources?.every(row => row.source_revision === 1) && !hasAppliedNotes(snapshot)
+  if (reopen) snapshot = structuredClone(snapshot)
   const manifest = snapshot.manifest
   if (!manifest) throw new BrowserReplayError('source_seed_ineligible')
   if (!manifest.anchor.registry.projects.some(project => project.project_id === projectId)) fail('source_seed_ineligible')
   const anchor = manifest.anchor
   const server = async () => {
     check()
-    const registry = await auth.authorized(token => cloudProjectsApi.listBootstraps(token, signal)); check()
-    const mode = await auth.authorized(token => encryptedSyncV2Api.capabilities(token, signal)); check()
-    if (!replaySame(replayAnchor(registry.value, mode.value), anchor)) fail('server_changed')
+    const { registry, mode } = await readSyncState(async send => (await auth.authorized(send)).value, signal, delivery === 'recovery')
+    check()
+    if (!replaySame(replayAnchor(registry, mode), anchor)) fail('server_changed')
     const tail = await auth.authorized(token => delivery === 'recovery'
       ? encryptedSyncV3Api.recoveryRaw(token, anchor.registry.current_cursor, 1, anchor.registry.current_cursor, anchor.transport.cutover_epoch, signal)
       : encryptedSyncV3Api.pullRaw(token, scope.deviceId, anchor.registry.current_cursor, 1, signal)); check()
@@ -171,29 +177,39 @@ export async function seedReplayNoteSource(port: SeedPort, scope: BrowserSyncSco
     if (page.items.length || page.has_more) fail('server_changed')
   }
   const prepared = await lease!.use(async amk => {
-    const noteSequences = snapshot.rows.some(row => ['note_proven', 'content_note_proven', 'content_note_conflict_preserved', 'note_resolution_proven', 'content_note_self_echo_proven'].includes(row.state))
+    const noteSequences = hasAppliedNotes(snapshot)
       ? await reauthenticateReplayNotes(scope, snapshot, amk, () => { try { check(); return true } catch { return false } }, id => port.readSource(snapshot, id))
       : new Set<number>()
     await reauthenticateReplayOwners(scope, snapshot, amk, () => { try { check(); return true } catch { return false } }, true, noteSequences)
+    let verified = false
     for (const previous of snapshot.manifest!.source_seeds ?? []) {
       const evidence = await authenticateReplaySourceSeed(scope, snapshot, previous.project_id, amk, () => { try { check(); return true } catch { return false } })
       const row = snapshot.sources?.find(source => source.project_id === previous.project_id)
       if (!row || !replaySame(previous, evidence.reference)) fail('source_seed_reauthentication_failed')
       const project = row!.source_revision === 1 ? await openEmptyLocalProject(scope, row, amk) : (await port.readSource(snapshot, previous.project_id)).project
       if (!replaySame(project, evidence.project)) fail('source_seed_reauthentication_failed')
+      if (reopen && previous.project_id === projectId) verified = true
     }
+    if (verified) return null
     const evidence = await authenticateReplaySourceSeed(scope, snapshot, projectId, amk, () => { try { check(); return true } catch { return false } })
     if (snapshot.manifest!.source_seeds?.some(seed => seed.project_id === projectId)) return { evidence, row: null }
     return { evidence, row: await sealEmptyLocalProject(scope, evidence.project, amk) }
   })
   check(); await server(); check()
   if (!replaySame(await port.read(), snapshot)) fail('source_seed_inventory_changed')
+  if (prepared === null) {
+    // Nothing was written. Recheck the session after the final inventory read.
+    check()
+    if (scope.deviceId !== deviceId) fail('session_closed')
+    return { kind: 'encrypted_note_source_seed', status: 'already_seeded',
+      projectOpened: false, ready: false, declarationAllowed: false, writerAuthorized: false }
+  }
   if (prepared.row) {
     await port.commit(snapshot, prepared.row, prepared.evidence.reference, server); check()
     snapshot = await port.read(); check()
   }
   await lease!.use(async amk => {
-    const noteSequences = snapshot.rows.some(row => ['note_proven', 'content_note_proven', 'content_note_conflict_preserved', 'note_resolution_proven', 'content_note_self_echo_proven'].includes(row.state))
+    const noteSequences = hasAppliedNotes(snapshot)
       ? await reauthenticateReplayNotes(scope, snapshot, amk, () => { try { check(); return true } catch { return false } }, id => port.readSource(snapshot, id))
       : new Set<number>()
     await reauthenticateReplayOwners(scope, snapshot, amk, () => { try { check(); return true } catch { return false } }, true, noteSequences)

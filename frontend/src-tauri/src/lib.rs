@@ -844,7 +844,7 @@ fn project_payload(
             }
         }
     }
-    let mut repository = ProjectsRepository::new(connection);
+    let repository = ProjectsRepository::new(connection);
     let project = repository
         .get_project(project_id)
         .map_err(|error| error.to_string())?
@@ -852,30 +852,35 @@ fn project_payload(
     let stages = repository
         .list_stages(project_id)
         .map_err(|error| error.to_string())?;
+    // The project history includes every stage. Keep the same progress_order
+    // in both views without querying and decoding each stage's entries again.
+    let entries = repository
+        .list_progress(project_id, None)
+        .map_err(|error| error.to_string())?;
+    let mut by_stage = std::collections::HashMap::<_, Vec<_>>::new();
+    let mut project_entries = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(stage_id) = entry.stage_id {
+            by_stage
+                .entry(stage_id)
+                .or_default()
+                .push(entry.payload.clone());
+        }
+        project_entries.push(entry.payload);
+    }
     let mut payload = project.payload;
     let stages_payload = stages
         .into_iter()
         .map(|stage| {
             let mut value = stage.payload;
-            value["id"] = serde_json::json!(stage.id);
-            let entries = repository
-                .list_progress(project_id, Some(&stage.id))
-                .map_err(|error| error.to_string())?;
-            value["progress_entries"] =
-                serde_json::Value::Array(entries.into_iter().map(|entry| entry.payload).collect());
+            let entries = by_stage.remove(&stage.id).unwrap_or_default();
+            value["id"] = serde_json::Value::String(stage.id);
+            value["progress_entries"] = serde_json::Value::Array(entries);
             value["parent_project_id"] = serde_json::Value::String(project_id.to_string());
-            Ok(value)
+            value
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    let project_entries = repository
-        .list_progress(project_id, None)
-        .map_err(|error| error.to_string())?;
-    payload["progress_entries"] = serde_json::Value::Array(
-        project_entries
-            .into_iter()
-            .map(|entry| entry.payload)
-            .collect(),
-    );
+        .collect();
+    payload["progress_entries"] = serde_json::Value::Array(project_entries);
     payload["stages"] = serde_json::Value::Array(stages_payload);
     drop(repository);
     if let Some(heads) = progress_sync::local_heads(connection, project_id, None)? {
@@ -6689,6 +6694,109 @@ mod tests {
             "nfprogress-note-sync-lifecycle-{label}-{}-{sequence}",
             std::process::id(),
         ))
+    }
+
+    #[test]
+    #[ignore = "manual timing on a fresh synthetic SQLite profile"]
+    fn benchmark_project_payload() {
+        use std::time::Instant;
+
+        for stage_count in [0, 30] {
+            let root = tempfile::tempdir().unwrap();
+            let mut db = super::sqlite::open_database(&root.path().join("nfprogress.db")).unwrap();
+            super::initialize_fresh_desktop_database(&db, root.path()).unwrap();
+            db.execute_batch(
+                "INSERT INTO projects(id,name,infinite,unit,status,payload_json)
+                 VALUES('p','Book',0,'symbols','активен',json_object('id','p'));
+                 INSERT INTO project_order VALUES('p',0);",
+            )
+            .unwrap();
+            db.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?1)
+                 INSERT INTO stages(id,project_id,name,infinite,unit,status,payload_json)
+                 SELECT 's'||i,'p','Chapter '||i,0,'symbols','активен',json_object('id','s'||i)
+                 FROM n WHERE i <= ?1",
+                [stage_count],
+            )
+            .unwrap();
+            db.execute_batch("INSERT INTO stage_order SELECT id,project_id,rowid-1 FROM stages;")
+                .unwrap();
+            db.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i < 2999)
+                 INSERT INTO progress_entries(id,project_id,stage_id,added_symbols,payload_json)
+                 SELECT 'e'||i,'p',CASE WHEN ?1 > 0 THEN 's'||(1 + i % ?1) END,10,
+                    json_object('id','e'||i,'new_total',10*(i+1),'added_symbols',10,
+                                'created_at','2025-01-01T10:00:00Z')
+                 FROM n",
+                [stage_count],
+            )
+            .unwrap();
+            db.execute_batch("INSERT INTO progress_order SELECT id,rowid-1 FROM progress_entries;")
+                .unwrap();
+
+            let mut samples_us = Vec::new();
+            for run in 0..18 {
+                let start = Instant::now();
+                let payload = super::project_payload(&mut db, "p").unwrap();
+                let elapsed = start.elapsed().as_micros();
+                assert_eq!(payload["progress_entries"].as_array().unwrap().len(), 3000);
+                let stages = payload["stages"].as_array().unwrap();
+                assert_eq!(stages.len(), stage_count);
+                for stage in stages {
+                    assert_eq!(stage["progress_entries"].as_array().unwrap().len(), 100);
+                }
+                if run >= 3 {
+                    samples_us.push(elapsed);
+                }
+            }
+            println!("project_payload stages={stage_count} entries=3000 samples_us={samples_us:?}");
+        }
+    }
+
+    #[test]
+    fn project_payload_preserves_mixed_history_and_stage_order() {
+        use serde_json::json;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut db = super::sqlite::open_database(&root.path().join("nfprogress.db")).unwrap();
+        super::initialize_fresh_desktop_database(&db, root.path()).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES
+               ('p','Book',0,'symbols','активен','{"id":"p"}'),
+               ('q','Other',0,'symbols','активен','{"id":"q"}');
+               INSERT INTO project_order VALUES('p',0),('q',1);
+               INSERT INTO stages(id,project_id,name,infinite,unit,status,payload_json) VALUES
+               ('a','p','A',0,'symbols','активен','{}'),
+               ('b','p','B',0,'symbols','активен','{"id":"stale"}'),
+               ('c','p','C',0,'symbols','активен','{"progress_entries":[{}]}');
+               INSERT INTO stage_order VALUES('b','p',0),('a','p',1),('c','p',2);
+               INSERT INTO progress_entries(id,project_id,stage_id,payload_json) VALUES
+               ('last','p','a','{"id":"last"}'),
+               ('root','p',NULL,'{"id":"root"}'),
+               ('other','q',NULL,'{"id":"other"}'),
+               ('first','p','a','{"id":"first"}'),
+               ('middle','p','b','{"id":"middle"}');
+               INSERT INTO progress_order VALUES
+               ('first',0),('other',1),('middle',2),('root',3),('last',4);"#,
+        )
+        .unwrap();
+
+        let project = super::project_payload(&mut db, "p").unwrap();
+        assert_eq!(
+            project["progress_entries"],
+            json!([{"id":"first"},{"id":"middle"},{"id":"root"},{"id":"last"}])
+        );
+        let stages = project["stages"].as_array().unwrap();
+        assert_eq!(stages.len(), 3);
+        assert_eq!(stages[0]["id"], "b");
+        assert_eq!(stages[0]["parent_project_id"], "p");
+        assert_eq!(stages[0]["progress_entries"], json!([{"id":"middle"}]));
+        assert_eq!(stages[1]["id"], "a");
+        assert_eq!(
+            stages[1]["progress_entries"],
+            json!([{"id":"first"},{"id":"last"}])
+        );
+        assert_eq!(stages[2]["progress_entries"], json!([]));
     }
 
     #[test]

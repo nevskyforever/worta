@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'vite'
 import { createInterface } from 'node:readline'
-import { chromium } from '@playwright/test'
+import { chromium, expect } from '@playwright/test'
 
 const fixture = JSON.parse(await readFile(process.argv[2], 'utf8'))
 const backend = process.argv[3], profile = process.argv[4]
 let vite, context
 const forbidden = [], recovery = [], progressPushes = []
-let fault = false
+let fault = false, corruptOnRead = 0, corruptedDigest = false
 const initialCursor=fixture.items.length
 try {
   vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } }); await vite.listen()
@@ -26,10 +26,21 @@ try {
         assert.equal(url.searchParams.get('web_progress_version'), '1')
         progressPushes.push({ query: url.search, body: request.postDataJSON() })
       }
-      if (fault && url.pathname === '/api/v3/recovery/encrypted/history') {
-        const response=await route.fetch({url:backend+url.pathname+url.search}),body=await response.json()
-        const item=body.items.findLast(item=>item.event.entity_type==='progress')
-        if(item){const raw=item.object.ciphertext;item.object.ciphertext=(raw[0]==='A'?'B':'A')+raw.slice(1)}
+      if ((fault || corruptOnRead && url.searchParams.get('since') === '0') && url.pathname === '/api/v3/recovery/encrypted/history') {
+        const headers = { ...request.headers() }
+        // Exercise both the older full reply and the new compact reply.
+        if (corruptOnRead) delete headers['x-worta-recovery-challenge']
+        const response=await route.fetch({url:backend+url.pathname+url.search, headers})
+        if (!response.ok() || !fault && --corruptOnRead > 0) return route.fulfill({ response })
+        const body=await response.json()
+        if (typeof body.items_sha256 === 'string') {
+          const digest = body.items_sha256
+          body.items_sha256 = (digest[0] === '0' ? '1' : '0') + digest.slice(1)
+          corruptedDigest = true
+        } else {
+          const item=body.items.findLast(item=>item.event.entity_type==='progress')
+          if(item){const raw=item.object.ciphertext;item.object.ciphertext=(raw[0]==='A'?'B':'A')+raw.slice(1)}
+        }
         return route.fulfill({response,json:body})
       }
       // Forward unchanged requests/responses to a real loopback FastAPI server.
@@ -67,8 +78,8 @@ try {
     await page.waitForFunction(() => !document.querySelector('[data-testid="cloud-notes-open"]').disabled)
     return panel
   }
-  const read = async (panel, expected) => {
-    await panel.locator('[data-testid="cloud-notes-open"]').click()
+  const read = async (panel, expected, refresh = true) => {
+    if (refresh) await panel.locator('[data-testid="cloud-notes-open"]').click()
     if (fixture.stageId) {
       await panel.locator('[data-testid="cloud-stage-list"]').waitFor()
       await panel.locator('[data-stage-id="S1"]').click()
@@ -97,8 +108,79 @@ try {
       tx.oncomplete = () => ok(rows); tx.onabort = () => no(tx.error)
     }) } finally { db.close() }
   })
-  let panel=await loginAndOpen(page);await read(panel,fixture.expected)
+  // The project has genesis + three appends. A different stage's genesis
+  // can split the target stage's history, so only its contiguous suffix rolls back.
+  const owner = fixture.stageId ? `stage:${fixture.stageId}` : 'project'
+  const start = fixture.items.findLastIndex(({ event }) =>
+    event.entity_type !== 'progress' || event.project_id !== fixture.project || event.entity_id !== owner) + 1
+  const pending = fixture.items.slice(start).map(({ event }) => event.event_id)
+  const earlier = fixture.items.slice(0, start).filter(({ event }) => event.entity_type === 'progress')
+  assert.equal(pending.length + earlier.filter(({ event }) => event.entity_id === owner).length, 4)
+  assert.ok(pending.length >= 3)
+  // Selecting a project automatically starts recovery, before the refresh
+  // button becomes available. Install the fault before that first read.
+  await page.evaluate(([firstId, secondId]) => {
+    const add = IDBObjectStore.prototype.add, before = {}, groups = new Map()
+    IDBObjectStore.prototype.add = function (value, ...args) {
+      if (this.name !== 'progressLedger') return add.call(this, value, ...args)
+      const tx = this.transaction
+      if (value.event_id === firstId) {
+        for (const name of tx.objectStoreNames) {
+          const read = tx.objectStore(name).getAll()
+          read.onsuccess = () => { before[name] = read.result }
+        }
+      }
+      const request = add.call(this, value, ...args)
+      request.addEventListener('success', () => {
+        if (!groups.has(tx)) groups.set(tx, [])
+        groups.get(tx).push(value.event_id)
+        if (value.event_id === secondId) tx.abort()
+      }, { once: true })
+      return request
+    }
+    window.finishProgressAbort = () => {
+      IDBObjectStore.prototype.add = add
+      return { before, groups: [...groups.values()] }
+    }
+  }, pending)
+  const interrupted = await loginAndOpen(page)
+  await interrupted.locator('[role="alert"]').waitFor()
+  assert.equal(await interrupted.locator('[data-testid="cloud-progress-read"]').count(), 0)
+  const rollback = await page.evaluate(() => window.finishProgressAbort())
+  assert.deepEqual(rollback.groups, [...earlier.map(({ event }) => [event.event_id]), pending.slice(0, 2)])
+  assert.deepEqual(await snapshot(page), rollback.before)
+  assert.equal(rollback.before.replayManifest[0].applied_cursor, start)
+  assert.equal(rollback.before.cursors[0].ack_cursor, 0)
+  assert.deepEqual(rollback.before.inbox.slice(start).map(row => row.state), pending.map(() => 'received'))
+  const committedIds = earlier.map(({ event }) => event.event_id).sort()
+  assert.deepEqual(rollback.before.progressLedger.map(row => row.event_id).sort(), committedIds)
+  assert.deepEqual(rollback.before.progressProjection.map(row => row.head_event_id).sort(), committedIds)
+
+  // Change only the last ciphertext during the final server comparison.
+  // A prepared group must remain pending even when the first read matched.
+  corruptOnRead = 2
+  await interrupted.locator('[data-testid="cloud-notes-open"]').click()
+  await interrupted.locator('[role="alert"]').waitFor()
+  assert.equal(corruptOnRead, 0)
+  assert.deepEqual(await snapshot(page), rollback.before)
+
+  await context.close(); page = await launch()
+  // This single-page retry needs one retained-history comparison and one
+  // pre-commit comparison for the whole group. Ignore tail checks and HTTP 429 retries.
+  let fullReads = 0
+  const countFullReads = response => {
+    const url = new URL(response.url())
+    if (response.ok() && url.pathname === '/api/v3/recovery/encrypted/history' && url.searchParams.get('since') === '0') fullReads++
+  }
+  page.on('response', countFullReads)
+  let panel = await loginAndOpen(page)
+  await read(panel, fixture.expected, false)
+  page.off('response', countFullReads)
+  assert.equal(fullReads, 2)
   const first=await snapshot(page)
+  assert.equal(first.replayManifest[0].generation, rollback.before.replayManifest[0].generation)
+  assert.equal(first.replayManifest[0].revision, rollback.before.replayManifest[0].revision + 1)
+  assert.deepEqual(first.inbox.slice(start).map(row => row.state), pending.map(() => 'progress_proven'))
   assert.deepEqual(first.inbox.map(row=>JSON.parse(row.wire_item)),fixture.items)
   assert.equal(first.inbox[initialCursor-1].state,'progress_proven');assert.equal(first.progressLedger.length,fixture.stageId ? 5 : 4);assert.equal(first.progressProjection.length,fixture.stageId ? 2 : 1)
   assert.equal(first.replayManifest[0].applied_cursor,initialCursor);assert.equal(first.cursors[0].ack_cursor,0)
@@ -160,6 +242,7 @@ try {
   console.log(JSON.stringify({phase:'ready_for_update'}))
   const update=JSON.parse(await updateLine);input.close()
   fault=true;await panel.locator('[data-testid="cloud-notes-open"]').click();await panel.locator('[role="alert"]').waitFor();fault=false
+  assert.equal(corruptedDigest, true)
   assert.deepEqual(await snapshot(page),first);assert.equal(await panel.locator('[data-testid="cloud-progress-read"]').count(),0)
   await page.evaluate(eventId=>{
     const add=IDBObjectStore.prototype.add,put=IDBObjectStore.prototype.put
@@ -210,7 +293,8 @@ try {
         console.error('Progress save rejected:', error?.code ?? error?.name, error?.message, error?.stack)
         throw error
       })
-      harness.mountProgressWorkspace(session, project)
+      window.reopenProgress = () => harness.mountProgressWorkspace(session, project)
+      window.reopenProgress()
     }, fixture.project)
     if (fixture.stageId) await page.locator(`[data-stage-id="${fixture.stageId}"] .stage-open-button`).click()
     const view = page.getByTestId('cloud-progress-read')
@@ -245,18 +329,21 @@ try {
     page.getByRole('alert').waitFor().then(() => { throw Error('Web Progress append was refused') }),
   ])
   writer = await openWriter()
-  assert.equal(await writer.getByTestId('cloud-progress-total').textContent(), '550')
+  // The workspace animates its total on mount.
+  await expect(writer.getByTestId('cloud-progress-total')).toHaveText('550')
   page.once('dialog', dialog => dialog.accept())
   await writer.locator('tbody tr').first().getByRole('button').click()
   await page.waitForFunction(() => document.querySelector('[data-testid="cloud-progress-total"]')?.textContent === '475')
   writer = await openWriter()
-  assert.equal(await writer.getByTestId('cloud-progress-total').textContent(), '475')
+  await expect(writer.getByTestId('cloud-progress-total')).toHaveText('475')
   assert.equal(progressPushes.length, 2)
   await page.evaluate(async()=>{
     const q=indexedDB.open('worta-web-replay'),db=await new Promise((ok,no)=>{q.onsuccess=()=>ok(q.result);q.onerror=no})
     await new Promise((ok,no)=>{const tx=db.transaction('inbox','readwrite'),s=tx.objectStore('inbox'),r=s.getAll();r.onsuccess=()=>{const row=r.result.find(r=>r.state==='progress_proven');row.progress_proof.ledger_digest='0'.repeat(64);s.put(row)};tx.oncomplete=ok;tx.onabort=no});db.close()
   })
-  await page.getByTestId('cloud-project-refresh').click();await page.locator('[role="alert"]').waitFor()
+  await page.evaluate(() => window.reopenProgress())
+  await page.locator('[role="alert"][data-read-code]').waitFor()
+  assert.equal(await page.locator('[role="alert"]').getAttribute('data-read-code'), 'corrupt_record')
   assert.equal(await page.getByTestId('cloud-progress-read').count(),0)
   assert.deepEqual(forbidden,[]);assert.ok(recovery.length>0)
   console.log(JSON.stringify({pass:true,progressRead:true,progressUpdate:true,reopen:true,rollback:true,corruption:true,nativeProjectionEqual:true,progressPushes}))

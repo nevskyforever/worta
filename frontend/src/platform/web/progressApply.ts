@@ -3,7 +3,9 @@ import { encryptObjectBytes, decryptObjectBytes, type AccountMasterKey } from '@
 import { encodeBase64Url, decodeBase64Url } from '@/api/base64url'
 import { canonical } from '@/cloud/projectMetadataCodec'
 import { BrowserPersistenceError } from './persistence'
-import { prepareProgressEvent, inspectPreparedProgressEvent, type PreparedProgressEvent } from './progressPrepare'
+import type { ReplaySnapshot } from './replayInventory'
+import { REPLAY_LIMITS, replaySame } from './replayRecords'
+import { prepareProgressBatch, prepareProgressHistory, snapshotProgressInventory, inspectPreparedProgressEvent, type PreparedProgressEvent } from './progressPrepare'
 import type { BrowserPrefixInventory } from './provenPrefixRecords'
 import { validateBrowserInboxRecord, type BrowserOutboxRecord, type BrowserUploadReceipt, type BrowserSyncScope, type BrowserSyncTransaction } from './syncDurability'
 
@@ -20,10 +22,11 @@ function publicationRows(inventory: BrowserPrefixInventory, eventId: string) {
   }
 }
 
-/** Transaction adapter; caller must supply the replay CAS transaction and its inventory reader. */
-export async function commitProgressEvent(transaction: BrowserSyncTransaction, scope: BrowserSyncScope,
-  token: PreparedProgressEvent, expected: BrowserPrefixInventory, amk: AccountMasterKey,
-  current: () => boolean, readInventory: (tx: IDBTransaction, done: (inventory: BrowserPrefixInventory) => void, abort: (error: unknown) => void) => void): Promise<'applied' | 'already_applied'> {
+type ReadProgressInventory = (tx: IDBTransaction, done: (inventory: BrowserPrefixInventory) => void, abort: (error: unknown) => void) => void
+export interface ProgressCommitResult { status: 'applied'; progress_sequences: number[] }
+
+async function sealProgressChange(scope: BrowserSyncScope, token: PreparedProgressEvent, expected: BrowserPrefixInventory,
+  amk: AccountMasterKey, current: () => boolean, previous?: ProgressProjection) {
   const plan = inspectPreparedProgressEvent(token, scope, expected), h = plan.event.header
   const ledger: ProgressGenesisLedger = { account_id: scope.accountId, device_id: scope.deviceId, project_id: h.project_id,
     entity_id: h.entity_id, event_id: h.event_id, server_sequence: plan.serverSequence, outcome: 'applied', wire_item: plan.wireItem }
@@ -35,52 +38,95 @@ export async function commitProgressEvent(transaction: BrowserSyncTransaction, s
       envelope: { crypto_version: 1, aad_version: 1, nonce: encodeBase64Url(sealed.nonce), ciphertext: encodeBase64Url(sealed.ciphertext) } } }
     finally { sealed.nonce.fill(0); sealed.ciphertext.fill(0) }
   } finally { bytes.fill(0) }
-  // Archive the last delivered projection through the same full replay CAS.
-  // It remains encrypted, byte-for-byte, inside the new append-only ledger row.
-  if (plan.previousEventId !== null) {
-    ledger.previous_projection = await transaction(scope, ['progressProjection'], 'readonly', (tx, done, abort) => {
-      const read = tx.objectStore('progressProjection').get([scope.accountId, h.project_id, h.entity_id])
-      read.onsuccess = () => { try { const previous = read.result as ProgressProjection | undefined
-        if (!previous || previous.head_event_id !== plan.previousEventId) fail()
-        done(structuredClone(previous!))
-      } catch (error) { abort(error) } }
-    })
-  }
+  // Archive the last delivered projection byte-for-byte, even for a fork
+  // whose causal parent is different from the last delivered event.
+  if ((previous?.head_event_id ?? null) !== plan.previousEventId) fail()
+  if (previous) ledger.previous_projection = previous
   if (h.device_id === scope.deviceId) {
     const { out, receipt, inbox } = publicationRows(expected, h.event_id)
     ledger.publication_proof = await sealProgressPublicationProof(scope, out, receipt, inbox, amk)
   }
   const proof = { record_version: 1 as const, owner_kind: 'progress' as const, outcome: 'applied' as const, ledger_digest: await progressDigest(ledger), projection_digest: await progressDigest(projection) }
   if (!current()) throw new BrowserPersistenceError('closed')
+  return { token, ledger, projection, proof }
+}
+
+/** Transaction adapter; caller must supply the replay CAS transaction and its inventory reader. */
+export async function commitProgressEvent(transaction: BrowserSyncTransaction, scope: BrowserSyncScope,
+  token: PreparedProgressEvent, expected: BrowserPrefixInventory, amk: AccountMasterKey,
+  current: () => boolean, readInventory: ReadProgressInventory): Promise<'applied' | 'already_applied'> {
+  const plan = inspectPreparedProgressEvent(token, scope, expected), h = plan.event.header
+  const previous = plan.previousEventId === null ? undefined
+    : await transaction<ProgressProjection>(scope, ['progressProjection'], 'readonly', (tx, done, abort) => {
+      const read = tx.objectStore('progressProjection').get([scope.accountId, h.project_id, h.entity_id])
+      read.onsuccess = () => { try { done(structuredClone(read.result)) } catch (error) { abort(error) } }
+    })
+  const change = await sealProgressChange(scope, token, expected, amk, current, previous)
+  return writeProgressChanges(transaction, scope, [change], current, readInventory, 'applied' as const)
+}
+
+export async function commitProgressBatch(transaction: BrowserSyncTransaction, scope: BrowserSyncScope,
+  snapshot: ReplaySnapshot, sequence: number, count: number, amk: AccountMasterKey,
+  current: () => boolean, readInventory: ReadProgressInventory): Promise<ProgressCommitResult> {
+  const manifest = snapshot.manifest
+  if (manifest?.contract_version !== 6 || manifest.phase !== 'received' || manifest.applied_cursor !== sequence - 1
+    || !snapshot.progress) throw new BrowserPersistenceError('stale_cursor')
+  const inventory = progressPreparationInventory(snapshot)
+  const existing = await authenticateReplayProgress(scope, snapshot, amk, current)
+  const tokens = await prepareProgressBatch(scope, inventory, sequence, count, amk, current)
+  const first = inspectPreparedProgressEvent(tokens[0]!, scope, inventory).event.header
+  const otherIds = new Set(existing.filter(value => value.project_id !== first.project_id || value.stage_id !== first.stage_id)
+    .flatMap(value => value.entries.map(entry => entry.entry_id)))
+  let previous = (snapshot.progress.projections as ProgressProjection[]).find(value =>
+    value.project_id === first.project_id && value.entity_id === first.entity_id)
+  const changes = []
+  let bytes = 0
+  for (const token of tokens) {
+    const plan = inspectPreparedProgressEvent(token, scope, inventory)
+    if (plan.event.header.stage_id !== first.stage_id || plan.projection.entries.some(entry => otherIds.has(entry.entry_id)))
+      throw new BrowserPersistenceError('conflicting_record')
+    const change = await sealProgressChange(scope, token, inventory, amk, current, previous)
+    bytes += change.projection.envelope.ciphertext.length
+    if (bytes > REPLAY_LIMITS.inventoryBytes) fail()
+    changes.push(change)
+    previous = change.projection
+  }
+  return writeProgressChanges<ProgressCommitResult>(transaction, scope, changes, current, readInventory,
+    { status: 'applied', progress_sequences: changes.map(change => change.ledger.server_sequence) })
+}
+
+function writeProgressChanges<T>(transaction: BrowserSyncTransaction, scope: BrowserSyncScope,
+  changes: Awaited<ReturnType<typeof sealProgressChange>>[], current: () => boolean, readInventory: ReadProgressInventory, outcome: T): Promise<T> {
   return transaction(scope, ['progressLedger', 'progressProjection', 'inbox', 'cursors', 'ownerHeads', 'projectBindings', 'outbox', 'receipts', 'legacyNoteHistory'], 'readwrite', (tx, result, abort) => {
     readInventory(tx, inventory => {
       try {
-        inspectPreparedProgressEvent(token, scope, inventory)
-        if (!current()) throw new BrowserPersistenceError('closed')
         const rows = inventory.rows.map(row => validateBrowserInboxRecord(row, scope))
-        const found = rows.find(row => row.server_sequence === plan.serverSequence)
-        const sourceRow = found?.state === 'received' ? found : undefined
-        if (!sourceRow || sourceRow.state !== 'received' || sourceRow.protocol_version !== 3
-          || sourceRow.event_id !== h.event_id || sourceRow.wire_item !== plan.wireItem) fail()
         const ledgers = tx.objectStore('progressLedger'), projections = tx.objectStore('progressProjection')
-        const old = ledgers.get([scope.accountId, h.event_id]), source = projections.getAll(IDBKeyRange.bound([scope.accountId, h.project_id], [scope.accountId, h.project_id, []]))
-        let loaded = 0
-        const finish = () => {
-          if (++loaded !== 2) return
-          try {
-            if (!current()) throw new BrowserPersistenceError('closed')
-            if (old.result) fail()
-            const selected = (source.result as ProgressProjection[]).filter(value => value.entity_id === h.entity_id)
-            if (!ledger.previous_projection ? selected.length !== 0
-              : selected.length !== 1 || canonical(selected[0]) !== canonical(ledger.previous_projection)) fail()
-            ledgers.add(ledger)
-            if (!ledger.previous_projection) projections.add(projection)
-            else projections.put(projection)
-            tx.objectStore('inbox').put({ ...sourceRow!, record_version: 13, state: 'progress_proven', progress_proof: proof } satisfies ProgressInbox)
-            result('applied')
-          } catch (error) { abort(error) }
+        // All tokens bind to the original inventory. IndexedDB orders later
+        // reads after the preceding writes within this single transaction.
+        const write = (index: number) => {
+          const { token, ledger, projection, proof } = changes[index]!
+          const plan = inspectPreparedProgressEvent(token, scope, inventory), h = plan.event.header
+          const row = rows.find(value => value.server_sequence === plan.serverSequence)
+          if (row?.state !== 'received' || row.protocol_version !== 3 || row.event_id !== h.event_id
+            || row.wire_item !== plan.wireItem) return fail()
+          const old = ledgers.get([scope.accountId, h.event_id])
+          const source = projections.get([scope.accountId, h.project_id, h.entity_id])
+          source.onsuccess = () => {
+            try {
+              if (!current()) throw new BrowserPersistenceError('closed')
+              if (old.result || (!ledger.previous_projection ? source.result !== undefined
+                : !source.result || canonical(source.result) !== canonical(ledger.previous_projection))) fail()
+              ledgers.add(ledger)
+              if (!ledger.previous_projection) projections.add(projection)
+              else projections.put(projection)
+              tx.objectStore('inbox').put({ ...row, record_version: 13, state: 'progress_proven', progress_proof: proof } satisfies ProgressInbox)
+              if (index + 1 === changes.length) result(outcome)
+              else write(index + 1)
+            } catch (error) { abort(error) }
+          }
         }
-        old.onsuccess = finish; source.onsuccess = finish
+        write(0)
       } catch (error) { abort(error) }
     }, abort)
   })
@@ -123,13 +169,16 @@ export async function authenticateReplayProgress(scope: BrowserSyncScope,
   snapshot: import('./replayInventory').ReplaySnapshot, amk: AccountMasterKey, current: () => boolean) {
   if (!current()) throw new BrowserPersistenceError('closed')
   if (!snapshot.rows.some(row => row.state === 'progress_proven')) return []
-  const inventory = progressPreparationInventory(snapshot), values: BrowserProjectProgress[] = [], verified = new Map<number, PreparedProgressEvent>()
+  const source = progressPreparationInventory(snapshot), inventory = snapshotProgressInventory(source)
+  const values: BrowserProjectProgress[] = []
+  const tokens = await prepareProgressHistory(scope, inventory, amk, current)
+  let index = 0
   for (const row of snapshot.rows) if (row.state === 'progress_proven') {
     if (!current()) throw new BrowserPersistenceError('closed')
     const joined = joinProgressRecords(scope, row, snapshot.progress?.ledger ?? [], snapshot.progress?.projections ?? [])
     if (await progressDigest(joined.ledger) !== row.progress_proof.ledger_digest
       || await progressDigest(joined.projection) !== row.progress_proof.projection_digest) fail()
-    const token = await prepareProgressEvent(scope, row, inventory, amk, current, verified)
+    const token = tokens[index++]!
     const chain = await authenticateProgressProjection(scope, token, inventory, joined.ledger, joined.projection, amk)
     const plan = inspectPreparedProgressEvent(token, scope, inventory)
     if (snapshot.progress?.projections.some(value => (value as ProgressProjection).head_event_id === row.event_id))
@@ -137,6 +186,8 @@ export async function authenticateReplayProgress(scope: BrowserSyncScope,
         stage_id: plan.event.header.stage_id, ...chain, ...(plan.tips.length > 1 ? { conflicted: true as const } : {}) })
   }
   if (!current()) throw new BrowserPersistenceError('closed')
+  // A working copy must never mask a mutation to the caller's source.
+  if (index !== tokens.length || !replaySame(inventory, progressPreparationInventory(snapshot))) throw new BrowserPersistenceError('stale_source')
   const ids = new Set<string>()
   for (const value of values) for (const entry of value.entries) {
     if (ids.has(entry.entry_id)) fail()

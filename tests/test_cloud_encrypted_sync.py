@@ -777,26 +777,29 @@ def test_c15_descriptor_first_pull_uses_exact_aggregate_prefix_and_second_cipher
             state.current_sequence = 3
 
     queries: list[tuple[tuple[object, ...], object]] = []
+    binary_results = []
 
-    def capture(_connection, _cursor, statement, parameters, context, _executemany):
+    def capture(_connection, cursor, statement, parameters, context, _executemany):
         if 'sync_events' in statement and 'encrypted_objects' in statement:
             queries.append((tuple(context.compiled.statement.selected_columns), parameters))
+            binary_results.append(cursor.pgresult.binary_tuples)
 
     from sqlalchemy import event as sqlalchemy_event
     application_engine = client.app.state.cloud_database.engine
-    sqlalchemy_event.listen(application_engine, 'before_cursor_execute', capture)
+    sqlalchemy_event.listen(application_engine, 'after_cursor_execute', capture)
     try:
         response = client.get('/api/v1/sync/encrypted/pull', headers=_headers(token), params={
             'device_id': device, 'since': 0,
         })
     finally:
-        sqlalchemy_event.remove(application_engine, 'before_cursor_execute', capture)
+        sqlalchemy_event.remove(application_engine, 'after_cursor_execute', capture)
     assert response.status_code == 200
     page = response.json()
     assert [item['event']['server_sequence'] for item in page['items']] == [1, 2]
     assert page['next_cursor'] == 2 and page['has_more'] is True
-    assert len(base64.urlsafe_b64decode(page['items'][0]['object']['ciphertext'] + '==')) == object_size
+    assert base64.urlsafe_b64decode(page['items'][0]['object']['ciphertext'] + '==') == bytes([1]) * object_size
     assert len(queries) == 2
+    assert binary_results == [False, True]  # Only the query that materializes ciphertext.
     descriptor_columns, _descriptor_parameters = queries[0]
     materialized_columns, materialized_parameters = queries[1]
     ciphertext_column = EncryptedObject.__table__.c.ciphertext

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="409" viewBox="0 0 1060 409" role="img" aria-labelledby="title description">
+<title id="title">Что заняло время после изменений</title>
+<desc id="description">Доля воспроизведённых задержек сети и остальной работы на стенде. Показаны медианы долей за все повторы в группе.</desc>
+<rect width="1060" height="409" rx="18" fill="#f7f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32.00" y="44.00" font-size="29" fill="#192e43" font-weight="bold" text-anchor="start">Что заняло время после изменений</text>
+<text x="1028.00" y="42.00" font-size="17" fill="#455b70" font-weight="normal" text-anchor="end">worta    /    16–17.12.2026</text>
+<text x="32.00" y="76.00" font-size="17" fill="#455b70" font-weight="normal" text-anchor="start">Доля времени при обмене одной записью. Если несколько запросов идут параллельно, ожидание считается один раз.</text>
+<rect x="32.00" y="100.00" width="18.00" height="11" rx="2" fill="#285a91"/>
+<text x="59.00" y="112.00" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">Ожидание сети по модели</text>
+<rect x="324.00" y="100.00" width="18.00" height="11" rx="2" fill="#bacbdc"/>
+<text x="351.00" y="112.00" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">Приложение, сервер и тестовый стенд</text>
+<rect x="32.00" y="132.00" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32.00" y="167.00" font-size="18" fill="#192e43" font-weight="bold" text-anchor="start">Desktop → Web</text>
+<text x="228.00" y="167.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Короткая история</text>
+<rect x="416.00" y="147.00" width="612.00" height="28" rx="3" fill="#bacbdc"/>
+<rect x="416.00" y="147.00" width="438.60" height="28" rx="3" fill="#285a91"/>
+<text x="430.00" y="167.00" font-size="17" fill="white" font-weight="bold" text-anchor="start">71,7%</text>
+<text x="1016.00" y="167.00" font-size="17" fill="#192e43" font-weight="bold" text-anchor="end">28,3%</text>
+<rect x="32.00" y="190.00" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32.00" y="225.00" font-size="18" fill="#192e43" font-weight="bold" text-anchor="start">Web → Desktop</text>
+<text x="228.00" y="225.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Короткая история</text>
+<rect x="416.00" y="205.00" width="612.00" height="28" rx="3" fill="#bacbdc"/>
+<rect x="416.00" y="205.00" width="455.43" height="28" rx="3" fill="#285a91"/>
+<text x="430.00" y="225.00" font-size="17" fill="white" font-weight="bold" text-anchor="start">74,4%</text>
+<text x="1016.00" y="225.00" font-size="17" fill="#192e43" font-weight="bold" text-anchor="end">25,6%</text>
+<rect x="32.00" y="248.00" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32.00" y="283.00" font-size="18" fill="#192e43" font-weight="bold" text-anchor="start">Desktop → Web</text>
+<text x="228.00" y="283.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Длинная история</text>
+<rect x="416.00" y="263.00" width="612.00" height="28" rx="3" fill="#bacbdc"/>
+<rect x="416.00" y="263.00" width="275.83" height="28" rx="3" fill="#285a91"/>
+<text x="430.00" y="283.00" font-size="17" fill="white" font-weight="bold" text-anchor="start">45,1%</text>
+<text x="1016.00" y="283.00" font-size="17" fill="#192e43" font-weight="bold" text-anchor="end">54,9%</text>
+<rect x="32.00" y="306.00" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32.00" y="341.00" font-size="18" fill="#192e43" font-weight="bold" text-anchor="start">Web → Desktop</text>
+<text x="228.00" y="341.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Длинная история</text>
+<rect x="416.00" y="321.00" width="612.00" height="28" rx="3" fill="#bacbdc"/>
+<rect x="416.00" y="321.00" width="259.34" height="28" rx="3" fill="#285a91"/>
+<text x="430.00" y="341.00" font-size="17" fill="white" font-weight="bold" text-anchor="start">42,4%</text>
+<text x="1016.00" y="341.00" font-size="17" fill="#192e43" font-weight="bold" text-anchor="end">57,6%</text>
+<text x="32.00" y="391.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Показаны медианы долей для каждого сценария. Время до ручного обновления у получателя исключено.</text>
+</g>
+</svg>

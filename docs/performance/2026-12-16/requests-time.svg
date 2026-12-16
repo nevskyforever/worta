@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="586" viewBox="0 0 1060 586" role="img" aria-labelledby="title description">
+<title id="title">Время обмена после объединения запросов</title>
+<desc id="description">От начала изменения до проверки у получателя. Время в секундах. В каждой группе по пять повторов для каждой версии.</desc>
+<rect width="1060" height="586" rx="18" fill="#f7f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32.0" y="44" font-size="28" fill="#192e43" font-weight="bold" text-anchor="start">Время обмена после объединения запросов</text>
+<text x="1028.0" y="42" font-size="17" fill="#455b70" font-weight="normal" text-anchor="end">worta    /    17.12.2026</text>
+<text x="32.0" y="76" font-size="18" fill="#455b70" font-weight="normal" text-anchor="start">От начала изменения до проверки у получателя. Время в секундах.</text>
+<rect x="32.0" y="101" width="20.00" height="12" rx="2" fill="#7888a1"/>
+<text x="62.0" y="113" font-size="17" fill="#192e43" font-weight="normal" text-anchor="start">До</text>
+<rect x="127.0" y="101" width="20.00" height="12" rx="2" fill="#00756d"/>
+<text x="157.0" y="113" font-size="17" fill="#192e43" font-weight="normal" text-anchor="start">После</text>
+<text x="244.0" y="113" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Медианы пяти замеров на изолированном стенде</text>
+<text x="1028.0" y="113" font-size="16" fill="#455b70" font-weight="normal" text-anchor="end">Сокращение</text>
+<rect x="26.0" y="134" width="1008.00" height="34" rx="2" fill="#e6edf5"/>
+<text x="38.0" y="157" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">Короткая история   ·   7–16 событий</text>
+<text x="38.0" y="213" font-size="19" fill="#192e43" font-weight="bold" text-anchor="start">Desktop → Web</text>
+<rect x="224.0" y="185" width="331.60" height="16" rx="2" fill="#7888a1"/>
+<text x="565.6" y="200" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">3,97</text>
+<rect x="224.0" y="209" width="288.37" height="16" rx="2" fill="#00756d"/>
+<text x="522.4" y="224" font-size="17" fill="#00756d" font-weight="bold" text-anchor="start">3,45</text>
+<text x="1028.0" y="214" font-size="22" fill="#00756d" font-weight="bold" text-anchor="end">−13,0%</text>
+<text x="38.0" y="284" font-size="19" fill="#192e43" font-weight="bold" text-anchor="start">Web → Desktop</text>
+<rect x="224.0" y="256" width="314.77" height="16" rx="2" fill="#7888a1"/>
+<text x="548.8" y="271" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">3,77</text>
+<rect x="224.0" y="280" width="276.78" height="16" rx="2" fill="#00756d"/>
+<text x="510.8" y="295" font-size="17" fill="#00756d" font-weight="bold" text-anchor="start">3,31</text>
+<text x="1028.0" y="285" font-size="22" fill="#00756d" font-weight="bold" text-anchor="end">−12,1%</text>
+<rect x="26.0" y="336" width="1008.00" height="34" rx="2" fill="#e6edf5"/>
+<text x="38.0" y="359" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">Длинная история   ·   109–118 событий</text>
+<text x="38.0" y="415" font-size="19" fill="#192e43" font-weight="bold" text-anchor="start">Desktop → Web</text>
+<rect x="224.0" y="387" width="538.50" height="16" rx="2" fill="#7888a1"/>
+<text x="772.5" y="402" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">6,44</text>
+<rect x="224.0" y="411" width="488.11" height="16" rx="2" fill="#00756d"/>
+<text x="722.1" y="426" font-size="17" fill="#00756d" font-weight="bold" text-anchor="start">5,84</text>
+<text x="1028.0" y="416" font-size="22" fill="#00756d" font-weight="bold" text-anchor="end">−9,4%</text>
+<text x="38.0" y="486" font-size="19" fill="#192e43" font-weight="bold" text-anchor="start">Web → Desktop</text>
+<rect x="224.0" y="458" width="505.25" height="16" rx="2" fill="#7888a1"/>
+<text x="739.3" y="473" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">6,05</text>
+<rect x="224.0" y="482" width="440.20" height="16" rx="2" fill="#00756d"/>
+<text x="674.2" y="497" font-size="17" fill="#00756d" font-weight="bold" text-anchor="start">5,27</text>
+<text x="1028.0" y="487" font-size="22" fill="#00756d" font-weight="bold" text-anchor="end">−12,9%</text>
+<rect x="32.0" y="533" width="996.00" height="1" rx="2" fill="#c7d2df"/>
+<text x="32.0" y="562" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Задержки сети воспроизведены по замерам HTTPS. Для обеих версий использован один профиль.</text>
+</g>
+</svg>

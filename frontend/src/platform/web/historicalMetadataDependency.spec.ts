@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
+import {decodeBase64Url,encodeBase64Url} from '@/api/base64url'
 import {historicalMetadataAfterOrdinary,historicalMetadataFixture} from './historicalMetadataDependency.testFixture'
 import {scope} from './bootstrap.testFixture'
 import {metadataRow} from './metadataPrefix.testFixture'
@@ -11,6 +12,17 @@ import * as readers from './canonicalReaders'
 import type {BrowserSyncTransaction} from './syncDurability'
 afterEach(()=>vi.restoreAllMocks())
 type Fixture=Awaited<ReturnType<typeof historicalMetadataFixture>>
+function tamperWire(row: {wire_item: string}) {
+ const wire=JSON.parse(row.wire_item)
+ const bytes=decodeBase64Url(wire.object.ciphertext)
+ // A fixed base64 suffix may already match. Change exactly one real bit
+ // without changing length or making the transport encoding invalid.
+ bytes[bytes.length-1]=bytes[bytes.length-1]! ^ 1
+ const changed=encodeBase64Url(bytes)
+ expect(changed).not.toBe(wire.object.ciphertext)
+ wire.object.ciphertext=changed
+ row.wire_item=JSON.stringify(wire)
+}
 for(const protocol of [2,3] as const)for(const strategy of ['choose_version','manual_merge','delete','keep_both'] as const)for(const compressed of protocol===2?[false]:[false,true])describe(`historical Metadata F${protocol}/ID${compressed?1:0}/${strategy}`,()=>{
  let f:Fixture
  beforeEach(async()=>{f=await historicalMetadataFixture(strategy,protocol,compressed)},20000)
@@ -35,9 +47,9 @@ describe('historical component barriers and zero mutation',()=>{
   else if(part==='metadata-digest')m.history[0].wire_digest='0'.repeat(64)
   else if(part==='metadata-parent')m.history.at(-1).parent_event_ids=[crypto.randomUUID()]
   else if(part==='metadata-bootstrap')m.bootstrap_id=crypto.randomUUID()
-  else if(part==='metadata-wire'){const r=d.inbox[0] as any,w=JSON.parse(r.wire_item);w.object.ciphertext=w.object.ciphertext.slice(0,-2)+'AA';r.wire_item=JSON.stringify(w)}
+  else if(part==='metadata-wire')tamperWire(d.inbox[0] as {wire_item:string})
   else if(part==='duplicate-proof')m.history.push(structuredClone(m.history[0]))
-  else if(part==='note-wire'){const w=JSON.parse(row.wire_item);w.object.ciphertext=w.object.ciphertext.slice(0,-2)+'AA';row.wire_item=JSON.stringify(w)}
+  else if(part==='note-wire')tamperWire(row)
   else if(part==='note-proof')row.content_note_proof.dependency_digest='0'.repeat(64)
   else if(part==='projection')c.projection=null
   else if(part==='F-evidence')(d.legacyNoteHistory!.find((r:any)=>r.record_kind==='resolution') as any).evidence_envelope.ciphertext='AAAA'

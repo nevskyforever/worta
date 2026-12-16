@@ -1,9 +1,8 @@
 import type { CloudProjectBootstrapListResponse } from '@/api/cloudProjects'
 import { parseV2Capabilities, type V2Capabilities } from '@/api/encryptedSyncV2'
-import { decodeBase64Url } from '@/api/base64url'
 import { validateAccountRegistry } from './accountRegistry'
 import { BrowserPersistenceError } from './persistence'
-import { immutableWireIdentity, validateBrowserInboundPage, type BrowserSyncScope } from './syncDurability'
+import { immutableWireIdentity, validateBrowserInboundPageWithSize, type BrowserSyncScope } from './syncDurability'
 
 export const REPLAY_LIMITS = Object.freeze({ events: 4096, ciphertextBytes: 32 * 1024 * 1024, inventoryBytes: 32 * 1024 * 1024, controlReserveBytes: 4096, page: 100 })
 export class BrowserReplayError extends Error {
@@ -71,17 +70,14 @@ export function validateReplayManifest(value: unknown, scope: BrowserSyncScope, 
 
 /** Transport staging only. No AEAD/owner outcome is inferred from this validation. */
 export function prepareReplayPage(raw: string, since: number, scope: BrowserSyncScope, anchor: ReplayAnchor) {
-  const page = validateBrowserInboundPage(raw, since, scope)
+  const { page, ciphertextBytes: bytes } = validateBrowserInboundPageWithSize(raw, since, scope)
   if (page.protocol_version !== 3 || page.items.length > REPLAY_LIMITS.page) fail('invalid_page')
   const target = anchor.registry.current_cursor
-  let bytes = 0
   for (const [index, item] of page.items.entries()) {
     if (item.event.server_sequence !== since + index + 1) fail('history_gap')
     if (item.event.server_sequence! > target) fail('server_changed')
     const event = item.event as unknown as { scope?: string; project_id?: string }
     if (event.scope !== 'account' && !anchor.registry.projects.some(project => project.project_id === event.project_id && project.state === 'active')) fail('unsupported_lineage')
-    const ciphertext = decodeBase64Url((item.object as { ciphertext: string }).ciphertext)
-    bytes += ciphertext.length; ciphertext.fill(0)
   }
   if (page.next_cursor > target || page.has_more && page.next_cursor >= target) fail('server_changed')
   if (!page.has_more && page.next_cursor !== target || !page.items.length && since < target) fail('history_incomplete')

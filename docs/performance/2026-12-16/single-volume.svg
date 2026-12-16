@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="586" viewBox="0 0 1060 586" role="img" aria-labelledby="title description">
+<title id="title">Сколько данных прислал сервер за одну правку</title>
+<desc id="description">Сумма размеров всех ответов без заголовков. Объём в КиБ. Для короткой и длинной истории показаны медианы пяти замеров до и после изменения в двух направлениях.</desc>
+<rect width="1060" height="586" rx="18" fill="#f7f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32.0" y="44" font-size="28" fill="#192e43" font-weight="bold" text-anchor="start">Сколько данных прислал сервер за одну правку</text>
+<text x="1028.0" y="42" font-size="17" fill="#455b70" font-weight="normal" text-anchor="end">worta    /    17.12.2026</text>
+<text x="32.0" y="76" font-size="18" fill="#455b70" font-weight="normal" text-anchor="start">Сумма размеров всех ответов без заголовков. Объём в КиБ.</text>
+<rect x="32.0" y="101" width="20.00" height="12" rx="2" fill="#7888a1"/>
+<text x="62.0" y="113" font-size="17" fill="#192e43" font-weight="normal" text-anchor="start">До</text>
+<rect x="127.0" y="101" width="20.00" height="12" rx="2" fill="#00756d"/>
+<text x="157.0" y="113" font-size="17" fill="#192e43" font-weight="normal" text-anchor="start">После</text>
+<text x="244.0" y="113" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Медианы пяти замеров на изолированном стенде</text>
+<text x="1028.0" y="113" font-size="16" fill="#455b70" font-weight="normal" text-anchor="end">Сокращение</text>
+<rect x="26.0" y="134" width="1008.00" height="34" rx="2" fill="#e6edf5"/>
+<text x="38.0" y="157" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">Короткая история   ·   7–16 событий</text>
+<text x="38.0" y="213" font-size="19" fill="#192e43" font-weight="bold" text-anchor="start">Desktop → Web</text>
+<rect x="224.0" y="185" width="58.10" height="16" rx="2" fill="#7888a1"/>
+<text x="292.1" y="200" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">74,5</text>
+<rect x="224.0" y="209" width="20.37" height="16" rx="2" fill="#00756d"/>
+<text x="254.4" y="224" font-size="17" fill="#00756d" font-weight="bold" text-anchor="start">26,1</text>
+<text x="1028.0" y="214" font-size="22" fill="#00756d" font-weight="bold" text-anchor="end">−64,9%</text>
+<text x="38.0" y="284" font-size="19" fill="#192e43" font-weight="bold" text-anchor="start">Web → Desktop</text>
+<rect x="224.0" y="256" width="61.82" height="16" rx="2" fill="#7888a1"/>
+<text x="295.8" y="271" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">79,3</text>
+<rect x="224.0" y="280" width="7.41" height="16" rx="2" fill="#00756d"/>
+<text x="241.4" y="295" font-size="17" fill="#00756d" font-weight="bold" text-anchor="start">9,5</text>
+<text x="1028.0" y="285" font-size="22" fill="#00756d" font-weight="bold" text-anchor="end">−88,0%</text>
+<rect x="26.0" y="336" width="1008.00" height="34" rx="2" fill="#e6edf5"/>
+<text x="38.0" y="359" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">Длинная история   ·   109–118 событий</text>
+<text x="38.0" y="415" font-size="19" fill="#192e43" font-weight="bold" text-anchor="start">Desktop → Web</text>
+<rect x="224.0" y="387" width="557.73" height="16" rx="2" fill="#7888a1"/>
+<text x="791.7" y="402" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">715,0</text>
+<rect x="224.0" y="411" width="145.77" height="16" rx="2" fill="#00756d"/>
+<text x="379.8" y="426" font-size="17" fill="#00756d" font-weight="bold" text-anchor="start">186,9</text>
+<text x="1028.0" y="416" font-size="22" fill="#00756d" font-weight="bold" text-anchor="end">−73,9%</text>
+<text x="38.0" y="486" font-size="19" fill="#192e43" font-weight="bold" text-anchor="start">Web → Desktop</text>
+<rect x="224.0" y="458" width="561.46" height="16" rx="2" fill="#7888a1"/>
+<text x="795.5" y="473" font-size="17" fill="#192e43" font-weight="bold" text-anchor="start">719,8</text>
+<rect x="224.0" y="482" width="8.08" height="16" rx="2" fill="#00756d"/>
+<text x="242.1" y="497" font-size="17" fill="#00756d" font-weight="bold" text-anchor="start">10,4</text>
+<text x="1028.0" y="487" font-size="22" fill="#00756d" font-weight="bold" text-anchor="end">−98,6%</text>
+<rect x="32.0" y="533" width="996.00" height="1" rx="2" fill="#c7d2df"/>
+<text x="32.0" y="562" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">В обоих направлениях число запросов осталось прежним. Уменьшился размер ответов с историей.</text>
+</g>
+</svg>

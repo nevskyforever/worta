@@ -1,8 +1,7 @@
 import { AAD_VERSION, CRYPTO_VERSION, XCHACHA20POLY1305_NONCE_BYTES } from './constants'
 import { isUint8Array } from './bytes'
-import { encodeObjectAad } from './encoding'
 import { CryptoError } from './errors'
-import { asAccountMasterKey, deriveObjectKey } from './keys'
+import { deriveObjectKeyAndAad } from './keys'
 import { getSodium } from './sodium'
 import type { AccountMasterKey, ObjectCryptoContext, ObjectCryptoEnvelope } from './types'
 
@@ -27,14 +26,14 @@ export async function encryptObjectBytes(
 ): Promise<ObjectCryptoEnvelope> {
   if (!isUint8Array(plaintext)) throw new CryptoError('invalid_format')
   const sodium = await getSodium()
-  const key = await deriveObjectKey(asAccountMasterKey(amk), context)
-  const nonce = sodium.randombytes_buf(XCHACHA20POLY1305_NONCE_BYTES)
+  const { key, aad } = await deriveObjectKeyAndAad(amk, context)
   try {
+    const nonce = sodium.randombytes_buf(XCHACHA20POLY1305_NONCE_BYTES)
     return {
       crypto_version: CRYPTO_VERSION,
       aad_version: AAD_VERSION,
       nonce,
-      ciphertext: sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plaintext, encodeObjectAad(context), null, nonce, key),
+      ciphertext: sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plaintext, aad, null, nonce, key),
     }
   } catch {
     throw new CryptoError('runtime_unavailable')
@@ -50,9 +49,9 @@ export async function decryptObjectBytes(
 ): Promise<Uint8Array> {
   validateEnvelope(envelope)
   const sodium = await getSodium()
-  const key = await deriveObjectKey(asAccountMasterKey(amk), context)
+  const { key, aad } = await deriveObjectKeyAndAad(amk, context)
   try {
-    return sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, envelope.ciphertext, encodeObjectAad(context), envelope.nonce, key)
+    return sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, envelope.ciphertext, aad, envelope.nonce, key)
   } catch {
     throw new CryptoError('decrypt_failed')
   } finally {

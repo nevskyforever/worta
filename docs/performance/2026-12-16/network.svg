@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="446" viewBox="0 0 1060 446" role="img" aria-labelledby="title description">
+<title id="title">Сколько ждали ответа от worta</title>
+<desc id="description">Публичный API ответил за 94,5 мс по медиане. Загрузка 256 КиБ заняла 846,8 мс. Все 28 запросов были успешными.</desc>
+<rect width="1060" height="446" rx="18" fill="#f7f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32.00" y="44.00" font-size="29" fill="#192e43" font-weight="bold" text-anchor="start">Сколько ждали ответа от worta</text>
+<text x="1028.00" y="42.00" font-size="17" fill="#455b70" font-weight="normal" text-anchor="end">worta    /    16.12.2026</text>
+<text x="32.00" y="76.00" font-size="17" fill="#455b70" font-weight="normal" text-anchor="start">Реальные запросы к app.worta.ru по уже открытому соединению HTTPS. Шкала у каждого графика своя.</text>
+<rect x="32.00" y="102.00" width="482.00" height="306" rx="10" fill="#ffffff"/>
+<text x="52.00" y="134.00" font-size="21" fill="#192e43" font-weight="bold" text-anchor="start">Ответ API</text>
+<text x="52.00" y="160.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">20 ответов по 72 байта</text>
+<text x="492.00" y="135.00" font-size="25" fill="#00756d" font-weight="bold" text-anchor="end">94,5 мс</text>
+<text x="492.00" y="160.00" font-size="16" fill="#00756d" font-weight="normal" text-anchor="end">медиана</text>
+<text x="85.00" y="350.00" font-size="15" fill="#455b70" font-weight="normal" text-anchor="end">0</text>
+<line x1="95.00" y1="345.00" x2="490.00" y2="345.00" stroke="#d7e1eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="85.00" y="297.33" font-size="15" fill="#455b70" font-weight="normal" text-anchor="end">60</text>
+<line x1="95.00" y1="292.33" x2="490.00" y2="292.33" stroke="#d7e1eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="85.00" y="244.67" font-size="15" fill="#455b70" font-weight="normal" text-anchor="end">120</text>
+<line x1="95.00" y1="239.67" x2="490.00" y2="239.67" stroke="#d7e1eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="85.00" y="192.00" font-size="15" fill="#455b70" font-weight="normal" text-anchor="end">180</text>
+<line x1="95.00" y1="187.00" x2="490.00" y2="187.00" stroke="#d7e1eb" stroke-width="1" stroke-dasharray="none"/>
+<rect x="98.75" y="200.95" width="12.24" height="144.05474444444445" rx="2" fill="#285a91"/>
+<text x="104.88" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">1</text>
+<rect x="118.50" y="252.95" width="12.24" height="92.04904444444446" rx="2" fill="#285a91"/>
+<rect x="138.25" y="271.14" width="12.24" height="73.85885555555558" rx="2" fill="#285a91"/>
+<rect x="158.00" y="207.55" width="12.24" height="137.4521" rx="2" fill="#285a91"/>
+<text x="164.12" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">4</text>
+<rect x="177.75" y="276.23" width="12.24" height="68.7738888888889" rx="2" fill="#285a91"/>
+<rect x="197.50" y="269.84" width="12.24" height="75.15621111111113" rx="2" fill="#285a91"/>
+<rect x="217.25" y="274.14" width="12.24" height="70.85773333333333" rx="2" fill="#285a91"/>
+<rect x="237.00" y="282.23" width="12.24" height="62.769011111111126" rx="2" fill="#285a91"/>
+<text x="243.12" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">8</text>
+<rect x="256.75" y="219.40" width="12.24" height="125.59858888888888" rx="2" fill="#285a91"/>
+<rect x="276.50" y="261.88" width="12.24" height="83.12116666666668" rx="2" fill="#285a91"/>
+<rect x="296.25" y="259.30" width="12.24" height="85.69744444444444" rx="2" fill="#285a91"/>
+<rect x="316.00" y="204.93" width="12.24" height="140.0749" rx="2" fill="#285a91"/>
+<text x="322.12" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">12</text>
+<rect x="335.75" y="269.94" width="12.24" height="75.06141111111111" rx="2" fill="#285a91"/>
+<rect x="355.50" y="270.19" width="12.24" height="74.81387777777775" rx="2" fill="#285a91"/>
+<rect x="375.25" y="253.35" width="12.24" height="91.64965555555557" rx="2" fill="#285a91"/>
+<rect x="395.00" y="235.27" width="12.24" height="109.731" rx="2" fill="#285a91"/>
+<text x="401.12" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">16</text>
+<rect x="414.75" y="271.70" width="12.24" height="73.30322222222219" rx="2" fill="#285a91"/>
+<rect x="434.50" y="277.92" width="12.24" height="67.08153333333331" rx="2" fill="#285a91"/>
+<rect x="454.25" y="262.16" width="12.24" height="82.8385222222222" rx="2" fill="#285a91"/>
+<rect x="474.00" y="209.19" width="12.24" height="135.80714444444448" rx="2" fill="#285a91"/>
+<text x="480.12" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">20</text>
+<line x1="95.00" y1="262.02" x2="490.00" y2="262.02" stroke="#ffffff" stroke-width="4" stroke-dasharray="none"/>
+<line x1="95.00" y1="262.02" x2="490.00" y2="262.02" stroke="#00756d" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="52.00" y="394.00" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">Разброс от 71,5 до 164,1 мс</text>
+<rect x="546.00" y="102.00" width="482.00" height="306" rx="10" fill="#ffffff"/>
+<text x="566.00" y="134.00" font-size="21" fill="#192e43" font-weight="bold" text-anchor="start">Загрузка 256 КиБ</text>
+<text x="566.00" y="160.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">8 загрузок части файла</text>
+<text x="1006.00" y="135.00" font-size="25" fill="#00756d" font-weight="bold" text-anchor="end">846,8 мс</text>
+<text x="1006.00" y="160.00" font-size="16" fill="#00756d" font-weight="normal" text-anchor="end">медиана</text>
+<text x="599.00" y="350.00" font-size="15" fill="#455b70" font-weight="normal" text-anchor="end">0</text>
+<line x1="609.00" y1="345.00" x2="1004.00" y2="345.00" stroke="#d7e1eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="599.00" y="297.33" font-size="15" fill="#455b70" font-weight="normal" text-anchor="end">400</text>
+<line x1="609.00" y1="292.33" x2="1004.00" y2="292.33" stroke="#d7e1eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="599.00" y="244.67" font-size="15" fill="#455b70" font-weight="normal" text-anchor="end">800</text>
+<line x1="609.00" y1="239.67" x2="1004.00" y2="239.67" stroke="#d7e1eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="599.00" y="192.00" font-size="15" fill="#455b70" font-weight="normal" text-anchor="end">1200</text>
+<line x1="609.00" y1="187.00" x2="1004.00" y2="187.00" stroke="#d7e1eb" stroke-width="1" stroke-dasharray="none"/>
+<rect x="620.19" y="279.06" width="27.00" height="65.93695500000001" rx="2" fill="#285a91"/>
+<text x="633.69" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">1</text>
+<rect x="669.56" y="303.07" width="27.00" height="41.93227833333333" rx="2" fill="#285a91"/>
+<text x="683.06" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">2</text>
+<rect x="718.94" y="278.57" width="27.00" height="66.43017833333334" rx="2" fill="#285a91"/>
+<text x="732.44" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">3</text>
+<rect x="768.31" y="228.46" width="27.00" height="116.54106333333334" rx="2" fill="#285a91"/>
+<text x="781.81" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">4</text>
+<rect x="817.69" y="229.84" width="27.00" height="115.16462000000001" rx="2" fill="#285a91"/>
+<text x="831.19" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">5</text>
+<rect x="867.06" y="237.18" width="27.00" height="107.82038499999999" rx="2" fill="#285a91"/>
+<text x="880.56" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">6</text>
+<rect x="916.44" y="208.79" width="27.00" height="136.21127333333334" rx="2" fill="#285a91"/>
+<text x="929.94" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">7</text>
+<rect x="965.81" y="197.32" width="27.00" height="147.67549" rx="2" fill="#285a91"/>
+<text x="979.31" y="366.00" font-size="14" fill="#455b70" font-weight="normal" text-anchor="middle">8</text>
+<line x1="609.00" y1="233.51" x2="1004.00" y2="233.51" stroke="#ffffff" stroke-width="4" stroke-dasharray="none"/>
+<line x1="609.00" y1="233.51" x2="1004.00" y2="233.51" stroke="#00756d" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="566.00" y="394.00" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">Разброс от 318,5 до 1121,6 мс</text>
+<text x="32.00" y="432.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">По горизонтали — номер запроса, по вертикали — время в мс. Пунктиром отмечена медиана.</text>
+</g>
+</svg>

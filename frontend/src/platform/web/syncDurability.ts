@@ -105,8 +105,15 @@ interface WirePage { protocol_version: 2 | 3; encrypted_sync_version: 2 | 3; ite
 function validatePage(page: WirePage, since: number, user: string): number {
   try {
     const parsed = page.protocol_version === 2 ? parseV2PullResponse(page, since, 200) : page.protocol_version === 3 ? parseV3Pull(page, since, 200) : failure()
-    if (page.items.some(item => item.event.scope === 'account' && item.event.canonical_user_id !== user)) throw new BrowserPersistenceError('account_mismatch')
-    return parsed.items.reduce((total, item) => total + item.object.ciphertext.length, 0)
+    try {
+      if (page.items.some(item => item.event.scope === 'account' && item.event.canonical_user_id !== user)) throw new BrowserPersistenceError('account_mismatch')
+      return parsed.items.reduce((total, item) => total + item.object.ciphertext.length, 0)
+    } finally {
+      for (const { object } of parsed.items) {
+        object.nonce.fill(0)
+        object.ciphertext.fill(0)
+      }
+    }
   } catch (error) { if (error instanceof BrowserPersistenceError) throw error; return failure() }
 }
 
@@ -132,10 +139,12 @@ export function validateBrowserSealedBody(raw: string, scope: BrowserSyncScope):
     return { eventId: item.event.event_id, protocol: body.protocol_version, ciphertextBytes }
   } catch (error) { if (error instanceof BrowserPersistenceError) throw error; return failure() }
 }
-export function validateBrowserInboundPage(raw: string, since: number, scope: BrowserSyncScope): WirePage {
+export function validateBrowserInboundPageWithSize(raw: string, since: number, scope: BrowserSyncScope) {
   const page = wireJSON(raw) as WirePage
-  validatePage(page, since, scope.canonicalUserId)
-  return page
+  return { page, ciphertextBytes: validatePage(page, since, scope.canonicalUserId) }
+}
+export function validateBrowserInboundPage(raw: string, since: number, scope: BrowserSyncScope): WirePage {
+  return validateBrowserInboundPageWithSize(raw, since, scope).page
 }
 function cursor(value: unknown, scope: BrowserSyncScope): CursorRecord {
   if (value === undefined) return { record_version: 1, account_id: scope.accountId, device_id: scope.deviceId, pull_cursor: 0, ack_cursor: 0, proven_prefix: 0, next_local_ordinal: 1 }
@@ -285,7 +294,8 @@ export function validateBrowserInboxRecord(value: unknown, scope: BrowserSyncSco
 }
 
 function assertOwnEcho(outbound: BrowserOutboxRecord, incoming: WireItem): void {
-  const { device_id, server_sequence: _sequence, ...descriptor } = incoming.event
+  const { device_id, ...descriptor } = incoming.event
+  delete descriptor.server_sequence // Assigned by the server, absent from the sealed outbound event.
   const body = wireJSON(outbound.raw_body) as WirePage
   const sent = body.items[0]!
   const normalize = (event: WireItem['event']) => {
