@@ -1,0 +1,11 @@
+[package]
+name = "worta-updater-verifier"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "=0.22.1"
+minisign-verify = "=0.3.2"
+# Keep the verifier used by installed 5.3.x clients out of the application bundle.
+legacy-minisign = { package = "minisign-verify", version = "=0.2.5" }
