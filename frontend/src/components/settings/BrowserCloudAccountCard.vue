@@ -376,7 +376,7 @@ watch([selectedCloudProject, status, () => props.section], () => {
   }
 })
 
-const reader = ref<{ canLeave(): boolean; beforeNavigation(): Promise<boolean>; fromHub: boolean; selectedStage: string | null; selectedDocument: string | null; focusBack(): void } | null>(null)
+const reader = ref<{ refreshDisabled: boolean; refreshSection(): Promise<void>; canLeave(): boolean; beforeNavigation(): Promise<boolean>; fromHub: boolean; selectedStage: string | null; selectedDocument: string | null; focusBack(): void } | null>(null)
 // Desktop opens manuscripts under /projects, even when selected in the texts list.
 const projectResource = computed(() => props.section === 'texts' && !!selectedCloudProject.value
   || !!resourceKind.value && reader.value?.fromHub === false)
@@ -614,7 +614,12 @@ async function loadCloudProjectMetadata(ids: string[], controller: AbortControll
   }))
 }
 
+let manualCatalogRequest: AbortController | undefined
 async function loadCloudCatalog(): Promise<void> {
+  await requestCatalog(false)
+}
+
+async function requestCatalog(live: boolean): Promise<void> {
   selectionLoading.value = selectionFailed.value = false
   initialDocument.value = undefined
   selectedCloudProject.value = null
@@ -623,6 +628,7 @@ async function loadCloudCatalog(): Promise<void> {
   cloudCatalogController?.abort()
   const controller = new AbortController(), generation = ++cloudCatalogGeneration
   cloudCatalogController = controller
+  manualCatalogRequest = live ? controller : undefined
   cloudCatalogBusy.value = true
   cloudCatalogError.value = null
   try {
@@ -887,7 +893,7 @@ watch([status, cloudProjects, syncMode], async ([state, projects, mode], _, onCl
 
 watch([status, cloudProjects], ([nextStatus, projects]) => {
   if (nextStatus === 'unlocked' && projects?.cloud_project_ids.length && cloudCatalogOpen.value && cloudCatalogController) {
-    void loadCloudProjectMetadata(projects.cloud_project_ids, cloudCatalogController, cloudCatalogGeneration)
+    void loadCloudProjectMetadata(projects.cloud_project_ids, cloudCatalogController, cloudCatalogGeneration, manualCatalogRequest === cloudCatalogController)
   }
 })
 
@@ -1001,7 +1007,16 @@ async function inspectProject(id: string) {
   if (!cloudCatalogController || refreshingProjects.value || !accountProjects.value?.some(row => row.projectId === id)) return
   await loadCloudProjectMetadata([id], cloudCatalogController, cloudCatalogGeneration, true)
 }
-defineExpose({ notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
+const gameReader = ref<{ refreshDisabled: boolean; refreshSection(): Promise<void> } | null>(null)
+const refreshDisabled = computed(() => busy.value || refreshingProjects.value || catalogSaving.value
+  || cloudCreateBusy.value || !!gameReader.value?.refreshDisabled || !!reader.value?.refreshDisabled || (!!selectedCloudProject.value && !reader.value))
+async function refreshSection() {
+  if (refreshDisabled.value) return
+  if (reader.value) await reader.value.refreshSection()
+  else if (gameReader.value) await gameReader.value.refreshSection()
+  else await requestCatalog(true)
+}
+defineExpose({ refreshSection, refreshDisabled, notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>
@@ -1084,7 +1099,7 @@ defineExpose({ notificationHost, selectionLoading, refreshSelection, capacity, s
       </section>
       <section v-else-if="workspacePage && cloudCatalogOpen && section === 'game'" class="web-projects__detail" data-testid="account-game-page">
         <StatePanel v-if="refreshingProjects" :title="t('Загружаем с сервера…')" loading />
-        <BrowserCloudProjectRead v-else-if="gameSource || (cloudProjects?.cloud_project_count === 0 && syncMode === 3)" @account-updated="emptyCatalog = $event" :key="gameSource" :project-id="gameSource" :session="session"
+        <BrowserCloudProjectRead ref="gameReader" v-else-if="gameSource || (cloudProjects?.cloud_project_count === 0 && syncMode === 3)" @account-updated="emptyCatalog = $event" :key="gameSource" :project-id="gameSource" :session="session"
           auto-open-recovery workspace game-only section="game" @updated="cloudProjectMetadata[$event.projectId] = $event" @invalidated="refresh(); clearCloudCatalog()" />
         <template v-else>
           <StatePanel :title="cloudCatalogError || (cloudProjects?.cloud_project_count === 0 ? words.noCloudProjects : t('Нет данных'))" />
@@ -1256,6 +1271,8 @@ defineExpose({ notificationHost, selectionLoading, refreshSelection, capacity, s
 .web-projects.projects-workspace:has(.phone-notifications) {
   padding-top: calc(1rem + env(safe-area-inset-top));
 }
+.phone-notifications { display: flex; gap: .4rem; }
+.phone-notifications :deep(.section-refresh.notification-center__trigger) { margin-right: 0; }
 .phone-notifications:empty { display: none; }
 .phone-notifications :deep(.notification-center__trigger) {
   position: relative;

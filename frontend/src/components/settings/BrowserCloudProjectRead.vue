@@ -204,7 +204,13 @@ async function beforeNavigation() {
   if (notes && (!await notes.savePendingMap() || notes !== notesPage.value)) return false
   return canLeave()
 }
-defineExpose({ canLeave, beforeNavigation, fromHub, selectedStage, selectedDocument, focusBack: () => projectBack.value?.focus() })
+const refreshDisabled = computed(() => busy.value || publishing.value || progressSaving.value || dirty.value
+  || !!planDraft.value || !!stageDraft.value || !!editing.value
+  || !!mapConflict.value || !!documentConflict.value || !!noteConflict.value)
+async function refreshSection() {
+  if (!refreshDisabled.value && await beforeNavigation() && !refreshDisabled.value) await loadRecovery(true)
+}
+defineExpose({ refreshDisabled, refreshSection, canLeave, beforeNavigation, fromHub, selectedStage, selectedDocument, focusBack: () => projectBack.value?.focus() })
 function warnUnsaved(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = true }
 }
@@ -1032,6 +1038,10 @@ function reportRecoveryFailure(cause: unknown) {
 }
 
 async function openRecovery(): Promise<void> {
+  await loadRecovery(false)
+}
+
+async function loadRecovery(live: boolean): Promise<void> {
   if (disposed) return
   mapConflict.value = null
   documentConflict.value = null
@@ -1070,7 +1080,7 @@ async function openRecovery(): Promise<void> {
       return
     }
     const opened = props.workspace
-      ? await readCloudWorkspaceProject(props.session, props.projectId, active.signal)
+      ? await readCloudWorkspaceProject(props.session, props.projectId, active.signal, live)
       : { kind: 'project' as const, project: await props.session.readRecoveryProject(props.projectId, active.signal), stageBalance: false }
     if (opened.kind === 'webProject') {
       if (!active.signal.aborted && props.session.status === 'unlocked') {

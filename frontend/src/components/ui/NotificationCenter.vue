@@ -5,6 +5,7 @@ import {
   checkmarkDoneOutline,
   closeOutline,
   notificationsOutline,
+  refreshOutline,
 } from 'ionicons/icons'
 
 import { apiErrorMessage } from '@/api/client'
@@ -14,7 +15,13 @@ import { useNotificationsStore } from '@/stores/notifications'
 import type { GameNotification, GameNotifications } from '@/types/game'
 import { gameHistoryMessage } from '@/utils/gameNotifications'
 
-const props = defineProps<{ cloud?: (signal: AbortSignal, mark?: string[]) => Promise<GameNotifications> }>()
+const props = defineProps<{ refreshSection?: () => Promise<void>; refreshDisabled?: boolean; catalogLoading?: boolean; cloud?: (signal: AbortSignal, mark?: string[]) => Promise<GameNotifications> }>()
+const refreshing = ref(false)
+async function refreshSection() {
+  if (!props.refreshSection || refreshing.value || props.refreshDisabled) return
+  refreshing.value = true
+  try { await props.refreshSection() } finally { refreshing.value = false }
+}
 const lifetime = new AbortController()
 let timer: number | undefined
 const locale = useLocaleStore()
@@ -131,6 +138,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <button v-if="props.refreshSection" class="notification-center__trigger section-refresh"
+    type="button" :title="t('Обновить')" :aria-label="t('Обновить')" :aria-busy="refreshing || !!catalogLoading"
+    :disabled="refreshDisabled || refreshing" @click="refreshSection">
+    <IonIcon :icon="refreshOutline" aria-hidden="true" />
+  </button>
   <button
     class="notification-center__trigger"
     type="button"
@@ -312,6 +324,15 @@ onBeforeUnmount(() => {
   color: var(--nf-color-text);
   cursor: pointer;
 }
+
+.notification-center__trigger.section-refresh {
+  margin-right: 3.4rem;
+}
+.section-refresh:disabled { cursor: default; opacity: .6; }
+@media (prefers-reduced-motion: no-preference) {
+  .section-refresh[aria-busy="true"] ion-icon { animation: section-spin .8s linear infinite; }
+}
+@keyframes section-spin { to { transform: rotate(360deg); } }
 
 .notification-center__trigger:hover,
 .notification-center__trigger:focus-visible {
