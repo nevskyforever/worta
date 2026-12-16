@@ -99,14 +99,27 @@ it('applies Desktop level, inflation and inventory limits to the canonical shop 
 it('records a whole quantity in one verified inventory transition', () => {
   const {account_id, device_id} = genesis.header
   const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
-  for (const count of [0, -1, 1.5, 9, 1001])
+  const initial = structuredClone(game.state)
+  for (const count of [0, -1, 1.5, 9, 1001]) {
     expect(() => inventoryTrade(game, device_id, 0, 'buy', count)).toThrow('trade_unavailable')
+    expect(game.state).toEqual(initial)
+  }
   const buy = inventoryTrade(game, device_id, 0, 'buy', 3)
+  expect(buy.action).toMatchObject({ unit_price: shopCatalog[0][2].toFixed(6), coins_delta: '-87.000000' })
   const bought = applyOnlineGame(game, buy, descriptor(buy), account_id)
   expect(bought.state.coins).toBe('163.000000')
-  expect(() => inventoryTrade(bought, device_id, 0, 'sell', 4)).toThrow('trade_unavailable')
+  const purchased = structuredClone(bought.state)
+  for (const count of [0, -1, 1.5, 4]) {
+    expect(() => inventoryTrade(bought, device_id, 0, 'sell', count)).toThrow('trade_unavailable')
+    expect(bought.state).toEqual(purchased)
+  }
   const sale = inventoryTrade(bought, device_id, 0, 'sell', 3)
+  expect(sale.action).toMatchObject({ unit_price: '21.800000', coins_delta: '65.400000' })
   const sold = applyOnlineGame(bought, sale, descriptor(sale), account_id)
+  // Re-delivery of an already applied event must never credit the sale twice.
+  for (let retry = 0; retry < 100; retry++) {
+    expect(() => applyOnlineGame(sold, sale, descriptor(sale), account_id)).toThrow('unsupported_game_history')
+  }
   expect(sold.state.coins).toBe('228.400000')
   expect(sold.state.inventory).toEqual(game.state.inventory)
 })

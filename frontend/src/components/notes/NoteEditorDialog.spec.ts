@@ -28,8 +28,9 @@ const DeferredIonModal = defineComponent({
   },
 })
 
-function mountDialog(content: string, contentFormat:'html'|'plain'='html') {
+function mountDialog(content: string, contentFormat:'html'|'plain'='html', attachTo?: HTMLElement) {
   return mount(NoteEditorDialog, {
+    attachTo,
     props: { open: true, note: noteFixture({ content,content_format:contentFormat }) },
     global: {
       plugins: [createPinia()],
@@ -45,6 +46,83 @@ function mountDialog(content: string, contentFormat:'html'|'plain'='html') {
 }
 
 describe('NoteEditorDialog', () => {
+  it('rebuilds stored formatting without loading embedded elements or modifying an untouched body', async () => {
+    const body = '<p id="old" style="color:red">Text <strong>bold</strong><img src="cover.png"></p>' +
+      '<iframe>frame</iframe><svg><title>hidden</title></svg><a href="file:///draft">local</a>'
+    const wrapper = mountDialog(body)
+    mountDeferredModalContent?.()
+    await flushPromises()
+    presentDeferredModal?.()
+    await flushPromises()
+    expect(wrapper.get('.note-content-editor').element.innerHTML).toBe('<p>Text <strong>bold</strong></p>local')
+    await wrapper.get('input[name="title"]').setValue('New title')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('submit')?.[0]?.[1]).toMatchObject({ title: 'New title', content: body })
+    wrapper.unmount()
+  })
+
+  it.each(['paste', 'drop'])('filters %s before insertion, preserves safe links and saves only formatting', async kind => {
+    const wrapper = mountDialog('Before', 'html', document.body)
+    mountDeferredModalContent?.()
+    await flushPromises()
+    presentDeferredModal?.()
+    await flushPromises()
+    const editor = wrapper.get('.note-content-editor').element
+    const selection = document.getSelection()!
+    selection.collapse(editor, 1)
+    const transfer = { getData: (type: string) => type === 'text/html'
+      ? '<b class="old">After</b><a href="https://example.test/book" target="frame">link</a><object>object</object>'
+      : 'Afterlink' }
+    const event = new Event(kind, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', { value: transfer })
+    const original = Object.getOwnPropertyDescriptor(document, 'caretPositionFromPoint')
+    try {
+      if (kind === 'drop') Object.defineProperty(document, 'caretPositionFromPoint', {
+        configurable: true, value: () => ({ offsetNode: editor, offset: 1 }),
+      })
+      editor.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      const expected = 'Before<b>After</b><a href="https://example.test/book" rel="noopener noreferrer">link</a>'
+      expect(editor.innerHTML).toBe(expected)
+      await wrapper.get('form').trigger('submit')
+      expect(wrapper.emitted('submit')?.[0]?.[1]).toMatchObject({ content: expected })
+    } finally {
+      if (original) Object.defineProperty(document, 'caretPositionFromPoint', original)
+      else Reflect.deleteProperty(document, 'caretPositionFromPoint')
+      wrapper.unmount()
+    }
+  })
+
+  it('uses the literal clipboard text when no readable formatting survives', async () => {
+    const wrapper = mountDialog('Before', 'html', document.body)
+    mountDeferredModalContent?.()
+    await flushPromises()
+    presentDeferredModal?.()
+    await flushPromises()
+    const editor = wrapper.get('.note-content-editor').element
+    document.getSelection()!.collapse(editor, 1)
+    const original = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    const insert = vi.fn((_command: string, _showUI: boolean, text: string) => {
+      editor.append(text)
+      return true
+    })
+    try {
+      Object.defineProperty(document, 'execCommand', { configurable: true, value: insert })
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', { value: {
+        getData: (type: string) => type === 'text/html' ? '<span><img src="draft.png"></span>' : '<draft>',
+      } })
+      editor.dispatchEvent(event)
+      expect(insert).toHaveBeenCalledWith('insertText', false, '<draft>')
+      await wrapper.get('form').trigger('submit')
+      expect(wrapper.emitted('submit')?.[0]?.[1]).toMatchObject({ content: 'Before&lt;draft&gt;' })
+    } finally {
+      if (original) Object.defineProperty(document, 'execCommand', original)
+      else Reflect.deleteProperty(document, 'execCommand')
+      wrapper.unmount()
+    }
+  })
+
   it('preserves plain text markup literally during hydration',async()=>{
     const text='<b>literal text</b>'
     const wrapper=mountDialog(text,'plain')
@@ -127,7 +205,7 @@ describe('NoteEditorDialog', () => {
     await flushPromises()
     await wrapper.get('input[name="title"]').setValue('Autosaved title')
     const editor = wrapper.get('.note-content-editor')
-    editor.element.innerHTML = '<p>Autosaved body</p>'
+    editor.element.innerHTML = '<p class="imported">Autosaved body</p>'
     await editor.trigger('input')
     await flushPromises()
     expect(wrapper.emitted('autosave')).toBeUndefined()

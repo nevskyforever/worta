@@ -785,6 +785,28 @@ mod tests {
     }
 
     #[test]
+    fn game_batch_sale_matches_the_published_unit_price_and_web_balance() {
+        let mut source = json!({"gamer": serde_json::from_str::<Value>(
+            include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")
+        ).unwrap()});
+        source["gamer"]["coins"] = json!(163);
+        source["gamer"]["items"] = json!({"Зелья": {"Микро зелье здоровья": 3}});
+        let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
+        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
+        let sale = crate::game::GameApplicationService::inventory_sqlite(
+            &mut db, "Зелья".into(), "Микро зелье здоровья".into(), 3, "sell",
+        ).unwrap().result.unwrap();
+        assert_eq!(sale["unit_price"], 21.8);
+        assert_eq!(sale["total_price"], 65.4);
+        let raw: String = db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'", [], |r| r.get(0)).unwrap();
+        let state: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(state["coins"], "228.400000");
+        assert_eq!(state["inventory"], json!([]));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn game_consumable_command_caps_resources_and_removes_used_items() {
         let mut source=json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
         source["gamer"]["health"] = json!(91);

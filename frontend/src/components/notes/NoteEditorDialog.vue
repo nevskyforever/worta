@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { IonContent, IonHeader, IonIcon, IonModal, IonSpinner } from '@ionic/vue'
 import { addOutline, closeOutline, trashOutline } from 'ionicons/icons'
 
 import { useLocaleStore } from '@/stores/locale'
 import { NOTE_COLORS } from './noteColors'
+import { safeNoteTemplate } from './noteHtml'
 import type { NoteChecklistItem, ProjectNote, ProjectNotePatch } from '@/types/notes'
 
 const props = withDefaults(
@@ -38,6 +39,7 @@ const locale = useLocaleStore()
 const t = locale.translate
 const contentEditor = ref<HTMLElement | null>(null)
 const editorReady = ref(false)
+const plainText = computed(() => props.note?.source_type === 'mindmap' || props.note?.content_format === 'plain')
 const form = reactive({
   title: '',
   content: '',
@@ -55,7 +57,9 @@ function signature(): string {
 function createPatch(): ProjectNotePatch {
   const patch: ProjectNotePatch = {
     title: form.title,
-    content: form.content,
+    // A title-only edit must not rewrite a historical note's original body.
+    content: plainText.value || form.content === props.note?.content
+      ? form.content : safeNoteTemplate(form.content, 'editor').innerHTML,
     tags: normalizedTags(),
     color: form.color,
   }
@@ -94,16 +98,50 @@ async function hydrateEditor(): Promise<void> {
   await nextTick()
   const editor = contentEditor.value
   if (!props.open || !props.note || !editor) return
-  if (props.note.source_type === 'mindmap' || props.note.content_format === 'plain') editor.textContent = form.content
-  else editor.innerHTML = form.content
+  if (plainText.value) editor.textContent = form.content
+  else editor.replaceChildren(safeNoteTemplate(form.content, 'editor').content)
   editorReady.value = true
   lastAutosaveSignature = signature()
   editor.focus()
 }
 
-function contentChanged(event: Event): void {
-  const target = event.currentTarget as HTMLElement
-  form.content = (props.note?.source_type === 'mindmap' || props.note?.content_format === 'plain') ? target.innerText : target.innerHTML
+function contentChanged(): void {
+  const editor = contentEditor.value
+  if (editor) form.content = plainText.value ? editor.innerText : editor.innerHTML
+}
+
+function insertTransfer(event: ClipboardEvent | DragEvent): void {
+  const editor = contentEditor.value
+  const data = 'clipboardData' in event ? event.clipboardData : event.dataTransfer
+  const selection = document.getSelection()
+  if (!editor || !editorReady.value || props.submitting || !data || !selection) return
+  const html = !plainText.value && data.getData('text/html')
+  const clean = html ? safeNoteTemplate(html, 'editor') : null
+  const text = data.getData('text/plain')
+  const formatted = clean && (clean.content.textContent || clean.content.querySelector('br, hr')) ? clean : null
+  if (!formatted && !text) return
+
+  if ('dataTransfer' in event) {
+    const point = document.caretPositionFromPoint?.(event.clientX, event.clientY)
+    const range = point ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY)
+    const node = point?.offsetNode ?? range?.startContainer
+    if (!node || !editor.contains(node)) return
+    editor.focus()
+    selection.collapse(node, point?.offset ?? range?.startOffset)
+  }
+  if (!selection.rangeCount) return
+  const range = selection.getRangeAt(0)
+  if (!editor.contains(range.commonAncestorContainer)) return
+  // Use native editing commands to keep paste/drop in the same undo history as typing.
+  if (!document.execCommand?.(formatted ? 'insertHTML' : 'insertText', false, formatted?.innerHTML ?? text)) {
+    const fragment = formatted?.content ?? document.createTextNode(text)
+    const last = fragment.lastChild ?? fragment
+    range.deleteContents()
+    range.insertNode(fragment)
+    range.setStartAfter(last)
+    range.collapse(true)
+  }
+  contentChanged()
 }
 
 function addChecklistItem(): void {
@@ -236,6 +274,8 @@ onBeforeUnmount(clearAutosave)
             aria-multiline="true"
             aria-labelledby="note-content-label"
             @input="contentChanged"
+            @paste.prevent="insertTransfer"
+            @drop.prevent="insertTransfer"
           />
           <small v-if="note?.source_type === 'mindmap'">
             {{ t('Текст синхронизируется с плавающей заметкой на карте.') }}
