@@ -11,7 +11,7 @@ function inMemoryStorageStub() {
 }
 
 describe('admin API memory session', () => {
-  beforeEach(() => { vi.unstubAllGlobals(); adminSession.clear(); vi.restoreAllMocks() })
+  beforeEach(() => { vi.unstubAllGlobals(); adminSession.clear(); onAdminSessionInvalidated(null); vi.restoreAllMocks() })
 
   it('uses bearer authentication without browser token storage', async () => {
     const localStorage = inMemoryStorageStub()
@@ -43,6 +43,79 @@ describe('admin API memory session', () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
     await adminSession.login('Admin', 'password'); await adminSession.refresh(); await adminSession.logout()
     expect(adminSession.active()).toBe(false)
+  })
+
+  it('does not open the panel before account inspection or after cancelling a pending login', async () => {
+    let finish!: (response: Response) => void
+    const inspection = new Promise<Response>(resolve => { finish = resolve })
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ access_token: 'first', refresh_token: 'r', access_expires_in: 60 }))
+      .mockReturnValueOnce(inspection)
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const pending = adminSession.login('Admin', 'password')
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    const activeDuringInspection = adminSession.active()
+    adminSession.clear()
+    finish(Response.json({ role: 'admin', status: 'active' }))
+    await expect(pending).rejects.toThrow()
+    expect(activeDuringInspection).toBe(false)
+    expect(adminSession.active()).toBe(false)
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/v1/auth/logout')
+  })
+
+  it('refuses incomplete credentials before fetching the account', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ access_token: 'first', access_expires_in: 60 }))
+    await expect(adminSession.login('Admin', 'password')).rejects.toThrow()
+    expect(adminSession.active()).toBe(false)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('never retries an old request under a replacement session', async () => {
+    let finish!: (response: Response) => void
+    const delayed = new Promise<Response>(resolve => { finish = resolve })
+    const account = { role: 'admin', status: 'active' }
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ access_token: 'first', refresh_token: 'r', access_expires_in: 60 }))
+      .mockResolvedValueOnce(Response.json(account))
+      .mockReturnValueOnce(delayed)
+      .mockResolvedValueOnce(Response.json({ access_token: 'second', refresh_token: 'r2', access_expires_in: 60 }))
+      .mockResolvedValueOnce(Response.json(account))
+    await adminSession.login('First', 'password')
+    const pending = adminApi.users()
+    await adminSession.login('Second', 'password')
+    finish(Response.json({ detail: { code: 'invalid_token' } }, { status: 401 }))
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(adminSession.active()).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+  })
+
+  it.each([false, true])('discards a delayed refresh after logout, including a new login (%s)', async signInAgain => {
+    let finish!: (response: Response) => void
+    const delayed = new Promise<Response>(resolve => { finish = resolve })
+    const account = { role: 'admin', status: 'active' }
+    const invalidated = vi.fn()
+    onAdminSessionInvalidated(invalidated)
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ access_token: 'first', refresh_token: 'r', access_expires_in: 60 }))
+      .mockResolvedValueOnce(Response.json(account))
+      .mockReturnValueOnce(delayed)
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({ access_token: 'second', refresh_token: 'r2', access_expires_in: 60 }))
+      .mockResolvedValueOnce(Response.json(account))
+      .mockResolvedValueOnce(Response.json({ users: [] }))
+    await adminSession.login('Admin', 'password')
+    const pending = adminSession.refresh()
+    await adminSession.logout()
+    if (signInAgain) await adminSession.login('Second', 'password')
+    finish(Response.json({ access_token: 'stale', refresh_token: 'stale-r', access_expires_in: 60 }))
+    await expect(pending).rejects.toThrow()
+    expect(adminSession.active()).toBe(signInAgain)
+    expect(invalidated).not.toHaveBeenCalled()
+    if (signInAgain) {
+      await adminApi.users()
+      expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get('Authorization')).toBe('Bearer second')
+    }
   })
 
   it('refreshes once and retries an invalid access request with rotated tokens', async () => {

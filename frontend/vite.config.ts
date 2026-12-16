@@ -6,6 +6,7 @@ import vue from '@vitejs/plugin-vue'
 import type { Plugin, ServerOptions } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { enableE2eLegalGateSkip } from './scripts/e2eLegalGate.ts'
+import { checkPublicAssets } from './scripts/publicAssets.ts'
 
 function syncMindMapAssets(): Plugin {
   const source = fileURLToPath(new URL('../mindmap_assets/', import.meta.url))
@@ -22,7 +23,8 @@ function syncMindMapAssets(): Plugin {
 
   return {
     name: 'nfprogress-mindmap-assets',
-    configResolved() {
+    configResolved(config) {
+      if (config.command === 'build' && config.publicDir) checkPublicAssets(config.publicDir)
       rmSync(target, { recursive: true, force: true })
       mkdirSync(target, { recursive: true })
       for (const fileName of webAssets) {

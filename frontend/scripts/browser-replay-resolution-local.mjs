@@ -13,7 +13,11 @@ let context, vite, offlineGate = false, lastGateAuthorization
 const gateRequests = []
 const prefixCasComplete = Symbol('prefix CAS acceptance complete')
 try {
-  vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } })
+  // Only the explicit restarts below may interrupt a recovery transaction.
+  // A concurrent content export or build must not reload the test page.
+  vite = await createServer({ logLevel: 'error', server: {
+    host: '127.0.0.1', port: 0, strictPort: true, hmr: false, watch: null,
+  } })
   await vite.listen()
   const address = vite.httpServer.address()
   if (!address || typeof address === 'string') throw Error('vite_address')

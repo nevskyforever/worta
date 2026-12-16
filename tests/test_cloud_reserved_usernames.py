@@ -16,8 +16,7 @@ from backend.app.cloud.models import (AuthRefreshToken, AuthSession,
                                       RegistrationSettings, ReservedUsername,
                                       PasswordResetToken, User, UserLimitOverrides)
 from backend.app.cloud.repositories import ReservedUsernameRepository
-from backend.app.cloud.services import AccountService, AuthenticationService
-from backend.app.cloud.tokens import TokenService, utc_now
+from backend.app.cloud.tokens import utc_now
 from backend.app.config import RuntimeConfig
 from backend.app.main import create_app
 from test_cloud_auth import (AUTH_SECRET, ROOT, _database_url, cloud_client,
@@ -116,13 +115,18 @@ def test_c6_upgrade_downgrade_and_existing_reserved_name_user_are_non_retroactiv
             'c5_limits_framework'):
         command.upgrade(config, revision)
     user_id = create_user(migrated_database, username='Admin', email='admin@example.test')
-    with Session(migrated_database) as session:
-        AuthenticationService(TokenService(AUTH_SECRET)).login(
-            session, username='Admin', password='correct horse battery staple',
-        )
+    # C5 predates admin_mode. Seed the historical columns, then exercise the
+    # current login service only after the complete upgrade.
     now = utc_now()
+    session_id = uuid.uuid4()
     with Session(migrated_database) as session:
+        session.execute(text('INSERT INTO auth_sessions (id, user_id, expires_at) '
+                             'VALUES (:id, :user, :expires)'),
+                        {'id': session_id, 'user': user_id, 'expires': now + timedelta(days=1)})
         session.add_all([
+            AuthRefreshToken(
+                session_id=session_id, token_hash='c' * 64, expires_at=now + timedelta(hours=1),
+            ),
             EmailVerificationToken(
                 id=uuid.uuid4(), user_id=user_id, token_hash='a' * 64,
                 email_normalized='admin@example.test', expires_at=now + timedelta(hours=1),
@@ -150,15 +154,6 @@ def test_c6_upgrade_downgrade_and_existing_reserved_name_user_are_non_retroactiv
         assert session.scalar(select(func.count()).select_from(EmailVerificationToken)) == 1
         assert session.scalar(select(func.count()).select_from(PasswordResetToken)) == 1
 
-    app = create_app(RuntimeConfig(data_dir=tmp_path, environment='test', database_url=_database_url(),
-        auth_secret=AUTH_SECRET, public_web_url='https://app.example.test'))
-    app.state.email_sender = RecordingEmailSender()
-    with TestClient(app) as client:
-        assert login(client, 'ADMIN').status_code == 200
-        response = _register(client, username='ADMIN', email='new-admin@example.com')
-        assert response.status_code == 409 and response.json()['detail']['code'] == 'username_reserved'
-        assert app.state.email_sender.messages == []
-
     command.downgrade(config, 'c5_limits_framework')
     assert 'reserved_usernames' not in inspect(migrated_database).get_table_names()
     with Session(migrated_database) as session:
@@ -168,3 +163,15 @@ def test_c6_upgrade_downgrade_and_existing_reserved_name_user_are_non_retroactiv
     command.upgrade(config, 'c6_reserved_usernames')
     with Session(migrated_database) as session:
         assert set(session.scalars(select(ReservedUsername.username_normalized))) == INITIAL_RESERVED_USERNAMES
+
+    command.upgrade(config, 'head')
+    with Session(migrated_database) as session:
+        assert session.get(AuthSession, session_id).admin_mode is False
+    app = create_app(RuntimeConfig(data_dir=tmp_path, environment='test', database_url=_database_url(),
+        auth_secret=AUTH_SECRET, public_web_url='https://app.example.test'))
+    app.state.email_sender = RecordingEmailSender()
+    with TestClient(app) as client:
+        assert login(client, 'ADMIN').status_code == 200
+        response = _register(client, username='ADMIN', email='new-admin@example.com')
+        assert response.status_code == 409 and response.json()['detail']['code'] == 'username_reserved'
+        assert app.state.email_sender.messages == []

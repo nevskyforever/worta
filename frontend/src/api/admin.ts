@@ -10,30 +10,50 @@ export interface AccountMe { id: string; username: string; email: string; email_
 
 let tokens: AdminTokens | null = null
 let refreshInFlight: Promise<void> | null = null
+let generation = 0
 let sessionInvalidated: (() => void) | null = null
 
 export function onAdminSessionInvalidated(callback: (() => void) | null): void {
   sessionInvalidated = callback
 }
 
-function invalidate(): void {
+function clearSession(): void {
+  generation++
   tokens = null
+  refreshInFlight = null
+}
+
+function requireCurrent(expected: number): void {
+  if (expected !== generation) throw new DOMException('Административная сессия не открыта.', 'AbortError')
+}
+
+function validTokens(value: AdminTokens): boolean {
+  return typeof value?.access_token === 'string' && !!value.access_token.trim()
+    && typeof value.refresh_token === 'string' && !!value.refresh_token.trim()
+    && Number.isFinite(value.access_expires_in) && value.access_expires_in > 0
+}
+
+function invalidate(expected: number): void {
+  if (expected !== generation) return
+  clearSession()
   sessionInvalidated?.()
 }
 
 async function authorized<T>(path: string, options: Parameters<typeof apiRequest<T>>[1] = {}): Promise<T> {
   if (!tokens) return Promise.reject(new Error('Административная сессия не открыта.'))
-  const request = () => apiRequest<T>(path, { ...options, headers: { ...options.headers, Authorization: `Bearer ${tokens?.access_token ?? ''}` } })
+  const expected = generation
+  const request = async () => {
+    requireCurrent(expected)
+    const result = await apiRequest<T>(path, { ...options, headers: { ...options.headers, Authorization: `Bearer ${tokens?.access_token ?? ''}` } })
+    requireCurrent(expected)
+    return result
+  }
   try {
     return await request()
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401 || error.code !== 'invalid_token') throw error
-    try {
-      await refreshOnce()
-    } catch (refreshError) {
-      invalidate()
-      throw refreshError
-    }
+    requireCurrent(expected)
+    await adminSession.refresh()
     return request()
   }
 }
@@ -42,43 +62,51 @@ async function refreshOnce(): Promise<void> {
   if (refreshInFlight) return refreshInFlight
   const refreshToken = tokens?.refresh_token
   if (!refreshToken) throw new Error('Административная сессия не открыта.')
+  const expected = generation
   refreshInFlight = apiRequest<AdminTokens>('/api/v1/auth/refresh', {
     method: 'POST', body: { refresh_token: refreshToken },
   }).then((result) => {
-    if (!result.access_token || !result.refresh_token || !Number.isFinite(result.access_expires_in)) {
+    requireCurrent(expected)
+    if (!validTokens(result)) {
       throw new Error('Недействительный ответ обновления сессии.')
     }
     tokens = result
-  }).finally(() => { refreshInFlight = null })
+  }).finally(() => {
+    if (expected === generation) refreshInFlight = null
+  })
   return refreshInFlight
 }
 
 export const adminSession = {
   active: () => tokens !== null,
-  clear: () => { tokens = null },
+  clear: clearSession,
   async login(username: string, password: string): Promise<AccountMe> {
-    tokens = await apiRequest<AdminTokens>('/api/v1/auth/login', { method: 'POST', body: { username, password, admin_mode: true } })
+    clearSession()
+    const expected = generation
+    const candidate = await apiRequest<AdminTokens>('/api/v1/auth/login', { method: 'POST', body: { username, password, admin_mode: true } })
+    if (!validTokens(candidate)) throw new Error('Административная сессия не открыта.')
+    const headers = { Authorization: `Bearer ${candidate.access_token}` }
     try {
-      const account = await authorized<AccountMe>('/api/v1/account/me')
+      requireCurrent(expected)
+      const account = await apiRequest<AccountMe>('/api/v1/account/me', { headers })
+      requireCurrent(expected)
       if (account.role !== 'admin' || account.status !== 'active') {
         throw new Error('Для этой учётной записи нет доступа администратора.')
       }
+      tokens = candidate
       return account
     } catch (error) {
-      const current = tokens
-      tokens = null
-      if (current) {
-        void apiRequest<void>('/api/v1/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${current.access_token}` } }).catch(() => undefined)
-      }
+      void apiRequest<void>('/api/v1/auth/logout', { method: 'POST', headers }).catch(() => undefined)
       throw error
     }
   },
   async refresh(): Promise<void> {
-    try { await refreshOnce() } catch (error) { invalidate(); throw error }
+    const expected = generation
+    try { await refreshOnce() } catch (error) { invalidate(expected); throw error }
   },
   async logout(): Promise<void> {
     const current = tokens
-    tokens = null
+    clearSession()
     if (current) await apiRequest<void>('/api/v1/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${current.access_token}` } })
   },
 }

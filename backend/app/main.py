@@ -9,6 +9,8 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import engine
 from nfprogress.core.errors import DomainError
@@ -43,6 +45,29 @@ from .content_schemas import SettingsResponse
 
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _ApiResponseHeaders:
+    """Apply API defaults to responses and handled errors without buffering blobs."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] != 'http' or not scope['path'].startswith('/api/'):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message['type'] == 'http.response.start':
+                headers = MutableHeaders(scope=message)
+                headers.setdefault('Cache-Control', 'no-store')
+                headers.setdefault('X-Content-Type-Options', 'nosniff')
+                headers.setdefault('Content-Security-Policy', "frame-ancestors 'none'")
+                headers.setdefault('X-Frame-Options', 'DENY')
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
 def _desktop_sync_state(services: Services) -> tuple[bool, object]:
@@ -229,6 +254,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
                        'X-WORTA-Crypto-Version', 'X-WORTA-AAD-Version', 'X-WORTA-Nonce'],
         expose_headers=['X-WORTA-Crypto-Version', 'X-WORTA-AAD-Version', 'X-WORTA-Nonce'],
     )
+    app.add_middleware(_ApiResponseHeaders)
 
     @app.exception_handler(DomainError)
     async def handle_domain_error(_request: Request, error: DomainError):

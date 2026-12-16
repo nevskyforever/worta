@@ -162,7 +162,14 @@ async function requestAndRead<T>(
   try {
     let response: Response
     try {
-      response = await fetch(requestUrl(path), { ...options, signal: controller?.signal ?? callerSignal })
+      const request = { ...options, signal: controller?.signal ?? callerSignal }
+      if (cloudRequest) {
+        // Login and refresh bodies must never be resubmitted to a redirect target.
+        request.redirect = 'error'
+        request.cache = 'no-store'
+        request.referrerPolicy = 'no-referrer'
+      }
+      response = await fetch(requestUrl(path), request)
     } catch (error) {
       if (callerSignal?.aborted || error instanceof DOMException && error.name === 'AbortError') throw error
       throw new ApiError(0, 'network_error', connectionMessage(), error)

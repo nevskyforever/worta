@@ -43,9 +43,21 @@ def test_production_cloud_excludes_legacy_routes_and_plaintext_storage(tmp_path,
     assert app.state.services is None
     with TestClient(app) as client:
         paths = client.get('/openapi.json').json()['paths']
-        assert all(path.startswith(('/api/v1/', '/api/v2/', '/api/v3/'))
-                   or path in {'/health', '/ready'}
-                   for path in paths)
+        # Only the read-only Web bootstrap may share paths with legacy settings.
+        assert {path: set(methods) for path, methods in paths.items()
+                if not path.startswith(('/api/v1/', '/api/v2/', '/api/v3/'))} == {
+            '/health': {'get'},
+            '/ready': {'get'},
+            '/api/settings': {'get', 'patch'},
+            '/api/settings/user-agreement/accept': {'post'},
+        }
+        defaults = client.get('/api/settings').json()
+        assert defaults['platform'] == 'web' and defaults['editable_keys'] == []
+        assert defaults['capabilities']['local_file_sync'] is False
+        assert defaults['values']['game_mode'] is False
+        assert client.patch('/api/settings', json={'values': {'game_mode': True}}).json() == defaults
+        assert client.post('/api/settings/user-agreement/accept').json() == defaults
+        assert client.get('/api/settings').json() == defaults
         assert '/api/v1/auth/login' in paths
         assert '/api/v1/admin/users' in paths
         for headers in ({}, {'X-NFProgress-Token': 'anything'}):
@@ -53,6 +65,25 @@ def test_production_cloud_excludes_legacy_routes_and_plaintext_storage(tmp_path,
             assert client.post('/api/projects', headers=headers, json={}).status_code == 404
         assert client.get('/api/v1/admin/users').status_code == 401
     assert not data_dir.exists()
+
+
+def test_api_response_headers_cover_success_and_errors_without_changing_cors():
+    origin = 'https://app.example.test'
+    app = create_app(_production_config(allowed_origins=(origin,)))
+    with TestClient(app) as client:
+        responses = [
+            client.get('/api/settings', headers={'Origin': origin}),
+            client.get('/api/v1/admin/users'),
+            client.get('/api/v2/missing'),
+            client.patch('/api/settings', json=[]),
+        ]
+        assert [response.status_code for response in responses] == [200, 401, 404, 422]
+        assert responses[0].headers['access-control-allow-origin'] == origin
+        for response in responses:
+            assert response.headers['cache-control'] == 'no-store'
+            assert response.headers['x-content-type-options'] == 'nosniff'
+            assert response.headers['content-security-policy'] == "frame-ancestors 'none'"
+            assert response.headers['x-frame-options'] == 'DENY'
 
 
 @pytest.mark.parametrize('unsafe', [
@@ -261,12 +292,17 @@ def test_production_cloud_keeps_real_login_and_admin_authorization(migrated_data
             admin.role = 'admin'
             session.commit()
         normal_login = login(client, 'Normal')
-        admin_login = login(client, 'Admin')
+        admin_workspace = login(client, 'Admin')
+        admin_login = login(client, 'Admin', admin=True)
         assert normal_login.status_code == 200 and admin_login.status_code == 200
+        assert admin_workspace.status_code == 200
         normal_headers = {'Authorization': f"Bearer {normal_login.json()['access_token']}"}
+        workspace_headers = {'Authorization': f"Bearer {admin_workspace.json()['access_token']}"}
         admin_headers = {'Authorization': f"Bearer {admin_login.json()['access_token']}"}
         assert client.get('/api/v1/admin/users').status_code == 401
         assert client.get('/api/v1/admin/users', headers=normal_headers).status_code == 403
+        assert client.get('/api/v1/admin/users', headers=workspace_headers).status_code == 403
         assert client.get('/api/v1/admin/users', headers=admin_headers).status_code == 200
+        assert client.get('/api/v1/cloud/projects', headers=admin_headers).status_code == 403
         assert client.get('/api/v1/auth/registration').json()['mode'] == 'closed'
     assert not (tmp_path / 'unused-legacy').exists()

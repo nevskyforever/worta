@@ -11,7 +11,7 @@ describe('NoteCard', () => {
     const wrapper = mount(NoteCard, {
       props: {
         note: noteFixture({
-          content: '<p>Тайна <strong>старого маяка</strong></p>',
+          content: '<p>Тайна <strong>старого маяка</strong></p><style>hidden</style><iframe>frame</iframe>',
           pinned: true,
           color: 'yellow',
         }),
@@ -24,6 +24,7 @@ describe('NoteCard', () => {
     })
 
     expect(wrapper.text()).toContain('Тайна старого маяка')
+    expect(wrapper.get('.note-card__preview').text()).toBe('Тайна старого маяка')
     expect(wrapper.get('article').attributes('data-color')).toBe('yellow')
     expect(wrapper.text()).not.toContain('<strong>')
     const pinButton = wrapper.get('button[aria-label="Открепить заметку"]')

@@ -13,6 +13,7 @@ import { progressDisplay } from '@/cloud/progressTransition'
 import { progressMicros } from '@/cloud/progressCodec'
 import ProjectEditDialog from '@/components/projects/ProjectEditDialog.vue'
 import type { ProjectUpdate } from '@/types/api'
+import { safeNoteTemplate } from '@/components/notes/noteHtml'
 import { cloudMapForSave } from '@/components/notes/mindMapBridge'
 import BrowserDocumentEditor from './BrowserDocumentEditor.vue'
 import type { ProgressAction } from '@/platform/web/workspaceProgress'
@@ -77,27 +78,8 @@ const emptyProject: Record<SupportedLanguage, string> = {
   es: 'El proyecto aún no tiene contenido', de: 'Dieses Projekt hat noch keine Inhalte',
   fr: 'Ce projet ne contient encore aucun contenu', pt_BR: 'Este projeto ainda não tem conteúdo',
 }
-// Keep only text and basic formatting; the opaque-origin sandbox is a second barrier
-// against scripts, network access and access to the authenticated parent page.
-function safeNoteHtml(content: string): string {
-  const input = document.createElement('template'), output = document.createElement('template')
-  input.innerHTML = content
-  const allowed = new Set(['p', 'br', 'div', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr'])
-  const discarded = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'template'])
-  function copy(node: Node, parent: Node): void {
-    if (node.nodeType === Node.TEXT_NODE) { parent.appendChild(document.createTextNode(node.textContent ?? '')); return }
-    if (node.nodeType !== Node.ELEMENT_NODE) return
-    const tag = (node as Element).localName
-    if (discarded.has(tag)) return
-    const target = allowed.has(tag) ? document.createElement(tag) : parent
-    if (target !== parent) parent.appendChild(target)
-    for (const child of node.childNodes) copy(child, target)
-  }
-  for (const child of input.content.childNodes) copy(child, output.content)
-  return output.innerHTML
-}
 function noteHtmlDocument(content: string): string {
-  return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"></head><body>${safeNoteHtml(content)}</body></html>`
+  return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"></head><body>${safeNoteTemplate(content).innerHTML}</body></html>`
 }
 const recoveryLabels: Record<SupportedLanguage, { open: string; heading: string; unavailable: string }> = {
   ru: { open: 'Открыть проект для чтения', heading: 'Заметки', unavailable: 'Не удалось безопасно проверить историю проекта. Она может содержать пока не поддерживаемые данные.' },
@@ -844,7 +826,6 @@ const cards = computed(() => [
 ].map(note => {
   const stage = snapshotDetail.value?.project.stages.find(item => item.id === note.stage_id)
   return { ...note, color: note.color || 'default', stage_name: stage?.name ?? null,
-    content: note.content_format === 'html' ? safeNoteHtml(note.content) : note.content,
     read_only: stage?.status === 'завершен' || (note.source_type === 'mindmap' ? completed.value || !writable.value.map : notesReadOnly.value) }
 }).sort((a, b) => Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned) || a.sort_order - b.sort_order
   || (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0)))
@@ -927,9 +908,7 @@ const cloudNotes = {
     if (!note) return null
     const card = cloudNoteCard(note)
     if (card.content_format === 'html') {
-      const template = document.createElement('template')
-      template.innerHTML = safeNoteHtml(card.content)
-      card.content = template.content.textContent ?? ''
+      card.content = safeNoteTemplate(card.content).content.textContent ?? ''
     }
     return card
   }),
@@ -1367,7 +1346,10 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :state="gameSource.game.state" :view="showProject ? 'shop' : gameTab" :busy="publishing || !!editing"
             :bank-writable="bankWritable" :borrow="(tenths, days) => performGameAction({kind:'bank', operation:'credit', tenths, days, flag:false})"
             :token-writable="tokenWritable" :item-effect-writable="itemEffectWritable" :equipment-writable="equipmentWritable" :consumables-writable="consumablesWritable" :failed="gameWriteFailed" :trade="tradeItem" @freeze="gameTab = 'overview'" @refresh="openRecovery" />
-          <BrowserProjectGameRead :day="planningDay" v-if="!gameOnly && (showProject || gameTab === 'overview')" v-for="value in recovery?.games?.filter(value=>value.event.header.stage_id===selectedStage)" :key="value.event.header.event_id" :value="value" />
+          <template v-if="!gameOnly && (showProject || gameTab === 'overview')">
+            <BrowserProjectGameRead v-for="value in recovery?.games?.filter(value => value.event.header.stage_id === selectedStage)"
+              :key="value.event.header.event_id" :day="planningDay" :value="value" />
+          </template>
         </GameTabPanel>
       </template>
       <template v-if="recovery">

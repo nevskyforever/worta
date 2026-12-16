@@ -83,6 +83,18 @@ it('checks legal status at login and gates the encrypted account until explicit 
   wrapper.unmount()
 })
 
+it('renders markup in a username only as literal text', async () => {
+  const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [createPinia()] } })
+  const username = '<em>Reader</em>'
+  await wrapper.get('input[autocomplete="username"]').setValue(username)
+  await wrapper.get('input[autocomplete="current-password"]').setValue('account-pass')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).toContain(username)
+  expect(wrapper.find('strong em').exists()).toBe(false)
+  wrapper.unmount()
+})
+
 it('shows the bounded Web account, unlock, lock and logout flow without Note actions', async () => {
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'

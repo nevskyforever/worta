@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiResponseTooLargeError, apiErrorMessage, apiRequest } from './client'
+import { ApiResponseTooLargeError, apiBinaryRequest, apiErrorMessage, apiRequest } from './client'
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -22,6 +22,18 @@ describe('apiRequest', () => {
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/health')
     expect(new Headers(options.headers).get('X-NFProgress-Token')).toBeNull()
+  })
+
+  it('never follows redirects or caches authenticated cloud requests, including binary reads', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetchMock)
+    await apiRequest('/api/v1/auth/login', { method: 'POST', body: {}, redirect: 'follow' })
+    await apiBinaryRequest('/api/v2/sync/encrypted/blobs/example')
+    await apiRequest('api/v3/sync/encrypted/pull', { cache: 'force-cache' })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    for (const [, request] of fetchMock.mock.calls) {
+      expect(request).toMatchObject({ redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' })
+    }
   })
 
   it('surfaces the backend domain error message and code', async () => {

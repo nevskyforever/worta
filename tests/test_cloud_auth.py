@@ -361,10 +361,12 @@ def test_login_account_access_logout_and_ownership(cloud_client):
     second_id = create_user(engine, username='Other', email='other@example.test')
     response = login(client, 'ARTHUR')
     assert response.status_code == 200
+    assert response.headers['cache-control'] == 'no-store'
     tokens = response.json()
     assert tokens['token_type'] == 'bearer' and tokens['access_expires_in'] == 900
     me = client.get('/api/v1/account/me', headers={'Authorization': f"Bearer {tokens['access_token']}"})
     assert me.status_code == 200 and me.json()['id'] == str(first_id)
+    assert me.headers['cache-control'] == 'no-store'
     assert me.json()['id'] != str(second_id)
     assert 'password_hash' not in me.json()
     logout = client.post('/api/v1/auth/logout', headers={'Authorization': f"Bearer {tokens['access_token']}"})
@@ -391,12 +393,26 @@ def test_bad_credentials_have_same_contract(cloud_client):
     assert wrong_password.json() == unknown.json()
 
 
+def test_login_treats_route_names_and_punctuation_as_literal_usernames(cloud_client):
+    client, engine = cloud_client
+    for index, name in enumerate(('/admin', "O'Connor")):
+        user_id = create_user(engine, username=name, email=f'reader{index}@example.test')
+        response = login(client, username=name)
+        assert response.status_code == 200
+        headers = {'Authorization': f"Bearer {response.json()['access_token']}"}
+        me = client.get('/api/v1/account/me', headers=headers).json()
+        assert me['id'] == str(user_id) and me['role'] == 'user'
+        assert client.get('/api/v1/admin/users', headers=headers).status_code == 403
+        assert login(client, username=name, admin=True).status_code == 401
+
+
 def test_refresh_rotation_replay_revokes_session(cloud_client):
     client, engine = cloud_client
     create_user(engine)
     first = login(client).json()
     rotated = client.post('/api/v1/auth/refresh', json={'refresh_token': first['refresh_token']})
     assert rotated.status_code == 200
+    assert rotated.headers['cache-control'] == 'no-store'
     second = rotated.json()
     assert second['refresh_token'] != first['refresh_token']
     with Session(engine) as session:
