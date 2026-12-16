@@ -1787,7 +1787,7 @@ TRANSLATION_OVERRIDES = {
 }
 
 # Reuse the established translation of the synchronization article while
-# replacing only the editor-capabilities paragraph.  Keeping the complete
+# updating the editor capabilities and file limits. Keeping the complete
 # current article in the override prevents the translation generator from
 # sending a long HTML document to the external service for this small change.
 _OLD_SYNCHRONIZATION_HELP_SOURCE = next(
@@ -1841,9 +1841,16 @@ for _language, (_old_view_state_help, _new_view_state_help) in (
             _new_view_state_help,
         )
     )
+_SYNC_FILE_LIMITS = {
+    "en": "Desktop does not follow symbolic links inside a Scrivener project. Each DOCX or RTF file can be up to 100 MiB. The main XML file in a DOCX or the Scrivener project XML file can be up to 16 MiB.",
+    "es": "Desktop no sigue enlaces simbólicos dentro de un proyecto de Scrivener. Cada archivo DOCX o RTF puede ocupar hasta 100 MiB. El límite para el XML principal de un DOCX o el XML del proyecto de Scrivener es de 16 MiB.",
+    "de": "Desktop folgt keinen symbolischen Links innerhalb eines Scrivener-Projekts. DOCX- und RTF-Dateien dürfen jeweils bis zu 100 MiB groß sein. Für die XML-Hauptdatei in einer DOCX-Datei und die XML-Datei des Scrivener-Projekts gilt eine Grenze von jeweils 16 MiB.",
+    "fr": "Desktop ne suit pas les liens symboliques dans un projet Scrivener. Chaque fichier DOCX ou RTF peut peser jusqu’à 100 Mio. Le fichier XML principal d’un DOCX et le fichier XML du projet Scrivener sont limités à 16 Mio chacun.",
+    "pt_BR": "O Desktop não segue links simbólicos dentro de um projeto do Scrivener. Cada arquivo DOCX ou RTF pode ter até 100 MiB. O limite é de 16 MiB para o XML principal de um DOCX ou o XML do projeto do Scrivener.",
+}
 if _OLD_SYNCHRONIZATION_HELP_SOURCE:
     _synchronization_item_pattern = re.compile(
-        r"(<ul>\s*<li>.*?</li>\s*)<li>.*?</li>",
+        r"(<ul>\s*<li>.*?</li>\s*)<li>.*?</li>(\s*<li><b>Scrivener:</b>.*?</li>)",
         re.DOTALL,
     )
     for _language, _editor_help_item in (
@@ -1857,7 +1864,10 @@ if _OLD_SYNCHRONIZATION_HELP_SOURCE:
             TRANSLATION_OVERRIDES[_language][
                 _HELP_ARTICLE_SOURCES["synchronization"]
             ] = _synchronization_item_pattern.sub(
-                lambda match: match.group(1) + _editor_help_item,
+                lambda match: (
+                    match.group(1) + _editor_help_item + match.group(2)
+                    + f"\n<li>{_SYNC_FILE_LIMITS[_language]}</li>"
+                ),
                 _old_help_translation,
                 count=1,
             )

@@ -2096,7 +2096,7 @@ fn catalog_item_json(gamer: &Map<String, Value>, item: CatalogItem, include_coun
         "id": format!("{}:{}", item.category, item.key), "key": item.key,
         "category": item.category, "name": name,
         "description": description, "effect": effect,
-        "price": price, "sell_price": rounded_money(price * 0.75),
+        "price": price, "sell_price": rounded_money(item.price * 0.75),
         "level": item.level, "sellable": item.sellable, "usable": item.usable,
         "buy": item.buyable, "credit_allowed": item.credit_allowed,
         "maximum_quantity": item.maximum, "available_for_level": integer_field(gamer, "level", 1) >= item.level,
@@ -3219,7 +3219,9 @@ impl GameApplicationService {
                             "В инвентаре только {current} шт."
                         )));
                     }
-                    let total = rounded_money(item.price * 0.75 * count as f64);
+                    // Use the displayed per-item price for every quantity.
+                    let unit_price = rounded_money(item.price * 0.75);
+                    let total = rounded_money(unit_price * count as f64);
                     gamer.insert(
                         "coins".into(),
                         json!(rounded_money(number_field(gamer, "coins", 0.0) + total)),
@@ -3233,7 +3235,7 @@ impl GameApplicationService {
                     Ok((
                         Some(format!("Продано: {} x{}.", item.key, count)),
                         Some(
-                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":rounded_money(item.price*0.75),"total_price":total}),
+                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":unit_price,"total_price":total}),
                         ),
                     ))
                 }
@@ -5288,6 +5290,45 @@ mod tests {
     }
 
     #[test]
+    fn inventory_displays_the_same_resale_price_regardless_of_purchase_inflation() {
+        let gamer = json!({"level": 2});
+        let item = catalog_item("Парфюм", "First Cherry").unwrap();
+        let offer = catalog_item_json(gamer.as_object().unwrap(), item, true);
+        assert_eq!(offer["price"], 57500.0);
+        assert_eq!(offer["sell_price"], 37500.0);
+    }
+
+    #[test]
+    fn batch_sale_credits_the_displayed_unit_price_for_each_item() {
+        let (mut db, path) = loss_database(100.0, 0);
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
+        let mut state = loss_state(&db);
+        state["gamer"]["coins"] = json!(163);
+        state["gamer"]["items"]["Зелья"] = json!({"Микро зелье здоровья": 3});
+        db.execute("UPDATE game_state SET payload_json=?1", [state.to_string()])
+            .unwrap();
+        let sale = GameApplicationService::inventory_sqlite(
+            &mut db,
+            "Зелья".into(),
+            "Микро зелье здоровья".into(),
+            3,
+            "sell",
+        )
+        .unwrap()
+        .result
+        .unwrap();
+        assert_eq!(sale["unit_price"], 21.8);
+        assert_eq!(sale["total_price"], 65.4);
+        assert_eq!(loss_state(&db)["gamer"]["coins"], json!(228.4));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn purchase_sqlite_is_atomic_and_survives_reopen() {
         let (mut db, path) = loss_database(100.0, 0);
         db.execute(
@@ -5313,16 +5354,20 @@ mod tests {
         let purchased = loss_state(&db);
         assert_eq!(purchased["gamer"]["coins"], json!(10000.0 - item.price));
         assert_eq!(purchased["gamer"]["items"]["Предметы"][item.key], json!(1));
-        for count in [0, -1, i64::MAX] {
-            assert!(GameApplicationService::inventory_sqlite(
-                &mut db,
-                "Предметы".into(),
-                item.key.into(),
-                count,
-                "buy"
-            )
-            .is_err());
-            assert_eq!(loss_state(&db), purchased);
+        for operation in ["buy", "sell"] {
+            for count in [0, -1, i64::MAX] {
+                assert!(matches!(
+                    GameApplicationService::inventory_sqlite(
+                        &mut db,
+                        "Предметы".into(),
+                        item.key.into(),
+                        count,
+                        operation,
+                    ),
+                    Err(GameError::InvalidQuantity(_))
+                ));
+                assert_eq!(loss_state(&db), purchased);
+            }
         }
         for (coins, quantity, expected_funds) in [(0.0, 1, true), (10000.0, 10000, false)] {
             let mut blocked = purchased.clone();
@@ -5352,6 +5397,7 @@ mod tests {
             json!({}),
             json!({"category":"Предметы","item_id":item.key,"count":1}),
             json!({"category":"Предметы","itemId":item.key,"count":"1"}),
+            json!({"category":"Предметы","itemId":item.key,"count":1,"unitPrice":0}),
         ] {
             assert!(serde_json::from_value::<InventoryRequest>(payload).is_err());
         }

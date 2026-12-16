@@ -1665,8 +1665,12 @@ fn sync_source(
     if binding_type == "scrivener" {
         let item_id = source_id.ok_or_else(|| "Документ Scrivener не выбран.".to_string())?;
         let xml_path = find_scrivener_xml(path)?;
-        let xml = read_stable_source(&xml_path)?;
-        if !contains_item(&parse_scrivener_xml(&xml_path)?, item_id) {
+        let xml = read_stable_source_limited(
+            &xml_path,
+            MAX_XML_BYTES,
+            "Структура проекта Scrivener повреждена.",
+        )?;
+        if !contains_item(&parse_scrivener_items(&xml.bytes)?, item_id) {
             return Err("sync_source_stale".into());
         }
         let content = read_scrivener_item(path, item_id)?;
@@ -2122,16 +2126,50 @@ fn expand_user(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn read_stable_source(path: &Path) -> Result<SourceSnapshot, String> {
-    let before = fs::metadata(path).map_err(|_| "Источник синхронизации не найден.".to_string())?;
-    if before.len() > MAX_DOCX_BYTES as u64 {
-        return Err("Источник синхронизации слишком велик.".to_string());
+fn read_bounded(
+    reader: impl Read,
+    max_bytes: usize,
+    read_error: &str,
+    too_large: &str,
+) -> Result<Vec<u8>, String> {
+    // Neither file metadata nor a ZIP entry's declared size bounds the actual stream.
+    let mut bytes = Vec::new();
+    reader
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| read_error.to_string())?;
+    if bytes.len() > max_bytes {
+        return Err(too_large.to_string());
     }
-    let bytes =
-        fs::read(path).map_err(|_| "Не удалось прочитать источник синхронизации.".to_string())?;
+    Ok(bytes)
+}
+
+fn read_stable_source(path: &Path) -> Result<SourceSnapshot, String> {
+    read_stable_source_limited(
+        path,
+        MAX_DOCX_BYTES,
+        "Источник синхронизации слишком велик.",
+    )
+}
+
+fn read_stable_source_limited(
+    path: &Path,
+    max_bytes: usize,
+    too_large: &str,
+) -> Result<SourceSnapshot, String> {
+    let before = fs::metadata(path).map_err(|_| "Источник синхронизации не найден.".to_string())?;
+    if before.len() > max_bytes as u64 {
+        return Err(too_large.to_string());
+    }
+    let read_error = "Не удалось прочитать источник синхронизации.";
+    let file = fs::File::open(path).map_err(|_| read_error.to_string())?;
+    let bytes = read_bounded(file, max_bytes, read_error, too_large)?;
     let after = fs::metadata(path)
         .map_err(|_| "Источник синхронизации исчез во время чтения.".to_string())?;
-    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+    if before.len() != after.len()
+        || after.len() != bytes.len() as u64
+        || before.modified().ok() != after.modified().ok()
+    {
         return Err("Источник синхронизации изменился во время чтения.".to_string());
     }
     let modified_at = before
@@ -2331,6 +2369,7 @@ fn zip_safety(bytes: &[u8]) -> Result<ZipArchive<Cursor<&[u8]>>, String> {
 fn unsafe_zip_name(name: &str) -> bool {
     let path = Path::new(name);
     name.starts_with('/')
+        || matches!(name.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
         || name.contains('\\')
         || path.components().any(|component| {
             matches!(
@@ -2349,14 +2388,15 @@ fn word_property_enabled(event: &quick_xml::events::BytesStart<'_>) -> bool {
 
 fn parse_docx(bytes: &[u8]) -> Result<(Value, usize), String> {
     let mut archive = zip_safety(bytes)?;
-    let mut xml = Vec::new();
-    archive
+    let entry = archive
         .by_name("word/document.xml")
-        .map_err(|_| "В DOCX отсутствует основной документ.".to_string())?
-        .read_to_end(&mut xml)
-        .map_err(|_| "Документ .docx повреждён.".to_string())?;
-    if xml.len() > MAX_XML_BYTES
-        || xml.windows(9).any(|w| w.eq_ignore_ascii_case(b"<!doctype"))
+        .map_err(|_| "В DOCX отсутствует основной документ.".to_string())?;
+    let too_large = "DOCX содержит запрещённые XML-конструкции.";
+    if entry.size() > MAX_XML_BYTES as u64 {
+        return Err(too_large.to_string());
+    }
+    let xml = read_bounded(entry, MAX_XML_BYTES, "Документ .docx повреждён.", too_large)?;
+    if xml.windows(9).any(|w| w.eq_ignore_ascii_case(b"<!doctype"))
         || xml.windows(8).any(|w| w.eq_ignore_ascii_case(b"<!entity"))
     {
         return Err("DOCX содержит запрещённые XML-конструкции.".to_string());
@@ -2712,18 +2752,28 @@ fn find_scrivener_xml(root: &Path) -> Result<PathBuf, String> {
     Err("Не найден файл проекта Scrivener.".to_string())
 }
 fn parse_scrivener_xml(path: &Path) -> Result<Vec<ScrivenerItem>, String> {
-    let bytes = fs::read(path).map_err(|_| "Не удалось прочитать проект Scrivener.".to_string())?;
-    if bytes.len() > MAX_XML_BYTES
-        || bytes
-            .windows(9)
-            .any(|w| w.eq_ignore_ascii_case(b"<!doctype"))
+    let read_error = "Не удалось прочитать проект Scrivener.";
+    let file = fs::File::open(path).map_err(|_| read_error.to_string())?;
+    let bytes = read_bounded(
+        file,
+        MAX_XML_BYTES,
+        read_error,
+        "Структура проекта Scrivener повреждена.",
+    )?;
+    parse_scrivener_items(&bytes)
+}
+
+fn parse_scrivener_items(bytes: &[u8]) -> Result<Vec<ScrivenerItem>, String> {
+    if bytes
+        .windows(9)
+        .any(|w| w.eq_ignore_ascii_case(b"<!doctype"))
         || bytes
             .windows(8)
             .any(|w| w.eq_ignore_ascii_case(b"<!entity"))
     {
         return Err("Структура проекта Scrivener повреждена.".to_string());
     }
-    let mut reader = Reader::from_reader(bytes.as_slice());
+    let mut reader = Reader::from_reader(bytes);
     let mut buffer = Vec::new();
     let mut roots = Vec::new();
     let mut stack: Vec<ScrivenerItem> = Vec::new();
@@ -2790,14 +2840,21 @@ fn contains_item(items: &[ScrivenerItem], id: &str) -> bool {
     })
 }
 
+fn scrivener_metadata(path: &Path, read_error: &str) -> Result<fs::Metadata, String> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| read_error.to_string())?;
+    if metadata.file_type().is_symlink() {
+        return Err("Проект Scrivener содержит небезопасную ссылку.".to_string());
+    }
+    Ok(metadata)
+}
+
 fn read_scrivener_item(root: &Path, item_id: &str) -> Result<Vec<u8>, String> {
-    let docs_root = [
-        root.join("Files").join("Docs"),
-        root.join("Files").join("Data"),
-    ]
-    .into_iter()
-    .find(|path| path.is_dir())
-    .ok_or_else(|| "Источник синхронизации не найден.".to_string())?;
+    let files = root.join("Files");
+    scrivener_metadata(&files, "Источник синхронизации не найден.")?;
+    let docs_root = [files.join("Docs"), files.join("Data")]
+        .into_iter()
+        .find(|path| path.is_dir())
+        .ok_or_else(|| "Источник синхронизации не найден.".to_string())?;
     let expected = item_id
         .trim_matches('{')
         .trim_matches('}')
@@ -2809,21 +2866,13 @@ fn read_scrivener_item(root: &Path, item_id: &str) -> Result<Vec<u8>, String> {
         if visited > MAX_DOCX_ENTRIES {
             return Err("Проект Scrivener слишком велик.".to_string());
         }
-        let metadata = fs::symlink_metadata(&directory)
-            .map_err(|_| "Не удалось прочитать проект Scrivener.".to_string())?;
-        if metadata.file_type().is_symlink() {
-            return Err("Проект Scrivener содержит небезопасную ссылку.".to_string());
-        }
+        scrivener_metadata(&directory, "Не удалось прочитать проект Scrivener.")?;
         for entry in fs::read_dir(&directory)
             .map_err(|_| "Не удалось прочитать проект Scrivener.".to_string())?
         {
             let entry = entry.map_err(|_| "Не удалось прочитать проект Scrivener.".to_string())?;
             let path = entry.path();
-            let metadata = fs::symlink_metadata(&path)
-                .map_err(|_| "Не удалось прочитать проект Scrivener.".to_string())?;
-            if metadata.file_type().is_symlink() {
-                return Err("Проект Scrivener содержит небезопасную ссылку.".to_string());
-            }
+            let metadata = scrivener_metadata(&path, "Не удалось прочитать проект Scrivener.")?;
             if metadata.is_dir() {
                 if entry
                     .file_name()
@@ -2832,7 +2881,7 @@ fn read_scrivener_item(root: &Path, item_id: &str) -> Result<Vec<u8>, String> {
                     .trim_matches('}')
                     .eq_ignore_ascii_case(&expected)
                 {
-                    let mut rtf_files = fs::read_dir(&path)
+                    let file = fs::read_dir(&path)
                         .map_err(|_| "Не удалось прочитать документ Scrivener.".to_string())?
                         .filter_map(Result::ok)
                         .map(|value| value.path())
@@ -2842,23 +2891,27 @@ fn read_scrivener_item(root: &Path, item_id: &str) -> Result<Vec<u8>, String> {
                                 .and_then(|extension| extension.to_str())
                                 .is_some_and(|extension| extension.eq_ignore_ascii_case("rtf"))
                         })
-                        .collect::<Vec<_>>();
-                    rtf_files.sort_by_key(|value| {
-                        value
-                            .file_name()
-                            .map(|name| name.to_string_lossy().to_ascii_lowercase())
-                    });
-                    let file = rtf_files
-                        .into_iter()
-                        .next()
+                        .min_by_key(|value| {
+                            value
+                                .file_name()
+                                .map(|name| name.to_string_lossy().to_ascii_lowercase())
+                        })
                         .ok_or_else(|| "Документ Scrivener не содержит текста.".to_string())?;
-                    let file_metadata = fs::metadata(&file)
-                        .map_err(|_| "Не удалось прочитать документ Scrivener.".to_string())?;
+                    let read_error = "Не удалось прочитать документ Scrivener.";
+                    let file_metadata = scrivener_metadata(&file, read_error)?;
+                    if !file_metadata.is_file() {
+                        return Err(read_error.to_string());
+                    }
                     if file_metadata.len() > MAX_DOCX_BYTES as u64 {
                         return Err("Документ Scrivener слишком велик.".to_string());
                     }
-                    return fs::read(file)
-                        .map_err(|_| "Не удалось прочитать документ Scrivener.".to_string());
+                    let file = fs::File::open(file).map_err(|_| read_error.to_string())?;
+                    return read_bounded(
+                        file,
+                        MAX_DOCX_BYTES,
+                        read_error,
+                        "Документ Scrivener слишком велик.",
+                    );
                 }
                 pending.push(path);
             }
@@ -4002,6 +4055,61 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&real_root);
         result.unwrap();
+    }
+
+    #[test]
+    fn document_reads_allow_the_limit_and_stop_at_the_first_extra_byte() {
+        let mut source = Cursor::new(b"12345678");
+        assert_eq!(
+            read_bounded(&mut source, 4, "read", "limit").unwrap_err(),
+            "limit"
+        );
+        assert_eq!(source.position(), 5);
+        assert_eq!(
+            read_bounded(&b"1234"[..], 4, "read", "limit").unwrap(),
+            b"1234"
+        );
+        assert_eq!(read_bounded(&b"12"[..], 4, "read", "limit").unwrap(), b"12");
+    }
+
+    #[test]
+    fn docx_archive_rejects_drive_prefixes_on_every_platform() {
+        assert!(unsafe_zip_name("C:/word/document.xml"));
+        assert!(unsafe_zip_name("c:document.xml"));
+        assert!(!unsafe_zip_name("word/document.xml"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scrivener_requires_regular_package_directories_and_rtf_files() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "worta-scrivener-links-{}",
+            crate::project_metadata_sync::new_event_id().unwrap()
+        ));
+        fs::create_dir(&root).unwrap();
+        let item = root.join("Files/Data/CHAPTER");
+        fs::create_dir_all(&item).unwrap();
+        let original = item.join("draft.txt");
+        fs::write(&original, b"draft").unwrap();
+        symlink(&original, item.join("content.rtf")).unwrap();
+        let unsafe_link = "Проект Scrivener содержит небезопасную ссылку.";
+        assert_eq!(
+            read_scrivener_item(&root, "CHAPTER").unwrap_err(),
+            unsafe_link
+        );
+
+        fs::rename(&original, item.join("content.rtf")).unwrap();
+        assert_eq!(read_scrivener_item(&root, "CHAPTER").unwrap(), b"draft");
+        let package = root.join("Book.scriv");
+        fs::create_dir(&package).unwrap();
+        symlink(root.join("Files"), package.join("Files")).unwrap();
+        assert_eq!(
+            read_scrivener_item(&package, "CHAPTER").unwrap_err(),
+            unsafe_link
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

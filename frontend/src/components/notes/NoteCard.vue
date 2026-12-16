@@ -14,6 +14,7 @@ import {
 
 import { useLocaleStore } from '@/stores/locale'
 import { NOTE_COLORS, type NoteColor } from './noteColors'
+import { safeNoteTemplate } from './noteHtml'
 import type { ProjectNote } from '@/types/notes'
 
 const props = withDefaults(
@@ -49,9 +50,7 @@ const preview = computed(() => {
   if (props.note.source_type === 'mindmap' || props.note.content_format === 'plain') {
     return props.note.content.trim()
   }
-  const container = document.createElement('div')
-  container.innerHTML = props.note.content
-  return (container.textContent ?? '').trim()
+  return (safeNoteTemplate(props.note.content).content.textContent ?? '').trim()
 })
 
 const title = computed(
