@@ -23,7 +23,7 @@ MAX_PROJECT_COVER_IMAGE_LENGTH = 5_000_000
 dev_mode = "__compiled__" not in globals()
 
 # Версия приложения
-version = '6.0.0'
+version = '6.0.1'
 
 # Определяем систему
 

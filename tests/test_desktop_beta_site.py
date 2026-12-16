@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from scripts.desktop_beta_site import HEADING, INSTALLERS, PREFIX, publish
+from scripts.desktop_beta_site import HEADING, INSTALLERS, PREFIX, PREVIOUS_HEADING, publish
 
 RELEASE = 'a' * 40 + '-120-1'
-PAGE = f'''<div>stable</div><div>{HEADING}<p>pending</p></div>
+PAGE = f'''<div>stable</div><div>{PREVIOUS_HEADING}<p>pending</p></div>
 <div class="download-grid" role="group" aria-labelledby="beta-downloads">
 <button>Скачать для Windows</button><button>Скачать для Mac</button><button>Скачать для Intel</button>
 </div></section><footer>footer</footer>'''
@@ -42,7 +42,13 @@ def test_complete_beta_and_rollback(site, capsys):
     assert (index.parent / 'releases.json').read_text() == 'stable'
     folder = index.parent / 'app/beta'
     mac = json.loads((folder / 'update_manifest.json').read_text())
+    latest = json.loads((folder / 'latest.json').read_text())
+    assert HEADING in page and PREVIOUS_HEADING not in page
+    assert latest['version'] == mac['version'] == '6.0.1'
+    assert latest['notes'] == mac['notes']
+    assert mac['notes'].startswith('Обновление 6.0 beta 2\n\n')
     for key, suffix in [('macos_arm', 'macos-arm64.zip'), ('macos_intel', 'macos-intel.zip')]:
+        assert mac[key]['version'] == mac['version']
         assert mac[key]['sha256'] == hashlib.sha256(suffix.encode()).hexdigest()
         assert mac[key]['size'] == len(suffix)
         assert mac[key]['url'].endswith('/beta/' + RELEASE + '/' + PREFIX + suffix)

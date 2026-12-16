@@ -13,11 +13,25 @@ INSTALLERS = {
     'macos-arm64.zip': 'macOS Apple Silicon',
     'macos-intel.zip': 'macOS Intel',
 }
-PREFIX = 'worta-6.0.0-beta.1-'
-HEADING = '<h2 id="beta-downloads">worta 6.0 beta 1</h2>'
+PREFIX = 'worta-6.0.0-beta.2-'
+HEADING = '<h2 id="beta-downloads">worta 6.0 beta 2</h2>'
+
+
+PREVIOUS_HEADING = '<h2 id="beta-downloads">worta 6.0 beta 1</h2>'
+NOTES = """Обновление 6.0 beta 2
+
+- Добавили возможность входа в аккаунт по электронной почте.
+- Сделали сообщения об ошибках входа понятнее.
+- Добавили компактный режим отображения проектов на смартфонах.
+- Улучшили интерфейс на смартфонах и планшетах.
+- Добавили панель быстрого доступа над экранной клавиатурой в редакторе рукописи.
+- Исправили загрузку проектов после разрешения конфликтов синхронизации заметок.
+- Исправили расчёт цен при продаже предметов в игровом магазине.
+- Повысили безопасность аккаунтов, заметок, документов и обновлений программы."""
 
 
 def render(page: str, release: str) -> str:
+    page = page.replace(PREVIOUS_HEADING, HEADING)
     if page.count(HEADING) != 1:
         raise ValueError('Missing or ambiguous beta heading')
     start = page.index(HEADING) + len(HEADING)
@@ -77,7 +91,7 @@ def publish(root: Path, release: str, action: str) -> None:
             raise ValueError('Missing installer')
         updated = render(current, release)
         base = f'https://worta.ru/app/beta/{release}/{PREFIX}'
-        common = dict(version='6.0.0', notes='Обновление 6.0 beta 1\n\nТеперь выбранные проекты можно синхронизировать между устройствами. Для доступа к облаку нужно приглашение.')
+        common = dict(version='6.0.1', notes=NOTES)
         windows = dict(common, pub_date=datetime.now(timezone.utc).isoformat(),
                        platforms={'windows-x86_64': {
                            'url': base + 'windows-x64.exe',
