@@ -9,6 +9,17 @@
 }
 
 https://app.worta.ru {
+	# Protect the application shell, including client-side routes. The map has
+	# its own same-origin iframe and the API supplies its own response policy.
+	@applicationShell not path /api /api/* /health /ready /assets/* /icons/* /mindmap-assets/*
+	header @applicationShell {
+		Content-Security-Policy "base-uri 'self'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'; form-action 'self'"
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Strict-Transport-Security "max-age=86400"
+	}
+
 	@wrongHost not host app.worta.ru
 	@wrongMethod not method GET POST PUT PATCH DELETE HEAD OPTIONS
 	@ambiguous expression `{http.request.uri}.matches(r'(?i)^[^?]*(%25|%2e|%2f|%5c|%[01][0-9a-f]|%7f|%3b|%e2%88%95|%e2%81%84|%ef%bc%8f|;|//|\\|/\.\.?(/|\?|$))')`

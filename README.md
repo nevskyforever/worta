@@ -72,7 +72,7 @@ from the same GitHub release channel.
 ## Development prerequisites
 
 - Python 3.13 and `requirements-backend.txt` for Web, migration and oracle work.
-- Node.js 20.19 or newer for `frontend/`.
+- Node.js 22.x (22.13 or newer) or Node.js 24+ for `frontend/`.
 - Rust and Cargo for Tauri.
 - Full Xcode with the iPhoneOS SDK for an iOS build.
 - A supported JDK and Android SDK for an Android build.

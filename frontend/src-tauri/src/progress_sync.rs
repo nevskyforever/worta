@@ -904,7 +904,7 @@ pub fn seal(
     }
     let compression_view =
         crate::frame_compression::canonical_view(frame).map_err(str::to_owned)?;
-    let frame = compression_view.as_ref();
+    let frame: &[u8] = compression_view.as_ref();
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(sql)?;

@@ -636,7 +636,7 @@ fn parse_xml(raw: &[u8]) -> Result<Vec<(String, Topic)>, String> {
                     if event
                         .attributes()
                         .flatten()
-                        .any(|a| a.key.as_ref() == b"type" && a.value.as_ref() == b"attached") =>
+                        .any(|a| a.key.as_ref() == b"type" && &*a.value == b"attached") =>
                 {
                     attached_depth += 1
                 }
@@ -780,8 +780,12 @@ pub fn import_xmind(bytes: &[u8]) -> Result<Vec<Value>, String> {
         let file = archive
             .by_index(index)
             .map_err(|_| error("не удалось проверить архив XMind"))?;
-        let name = file.name().replace('\\', "/");
-        if !names.insert(name.clone())
+        let name = file
+            .name()
+            .map_err(|_| error("не удалось проверить архив XMind"))?
+            .replace('\\', "/");
+        if file.is_symlink()
+            || !names.insert(name.clone())
             || name.starts_with('/')
             || name.split('/').any(|part| part == "..")
             || name.contains(':')
@@ -929,6 +933,22 @@ mod tests {
         );
         let hostile = br#"<!DOCTYPE x [<!ENTITY e "network">]><xmap-content/>"#;
         assert!(import_xmind(&archive(&[("content.xml", hostile)])).is_err());
+    }
+
+    #[test]
+    fn xmind_archive_rejects_symbolic_links() {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .add_symlink(
+                "content.json",
+                "other.json",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+        assert!(import_xmind(&bytes)
+            .unwrap_err()
+            .contains("небезопасный путь"));
     }
 
     #[test]

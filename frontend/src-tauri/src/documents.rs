@@ -2355,7 +2355,10 @@ fn zip_safety(bytes: &[u8]) -> Result<ZipArchive<Cursor<&[u8]>>, String> {
         let entry = archive
             .by_index(index)
             .map_err(|_| "Документ .docx повреждён.".to_string())?;
-        if unsafe_zip_name(entry.name()) {
+        let name = entry
+            .name()
+            .map_err(|_| "Документ .docx повреждён.".to_string())?;
+        if entry.is_symlink() || unsafe_zip_name(name.as_ref()) {
             return Err("Архив содержит небезопасный путь.".to_string());
         }
         expanded = expanded.saturating_add(entry.size());
@@ -4106,6 +4109,20 @@ mod tests {
             read_scrivener_item(&package, "CHAPTER").unwrap_err(),
             unsafe_link
         );
+    }
+
+    #[test]
+    fn docx_archive_rejects_symbolic_links() {
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        archive
+            .add_symlink(
+                "word/document.xml",
+                "other.xml",
+                SimpleFileOptions::default(),
+            )
+            .unwrap();
+        let bytes = archive.finish().unwrap().into_inner();
+        assert!(zip_safety(&bytes).is_err());
     }
 
     #[test]

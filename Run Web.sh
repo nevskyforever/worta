@@ -20,7 +20,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 if ! command -v npm >/dev/null 2>&1; then
-  echo "Не найден npm. Установите Node.js 20.19 или новее."
+  echo "Не найден npm. Установите Node.js 22.x начиная с 22.13 или Node.js 24 и новее."
   exit 1
 fi
 if ! command -v curl >/dev/null 2>&1; then
