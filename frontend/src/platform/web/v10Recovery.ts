@@ -15,6 +15,7 @@ import {BrowserResolutionPlanner,ResolutionPlannerError,resolutionInventoryStore
 import {BrowserResolutionContinuation} from './resolutionContinuation'
 import {BrowserResolutionPrefix,type ResolutionPrefixResult} from './resolutionPrefix'
 import {BrowserNoteReaderReadiness,type BrowserNoteReadinessDiagnostic} from './noteReaderReadiness'
+import {progressRunLength} from './progressRecords'
 import {BrowserV10Transport} from './v10Transport'
 import {BrowserLegacyNoteApply} from './legacyNoteApply'
 import {BrowserContentNoteApply} from './contentNoteApply'
@@ -55,7 +56,7 @@ export class BrowserV10Recovery {
   private readonly prefixTransaction?:()=>Promise<BrowserSyncTransaction>,
   private readonly documentOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'>},
   private readonly mapOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'>},
-  private readonly progressOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'>},
+  private readonly progressOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'|import('./progressApply').ProgressCommitResult>;batchSize?:number},
   private readonly gameOwner?:{authenticate:()=>Promise<unknown>;apply:(sequence:number)=>Promise<'applied'|'already_applied'|import('./gameApply').GameCommitResult>}){}
  /** Separate dormant manual slice; the historical bind below is unchanged. */
  bindMixedSources(auth:NormalUserAuthRuntime,bindings:AuthoritativeAccountBinding,keys:RuntimeKeyContext,device:VerifiedBrowserDevice){return bindMixedV10Recovery(this.transaction,this.local,this.profileCurrent,auth,bindings,keys,device)}
@@ -130,6 +131,7 @@ export class BrowserV10Recovery {
      const block=(kind:RecoveryBlocker['kind'],retryable=false)=>{result.blocker={sequence:row.server_sequence,kind,retryable}}
      const wire=JSON.parse(row.wire_item),e=wire.event
      const own=e.device_id===s.deviceId
+     if(this.progressOwner?.batchSize && e.entity_type!=='progress')fail('stale_source')
      if(['project_game','account_game'].includes(e.entity_type)){
       if(!this.gameOwner||own||hasResolution(v)){block('unsupported_route');break}
       // A dependency-closed Game window is one atomic owner operation; the
@@ -141,9 +143,15 @@ export class BrowserV10Recovery {
      }
      if(e.entity_type==='progress'){
       if(!this.progressOwner||hasResolution(v)){block('unsupported_route');break}
+      const count=this.progressOwner.batchSize??1
+      if(count>1){
+       if(count!==max-result.applied.length||count>progressRunLength(rows,row.server_sequence,s.deviceId))fail('stale_source')
+       for(let i=0;i<count;i++)if(!same(pending[i],rows[row.server_sequence-1+i]))fail('stale_source')
+      }
       const outcome=await step(this.progressOwner.apply(row.server_sequence))
-      if(outcome!=='applied')fail('stale_source')
-      result.applied.push({sequence:row.server_sequence,route:'progress',status:'applied'})
+      const sequences=outcome==='applied'?[row.server_sequence]:typeof outcome==='object'&&outcome.status==='applied'?outcome.progress_sequences:[]
+      if(sequences.length!==count||sequences.some((n,i)=>n!==row.server_sequence+i))fail('stale_source')
+      for(const sequence of sequences)result.applied.push({sequence,route:'progress',status:'applied'})
       continue
      }
      if(e.entity_type==='map'){

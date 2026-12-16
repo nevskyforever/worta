@@ -9,6 +9,7 @@ import { prepareMetadataPrefix, verifiedMetadataSequences } from './metadataPref
 import { validateBrowserMetadataHead } from './metadataApplyRecords'
 import { validateBrowserProjectBinding } from './projectBindings'
 import { BrowserPersistenceError } from './persistence'
+import { progressRunLength } from './progressRecords'
 import type { BrowserPrefixInventory } from './provenPrefixRecords'
 import { immutableWireIdentity, validateBrowserRetainedHistory, type BrowserSyncScope } from './syncDurability'
 
@@ -28,6 +29,29 @@ function reject(): never { throw new BrowserPersistenceError('unsupported_local_
 /** Native linear Progress apply preparation (genesis and sequential update). This object is not an owner proof or ACK. */
 export async function prepareProgressEvent(scope: BrowserSyncScope, input: ProgressGenesisInput,
   inventory: BrowserPrefixInventory, amk: AccountMasterKey, current: () => boolean, preparedChain = new Map<number, PreparedProgressEvent>()): Promise<PreparedProgressEvent> {
+  return prepare(scope, input, inventory, amk, current, preparedChain)
+}
+
+/** Pending parents are visible only inside this ordered run, after their
+ * own authentication and transition. No proof is written during preparation. */
+export async function prepareProgressBatch(scope: BrowserSyncScope, inventory: BrowserPrefixInventory,
+  sequence: number, count: number, amk: AccountMasterKey, current: () => boolean) {
+  if (!Number.isSafeInteger(sequence) || sequence < 1 || !Number.isSafeInteger(count) || count < 2
+    || count > progressRunLength(inventory.rows, sequence, scope.deviceId)) reject()
+  const chain = new Map<number, PreparedProgressEvent>()
+  const pending = new Set<number>()
+  const tokens: PreparedProgressEvent[] = []
+  for (let n = sequence; n < sequence + count; n++) {
+    const row = inventory.rows[n - 1] as ProgressGenesisInput
+    tokens.push(await prepare(scope, row, inventory, amk, current, chain, pending))
+    pending.add(n)
+  }
+  return tokens
+}
+
+async function prepare(scope: BrowserSyncScope, input: ProgressGenesisInput, inventory: BrowserPrefixInventory,
+  amk: AccountMasterKey, current: () => boolean, preparedChain: Map<number, PreparedProgressEvent>,
+  pending?: ReadonlySet<number>): Promise<PreparedProgressEvent> {
   if (!current()) throw new BrowserPersistenceError('closed')
   const cached = preparedChain.get(input.server_sequence)
   if(cached){const data=inspectPreparedProgressEvent(cached,scope,inventory);if(data.wireItem!==input.wire_item)reject();return cached}
@@ -68,7 +92,8 @@ export async function prepareProgressEvent(scope: BrowserSyncScope, input: Progr
   // Parent source is freshly authenticated. Delivery order is distinct from causal order.
   const prior = inventory.rows.filter(value => {
     const row = value as { state: string; server_sequence: number; wire_item: string }, e = JSON.parse(row.wire_item).event
-    return row.state === 'progress_proven' && row.server_sequence < input.server_sequence && e.project_id === h.project_id && e.entity_id === h.entity_id
+    return (row.state === 'progress_proven' || (row.state === 'received' && pending?.has(row.server_sequence)))
+      && row.server_sequence < input.server_sequence && e.project_id === h.project_id && e.entity_id === h.entity_id
   }).sort((a, b) => (a as ProgressGenesisInput).server_sequence - (b as ProgressGenesisInput).server_sequence)
   const preceding = prior.at(-1) as (ProgressGenesisInput & { event_id: string }) | undefined
   const byId = new Map(prior.map(value => {
@@ -76,13 +101,13 @@ export async function prepareProgressEvent(scope: BrowserSyncScope, input: Progr
     return [row.event_id, row] as const
   }))
   const priorTips = preceding
-    ? inspectPreparedProgressEvent(await prepareProgressEvent(scope, preceding, inventory, amk, current, preparedChain), scope, inventory).tips
+    ? inspectPreparedProgressEvent(await prepare(scope, preceding, inventory, amk, current, preparedChain, pending), scope, inventory).tips
     : []
   const parents = new Map<string, ProgressChain>()
   let maxRevision = 0
   for (const id of h.parents) {
     const parent = byId.get(id) ?? reject()
-    const token = await prepareProgressEvent(scope, parent, inventory, amk, current, preparedChain)
+    const token = await prepare(scope, parent, inventory, amk, current, preparedChain, pending)
     const plan = inspectPreparedProgressEvent(token, scope, inventory)
     const previous = plan.event.header
     if (previous.stage_id !== h.stage_id || previous.entity_id !== h.entity_id || previous.project_id !== h.project_id

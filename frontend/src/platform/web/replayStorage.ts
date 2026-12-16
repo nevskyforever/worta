@@ -7,7 +7,8 @@ import { ApiError } from '@/api/client'
 import { openBrowserCanonicalObject } from './canonicalReaders'
 import { commitGameBatch, authenticateReplayGames } from './gameApply'
 import { prepareGameBatch } from './gamePrepare'
-import { commitProgressEvent, authenticateReplayProgress, progressPreparationInventory } from './progressApply'
+import { progressRunLength } from './progressRecords'
+import { commitProgressBatch, commitProgressEvent, authenticateReplayProgress, progressPreparationInventory } from './progressApply'
 import { prepareProgressEvent, inspectPreparedProgressEvent } from './progressPrepare'
 import { sealProgressForOutbox } from './progressOutbound'
 import { transitionProgress } from '@/cloud/progressTransition'
@@ -616,7 +617,9 @@ class BrowserReplayStorage {
         return port.transaction(await this.read(), 0, async () => { throw new BrowserPersistenceError('closed') })(scope, stores, mode, schedule)
       }
       const registration = new BrowserDeviceRegistration(readonly, current).bind(auth, bindings)
-      const recoveryAnchor = (await this.read()).manifest?.anchor
+      const initial = await this.read(), recoveryAnchor = initial.manifest?.anchor
+      const count = delivery === 'recovery' ? progressRunLength(initial.rows, (initial.manifest?.applied_cursor ?? 0) + 1, this.scope.deviceId) : 0
+      const batch = count > 1 ? { snapshot: initial, count } : undefined
       if (delivery === 'recovery' && !recoveryAnchor) throw new BrowserPersistenceError('stale_authority')
       const device = delivery === 'recovery'
         ? await registration.verifyRecovery(this.scope, recoveryAnchor!.registry.current_cursor, recoveryAnchor!.transport.cutover_epoch, this.signal)
@@ -668,8 +671,12 @@ class BrowserReplayStorage {
       return await new BrowserV10Recovery(readonly, new BrowserLocalAuthority(readonly), current, ownerTransaction, validatePrefix, () => ownerTransaction(0), {
         authenticate: () => this.authenticateDocuments(auth, bindings, keys),
         apply: sequence => this.applyDocumentEvent(sequence, auth, bindings, keys),
-      }, { authenticate: () => this.authenticateMaps(auth, bindings, keys), apply: sequence => this.applyMapEvent(sequence, auth, bindings, keys) }, { authenticate: () => this.authenticateProgress(auth, bindings, keys), apply: sequence => this.applyProgressEvent(sequence, auth, bindings, keys) }, { authenticate: () => this.authenticateGames(auth, bindings, keys), apply: sequence => this.applyGameEvent(sequence, auth, bindings, keys) })
-        .bind(auth, bindings, keys, device).run(this.scope, { maxEvents: 1 })
+      }, { authenticate: () => this.authenticateMaps(auth, bindings, keys), apply: sequence => this.applyMapEvent(sequence, auth, bindings, keys) }, {
+        authenticate: () => this.authenticateProgress(auth, bindings, keys),
+        apply: sequence => this.applyProgressEvent(sequence, auth, bindings, keys, batch),
+        batchSize: batch?.count,
+      }, { authenticate: () => this.authenticateGames(auth, bindings, keys), apply: sequence => this.applyGameEvent(sequence, auth, bindings, keys) })
+        .bind(auth, bindings, keys, device).run(this.scope, { maxEvents: batch?.count ?? 1 })
     } finally { unAuth(); unKey() }
   }
   async authenticateGames(auth: NormalUserAuthRuntime, bindings: AuthoritativeAccountBinding, keys: RuntimeKeyContext) {
@@ -785,17 +792,20 @@ class BrowserReplayStorage {
     } finally { unAuth();unKey() }
 
   }
-  private async applyProgressEvent(sequence:number, auth: NormalUserAuthRuntime, bindings: AuthoritativeAccountBinding, keys: RuntimeKeyContext) {
+  private async applyProgressEvent(sequence:number, auth: NormalUserAuthRuntime, bindings: AuthoritativeAccountBinding, keys: RuntimeKeyContext,
+    batch?: { snapshot: ReplaySnapshot; count: number }) {
     const stop=()=>{void this.close()},unAuth=auth.onInvalidated(stop),unKey=keys.onInvalidated(stop)
     try {
     await this.authenticateProgress(auth,bindings,keys)
     const expected=await this.read(),manifest=expected.manifest,row=expected.rows.find(row=>row.server_sequence===sequence)
+    if (batch && !replaySame(batch.snapshot, expected)) throw new BrowserPersistenceError('stale_authority')
     if(!manifest||manifest.phase!=='received'||!row)throw new BrowserPersistenceError('stale_cursor')
     if(row.state==='progress_proven')return 'already_applied' as const
     if(row.state!=='received'||sequence!==manifest.applied_cursor!+1)throw new BrowserPersistenceError('stale_cursor')
     const {context}=await bindings.ensureForCurrentUser(this.scope.accountId),lease=keys.leaseForAccount(this.scope.accountId)
     const current=()=>{try{this.check();return auth.isCurrent(context)&&!!lease?.isCurrent()}catch{return false}}
-    if(!lease||!current())throw new BrowserPersistenceError('closed')
+    if(!lease || lease.localAccountId !== this.scope.accountId || context.userId !== this.scope.canonicalUserId
+      || lease.canonicalUserId !== context.userId || lease.authEpoch !== context.authEpoch || !current())throw new BrowserPersistenceError('closed')
     const server=async()=>{
       if(!current())throw new BrowserPersistenceError('closed')
       const serverAnchor = await this.serverAnchor(auth)
@@ -812,6 +822,8 @@ class BrowserReplayStorage {
       if(!current())throw new BrowserPersistenceError('closed')
     }
     return await lease.use(async amk=>{
+      if (batch) return commitProgressBatch(this.ownerPort().transaction(expected, sequence, server), this.scope,
+        expected, sequence, batch.count, amk, current, (tx, done, abort) => readStageInventory(tx, this.scope, done, abort))
       const inventory=progressPreparationInventory(expected),token=await prepareProgressEvent(this.scope,row,inventory,amk,current)
       const plan = inspectPreparedProgressEvent(token, this.scope, inventory)
       const other = (await authenticateReplayProgress(this.scope, expected, amk, current))
@@ -880,13 +892,17 @@ class BrowserReplayStorage {
             try {
               this.check()
               if (mode === 'readonly') { result(value); return }
+              const sequences = value && typeof value === 'object'
+                ? 'game_sequences' in value ? value.game_sequences : 'progress_sequences' in value ? value.progress_sequences : undefined
+                : undefined
+              const status = !sequences && value && typeof value === 'object' && 'status' in value ? value.status : value
               const finish = (after: ReplaySnapshot) => {
-                try { assertReplayOwnerTransition(before, after, sequence, value && typeof value === 'object' && 'game_sequences' in value ? value : value && typeof value === 'object' && 'status' in value ? value.status : value); result(value) } catch (error) { abort(error) }
+                try { assertReplayOwnerTransition(before, after, sequence, status); result(value) } catch (error) { abort(error) }
               }
               if (value === 'applied' || value === 'conflict_preserved' || value==='self_echo_applied'|| value && typeof value === 'object' && 'status' in value && (value.status === 'applied'||value.status==='self_echo_applied')) {
                 const manifest = before.manifest!
                 if (manifest.revision === Number.MAX_SAFE_INTEGER) fail()
-                const last=value&&typeof value==='object'&&'game_sequences' in value ? (value.game_sequences as number[]).at(-1)! : sequence
+                const last = Array.isArray(sequences) ? sequences.at(-1) : sequence
                 const row = tx.objectStore('inbox').get([this.scope.accountId, last])
                 row.onsuccess = () => { try { tx.objectStore('replayManifest').put(replayCoverage(manifest, row.result)); this.load(tx, finish, abort) } catch (error) { abort(error) } }
                 return

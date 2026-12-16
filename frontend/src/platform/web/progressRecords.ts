@@ -11,6 +11,24 @@ export interface ProgressProjection {
 }
 export interface ProgressProof {record_version:1;owner_kind:'progress';outcome:'applied';ledger_digest:string;projection_digest:string}
 export interface ProgressInbox extends Omit<BrowserReceivedInboxRecord,'record_version'|'state'>{record_version:13;state:'progress_proven';progress_proof:ProgressProof}
+
+// Keep recovery within V10's existing per-pass limit. A local echo must still
+// take the single-event path with its own outbox, receipt and publication proof.
+export const MAX_PROGRESS_BATCH = 32
+export function progressRunLength(rows: readonly unknown[], sequence: number, deviceId: string): number {
+  let count = 0
+  let first: { project_id: string; entity_id: string } | undefined
+  while (count < MAX_PROGRESS_BATCH) {
+    const row = rows[sequence - 1 + count] as BrowserReceivedInboxRecord | undefined
+    if (row?.state !== 'received' || row.protocol_version !== 3 || row.server_sequence !== sequence + count) break
+    const { event } = JSON.parse(row.wire_item)
+    if (event.entity_type !== 'progress' || event.operation !== 'event' || event.device_id === deviceId) break
+    if (first && (event.project_id !== first.project_id || event.entity_id !== first.entity_id)) break
+    first ??= event
+    count++
+  }
+  return count
+}
 function fail():never{throw new BrowserPersistenceError('corrupt_record')}
 export async function progressDigest(value:unknown){const bytes=new TextEncoder().encode(canonical(value));try{return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')}finally{bytes.fill(0)}}
 export function validateProgressInbox(value:unknown,s:BrowserSyncScope):ProgressInbox{

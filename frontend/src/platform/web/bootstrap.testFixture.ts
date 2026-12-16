@@ -26,7 +26,17 @@ export async function fixture(ids = ['z','a']) {
   const context = auth.requireContext(); let missingKey=false; let current = true, abortWrite = false, closed = false
   const db: Record<string, unknown[]> & {outbox: unknown[];inbox: unknown[];receipts: unknown[];projectBindings: unknown[];cursors: unknown[]} = { localProjects: [], localNotes: [], outbox: [], inbox: [], receipts: [], projectBindings: [], cursors: [], ownerHeads: [], legacyNoteHistory: [], legacyNoteIntents: [] }
   const calls: { mode: string; stores: string[] }[] = [], copies: Uint8Array[] = []
-  const key = (name: string, value: unknown) => { const r = value as Record<string,unknown>; return name === 'ownerHeads' ? [r.account_id,r.owner_kind,r.owner_id] : name === 'legacyNoteHistory' ? [r.account_id,r.project_id,r.note_id,r.record_kind,r.record_id] : name === 'localNotes' ? [r.account_id,r.project_id,r.note_id] : ['outbox','receipts','legacyNoteIntents'].includes(name) ? [r.account_id,r.event_id] : name === 'inbox' ? [r.account_id,r.server_sequence] : name === 'cursors' ? [r.account_id,r.device_id] : [r.account_id,r.project_id] }
+  const key = (name: string, value: unknown) => {
+    const r = value as Record<string, unknown>
+    if (name === 'progressProjection') return [r.account_id, r.project_id, r.entity_id]
+    if (name === 'ownerHeads') return [r.account_id, r.owner_kind, r.owner_id]
+    if (name === 'legacyNoteHistory') return [r.account_id, r.project_id, r.note_id, r.record_kind, r.record_id]
+    if (name === 'localNotes') return [r.account_id, r.project_id, r.note_id]
+    if (['outbox', 'receipts', 'legacyNoteIntents', 'progressLedger'].includes(name)) return [r.account_id, r.event_id]
+    if (name === 'inbox') return [r.account_id, r.server_sequence]
+    if (name === 'cursors') return [r.account_id, r.device_id]
+    return [r.account_id, r.project_id]
+  }
   const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   const transaction: BrowserSyncTransaction = (s, stores, mode, schedule) => new Promise((resolve,reject) => {
     calls.push({ mode, stores }); if (closed) { reject(new BrowserPersistenceError('closed')); return }; if (s.accountId !== scope.accountId || s.canonicalUserId !== scope.canonicalUserId || s.deviceId !== scope.deviceId) { reject(new BrowserPersistenceError('account_mismatch')); return }

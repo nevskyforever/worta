@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="498" viewBox="0 0 1060 498" role="img" aria-labelledby="title description">
+<title id="title">Когда Web получает 81 изменение с Desktop</title>
+<desc id="description">Замер с задержками сети. Время обмена до и после обработки группами в секундах, количество запросов и объём ответов.</desc>
+<rect width="1060" height="498" rx="18" fill="#f7f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32" y="44" font-size="29" fill="#192e43" font-weight="bold" text-anchor="start">Когда Web получает 81 изменение с Desktop</text>
+<text x="1028" y="42" font-size="17" fill="#455b70" font-weight="normal" text-anchor="end">worta    /    17.12.2026</text>
+<text x="32" y="76" font-size="17" fill="#455b70" font-weight="normal" text-anchor="start">Один проект, 26 событий в начале и 107 в конце. На стенде воспроизвели задержки интернета.</text>
+<rect x="32" y="100" width="18.00" height="11" rx="2" fill="#7888a1"/>
+<text x="59" y="112" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">По одной записи</text>
+<rect x="222" y="100" width="18.00" height="11" rx="2" fill="#00756d"/>
+<text x="249" y="112" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">Группами до 32 записей</text>
+<text x="790" y="112" font-size="16" fill="#455b70" font-weight="bold" text-anchor="end">До</text>
+<text x="905" y="112" font-size="16" fill="#00756d" font-weight="bold" text-anchor="end">После</text>
+<text x="1028" y="112" font-size="16" fill="#455b70" font-weight="bold" text-anchor="end">Снижение</text>
+<rect x="32" y="130" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="163" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Время обмена</text>
+<text x="32" y="188" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Секунды</text>
+<rect x="294" y="150" width="362.00" height="16" rx="2" fill="#7888a1"/>
+<rect x="294" y="173" width="26.33" height="16" rx="2" fill="#00756d"/>
+<text x="790" y="177" font-size="21" fill="#455b70" font-weight="normal" text-anchor="end">184,95</text>
+<text x="905" y="177" font-size="21" fill="#00756d" font-weight="bold" text-anchor="end">13,45</text>
+<text x="1028" y="177" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">92,7%</text>
+<rect x="32" y="210" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="243" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Все запросы</text>
+<text x="32" y="268" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Desktop и Web</text>
+<rect x="294" y="230" width="362.00" height="16" rx="2" fill="#7888a1"/>
+<rect x="294" y="253" width="37.45" height="16" rx="2" fill="#00756d"/>
+<text x="790" y="257" font-size="21" fill="#455b70" font-weight="normal" text-anchor="end">435</text>
+<text x="905" y="257" font-size="21" fill="#00756d" font-weight="bold" text-anchor="end">45</text>
+<text x="1028" y="257" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">89,7%</text>
+<rect x="32" y="290" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="323" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Запросы к истории</text>
+<text x="32" y="348" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Входят в общее число</text>
+<rect x="294" y="310" width="362.00" height="16" rx="2" fill="#7888a1"/>
+<rect x="294" y="333" width="27.19" height="16" rx="2" fill="#00756d"/>
+<text x="790" y="337" font-size="21" fill="#455b70" font-weight="normal" text-anchor="end">253</text>
+<text x="905" y="337" font-size="21" fill="#00756d" font-weight="bold" text-anchor="end">19</text>
+<text x="1028" y="337" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">92,5%</text>
+<rect x="32" y="370" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="403" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Полученные данные</text>
+<text x="32" y="428" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">МБ без заголовков</text>
+<rect x="294" y="390" width="362.00" height="16" rx="2" fill="#7888a1"/>
+<rect x="294" y="413" width="28.94" height="16" rx="2" fill="#00756d"/>
+<text x="790" y="417" font-size="21" fill="#455b70" font-weight="normal" text-anchor="end">14,59</text>
+<text x="905" y="417" font-size="21" fill="#00756d" font-weight="bold" text-anchor="end">1,17</text>
+<text x="1028" y="417" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">92,0%</text>
+<rect x="32" y="450" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="479" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Один замер на версию. В каждой строке длина серой полосы соответствует значению до исправления.</text>
+</g>
+</svg>

@@ -1,5 +1,5 @@
 import { joinGameRecords, type GameLedger, type GameProjection } from './gameRecords'
-import { joinProgressRecords } from './progressRecords'
+import { joinProgressRecords, progressRunLength, type ProgressLedger, type ProgressProjection } from './progressRecords'
 import { joinMapRecords } from './mapRecords'
 import { joinDocumentRecords } from './documentRecords'
 import {inspectContentAuthorityInventory} from './contentAuthorityInventory'
@@ -80,6 +80,42 @@ function assertGameBatchTransition(before:ReplaySnapshot,after:ReplaySnapshot,se
  const last=after.rows[sequences.at(-1)!-1]!
  if(!replaySame(after.manifest,replayCoverage(before.manifest!,last))||!replaySame({...after,manifest:before.manifest,rows:before.rows,games:before.games},before))fail()
 }
+function assertProgressTransition(before: ReplaySnapshot, after: ReplaySnapshot, sequence: number, count: number) {
+  const prior = before.progress, next = after.progress, manifest = before.manifest
+  if (!prior || !next || !manifest || manifest.applied_cursor !== sequence - 1
+    || after.rows.length !== before.rows.length || next.ledger.length !== prior.ledger.length + count
+    || count > 1 && count > progressRunLength(before.rows, sequence, manifest.device_id)) fail()
+  const scope = { accountId: manifest.account_id, deviceId: manifest.device_id, canonicalUserId: manifest.canonical_user_id }
+  const first = before.rows[sequence - 1] ?? fail()
+  const event = JSON.parse(first.wire_item).event
+  const affected = (value: unknown) => {
+    const p = value as ProgressProjection
+    return p.project_id === event.project_id && p.entity_id === event.entity_id
+  }
+  const previous = prior.projections.filter(affected), final = next.projections.filter(affected)
+  if (previous.length > 1 || final.length !== 1
+    || !replaySame(prior.projections.filter(value => !affected(value)), next.projections.filter(value => !affected(value)))) fail()
+  const byId = new Map((next.ledger as ProgressLedger[]).map(row => [row.event_id, row]))
+  if (byId.size !== next.ledger.length || prior.ledger.some(row => !replaySame(row, byId.get((row as ProgressLedger).event_id)))) fail()
+  let head = previous[0]
+  for (const [index, row] of after.rows.entries()) {
+    const old = before.rows[index]!
+    if (index < sequence - 1 || index >= sequence - 1 + count) {
+      if (!replaySame(row, old)) fail()
+      continue
+    }
+    if (old.state !== 'received' || row.state !== 'progress_proven' || row.server_sequence !== index + 1) fail()
+    const { progress_proof, ...wire } = row
+    if (!progress_proof || !replaySame({ ...wire, record_version: 1, state: 'received' }, old)) fail()
+    const { ledger, projection } = joinProgressRecords(scope, row, next.ledger, next.projections)
+    if (!replaySame(ledger.previous_projection, head)) fail()
+    head = projection
+  }
+  const last = after.rows[sequence + count - 2] ?? fail()
+  if (!replaySame(head, final[0]) || !replaySame(after.manifest, replayCoverage(manifest, last))
+    || !replaySame({ ...after, rows: before.rows, manifest, progress: prior }, before)) fail()
+}
+
 export function assertReplayOwnerTransition(before: ReplaySnapshot, after: ReplaySnapshot, sequence: number, status: unknown): void {
   if(status&&typeof status==='object'&&'game_sequences' in status){assertGameBatchTransition(before,after,sequence,status as {status:unknown;game_sequences:unknown});return}
   if (status === 'already_applied') { if (!replaySame(before, after)) fail(); return }
@@ -105,27 +141,17 @@ export function assertReplayOwnerTransition(before: ReplaySnapshot, after: Repla
       ||!replaySame({...after,rows:before.rows,manifest:before.manifest,games:before.games},before))fail()
     return
   }
-  if(after.rows[sequence-1]?.state!=='progress_proven'&&!replaySame(before.progress,after.progress))fail()
-  if(after.rows[sequence-1]?.state==='progress_proven') {
-    const row=after.rows[sequence-1]!,old=before.rows[sequence-1]!
-    if(row.state!=='progress_proven'||old.state!=='received'||status!=='applied'||sequence!==before.manifest!.applied_cursor!+1
-      ||after.rows.length!==before.rows.length||before.rows.some((value,index)=>index!==sequence-1&&!replaySame(value,after.rows[index])))fail()
-    const {progress_proof:_proof,...wire}=row
-    if(!replaySame({...wire,record_version:1,state:'received'},old)||!replaySame(after.manifest,replayCoverage(before.manifest!,row)))fail()
-    const doc=after.progress,prior=before.progress
-    const event=JSON.parse(row.wire_item).event
-    const sameProgress=(value:unknown)=>{const p=value as {project_id:string;entity_id:string};return p.project_id===event.project_id&&p.entity_id===event.entity_id}
-    const previous=prior?.projections.filter(sameProgress)??[],next=doc?.projections.filter(sameProgress)??[]
-    const added=doc?.ledger.filter(value=>!prior?.ledger.some(old=>replaySame(old,value)))??[]
-    if(!doc||!prior||doc.ledger.length!==prior.ledger.length+1||added.length!==1||next.length!==1
-      ||(next[0] as {head_event_id:string}).head_event_id!==row.event_id
-      ||(previous.length===0 ? doc.projections.length!==prior.projections.length+1
-        : previous.length!==1||doc.projections.length!==prior.projections.length||!replaySame((added[0] as {previous_projection:unknown}).previous_projection,previous[0]))
-      ||prior.ledger.some(value=>!doc.ledger.some(next=>replaySame(value,next)))
-      ||!replaySame(prior.projections.filter(value=>!sameProgress(value)),doc.projections.filter(value=>!sameProgress(value)))
-      ||!replaySame({...after,rows:before.rows,manifest:before.manifest,progress:before.progress},before))fail()
-    return
+  if (status && typeof status === 'object' && 'progress_sequences' in status) {
+    const list = status.progress_sequences
+    if (!('status' in status) || status.status !== 'applied' || !Array.isArray(list) || list.length < 2
+      || list.some((n, i) => n !== sequence + i)) fail()
+    return assertProgressTransition(before, after, sequence, list.length)
   }
+  if (after.rows[sequence - 1]?.state === 'progress_proven') {
+    if (status !== 'applied') fail()
+    return assertProgressTransition(before, after, sequence, 1)
+  }
+  if (!replaySame(before.progress, after.progress)) fail()
   if(after.rows[sequence-1]?.state!=='map_proven'&&!replaySame(before.maps,after.maps))fail()
   if(after.rows[sequence-1]?.state==='map_proven') {
     const row=after.rows[sequence-1]!,old=before.rows[sequence-1]!
