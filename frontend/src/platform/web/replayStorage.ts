@@ -147,8 +147,8 @@ function openDatabase(signal: AbortSignal, current: () => boolean): Promise<IDBD
 
 /** Separate reconstructible encrypted replay cache; only the approved real owners may add proofs. */
 class BrowserReplayStorage {
-  private async serverAnchor(auth: NormalUserAuthRuntime) {
-    const { registry, mode } = await readSyncState(async send => (await auth.authorized(send)).value, this.signal)
+  private async serverAnchor(auth: NormalUserAuthRuntime, recovery = false) {
+    const { registry, mode } = await readSyncState(async send => (await auth.authorized(send)).value, this.signal, recovery)
     this.check()
     return replayAnchor(registry, mode)
   }
@@ -813,7 +813,7 @@ class BrowserReplayStorage {
       || lease.canonicalUserId !== context.userId || lease.authEpoch !== context.authEpoch || !current())throw new BrowserPersistenceError('closed')
     const server=async()=>{
       if(!current())throw new BrowserPersistenceError('closed')
-      const serverAnchor = await this.serverAnchor(auth)
+      const serverAnchor = await this.serverAnchor(auth, true)
       if(!replaySame(serverAnchor,manifest.anchor))throw new BrowserPersistenceError('stale_authority')
       let since=0,more=true
       while(more){

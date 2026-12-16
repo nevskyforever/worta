@@ -21,6 +21,7 @@ import type { ProjectMetadata, ProjectMetadataEvent } from '@/cloud/projectMetad
 import { metadataImportSnapshot } from '@/cloud/metadataImportSnapshot'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { validateAccountRegistry } from './accountRegistry'
+import { BrowserPersistenceError } from './persistence'
 import { openBrowserCanonicalObject } from './canonicalReaders'
 
 export class BrowserCloudReadError extends Error {
@@ -137,7 +138,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     const validated = (value: unknown) => {
       try { return validateAccountRegistry(value) } catch { return fail('invalid_server_registry') }
     }
-    const { mode, registry: initial } = await readSyncState(request, signal)
+    const { mode, registry: initial } = await readSyncState(request, signal, input.delivery === 'recovery')
     check()
     if (mode.writer_transport_version !== 3) fail('transport_v3_required')
     const registry = validated(initial)
@@ -359,7 +360,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
           text: '', reward: { kind: 'writing', coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
       }
     }
-    const { mode: afterMode, registry: final } = await readSyncState(request, signal)
+    const { mode: afterMode, registry: final } = await readSyncState(request, signal, input.delivery === 'recovery')
     const after = validated(final)
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
@@ -459,6 +460,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       && !(error instanceof BrowserCloudReadError && ['duplicate_project_name', 'server_changed', 'connection_failed'].includes(error.code)))
       await clearReadCache()
     if (error instanceof BrowserCloudReadError) throw error
+    if (error instanceof BrowserPersistenceError && error.code === 'registry_rejected') fail('invalid_server_registry')
     if (error instanceof ApiError) {
       if (error.status === 0 && error.code === 'network_error') fail('connection_failed')
       const gates = ['sync_device_not_registered', 'sync_transport_mode_incompatible', 'compression_reader_required',

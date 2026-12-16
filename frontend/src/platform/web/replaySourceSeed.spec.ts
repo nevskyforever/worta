@@ -16,6 +16,7 @@ import { encryptObjectBytes } from '@/crypto'
 import metadataFixture from '@/cloud/__fixtures__/projectMetadataV2.json'
 import noteFixture from '@/cloud/__fixtures__/noteSyncPlaintextV1.json'
 import { seedReplayNoteSource } from './replaySourceSeed'
+import { openEmptyLocalProject } from './localAuthority'
 import { replayAnchor, type ReplayManifest, type ReplaySourceSeedReference } from './replayRecords'
 import type { ReplaySnapshot } from './replayInventory'
 import type { LocalProjectRecord } from './localAuthorityRecords'
@@ -34,6 +35,9 @@ const row = (event: Record<string, unknown>, object: ReturnType<typeof encoded>,
   server_sequence: sequence, protocol_version: 3, state: 'received', wire_item: JSON.stringify({ event: { ...event, device_id: source, server_sequence: sequence }, object }) })
 const run = () => seedReplayNoteSource({ read: async () => structuredClone(state), readSource: vi.fn(), commit }, scope, project,
   new AbortController().signal, () => active, auth, bindings, keys)
+const recover = (read = async () => structuredClone(state), readSource = vi.fn(), client = scope, signal = new AbortController().signal) =>
+  seedReplayNoteSource({ read, readSource, commit }, client, project, signal, () => active, auth, bindings, keys, 'recovery')
+const emptyTail = JSON.stringify({ protocol_version: 3, encrypted_sync_version: 3, items: [], next_cursor: 2, has_more: false })
 async function appendMetadataUpdate(deviceId = source): Promise<void> {
   const genesis = JSON.parse(state.rows[1]!.wire_item).event
   const metadata = structuredClone(metadataFixture[0]!.event) as ProjectMetadataEvent
@@ -107,6 +111,7 @@ it('authenticates true Note-before-Metadata history, seals one source and reopen
   expect(state.manifest).toMatchObject({ applied_cursor: 0, metadata_cursor: 0 })
   expect(await run()).toMatchObject({ status: 'already_seeded', projectOpened: false })
   expect(commit).toHaveBeenCalledTimes(1)
+  expect(encryptedSyncV3Api.pullRaw).toHaveBeenCalledTimes(5)
 })
 it('rechecks the source anchor through explicitly selected recovery delivery', async () => {
   const recovery = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockResolvedValue(JSON.stringify({
@@ -116,6 +121,91 @@ it('rechecks the source anchor through explicitly selected recovery delivery', a
     new AbortController().signal, () => active, auth, bindings, keys, 'recovery')).toMatchObject({ status: 'seeded' })
   expect(recovery).toHaveBeenCalled()
   expect(encryptedSyncV3Api.pullRaw).not.toHaveBeenCalled()
+})
+it('reopens an unchanged recovery seed with one fresh server check and a final inventory comparison', async () => {
+  const tail = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockResolvedValue(emptyTail)
+  expect(await recover()).toMatchObject({ status: 'seeded' })
+  expect(tail).toHaveBeenCalledTimes(3)
+  tail.mockClear()
+  vi.mocked(cloudProjectsApi.listBootstraps).mockClear()
+  const before = structuredClone(state), read = vi.fn(async () => structuredClone(state)), readSource = vi.fn()
+  expect(await recover(read, readSource)).toEqual({ kind: 'encrypted_note_source_seed', status: 'already_seeded',
+    projectOpened: false, ready: false, declarationAllowed: false, writerAuthorized: false })
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(readSource).not.toHaveBeenCalled()
+  expect(cloudProjectsApi.listBootstraps).toHaveBeenCalledTimes(1)
+  expect(tail).toHaveBeenCalledTimes(1)
+  expect(tail).toHaveBeenCalledWith(expect.any(String), 2, 1, 2, 2, expect.any(AbortSignal))
+  expect(encryptedSyncV3Api.pullRaw).not.toHaveBeenCalled()
+  expect(commit).toHaveBeenCalledTimes(1)
+  expect(state).toEqual(before)
+})
+it.each(['source', 'reference', 'other project'] as const)('reauthenticates the encrypted recovery %s on every reopen', async kind => {
+  await run()
+  const tail = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockResolvedValue(emptyTail)
+  if (kind === 'source') {
+    const sealed = state.sources![0]!.envelope
+    sealed.ciphertext = (sealed.ciphertext[0] === 'A' ? 'B' : 'A') + sealed.ciphertext.slice(1)
+  } else if (kind === 'reference') state.manifest!.source_seeds![0]!.genesis_event_id = crypto.randomUUID()
+  else state.manifest!.source_seeds!.push({ ...state.manifest!.source_seeds![0]!, project_id: 'missing' })
+  await expect(recover()).rejects.toThrow()
+  expect(tail).not.toHaveBeenCalled()
+  expect(commit).toHaveBeenCalledTimes(1)
+})
+it.each(['source', 'generation'] as const)('rejects a live %s mutation during the recovery tail request', async kind => {
+  await run()
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => {
+    if (kind === 'source') state.sources![0]!.envelope.ciphertext += 'A'
+    else state.manifest!.generation = crypto.randomUUID()
+    return emptyTail
+  })
+  // Both reads deliberately expose the same mutable object.
+  await expect(recover(async () => state)).rejects.toMatchObject({ code: 'source_seed_inventory_changed' })
+  expect(commit).toHaveBeenCalledTimes(1)
+})
+it.each(['logout', 'key', 'device', 'abort'] as const)('rejects %s changes during the final recovery inventory read', async kind => {
+  await run()
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockResolvedValue(emptyTail)
+  const client = { ...scope }, controller = new AbortController()
+  let reads = 0
+  await expect(recover(async () => {
+    if (++reads === 2) {
+      if (kind === 'logout') await auth.logout()
+      if (kind === 'key') vi.spyOn(keys.leaseForAccount(scope.accountId)!, 'isCurrent').mockReturnValue(false)
+      if (kind === 'device') client.deviceId = crypto.randomUUID()
+      if (kind === 'abort') controller.abort()
+    }
+    return structuredClone(state)
+  }, vi.fn(), client, controller.signal)).rejects.toMatchObject({ code: 'session_closed' })
+  expect(commit).toHaveBeenCalledTimes(1)
+})
+it('refuses a stale server anchor before accepting a previously verified recovery seed', async () => {
+  await run()
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValueOnce({ ...state.manifest!.anchor.registry, current_cursor: 3 })
+  const tail = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockResolvedValue(emptyTail)
+  await expect(recover()).rejects.toMatchObject({ code: 'server_changed' })
+  expect(tail).not.toHaveBeenCalled()
+  expect(commit).toHaveBeenCalledTimes(1)
+})
+it('refuses a stale recovery tail even when the registry still matches', async () => {
+  await run()
+  const tail = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockResolvedValue(JSON.stringify({ ...JSON.parse(emptyTail), next_cursor: 3 }))
+  await expect(recover()).rejects.toThrow()
+  expect(tail).toHaveBeenCalledTimes(1)
+  expect(commit).toHaveBeenCalledTimes(1)
+})
+it('keeps the second owner check for a source that requires readSource', async () => {
+  await run()
+  const row = state.sources![0]!, opened = await openEmptyLocalProject(scope, row, amk)
+  // Model the owner returning a different project after the first server check.
+  row.source_revision = 2
+  const readSource = vi.fn().mockResolvedValueOnce({ project: opened })
+    .mockResolvedValueOnce({ project: { ...opened, name: opened.name + ' changed' } })
+  const tail = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockResolvedValue(emptyTail)
+  await expect(recover(undefined, readSource)).rejects.toMatchObject({ code: 'source_seed_reauthentication_failed' })
+  expect(readSource).toHaveBeenCalledTimes(2)
+  expect(tail).toHaveBeenCalledTimes(1)
+  expect(commit).toHaveBeenCalledTimes(1)
 })
 it.each(['count', 'max', 'origin', 'bootstrap', 'genesis', 'note', 'identity', 'family'] as const)('rejects %s with no source or proof', async kind => {
   const manifest = state.manifest!, remote = manifest.anchor.registry.projects[0]!

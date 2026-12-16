@@ -183,6 +183,30 @@ class CloudProjectService:
         state = self._sync.ensure_user_state(session, user_id)
         return CloudProjectBootstrapState(self._projects.list(session, user_id), state.current_sequence)
 
+    def list_bootstrap_with_mode(self, session: Session, user_id: object,
+                                 session_id: object) -> tuple[CloudProjectBootstrapState, int, int]:
+        # A single SELECT gives the registry, cursor and transport the same PostgreSQL snapshot.
+        # Anchor it on the active session so an empty account still has a row without an INSERT.
+        rows = session.execute(
+            select(SyncUserState, CloudProject)
+            .select_from(AuthSession)
+            .join(User, User.id == AuthSession.user_id)
+            .outerjoin(SyncUserState, SyncUserState.user_id == User.id)
+            .outerjoin(CloudProject, CloudProject.user_id == User.id)
+            .where(User.id == user_id, User.status == 'active', AuthSession.id == session_id,
+                   AuthSession.admin_mode.is_(False), AuthSession.revoked_at.is_(None),
+                   AuthSession.expires_at > utc_now())
+            .order_by(CloudProject.created_at, CloudProject.project_id)
+        ).all()
+        if not rows:
+            raise CloudProjectBootstrapError('invalid_token', 'Invalid authentication token.', 401)
+        projects = [project for _, project in rows if project is not None]
+        state = rows[0][0]
+        if state is None:
+            return CloudProjectBootstrapState(projects, 0), 1, 0
+        registry = CloudProjectBootstrapState(projects, state.current_sequence)
+        return registry, state.writer_transport_version, state.cutover_epoch
+
     def register_bootstrap(self, session: Session, user_id: object, project_id: str,
                            bootstrap_id: object, device_id: object) -> CloudProjectBootstrapState:
         try:

@@ -70,6 +70,18 @@ describe('read-only server Metadata preview', () => {
       .mockResolvedValueOnce({ supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 3 })
     await expect(read()).rejects.toMatchObject({code: 'server_changed'})
   })
+  it('rejects a malformed combined recovery registry before fetching history', async () => {
+    vi.mocked(cloudProjectsApi.listBootstraps).mockRestore()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
+      registry: { current_cursor: 0, projects: [{}] },
+      mode: { supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 2 },
+    })))
+    try {
+      await expect(read('recovery')).rejects.toMatchObject({ code: 'invalid_server_registry' })
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(encryptedSyncV2Api.capabilities).not.toHaveBeenCalled()
+    } finally { fetch.mockRestore() }
+  })
   it('authenticates real AEAD and reuses the shared history reducer without writes/declarations', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
     expect(await read()).toMatchObject({ kind: 'metadata_only', projectId: 'project', metadata: base.metadata, cursor: 1, ready: false, writerAuthorized: false })

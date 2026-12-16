@@ -540,6 +540,12 @@ class V2EncryptedSyncCapabilitiesResponse(BaseModel):
     cutover_epoch: int = Field(ge=0, le=SYNC_MAX_WIRE_INTEGER)
 
 
+class CloudProjectSyncStateResponse(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    registry: CloudProjectBootstrapListResponse
+    mode: V2EncryptedSyncCapabilitiesResponse
+
+
 class V2EncryptedSyncCutoverRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     expected_cutover_epoch: int = Field(ge=0, le=SYNC_MAX_WIRE_INTEGER, strict=True)

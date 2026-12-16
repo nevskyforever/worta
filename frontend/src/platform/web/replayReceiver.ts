@@ -71,7 +71,7 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
   try {
     check()
     const readAnchor = async () => {
-      const { registry, mode } = await readSyncState(request, signal)
+      const { registry, mode } = await readSyncState(request, signal, input.delivery === 'recovery')
       check()
       return replayAnchor(registry, mode)
     }
