@@ -728,7 +728,7 @@ pub fn seal(
     }
     let compression_view =
         crate::frame_compression::canonical_view(frame).map_err(str::to_owned)?;
-    let frame = compression_view.as_ref();
+    let frame: &[u8] = compression_view.as_ref();
     let (stored,n,c,state): (Vec<u8>,Option<Vec<u8>>,Option<Vec<u8>>,String) = db.query_row("SELECT canonical_frame,nonce,ciphertext,state FROM cloud_game_events WHERE account_id=?1 AND event_id=?2",params![account,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(sql)?;
     if stored != frame
         || n.as_ref().is_some_and(|v| v != nonce)

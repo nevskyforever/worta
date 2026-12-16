@@ -547,7 +547,7 @@ mod tests {
         let word = root.join("C18_SECRET_PATH.docx");
         fs::write(&word, build_docx(&content).unwrap()).unwrap();
         let word = word.canonicalize().unwrap();
-        db.execute("INSERT INTO document_bindings(id,document_id,binding_type,external_path,payload_json) VALUES('b','d','word',?1,'{\"unknown_local\":\"SOURCE-ID-C18-LOCAL-ONLY\"}')",[word.to_string_lossy().as_ref()]).unwrap();
+        db.execute("INSERT INTO document_bindings(id,document_id,binding_type,external_path,payload_json) VALUES('b','d','word',?1,'{\"unknown_local\":\"SOURCE-ID-C18-LOCAL-ONLY\"}')",[&*word.to_string_lossy()]).unwrap();
         compare(&mut db, "p", None, &word).unwrap();
         (db, path, word, content)
     }

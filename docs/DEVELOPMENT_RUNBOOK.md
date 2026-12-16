@@ -45,7 +45,7 @@ Python остаётся для Web, миграции/восстановлени�
    python3 -m pip install -r requirements-backend.txt
    ```
 
-4. Для Vue/Ionic установите Node.js 20.19 или новее, затем один раз выполните:
+4. Для Vue/Ionic установите Node.js 22.x начиная с 22.13 или Node.js 24 и новее, затем один раз выполните:
 
    ```bash
    cd frontend

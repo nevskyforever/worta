@@ -186,7 +186,7 @@ fn snapshot_database(source: &Path, destination: &Path) -> Result<(), String> {
     let connection = open_read_only(source)?;
     qualified(&connection)?;
     connection
-        .execute("VACUUM INTO ?1", [destination.to_string_lossy().as_ref()])
+        .execute("VACUUM INTO ?1", [&*destination.to_string_lossy()])
         .map_err(|error| error.to_string())?;
     let snapshot = open_read_only(destination)?;
     qualified(&snapshot)?;

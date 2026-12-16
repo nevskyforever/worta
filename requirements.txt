@@ -1,7 +1,7 @@
 PySide6
-python-docx
+python-docx>=0.8.6
 striprtf
 fastapi>=0.115,<1
 pydantic>=2.8,<3
-python-multipart>=0.0.9,<1
+python-multipart>=0.0.31,<1
 uvicorn[standard]>=0.30,<1
