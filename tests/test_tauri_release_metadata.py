@@ -96,6 +96,7 @@ def test_release_config_creates_nsis_updater_artifacts():
 
     assert payload['bundle']['createUpdaterArtifacts'] is True
     assert payload['bundle']['windows']['nsis']['installMode'] == 'currentUser'
+    assert payload['plugins']['updater']['requireSignedVersion'] is True
     assert payload['plugins']['updater']['endpoints'] == [
         'https://worta.ru/app/latest.json',
     ]

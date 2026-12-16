@@ -93,6 +93,23 @@ describe('updater store', () => {
     expect(updater.status).toBe('restarting')
   })
 
+  it('does not relaunch when signature verification fails after the download', async () => {
+    const downloadAndInstall = vi.fn(async (onEvent: (event: unknown) => void) => {
+      onEvent({ event: 'Finished' })
+      throw new Error('Signed version mismatch')
+    })
+    vi.mocked(check).mockResolvedValue({ version: '5.4.0', downloadAndInstall } as never)
+    const updater = useUpdaterStore()
+
+    await updater.checkForUpdates()
+    await updater.installUpdate()
+
+    expect(downloadAndInstall).toHaveBeenCalledOnce()
+    expect(updater.status).toBe('error')
+    expect(relaunch).not.toHaveBeenCalled()
+    expect(exit).not.toHaveBeenCalled()
+  })
+
   it('does not load the updater API in a local or web build', async () => {
     vi.mocked(supportsNativeUpdates).mockReturnValue(false)
     const updater = useUpdaterStore()

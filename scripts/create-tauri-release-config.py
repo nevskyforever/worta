@@ -33,6 +33,7 @@ def release_config(
         'plugins': {
             'updater': {
                 'pubkey': public_key,
+                'requireSignedVersion': True,
                 'endpoints': [endpoint],
                 'windows': {'installMode': 'passive'},
             },

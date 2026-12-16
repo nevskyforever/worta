@@ -1065,51 +1065,24 @@ jobs:
         run: |
           set -euo pipefail
           [[ -n "$TAURI_UPDATER_PUBLIC_KEY" ]] || { echo 'Updater public key is required.' >&2; exit 1; }
-          verifier="$RUNNER_TEMP/worta-updater-verifier"
-          mkdir -p "$verifier/src"
-          cat > "$verifier/Cargo.toml" <<'TOML'
-          [package]
-          name = "worta-updater-verifier"
-          version = "0.1.0"
-          edition = "2021"
-          [dependencies]
-          base64 = "=0.22.1"
-          minisign-verify = "=0.2.5"
-          TOML
-          cat > "$verifier/src/main.rs" <<'RUST'
-          use base64::{engine::general_purpose::STANDARD, Engine};
-          use minisign_verify::{PublicKey, Signature};
-          use std::{env, fs};
-          fn main() -> Result<(), Box<dyn std::error::Error>> {
-              let key = env::var("TAURI_UPDATER_PUBLIC_KEY")?.replace("\\n", "\n");
-              let key_bytes = STANDARD.decode(key.trim())?;
-              let key = PublicKey::decode(std::str::from_utf8(&key_bytes)?)?;
-              let artifact = env::args().nth(1).ok_or("missing artifact")?;
-              let sig = fs::read_to_string(format!("{artifact}.sig"))?;
-              let sig_bytes = STANDARD.decode(sig.trim())?;
-              let signature = Signature::decode(std::str::from_utf8(&sig_bytes)?)?;
-              let mut payload = fs::read(artifact)?;
-              key.verify(&payload, &signature, false)?;
-              if payload.is_empty() { return Err("empty updater artifact".into()); }
-              payload[0] ^= 1;
-              if key.verify(&payload, &signature, false).is_ok() {
-                  return Err("tampered updater artifact was accepted".into());
-              }
-              println!("Updater signature accepted; tampered artifact rejected.");
-              Ok(())
-          }
-          RUST
-          cargo run --quiet --manifest-path "$verifier/Cargo.toml" -- \
-            "release-assets/nfprogress-windows-x86_64-${APP_VERSION}-setup.exe"
+          installer="release-assets/nfprogress-windows-x86_64-${APP_VERSION}-setup.exe"
+          jq -e --arg version "$APP_VERSION" --arg signature "$(tr -d '\r\n' < "$installer.sig")" \
+            '.version == $version and .platforms["windows-x86_64"].signature == $signature' \
+            release-assets/latest.json >/dev/null || {
+              echo 'Windows update manifest does not match the installer signature or release version.' >&2
+              exit 1
+            }
+          verify_args=("$installer" "$APP_VERSION")
           if [[ "$APP_VERSION" == 5.3.12 ]]; then
-            previous="$verifier/nfprogress-windows-x86_64-5.3.11-setup.exe"
+            previous="$RUNNER_TEMP/nfprogress-windows-x86_64-5.3.11-setup.exe"
             curl --fail --location --retry 3 --silent --show-error \
               https://worta.ru/app/nfprogress-windows-x86_64-5.3.11-setup.exe -o "$previous"
             curl --fail --location --retry 3 --silent --show-error \
               https://worta.ru/app/nfprogress-windows-x86_64-5.3.11-setup.exe.sig -o "$previous.sig"
-            cargo run --quiet --manifest-path "$verifier/Cargo.toml" -- "$previous"
-            echo 'Current updater key also verifies the previous release.'
+            verify_args+=("$previous")
           fi
+          cargo run --quiet --locked --manifest-path scripts/verify-tauri-signature/Cargo.toml -- \
+            "${verify_args[@]}"
 
       # A durable receipt prevents a rerun from sending Telegram twice. An
       # indeterminate attempt fails closed and requires an operator review.
