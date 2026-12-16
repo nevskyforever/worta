@@ -187,6 +187,9 @@ backend_checks() {
 
 frontend_checks() {
   cd "$repo_root/frontend"
+  if [[ ! -d node_modules ]]; then
+    python3 "$repo_root/scripts/maintenance/tauri_npm_cache.py" --if-missing "$repo_root/frontend"
+  fi
   npm test -- --run \
     src/api/cloudProjects.spec.ts \
     src/platform/web/cloudRead.spec.ts \

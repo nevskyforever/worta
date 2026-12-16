@@ -45,11 +45,12 @@ Python остаётся для Web, миграции/восстановлени�
    python3 -m pip install -r requirements-backend.txt
    ```
 
-4. Для Vue/Ionic установите Node.js 22.x начиная с 22.13 или Node.js 24 и новее, затем один раз выполните:
+4. Для Vue/Ionic установите Node.js 22.x начиная с 22.13 или Node.js 24 и новее.
+   В Windows выполните `npm ci` в каталоге `frontend`. В macOS и Linux
+   подготовьте зависимости из корня проекта следующей командой.
 
    ```bash
-   cd frontend
-   npm ci
+   python3 scripts/maintenance/tauri_npm_cache.py --if-missing frontend
    ```
 
 ## Исторический PySide6-код
@@ -201,13 +202,11 @@ npx playwright test
 
 ## Новый desktop-вариант Tauri
 
-Нужны только Rust/Cargo и Node.js:
+Для запуска через скрипт на macOS нужны Rust/Cargo, Node.js и Python 3.
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
-cd frontend
-npm ci
-NFPROGRESS_DATA_DIR=/absolute/path/to/nfprogress-profile npm run tauri:dev
+bash "Run Tauri.sh" --data-dir /absolute/path/to/nfprogress-profile
 ```
 
 `tauri:dev` самостоятельно запускает Tauri-окно и native SQLite/runtime.
@@ -275,19 +274,18 @@ bash "Run Tauri.sh" --check
 5173. Первый Tauri dev-start может скомпилировать debug Rust-код, но не создаёт
 production .app, DMG или ZIP. Чтобы debug-артефакты Cargo не накапливались в
 репозитории, скрипт отключает incremental compilation и debug symbols для
-обычного запуска, а Cargo target хранит в macOS-кэше
-`~/Library/Caches/nfprogress/`. Перед стартом кэш и старый
-`frontend/src-tauri/target` очищаются при размере больше 2 GiB. Принудительно
-очистить эти артефакты, включая target в старых
-`.tauri-build-workspaces/`, можно так:
+обычного запуска. [Скрипт управления кэшем](build-cache.md) хранит отдельный
+каталог Cargo для каждого рабочего дерева. По умолчанию после сборки он
+оставляет до 2 ГиБ на каталог и до 4 ГиБ на все неактивные каталоги в одном
+кэше. Чтобы удалить кэш текущего запуска, остановите сборку и выполните
 
 ```bash
 bash "Run Tauri.sh" --clean
 ```
 
-Порог изменяется через `NFPROGRESS_TAURI_TARGET_MAX_MB`. Удаляются только
-сгенерированные Cargo-артефакты; исходники, данные проектов и пакеты сборки не
-затрагиваются.
+Для проверки старых каталогов `frontend/src-tauri/target` и рабочих каталогов
+релизных сборок запустите `python3 scripts/maintenance/clean_generated.py`.
+Проверьте список перед очисткой. Сохраните установщики и пакеты для отката.
 
 Если Web в браузере сообщает об ошибке API, это относится к отдельному Web
 режиму и его FastAPI-процессу. Native Tauri не использует локальный FastAPI,

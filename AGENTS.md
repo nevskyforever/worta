@@ -253,18 +253,38 @@ opened from the Help menu in `main_UI.py`.
   данным. Если запускается следующий тест, подготовь для него новый каталог и
   новую копию данных.
 
-* Reuse an existing worktree when practical. Remove task-created temporary clones
-  and worktrees only after verifying they contain no user files or unique work.
-* After multi-GB Rust/Android validation, stop builds and run
-  `python3 scripts/maintenance/clean_generated.py` (dry run). Use `--apply` only
-  for outputs no longer needed; it cleans this worktree only and reports other
-  worktrees without removing them. Keep main `node_modules`, user data and Git
-  history. Never use `git clean`, `git reset`, or blind worktree deletion.
-* For broad CI-equivalent local Cargo validation, use `CARGO_INCREMENTAL=0` to
-  avoid accumulating incremental variants and object files. Normal build
-  commands remain unchanged. The maintenance command also removes redundant
-  release-workspace dependencies and generated Android build outputs; stop
-  Gradle/Android Studio builds first. It never cleans global caches.
+### Local build and test storage
+
+* Reuse a suitable existing checkout. Before large builds and tests check
+  `df -h .` and `python3 scripts/maintenance/build_cache.py report`. Check
+  free space on the reported cache volume too. Leave room for peak use and
+  cleanup. On this Mac the repository can use Files by volume UUID. If it is
+  unavailable, check the local fallback before starting. Never create a fake
+  mount point or move user data, release inputs or npm installs to that drive.
+* On macOS and Linux run Cargo checks, tests and clippy through the managed runner, e.g.
+  `python3 scripts/maintenance/build_cache.py run -- cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml`.
+  Use `Run Tauri.sh` for dev launches. Direct Cargo and `npm run tauri:dev`
+  bypass the budget. Do not share a writable target between worktrees or set
+  a global `CARGO_TARGET_DIR`. The runner disables incremental compilation and
+  bounds idle targets to 2 GiB each and 4 GiB total per cache root. Keep the
+  existing isolated release and qualification scripts and their provenance.
+* In new macOS or Linux worktrees use
+  `python3 scripts/maintenance/tauri_npm_cache.py --if-missing frontend`.
+  Keep the shared install on the same volume for APFS clones. Never link
+  writable `node_modules` across checkouts. Preserve existing installs.
+* On success, failure or interruption stop task-owned builds, including Gradle,
+  and remove disposable dependency copies, pip targets and scratch build
+  directories created by the task once verified unused. Use a unique temporary
+  directory with cleanup on exit. After large checks run
+  `python3 scripts/maintenance/clean_generated.py` and inspect the per-worktree
+  sizes. Use `--apply` only for reviewed, unused outputs in the current tree.
+  Preview old managed targets with `python3 scripts/maintenance/build_cache.py clean --days 7`
+  before using `--apply`. Recheck free space and report large leftovers.
+* Preserve active jobs, main `node_modules`, global dependency caches, release
+  bundles, rollback packages, test profiles, documents and user data. Remove
+  task-created clones or worktrees only after checking tracked, untracked and
+  ignored files, unique commits and open processes. Never use `git clean`,
+  `git reset`, or bulk worktree deletion. See `docs/build-cache.md`.
 
 * Do not run a full Nuitka build unless necessary.
 * Do not run builds for all platforms simultaneously unless the task requires it.

@@ -9,16 +9,6 @@ ROOT_DIR="$SCRIPT_DIR"
 FRONTEND_DIR="$ROOT_DIR/frontend"
 TAURI_DIR="$ROOT_DIR/frontend/src-tauri"
 TAURI_CONFIG="$TAURI_DIR/tauri.conf.json"
-TAURI_TARGET_LIMIT_MB="${NFPROGRESS_TAURI_TARGET_MAX_MB:-2048}"
-
-case "$TAURI_TARGET_LIMIT_MB" in
-  ''|*[!0-9]*|0)
-    echo "NFPROGRESS_TAURI_TARGET_MAX_MB должно быть положительным целым числом." >&2
-    exit 2
-    ;;
-esac
-TAURI_TARGET_LIMIT_KB=$((TAURI_TARGET_LIMIT_MB * 1024))
-
 MODE="${1:-}"
 DATA_ROOT=""
 
@@ -82,65 +72,24 @@ case "$TARGET" in
     ;;
 esac
 
-# Serialize users of the shared target through the maintenance runner.
+# The cache key must describe the script's checkout and actual launch profile.
 if [ -z "${CARGO_TARGET_DIR:-}" ]; then
+  cd "$ROOT_DIR"
+  export NFPROGRESS_BUILD_PROFILE="${NFPROGRESS_BUILD_PROFILE:-test}"
+  if [ "$MODE" = "--clean" ]; then
+    exec python3 "$ROOT_DIR/scripts/maintenance/build_cache.py" clean-current --target "$TARGET" --apply
+  fi
   exec python3 "$ROOT_DIR/scripts/maintenance/build_cache.py" run --target "$TARGET" -- bash "$ROOT_DIR/Run Tauri.sh" "$@"
 fi
 
-LEGACY_TAURI_TARGET_DIR="$TAURI_DIR/target"
-if [ -n "${CARGO_TARGET_DIR:-}" ]; then
-  case "$CARGO_TARGET_DIR" in
-    /*) TAURI_TARGET_DIR="$CARGO_TARGET_DIR" ;;
-    *) TAURI_TARGET_DIR="$FRONTEND_DIR/$CARGO_TARGET_DIR" ;;
-  esac
-else
-  TAURI_TARGET_DIR="${HOME}/Library/Caches/nfprogress/tauri-dev-target/$TARGET"
-fi
-
-clean_cargo_target() {
-  local target_dir="$1"
-  local manifest_path="${2:-$TAURI_DIR/Cargo.toml}"
-  if [ ! -d "$target_dir" ]; then
-    return 0
-  fi
-
-  echo "Очищаются Tauri/Cargo-артефакты: $target_dir"
-  CARGO_TARGET_DIR="$target_dir" cargo clean --manifest-path "$manifest_path"
-}
-
-clean_oversized_cargo_target() {
-  local target_dir="$1"
-  local target_size_kb
-
-  if [ ! -d "$target_dir" ]; then
-    return 0
-  fi
-
-  target_size_kb="$(du -sk "$target_dir" 2>/dev/null | awk '{print $1}')"
-  if [ -n "$target_size_kb" ] && [ "$target_size_kb" -ge "$TAURI_TARGET_LIMIT_KB" ]; then
-    echo "Размер Tauri/Cargo-артефактов: ${target_size_kb} KB; лимит: ${TAURI_TARGET_LIMIT_MB} MB."
-    echo "Старые debug-артефакты очищаются перед запуском."
-    clean_cargo_target "$target_dir"
-  fi
-}
-
 if [ "$MODE" = "--clean" ]; then
-  clean_cargo_target "$TAURI_TARGET_DIR"
-  if [ "$TAURI_TARGET_DIR" != "$LEGACY_TAURI_TARGET_DIR" ]; then
-    clean_cargo_target "$LEGACY_TAURI_TARGET_DIR"
-  fi
-  for workspace_arch in arm intel; do
-    workspace_target="$ROOT_DIR/.tauri-build-workspaces/$workspace_arch/frontend/src-tauri/target"
-    if [ -d "$workspace_target" ]; then
-      workspace_manifest="${workspace_target%/target}/Cargo.toml"
-      if [ -f "$workspace_manifest" ]; then
-        clean_cargo_target "$workspace_target" "$workspace_manifest"
-      fi
-    fi
-  done
-  echo "Артефакты Tauri очищены. При следующем запуске они будут созданы заново в $TAURI_TARGET_DIR."
-  exit 0
+  echo "Задан CARGO_TARGET_DIR. Для очистки управляемого кэша снимите эту настройку." >&2
+  exit 2
 fi
+case "$CARGO_TARGET_DIR" in
+  /*) TAURI_TARGET_DIR="$CARGO_TARGET_DIR" ;;
+  *) TAURI_TARGET_DIR="$FRONTEND_DIR/$CARGO_TARGET_DIR" ;;
+esac
 
 DEV_PORT=5173
 if [ "$MODE" = "--staging" ]; then
@@ -154,18 +103,9 @@ if [ "$MODE" != "--check" ] && lsof -nP -iTCP:"$DEV_PORT" -sTCP:LISTEN >/dev/nul
   exit 1
 fi
 
-if [ "$MODE" != "--check" ]; then
-  if [ "${WORTA_MANAGED_CACHE:-0}" != "1" ]; then
-    clean_oversized_cargo_target "$TAURI_TARGET_DIR"
-  fi
-  if [ "$TAURI_TARGET_DIR" != "$LEGACY_TAURI_TARGET_DIR" ]; then
-    clean_oversized_cargo_target "$LEGACY_TAURI_TARGET_DIR"
-  fi
-fi
-
 if [ ! -d "$FRONTEND_DIR/node_modules" ]; then
   echo "Устанавливаются frontend-зависимости..."
-  (cd "$FRONTEND_DIR" && npm ci)
+  python3 "$ROOT_DIR/scripts/maintenance/tauri_npm_cache.py" --if-missing "$FRONTEND_DIR"
 fi
 
 if [ "$MODE" = "--check" ]; then

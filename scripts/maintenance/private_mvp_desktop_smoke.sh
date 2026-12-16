@@ -75,8 +75,15 @@ PY
       exit 1
     fi
     cd "$repo_root/frontend"
-    NFPROGRESS_BUILD_PROFILE=test NFPROGRESS_DATA_DIR="$test_root/$profile" \
-      CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 exec npm run tauri:dev
+    if [[ ! -d node_modules ]]; then
+      python3 "$repo_root/scripts/maintenance/tauri_npm_cache.py" --if-missing "$repo_root/frontend"
+    fi
+    export NFPROGRESS_BUILD_PROFILE=test NFPROGRESS_DATA_DIR="$test_root/$profile"
+    export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2
+    if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+      exec python3 "$repo_root/scripts/maintenance/build_cache.py" run -- npm run tauri:dev
+    fi
+    exec npm run tauri:dev
     ;;
   *) printf 'Usage: %s server | client TEST_ROOT A|B\n' "$0" >&2; exit 2 ;;
 esac

@@ -116,11 +116,12 @@ temporary Python-compatible Web profile before starting. The canonical
 SQLite-authoritative `test_data` profile remains reserved for Tauri. To isolate
 a test completely, replace it with `--data-dir /absolute/path/to/test-data`.
 
-In a second terminal:
+In a second terminal on macOS or Linux, prepare the frontend and start Vite.
+On Windows, run `npm ci` in `frontend` before `npm run dev`.
 
 ```bash
+python3 scripts/maintenance/tauri_npm_cache.py --if-missing frontend
 cd frontend
-npm ci
 npm run dev
 ```
 
@@ -180,9 +181,6 @@ directly, uses native filesystem services, and does not start Python, FastAPI,
 or a localhost sidecar.
 
 ```bash
-cd frontend
-npm ci
-cd ..
 bash "Run Tauri.sh"
 ```
 
@@ -212,27 +210,24 @@ The script selects the host target and starts the native application. Use
 window. `npm run tauri:dev` remains available for advanced use, but should be
 paired with an explicit `NFPROGRESS_DATA_DIR` when a non-canonical profile is
 needed. The script disables Cargo incremental compilation and debug symbols for
-the normal dev run. Its Cargo target is kept in the macOS cache at
-`~/Library/Caches/nfprogress/` and is automatically cleaned before launch when
-it exceeds 2 GiB; an old `frontend/src-tauri/target` is handled the same way.
-`--clean` also removes Cargo targets inside existing
-`.tauri-build-workspaces/` directories. To clean those generated artifacts
-manually, use:
+the normal dev run. The [cache runner](docs/build-cache.md) keeps
+separate targets per checkout and limits retained idle output to 2 GiB per
+target and 4 GiB per cache root. To remove the current managed dev target,
+stop the dev server and run
 
 ```bash
 bash "Run Tauri.sh" --clean
 ```
 
-The limit can be changed with `NFPROGRESS_TAURI_TARGET_MAX_MB`; only generated
-Cargo artifacts are affected, never source code or project data.
+Review unmanaged output and release workspaces separately with
+`python3 scripts/maintenance/clean_generated.py`.
 Stop a separately running npm run dev first, because Tauri dev uses port 5173.
 
-Checks and a production bundle:
+To check the desktop code and build a bundle on macOS, run
 
 ```bash
-cd frontend/src-tauri
-cargo check
-cd ..
+python3 scripts/maintenance/build_cache.py run -- cargo check --locked --manifest-path frontend/src-tauri/Cargo.toml
+cd frontend
 npm run tauri:build
 ```
 

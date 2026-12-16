@@ -7,6 +7,7 @@ are retained. Sizes distinguish apparent bytes from allocated filesystem blocks.
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,61 @@ GENERATED = (
 )
 
 
+def protected_name(name: str) -> bool:
+    """Recognize release artifacts and private data even inside ignored outputs."""
+    name = name.casefold()
+    return (
+        name in {
+            '.git', '__pycache__', 'engine.cpython-312.pyc', 'game_data.cpython-312.pyc',
+            'bundle', 'installers', 'backups', 'backup', 'profile', 'profiles',
+            'data', 'user-data', 'user_data', 'userdata', 'test-data', 'test_data',
+            '.nfprogress-dev-data', 'documents', 'documents.json',
+        }
+        or name.startswith(('backup-', 'backup_', 'nfprogress-web-test-data.'))
+        or name.endswith((
+            '.app', '.dmg', '.pkg', '.exe', '.msi', '.msix', '.apk', '.aab', '.sig',
+            '.zip', '.tgz', '.tar', '.tar.gz', '.tar.zst', '.bak', '.backup', '.dump',
+            '.sql', '.sql.gz', '.pkl', '.doc', '.docx', '.docm', '.scriv', '.scrivx',
+            '.odt', '.rtf', '.pdf', '.p12', '.pfx', '.pem', '.key', '.jks', '.keystore',
+        ))
+        or '.sqlite' in name or re.search(r'\.db(?:-wal|-shm|-journal)?$', name) is not None
+    )
+
+
+def npm_package_asset(path: Path) -> bool:
+    """Only exempt known fixtures in release node_modules, never whole subtrees."""
+    if path.parent == Path('mammoth/test/test-data'):
+        return path.name in {
+            'comments.docx', 'embedded-style-map.docx', 'empty.docx', 'endnotes.docx',
+            'external-picture.docx', 'footnote-hyperlink.docx', 'footnotes.docx',
+            'simple-list.docx', 'single-paragraph.docx', 'strict-format.docx',
+            'strikethrough.docx', 'tables.docx', 'text-box.docx', 'tiny-picture.docx',
+            'tiny-picture-target-base-relative.docx', 'underline.docx', 'utf8-bom.docx',
+            'empty.zip', 'hello.zip',
+        }
+    if path.parent == Path('@capacitor/cli/assets'):
+        return path.name in {
+            'android-template.tar.gz', 'ios-pods-template.tar.gz', 'ios-spm-template.tar.gz',
+            'capacitor-cordova-android-plugins.tar.gz', 'capacitor-cordova-ios-plugins.tar.gz',
+        }
+    return path.as_posix() in {
+        'mammoth/test/test-data', 'bidi-js/src/data', 'css-tree/data', 'elementtree/tests/data',
+        'tldts/src/data', 'tldts/dist/types/src/data', 'tldts/dist/es6/src/data', 'tldts/dist/cjs/src/data',
+    }
+
+
+def fail_scan(error: OSError) -> None:
+    # os.walk otherwise skips unreadable directories, hiding protected content.
+    raise error
+
+
+def protected_profile(path: Path):
+    for key in ('NFPROGRESS_DATA_DIR', 'NFPROGRESS_TEST_DATA_DIR', 'NFPROGRESS_CLOUD_BLOB_DIR'):
+        if os.environ.get(key) and Path(os.environ[key]).expanduser().resolve().is_relative_to(path):
+            return key
+    return None
+
+
 def git(root: Path, *args: str) -> str:
     return subprocess.check_output(['git', '-C', str(root), *args], text=True)
 
@@ -44,7 +100,7 @@ def size(path: Path) -> tuple[int, int]:
     """Count regular entries without following symlinks or double-counting hardlinks."""
     apparent = allocated = 0
     seen = set()
-    for base, dirs, files in os.walk(path, followlinks=False):
+    for base, dirs, files in os.walk(path, followlinks=False, onerror=fail_scan):
         for name in files + dirs:
             entry = Path(base) / name
             info = entry.lstat()
@@ -70,16 +126,20 @@ def validate(root: Path, relative: str) -> Path:
     # Even an internal directory alias is ambiguous: only literal output paths.
     if resolved != path or not path.is_dir():
         raise ValueError(f'Symlinked/non-directory output: {relative}')
+    if key := protected_profile(path):
+        raise ValueError(f'Protected {key} inside output: {relative}')
     tracked = git(root, 'ls-files', '-z').split('\0')
     if any(p and (p == relative or p.startswith(relative + '/') or relative.startswith(p + '/')) for p in tracked):
         raise ValueError(f'Tracked content in/above output: {relative}')
     ignored = subprocess.run(['git', '-C', str(root), 'check-ignore', '-q', '--', relative])
     if ignored.returncode != 0:
         raise ValueError(f'Output is not ignored: {relative}')
-    for base, dirs, files in os.walk(path, followlinks=False):
+    for base, dirs, files in os.walk(path, followlinks=False, onerror=fail_scan):
         for name in dirs + files:
             entry = Path(base) / name
-            if name in ('.git', '__pycache__') or name in ('engine.cpython-312.pyc', 'game_data.cpython-312.pyc'):
+            if protected_name(name) and not (
+                path.name == 'node_modules' and npm_package_asset(entry.relative_to(path))
+            ):
                 raise ValueError(f'Protected/nested repository content: {entry}')
             if entry.is_symlink() and not entry.resolve().is_relative_to(root):
                 raise ValueError(f'Symlink escapes repository: {entry}')
@@ -119,6 +179,15 @@ def worktree_report(root: Path) -> None:
         head = git(path, 'rev-parse', 'HEAD').strip()
         branch = git(path, 'branch', '--show-current').strip() or 'detached'
         print(f'  {path}: allocated={int(usage) * 1024} bytes branch={branch} HEAD={head} {"DIRTY" if status else "CLEAN"}; retained (age alone does not prove stale)')
+        for relative in ('frontend/src-tauri/target', 'frontend/node_modules'):
+            output = path / relative
+            if output.resolve() != output:
+                print(f'    {relative}: symlinked, skipped')
+            elif output.is_dir():
+                blocks = subprocess.check_output(['du', '-sk', str(output)], text=True).split()[0]
+                print(f'    {relative}: allocated={int(blocks) * 1024} bytes')
+            else:
+                print(f'    {relative}: absent')
 
 
 def main() -> int:

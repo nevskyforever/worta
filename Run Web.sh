@@ -32,9 +32,12 @@ if ! command -v lsof >/dev/null 2>&1; then
   exit 1
 fi
 if [ ! -d "$ROOT_DIR/frontend/node_modules" ]; then
-  echo "Не найдены frontend-зависимости. Выполните:"
-  echo "  cd frontend && npm ci"
-  exit 1
+  if [ "$MODE" = "--check" ]; then
+    echo "Не найдены frontend-зависимости. Выполните:"
+    echo "  python3 scripts/maintenance/tauri_npm_cache.py --if-missing frontend"
+    exit 1
+  fi
+  python3 "$ROOT_DIR/scripts/maintenance/tauri_npm_cache.py" --if-missing "$ROOT_DIR/frontend"
 fi
 
 if [ "$MODE" = "--check" ]; then

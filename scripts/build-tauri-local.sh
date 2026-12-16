@@ -69,7 +69,8 @@ if ! command -v rsync >/dev/null 2>&1; then
   echo "Не найден rsync. Он нужен для изолированной Tauri-сборки."
   exit 1
 fi
-if ! rustup target list --installed | grep -Fxq "$TARGET"; then
+# Read the full list. With pipefail, grep -q can turn a match into a SIGPIPE failure.
+if ! rustup target list --installed | grep -Fx "$TARGET" >/dev/null; then
   echo "Не установлен Rust target $TARGET. Выполните:"
   echo "  rustup target add $TARGET"
   exit 1
