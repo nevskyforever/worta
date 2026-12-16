@@ -32,7 +32,7 @@ try {
         if (corruptOnRead) delete headers['x-worta-recovery-challenge']
         const response=await route.fetch({url:backend+url.pathname+url.search, headers})
         if (!response.ok() || !fault && --corruptOnRead > 0) return route.fulfill({ response })
-        const body=await response.json()
+        const envelope = await response.json(), body = envelope.page ?? envelope
         if (typeof body.items_sha256 === 'string') {
           const digest = body.items_sha256
           body.items_sha256 = (digest[0] === '0' ? '1' : '0') + digest.slice(1)
@@ -41,7 +41,7 @@ try {
           const item=body.items.findLast(item=>item.event.entity_type==='progress')
           if(item){const raw=item.object.ciphertext;item.object.ciphertext=(raw[0]==='A'?'B':'A')+raw.slice(1)}
         }
-        return route.fulfill({response,json:body})
+        return route.fulfill({response,json:envelope})
       }
       // Forward unchanged requests/responses to a real loopback FastAPI server.
       return route.continue({ url: backend + url.pathname + url.search })

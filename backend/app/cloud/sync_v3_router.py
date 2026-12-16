@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, text
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user
+from .projects_router import read_project_sync_state
 from .repositories import CloudProjectRepository, SyncRepository
 from .schemas import decode_canonical_base64url, encode_canonical_base64url
 from .schemas import AccountEncryptedPushItem, V3EncryptedSyncPushItem
@@ -37,6 +38,8 @@ recovery_router = APIRouter(prefix='/api/v3/recovery/encrypted', tags=['encrypte
 _PUSH_SCHEMA = _inline_json_schema(V3EncryptedSyncPushRequest)
 _ACCOUNT_PUSH_SCHEMA = _inline_json_schema(AccountEncryptedPushRequest)
 _RECOVERY_CHALLENGE = 'X-Worta-Recovery-Challenge'
+_RECOVERY_STATE = 'X-Worta-Recovery-State'
+_MAX_RECOVERY_STATE_BYTES = 2 * 1024 * 1024
 _recovery_lock = Lock()
 _recovery_slots = BoundedSemaphore(4)
 _recovery_active: set[object] = set()
@@ -391,19 +394,30 @@ def recovery_history(request: Request, response: Response,
     """Read-only, account-bound ciphertext delivery; never certifies a reader."""
     keys = [key for key, _ in request.query_params.multi_items()]
     challenges = request.headers.getlist(_RECOVERY_CHALLENGE)
+    state_headers = request.headers.getlist(_RECOVERY_STATE)
     if (not {'expected_cursor', 'expected_epoch', 'since'} <= set(keys)
             or not set(keys) <= {'expected_cursor', 'expected_epoch', 'since', 'limit'}
             or len(keys) != len(set(keys)) or len(challenges) > 1
+            or state_headers not in ([], ['1'])
             or (challenges and not re.fullmatch(r'[0-9a-f]{32}', challenges[0]))):
         raise _error(SyncProtocolError('recovery_parameters_invalid', 'Invalid recovery parameters.', 422))
+
     def state():
         return session.execute(select(SyncUserState.current_sequence, SyncUserState.writer_transport_version,
                                       SyncUserState.cutover_epoch).where(SyncUserState.user_id == current.user.id)).one_or_none()
+
     expected = (expected_cursor, 3, expected_epoch)
-    if since > expected_cursor or state() != expected:
-        raise _error(SyncProtocolError('recovery_snapshot_changed', 'Recovery snapshot changed.', 409))
     service = SyncService()
     try:
+        snapshot = read_project_sync_state(session, current) if state_headers else None
+        if snapshot is not None:
+            if (snapshot.registry.current_cursor, snapshot.mode.writer_transport_version,
+                    snapshot.mode.cutover_epoch) != expected:
+                raise SyncProtocolError('recovery_snapshot_changed', 'Recovery snapshot changed.', 409)
+            if len(snapshot.model_dump_json().encode('utf-8')) > _MAX_RECOVERY_STATE_BYTES:
+                raise SyncProtocolError('recovery_state_too_large', 'Recovery state is too large.', 413)
+        if since > expected_cursor or state() != expected:
+            raise SyncProtocolError('recovery_snapshot_changed', 'Recovery snapshot changed.', 409)
         rows, next_cursor, has_more = service._materialize_encrypted_page(session, current.user.id, since, limit)
         service._validate_v3_encrypted_rows(rows)
         if any(event.server_sequence != since + index + 1 for index, (event, _) in enumerate(rows)):
@@ -425,6 +439,10 @@ def recovery_history(request: Request, response: Response,
             for part in encoder.iterencode(material):
                 digest.update(part.encode('utf-8'))
             page['items_sha256'] = digest.hexdigest()
+        # A bootstrap can change independently of the sequence. Keep the
+        # original page (including its challenge digest) and check both.
+        if snapshot is not None and read_project_sync_state(session, current) != snapshot:
+            raise SyncProtocolError('recovery_snapshot_changed', 'Recovery snapshot changed.', 409)
         if state() != expected:
             raise SyncProtocolError('recovery_snapshot_changed', 'Recovery snapshot changed.', 409)
         active = session.execute(select(AuthSession.revoked_at, AuthSession.expires_at, User.status)
@@ -436,7 +454,8 @@ def recovery_history(request: Request, response: Response,
         raise _error(error) from None
     response.headers['Cache-Control'] = 'no-store'
     response.headers.add_vary_header(_RECOVERY_CHALLENGE)
-    return page
+    response.headers.add_vary_header(_RECOVERY_STATE)
+    return {'state': snapshot, 'page': page} if snapshot is not None else page
 
 
 @router.post('/ack', status_code=status.HTTP_204_NO_CONTENT)

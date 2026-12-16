@@ -580,12 +580,12 @@ async function loadCloudProjectMetadata(ids: string[], controller: AbortControll
   const loading = { ...cloudProjectMetadataLoading.value }
   for (const id of ids) loading[id] = true
   cloudProjectMetadataLoading.value = loading
-  const batch = props.workspacePage && !refresh && ids.length > 1 && session.readCatalogProjects
-    ? session.readCatalogProjects(ids, controller.signal) : undefined
+  // A manual refresh must read live history, but the history covers the whole account.
+  const delivery = refresh ? 'recovery' : 'cached-recovery'
+  const batch = props.workspacePage && ids.length > 1 && session.readCatalogProjects
+    ? session.readCatalogProjects(ids, controller.signal, delivery) : undefined
   await Promise.all(ids.map(async id => {
     try {
-      // Explicit inspection in settings must exercise the live history endpoint.
-      const delivery = refresh ? 'recovery' : 'cached-recovery'
       const value = batch ? (await batch).get(id)
         : await session.readCloudProject(id, controller.signal, props.workspacePage ? delivery : undefined)
       if (!value) throw new BrowserCloudReadError('project_not_authorized')
@@ -673,6 +673,7 @@ async function checkSyncMode(activate = false): Promise<void> {
     if (!controller.signal.aborted) {
       syncMode.value = mode
       if (!activate && mode === 3 && cloudProjects.value?.cloud_project_count && cloudCatalogController
+        && manualCatalogRequest !== cloudCatalogController
         && Object.keys(cloudProjectMetadataError.value).length) {
         await loadCloudProjectMetadata(cloudProjects.value.cloud_project_ids, cloudCatalogController, cloudCatalogGeneration)
       }

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1070" height="573" viewBox="0 0 1070 573" role="img" aria-labelledby="t d">
+<title id="t">Сколько раз клиенты ждут ответа по очереди</title><desc id="d">Запросы с перекрывающимся ожиданием считаются одним этапом. Чем короче полоса, тем лучше. Учтены оба клиента. Количество всех HTTP-запросов за 20 синхронизаций сократилось с 460 до 380.</desc>
+<rect x="0" y="0" width="1070.00" height="573" rx="18" fill="#f6f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32" y="43" text-anchor="start" font-size="28" fill="#1b3249" font-weight="700">Сколько раз клиенты ждут ответа по очереди</text>
+<text x="1038" y="42" text-anchor="end" font-size="17" fill="#436079" font-weight="400">worta  /  17.12.2026</text>
+<text x="32" y="76" text-anchor="start" font-size="18" fill="#415b72" font-weight="400">Запросы с перекрывающимся ожиданием считаются одним этапом. Чем короче полоса, тем лучше.</text>
+<rect x="32" y="100" width="21.00" height="12" rx="3" fill="#778ba5"/>
+<text x="62" y="112" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">До</text>
+<rect x="127" y="100" width="21.00" height="12" rx="3" fill="#007b71"/>
+<text x="157" y="112" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">После</text>
+<text x="245" y="112" text-anchor="start" font-size="17" fill="#46617c" font-weight="400">Медианы пяти замеров на каждую версию</text>
+<text x="1038" y="112" text-anchor="end" font-size="17" fill="#46617c" font-weight="400">Изменение</text>
+<rect x="26" y="133" width="1018.00" height="33" rx="3" fill="#e4edf5"/>
+<text x="38" y="156" text-anchor="start" font-size="17" fill="#1b3249" font-weight="700">Короткая история · 7–16 событий</text>
+<text x="38" y="214" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Desktop → Web</text>
+<rect x="234" y="186" width="454.48" height="16" rx="3" fill="#778ba5"/>
+<text x="698.5" y="200" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">19</text>
+<rect x="234" y="211" width="382.72" height="16" rx="3" fill="#007b71"/>
+<text x="626.7" y="225" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">16</text>
+<text x="1038" y="214" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−15,8%</text>
+<text x="38" y="286" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Web → Desktop</text>
+<rect x="234" y="258" width="502.32" height="16" rx="3" fill="#778ba5"/>
+<text x="746.3" y="272" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">21</text>
+<rect x="234" y="283" width="406.64" height="16" rx="3" fill="#007b71"/>
+<text x="650.6" y="297" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">17</text>
+<text x="1038" y="286" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−19,0%</text>
+<rect x="26" y="321" width="1018.00" height="33" rx="3" fill="#e4edf5"/>
+<text x="38" y="344" text-anchor="start" font-size="17" fill="#1b3249" font-weight="700">Длинная история · 107–116 событий</text>
+<text x="38" y="402" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Desktop → Web</text>
+<rect x="234" y="374" width="550.16" height="16" rx="3" fill="#778ba5"/>
+<text x="794.2" y="388" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">23</text>
+<rect x="234" y="399" width="478.40" height="16" rx="3" fill="#007b71"/>
+<text x="722.4" y="413" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">20</text>
+<text x="1038" y="402" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−13,0%</text>
+<text x="38" y="474" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Web → Desktop</text>
+<rect x="234" y="446" width="598.00" height="16" rx="3" fill="#778ba5"/>
+<text x="842.0" y="460" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">25</text>
+<rect x="234" y="471" width="502.32" height="16" rx="3" fill="#007b71"/>
+<text x="746.3" y="485" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">21</text>
+<text x="1038" y="474" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−16,0%</text>
+<rect x="32" y="513" width="1006.00" height="1" rx="3" fill="#cbd7e2"/>
+<text x="32" y="545" text-anchor="start" font-size="16" fill="#446078" font-weight="400">Учтены оба клиента. Количество всех HTTP-запросов за 20 синхронизаций сократилось с 460 до 380.</text>
+</g></svg>

@@ -15,7 +15,7 @@ import { ApiError } from '@/api/client'
 import { generateAccountMasterKey, type AccountMasterKey } from '@/crypto'
 import { sealProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
-import { readBrowserCatalog, readBrowserCloudProject, readDesktopNotificationFeed } from './cloudRead'
+import { readBrowserCatalog, readBrowserCloudProject, readDesktopNotificationFeed, type HistoryHints } from './cloudRead'
 const base = vectors[0]!.event as ProjectMetadataEvent
 let amk: AccountMasterKey, active: boolean
 let auth: NormalUserAuthRuntime
@@ -281,18 +281,67 @@ it('replays a catalog once, isolates missing tiles and rejects a corrupted accou
     items: rows.map(({event, object}) => ({event, object: {...object,
       nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
   }))
-  const catalog = () => readBrowserCatalog({auth, deviceId: base.header.device_id, projectIds: ['missing','project','second'],
+  const hints: HistoryHints = {}
+  const catalog = (cacheTransport = true, keyEpoch = 1) => readBrowserCatalog({ auth, cacheTransport, hints, deviceId: base.header.device_id, projectIds: ['missing','project','second'],
     signal: new AbortController().signal, current: () => active, lease: {
       localAccountId: 'local', canonicalUserId: base.header.account_id, authEpoch: auth.requireContext().authEpoch,
-      keyEpoch: 1, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
-  const results = await catalog()
-  expect(history).toHaveBeenCalledOnce()
-  expect(cloudProjectsApi.listBootstraps).toHaveBeenCalledTimes(2)
-  expect(results.get('missing')).toMatchObject({code: 'project_not_authorized'})
-  expect(results.get('project')).toMatchObject({metadata:base.metadata, updatedAt: base.header.updated_at})
-  expect(results.get('second')).toMatchObject({metadata:other.metadata, updatedAt: other.header.updated_at})
-  rows[1]!.object.ciphertext[0]! ^= 1
+      keyEpoch, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
+  const cache = new Map<string, Response>()
+  vi.stubGlobal('location', { origin: 'https://example.test' })
+  vi.stubGlobal('caches', { open: async () => ({
+    match: async (url: string) => cache.get(url)?.clone(), keys: async () => [...cache.keys()],
+    put: async (url: string, value: Response) => cache.set(url, value),
+  }), delete: async () => cache.clear() })
+  try {
+    const results = await catalog()
+    expect(history).toHaveBeenCalledOnce()
+    expect(cloudProjectsApi.listBootstraps).toHaveBeenCalledTimes(2)
+    expect(results.get('missing')).toMatchObject({code: 'project_not_authorized'})
+    expect(results.get('project')).toMatchObject({metadata:base.metadata, updatedAt: base.header.updated_at})
+    expect(results.get('second')).toMatchObject({metadata:other.metadata, updatedAt: other.header.updated_at})
+    expect(await catalog()).toEqual(results)
+    expect(history).toHaveBeenCalledOnce()
+    expect(await catalog(false)).toEqual(results)
+    expect(history).toHaveBeenCalledTimes(2)
+    expect(history.mock.calls[1]![2]).toBe(2)
+    const retained = history.mock.calls[1]![6]!
+    expect(retained.canonicalUserId).toBe(base.header.account_id)
+    expect(retained.wires).toHaveLength(2)
+    expect(retained.wires[1]).not.toContain('Second')
+    expect(cloudProjectsApi.listBootstraps).toHaveBeenCalledTimes(6)
+    rows[1]!.object.ciphertext[0]! ^= 1
+    await expect(catalog(false)).rejects.toMatchObject({code: 'invalid_encrypted_history'})
+    expect(history).toHaveBeenCalledTimes(3)
+    expect(hints.last).toBeUndefined()
+  } finally { vi.unstubAllGlobals() }
   await expect(catalog()).rejects.toMatchObject({code: 'invalid_encrypted_history'})
+  rows[1]!.object.ciphertext[0]! ^= 1
+  await catalog(false)
+  expect(history.mock.calls.at(-1)![6]).toBeUndefined()
+  await catalog(false, 2)
+  expect(history.mock.calls.at(-1)![6]).toBeUndefined()
+  const loadPage = history.getMockImplementation()!
+  history.mockImplementationOnce(async (...args) => {
+    const page = await loadPage(...args)
+    active = false
+    return page
+  })
+  await expect(catalog(false)).rejects.toMatchObject({code: 'session_closed'})
+})
+
+it('keeps individual denials without fetching history when refreshing an entirely blocked catalog', async () => {
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue({ current_cursor: 0, projects: [{
+    project_id: 'project', bootstrap_id: base.header.bootstrap_id, origin_device_id: base.header.device_id,
+    state: 'initializing', initial_event_count: null, initial_max_server_sequence: null,
+  }] })
+  const history = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw')
+  const result = await readBrowserCatalog({ auth, cacheTransport: false, deviceId: base.header.device_id,
+    projectIds: ['project', 'missing'], signal: new AbortController().signal, current: () => active, lease: {
+      localAccountId: 'local', canonicalUserId: base.header.account_id, authEpoch: auth.requireContext().authEpoch,
+      keyEpoch: 1, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
+  expect(result.get('project')).toMatchObject({code: 'project_bootstrap_not_active'})
+  expect(result.get('missing')).toMatchObject({code: 'project_not_authorized'})
+  expect(history).not.toHaveBeenCalled()
 })
 
 it.each(['framed', 'mixed'])('verifies %s Desktop note edits and their resolution without choosing a branch for notifications', async mode => {

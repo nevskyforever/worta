@@ -75,6 +75,19 @@ def _bootstrap_registry(state: CloudProjectBootstrapState) -> CloudProjectBootst
     )
 
 
+def read_project_sync_state(session: Session, current: AuthenticatedUser) -> CloudProjectSyncStateResponse:
+    try:
+        registry, writer, epoch = CloudProjectService().list_bootstrap_with_mode(
+            session, current.user.id, current.session.id,
+        )
+    except CloudProjectBootstrapError as error:
+        raise _bootstrap_error(error) from None
+    return CloudProjectSyncStateResponse(
+        registry=_bootstrap_registry(registry),
+        mode=V2EncryptedSyncCapabilitiesResponse(writer_transport_version=writer, cutover_epoch=epoch),
+    )
+
+
 @router.get('/bootstrap', response_model=CloudProjectBootstrapListResponse | CloudProjectSyncStateResponse)
 def list_cloud_project_bootstraps(
     request: Request,
@@ -83,20 +96,13 @@ def list_cloud_project_bootstraps(
     current: AuthenticatedUser = Depends(get_current_accepted_user),
     session: Session = Depends(get_cloud_session),
 ) -> CloudProjectBootstrapListResponse | CloudProjectSyncStateResponse:
-    service = CloudProjectService()
     if sync_state is None:
-        return _bootstrap_registry(service.list_bootstrap(session, current.user.id))
+        return _bootstrap_registry(CloudProjectService().list_bootstrap(session, current.user.id))
     if len(request.query_params.multi_items()) != 1:
         raise HTTPException(status_code=422, detail={'code': 'invalid_sync_state_parameters'})
     response.headers['Cache-Control'] = 'no-store'
-    try:
-        registry, writer, epoch = service.list_bootstrap_with_mode(session, current.user.id, current.session.id)
-    except CloudProjectBootstrapError as error:
-        raise _bootstrap_error(error) from None
-    return CloudProjectSyncStateResponse(
-        registry=_bootstrap_registry(registry),
-        mode=V2EncryptedSyncCapabilitiesResponse(writer_transport_version=writer, cutover_epoch=epoch),
-    )
+    response.headers['X-Worta-Recovery-State'] = '1'
+    return read_project_sync_state(session, current)
 
 
 @router.post('/{project_id}/bootstrap', response_model=CloudProjectBootstrapResponse)

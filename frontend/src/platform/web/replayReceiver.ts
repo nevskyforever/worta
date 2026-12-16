@@ -10,7 +10,7 @@ import { validateStageHead } from './stageRecords'
 import { validateStageOrderHead } from './stageOrderRecords'
 import type { StructuralEvent } from '@/cloud/stageCodec'
 import { retainedProgressPage } from './progressRecords'
-import { readSyncState } from './syncState'
+import { readSyncState, recoveryAtAnchor } from './syncState'
 import { encryptedSyncV3Api, type V3Descriptor } from '@/api/encryptedSyncV3'
 import { ApiError, ApiResponseTooLargeError } from '@/api/client'
 import type { NormalUserAuthRuntime } from '@/auth/userAuth'
@@ -71,14 +71,14 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
   try {
     check()
     const readAnchor = async () => {
-      const { registry, mode } = await readSyncState(request, signal, input.delivery === 'recovery')
+      const state = await readSyncState(request, signal, input.delivery === 'recovery')
       check()
-      return replayAnchor(registry, mode)
+      return { anchor: replayAnchor(state.registry, state.mode), combined: 'combined' in state && state.combined === true }
     }
-    const anchor = await readAnchor()
+    const { anchor, combined } = await readAnchor()
     storage = await (input.openStorage ?? openBrowserReplayStorage)(scope, signal, () => {
       try { check(); return true } catch { return false }
-    })
+    }, combined)
     check()
     // When an existing recovery cache has a different server head, compare its
     // complete retained wire before attempting any transition. This is evidence
@@ -104,11 +104,15 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
           }
           offset = page.next_cursor
         }
-        if (!replaySame(await readAnchor(), anchor) || !replaySame(await storage.read(), previous)) fail('server_changed')
+        if (!combined && !replaySame((await readAnchor()).anchor, anchor)) fail('server_changed')
+        if (!replaySame(await storage.read(), previous)) fail('server_changed')
         // Admit bounded peer Content continuations or one verified StageOrder update.
         // Owner application still produces the authoritative proofs.
-        const raw = await request(token => encryptedSyncV3Api.recoveryRaw(token, prior.receive_cursor, REPLAY_LIMITS.page,
-          anchor.registry.current_cursor, anchor.transport.cutover_epoch, signal))
+        const nextPage = () => request(token => combined
+          ? recoveryAtAnchor(token, anchor, prior.receive_cursor, REPLAY_LIMITS.page, signal)
+          : encryptedSyncV3Api.recoveryRaw(token, prior.receive_cursor, REPLAY_LIMITS.page,
+            anchor.registry.current_cursor, anchor.transport.cutover_epoch, signal))
+        const raw = await nextPage()
         const { page } = prepareReplayPage(raw, prior.receive_cursor, scope, anchor)
         if (!page.items.length) fail('history_incomplete')
         if (prior.phase === 'receiving' || prior.applied_cursor !== prior.receive_cursor) {
@@ -262,14 +266,9 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
           }
         }); check()
         const server = async () => {
-          // Both reads are pinned to the same head. Keep the final tail check
-          // after both responses and before the storage transaction.
-          const [current, fresh] = await Promise.all([
-            readAnchor(),
-            request(token => encryptedSyncV3Api.recoveryRaw(token, prior.receive_cursor, REPLAY_LIMITS.page,
-              anchor.registry.current_cursor, anchor.transport.cutover_epoch, signal)),
-          ])
-          if (!replaySame(current, anchor) || !replaySame(JSON.parse(fresh), JSON.parse(raw))) fail('server_changed')
+          // Revalidate the page and registry before the independent tail check.
+          const [state, fresh] = await Promise.all([combined ? null : readAnchor(), nextPage()])
+          if ((state && !replaySame(state.anchor, anchor)) || !replaySame(JSON.parse(fresh), JSON.parse(raw))) fail('server_changed')
           const tail = await request(token => encryptedSyncV3Api.recoveryRaw(token, anchor.registry.current_cursor, 1,
             anchor.registry.current_cursor, anchor.transport.cutover_epoch, signal))
           const checked = prepareReplayPage(tail, anchor.registry.current_cursor, scope, anchor)
@@ -311,7 +310,7 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
       since = page.next_cursor; more = page.has_more
     }
     if (since !== anchor.registry.current_cursor || snapshot.manifest!.receive_cursor !== since) fail('history_incomplete')
-    if (!replaySame(await readAnchor(), anchor)) fail('server_changed')
+    if (!replaySame((await readAnchor()).anchor, anchor)) fail('server_changed')
     check(); snapshot = await storage.finish(snapshot); check()
     const result = await consume(storage, snapshot); check(); return result
   } catch (error) {

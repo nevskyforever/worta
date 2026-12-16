@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1070" height="573" viewBox="0 0 1070 573" role="img" aria-labelledby="t d">
+<title id="t">Скорость загрузки данных в Web</title><desc id="d">Время до получения проверенных данных с уже разблокированным ключом. Каталог проверен в Chromium по пяти карточкам. Их названия и идентификаторы сверены после каждого обновления.</desc>
+<rect x="0" y="0" width="1070.00" height="573" rx="18" fill="#f6f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32" y="43" text-anchor="start" font-size="28" fill="#1b3249" font-weight="700">Скорость загрузки данных в Web</text>
+<text x="1038" y="42" text-anchor="end" font-size="17" fill="#436079" font-weight="400">worta  /  17.12.2026</text>
+<text x="32" y="76" text-anchor="start" font-size="18" fill="#415b72" font-weight="400">Время до получения проверенных данных с уже разблокированным ключом.</text>
+<rect x="32" y="100" width="21.00" height="12" rx="3" fill="#778ba5"/>
+<text x="62" y="112" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">До</text>
+<rect x="127" y="100" width="21.00" height="12" rx="3" fill="#007b71"/>
+<text x="157" y="112" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">После</text>
+<text x="245" y="112" text-anchor="start" font-size="17" fill="#46617c" font-weight="400">Медианы пяти замеров на каждую версию</text>
+<text x="1038" y="112" text-anchor="end" font-size="17" fill="#46617c" font-weight="400">Изменение</text>
+<rect x="26" y="133" width="1018.00" height="33" rx="3" fill="#e4edf5"/>
+<text x="38" y="156" text-anchor="start" font-size="17" fill="#1b3249" font-weight="700">Проект, созданный в Desktop</text>
+<text x="38" y="214" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Первое открытие · 16 событий</text>
+<rect x="343" y="186" width="489.00" height="16" rx="3" fill="#778ba5"/>
+<text x="842.0" y="200" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">2,45 с</text>
+<rect x="343" y="211" width="410.57" height="16" rx="3" fill="#007b71"/>
+<text x="763.6" y="225" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">2,06 с</text>
+<text x="1038" y="214" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−16,0%</text>
+<text x="38" y="286" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Обновление · 16 событий</text>
+<rect x="343" y="258" width="222.07" height="16" rx="3" fill="#778ba5"/>
+<text x="575.1" y="272" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">1,11 с</text>
+<rect x="343" y="283" width="197.78" height="16" rx="3" fill="#007b71"/>
+<text x="550.8" y="297" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">0,99 с</text>
+<text x="1038" y="286" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−10,9%</text>
+<text x="38" y="358" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Обновление · 116 событий</text>
+<rect x="343" y="330" width="464.04" height="16" rx="3" fill="#778ba5"/>
+<text x="817.0" y="344" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">2,33 с</text>
+<rect x="343" y="355" width="385.94" height="16" rx="3" fill="#007b71"/>
+<text x="738.9" y="369" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">1,93 с</text>
+<text x="1038" y="358" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−16,8%</text>
+<rect x="26" y="393" width="1018.00" height="33" rx="3" fill="#e4edf5"/>
+<text x="38" y="416" text-anchor="start" font-size="17" fill="#1b3249" font-weight="700">Обновление открытого каталога в браузере</text>
+<text x="38" y="474" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Каталог · 5 проектов</text>
+<rect x="343" y="446" width="301.57" height="16" rx="3" fill="#778ba5"/>
+<text x="654.6" y="460" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">1,51 с</text>
+<rect x="343" y="471" width="89.69" height="16" rx="3" fill="#007b71"/>
+<text x="442.7" y="485" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">0,45 с</text>
+<text x="1038" y="474" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−70,3%</text>
+<rect x="32" y="513" width="1006.00" height="1" rx="3" fill="#cbd7e2"/>
+<text x="32" y="545" text-anchor="start" font-size="16" fill="#446078" font-weight="400">Каталог проверен в Chromium по пяти карточкам. Их названия и идентификаторы сверены после каждого обновления.</text>
+</g></svg>

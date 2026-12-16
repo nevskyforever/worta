@@ -2,7 +2,7 @@ import { authenticateReplayGames } from './gameApply'
 import { authenticateReplayProgress } from './progressApply'
 import { authenticateReplayMaps } from './mapApply'
 import { authenticateReplayDocuments } from './documentApply'
-import { readSyncState } from './syncState'
+import { readSyncState, recoveryAtAnchor } from './syncState'
 import { encryptedSyncV3Api, type V3Descriptor } from '@/api/encryptedSyncV3'
 import { decodeBase64Url } from '@/api/base64url'
 import type { NormalUserAuthRuntime } from '@/auth/userAuth'
@@ -27,6 +27,7 @@ export interface ReplaySourceSeedResult {
   readonly projectOpened: false; readonly ready: false; readonly declarationAllowed: false; readonly writerAuthorized: false
 }
 interface SeedPort {
+  combinedRecovery?: boolean
   read(): Promise<ReplaySnapshot>
   readSource(expected: ReplaySnapshot, projectId: string): Promise<{ source: LocalSourceSnapshot; project: NativeLocalProject }>
   commit(expected: ReplaySnapshot, row: LocalProjectRecord, reference: ReplaySourceSeedReference, server: () => Promise<void>): Promise<void>
@@ -167,13 +168,20 @@ export async function seedReplayNoteSource(port: SeedPort, scope: BrowserSyncSco
   const anchor = manifest.anchor
   const server = async () => {
     check()
-    const { registry, mode } = await readSyncState(async send => (await auth.authorized(send)).value, signal, delivery === 'recovery')
+    const combined = delivery === 'recovery' && port.combinedRecovery
+    if (!combined) {
+      const { registry, mode } = await readSyncState(async send => (await auth.authorized(send)).value, signal, delivery === 'recovery')
+      check()
+      if (!replaySame(replayAnchor(registry, mode), anchor)) fail('server_changed')
+    }
+    const cursor = anchor.registry.current_cursor
+    const tail = await auth.authorized(token => {
+      if (combined) return recoveryAtAnchor(token, anchor, cursor, 1, signal)
+      if (delivery === 'recovery') return encryptedSyncV3Api.recoveryRaw(token, cursor, 1, cursor, anchor.transport.cutover_epoch, signal)
+      return encryptedSyncV3Api.pullRaw(token, scope.deviceId, cursor, 1, signal)
+    })
     check()
-    if (!replaySame(replayAnchor(registry, mode), anchor)) fail('server_changed')
-    const tail = await auth.authorized(token => delivery === 'recovery'
-      ? encryptedSyncV3Api.recoveryRaw(token, anchor.registry.current_cursor, 1, anchor.registry.current_cursor, anchor.transport.cutover_epoch, signal)
-      : encryptedSyncV3Api.pullRaw(token, scope.deviceId, anchor.registry.current_cursor, 1, signal)); check()
-    const { page } = prepareReplayPage(tail.value, anchor.registry.current_cursor, scope, anchor)
+    const { page } = prepareReplayPage(tail.value, cursor, scope, anchor)
     if (page.items.length || page.has_more) fail('server_changed')
   }
   const prepared = await lease!.use(async amk => {

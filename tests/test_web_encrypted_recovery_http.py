@@ -4,14 +4,15 @@ import json
 import socket
 import subprocess
 import threading
+from uuid import uuid4
 
 import uvicorn
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import event as sqlalchemy_event, select
+from sqlalchemy import event as sqlalchemy_event, insert, select
 from sqlalchemy.orm import Session
 
-from backend.app.cloud.models import AuthSession, EncryptedObject, SyncDevice, SyncUserState
+from backend.app.cloud.models import AuthSession, CloudProject, EncryptedObject, SyncDevice, SyncUserState
 from backend.app.cloud.tokens import utc_now
 from test_cloud_auth import ROOT, cloud_client, create_user, login, migrated_database
 from test_cloud_encrypted_sync import _device, _enable, _encrypted_request, _event, _headers, _object
@@ -19,10 +20,10 @@ from backend.app.cloud.sync_v3_router import _recovery_budget
 
 _HISTORY = '/api/v3/recovery/encrypted/history'
 _CHALLENGE = 'X-Worta-Recovery-Challenge'
+_STATE = 'X-Worta-Recovery-State'
 
 
 def test_recovery_budget_bounds_rate_and_account_concurrency():
-    from uuid import uuid4
     account, session = uuid4(), uuid4()
     with _recovery_budget(account, session):
         with pytest.raises(HTTPException) as busy:
@@ -123,14 +124,88 @@ def test_recovery_http_challenge_rejects_bad_headers_and_parameters(cloud_client
     assert client.get(_HISTORY, headers=headers, params=params).status_code == 401
 
 
-@pytest.mark.parametrize(('change', 'status'), [('snapshot', 409), ('session', 401)])
-def test_recovery_http_challenge_rechecks_state_after_materialization(cloud_client, change, status):
+def test_recovery_http_combined_state_matches_separate_reads(cloud_client):
+    client, engine = cloud_client
+    create_user(engine)
+    create_user(engine, username='Other', email='other@example.test')
+    token = login(client).json()['access_token']
+    _seed_history(client, token, _event(), _event(entity_id='n2'))
+    _enable(client, login(client, 'Other').json()['access_token'], 'other-project')
+    headers = _headers(token)
+    initial = client.get('/api/v1/cloud/projects/bootstrap?sync_state=1', headers=headers)
+    assert initial.headers[_STATE] == '1'
+    state = initial.json()
+    assert [p['project_id'] for p in state['registry']['projects']] == ['project-1']
+    for since in (0, 1, 2):  # First page, last page and empty tail.
+        params = {'since': since, 'limit': 1, 'expected_cursor': 2, 'expected_epoch': 2}
+        for extra in ({}, {_CHALLENGE: 'f' * 32}):
+            ordinary = client.get(_HISTORY, headers={**headers, **extra}, params=params)
+            combined = client.get(_HISTORY, headers={**headers, **extra, _STATE: '1'}, params=params)
+            assert ordinary.status_code == combined.status_code == 200
+            assert combined.json() == {'state': state, 'page': ordinary.json()}
+            for response in (ordinary, combined):
+                assert response.headers['cache-control'] == 'no-store'
+                vary = {v.strip().lower() for v in response.headers['vary'].split(',')}
+                assert {_STATE.lower(), _CHALLENGE.lower()} <= vary
+
+
+def test_recovery_http_combined_state_rejects_bad_headers_and_parameters(cloud_client):
+    client, engine = cloud_client
+    create_user(engine)
+    token = login(client).json()['access_token']
+    _seed_history(client, token, _event())
+    params = {'since': 0, 'expected_cursor': 1, 'expected_epoch': 2}
+    headers = {**_headers(token), _STATE: '1', _CHALLENGE: 'a' * 32}
+    assert client.get(_HISTORY, headers={_STATE: '1'}, params=params).status_code == 401
+    for malformed in ('', '0', '01', 'true', '1,1', '2'):
+        invalid = client.get(_HISTORY, headers={**headers, _STATE: malformed}, params=params)
+        assert invalid.status_code == 422 and 'state' not in invalid.json()
+    for name in (_STATE, _CHALLENGE):
+        duplicate = [*headers.items(), (name.lower(), headers[name])]
+        assert client.get(_HISTORY, headers=duplicate, params=params).status_code == 422
+    for query in ({**params, 'limit': 101}, {**params, 'sync_state': 1}, [*params.items(), ('since', 0)]):
+        assert client.get(_HISTORY, headers=headers, params=query).status_code == 422
+    for stale in ({'expected_cursor': 2}, {'expected_epoch': 3}, {'since': 2}):
+        response = client.get(_HISTORY, headers=headers, params={**params, **stale})
+        assert response.status_code == 409 and 'page' not in response.json()
+    assert client.post('/api/v1/auth/logout', headers=_headers(token)).status_code == 204
+    assert client.get(_HISTORY, headers=headers, params=params).status_code == 401
+
+
+def test_recovery_http_combined_state_keeps_registry_byte_bound(cloud_client):
+    client, engine = cloud_client
+    user = create_user(engine)
+    token = login(client).json()['access_token']
+    _seed_history(client, token, _event())
+    with Session(engine) as db:
+        db.execute(insert(CloudProject), [
+            {'user_id': user, 'project_id': '🌿' * 508 + f'{i:04d}'} for i in range(1024)
+        ])
+        db.commit()
+    params = {'since': 0, 'expected_cursor': 1, 'expected_epoch': 2}
+    headers = _headers(token)
+    assert client.get(_HISTORY, headers=headers, params=params).status_code == 200
+    response = client.get(_HISTORY, headers={**headers, _STATE: '1'}, params=params)
+    assert response.status_code == 413 and response.json()['detail']['code'] == 'recovery_state_too_large'
+
+
+@pytest.mark.parametrize(('change', 'status', 'with_state'), [
+    ('snapshot', 409, False), ('session', 401, False),
+    ('snapshot', 409, True), ('session', 401, True), ('registry', 409, True),
+])
+def test_recovery_http_challenge_rechecks_state_after_materialization(cloud_client, change, status, with_state):
     client, engine = cloud_client
     user = create_user(engine)
     token = login(client).json()['access_token']
     _seed_history(client, token, _event())
     app_engine = client.app.state.cloud_database.engine
     statements = []
+    retained = []
+
+    def retain_project(_session, instance):
+        # Keep the original ORM identity alive to exercise a stale identity map.
+        if isinstance(instance, CloudProject):
+            retained.append(instance)
 
     def change_during_read(_conn, _cursor, statement, _parameters, context, _many):
         statements.append(statement.strip().upper())
@@ -138,19 +213,29 @@ def test_recovery_http_challenge_rechecks_state_after_materialization(cloud_clie
             with Session(engine) as other:
                 if change == 'snapshot':
                     other.get(SyncUserState, user).cutover_epoch += 1
+                elif change == 'registry':
+                    project = other.get(CloudProject, (user, 'project-1'))
+                    project.bootstrap_state = 'initializing'
+                    project.bootstrap_id = uuid4()
+                    project.bootstrap_device_id = uuid4()
                 else:
                     other.scalar(select(AuthSession).where(AuthSession.user_id == user)).revoked_at = utc_now()
                 other.commit()
 
+    headers = {**_headers(token), _CHALLENGE: '0' * 32}
+    if with_state:
+        headers[_STATE] = '1'
+    sqlalchemy_event.listen(Session, 'loaded_as_persistent', retain_project)
     sqlalchemy_event.listen(app_engine, 'after_cursor_execute', change_during_read)
     try:
-        response = client.get(_HISTORY, headers={**_headers(token), _CHALLENGE: '0' * 32},
+        response = client.get(_HISTORY, headers=headers,
                               params={'since': 0, 'expected_cursor': 1, 'expected_epoch': 2})
     finally:
         sqlalchemy_event.remove(app_engine, 'after_cursor_execute', change_during_read)
+        sqlalchemy_event.remove(Session, 'loaded_as_persistent', retain_project)
     assert statements[:2] == ['SET TRANSACTION READ ONLY', "SET LOCAL STATEMENT_TIMEOUT = '10S'"]
     assert not any(sql.startswith(('INSERT ', 'UPDATE ', 'DELETE ')) for sql in statements)
-    assert response.status_code == status and 'items_sha256' not in response.json()
+    assert response.status_code == status and not {'items_sha256', 'state', 'page'}.intersection(response.json())
 
 
 def test_recovery_http_account_snapshot_and_unchanged_sync_state(cloud_client):
@@ -174,11 +259,15 @@ def test_recovery_http_account_snapshot_and_unchanged_sync_state(cloud_client):
     sqlalchemy_event.listen(app_engine, 'before_cursor_execute', capture)
     try:
         response = client.get(path, headers=headers, params=params)
+        combined = client.get(path, headers={**headers, _STATE: '1'}, params=params)
     finally:
         sqlalchemy_event.remove(app_engine, 'before_cursor_execute', capture)
     assert response.status_code == 200, response.text
+    assert combined.status_code == 200 and combined.json()['page'] == response.json()
     assert statements[0] == 'SET TRANSACTION READ ONLY'
     assert statements[1] == "SET LOCAL STATEMENT_TIMEOUT = '10S'"
+    assert statements.count('SET TRANSACTION READ ONLY') == 2
+    assert statements.count("SET LOCAL STATEMENT_TIMEOUT = '10S'") == 2
     assert not any(statement.startswith(('INSERT ', 'UPDATE ', 'DELETE ')) for statement in statements)
     page = response.json()
     assert response.headers['cache-control'] == 'no-store'

@@ -158,7 +158,11 @@ async function requestV3Pull(token: string, deviceId: string, since: number, lim
   return apiRequest<unknown>(`/api/v3/sync/encrypted/pull?${query}`, { headers: headers(token), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
 }
 
-interface RetainedRecoveryPage { canonicalUserId: string; wires: readonly string[] }
+export interface RetainedRecoveryPage { canonicalUserId: string; wires: readonly string[] }
+export function sameOriginRecovery() {
+  return !import.meta.env.VITE_API_BASE_URL?.trim()
+    || new URL(import.meta.env.VITE_API_BASE_URL, location.href).origin === location.origin
+}
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 
 /** Reconstruct only the prefix covered by this response. The normal V3 wire
@@ -459,7 +463,7 @@ export const encryptedSyncV3Api = {
   },
   /** Account-scoped ciphertext only; this is neither a device capability nor an ACK. */
   async recoveryRaw(token: string, since: number, limit: number, cursor: number, epoch: number, signal?: AbortSignal,
-    retained?: RetainedRecoveryPage): Promise<string> {
+    retained?: RetainedRecoveryPage, checkState?: (state: unknown) => void): Promise<string> {
     if (!safe(since, 0) || !safe(limit, 1) || limit > 100 || !safe(cursor, since) || !safe(epoch, 0)) fail()
     if (retained !== undefined) {
       if (!retained || !Array.isArray(retained.wires) || retained.wires.length !== limit
@@ -474,8 +478,11 @@ export const encryptedSyncV3Api = {
         const requestHeaders = headers(token)
         // Keep the original request for external API origins. Older servers
         // can ignore the header on the same origin, but may reject a preflight.
-        if (retained && (!import.meta.env.VITE_API_BASE_URL?.trim()
-          || new URL(import.meta.env.VITE_API_BASE_URL, location.href).origin === location.origin)) {
+        if (checkState) {
+          if (!sameOriginRecovery()) fail()
+          requestHeaders.set('X-Worta-Recovery-State', '1')
+        }
+        if (retained && sameOriginRecovery()) {
           challenge = hex(crypto.getRandomValues(new Uint8Array(16)))
           requestHeaders.set('X-Worta-Recovery-Challenge', challenge)
         }
@@ -492,6 +499,15 @@ export const encryptedSyncV3Api = {
           else signal?.addEventListener('abort', abort, { once: true })
         })
       }
+    }
+    if (checkState) {
+      signal?.throwIfAborted()
+      if (!exact(value, ['state', 'page'])) return fail()
+      const envelope = value as { state: unknown; page: unknown }
+      if (new TextEncoder().encode(JSON.stringify(envelope.state)).length > 2 * 1024 * 1024)
+        throw new ApiResponseTooLargeError('API response exceeds size limit.')
+      checkState(envelope.state)
+      value = envelope.page
     }
     const fields = ['delivery_version', 'current_cursor', 'cutover_epoch', 'writer_transport_version', 'next_cursor', 'has_more']
     const compact = exact(value, [...fields, 'items_sha256'])

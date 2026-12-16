@@ -45,13 +45,13 @@ function authorization(accessToken: string): Headers {
 
 // Older servers ignore sync_state and return the original registry. The
 // caller validates the response variant before using either part.
-function listBootstraps(accessToken: string, signal: AbortSignal, includeSyncState: true): Promise<unknown>
+function listBootstraps(accessToken: string, signal: AbortSignal, includeSyncState: true, onHeaders?: (headers: Headers) => void): Promise<unknown>
 function listBootstraps(accessToken: string, signal?: AbortSignal): Promise<CloudProjectBootstrapListResponse>
-function listBootstraps(accessToken: string, signal?: AbortSignal, includeSyncState = false) {
+function listBootstraps(accessToken: string, signal?: AbortSignal, includeSyncState = false, onHeaders?: (headers: Headers) => void) {
   const query = includeSyncState ? '?sync_state=1' : ''
   return apiRequest<unknown>('/api/v1/cloud/projects/bootstrap' + query, {
     headers: authorization(accessToken), signal, maxResponseBytes: 2 * 1024 * 1024,
-  })
+  }, onHeaders)
 }
 
 /** Metadata-only C8 API: it receives a project ID in the path and no content. */

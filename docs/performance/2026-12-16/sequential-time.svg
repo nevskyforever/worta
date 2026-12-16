@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1070" height="573" viewBox="0 0 1070 573" role="img" aria-labelledby="t d">
+<title id="t">Сколько занимает одна правка прогресса</title><desc id="d">От ввода до проверки данных на другой стороне при немедленном обновлении проекта. Одинаковый профиль сети для обеих версий. Задержки измерены по HTTPS, синхронизация выполнена на стенде.</desc>
+<rect x="0" y="0" width="1070.00" height="573" rx="18" fill="#f6f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32" y="43" text-anchor="start" font-size="28" fill="#1b3249" font-weight="700">Сколько занимает одна правка прогресса</text>
+<text x="1038" y="42" text-anchor="end" font-size="17" fill="#436079" font-weight="400">worta  /  17.12.2026</text>
+<text x="32" y="76" text-anchor="start" font-size="18" fill="#415b72" font-weight="400">От ввода до проверки данных на другой стороне при немедленном обновлении проекта.</text>
+<rect x="32" y="100" width="21.00" height="12" rx="3" fill="#778ba5"/>
+<text x="62" y="112" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">До</text>
+<rect x="127" y="100" width="21.00" height="12" rx="3" fill="#007b71"/>
+<text x="157" y="112" text-anchor="start" font-size="17" fill="#1b3249" font-weight="400">После</text>
+<text x="245" y="112" text-anchor="start" font-size="17" fill="#46617c" font-weight="400">Медианы пяти замеров на каждую версию</text>
+<text x="1038" y="112" text-anchor="end" font-size="17" fill="#46617c" font-weight="400">Изменение</text>
+<rect x="26" y="133" width="1018.00" height="33" rx="3" fill="#e4edf5"/>
+<text x="38" y="156" text-anchor="start" font-size="17" fill="#1b3249" font-weight="700">Короткая история · 7–16 событий</text>
+<text x="38" y="214" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Desktop → Web</text>
+<rect x="234" y="186" width="327.90" height="16" rx="3" fill="#778ba5"/>
+<text x="571.9" y="200" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">2,59 с</text>
+<rect x="234" y="211" width="299.16" height="16" rx="3" fill="#007b71"/>
+<text x="543.2" y="225" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">2,37 с</text>
+<text x="1038" y="214" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−8,8%</text>
+<text x="38" y="286" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Web → Desktop</text>
+<rect x="234" y="258" width="325.00" height="16" rx="3" fill="#778ba5"/>
+<text x="569.0" y="272" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">2,57 с</text>
+<rect x="234" y="283" width="271.60" height="16" rx="3" fill="#007b71"/>
+<text x="515.6" y="297" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">2,15 с</text>
+<text x="1038" y="286" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−16,4%</text>
+<rect x="26" y="321" width="1018.00" height="33" rx="3" fill="#e4edf5"/>
+<text x="38" y="344" text-anchor="start" font-size="17" fill="#1b3249" font-weight="700">Длинная история · 107–116 событий</text>
+<text x="38" y="402" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Desktop → Web</text>
+<rect x="234" y="374" width="598.00" height="16" rx="3" fill="#778ba5"/>
+<text x="842.0" y="388" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">4,73 с</text>
+<rect x="234" y="399" width="511.80" height="16" rx="3" fill="#007b71"/>
+<text x="755.8" y="413" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">4,05 с</text>
+<text x="1038" y="402" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−14,4%</text>
+<text x="38" y="474" text-anchor="start" font-size="18" fill="#1b3249" font-weight="700">Web → Desktop</text>
+<rect x="234" y="446" width="560.90" height="16" rx="3" fill="#778ba5"/>
+<text x="804.9" y="460" text-anchor="start" font-size="17" fill="#41566d" font-weight="700">4,43 с</text>
+<rect x="234" y="471" width="491.96" height="16" rx="3" fill="#007b71"/>
+<text x="736.0" y="485" text-anchor="start" font-size="17" fill="#007b71" font-weight="700">3,89 с</text>
+<text x="1038" y="474" text-anchor="end" font-size="22" fill="#007b71" font-weight="700">−12,3%</text>
+<rect x="32" y="513" width="1006.00" height="1" rx="3" fill="#cbd7e2"/>
+<text x="32" y="545" text-anchor="start" font-size="16" fill="#446078" font-weight="400">Одинаковый профиль сети для обеих версий. Задержки измерены по HTTPS, синхронизация выполнена на стенде.</text>
+</g></svg>

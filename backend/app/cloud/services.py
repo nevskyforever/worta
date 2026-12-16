@@ -197,6 +197,9 @@ class CloudProjectService:
                    AuthSession.admin_mode.is_(False), AuthSession.revoked_at.is_(None),
                    AuthSession.expires_at > utc_now())
             .order_by(CloudProject.created_at, CloudProject.project_id)
+            # Recovery may compare two reads within one session, including
+            # changes to a bootstrap that do not advance the event cursor.
+            .execution_options(populate_existing=True)
         ).all()
         if not rows:
             raise CloudProjectBootstrapError('invalid_token', 'Invalid authentication token.', 401)

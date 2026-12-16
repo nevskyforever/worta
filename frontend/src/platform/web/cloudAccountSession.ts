@@ -14,7 +14,7 @@ import { cloudNotifications, notificationStatus } from '@/cloud/notificationHist
 import type { GameNotifications } from '@/types/game'
 import { browserAuthApi } from '@/api/userAuth'
 import { deviceTrust, forgetDevice } from './deviceTrust'
-import { ONLINE_EVENT_LIMIT } from './cloudRead'
+import { ONLINE_EVENT_LIMIT, type HistoryHints } from './cloudRead'
 import { createGameProfile, accountAction, inventoryTrade, missedWritingDay, spendSkill } from './onlineGame'
 import { frameGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
 import { encryptAccountObject } from '@/crypto/accountObjectCrypto'
@@ -106,6 +106,7 @@ export class BrowserCloudAccountSession {
   private controller: AbortController | null = null
   private opening: Promise<void> | null = null
   private generation = 0
+  private readonly historyHints: HistoryHints = {}
   private everUnlocked = false
   private disposed = false
   private legalStatus: LegalDocumentStatus | null = null
@@ -192,11 +193,12 @@ export class BrowserCloudAccountSession {
     })
   }
 
-  async readCatalogProjects(projectIds: readonly string[], signal: AbortSignal) {
+  async readCatalogProjects(projectIds: readonly string[], signal: AbortSignal,
+    delivery: 'recovery' | 'cached-recovery' = 'cached-recovery') {
     const operation = this.unlockedSync(signal)
     return this.journal.run('sync', 'load', () => readBrowserCatalog({
       auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
-      projectIds: [...projectIds], signal: operation.signal,
+      projectIds: [...projectIds], signal: operation.signal, cacheTransport: delivery === 'cached-recovery', hints: this.historyHints,
       current: () => !this.disposed && operation.lease.isCurrent(),
     }))
   }
@@ -210,6 +212,7 @@ export class BrowserCloudAccountSession {
     const active = AbortSignal.any([signal, this.controller.signal])
     return this.journal.run('sync', 'load', () => readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, stageBalance, proposedName,
       delivery: delivery === 'cached-recovery' ? 'recovery' : delivery, cacheTransport: delivery === 'cached-recovery',
+      hints: this.historyHints,
       signal: active,
       current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) }))
   }
@@ -994,6 +997,11 @@ export class BrowserCloudAccountSession {
         return header.operation === 'append' && !!entry && entry.new_total === symbolTotal(action.total, entry.unit)
       })
     } finally { await replay.close() }
+    // Overlap this independent read with receipt verification. Settle either
+    // outcome immediately, even when the history read fails before we await it.
+    const preferences = pending === null && !('remove' in action)
+      ? this.preferences(operation.signal).then(p => ({ start: p.values.start_day_time }), error => ({ error }))
+      : undefined
     const eventId = pending ?? await withReceivedBrowserAccountHistory({
       auth: this.auth, lease: operation.lease, scope: operation.scope, delivery: 'recovery', signal: operation.signal, current,
     }, async (storage, snapshot) => {
@@ -1001,7 +1009,10 @@ export class BrowserCloudAccountSession {
         throw new BrowserCloudReadError('unsupported_history')
       const row = snapshot.rows.find(value => value.event_id === parentId && value.state === 'progress_proven')
       if (!row) throw new BrowserCloudReadError('unsupported_history')
-      const start = 'remove' in action ? undefined : (await this.preferences(operation.signal)).values.start_day_time
+      const settings = await preferences
+      operation.check()
+      if (settings && 'error' in settings) throw settings.error
+      const start = settings?.start
       const event = await operation.lease.use(async amk => {
         const inventory = progressPreparationInventory(snapshot)
         const prepared = await prepareProgressEvent(operation.scope, row, inventory, amk, current)
@@ -1289,6 +1300,7 @@ export class BrowserCloudAccountSession {
   }
 
   private async revoke(clearIdentity: boolean): Promise<void> {
+    this.historyHints.last = undefined
     this.clearPendingCreate()
     this.journal = new Diagnostics(new BrowserDiagnostics())
     this.generation += 1

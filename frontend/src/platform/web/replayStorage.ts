@@ -33,7 +33,7 @@ import { composeReplayMetadata, composeReplayOrderedContent, type ReplayMetadata
 import { seedReplayNoteSource, type ReplaySourceSeedResult } from './replaySourceSeed'
 import { prepareBrowserRemoteProjectImport } from './projectBindings'
 import { BrowserLocalAuthority } from './localAuthority'
-import { readSyncState } from './syncState'
+import { readSyncState, recoveryAtAnchor } from './syncState'
 import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import type { LocalProjectRecord } from './localAuthorityRecords'
 import { BrowserPersistenceError, persistenceError, runBrowserTransaction } from './persistence'
@@ -157,7 +157,8 @@ class BrowserReplayStorage {
   private readonly active = new Set<IDBTransaction>()
   private readonly cancel = () => { void this.close() }
   constructor(private readonly db: IDBDatabase, private readonly scope: BrowserSyncScope, private readonly signal: AbortSignal,
-    private readonly current: () => boolean, private readonly release: () => void, private readonly flight: () => Promise<unknown>, private readonly cleanup: () => void) {
+    private readonly current: () => boolean, private readonly release: () => void, private readonly flight: () => Promise<unknown>, private readonly cleanup: () => void,
+    private readonly combinedRecovery: boolean) {
     signal.addEventListener('abort', this.cancel, { once: true })
     db.onversionchange = this.cancel
     db.onclose = this.cancel
@@ -480,7 +481,7 @@ class BrowserReplayStorage {
     keys: RuntimeKeyContext, delivery: 'ordinary' | 'recovery' = 'ordinary'): Promise<ReplaySourceSeedResult> {
     const stop = () => { void this.close() }
     const unAuth = auth.onInvalidated(stop), unKey = keys.onInvalidated(stop)
-    return seedReplayNoteSource({ read: () => this.read(), readSource: async (expected, projectId) => {
+    return seedReplayNoteSource({ combinedRecovery: this.combinedRecovery, read: () => this.read(), readSource: async (expected, projectId) => {
       const transaction: BrowserSyncTransaction = (scope, _stores, mode, schedule) => {
         if (!replaySame(scope, this.scope) || mode !== 'readonly') fail()
         return this.run(mode, (tx, result, abort) => this.load(tx, before => {
@@ -813,14 +814,17 @@ class BrowserReplayStorage {
       || lease.canonicalUserId !== context.userId || lease.authEpoch !== context.authEpoch || !current())throw new BrowserPersistenceError('closed')
     const server=async()=>{
       if(!current())throw new BrowserPersistenceError('closed')
-      const serverAnchor = await this.serverAnchor(auth, true)
-      if(!replaySame(serverAnchor,manifest.anchor))throw new BrowserPersistenceError('stale_authority')
+      if (!this.combinedRecovery && !replaySame(await this.serverAnchor(auth, true), manifest.anchor))
+        throw new BrowserPersistenceError('stale_authority')
       let since=0,more=true
       while(more){
         const limit = Math.min(REPLAY_LIMITS.page, expected.rows.length - since)
         const retained = retainedProgressPage(expected.rows, since, limit, this.scope.canonicalUserId)
-        const raw = await auth.authorized(token => encryptedSyncV3Api.recoveryRaw(token, since, limit,
-          manifest.anchor.registry.current_cursor, manifest.anchor.transport.cutover_epoch, this.signal, retained))
+        const raw = await auth.authorized(token => this.combinedRecovery && since === 0
+          ? recoveryAtAnchor(token, manifest.anchor, since, limit, this.signal, retained)
+          : encryptedSyncV3Api.recoveryRaw(token, since, limit,
+            manifest.anchor.registry.current_cursor, manifest.anchor.transport.cutover_epoch, this.signal, retained))
+        this.check()
         const page=prepareReplayPage(raw.value,since,this.scope,manifest.anchor).page
         if(page.items.some((value,index)=>!expected.rows[since+index]||!replaySame(value,JSON.parse(expected.rows[since+index]!.wire_item))))throw new BrowserPersistenceError('stale_authority')
         if(page.has_more&&page.next_cursor<=since)throw new BrowserPersistenceError('stale_authority')
@@ -1035,7 +1039,7 @@ class BrowserReplayStorage {
 
 export type ReplayStorage = Pick<BrowserReplayStorage, 'authenticateGames' | 'authenticateProgress' | 'authenticateMaps' | 'authenticateDocuments' | 'applyDocumentGenesis' | 'importRecoveryProject' | 'recoverV10' | 'start' | 'read' | 'stageRecoveryExtension' | 'commitPage' | 'finish' | 'close' | 'applyMetadata' | 'applyStructure' | 'seedNoteSource' | 'applyInitialNotes' | 'applyContentUpdate' | 'applyOrderedContentUpdate' | 'inspectNoteReaderReadiness'|'contentAuthorOwner'|'receiveContentAuthorEcho'|'publishProgress'|'retryProgress'|'publishMaterial'|'publishStage'>
 
-export async function openBrowserReplayStorage(input: BrowserSyncScope, signal: AbortSignal, current: () => boolean): Promise<ReplayStorage> {
+export async function openBrowserReplayStorage(input: BrowserSyncScope, signal: AbortSignal, current: () => boolean, combinedRecovery = false): Promise<ReplayStorage> {
   const scope = snapshotBrowserSyncScope(input)
   if (![scope.accountId, scope.canonicalUserId, scope.deviceId].every(replayUuid)) throw new BrowserPersistenceError('account_mismatch')
   if (signal.aborted || !current()) throw new BrowserPersistenceError('closed')
@@ -1053,7 +1057,7 @@ export async function openBrowserReplayStorage(input: BrowserSyncScope, signal: 
     if (controller.signal.aborted || !current()) { db.close(); throw new BrowserPersistenceError('closed') }
     let release!: () => void
     const held = new Promise<void>(yes => { release = yes })
-    store = new BrowserReplayStorage(db, scope, controller.signal, current, release, () => flight, cleanup)
+    store = new BrowserReplayStorage(db, scope, controller.signal, current, release, () => flight, cleanup, combinedRecovery)
     resolve(store)
     await held
   }) } catch (error) { cleanup(); throw persistenceError(error) }

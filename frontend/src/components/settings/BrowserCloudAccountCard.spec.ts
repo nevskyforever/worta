@@ -4,6 +4,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useLocaleStore } from '@/stores/locale'
 import { CryptoError } from '@/crypto'
+import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
+import { BrowserCloudReadError } from '@/platform/web/cloudRead'
 
 const fixture = vi.hoisted(() => ({
   status: 'logged_out' as 'logged_out' | 'legal_required' | 'authenticated' | 'unlocked' | 'locked',
@@ -196,6 +198,49 @@ it('reports incorrect credentials instead of session expiry when signing in by e
   expect(wrapper.text()).toContain('Неверный логин, адрес электронной почты или пароль.')
   expect(wrapper.text()).not.toContain('Сеанс аккаунта истёк')
   wrapper.unmount()
+})
+
+it('refreshes all tiles with one live read, never with a cached retry, and inspects just one project on demand', async () => {
+  const ids = ['one', 'two']
+  const card = (name: string) => ({ projectId: 'one', metadata: { name, unit: 'symbols', status: 'активен', goal: 100 } })
+  const batch = vi.fn()
+    .mockResolvedValueOnce(new Map([['one', card('Before')]]))
+    .mockResolvedValueOnce(new Map([['one', card('After')]]))
+    .mockRejectedValueOnce(new BrowserCloudReadError('invalid_encrypted_history'))
+  const single = vi.fn().mockResolvedValue(card('Inspected'))
+  let resolveMode!: (mode: number) => void
+  const mode = new Promise<number>(resolve => { resolveMode = resolve })
+  const session = {
+    status: 'unlocked', cloudSyncMode: () => mode, projectPauses: async () => [],
+    listCloudProjects: async () => ({cloud_project_ids: [...ids], cloud_project_count: ids.length, max_cloud_projects: 8}),
+    readCloudProject: single, readCatalogProjects: batch,
+  } as unknown as BrowserCloudAccountSession
+  const view = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'project' }, global: { plugins: [createPinia()] },
+  })
+  try {
+    await flushPromises()
+    expect(batch).toHaveBeenCalledWith(ids, expect.any(AbortSignal), 'cached-recovery')
+    await view.vm.refreshSection()
+    await flushPromises()
+    expect(batch).toHaveBeenCalledTimes(2)
+    expect(batch).toHaveBeenLastCalledWith(ids, expect.any(AbortSignal), 'recovery')
+    expect(single).not.toHaveBeenCalled()
+    expect(view.vm.accountProjects).toMatchObject([
+      { name: 'After', status: 'active' }, { name: null, status: 'blocked', error: 'project_not_authorized' },
+    ])
+    await view.vm.refreshSection()
+    await flushPromises()
+    resolveMode(3)
+    await flushPromises()
+    expect(batch).toHaveBeenCalledTimes(3)
+    expect(view.vm.accountProjects).toMatchObject(ids.map(() => ({
+      name: null, status: 'blocked', error: 'invalid_encrypted_history',
+    })))
+    await view.vm.inspectProject('one')
+    expect(single).toHaveBeenCalledExactlyOnceWith('one', expect.any(AbortSignal), 'recovery')
+    expect(view.vm.accountProjects?.[0]?.name).toBe('Inspected')
+  } finally { view.unmount() }
 })
 
 it('starts with compact phone cards and remembers large covers without resetting search', async () => {

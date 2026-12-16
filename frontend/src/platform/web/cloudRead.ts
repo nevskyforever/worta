@@ -74,6 +74,13 @@ export interface BrowserCloudProjectRead {
 }
 function fail(code: string): never { throw new BrowserCloudReadError(code) }
 
+// Only ciphertext and its public wire descriptors live across reads in this
+// unlocked tab. A hint alone must never satisfy a network read.
+export interface HistoryHints {
+  last?: { scope: string; pages: Map<number, string[]> }
+}
+const MAX_HINT_BYTES = 4 * 1024 * 1024
+
 /** Explicit read-only Metadata view, not sync apply/replay or capability evidence.
  * Reads the entire bounded account feed from zero. Unsupported families stop the
  * whole request; nothing is skipped, persisted, ACKed or declared. */
@@ -82,6 +89,7 @@ type ReadInput = {
   auth: NormalUserAuthRuntime; lease: AuthoritativeKeyContextLease; deviceId: string
   projectId: string | null; signal: AbortSignal; current: () => boolean
   cacheTransport?: boolean
+  hints?: HistoryHints
   delivery?: 'recovery'
   stageBalance?: boolean
   proposedName?: { name: string; exceptId?: string }
@@ -100,14 +108,14 @@ export async function readDesktopNotificationFeed(input: Pick<ReadInput, 'auth' 
   return { notifications: view.notifications }
 }
 
-type CatalogInput = Omit<ReadInput, 'projectId' | 'stageBalance' | 'proposedName' | 'delivery' | 'cacheTransport'>
+type CatalogInput = Omit<ReadInput, 'projectId' | 'stageBalance' | 'proposedName' | 'delivery'>
   & { projectIds: readonly string[] }
 type CatalogViews = Map<string, BrowserCloudProjectRead | BrowserCloudReadError>
 
 // The history is account-wide. Decrypt it only once for a single catalog
 // render. No projection survives here for a subsequent refresh or write.
 export function readBrowserCatalog(input: CatalogInput): Promise<CatalogViews> {
-  return readVerifiedHistory({ ...input, projectId: null, delivery: 'recovery', cacheTransport: true }, false, input.projectIds)
+  return readVerifiedHistory({ ...input, projectId: null, delivery: 'recovery', cacheTransport: input.cacheTransport ?? true }, false, input.projectIds)
 }
 
 function readVerifiedHistory(input: ReadInput, notificationOnly: boolean): Promise<BrowserCloudProjectRead | EmptyCatalogRead>
@@ -150,7 +158,13 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       return row
     }
     if (batch) {
-      if (!batch.some(id => bindings.get(id)?.state === 'active')) fail('project_not_authorized')
+      if (!batch.some(id => bindings.get(id)?.state === 'active')) {
+        if (input.cacheTransport || !batch.length) fail('project_not_authorized')
+        // A live refresh replaces individual reads. Preserve each rejection
+        // without requesting ciphertext when no listed project is eligible.
+        return new Map(batch.map(id => [id, new BrowserCloudReadError(
+          bindings.has(id) ? 'project_bootstrap_not_active' : 'project_not_authorized')]))
+      }
     } else if (projectId !== null) select(projectId)
     else if (registry.projects.length || !input.delivery) fail('project_not_authorized')
     // Bound memory and full-account history work before fetching ciphertext.
@@ -179,16 +193,35 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     const histories = new Map<string, ProjectMetadataEvent[]>()
     const ids = new Set<string>()
     let game: OnlineGame | undefined
-    let cursor = 0, bytes = 0
+    const hintScope = JSON.stringify([context.userId, context.authEpoch, deviceId, lease.keyContextId,
+      lease.keyEpoch, mode.cutover_epoch])
+    const hints = input.delivery === 'recovery' ? input.hints : undefined
+    const previous = hints?.last?.scope === hintScope ? hints.last.pages : undefined
+    const pages = new Map<number, string[]>()
+    let cursor = 0, bytes = 0, hintBytes = 0
     await lease.use(async amk => {
       let more = true
       while (more) {
-        const fetchPage = () => request(token => encryptedSyncV3Api.recoveryRaw(token, cursor, 100,
-          registry.current_cursor, mode.cutover_epoch, signal))
-        const page = input.delivery === 'recovery'
-          ? parseV3Pull(JSON.parse(await (input.cacheTransport
+        const recover = async () => {
+          const count = Math.min(100, registry.current_cursor - cursor)
+          const wires = previous?.get(cursor)
+          // A new suffix needs the original full response. A complete retained
+          // range can be checked against a fresh server challenge instead.
+          const retained = count > 0 && wires?.length === count ? { canonicalUserId: context.userId, wires } : undefined
+          const fetchPage = () => request(token => encryptedSyncV3Api.recoveryRaw(token, cursor, retained ? count : 100,
+            registry.current_cursor, mode.cutover_epoch, signal, retained))
+          const raw = await (input.cacheTransport
             ? cachedTransport(amk, ['history', context.userId, mode.cutover_epoch, registry.current_cursor, cursor, 100], signal, fetchPage)
-            : fetchPage())), cursor, 100)
+            : fetchPage())
+          const wire = JSON.parse(raw)
+          const value = parseV3Pull(wire, cursor, 100)
+          if (hints && count > 0 && value.items.length === count && raw.length <= MAX_HINT_BYTES - hintBytes) {
+            hintBytes += new TextEncoder().encode(raw).length
+            if (hintBytes <= MAX_HINT_BYTES) pages.set(cursor, wire.items.map((item: unknown) => JSON.stringify(item)))
+          }
+          return value
+        }
+        const page = input.delivery === 'recovery' ? await recover()
           : await request(token => encryptedSyncV3Api.pull(token, deviceId, cursor, 100, signal))
         check()
         try {
@@ -365,6 +398,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
     check()
+    if (hints) hints.last = { scope: hintScope, pages }
     if (!batch && projectId === null) {
       return { projectId, ...(game ? {game} : {}), catalog: readCatalog(catalogEvents, histories), cursor, catalogEpoch: mode.cutover_epoch, linearAccount: true }
     }
@@ -455,6 +489,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     return views
   } catch (error) {
     check()
+    if (input.hints) input.hints.last = undefined
     // A malformed response must never make the next online retry sticky.
     if (input.cacheTransport && !(error instanceof ApiError)
       && !(error instanceof BrowserCloudReadError && ['duplicate_project_name', 'server_changed', 'connection_failed'].includes(error.code)))

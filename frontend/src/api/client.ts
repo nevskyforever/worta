@@ -185,7 +185,7 @@ async function requestAndRead<T>(
   }
 }
 
-export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}, onHeaders?: (headers: Headers) => void): Promise<T> {
   const {
     body: jsonBody,
     rawBody,
@@ -209,6 +209,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   return requestAndRead(path, { ...requestOptions, headers, body }, async response => {
     if (!response.ok) throw await errorFromResponse(response)
+    onHeaders?.(response.headers)
     if (response.status === 204) return undefined as T
     if (maxResponseBytes !== undefined) return await readResponseBody(() => boundedJson(response, maxResponseBytes)) as T
     return (await readResponseBody(() => response.json())) as T
