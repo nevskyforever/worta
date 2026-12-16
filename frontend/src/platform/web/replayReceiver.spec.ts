@@ -11,7 +11,7 @@ import { generateAccountMasterKey } from '@/crypto'
 import { sealProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
 import type { BrowserReceivedInboxRecord } from './syncDurability'
-import { replayAnchor, validateReplayManifest, type ReplayAnchor } from './replayRecords'
+import { prepareReplayPage, replayAnchor, validateReplayManifest, type ReplayAnchor } from './replayRecords'
 import type { ReplaySnapshot, ReplayStorage, openBrowserReplayStorage } from './replayStorage'
 import { receiveBrowserAccountHistory } from './replayReceiver'
 
@@ -78,6 +78,17 @@ beforeEach(async () => {
 })
 
 describe('Online-Only ciphertext receiver, without apply proofs', () => {
+  it('counts decoded ciphertext bytes across Base64URL tail lengths and preserves the original wire', () => {
+    const items = structuredClone(rows) as { object: { ciphertext: string } }[]
+    items.forEach((item, index) => {
+      item.object.ciphertext = encodeBase64Url(new Uint8Array(16 + index).fill(42))
+    })
+    const raw = wirePage(items, 3, false)
+    expect(prepareReplayPage(raw, 0, scope, anchor)).toEqual({ page: JSON.parse(raw), bytes: 16 + 17 + 18 })
+    expect(prepareReplayPage(wirePage([], 3, false), 3, scope, anchor).bytes).toBe(0)
+    items[1]!.object.ciphertext += '='
+    expect(() => prepareReplayPage(wirePage(items, 3, false), 0, scope, anchor)).toThrow()
+  })
   it('uses the explicit recovery delivery with the pinned snapshot and no ordinary pull', async () => {
     const recovery = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async (_token, since, limit, cursor, epoch) => {
       expect(cursor).toBe(3); expect(epoch).toBe(2)

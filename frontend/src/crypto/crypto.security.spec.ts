@@ -62,6 +62,31 @@ describe('C12 object encryption authentication contract', () => {
     await expectCryptoError(() => decryptObjectBytes(amk, context, { ...envelope, aad_version: 2 } as never), 'unsupported_version')
   })
 
+  it('binds HKDF and AAD to one snapshot of the identity', async () => {
+    const amk = await generateAccountMasterKey()
+    let reads = 0
+    const changing = { ...context, get entityId() { return ++reads === 1 ? context.entityId : 'changed' } }
+    const plaintext = text.encode('same identity')
+    const envelope = await encryptObjectBytes(amk, changing, plaintext)
+    expect(reads).toBe(1)
+    expect(await decryptObjectBytes(amk, context, envelope)).toEqual(plaintext)
+    await expectCryptoError(() => decryptObjectBytes(amk, changing, envelope), 'decrypt_failed')
+  })
+
+  it('clears the derived key even if nonce generation fails', async () => {
+    const amk = await generateAccountMasterKey()
+    const erase = vi.spyOn(sodium, 'memzero')
+    const random = vi.spyOn(sodium, 'randombytes_buf').mockImplementationOnce(() => { throw new Error() })
+    try {
+      await expectCryptoError(() => encryptObjectBytes(amk, context, text.encode('test')), 'runtime_unavailable')
+      expect(erase).toHaveBeenCalledTimes(1)
+      expect(erase.mock.calls[0]![0]).toEqual(new Uint8Array(32))
+    } finally {
+      random.mockRestore()
+      erase.mockRestore()
+    }
+  })
+
   it('binds all canonical identity fields in both HKDF and AEAD', async () => {
     const amk = await generateAccountMasterKey()
     const envelope = await encryptObjectBytes(amk, context, text.encode('bound object'))

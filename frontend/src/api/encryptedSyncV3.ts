@@ -71,7 +71,6 @@ export function parseV3Pull(value: unknown, since: number, limit: number): V3Pul
     if (object.crypto_version !== (account ? 2 : 1) || object.aad_version !== (account ? 2 : 1) || typeof object.nonce !== 'string' || typeof object.ciphertext !== 'string') fail()
     const nonce = decodeBase64Url(object.nonce, { expectedLength: 24 })
     const ciphertext = decodeBase64Url(object.ciphertext, { minimumLength: 16, maximumLength: MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES })
-    if (encodeBase64Url(nonce) !== object.nonce || encodeBase64Url(ciphertext) !== object.ciphertext) fail()
     total += ciphertext.length
     if (total > MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES) fail()
     ids.add(e.event_id); previous = e.server_sequence

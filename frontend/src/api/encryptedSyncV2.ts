@@ -1,4 +1,4 @@
-import { decodeBase64Url, encodeBase64Url } from './base64url'
+import { decodeBase64Url } from './base64url'
 import { ApiError, apiRequest } from './client'
 import { MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES } from './encryptedSync'
 import { parseSyncTimestamp } from '@/cloud/syncTimestamp'
@@ -55,8 +55,8 @@ export function validateV2PushItem(item: unknown): ValidatedV2PushItem {
   if (e.deleted_at!==null && typeof e.deleted_at!=='string') fail()
   try { parseSyncTimestamp(e.updated_at); if(e.deleted_at!==null)parseSyncTimestamp(e.deleted_at) } catch { fail() }
   const o=value.object; if (o.crypto_version!==1 || o.aad_version!==1) fail()
-  const nonce=decodeBase64Url(o.nonce,{expectedLength:24}); const ciphertext=decodeBase64Url(o.ciphertext,{minimumLength:16,maximumLength:MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES})
-  if (encodeBase64Url(nonce)!==o.nonce || encodeBase64Url(ciphertext)!==o.ciphertext) fail()
+  decodeBase64Url(o.nonce,{expectedLength:24})
+  const ciphertext=decodeBase64Url(o.ciphertext,{minimumLength:16,maximumLength:MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES})
   return { eventId, ciphertextBytes:ciphertext.byteLength }
 }
 export function encodeV2Push(request: V2PushRequest): string {
@@ -99,7 +99,6 @@ export function parseV2PullResponse(value: unknown, since:number, limit:number):
     if(object.crypto_version!==1||object.aad_version!==1)fail()
     const nonce=decodeBase64Url(object.nonce,{expectedLength:24})
     const ciphertext=decodeBase64Url(object.ciphertext,{minimumLength:16,maximumLength:MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES})
-    if(encodeBase64Url(nonce)!==object.nonce||encodeBase64Url(ciphertext)!==object.ciphertext)fail()
     aggregate+=ciphertext.byteLength;if(aggregate>MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES)fail()
     ids.add(event.event_id);sequences.add(sequence);previous=sequence
     return {event,object:{crypto_version:1,aad_version:1,nonce,ciphertext}}

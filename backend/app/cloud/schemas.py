@@ -13,31 +13,40 @@ from .passwords import MAX_PASSWORD_LENGTH
 
 
 _BASE64URL_RE = re.compile(r'^[A-Za-z0-9_-]*$')
+_BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES = 8_388_624
 MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES = 16_777_216
 MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES = 33_554_432
 SYNC_MAX_WIRE_INTEGER = 9_007_199_254_740_991  # JavaScript Number.MAX_SAFE_INTEGER
 
 
+def canonical_base64url_length(value: str, *, expected_length: int | None = None,
+                               minimum_length: int | None = None,
+                               maximum_length: int | None = None) -> int:
+    """Validate unpadded Base64URL and count decoded bytes without copying the payload."""
+    if not isinstance(value, str) or not _BASE64URL_RE.fullmatch(value) or len(value) % 4 == 1:
+        raise ValueError('Invalid binary encoding.')
+    # Each symbol carries six bits. A final group of two or three symbols
+    # must leave its low four or two unused bits zero for a canonical encoding.
+    byte_count, unused_bits = divmod(len(value) * 6, 8)
+    if unused_bits and _BASE64URL_ALPHABET.index(value[-1]) & ((1 << unused_bits) - 1):
+        raise ValueError('Invalid binary encoding.')
+    if expected_length is not None and byte_count != expected_length:
+        raise ValueError('Invalid binary encoding.')
+    if minimum_length is not None and byte_count < minimum_length:
+        raise ValueError('Invalid binary encoding.')
+    if maximum_length is not None and byte_count > maximum_length:
+        raise ValueError('Invalid binary encoding.')
+    return byte_count
+
+
 def decode_canonical_base64url(value: str, *, expected_length: int | None = None,
                                minimum_length: int | None = None,
                                maximum_length: int | None = None) -> bytes:
     """Decode only canonical, unpadded Base64URL binary wire values."""
-    if not isinstance(value, str) or not _BASE64URL_RE.fullmatch(value) or len(value) % 4 == 1:
-        raise ValueError('Invalid binary encoding.')
-    try:
-        decoded = base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
-    except (ValueError, UnicodeEncodeError) as error:
-        raise ValueError('Invalid binary encoding.') from error
-    if base64.urlsafe_b64encode(decoded).decode('ascii').rstrip('=') != value:
-        raise ValueError('Invalid binary encoding.')
-    if expected_length is not None and len(decoded) != expected_length:
-        raise ValueError('Invalid binary encoding.')
-    if minimum_length is not None and len(decoded) < minimum_length:
-        raise ValueError('Invalid binary encoding.')
-    if maximum_length is not None and len(decoded) > maximum_length:
-        raise ValueError('Invalid binary encoding.')
-    return decoded
+    canonical_base64url_length(value, expected_length=expected_length, minimum_length=minimum_length,
+                               maximum_length=maximum_length)
+    return base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
 
 
 def encode_canonical_base64url(value: bytes) -> str:
@@ -49,7 +58,7 @@ def _validate_binary(*, expected_length: int | None = None,
                      minimum_length: int | None = None,
                      maximum_length: int | None = None):
     def validator(value: str) -> str:
-        decode_canonical_base64url(value, expected_length=expected_length, minimum_length=minimum_length,
+        canonical_base64url_length(value, expected_length=expected_length, minimum_length=minimum_length,
                                    maximum_length=maximum_length)
         return value
     return validator

@@ -15,7 +15,7 @@ from test_cloud_auth import migrated_database
 from backend.app.cloud.models import EncryptedObject, UserCrypto
 from backend.app.cloud.schemas import (CurrentUserCryptoResponse, ObjectEnvelopeDto, PasswordWrappedAmkDto,
                                        RecoveryWrappedAmkDto,
-                                       decode_canonical_base64url)
+                                       canonical_base64url_length, decode_canonical_base64url)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +37,37 @@ def password_dto() -> dict[str, object]:
         'kdf': {'kdf_version': 1, 'algorithm': 'argon2id13', 'salt': b64(b'a' * 16), 'opslimit': 2, 'memlimit': 67_108_864},
         'nonce': b64(b'b' * 24), 'ciphertext': b64(b'c' * 48),
     }
+
+
+@pytest.mark.parametrize('size', (16, 17, 18))
+def test_base64url_length_and_decoding_agree_with_canonical_roundtrip_for_every_tail(size):
+    prefix = b64(bytes(range(size)))[:-1]
+    envelope = dict(crypto_version=1, aad_version=1, nonce=b64(bytes(24)))
+    for symbol in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_':
+        value = prefix + symbol
+        decoded = base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
+        if b64(decoded) == value:
+            assert canonical_base64url_length(value, expected_length=size) == len(decoded)
+            assert decode_canonical_base64url(value) == decoded
+            assert ObjectEnvelopeDto(**envelope, ciphertext=value).ciphertext == value
+        else:
+            with pytest.raises(ValueError):
+                canonical_base64url_length(value)
+            with pytest.raises(ValueError):
+                decode_canonical_base64url(value)
+            with pytest.raises(ValidationError):
+                ObjectEnvelopeDto(**envelope, ciphertext=value)
+
+
+@pytest.mark.parametrize('tail', ('A', 'AA=', 'AA==', '+w', '/w', ' A', 'AA\n', 'АА', 'A\x00'))
+def test_base64url_rejects_malformed_ciphertext_without_decoding(tail):
+    value = 'A' * 24 + tail
+    with pytest.raises(ValueError):
+        canonical_base64url_length(value)
+    with pytest.raises(ValueError):
+        decode_canonical_base64url(value)
+    with pytest.raises(ValidationError):
+        ObjectEnvelopeDto(crypto_version=1, aad_version=1, nonce=b64(bytes(24)), ciphertext=value)
 
 
 def test_c13_wire_dtos_accept_only_canonical_base64url_and_c11_shapes():

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="751" viewBox="0 0 1060 751" role="img" aria-labelledby="title">
+<title id="title">Сколько времени заняли операции</title>
+<rect width="1060" height="751" rx="18" fill="#f7f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32" y="44" font-size="29" fill="#192e43" font-weight="bold" text-anchor="start">Сколько времени заняли операции</text>
+<text x="32" y="75" font-size="17" fill="#4f6274" font-weight="normal" text-anchor="start">Медиана в миллисекундах. Короче полоса — меньше времени.</text>
+<text x="1027" y="43" font-size="17" fill="#40546b" font-weight="bold" text-anchor="end">worta    /    16.12.2026</text>
+<rect x="32" y="100" width="18" height="11" rx="2" fill="#7888a1"/>
+<text x="59" y="112" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">До изменений</text>
+<rect x="204" y="100" width="18" height="11" rx="2" fill="#00756d"/>
+<text x="231" y="112" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">После</text>
+<text x="804" y="112" font-size="16" fill="#53687e" font-weight="bold" text-anchor="end">До, мс</text>
+<text x="914" y="112" font-size="16" fill="#00756d" font-weight="bold" text-anchor="end">После, мс</text>
+<text x="1028" y="112" font-size="16" fill="#53687e" font-weight="bold" text-anchor="end">Разница</text>
+<rect x="32" y="130" width="996" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="161" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Проект в Desktop</text>
+<text x="32" y="185" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">30 этапов, 3 000 записей</text>
+<rect x="349" y="151" width="205.88" height="14" rx="2" fill="#7888a1"/>
+<rect x="349" y="171" width="70.33" height="14" rx="2" fill="#00756d"/>
+<text x="804" y="175" font-size="20" fill="#40546b" font-weight="normal" text-anchor="end">37,10</text>
+<text x="914" y="175" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">12,67</text>
+<text x="1028" y="175" font-size="19" fill="#00756d" font-weight="bold" text-anchor="end">−65,8%</text>
+<rect x="32" y="206" width="996" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="237" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Подготовка к отправке</text>
+<text x="32" y="261" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">100 объектов, включая шифрование</text>
+<rect x="349" y="227" width="93.40" height="14" rx="2" fill="#7888a1"/>
+<rect x="349" y="247" width="33.89" height="14" rx="2" fill="#00756d"/>
+<text x="804" y="251" font-size="20" fill="#40546b" font-weight="normal" text-anchor="end">16,83</text>
+<text x="914" y="251" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">6,11</text>
+<text x="1028" y="251" font-size="19" fill="#00756d" font-weight="bold" text-anchor="end">−63,7%</text>
+<rect x="32" y="282" width="996" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="313" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Обработка ответа</text>
+<text x="32" y="337" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">100 объектов, включая расшифровку</text>
+<rect x="349" y="303" width="329.04" height="14" rx="2" fill="#7888a1"/>
+<rect x="349" y="323" width="28.37" height="14" rx="2" fill="#00756d"/>
+<text x="804" y="327" font-size="20" fill="#40546b" font-weight="normal" text-anchor="end">59,29</text>
+<text x="914" y="327" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">5,11</text>
+<text x="1028" y="327" font-size="19" fill="#00756d" font-weight="bold" text-anchor="end">−91,4%</text>
+<rect x="32" y="358" width="996" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="389" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Только шифрование</text>
+<text x="32" y="413" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">1 000 объектов по 128 байт</text>
+<rect x="349" y="379" width="242.05" height="14" rx="2" fill="#7888a1"/>
+<rect x="349" y="399" width="223.60" height="14" rx="2" fill="#00756d"/>
+<text x="804" y="403" font-size="20" fill="#40546b" font-weight="normal" text-anchor="end">43,61</text>
+<text x="914" y="403" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">40,29</text>
+<text x="1028" y="403" font-size="19" fill="#00756d" font-weight="bold" text-anchor="end">−7,6%</text>
+<rect x="32" y="434" width="996" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="465" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Только расшифровка</text>
+<text x="32" y="489" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">1 000 объектов по 128 байт</text>
+<rect x="349" y="455" width="135.69" height="14" rx="2" fill="#7888a1"/>
+<rect x="349" y="475" width="115.25" height="14" rx="2" fill="#00756d"/>
+<text x="804" y="479" font-size="20" fill="#40546b" font-weight="normal" text-anchor="end">24,45</text>
+<text x="914" y="479" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">20,77</text>
+<text x="1028" y="479" font-size="19" fill="#00756d" font-weight="bold" text-anchor="end">−15,1%</text>
+<rect x="32" y="510" width="996" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="541" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Сервер готовит ответ</text>
+<text x="32" y="565" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">8 объектов по 512 КиБ</text>
+<rect x="349" y="531" width="349.41" height="14" rx="2" fill="#7888a1"/>
+<rect x="349" y="551" width="213.99" height="14" rx="2" fill="#00756d"/>
+<text x="804" y="555" font-size="20" fill="#40546b" font-weight="normal" text-anchor="end">62,96</text>
+<text x="914" y="555" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">38,56</text>
+<text x="1028" y="555" font-size="19" fill="#00756d" font-weight="bold" text-anchor="end">−38,8%</text>
+<rect x="32" y="586" width="996" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="617" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Сервер проверяет данные</text>
+<text x="32" y="641" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">8 объектов по 512 КиБ</text>
+<rect x="349" y="607" width="289.67" height="14" rx="2" fill="#7888a1"/>
+<rect x="349" y="627" width="153.20" height="14" rx="2" fill="#00756d"/>
+<text x="804" y="631" font-size="20" fill="#40546b" font-weight="normal" text-anchor="end">52,19</text>
+<text x="914" y="631" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">27,60</text>
+<text x="1028" y="631" font-size="19" fill="#00756d" font-weight="bold" text-anchor="end">−47,1%</text>
+<rect x="32" y="662" width="996" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32" y="693" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Сервер готовит ответ</text>
+<text x="32" y="717" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">100 объектов по 1 КиБ</text>
+<rect x="349" y="683" width="44.55" height="14" rx="2" fill="#7888a1"/>
+<rect x="349" y="703" width="46.29" height="14" rx="2" fill="#99510a"/>
+<text x="804" y="707" font-size="20" fill="#40546b" font-weight="normal" text-anchor="end">8,03</text>
+<text x="914" y="707" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">8,34</text>
+<text x="1028" y="707" font-size="19" fill="#99510a" font-weight="bold" text-anchor="end">+3,9%</text>
+</g>
+</svg>

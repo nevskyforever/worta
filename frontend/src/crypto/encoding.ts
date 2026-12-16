@@ -35,12 +35,6 @@ function encodeRequired(value: string, maximumBytes: number): Uint8Array {
   return bytes
 }
 
-function u32be(value: number): Uint8Array {
-  const output = new Uint8Array(4)
-  new DataView(output.buffer).setUint32(0, value, false)
-  return output
-}
-
 function concatenate(parts: readonly Uint8Array[]): Uint8Array {
   const length = parts.reduce((total, part) => total + part.length, 0)
   const result = new Uint8Array(length)
@@ -61,21 +55,40 @@ function contextFields(context: ObjectCryptoContext): Uint8Array[] {
   ]
 }
 
-function encodeDomainSeparatedContext(domain: string, formatVersion: number, context: ObjectCryptoContext): Uint8Array {
+const keyPrefix = concatenate([encoder.encode(OBJECT_KEY_CONTEXT_DOMAIN), Uint8Array.of(CONTEXT_VERSION, CRYPTO_VERSION)])
+const aadPrefix = concatenate([encoder.encode(OBJECT_AAD_DOMAIN), Uint8Array.of(AAD_VERSION, CRYPTO_VERSION)])
+
+function encodeDomainSeparatedContext(prefix: Uint8Array, fields: Uint8Array[]) {
+  const size = fields.reduce((total, field) => total + 4 + field.length, prefix.length)
+  const output = new Uint8Array(size)
+  const view = new DataView(output.buffer)
+  output.set(prefix)
+  let offset = prefix.length
+  for (const field of fields) {
+    view.setUint32(offset, field.length, false)
+    output.set(field, offset + 4)
+    offset += 4 + field.length
+  }
+  return output
+}
+
+/** Snapshot all four identities once, before the asynchronous HKDF step. */
+export function encodeObjectContexts(context: ObjectCryptoContext) {
   const fields = contextFields(context)
-  const parts: Uint8Array[] = [encoder.encode(domain), Uint8Array.of(formatVersion, CRYPTO_VERSION)]
-  for (const field of fields) parts.push(u32be(field.length), field)
-  return concatenate(parts)
+  return {
+    info: encodeDomainSeparatedContext(keyPrefix, fields),
+    aad: encodeDomainSeparatedContext(aadPrefix, fields),
+  }
 }
 
 /** Fixed bytes: ASCII domain, one format byte, one crypto byte, then four u32be UTF-8 fields. */
 export function encodeObjectKeyContext(context: ObjectCryptoContext): Uint8Array {
-  return encodeDomainSeparatedContext(OBJECT_KEY_CONTEXT_DOMAIN, CONTEXT_VERSION, context)
+  return encodeDomainSeparatedContext(keyPrefix, contextFields(context))
 }
 
 /** Object AEAD AAD uses the same stable identity fields, but an independent domain/version. */
 export function encodeObjectAad(context: ObjectCryptoContext): Uint8Array {
-  return encodeDomainSeparatedContext(OBJECT_AAD_DOMAIN, AAD_VERSION, context)
+  return encodeDomainSeparatedContext(aadPrefix, contextFields(context))
 }
 
 export function encodeFixedAad(domain: string): Uint8Array {
