@@ -1,6 +1,7 @@
 import { decodeBase64Url, encodeBase64Url } from './base64url'
-import { apiRequest, ApiError } from './client'
+import { apiRequest, ApiError, ApiResponseTooLargeError } from './client'
 import { MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES } from './encryptedSync'
+import { canonical } from '@/cloud/projectMetadataCodec'
 import { parseSyncTimestamp } from '@/cloud/syncTimestamp'
 import { ACCOUNT_ENTITY_TYPES, encodeAccountTuple, type AccountObjectEnvelope } from '@/crypto/accountObjectCrypto'
 import type { ObjectCryptoEnvelope } from '@/crypto'
@@ -155,6 +156,35 @@ async function requestV3Pull(token: string, deviceId: string, since: number, lim
   if (!UUID.test(deviceId) || !safe(since, 0) || !safe(limit, 1) || limit > 500) fail()
   const query = new URLSearchParams({ device_id: deviceId, since: String(since), limit: String(limit), protocol_version: '3', encrypted_sync_version: '3' })
   return apiRequest<unknown>(`/api/v3/sync/encrypted/pull?${query}`, { headers: headers(token), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
+}
+
+interface RetainedRecoveryPage { canonicalUserId: string; wires: readonly string[] }
+const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+
+/** Reconstruct only the prefix covered by this response. The normal V3 wire
+ * checks still apply to every item, including after a matching digest. */
+async function verifiedRecoveryItems(retained: RetainedRecoveryPage, challenge: string, since: number, limit: number,
+  reply: Record<string, unknown>, signal?: AbortSignal): Promise<unknown[]> {
+  const { items_sha256: digest, ...metadata } = reply
+  const next = metadata.next_cursor
+  if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest) || !safe(next, since + 1) || next - since > limit) return fail()
+  const wires = retained.wires.slice(0, next - since)
+  if (wires.reduce((length, wire) => length + wire.length, 0) > MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES)
+    throw new ApiResponseTooLargeError('API response exceeds size limit.')
+  let items: unknown[]
+  try { items = wires.map(wire => JSON.parse(wire)) } catch { return fail() }
+  const page = { ...metadata, items }
+  const encoder = new TextEncoder()
+  const bytes = encoder.encode(canonical({ challenge, canonical_user_id: retained.canonicalUserId, since, limit, ...page }))
+  // The digest input includes extra request fields. Only measure the page
+  // separately when those fields could push it over the response size limit.
+  if (bytes.byteLength > MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES
+    && encoder.encode(JSON.stringify(page)).byteLength > MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES)
+    throw new ApiResponseTooLargeError('API response exceeds size limit.')
+  const actual = await crypto.subtle.digest('SHA-256', bytes)
+  signal?.throwIfAborted()
+  if (hex(new Uint8Array(actual)) !== digest) fail()
+  return items
 }
 
 export const encryptedSyncV3Api = {
@@ -428,13 +458,28 @@ export const encryptedSyncV3Api = {
     finally { for (const item of parsed.items) { item.object.nonce.fill(0); item.object.ciphertext.fill(0) } }
   },
   /** Account-scoped ciphertext only; this is neither a device capability nor an ACK. */
-  async recoveryRaw(token: string, since: number, limit: number, cursor: number, epoch: number, signal?: AbortSignal): Promise<string> {
+  async recoveryRaw(token: string, since: number, limit: number, cursor: number, epoch: number, signal?: AbortSignal,
+    retained?: RetainedRecoveryPage): Promise<string> {
     if (!safe(since, 0) || !safe(limit, 1) || limit > 100 || !safe(cursor, since) || !safe(epoch, 0)) fail()
+    if (retained !== undefined) {
+      if (!retained || !Array.isArray(retained.wires) || retained.wires.length !== limit
+        || typeof retained.canonicalUserId !== 'string' || !retained.canonicalUserId) fail()
+      retained = { canonicalUserId: retained.canonicalUserId, wires: [...retained.wires] }
+      if (retained.wires.some(wire => typeof wire !== 'string')) fail()
+    }
     const query = new URLSearchParams({ since: String(since), limit: String(limit), expected_cursor: String(cursor), expected_epoch: String(epoch) })
-    let value: unknown
+    let value: unknown, challenge: string | undefined
     for (let attempt = 0; ; attempt++) {
       try {
-        value = await apiRequest<unknown>(`/api/v3/recovery/encrypted/history?${query}`, { headers: headers(token), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
+        const requestHeaders = headers(token)
+        // Keep the original request for external API origins. Older servers
+        // can ignore the header on the same origin, but may reject a preflight.
+        if (retained && (!import.meta.env.VITE_API_BASE_URL?.trim()
+          || new URL(import.meta.env.VITE_API_BASE_URL, location.href).origin === location.origin)) {
+          challenge = hex(crypto.getRandomValues(new Uint8Array(16)))
+          requestHeaders.set('X-Worta-Recovery-Challenge', challenge)
+        }
+        value = await apiRequest<unknown>(`/api/v3/recovery/encrypted/history?${query}`, { headers: requestHeaders, signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
         break
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 429 || attempt >= 5) throw error
@@ -448,10 +493,19 @@ export const encryptedSyncV3Api = {
         })
       }
     }
-    if (!exact(value, ['delivery_version', 'current_cursor', 'cutover_epoch', 'writer_transport_version', 'items', 'next_cursor', 'has_more'])) fail()
-    const outer = value as {delivery_version:number;current_cursor:number;cutover_epoch:number;writer_transport_version:number;items:unknown[];next_cursor:number;has_more:boolean}
-    if (outer.delivery_version !== 1 || outer.current_cursor !== cursor || outer.cutover_epoch !== epoch || outer.writer_transport_version !== 3) fail()
-    const wire = { protocol_version: 3, encrypted_sync_version: 3, items: outer.items, next_cursor: outer.next_cursor, has_more: outer.has_more }
+    const fields = ['delivery_version', 'current_cursor', 'cutover_epoch', 'writer_transport_version', 'next_cursor', 'has_more']
+    const compact = exact(value, [...fields, 'items_sha256'])
+    if (!compact && !exact(value, [...fields, 'items'])) fail()
+    const outer = value as Record<string, unknown>
+    if (outer.delivery_version !== 1 || outer.current_cursor !== cursor || outer.cutover_epoch !== epoch || outer.writer_transport_version !== 3
+      || !safe(outer.next_cursor, since) || outer.next_cursor > cursor || outer.has_more !== (outer.next_cursor < cursor)) fail()
+    let items = outer.items
+    if (compact) {
+      if (!retained || !challenge) return fail()
+      signal?.throwIfAborted()
+      items = await verifiedRecoveryItems(retained, challenge, since, limit, outer, signal)
+    }
+    const wire = { protocol_version: 3, encrypted_sync_version: 3, items, next_cursor: outer.next_cursor, has_more: outer.has_more }
     const parsed = parseV3Pull(wire, since, limit)
     try {
       if (parsed.items.some((item, index) => item.event.server_sequence !== since + index + 1)

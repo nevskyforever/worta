@@ -4,8 +4,8 @@ import { encodeBase64Url, decodeBase64Url } from '@/api/base64url'
 import { canonical } from '@/cloud/projectMetadataCodec'
 import { BrowserPersistenceError } from './persistence'
 import type { ReplaySnapshot } from './replayInventory'
-import { REPLAY_LIMITS } from './replayRecords'
-import { prepareProgressBatch, prepareProgressEvent, inspectPreparedProgressEvent, type PreparedProgressEvent } from './progressPrepare'
+import { REPLAY_LIMITS, replaySame } from './replayRecords'
+import { prepareProgressBatch, prepareProgressHistory, snapshotProgressInventory, inspectPreparedProgressEvent, type PreparedProgressEvent } from './progressPrepare'
 import type { BrowserPrefixInventory } from './provenPrefixRecords'
 import { validateBrowserInboxRecord, type BrowserOutboxRecord, type BrowserUploadReceipt, type BrowserSyncScope, type BrowserSyncTransaction } from './syncDurability'
 
@@ -169,13 +169,16 @@ export async function authenticateReplayProgress(scope: BrowserSyncScope,
   snapshot: import('./replayInventory').ReplaySnapshot, amk: AccountMasterKey, current: () => boolean) {
   if (!current()) throw new BrowserPersistenceError('closed')
   if (!snapshot.rows.some(row => row.state === 'progress_proven')) return []
-  const inventory = progressPreparationInventory(snapshot), values: BrowserProjectProgress[] = [], verified = new Map<number, PreparedProgressEvent>()
+  const source = progressPreparationInventory(snapshot), inventory = snapshotProgressInventory(source)
+  const values: BrowserProjectProgress[] = []
+  const tokens = await prepareProgressHistory(scope, inventory, amk, current)
+  let index = 0
   for (const row of snapshot.rows) if (row.state === 'progress_proven') {
     if (!current()) throw new BrowserPersistenceError('closed')
     const joined = joinProgressRecords(scope, row, snapshot.progress?.ledger ?? [], snapshot.progress?.projections ?? [])
     if (await progressDigest(joined.ledger) !== row.progress_proof.ledger_digest
       || await progressDigest(joined.projection) !== row.progress_proof.projection_digest) fail()
-    const token = await prepareProgressEvent(scope, row, inventory, amk, current, verified)
+    const token = tokens[index++]!
     const chain = await authenticateProgressProjection(scope, token, inventory, joined.ledger, joined.projection, amk)
     const plan = inspectPreparedProgressEvent(token, scope, inventory)
     if (snapshot.progress?.projections.some(value => (value as ProgressProjection).head_event_id === row.event_id))
@@ -183,6 +186,8 @@ export async function authenticateReplayProgress(scope: BrowserSyncScope,
         stage_id: plan.event.header.stage_id, ...chain, ...(plan.tips.length > 1 ? { conflicted: true as const } : {}) })
   }
   if (!current()) throw new BrowserPersistenceError('closed')
+  // A working copy must never mask a mutation to the caller's source.
+  if (index !== tokens.length || !replaySame(inventory, progressPreparationInventory(snapshot))) throw new BrowserPersistenceError('stale_source')
   const ids = new Set<string>()
   for (const value of values) for (const entry of value.entries) {
     if (ids.has(entry.entry_id)) fail()

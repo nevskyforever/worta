@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
+import { ApiResponseTooLargeError } from './client'
+import { MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES } from './encryptedSync'
 import { encodeV3DocumentPush, encodeV3MapPush, encodeV3MetadataPush, encodeV3ProgressPush, encryptedSyncV3Api, parseV3Pull } from './encryptedSyncV3'
 
 const DEVICE = '123e4567-e89b-42d3-a456-426614174003'
@@ -8,6 +11,109 @@ const object = { crypto_version: 1 as const, aad_version: 1 as const,
   nonce: new Uint8Array(24), ciphertext: new Uint8Array(32) }
 const descriptor = { event_id: EVENT, device_id: DEVICE, server_sequence: 1, project_id: 'project', entity_id: 'project',
   entity_type: 'project_metadata' as const, operation: 'upsert' as const, revision: 1, updated_at: NOW, deleted_at: null }
+
+describe('retained recovery pages', () => {
+  const user = '123e4567-e89b-42d3-a456-426614174001'
+  const item = { event: { ...descriptor, server_sequence: 4, project_id: 'повесть 📘', entity_id: 'повесть 📘' },
+    object: { crypto_version: 1, aad_version: 1, nonce: 'A'.repeat(32), ciphertext: 'A'.repeat(43) } }
+  const next = { ...item, event: { ...item.event, event_id: DEVICE, server_sequence: 5, revision: 2 } }
+  const retained = { canonicalUserId: user, wires: [JSON.stringify(item), JSON.stringify(next)] }
+  const page = { delivery_version: 1, current_cursor: 5, cutover_epoch: 2, writer_transport_version: 3,
+    next_cursor: 4, has_more: true }
+  const read = (source = retained, signal?: AbortSignal) => encryptedSyncV3Api.recoveryRaw('token', 3, 2, 5, 2, signal, source)
+  const challenge = (init?: RequestInit) => new Headers(init?.headers).get('X-Worta-Recovery-Challenge')
+  // Compute the server response independently of the browser codec.
+  const compact = (nonce: string | null, items: unknown[] = [item], metadata = page) => {
+    const body = JSON.stringify({ challenge: nonce, canonical_user_id: user, since: 3, limit: 2, ...metadata, items },
+      (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)
+    return { ...metadata, items_sha256: createHash('sha256').update(body, 'utf8').digest('hex') }
+  }
+  it('refreshes the challenge on 429, verifies a short page and rejects replay of its response', async () => {
+    vi.useFakeTimers()
+    const challenges: (string | null)[] = []
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      challenges.push(challenge(init))
+      if (challenges.length === 1) return new Response('{}', { status: 429 })
+      return new Response(JSON.stringify(compact(challenges[1]!)))
+    })
+    try {
+      const result = read()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(JSON.parse(await result)).toEqual({ protocol_version: 3, encrypted_sync_version: 3,
+        items: [item], next_cursor: 4, has_more: true })
+      await expect(read()).rejects.toThrow('invalid_encrypted_sync_v3')
+      expect(new Set(challenges).size).toBe(3)
+      for (const value of challenges) expect(value).toMatch(/^[a-f0-9]{32}$/)
+      expect(fetch.mock.calls[0]![0]).toBe(fetch.mock.calls[1]![0])
+    } finally { fetch.mockRestore(); vi.useRealTimers() }
+  })
+  it('supports full responses, sends no challenge without retained wires and rejects unsolicited digests', async () => {
+    const full = { ...page, items: [item] }
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(full)))
+      .mockResolvedValueOnce(new Response(JSON.stringify(full)))
+      .mockResolvedValueOnce(new Response(JSON.stringify(compact('0'.repeat(32)))))
+    try {
+      await expect(read({ ...retained, wires: [] })).rejects.toThrow('invalid_encrypted_sync_v3')
+      expect(fetch).not.toHaveBeenCalled()
+      const legacy = () => encryptedSyncV3Api.recoveryRaw('token', 3, 2, 5, 2)
+      const wire = await legacy()
+      expect(challenge(fetch.mock.calls[0]![1])).toBeNull()
+      expect(await read()).toBe(wire)
+      expect(challenge(fetch.mock.calls[1]![1])).toMatch(/^[a-f0-9]{32}$/)
+      await expect(legacy()).rejects.toThrow('invalid_encrypted_sync_v3')
+    } finally { fetch.mockRestore() }
+  })
+  it('uses the ordinary GET for an external API that may lack CORS support for the header', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://other.example')
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, items: [item] })))
+    try {
+      expect(JSON.parse(await read()).items).toEqual([item])
+      expect(challenge(fetch.mock.calls[0]![1])).toBeNull()
+    } finally { fetch.mockRestore(); vi.unstubAllEnvs() }
+  })
+  it('binds the complete ordered ciphertext page to the account and bounds its reconstructed size', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) =>
+      new Response(JSON.stringify(compact(challenge(init), [item, next], { ...page, next_cursor: 5, has_more: false }))))
+    try {
+      expect(JSON.parse(await read()).items).toEqual([item, next])
+      await expect(read({ ...retained, canonicalUserId: EVENT })).rejects.toThrow('invalid_encrypted_sync_v3')
+      const changed = { ...item, object: { ...item.object, ciphertext: 'B' + 'A'.repeat(42) } }
+      await expect(read({ ...retained, wires: [JSON.stringify(changed), JSON.stringify(next)] })).rejects.toThrow('invalid_encrypted_sync_v3')
+      await expect(read({ ...retained, wires: [...retained.wires].reverse() })).rejects.toThrow('invalid_encrypted_sync_v3')
+      await expect(read({ ...retained, wires: [' '.repeat(MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES), '{}'] }))
+        .rejects.toBeInstanceOf(ApiResponseTooLargeError)
+    } finally { fetch.mockRestore() }
+  })
+  it('requires an exact response and enforces the V3 wire rules even for a matching digest', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    try {
+      for (const extra of [{ items: [item] }, { extra: true }, { items_sha256: 'A'.repeat(64) },
+        { next_cursor: 3 }, { next_cursor: 4.5 }, { next_cursor: 6 }, { has_more: 1 }, { has_more: false }, { cutover_epoch: 3 }]) {
+        fetch.mockImplementationOnce(async (_, init) => new Response(JSON.stringify({ ...compact(challenge(init)), ...extra })))
+        await expect(read()).rejects.toThrow('invalid_encrypted_sync_v3')
+      }
+      const invalid = { ...item, object: { ...item.object, unexpected: true } }
+      fetch.mockImplementationOnce(async (_, init) => new Response(JSON.stringify(compact(challenge(init), [invalid]))))
+      await expect(read({ ...retained, wires: [JSON.stringify(invalid), JSON.stringify(next)] })).rejects.toThrow('invalid_encrypted_sync_v3')
+    } finally { fetch.mockRestore() }
+  })
+  it('honors cancellation while hashing a matching response', async () => {
+    const controller = new AbortController()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) =>
+      new Response(JSON.stringify(compact(challenge(init)))))
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    const hashing = vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+      const result = await digest(...args)
+      controller.abort()
+      return result
+    })
+    try { await expect(read(retained, controller.signal)).rejects.toMatchObject({ name: 'AbortError' }) }
+    finally { hashing.mockRestore(); fetch.mockRestore() }
+  })
+})
 
 describe('mode-3 metadata transport boundary', () => {
   it('resends the exact sealed Progress body and verifies the receipt identity', async () => {

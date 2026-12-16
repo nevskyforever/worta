@@ -46,6 +46,13 @@ it('prepares genuine encrypted codec11 genesis against authenticated Metadata wi
   expect(() => inspectPreparedProgressEvent(plan, scope, changed)).toThrow('stale_source')
   expect(() => inspectPreparedProgressEvent({} as typeof plan, scope, inventory(f))).toThrow()
 })
+it('rejects source changes while a detached verification pass is running', async () => {
+  const { f, input } = await fixture()
+  const source = inventory(f)
+  const verifying = prepareProgressGenesis(scope, input, source, amk, () => true)
+  source.cursor.pull_cursor++
+  await expect(verifying).rejects.toThrow('stale_source')
+})
 it('rejects damaged ciphertext, wrong sequence, missing Metadata and revoked sessions', async () => {
   const { f, input } = await fixture(), wire = JSON.parse(input.wire_item), original = wire.object.ciphertext
   wire.object.ciphertext = (original[0] === 'A' ? 'B' : 'A') + original.slice(1)

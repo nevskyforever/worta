@@ -1,6 +1,9 @@
 """C18 mode-3 opaque project and account transport with one shared sequence."""
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from typing import Literal
 from uuid import UUID
 from contextlib import contextmanager
@@ -8,6 +11,7 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
@@ -32,6 +36,7 @@ router = APIRouter(prefix='/api/v3/sync/encrypted', tags=['cloud sync v3'])
 recovery_router = APIRouter(prefix='/api/v3/recovery/encrypted', tags=['encrypted recovery'])
 _PUSH_SCHEMA = _inline_json_schema(V3EncryptedSyncPushRequest)
 _ACCOUNT_PUSH_SCHEMA = _inline_json_schema(AccountEncryptedPushRequest)
+_RECOVERY_CHALLENGE = 'X-Worta-Recovery-Challenge'
 _recovery_lock = Lock()
 _recovery_slots = BoundedSemaphore(4)
 _recovery_active: set[object] = set()
@@ -385,9 +390,11 @@ def recovery_history(request: Request, response: Response,
                      session: Session = Depends(get_cloud_session)):
     """Read-only, account-bound ciphertext delivery; never certifies a reader."""
     keys = [key for key, _ in request.query_params.multi_items()]
+    challenges = request.headers.getlist(_RECOVERY_CHALLENGE)
     if (not {'expected_cursor', 'expected_epoch', 'since'} <= set(keys)
             or not set(keys) <= {'expected_cursor', 'expected_epoch', 'since', 'limit'}
-            or len(keys) != len(set(keys))):
+            or len(keys) != len(set(keys)) or len(challenges) > 1
+            or (challenges and not re.fullmatch(r'[0-9a-f]{32}', challenges[0]))):
         raise _error(SyncProtocolError('recovery_parameters_invalid', 'Invalid recovery parameters.', 422))
     def state():
         return session.execute(select(SyncUserState.current_sequence, SyncUserState.writer_transport_version,
@@ -403,6 +410,21 @@ def recovery_history(request: Request, response: Response,
             raise SyncProtocolError('encrypted_sync_event_incomplete', 'Recovery history has a gap.', 409)
         if next_cursor > expected_cursor or has_more != (next_cursor < expected_cursor):
             raise SyncProtocolError('encrypted_sync_event_incomplete', 'Recovery history is incomplete.', 409)
+        page: dict[str, object] = {
+            'delivery_version': 1, 'current_cursor': expected_cursor, 'cutover_epoch': expected_epoch,
+            'writer_transport_version': 3, 'items': _v3_pull_items(rows, current.user.id),
+            'next_cursor': next_cursor, 'has_more': has_more,
+        }
+        if challenges:
+            # Bind the ordinary page to this request before the final snapshot and session checks.
+            items = jsonable_encoder(page.pop('items'))
+            material = {**page, 'items': items, 'challenge': challenges[0],
+                        'canonical_user_id': str(current.user.id), 'since': since, 'limit': limit}
+            encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+            digest = hashlib.sha256()
+            for part in encoder.iterencode(material):
+                digest.update(part.encode('utf-8'))
+            page['items_sha256'] = digest.hexdigest()
         if state() != expected:
             raise SyncProtocolError('recovery_snapshot_changed', 'Recovery snapshot changed.', 409)
         active = session.execute(select(AuthSession.revoked_at, AuthSession.expires_at, User.status)
@@ -413,9 +435,8 @@ def recovery_history(request: Request, response: Response,
     except SyncProtocolError as error:
         raise _error(error) from None
     response.headers['Cache-Control'] = 'no-store'
-    return {'delivery_version': 1, 'current_cursor': expected_cursor, 'cutover_epoch': expected_epoch,
-            'writer_transport_version': 3, 'items': _v3_pull_items(rows, current.user.id),
-            'next_cursor': next_cursor, 'has_more': has_more}
+    response.headers.add_vary_header(_RECOVERY_CHALLENGE)
+    return page
 
 
 @router.post('/ack', status_code=status.HTTP_204_NO_CONTENT)

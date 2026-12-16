@@ -7,7 +7,7 @@ import { ApiError } from '@/api/client'
 import { openBrowserCanonicalObject } from './canonicalReaders'
 import { commitGameBatch, authenticateReplayGames } from './gameApply'
 import { prepareGameBatch } from './gamePrepare'
-import { progressRunLength } from './progressRecords'
+import { progressRunLength, retainedProgressPage } from './progressRecords'
 import { commitProgressBatch, commitProgressEvent, authenticateReplayProgress, progressPreparationInventory } from './progressApply'
 import { prepareProgressEvent, inspectPreparedProgressEvent } from './progressPrepare'
 import { sealProgressForOutbox } from './progressOutbound'
@@ -796,11 +796,16 @@ class BrowserReplayStorage {
     batch?: { snapshot: ReplaySnapshot; count: number }) {
     const stop=()=>{void this.close()},unAuth=auth.onInvalidated(stop),unKey=keys.onInvalidated(stop)
     try {
-    await this.authenticateProgress(auth,bindings,keys)
     const expected=await this.read(),manifest=expected.manifest,row=expected.rows.find(row=>row.server_sequence===sequence)
     if (batch && !replaySame(batch.snapshot, expected)) throw new BrowserPersistenceError('stale_authority')
     if(!manifest||manifest.phase!=='received'||!row)throw new BrowserPersistenceError('stale_cursor')
-    if(row.state==='progress_proven')return 'already_applied' as const
+    // Both commit paths authenticate the full progress ledger against
+    // this exact snapshot under the active key lease. No commit on a retry.
+    if (row.state === 'progress_proven') {
+      await this.authenticateProgress(auth, bindings, keys)
+      if (!replaySame(expected, await this.read())) throw new BrowserPersistenceError('stale_authority')
+      return 'already_applied' as const
+    }
     if(row.state!=='received'||sequence!==manifest.applied_cursor!+1)throw new BrowserPersistenceError('stale_cursor')
     const {context}=await bindings.ensureForCurrentUser(this.scope.accountId),lease=keys.leaseForAccount(this.scope.accountId)
     const current=()=>{try{this.check();return auth.isCurrent(context)&&!!lease?.isCurrent()}catch{return false}}
@@ -812,7 +817,10 @@ class BrowserReplayStorage {
       if(!replaySame(serverAnchor,manifest.anchor))throw new BrowserPersistenceError('stale_authority')
       let since=0,more=true
       while(more){
-        const raw=await auth.authorized(token=>encryptedSyncV3Api.recoveryRaw(token,since,REPLAY_LIMITS.page,manifest.anchor.registry.current_cursor,manifest.anchor.transport.cutover_epoch,this.signal))
+        const limit = Math.min(REPLAY_LIMITS.page, expected.rows.length - since)
+        const retained = retainedProgressPage(expected.rows, since, limit, this.scope.canonicalUserId)
+        const raw = await auth.authorized(token => encryptedSyncV3Api.recoveryRaw(token, since, limit,
+          manifest.anchor.registry.current_cursor, manifest.anchor.transport.cutover_epoch, this.signal, retained))
         const page=prepareReplayPage(raw.value,since,this.scope,manifest.anchor).page
         if(page.items.some((value,index)=>!expected.rows[since+index]||!replaySame(value,JSON.parse(expected.rows[since+index]!.wire_item))))throw new BrowserPersistenceError('stale_authority')
         if(page.has_more&&page.next_cursor<=since)throw new BrowserPersistenceError('stale_authority')

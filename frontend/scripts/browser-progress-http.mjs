@@ -8,7 +8,7 @@ const fixture = JSON.parse(await readFile(process.argv[2], 'utf8'))
 const backend = process.argv[3], profile = process.argv[4]
 let vite, context
 const forbidden = [], recovery = [], progressPushes = []
-let fault = false, corruptOnRead = 0
+let fault = false, corruptOnRead = 0, corruptedDigest = false
 const initialCursor=fixture.items.length
 try {
   vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } }); await vite.listen()
@@ -27,11 +27,20 @@ try {
         progressPushes.push({ query: url.search, body: request.postDataJSON() })
       }
       if ((fault || corruptOnRead && url.searchParams.get('since') === '0') && url.pathname === '/api/v3/recovery/encrypted/history') {
-        const response=await route.fetch({url:backend+url.pathname+url.search})
+        const headers = { ...request.headers() }
+        // Exercise both the older full reply and the new compact reply.
+        if (corruptOnRead) delete headers['x-worta-recovery-challenge']
+        const response=await route.fetch({url:backend+url.pathname+url.search, headers})
         if (!response.ok() || !fault && --corruptOnRead > 0) return route.fulfill({ response })
         const body=await response.json()
-        const item=body.items.findLast(item=>item.event.entity_type==='progress')
-        if(item){const raw=item.object.ciphertext;item.object.ciphertext=(raw[0]==='A'?'B':'A')+raw.slice(1)}
+        if (typeof body.items_sha256 === 'string') {
+          const digest = body.items_sha256
+          body.items_sha256 = (digest[0] === '0' ? '1' : '0') + digest.slice(1)
+          corruptedDigest = true
+        } else {
+          const item=body.items.findLast(item=>item.event.entity_type==='progress')
+          if(item){const raw=item.object.ciphertext;item.object.ciphertext=(raw[0]==='A'?'B':'A')+raw.slice(1)}
+        }
         return route.fulfill({response,json:body})
       }
       // Forward unchanged requests/responses to a real loopback FastAPI server.
@@ -233,6 +242,7 @@ try {
   console.log(JSON.stringify({phase:'ready_for_update'}))
   const update=JSON.parse(await updateLine);input.close()
   fault=true;await panel.locator('[data-testid="cloud-notes-open"]').click();await panel.locator('[role="alert"]').waitFor();fault=false
+  assert.equal(corruptedDigest, true)
   assert.deepEqual(await snapshot(page),first);assert.equal(await panel.locator('[data-testid="cloud-progress-read"]').count(),0)
   await page.evaluate(eventId=>{
     const add=IDBObjectStore.prototype.add,put=IDBObjectStore.prototype.put

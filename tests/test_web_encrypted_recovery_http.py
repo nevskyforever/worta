@@ -1,4 +1,5 @@
 """Authenticated read-only recovery delivery on isolated PostgreSQL."""
+import hashlib
 import json
 import socket
 import subprocess
@@ -10,10 +11,14 @@ from fastapi import HTTPException
 from sqlalchemy import event as sqlalchemy_event, select
 from sqlalchemy.orm import Session
 
-from backend.app.cloud.models import EncryptedObject, SyncDevice, SyncUserState
+from backend.app.cloud.models import AuthSession, EncryptedObject, SyncDevice, SyncUserState
+from backend.app.cloud.tokens import utc_now
 from test_cloud_auth import ROOT, cloud_client, create_user, login, migrated_database
 from test_cloud_encrypted_sync import _device, _enable, _encrypted_request, _event, _headers, _object
 from backend.app.cloud.sync_v3_router import _recovery_budget
+
+_HISTORY = '/api/v3/recovery/encrypted/history'
+_CHALLENGE = 'X-Worta-Recovery-Challenge'
 
 
 def test_recovery_budget_bounds_rate_and_account_concurrency():
@@ -33,15 +38,11 @@ def test_recovery_budget_bounds_rate_and_account_concurrency():
     assert limited.value.status_code == 429
 
 
-def test_recovery_http_account_snapshot_and_unchanged_sync_state(cloud_client):
-    client, engine = cloud_client
-    user = create_user(engine)
-    token = login(client).json()['access_token']
+def _seed_history(client, token, *events):
     headers = _headers(token)
     device = _device(client, token)
     _enable(client, token)
-    first, second = _event(entity_id='n1'), _event(entity_id='n2')
-    for event in (first, second):
+    for event in events:
         response = client.post('/api/v1/sync/encrypted/push', headers=headers,
             json=_encrypted_request(device, (event, _object())))
         assert response.status_code == 200, response.text
@@ -51,6 +52,114 @@ def test_recovery_http_account_snapshot_and_unchanged_sync_state(cloud_client):
         json={'device_id': device, 'reader_transport_version': 3}).status_code == 204
     assert client.post('/api/v3/sync/encrypted/cutover', headers=headers,
         json={'expected_cutover_epoch': 1}).status_code == 200
+
+
+def test_recovery_http_challenge_matches_ordinary_pages(cloud_client):
+    client, engine = cloud_client
+    user = create_user(engine)
+    token = login(client).json()['access_token']
+    first = _event(entity_id='заметка-🌿')
+    _seed_history(client, token, first, _event(entity_id='n2'))
+    headers = _headers(token)
+
+    def compare(since, limit=None, challenge='0123456789abcdef' * 2):
+        params = {'since': since, 'expected_cursor': 2, 'expected_epoch': 2}
+        if limit is not None:
+            params['limit'] = limit
+        ordinary = client.get(_HISTORY, headers=headers, params=params)
+        compact = client.get(_HISTORY, headers={**headers, _CHALLENGE: challenge}, params=params)
+        for response in (ordinary, compact):
+            assert response.status_code == 200
+            assert response.headers['cache-control'] == 'no-store'
+            assert _CHALLENGE.lower() in {v.strip().lower() for v in response.headers['vary'].split(',')}
+        page = ordinary.json()
+        assert set(page) == {'delivery_version', 'current_cursor', 'cutover_epoch', 'writer_transport_version',
+                             'items', 'next_cursor', 'has_more'}
+        material = {**page, 'canonical_user_id': str(user), 'challenge': challenge,
+                    'since': since, 'limit': params.get('limit', 100)}
+        canonical = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+        digest = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+        del page['items']
+        assert compact.json() == {**page, 'items_sha256': digest}
+        return digest
+
+    original = compare(0, 1)
+    assert compare(0, 1, 'f' * 32) != original
+    assert compare(1, 1) != original
+    assert compare(0) != compare(0, 2)  # Same two items, different request limits.
+    compare(2, 1)  # Empty tail.
+    with Session(engine) as db:
+        stored = db.get(EncryptedObject, (user, first['event_id']))
+        stored.ciphertext = bytes([stored.ciphertext[0] ^ 1]) + stored.ciphertext[1:]
+        db.commit()
+    assert compare(0, 1) != original  # Unchanged cursor and ciphertext length.
+    with Session(engine) as db:
+        db.delete(db.get(EncryptedObject, (user, first['event_id'])))
+        db.commit()
+    missing = client.get(_HISTORY, headers={**headers, _CHALLENGE: '0' * 32},
+                         params={'since': 0, 'expected_cursor': 2, 'expected_epoch': 2})
+    assert missing.status_code == 409 and 'items_sha256' not in missing.json()
+
+
+def test_recovery_http_challenge_rejects_bad_headers_and_parameters(cloud_client):
+    client, engine = cloud_client
+    create_user(engine)
+    token = login(client).json()['access_token']
+    _seed_history(client, token, _event())
+    params = {'since': 0, 'expected_cursor': 1, 'expected_epoch': 2}
+    challenge = 'a' * 32
+    headers = {**_headers(token), _CHALLENGE: challenge}
+    assert client.get(_HISTORY, headers={_CHALLENGE: challenge}, params=params).status_code == 401
+    for malformed in ('', 'a' * 31, 'a' * 33, 'A' * 32, 'g' * 32, challenge + ',' + challenge):
+        response = client.get(_HISTORY, headers={**headers, _CHALLENGE: malformed}, params=params)
+        assert response.status_code == 422 and 'items_sha256' not in response.json()
+    duplicate = client.get(_HISTORY, headers=[*headers.items(), (_CHALLENGE.lower(), challenge)], params=params)
+    assert duplicate.status_code == 422
+    for invalid in ({'items_sha256': '0' * 64}, {'limit': 101}, {'since': -1}):
+        assert client.get(_HISTORY, headers=headers, params={**params, **invalid}).status_code == 422
+    for stale in ({'expected_cursor': 2}, {'expected_epoch': 3}, {'since': 2}):
+        assert client.get(_HISTORY, headers=headers, params={**params, **stale}).status_code == 409
+    assert client.post('/api/v1/auth/logout', headers=_headers(token)).status_code == 204
+    assert client.get(_HISTORY, headers=headers, params=params).status_code == 401
+
+
+@pytest.mark.parametrize(('change', 'status'), [('snapshot', 409), ('session', 401)])
+def test_recovery_http_challenge_rechecks_state_after_materialization(cloud_client, change, status):
+    client, engine = cloud_client
+    user = create_user(engine)
+    token = login(client).json()['access_token']
+    _seed_history(client, token, _event())
+    app_engine = client.app.state.cloud_database.engine
+    statements = []
+
+    def change_during_read(_conn, _cursor, statement, _parameters, context, _many):
+        statements.append(statement.strip().upper())
+        if context.execution_options.get('worta_binary_result'):
+            with Session(engine) as other:
+                if change == 'snapshot':
+                    other.get(SyncUserState, user).cutover_epoch += 1
+                else:
+                    other.scalar(select(AuthSession).where(AuthSession.user_id == user)).revoked_at = utc_now()
+                other.commit()
+
+    sqlalchemy_event.listen(app_engine, 'after_cursor_execute', change_during_read)
+    try:
+        response = client.get(_HISTORY, headers={**_headers(token), _CHALLENGE: '0' * 32},
+                              params={'since': 0, 'expected_cursor': 1, 'expected_epoch': 2})
+    finally:
+        sqlalchemy_event.remove(app_engine, 'after_cursor_execute', change_during_read)
+    assert statements[:2] == ['SET TRANSACTION READ ONLY', "SET LOCAL STATEMENT_TIMEOUT = '10S'"]
+    assert not any(sql.startswith(('INSERT ', 'UPDATE ', 'DELETE ')) for sql in statements)
+    assert response.status_code == status and 'items_sha256' not in response.json()
+
+
+def test_recovery_http_account_snapshot_and_unchanged_sync_state(cloud_client):
+    client, engine = cloud_client
+    user = create_user(engine)
+    token = login(client).json()['access_token']
+    headers = _headers(token)
+    first, second = _event(entity_id='n1'), _event(entity_id='n2')
+    _seed_history(client, token, first, second)
     with Session(engine) as db:
         before = (db.get(SyncUserState, user).current_sequence,
                   db.scalar(select(SyncDevice.last_ack_sequence).where(SyncDevice.user_id == user)),

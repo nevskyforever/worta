@@ -2,8 +2,7 @@ import { authenticateReplayGames } from './gameApply'
 import { authenticateReplayProgress } from './progressApply'
 import { authenticateReplayMaps } from './mapApply'
 import { authenticateReplayDocuments } from './documentApply'
-import { cloudProjectsApi } from '@/api/cloudProjects'
-import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
+import { readSyncState } from './syncState'
 import { encryptedSyncV3Api, type V3Descriptor } from '@/api/encryptedSyncV3'
 import { decodeBase64Url } from '@/api/base64url'
 import type { NormalUserAuthRuntime } from '@/auth/userAuth'
@@ -161,9 +160,9 @@ export async function seedReplayNoteSource(port: SeedPort, scope: BrowserSyncSco
   const anchor = manifest.anchor
   const server = async () => {
     check()
-    const registry = await auth.authorized(token => cloudProjectsApi.listBootstraps(token, signal)); check()
-    const mode = await auth.authorized(token => encryptedSyncV2Api.capabilities(token, signal)); check()
-    if (!replaySame(replayAnchor(registry.value, mode.value), anchor)) fail('server_changed')
+    const { registry, mode } = await readSyncState(async send => (await auth.authorized(send)).value, signal)
+    check()
+    if (!replaySame(replayAnchor(registry, mode), anchor)) fail('server_changed')
     const tail = await auth.authorized(token => delivery === 'recovery'
       ? encryptedSyncV3Api.recoveryRaw(token, anchor.registry.current_cursor, 1, anchor.registry.current_cursor, anchor.transport.cutover_epoch, signal)
       : encryptedSyncV3Api.pullRaw(token, scope.deviceId, anchor.registry.current_cursor, 1, signal)); check()

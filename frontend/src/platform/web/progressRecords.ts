@@ -12,6 +12,17 @@ export interface ProgressProjection {
 export interface ProgressProof {record_version:1;owner_kind:'progress';outcome:'applied';ledger_digest:string;projection_digest:string}
 export interface ProgressInbox extends Omit<BrowserReceivedInboxRecord,'record_version'|'state'>{record_version:13;state:'progress_proven';progress_proof:ProgressProof}
 
+// Opt in only for a complete local range containing proven progress.
+// Missing rows, new suffixes and empty-tail checks still need the full reply.
+export function retainedProgressPage(rows: readonly { state: string; server_sequence: number; wire_item: string }[],
+  since: number, limit: number, canonicalUserId: string) {
+  if (since + limit > rows.length) return
+  const page = rows.slice(since, since + limit)
+  if (!page.some(row => row.state === 'progress_proven')
+    || page.some((row, i) => row.server_sequence !== since + i + 1)) return
+  return { canonicalUserId, wires: page.map(row => row.wire_item) }
+}
+
 // Keep recovery within V10's existing per-pass limit. A local echo must still
 // take the single-event path with its own outbox, receipt and publication proof.
 export const MAX_PROGRESS_BATCH = 32
