@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="498" viewBox="0 0 1060 498" role="img" aria-labelledby="title description">
+<title id="title">Обмен одной записью прогресса</title>
+<desc id="description">Оба направления проверены на короткой и длинной истории. Время от начала записи до проверки данных на другом клиенте.</desc>
+<rect width="1060" height="498" rx="18" fill="#f7f9fc"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32.00" y="44.00" font-size="29" fill="#192e43" font-weight="bold" text-anchor="start">Обмен одной записью прогресса</text>
+<text x="1028.00" y="42.00" font-size="17" fill="#455b70" font-weight="normal" text-anchor="end">worta    /    16–17.12.2026</text>
+<text x="32.00" y="76.00" font-size="17" fill="#455b70" font-weight="normal" text-anchor="start">Стенд с измеренными задержками сети. Для короткой истории — медиана 10 обменов, для длинной — 5.</text>
+<rect x="32.00" y="100.00" width="18.00" height="11" rx="2" fill="#7888a1"/>
+<text x="59.00" y="112.00" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">До изменений</text>
+<rect x="204.00" y="100.00" width="18.00" height="11" rx="2" fill="#00756d"/>
+<text x="231.00" y="112.00" font-size="16" fill="#192e43" font-weight="normal" text-anchor="start">После</text>
+<text x="800.00" y="112.00" font-size="16" fill="#455b70" font-weight="bold" text-anchor="end">До, с</text>
+<text x="905.00" y="112.00" font-size="16" fill="#00756d" font-weight="bold" text-anchor="end">После, с</text>
+<text x="1028.00" y="112.00" font-size="16" fill="#455b70" font-weight="bold" text-anchor="end">Разница</text>
+<rect x="32.00" y="130.00" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32.00" y="163.00" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Desktop → Web</text>
+<text x="32.00" y="188.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Короткая история</text>
+<rect x="316.00" y="150.00" width="97.39" height="16" rx="2" fill="#7888a1"/>
+<rect x="316.00" y="173.00" width="88.76" height="16" rx="2" fill="#00756d"/>
+<text x="800.00" y="177.00" font-size="21" fill="#455b70" font-weight="normal" text-anchor="end">4,59</text>
+<text x="905.00" y="177.00" font-size="21" fill="#00756d" font-weight="bold" text-anchor="end">4,18</text>
+<text x="1028.00" y="177.00" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">−8,9%</text>
+<rect x="32.00" y="210.00" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32.00" y="243.00" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Web → Desktop</text>
+<text x="32.00" y="268.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Короткая история</text>
+<rect x="316.00" y="230.00" width="99.01" height="16" rx="2" fill="#7888a1"/>
+<rect x="316.00" y="253.00" width="92.83" height="16" rx="2" fill="#00756d"/>
+<text x="800.00" y="257.00" font-size="21" fill="#455b70" font-weight="normal" text-anchor="end">4,67</text>
+<text x="905.00" y="257.00" font-size="21" fill="#00756d" font-weight="bold" text-anchor="end">4,37</text>
+<text x="1028.00" y="257.00" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">−6,2%</text>
+<rect x="32.00" y="290.00" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32.00" y="323.00" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Desktop → Web</text>
+<text x="32.00" y="348.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Длинная история</text>
+<rect x="316.00" y="310.00" width="344.30" height="16" rx="2" fill="#7888a1"/>
+<rect x="316.00" y="333.00" width="247.36" height="16" rx="2" fill="#00756d"/>
+<text x="800.00" y="337.00" font-size="21" fill="#455b70" font-weight="normal" text-anchor="end">16,22</text>
+<text x="905.00" y="337.00" font-size="21" fill="#00756d" font-weight="bold" text-anchor="end">11,66</text>
+<text x="1028.00" y="337.00" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">−28,2%</text>
+<rect x="32.00" y="370.00" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32.00" y="403.00" font-size="20" fill="#192e43" font-weight="bold" text-anchor="start">Web → Desktop</text>
+<text x="32.00" y="428.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Длинная история</text>
+<rect x="316.00" y="390.00" width="386.00" height="16" rx="2" fill="#7888a1"/>
+<rect x="316.00" y="413.00" width="263.05" height="16" rx="2" fill="#00756d"/>
+<text x="800.00" y="417.00" font-size="21" fill="#455b70" font-weight="normal" text-anchor="end">18,19</text>
+<text x="905.00" y="417.00" font-size="21" fill="#00756d" font-weight="bold" text-anchor="end">12,39</text>
+<text x="1028.00" y="417.00" font-size="20" fill="#00756d" font-weight="bold" text-anchor="end">−31,9%</text>
+<rect x="32.00" y="450.00" width="996.00" height="1" rx="0" fill="#d7e1eb"/>
+<text x="32.00" y="480.00" font-size="16" fill="#455b70" font-weight="normal" text-anchor="start">Короткая история содержит 7–26 событий, длинная — 109–118. Оба клиента уже вошли в аккаунт.</text>
+</g>
+</svg>
