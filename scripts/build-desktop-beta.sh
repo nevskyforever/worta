@@ -11,7 +11,7 @@ export BETA_CONFIG="$config"
 [[ "$NFPROGRESS_BUILD_PROFILE" == beta ]]
 if [[ "$BUNDLE" == nsis ]]; then
   printf '%s' "${TAURI_UPDATER_PUBLIC_KEY:?}" > "$config.pub"
-  python ../scripts/create-tauri-release-config.py --version 6.0.1 --public-key-file "$config.pub" --output "$config"
+  python ../scripts/create-tauri-release-config.py --version 6.0.2 --public-key-file "$config.pub" --output "$config"
   rm "$config.pub"
 fi
 node <<'JS'
@@ -35,7 +35,7 @@ fi
 [[ "$BUNDLE" == dmg ]]
 platform=intel
 if [[ "$TARGET" == aarch64-* ]]; then platform=arm64; fi
-PACKAGE_NAME="worta-6.0.0-beta.2-macos-$platform"
+PACKAGE_NAME="worta-6.0.0-beta.2.1-macos-$platform"
 ROOT_DIR="$(cd .. && pwd)"
 STAGING_DIR="$(dirname "$config")"
 DMG_PATH="$PWD/$STAGING_DIR/$PACKAGE_NAME.dmg"

@@ -20,6 +20,7 @@ async function setup(){
   const lease={canonicalUserId:USER,authEpoch:context.authEpoch,isCurrent:()=>true,use:(f:(k:typeof amk)=>Promise<unknown>)=>f(amk)}
   const runtime=new GameSyncRuntime(auth,{ensureForCurrentUser:vi.fn(async()=>({context}))} as never,{read:vi.fn(async()=>({local_account_id:'a',device_id:DEVICE}))} as never,{leaseForAccount:()=>lease} as never)
   vi.spyOn(syncApi,'registerDevice').mockResolvedValue({protocol_version:1,device_id:DEVICE,last_ack_cursor:0})
+  vi.spyOn(encryptedSyncV3Api,'compressionReaderCapabilities').mockRejectedValue(new Error('offline'))
   vi.spyOn(encryptedSyncV2Api,'capabilities').mockResolvedValue({supported_transport_version:2,writer_transport_version:3,cutover_epoch:2} as never)
   for(const method of ['noteReaderCapabilities','mapReaderCapabilities','documentReaderCapabilities','progressReaderCapabilities','gameReaderCapabilities'] as const)vi.spyOn(encryptedSyncV3Api,method).mockResolvedValue(undefined)
   const gate=vi.spyOn(encryptedSyncV3Api,'gameReaderGate').mockResolvedValue({ready:true,missing_devices:0})

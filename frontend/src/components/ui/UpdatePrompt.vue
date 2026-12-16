@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayVersion } from '@/platform/displayVersion'
 import { IonIcon, IonSpinner } from '@ionic/vue'
 import { cloudDownloadOutline, closeOutline } from 'ionicons/icons'
 
@@ -23,7 +24,7 @@ const t = locale.translate
       <strong id="update-prompt-title">{{ t('Доступно обновление nfprogress').replace(/nfprogress/gi, 'worta') }}</strong>
       <p id="update-prompt-description">
         <template v-if="updater.status === 'available'">
-          {{ t('Новая версия {version} готова к установке.', { version: updater.availableVersion }) }}
+          {{ t('Новая версия {version} готова к установке.', { version: displayVersion(updater.availableVersion, updater.releaseNotes) }) }}
         </template>
         <template v-else-if="updater.status === 'downloading'">
           {{ t('Загружаем обновление…') }}

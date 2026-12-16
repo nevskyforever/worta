@@ -44,7 +44,7 @@ def test_complete_beta_and_rollback(site, capsys):
     mac = json.loads((folder / 'update_manifest.json').read_text())
     latest = json.loads((folder / 'latest.json').read_text())
     assert HEADING in page and PREVIOUS_HEADING not in page
-    assert latest['version'] == mac['version'] == '6.0.1'
+    assert latest['version'] == mac['version'] == '6.0.2'
     assert latest['notes'] == mac['notes']
     assert mac['notes'].startswith('Обновление 6.0 beta 2\n\n')
     for key, suffix in [('macos_arm', 'macos-arm64.zip'), ('macos_intel', 'macos-intel.zip')]:

@@ -13,13 +13,14 @@ INSTALLERS = {
     'macos-arm64.zip': 'macOS Apple Silicon',
     'macos-intel.zip': 'macOS Intel',
 }
-PREFIX = 'worta-6.0.0-beta.2-'
+PREFIX = 'worta-6.0.0-beta.2.1-'
 HEADING = '<h2 id="beta-downloads">worta 6.0 beta 2</h2>'
 
 
 PREVIOUS_HEADING = '<h2 id="beta-downloads">worta 6.0 beta 1</h2>'
 NOTES = """Обновление 6.0 beta 2
 
+- Исправили отображение номера бета-версии в настройках.
 - Добавили возможность входа в аккаунт по электронной почте.
 - Сделали сообщения об ошибках входа понятнее.
 - Добавили компактный режим отображения проектов на смартфонах.
@@ -91,7 +92,7 @@ def publish(root: Path, release: str, action: str) -> None:
             raise ValueError('Missing installer')
         updated = render(current, release)
         base = f'https://worta.ru/app/beta/{release}/{PREFIX}'
-        common = dict(version='6.0.1', notes=NOTES)
+        common = dict(version='6.0.2', notes=NOTES)
         windows = dict(common, pub_date=datetime.now(timezone.utc).isoformat(),
                        platforms={'windows-x86_64': {
                            'url': base + 'windows-x64.exe',

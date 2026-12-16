@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { settingsApi } from '@/api/settings'
 import { supportsNativeUpdates, supportsUpdateChecks } from '@/platform/runtime'
@@ -69,6 +69,8 @@ const desktopSettings: SettingsResponse = {
 }
 
 describe('SettingsPage', () => {
+  afterEach(() => { vi.unstubAllEnvs() })
+
   beforeEach(() => {
     vi.mocked(settingsApi.get).mockReset()
     vi.mocked(settingsApi.update).mockReset()
@@ -204,7 +206,8 @@ describe('SettingsPage', () => {
     expect(wrapper.get('#settings-check-updates').text()).toContain('Установлена последняя версия')
   })
 
-  it.each([['5.3.9', '5.3.9'], ['6.0.0', '6.0'], ['6.0.1', '6.0.1']])('displays runtime version %s as %s', async (version, label) => {
+  it.each([['5.3.9', '5.3.9'], ['6.0.0', '6.0'], ['6.0.1', '6.0.1'], ['6.0.2', '6.0 beta 2']])('displays runtime version %s as %s', async (version, label) => {
+    vi.stubEnv('VITE_DESKTOP_BETA', version === '6.0.2' ? '1' : '0')
     vi.mocked(settingsApi.get).mockResolvedValue({ ...webSettings, version })
     const wrapper = mount(SettingsPage, {
       global: {

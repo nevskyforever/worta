@@ -11,7 +11,7 @@ check_source() {
 }
 check_source
 export CI=true CARGO_INCREMENTAL=0 NFPROGRESS_BUILD_PROFILE=beta
-export BUNDLE=dmg VITE_DESKTOP_CLOUD=1 VITE_API_BASE_URL=https://app.worta.ru
+export BUNDLE=dmg VITE_DESKTOP_BETA=1 VITE_DESKTOP_CLOUD=1 VITE_API_BASE_URL=https://app.worta.ru
 # Both targets consume the same frontend. Never run two writers against dist.
 (cd frontend && npm run build)
 build_mac() (

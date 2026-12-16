@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayVersion } from '@/platform/displayVersion'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { inject, computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { IonContent, IonIcon, IonPage, IonSpinner } from '@ionic/vue'
@@ -414,7 +415,7 @@ onBeforeUnmount(() => {
                   <strong>{{ t('Обновления приложения') }}</strong>
                   <p>{{ t('Подписанные обновления проверяются автоматически при запуске и раз в час.') }}</p>
                   <p v-if="updater.status === 'available'" class="update-setting__status" role="status">
-                    {{ t('Доступна версия {version}.', { version: updater.availableVersion }) }}
+                    {{ t('Доступна версия {version}.', { version: displayVersion(updater.availableVersion, updater.releaseNotes) }) }}
                   </p>
                   <p v-else-if="updater.status === 'error'" class="update-setting__error" role="alert">
                     {{ t('Не удалось проверить обновления.') }}
@@ -491,7 +492,7 @@ onBeforeUnmount(() => {
             </footer>
 
             <div class="settings-app-meta">
-              <span>{{ t('Версия nfprogress').replace(/nfprogress/gi, 'worta') }} {{ response?.version?.replace(/^(6\.0)\.0$/, '$1') || '—' }}</span>
+              <span>{{ t('Версия nfprogress').replace(/nfprogress/gi, 'worta') }} {{ displayVersion(response?.version) }}</span>
               <span>{{ t('Автор') }}: nevskyforever / nfproject</span>
               <a
                 class="nf-button nf-button--secondary settings-repository-link"
