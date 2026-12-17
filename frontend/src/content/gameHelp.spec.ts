@@ -26,6 +26,8 @@ describe('Game help on desktop and web', () => {
 
     const shop = article(result, 'shop_inventory')
     const webShop = article(result, 'web_game_shop')
+    expect(shop.querySelector('p')?.textContent).toContain(labels['Магазин'])
+    expect(article(result, 'cabinet').querySelector('h2')?.textContent).toContain(labels['Кабинет'])
     expect(shop.textContent).toContain(labels['Разыграть'])
     expect(shop.textContent).toMatch(/75\s*%/)
     expect(shop.textContent).toContain('Shift')

@@ -233,9 +233,12 @@ input:not([type="checkbox"]) {
   padding: .25rem 0; cursor: pointer; background: var(--nf-color-surface-muted);
 }
 .award-palette .game-art { --game-art-size: 2.25rem; }
-.award-palette button[aria-pressed="true"], .award-palette button:hover {
+.award-palette button:hover { background: var(--nf-color-primary-soft); }
+.award-palette button[aria-pressed="true"] {
   border-color: var(--nf-color-primary); background: var(--nf-color-primary-soft);
 }
+.award-palette button[aria-pressed="true"]::before,
+.award-palette button[aria-pressed="true"]::after { content: none; }
 @media (min-width: 39rem) {
   .award-palette { grid-template-columns: repeat(11, minmax(0, 1fr)); }
 }

@@ -6745,6 +6745,10 @@ _WEB_ACCOUNT_STRINGS = {
     '+25% к следующей записи.': ['+25% on the next entry.', '+25% en la próxima entrada.', '+25% für den nächsten Eintrag.', '+25% pour la prochaine entrée.', '+25% no próximo registro.'],
     'Тексты': ['Texts', 'Textos', 'Texte', 'Textes', 'Textos'],
     'Магазин': ['Store', 'Tienda', 'Shop', 'Magasin', 'Loja'],
+    'Кабинет': ['Cabinet', 'Gabinete', 'Kabinett', 'Cabinet', 'Gabinete'],
+    'Магазин и инвентарь': [
+        'Store and inventory', 'Tienda e inventario', 'Shop und Inventar', 'Magasin et inventaire', 'Loja e inventário',
+    ],
     'Недоступно': ['Unavailable', 'No disponible', 'Nicht verfügbar', 'Indisponible', 'Indisponível'],
     'Данные проекта ещё не опубликованы. Синхронизируйте проект в настольном приложении.': ['Project data has not been published yet. Sync the project in the desktop app.', 'Los datos del proyecto aún no se han publicado. Sincroniza el proyecto en la aplicación de escritorio.', 'Projektdaten wurden noch nicht veröffentlicht. Synchronisiere das Projekt in der Desktop-App.', 'Les données du projet ne sont pas encore publiées. Synchronisez le projet dans l’application de bureau.', 'Os dados do projeto ainda não foram publicados. Sincronize o projeto no aplicativo de desktop.'],
     'Чтобы открыть игру, опубликуйте игровой профиль из настольного приложения и обновите проект.': ['Publish your game profile from the desktop app and refresh the project to open the game.', 'Publica tu perfil de juego desde la aplicación de escritorio y actualiza el proyecto para abrir el juego.', 'Veröffentliche dein Spielprofil in der Desktop-App und aktualisiere das Projekt, um das Spiel zu öffnen.', 'Publiez votre profil de jeu depuis l’application de bureau et actualisez le projet pour ouvrir le jeu.', 'Publique seu perfil de jogo no aplicativo de desktop e atualize o projeto para abrir o jogo.'],
@@ -6985,7 +6989,7 @@ _GAME_GUIDES = {
 <p>El icono predeterminado del premio es un trofeo. El icono elegido se guarda solo en este dispositivo y, en la web, solo en el navegador actual.</p>
 </body></html>""",
         "de": """<html><body>
-<h2>Lager und Inventar</h2>
+<h2>Shop und Inventar</h2>
 <p>Wähle unter Spiel → Shop Zaubertränke, Artikel oder Parfüm aus. Öffne eine Artikelkarte, um Wirkung, erforderliche Stufe und Höchstmenge zu sehen. Gib die Menge an, prüfe die Summe und wähle „Kaufen“ oder „In den Warenkorb legen“.</p>
 <p>Mit „+“ auf der Karte legst du ein Stück in den Warenkorb. Über das Häkchen öffnest du den Warenkorb und kannst die Menge ändern. Halte im Artikelfenster die Umschalttaste (Shift) gedrückt und wähle „Kaufen“, um die gewählte Menge in den Warenkorb zu legen.</p>
 <ul>
@@ -7032,7 +7036,7 @@ _GAME_GUIDES = {
     },
     "cabinet": {
         "en": """<html><body>
-<h2>Cabinet, relics and kits</h2>
+<h2>Cabinet, Relics, and Sets</h2>
 <p>Open a relic card to see how to unlock it. Unlocked relics also show their bonus. Under Sets, select a set to see which relics are missing. Manuscripts shows completed milestones and the next milestone for each work.</p>
 <p>Open Game → Cabinet to view relics, sets and manuscript milestones. To transfer earned achievements to the web, all devices must support the cabinet format. Publish your game progress in the desktop cloud settings.</p>
 <p>Relics are opened automatically along the boundaries of different manuscripts. A locked relic hides the name and description, but shows the condition and progress.</p>
@@ -7049,7 +7053,7 @@ _GAME_GUIDES = {
 <p>The “Path of the Great Manuscript” set of five relics of one full path adds +3% to all coins and experience rewards. An “Author's Library” of three multi-project relics increases inspiration received by 20%. The effects of relics and open sets stack.</p>
 </body></html>""",
         "es": """<html><body>
-<h2>Gabinete, reliquias y kits.</h2>
+<h2>Gabinete, reliquias y conjuntos</h2>
 <p>Abre la tarjeta de una reliquia para ver cómo desbloquearla. Si ya la has desbloqueado, verás su bonificación. En Conjuntos, abre un conjunto para ver qué reliquias faltan. Manuscritos muestra los hitos alcanzados y el siguiente hito de cada obra.</p>
 <p>Abre Juego → Gabinete para ver reliquias, conjuntos e hitos de los manuscritos. Para transferir logros a la web, todos los dispositivos deben admitir el formato del gabinete. Publica el progreso del juego en los ajustes de la nube de la aplicación de escritorio.</p>
 <p>Las reliquias se abren automáticamente a lo largo de los límites de diferentes manuscritos. Una reliquia bloqueada oculta el nombre y la descripción, pero muestra el estado y el progreso.</p>
@@ -7066,7 +7070,7 @@ _GAME_GUIDES = {
 <p>El conjunto “Camino del Gran Manuscrito” de cinco reliquias de un camino completo agrega +3% a todas las monedas y recompensas de experiencia. Una “Biblioteca del autor” de tres reliquias de proyectos múltiples aumenta la inspiración recibida en un 20%. Los efectos de las reliquias y los conjuntos abiertos se acumulan.</p>
 </body></html>""",
         "de": """<html><body>
-<h2>Schrank, Relikte und Bausätze</h2>
+<h2>Kabinett, Relikte und Sets</h2>
 <p>Öffne eine Reliktkarte, um die Freischaltbedingung zu sehen. Bei freigeschalteten Relikten siehst du auch den Bonus. Öffne unter Sets ein Set, um die fehlenden Relikte zu sehen. Unter Manuskripte findest du die erreichten Meilensteine und das nächste Ziel für jedes Werk.</p>
 <p>Öffne Spiel → Kabinett für Relikte, Sets und Meilensteine deiner Manuskripte. Alle Geräte müssen das Kabinettformat unterstützen, damit du Erfolge ins Web übertragen kannst. Veröffentliche den Spielfortschritt in den Cloud-Einstellungen der Desktop-App.</p>
 <p>Relikte werden automatisch entlang der Grenzen verschiedener Manuskripte geöffnet. Ein verschlossenes Relikt verbirgt den Namen und die Beschreibung, zeigt jedoch den Zustand und den Fortschritt an.</p>
@@ -7083,7 +7087,7 @@ _GAME_GUIDES = {
 <p>Das Set „Pfad des Großen Manuskripts“ besteht aus fünf Relikten eines vollständigen Pfads und erhöht alle Münzen und Erfahrungsbelohnungen um +3 %. Eine „Autorenbibliothek“ mit drei Multiprojekt-Relikten erhöht die erhaltene Inspiration um 20 %. Die Effekte von Relikten und offenen Sets sind stapelbar.</p>
 </body></html>""",
         "fr": """<html><body>
-<h2>Cabinet, reliques et kits</h2>
+<h2>Cabinet, reliques et ensembles</h2>
 <p>Ouvrez la fiche d’une relique pour voir comment la débloquer. Une fois la relique débloquée, son bonus s’affiche aussi. Dans Ensembles, ouvrez un ensemble pour voir les reliques manquantes. Manuscrits indique les étapes franchies et la prochaine étape de chaque œuvre.</p>
 <p>Ouvrez Jeu → Cabinet pour voir les reliques, les ensembles et les jalons des manuscrits. Pour transférer vos succès vers le Web, tous les appareils doivent prendre en charge le format du cabinet. Publiez votre progression dans les paramètres cloud de l’application de bureau.</p>
 <p>Les reliques sont ouvertes automatiquement le long des limites des différents manuscrits. Une relique verrouillée cache le nom et la description, mais affiche l'état et la progression.</p>
@@ -7100,7 +7104,7 @@ _GAME_GUIDES = {
 <p>L'ensemble « Chemin du Grand Manuscrit » composé de cinq reliques d'un chemin complet ajoute +3 % à toutes les pièces et récompenses d'expérience. Une « Bibliothèque d'auteur » composée de trois reliques multi-projets augmente l'inspiration reçue de 20 %. Les effets des reliques et des ensembles ouverts se cumulent.</p>
 </body></html>""",
         "pt_BR": """<html><body>
-<h2>Gabinete, relíquias e kits</h2>
+<h2>Gabinete, relíquias e conjuntos</h2>
 <p>Abra o cartão de uma relíquia para ver como desbloqueá-la. As relíquias desbloqueadas também mostram o bônus. Em Conjuntos, abra um conjunto para ver quais relíquias faltam. A aba Manuscritos mostra os marcos alcançados e o próximo marco de cada obra.</p>
 <p>Abra Jogo → Gabinete para ver relíquias, conjuntos e marcos dos manuscritos. Para transferir as conquistas para a Web, todos os dispositivos devem aceitar o formato do gabinete. Publique o progresso do jogo nas configurações da nuvem do aplicativo para computador.</p>
 <p>As relíquias são abertas automaticamente ao longo dos limites de diferentes manuscritos. Uma relíquia bloqueada esconde o nome e a descrição, mas mostra a condição e o progresso.</p>

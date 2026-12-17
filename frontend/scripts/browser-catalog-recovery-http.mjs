@@ -1846,10 +1846,25 @@ try {
     await panel.locator('.award-create').click()
     const palette = panel.locator('.award-palette button')
     assert.equal(await palette.count(), 33)
-    assert.equal(await palette.first().getAttribute('aria-pressed'), 'true')
+    const checkSelection = async icon => {
+      const selected = panel.locator('.award-palette button[aria-pressed=true]')
+      assert.equal(await selected.count(), 1)
+      assert.equal(await selected.locator(`[data-art="${icon}"]`).count(), 1)
+      const selection = await selected.evaluate(button => ({
+        border: getComputedStyle(button).borderColor,
+        before: getComputedStyle(button, '::before').content,
+        after: getComputedStyle(button, '::after').content,
+      }))
+      assert.equal(selection.before, 'none')
+      assert.equal(selection.after, 'none')
+      assert.notEqual(selection.border, await panel.locator('.award-palette button[aria-pressed=false]')
+        .first().evaluate(button => getComputedStyle(button).borderColor))
+    }
     assert.equal(await palette.first().locator('[data-art=cup]').count(), 1)
+    await checkSelection('cup')
     await panel.locator('.award-form input').first().fill('Ужин')
     await palette.filter({has:page.locator('[data-art=pizza]')}).click()
+    await checkSelection('pizza')
     const awardSaved = page.waitForResponse(r => r.url().includes('account/push?web_game_version=7'))
     await panel.locator('.award-form [type=submit]').click()
     assert.ok((await awardSaved).ok())

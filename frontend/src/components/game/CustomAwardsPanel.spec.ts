@@ -123,6 +123,23 @@ describe('CustomAwardsPanel', () => {
     await vi.waitFor(() => expect(localStorage.length).toBe(0))
   })
 
+  it.each([undefined, { 'award-1': 'future-icon' }])('reads old or unknown icon preferences without rewriting game data (%j)', async saved => {
+    vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
+    const read = vi.spyOn(SQLiteSettingsRepository.prototype, 'getAll').mockResolvedValue(
+      saved ? { frontend_award_icons: saved } : {},
+    )
+    const write = vi.spyOn(SQLiteSettingsRepository.prototype, 'set').mockResolvedValue()
+    const wrapper = mountPanel()
+    await vi.waitFor(() => expect(read).toHaveBeenCalled())
+    expect(wrapper.find('.award-card [data-art=cup]').exists()).toBe(true)
+    await editFirst(wrapper)
+    expect(wrapper.get('[aria-pressed=true]').attributes('aria-label')).toBe('Кубок')
+    await wrapper.get('.game-detail-close').trigger('click')
+    expect(write).not.toHaveBeenCalled()
+    expect(wrapper.emitted('update')).toBeUndefined()
+    expect(wrapper.props('awards')).toEqual(awards)
+  })
+
   it('persists desktop artwork in settings, preserving other choices and discarding invalid icons', async () => {
     vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
     vi.spyOn(SQLiteSettingsRepository.prototype, 'getAll').mockResolvedValue({
