@@ -17,6 +17,7 @@ const props = defineProps<{ relics: ReadonlyMap<string, CabinetRelic>; journeys:
 const emit = defineEmits<{ relic: [key: string]; book: [book: CabinetBook]; library: [] }>()
 const locale = useLocaleStore()
 const t = locale.translate
+const room = ref<HTMLElement>()
 const stage = ref<HTMLElement>()
 const canvas = ref<HTMLCanvasElement>()
 const failed = ref(false)
@@ -118,8 +119,16 @@ async function load() {
 
 onMounted(() => {
   if (window.ResizeObserver && stage.value) {
-    observer = new ResizeObserver(schedule)
+    observer = new ResizeObserver(() => {
+      schedule()
+      // Focusing the bookshelf or turning the phone can resize the scene.
+      // The canvas captures swipes, so reveal the controls along with the shelf.
+      if (view.library && !failed.value) {
+        room.value?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+      }
+    })
     observer.observe(stage.value)
+    if (room.value) observer.observe(room.value)
   } else window.addEventListener('resize', schedule)
   void load()
 })
@@ -219,7 +228,7 @@ function position(hit: RoomHit) {
       </button>
     </div>
   </header>
-  <section class="cabinet-room" :class="{ 'is-night': view.night, 'lamp-on': view.lamp }"
+  <section ref="room" class="cabinet-room" :class="{ 'is-night': view.night, 'lamp-on': view.lamp }"
     aria-labelledby="cabinet-title" :data-page="page + 1"
     @keydown.left.prevent="rotate(-1)" @keydown.right.prevent="rotate(1)" @keydown.esc="resetCamera">
     <div v-show="!failed" class="room-stage" :class="{ moving: view.moving, library: view.library }" ref="stage"

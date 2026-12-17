@@ -41,7 +41,10 @@
   background: radial-gradient(ellipse at 48% 41%, var(--nf-color-surface-raised),
     color-mix(in srgb, var(--nf-color-surface-muted) 93%, var(--nf-color-primary)) 95%);
   isolation: isolate;
-  overflow: hidden;
+  /* Clip the corners without trapping the sticky controls in a scroll container. */
+  overflow: clip;
+  scroll-margin-top: calc(7rem + env(safe-area-inset-top));
+  scroll-margin-bottom: calc(.5rem + var(--room-cart-space, 0px));
 }
 
 .cabinet-room.is-night:not(:has(.room-missing)) {
@@ -239,11 +242,51 @@
     width: fit-content;
     margin: .45rem auto;
   }
-  .room-tools { gap: .5rem; }
+  .room-stage:where(.library) ~ .room-tools {
+    position: sticky;
+    bottom: calc(.5rem + var(--room-cart-space, 0px));
+    left: auto;
+    z-index: 2;
+  }
   .room-pad { gap: .1rem; }
   .room-tools button, .room-pad button { width: min(17cqw, 3rem); height: 2.75rem; }
   .room-tools > button { height: 3.05rem; }
   .room-stage.library { height: min(142cqw, 59dvh, 590px); }
   .room-missing { padding: .65rem; }
   .room-missing button[data-relic] { flex-wrap: wrap; }
+}
+@media (any-pointer: coarse) {
+  .game-workspace:has(button.shopping-cart) .cabinet-room {
+    --room-cart-space: 3.5rem;
+    margin-bottom: var(--room-cart-space);
+  }
+  /* Keep space for pinned game tabs, stats and bottom navigation. */
+  .room-stage {
+    max-height: max(8rem, 100dvh - 12rem - var(--room-tools-space, 0px) - var(--room-cart-space, 0px)
+      - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  @container (max-width: 46rem) {
+    .room-stage { --room-tools-space: 4rem; }
+    .room-stage:where(.library:has(~ .pagination)) { --room-tools-space: 7.5rem; }
+  }
+  /* In landscape keep the controls beside the scene in both camera modes. */
+  @media (max-height: 31rem) {
+    .cabinet-room { scroll-margin-bottom: .5rem; }
+    @container (min-width: 30rem) {
+      .room-stage { --room-tools-space: 0px; --room-cart-space: 0px; }
+      .room-hint { display: none; }
+      .room-stage ~ .room-tools, .pagination {
+        position: absolute;
+        bottom: .5rem;
+        margin: 0;
+      }
+      .room-stage ~ .room-tools {
+        left: .5rem;
+        width: 10rem;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .pagination { top: .5rem; bottom: auto; }
+    }
+  }
 }
