@@ -397,7 +397,8 @@ pub fn capture_domain(
                 "native-game-v1",
                 now,
             )?;
-            let mut action = json!({"kind":"writing","progress_event_id":progress.header.event_id,"progress_entity_id":ep,"fact":progress.entries[0],"inspiration":account_base["inspiration"],"writing_bonus":account_base["writing_bonus"],"coin_coefficient":account_base["coin_coefficient"],"experience_coefficient":account_base["experience_coefficient"],"reward":{"coins":"0.000000","experience":"0.000000"}});
+            let (coins, experience) = game_sync::writing_coefficients(&account_base)?;
+            let mut action = json!({"kind":"writing","progress_event_id":progress.header.event_id,"progress_entity_id":ep,"fact":progress.entries[0],"inspiration":account_base["inspiration"],"writing_bonus":account_base["writing_bonus"],"coin_coefficient":coins,"experience_coefficient":experience,"reward":{"coins":"0.000000","experience":"0.000000"}});
             action["reward"] = game_sync::writing_reward(&action, "native-game-v1")?;
             json!({"version":1,"header":h,"action":action})
         } else {
@@ -928,9 +929,11 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         assert_eq!(scope.account_id, "local");
     }
-    #[test]
-    fn game_production_domain_writer_records_one_pair_and_restart_retry_does_not_reward_again() {
-        let (mut db, path, scope, fixture) = seed();
+    fn enqueue_writing(
+        db: &Connection,
+        scope: &metadata::MetadataScope,
+        fixture: &Value,
+    ) -> (progress_codec::Event, progress_codec::Event) {
         let mut root: progress_codec::Event =
             serde_json::from_value(fixture["examples"][0]["event"].clone()).unwrap();
         root.entries.clear();
@@ -954,6 +957,51 @@ mod tests {
         }
         db.execute("INSERT INTO cloud_sync_outbox(event_id,account_id,device_id,project_id,entity_id,entity_type,operation,revision,updated_at,created_at,local_ordinal,lifecycle) VALUES(?1,'local',?2,'P1','project','progress','event',2,?3,?3,2,'unsealed')",params![append.header.event_id,scope.device_id,NOW]).unwrap();
         db.execute("INSERT INTO domain_events(event_id,event_type,project_id,progress_id,delta_symbols,context_json,created_at) VALUES('ordinary-source','ProgressAdded','P1',?1,20,'{}',?2)",params![append.entries[0].entry_id,NOW]).unwrap();
+        (root, append)
+    }
+
+    #[test]
+    fn game_perfume_trade_rewards_writing_once_and_preserves_base_coefficients() {
+        let mut source = json!({"gamer": serde_json::from_str::<Value>(
+            include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")
+        ).unwrap()});
+        source["gamer"]["level"] = json!(3);
+        source["gamer"]["coins"] = json!(10000);
+        let (mut db, path, scope, fixture) = seed_with_source(true, Some(source));
+        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
+        let trade = |db: &mut Connection, name: &str, operation| {
+            crate::game::GameApplicationService::inventory_sqlite(
+                db, "Парфюм".into(), name.into(), 1, operation,
+            )
+        };
+        let names = ["Lavender Margins", "Paper Dove"];
+        for name in names {
+            trade(&mut db, name, "buy").unwrap();
+            assert!(trade(&mut db, name, "buy").is_err());
+        }
+        enqueue_writing(&db, &scope, &fixture);
+        assert_eq!(crate::game::process_pending_events(&mut db, 10).unwrap().processed, 1);
+        for name in names {
+            trade(&mut db, name, "sell").unwrap();
+        }
+        // Rebuild from immutable history after selling. Only the intervening
+        // 20 symbols earned 2.2 coins and 110 XP. Resale excludes inflation.
+        let head = game_sync::tips(&db, &scope.account_id, "account").unwrap();
+        let state = game_sync::rebuild_chain(&db, &scope.account_id, "account", &head[0]).unwrap();
+        assert_eq!(state["coins"], "8077.200000");
+        assert_eq!(state["experience"], "110.000000");
+        assert_eq!(state["inventory"], json!([]));
+        assert_eq!(state["coin_coefficient"], "1.000000");
+        assert_eq!(state["experience_coefficient"], "1.000000");
+        assert_eq!(game_sync::writing_coefficients(&state).unwrap(), ("1.000000".into(), "1.000000".into()));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_production_domain_writer_records_one_pair_and_restart_retry_does_not_reward_again() {
+        let (mut db, path, scope, fixture) = seed();
+        let (root, append) = enqueue_writing(&db, &scope, &fixture);
         assert_eq!(
             crate::game::process_pending_events(&mut db, 10)
                 .unwrap()

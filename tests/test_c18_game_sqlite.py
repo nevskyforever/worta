@@ -17,6 +17,36 @@ def test_python_game_writer_matches_frozen_ts_rust_vectors(vector):
     assert frame(vector['event']).hex()==vector['frame_hex']
 
 
+def test_python_writing_uses_perfumes_only_for_the_recorded_grant():
+    from nfprogress.core.game_state import DeterministicGameRules
+    from nfprogress.core.sqlite.game_sync_writer import _writing_action
+
+    original = next(row['event']['action'] for row in _GAME_VECTORS if row['name'] == 'progress-reward-source')
+    progress = {'header': {'event_id': original['progress_event_id']}, 'entries': [original['fact']]}
+    base = {'inspiration': '0.000000', 'writing_bonus': '0.000000'}
+    gamer = {'coins': 1.01, 'exp': 0, 'cf': {'coins': 1, 'exp': {'value': 1}}}
+    assert _writing_action(gamer, base, progress, 'project') == original
+
+    gamer['items'] = {
+        'Парфюм': {
+            'Paper Dove': 2, 'Wings of Zest': 1, 'Bumblebee Post': 1,
+            'Midnight Cartographer': 1, 'Inkroot Nocturne': 1, 'Silver Smoke Quill': 0,
+        },
+        'Предметы': {'Pomegranate Plot': 1},
+    }
+    action = _writing_action(gamer, base, progress, 'project')
+    assert action == {
+        **original, 'coin_coefficient': '1.160000', 'experience_coefficient': '1.880000',
+        'reward': {'coins': '11.600000', 'experience': '940.000000'},
+    }
+    event = {'event_type': 'ProgressAdded', 'delta_symbols': 100}
+    after = DeterministicGameRules().apply({'gamer': gamer}, event, {})['gamer']
+    assert after['coins'] == 12.7  # Rounding the final balance is separate from the grant.
+    assert after['exp'] == 940
+    assert after['cf'] == gamer['cf'] == {'coins': 1, 'exp': {'value': 1}}
+    assert after['items'] == gamer['items']
+
+
 @pytest.mark.parametrize('version', range(37))
 def test_game_every_prefix_upgrade_and_reopen(version, tmp_path):
     path = tmp_path / 'game.db'

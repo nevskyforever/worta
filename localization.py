@@ -6359,7 +6359,479 @@ _EXTERNAL_PENDING_TRANSLATIONS={
 for _external_language,_external_index in zip(("en","es","de","fr","pt_BR"),range(5)):
     TRANSLATION_OVERRIDES[_external_language].update({source:values[_external_index] for source,values in _EXTERNAL_PENDING_TRANSLATIONS.items()})
 
+# Descriptions and pyramids are separate paragraphs on each perfume card.
+_PERFUME_DESCRIPTIONS = {
+    'Бергамот и душистый тимьян уступают место лаванде и пудровому ирису. Старая книга всё ещё пахнет тем летом, когда вы спрятали между страницами лиловую веточку.': (
+        'Bergamot and fragrant thyme give way to lavender and powdery iris. The old book still smells of the summer you tucked a sprig of lavender between its pages.',
+        'La bergamota y el tomillo fragante ceden el paso a la lavanda y al iris empolvado. El viejo libro aún huele a aquel verano en que escondiste entre sus páginas una ramita de color lila.',
+        'Bergamotte und würziger Thymian weichen Lavendel und pudriger Iris. Das alte Buch duftet noch immer nach jenem Sommer, als du einen kleinen lilafarbenen Zweig zwischen den Seiten versteckt hast.',
+        'La bergamote et le thym odorant cèdent la place à la lavande et à l’iris poudré. Le vieux livre a gardé le parfum de cet été où vous avez glissé entre ses pages un brin de lavande mauve.',
+        'A bergamota e o tomilho aromático dão lugar à lavanda e à íris de perfume atalcado. O velho livro ainda guarda o cheiro daquele verão em que você escondeu um raminho lilás entre as páginas.',
+    ),
+    'В прозрачной свежести альдегидов проступают сочная груша и хрупкий ландыш. Белый мускус и сандал оставляют на коже нежность хлопковой рубашки, высушенной на ветру.': (
+        'Through the crystal freshness of aldehydes come juicy pear and delicate lily of the valley. White musk and sandalwood leave your skin as soft as a cotton shirt dried in the breeze.',
+        'En la frescura transparente de los aldehídos asoman una pera jugosa y un frágil lirio de los valles. El almizcle blanco y el sándalo dejan en la piel la suavidad de una camisa de algodón secada al viento.',
+        'Aus der kristallklaren Frische der Aldehyde treten saftige Birne und zartes Maiglöckchen hervor. Weißer Moschus und Sandelholz schmiegen sich an deine Haut wie ein weiches Baumwollhemd, das im Wind getrocknet ist.',
+        'Dans la fraîcheur limpide des aldéhydes se dessinent une poire juteuse et un frêle brin de muguet. Le musc blanc et le santal laissent sur votre peau la douceur d’une chemise de coton séchée au vent.',
+        'No frescor transparente dos aldeídos, despontam a pera suculenta e o delicado lírio-do-vale. O almíscar branco e o sândalo deixam na pele a maciez de uma camisa de algodão que secou ao vento.',
+    ),
+    'Мандариновые брызги будят сонный липовый сад. Над белой акацией гудят шмели, а на пальцах остаётся тёплый запах лугового мёда и воска, словно вы только что распечатали письмо от самого лета.': (
+        'A spray of mandarin wakes the sleepy grove of linden trees. Bumblebees hum over white acacia blossoms, and the warm scent of wildflower honey and beeswax clings to your fingers, as though you’d just broken the seal on a letter from summer itself.',
+        'Un rocío de mandarina despierta el jardín de tilos adormecido. Los abejorros zumban sobre las flores blancas de la acacia y en los dedos te queda el aroma tibio de la miel de pradera y la cera de abeja, como si acabaras de romper el sello de una carta del mismísimo verano.',
+        'Ein Spritzer Mandarinensaft weckt den verschlafenen Lindenhain. Über den weißen Akazienblüten summen die Hummeln. An deinen Fingern haftet der warme Duft von Wiesenhonig und Bienenwachs, als hättest du gerade einen Brief vom Sommer höchstpersönlich entsiegelt.',
+        'Une pluie de mandarine réveille le jardin assoupi sous les tilleuls en fleur. Les bourdons vibrent autour des grappes blanches de l’acacia. Sur vos doigts s’attarde la senteur tiède du miel de prairie et de la cire, comme si vous veniez de décacheter une lettre de l’été en personne.',
+        'Respingos de tangerina despertam o jardim de tílias adormecido. Mamangavas zumbem sobre as flores brancas da acácia. Nos dedos, fica o cheiro morno de mel de flores do campo e cera de abelha, como se você acabasse de romper o lacre de uma carta do próprio verão.',
+    ),
+    'Бархатистый абрикос и белый персик вплетаются в лёгкое кружево пиона и миндального цвета. Мягкий кашемировый шлейф хочется завязать на запястье, как ленточку на память о первом свидании.': (
+        'Velvety apricot and white peach weave through a fine lace of peony and almond blossom. The soft trail of cashmere makes you want to tie it round your wrist like a ribbon, a keepsake from a first date.',
+        'El albaricoque aterciopelado y el melocotón blanco se entretejen en un fino encaje de peonías y flores de almendro. Dan ganas de anudarse a la muñeca esa suave estela de cachemira, como una cinta que guarda el recuerdo de la primera cita.',
+        'Samtige Aprikose und weißer Pfirsich verweben sich mit der feinen Spitze aus Pfingstrose und Mandelblüte. Den weichen Hauch von Kaschmir, der zurückbleibt, möchtest du dir wie ein Bändchen ums Handgelenk knüpfen, zur Erinnerung an die erste Verabredung.',
+        'L’abricot velouté et la pêche blanche se mêlent à la fine dentelle de la pivoine et des fleurs d’amandier. On aimerait nouer ce doux sillage de cachemire autour du poignet, comme un ruban en souvenir d’un premier rendez-vous.',
+        'O damasco aveludado e o pêssego branco se entrelaçam numa renda leve de peônias e flores de amendoeira. Dá vontade de amarrar esse rastro macio de caxemira no pulso, como uma fita de lembrança do primeiro encontro.',
+    ),
+    'Юдзу искрится в бокале, в чашке остывает зелёный чай. А жасмин уже тихонько подкрался на бархатных лапах и свернулся у вас на коленях тёплым облачком рисовой пудры и мускуса.': (
+        'Yuzu fizzes in your glass. Green tea cools in your cup. And already jasmine has crept up on velvet paws and curled into a warm little cloud of rice powder and musk in your lap.',
+        'El yuzu burbujea en la copa y el té verde se enfría en la taza. Con sus patitas de terciopelo, el jazmín ya se ha acercado en silencio y se ha hecho un ovillo en tu regazo, una nubecita tibia de polvo de arroz y almizcle.',
+        'Im Glas perlt die Yuzu, in der Tasse kühlt der grüne Tee ab. Und schon hat sich der Jasmin auf Samtpfoten angeschlichen und sich als warmes Wölkchen aus Reispuder und Moschus auf deinem Schoß zusammengerollt.',
+        'Le yuzu pétille dans votre verre, le thé vert refroidit dans sa tasse. À pas de velours, le jasmin s’est déjà glissé jusqu’à vous. Le voilà lové sur vos genoux, petit nuage tiède de poudre de riz et de musc.',
+        'O yuzu borbulha na taça, o chá verde esfria na xícara. De mansinho, com suas patas de veludo, o jasmim já veio se enroscar no seu colo, feito uma nuvenzinha morna de pó de arroz e almíscar.',
+    ),
+    'Стоит надломить кожуру красного апельсина, и воздух вспыхивает сотней душистых искр. Имбирь щекочет нос, а за нежностью нероли и зеленью инжира уже угадывается тёплый кедр.': (
+        'Break the skin of a blood orange and a hundred fragrant sparks light up the air. Ginger tickles your nose. Beneath the delicate neroli and green fig leaf, you can already smell the warmth of cedar.',
+        'Basta con rasgar la piel de una naranja sanguina para que el aire se encienda en cien chispas perfumadas. El jengibre te hace cosquillas en la nariz y, tras la delicadeza del nerolí y el verdor de las hojas de higuera, ya se adivina la calidez del cedro.',
+        'Kaum brichst du die Schale einer Blutorange auf, sprühen hundert duftende Funken durch die Luft. Ingwer kitzelt dich in der Nase. Hinter zartem Neroli und dem frischen Grün der Feigenblätter ahnst du schon die Wärme von Zedernholz.',
+        'Il suffit de fendre l’écorce d’une orange sanguine pour que l’air s’embrase de cent étincelles parfumées. Le gingembre vous chatouille le nez. Derrière la tendresse du néroli et la verdure des feuilles de figuier, on devine déjà la chaleur du cèdre.',
+        'Basta romper a casca de uma laranja-sanguínea para que o ar se acenda em cem faíscas perfumadas. O gengibre faz cócegas no nariz. Por trás da delicadeza do néroli e do verde das folhas de figueira, já se adivinha o calor do cedro.',
+    ),
+    'Розовый грейпфрут и терпкий ревень заливают щёки лёгким румянцем. Потом раскрывается чайная роза, и в мягком мускусном шлейфе замирает сладкая пауза перед первым поцелуем.': (
+        'Pink grapefruit and tart rhubarb bring a faint blush to your cheeks. Then a tea rose opens, and in the soft trail of musk the sweet pause before a first kiss lasts a little longer.',
+        'El pomelo rosado y la acidez del ruibarbo te tiñen las mejillas de un leve rubor. Luego se abre la rosa de té y en la suave estela de almizcle queda suspendida la dulce pausa que precede al primer beso.',
+        'Rosa Grapefruit und säuerlicher Rhabarber lassen deine Wangen zart erröten. Dann öffnet sich die Teerose, und im weichen Moschusduft verweilt noch einen Moment die süße Stille vor dem ersten Kuss.',
+        'Le pomélo rose et la rhubarbe acidulée colorent vos joues d’un léger incarnat. Puis la rose thé s’épanouit. Dans la douceur du sillage musqué reste en suspens l’instant délicieux qui précède le premier baiser.',
+        'A toranja rosa e a acidez do ruibarbo dão um leve rubor às faces. Depois, a rosa-chá se abre e, no rastro suave de almíscar, fica suspensa a doce pausa antes do primeiro beijo.',
+    ),
+    'Лимонный лист и прохлада огурца встречают вас у тихого пруда. Между стеблями бамбука белеет водяная лилия, а от земли под кипарисами поднимается запах недавнего дождя.': (
+        'Lemon leaf and the cool scent of cucumber greet you at the edge of a still pond. A white water lily gleams between the bamboo stems. From the earth beneath the cypresses rises the scent of rain just past.',
+        'Las hojas de limonero y el frescor del pepino te reciben a orillas de un estanque en calma. Entre las cañas de bambú asoma un nenúfar blanco y de la tierra bajo los cipreses sube el olor de la lluvia recién caída.',
+        'Am stillen Teich empfangen dich Zitronenblätter und die kühle Frische der Gurke. Zwischen den Bambushalmen leuchtet eine weiße Seerose. Aus der Erde unter den Zypressen steigt der Duft des eben verklungenen Regens auf.',
+        'La feuille de citronnier et la fraîcheur du concombre vous accueillent au bord d’un étang paisible. Entre les tiges de bambou se détache la blancheur d’un nénuphar. Sous les cyprès, la terre exhale le parfum de la pluie qui vient de passer.',
+        'À beira de um lago tranquilo, você sente o aroma das folhas de limoeiro e o frescor do pepino. Entre as hastes de bambu, desponta um nenúfar branco. Da terra sob os ciprestes sobe o cheiro da chuva que acabou de passar.',
+    ),
+    'За кулисами пахнет чёрной смородиной, спелой сливой и фиалками из подаренного букета. Бархатистая замша согревает плечи. Ещё один глубокий вдох, и занавес взлетит.': (
+        'Backstage, the air smells of blackcurrant, ripe plum and the violets in a bouquet someone sent you. Velvety suede warms your shoulders. One more deep breath and the curtain will fly up.',
+        'Entre bastidores huele a grosella negra, a ciruela madura y a las violetas del ramo que te han regalado. El ante aterciopelado te abriga los hombros. Una última bocanada de aire y se alzará el telón.',
+        'Hinter den Kulissen duftet es nach schwarzer Johannisbeere, reifer Pflaume und den Veilchen aus dem Strauß, den du geschenkt bekommen hast. Samtiges Wildleder wärmt deine Schultern. Noch einmal tief einatmen, dann schnellt der Vorhang hoch.',
+        'En coulisses flottent des senteurs de cassis, de prune mûre et de violettes du bouquet qu’on vous a offert. Le daim velouté vous réchauffe les épaules. Encore une profonde inspiration et le rideau se lèvera.',
+        'Nos bastidores, o ar cheira a cassis, ameixa madura e violetas do buquê que você ganhou. A camurça aveludada aquece seus ombros. Só mais uma respiração funda e a cortina vai subir.',
+    ),
+    'Из кухни тянет печёными яблоками, корицей и лимонной цедрой. На коленях раскрыта любимая книга, и запах её кожаного переплёта понемногу смешивается с ванилью.': (
+        'The scent of baked apples, cinnamon and lemon zest drifts in from the kitchen. Your favourite book lies open on your lap, the smell of its leather binding slowly mingling with vanilla.',
+        'De la cocina llega un aroma a manzanas asadas, canela y ralladura de limón. Tu libro favorito descansa abierto en tu regazo y el olor de su encuadernación de cuero se mezcla poco a poco con la vainilla.',
+        'Aus der Küche zieht der Duft von Bratäpfeln, Zimt und Zitronenschale herüber. Auf deinem Schoß liegt dein Lieblingsbuch aufgeschlagen. Der Geruch des Ledereinbands vermischt sich allmählich mit Vanille.',
+        'De la cuisine vous parviennent des odeurs de pommes au four, de cannelle et de zeste de citron. Votre livre préféré repose ouvert sur vos genoux. Peu à peu, le parfum du cuir de sa reliure se mêle à la vanille.',
+        'Da cozinha vem o aroma de maçãs assadas, canela e raspas de limão. No seu colo, o livro favorito está aberto, e o cheiro da encadernação de couro se mistura aos poucos com a baunilha.',
+    ),
+    'За дерзкой кислинкой маракуйи и зелёного манго прячутся нежные цветы франжипани и гибискуса. Маски сняты, музыка стихла, а на коже всё ещё тает кокосовое молоко с тёплой амброй.': (
+        'Behind the cheeky tang of passion fruit and green mango hide delicate blooms of frangipani and hibiscus. The masks are off, the music has faded, and coconut milk is still melting into warm amber on your skin.',
+        'Tras la atrevida acidez de la fruta de la pasión y el mango verde se esconden delicadas flores de frangipani e hibisco. Ya han caído las máscaras, la música se ha apagado y la leche de coco aún se funde en la piel con el ámbar cálido.',
+        'Hinter der kecken Säure von Maracuja und grüner Mango verbergen sich zarte Frangipani- und Hibiskusblüten. Die Masken sind gefallen, die Musik ist verklungen. Auf deiner Haut verschmilzt noch immer Kokosmilch mit warmem Amber.',
+        'Derrière la pointe d’acidité espiègle du fruit de la passion et de la mangue verte se cachent de délicates fleurs de frangipanier et d’hibiscus. Les masques sont tombés, la musique s’est tue. Sur votre peau, le lait de coco fond encore dans la chaleur de l’ambre.',
+        'Por trás da acidez atrevida do maracujá e da manga verde, escondem-se delicadas flores de jasmim-manga e hibisco. As máscaras já caíram, a música se calou e o leite de coco ainda se derrete na pele, envolto no calor do âmbar.',
+    ),
+    'Горький апельсин и тмин наполняют мастерскую пряным жаром. В закатном свете шафран золотит обожжённую глину, а сухой кедр и мирра ещё долго хранят тепло остывающей печи.': (
+        'Bitter orange and caraway fill the workshop with a spicy heat. In the last light of day, saffron gilds the fired clay. Dry cedar and myrrh hold the warmth of the kiln long after it begins to cool.',
+        'La naranja amarga y la alcaravea llenan el taller de un calor especiado. A la luz del ocaso, el azafrán dora el barro cocido. El cedro seco y la mirra conservan largo tiempo el calor del horno que se va enfriando.',
+        'Bitterorange und Kümmel erfüllen die Werkstatt mit würziger Hitze. Im Abendlicht vergoldet Safran den gebrannten Ton. Trockenes Zedernholz und Myrrhe bewahren noch lange die Wärme des langsam auskühlenden Brennofens.',
+        'L’orange amère et le carvi emplissent l’atelier d’une chaleur épicée. Dans la lumière du couchant, le safran dore la terre cuite. Le cèdre sec et la myrrhe gardent longtemps encore la chaleur du four qui refroidit.',
+        'A laranja-amarga e a alcarávia enchem o ateliê de um calor especiado. À luz do poente, o açafrão doura a argila queimada. O cedro seco e a mirra guardam por muito tempo o calor do forno que esfria.',
+    ),
+    'На чердаке лесного дома пахнет сосновой хвоей и кедровой стружкой. Разотрите в пальцах ягоду можжевельника, и сквозь смолистое тепло проступит прохлада елового леса после дождя.': (
+        'The attic of the woodland cottage smells of pine needles and cedar shavings. Crush a juniper berry between your fingers and through the warmth of resin comes the cool breath of a spruce forest after rain.',
+        'En el desván de la casa del bosque huele a agujas de pino y a virutas de cedro. Frota una baya de enebro entre los dedos y, a través del calor de la resina, te llegará el frescor de un abetal después de la lluvia.',
+        'Auf dem Dachboden des Waldhauses riecht es nach Kiefernnadeln und Zedernspänen. Zerreib eine Wacholderbeere zwischen den Fingern, und durch die harzige Wärme weht die Kühle eines Fichtenwalds nach dem Regen.',
+        'Dans le grenier de la maison forestière, l’air sent les aiguilles de pin et les copeaux de cèdre. Écrasez une baie de genièvre entre vos doigts. À travers la chaleur des résines, vous sentirez poindre la fraîcheur des épicéas après la pluie.',
+        'No sótão da casa na mata, há cheiro de agulhas de pinheiro e raspas de cedro. Esfregue uma baga de zimbro entre os dedos e, por entre o calor da resina, virá o frescor de um bosque de abetos depois da chuva.',
+    ),
+    'В тёмном вине дрожит отражение молодого месяца. Клюква и розовый перец оттеняют густой аромат розы, а в терпком послевкусии остаются пачули и тёплый дуб.': (
+        'A sliver of new moon quivers in the dark red wine. Cranberry and pink pepper bring out the rich scent of rose. Patchouli and warm oak linger in the dry, tannic finish.',
+        'En el vino oscuro tiembla el reflejo de una fina luna creciente. El arándano rojo y la pimienta rosa realzan el aroma denso de la rosa. En el regusto ligeramente áspero perduran el pachulí y la calidez del roble.',
+        'Im dunklen Rotwein zittert das Spiegelbild der schmalen Mondsichel. Cranberry und rosa Pfeffer heben den üppigen Rosenduft hervor. Im herben Nachklang bleiben Patschuli und warmes Eichenholz.',
+        'Dans le vin d’un rouge profond tremble le reflet d’un fin croissant de lune. La canneberge et les baies roses soulignent l’opulence de la rose. En bouche persistent une légère âpreté, le patchouli et la chaleur du chêne.',
+        'No vinho escuro, tremula o reflexo da lua crescente. O cranberry e a pimenta-rosa realçam o perfume denso da rosa. No fim, ficam na boca um leve travo, o patchuli e o calor do carvalho.',
+    ),
+    'Солёный ветер приносит с берега горьковатую свежесть грейпфрута, шалфея и лавра. В шлейфе пахнет нагретой палубой и серой амброй. Сегодня можно плыть, куда захочется.': (
+        'A salt wind carries the bittersweet freshness of grapefruit, sage and bay leaf from the shore. In its wake come sun-warmed deck boards and ambergris. Today you can sail wherever you please.',
+        'El viento salado trae de la costa el frescor levemente amargo del pomelo, la salvia y el laurel. La estela huele a la madera de la cubierta caldeada por el sol y a ámbar gris. Hoy puedes poner rumbo a donde quieras.',
+        'Vom Ufer her trägt der salzige Wind die feinherbe Frische von Grapefruit, Salbei und Lorbeer zu dir. Zurück bleibt der Duft sonnenwarmer Deckplanken und grauer Ambra. Heute kannst du segeln, wohin du willst.',
+        'De la côte, le vent salé apporte la fraîcheur un peu amère du pamplemousse, de la sauge et du laurier. Dans le sillage, l’ambre gris se mêle à l’odeur des planches du pont chauffées au soleil. Aujourd’hui, vous pouvez mettre le cap où bon vous semble.',
+        'O vento salgado traz da costa o frescor levemente amargo da toranja, da sálvia e do louro. No rastro, o cheiro da madeira do convés aquecida pelo sol e do âmbar-cinzento. Hoje você pode navegar para onde quiser.',
+    ),
+    'Ледяная мята и лайм звенят, как первая капель по жестяному карнизу. Сквозь прохладу озона пробиваются шалфей и землистый ветивер. На мокром камне уже греется солнце.': (
+        'Icy mint and lime ring out like the first drops of snowmelt on a tin ledge. Sage and earthy vetiver break through the cool rush of ozone. Already the sun is basking on wet stone.',
+        'La menta helada y la lima tintinean como las primeras gotas del deshielo sobre una cornisa de hojalata. Entre el frescor del ozono se abren paso la salvia y el vetiver terroso. El sol ya se entibia sobre la piedra mojada.',
+        'Eisige Minze und Limette klingen hell wie die ersten Tropfen Tauwasser auf einem Blechgesims. Durch die Kühle des Ozons dringen Salbei und erdiger Vetiver. Auf dem nassen Stein wärmt sich schon die Sonne.',
+        'La menthe glacée et le citron vert tintent comme les premières gouttes du dégel sur une corniche de zinc. La sauge et les notes terreuses du vétiver percent la fraîcheur de l’ozone. Le soleil se prélasse déjà sur la pierre mouillée.',
+        'A hortelã gelada e o limão-taiti tilintam como as primeiras gotas do degelo na calha de zinco. O cheiro da sálvia e o toque terroso do vetiver atravessam o frescor do ozônio. O sol já se aquece sobre a pedra molhada.',
+    ),
+    'Рубиновые зёрна граната лопаются на языке, оставляя сладость малины. Дамасская роза с шафраном прячет в складках лепестков дворцовый секрет, окутанный дымкой ладана и тёмного мёда.': (
+        'Ruby pomegranate seeds burst on your tongue, leaving a taste of sweet raspberry. A saffron-scented Damask rose hides a palace secret in the folds of its petals, veiled in a haze of frankincense and dark honey.',
+        'Los granos de granada, pequeños rubíes, estallan en la lengua y dejan el dulzor de la frambuesa. La rosa de Damasco, con un toque de azafrán, oculta entre los pliegues de sus pétalos un secreto de palacio envuelto en una bruma de incienso y miel oscura.',
+        'Rubinrote Granatapfelkerne zerplatzen auf deiner Zunge und hinterlassen die Süße von Himbeeren. In den Falten ihrer Blütenblätter birgt die nach Safran duftende Damaszenerrose ein Geheimnis vom Hof, umhüllt von einem Schleier aus Weihrauch und dunklem Honig.',
+        'Les grains de grenade, rouges comme des rubis, éclatent sur votre langue et y laissent la douceur de la framboise. La rose de Damas, teintée de safran, cache dans les plis de ses pétales un secret de palais, voilé de brumes d’encens et de miel sombre.',
+        'Pequenos rubis de romã estouram na língua e deixam a doçura da framboesa. Com um toque de açafrão, a rosa-de-damasco guarda nas dobras das pétalas um segredo de palácio, envolto em névoa de incenso e mel escuro.',
+    ),
+    'Титры давно погасли, а вы всё ещё сидите на тёплом песке. На губах остались ананас и лайм, и с каждым порывом ветра ночной жасмин всё теснее сплетается с кокосом и сандалом.': (
+        'The credits faded long ago, yet here you are, still sitting on the warm sand. Pineapple and lime linger on your lips. With every gust of wind, night-blooming jasmine twines a little tighter around coconut and sandalwood.',
+        'Hace rato que se apagaron los créditos y tú sigues en la arena tibia. En los labios te queda un sabor a piña y lima, y con cada ráfaga de viento el jazmín nocturno se enlaza un poco más con el coco y el sándalo.',
+        'Der Abspann ist längst verblasst, und du sitzt immer noch im warmen Sand. Auf deinen Lippen schmeckst du Ananas und Limette. Mit jedem Windstoß verwebt sich der Duft des Nachtjasmins enger mit Kokosnuss und Sandelholz.',
+        'Le générique s’est éteint depuis longtemps et vous êtes toujours là, sur le sable chaud. Il vous reste sur les lèvres un goût d’ananas et de citron vert. À chaque souffle de vent, le jasmin de nuit s’entrelace un peu plus étroitement avec la noix de coco et le santal.',
+        'Os créditos já sumiram da tela faz tempo, e você continua na areia morna. Nos lábios, ainda há um gosto de abacaxi e limão-taiti. A cada sopro de vento, o jasmim da noite se entrelaça mais e mais com o coco e o sândalo.',
+    ),
+    'Зелёный перец обжигает прохладную хвою кипариса. Чернила расплываются по бумаге тонкими корнями ветивера, и в ночной тишине оживает лес, пахнущий влажным мхом и чёрным деревом.': (
+        'Green peppercorns sear the cool needles of the cypress. Ink branches across the paper like the fine roots of vetiver. In the hush of night a forest stirs to life, fragrant with damp moss and ebony.',
+        'La pimienta verde abrasa el fresco follaje del ciprés. La tinta se ramifica sobre el papel en finas raíces de vetiver y, en el silencio de la noche, cobra vida un bosque que huele a musgo húmedo y a ébano.',
+        'Grüner Pfeffer versengt die kühlen Nadeln der Zypresse. Wie feine Vetiverwurzeln verzweigt sich die Tinte auf dem Papier. In der Stille der Nacht erwacht ein Wald zum Leben, der nach feuchtem Moos und Ebenholz duftet.',
+        'Le poivre vert embrase la fraîcheur des aiguilles de cyprès. Sur le papier, l’encre se ramifie en fines racines de vétiver. Dans le silence de la nuit s’éveille une forêt aux senteurs de mousse humide et d’ébène.',
+        'A pimenta-verde põe fogo na folhagem fresca do cipreste. A tinta se espalha pelo papel em raízes finas de vetiver. No silêncio da noite, ganha vida uma floresta com cheiro de musgo úmido e ébano.',
+    ),
+    'Лимонная цедра открывает кавычки, золотистая амбра их закрывает. А между ними уместилась целая весна с горчинкой петитгрейна, пушистой мимозой и сладостью акациевого мёда.': (
+        'Lemon zest opens the quotation marks and golden amber closes them. Between the two lies a whole spring, with the bitter edge of petitgrain, downy mimosa blossoms and the sweetness of acacia honey.',
+        'La ralladura de limón abre las comillas y el ámbar dorado las cierra. Entre ellas ha cabido una primavera entera, con el ligero amargor del petitgrain, las flores de mimosa suaves como el plumón y el dulzor de la miel de acacia.',
+        'Zitronenschale setzt das erste Anführungszeichen, goldener Amber das letzte. Dazwischen findet ein ganzer Frühling Platz, mit der feinen Bitternote von Petitgrain, flaumigen Mimosenblüten und der Süße von Akazienhonig.',
+        'Le zeste de citron ouvre les guillemets, l’ambre doré les referme. Entre les deux tient tout un printemps, avec la pointe d’amertume du petit-grain, les pompons duveteux du mimosa et la douceur du miel d’acacia.',
+        'As raspas de limão abrem as aspas, o âmbar dourado as fecha. E entre elas coube uma primavera inteira, com o amargor sutil do petitgrain, a penugem das flores de mimosa e a doçura do mel de acácia.',
+    ),
+    'В полночь у костра заваривают чёрный чай с шафраном и долькой горького лимона. Замшевые перчатки пахнут дымом и можжевельником. До рассвета на карте появится новый остров.': (
+        'At midnight, black tea brews by the campfire with saffron and a slice of bitter lemon. Your suede gloves smell of smoke and juniper. By dawn there will be a new island on the map.',
+        'A medianoche, junto a la hoguera, se prepara un té negro con azafrán y una rodaja de limón amargo. Los guantes de ante huelen a humo y enebro. Antes del amanecer aparecerá una isla nueva en el mapa.',
+        'Um Mitternacht zieht am Lagerfeuer schwarzer Tee mit Safran und einer Scheibe bitterer Zitrone. Deine Wildlederhandschuhe riechen nach Rauch und Wacholder. Bis zum Morgengrauen wird auf der Karte eine neue Insel liegen.',
+        'À minuit, près du feu de camp, on laisse infuser un thé noir avec du safran et une rondelle de citron amer. Les gants de daim sentent la fumée et le genévrier. Avant l’aube, une nouvelle île apparaîtra sur la carte.',
+        'À meia-noite, à beira da fogueira, prepara-se um chá preto com açafrão e uma rodela de limão amargo. As luvas de camurça cheiram a fumaça e zimbro. Antes do amanhecer, uma nova ilha vai surgir no mapa.',
+    ),
+    'Вишня, пропитанная тёмным ромом, оттеняет терпкость табачного листа. Какао, ваниль и бобы тонка ложатся на кожу плавным росчерком пера, словно подпись в конце любовного письма.': (
+        'A cherry steeped in dark rum brings out the sharp edge of tobacco leaf. Cocoa, vanilla and tonka bean sweep across your skin in one flowing stroke of the pen, like a signature at the end of a love letter.',
+        'La cereza impregnada de ron oscuro realza la aspereza de la hoja de tabaco. El cacao, la vainilla y el haba tonka se deslizan sobre la piel en un trazo fluido de pluma, como la firma al final de una carta de amor.',
+        'Eine in dunklen Rum eingelegte Kirsche unterstreicht die herbe Note des Tabakblatts. Kakao, Vanille und Tonkabohne gleiten wie ein schwungvoller Federstrich über deine Haut, wie die Unterschrift am Ende eines Liebesbriefs.',
+        'La cerise gorgée de rhum brun souligne l’âpreté de la feuille de tabac. Le cacao, la vanille et la fève tonka tracent sur votre peau un souple paraphe à la plume, comme une signature au bas d’une lettre d’amour.',
+        'A cereja embebida em rum escuro realça o amargor da folha de tabaco. O cacau, a baunilha e a fava-tonca deslizam pela pele num traço fluido de pena, como a assinatura no fim de uma carta de amor.',
+    ),
+    'Кардамон и розовый перец вспыхивают над тлеющим сандалом. Тонкая струйка ладана выводит в воздухе серебряные буквы, оставляя за собой пудровую дымку ириса и глубокий аромат уда.': (
+        'Cardamom and pink pepper flare above smouldering sandalwood. A slender thread of frankincense smoke traces silver letters in the air, leaving a powdery haze of iris and the deep scent of oud.',
+        'El cardamomo y la pimienta rosa chisporrotean sobre las brasas de sándalo. Un hilo de humo de incienso dibuja letras de plata en el aire y deja tras de sí una bruma empolvada de iris y el aroma profundo del oud.',
+        'Kardamom und rosa Pfeffer flammen über glimmendem Sandelholz auf. Ein feiner Faden Weihrauch schreibt silberne Buchstaben in die Luft. Zurück bleiben ein pudriger Schleier aus Iris und der tiefe Duft von Oud.',
+        'La cardamome et les baies roses s’embrasent au-dessus des braises de santal. Un mince filet d’encens trace dans l’air des lettres d’argent, laissant derrière lui une brume d’iris poudré et le parfum profond du bois de oud.',
+        'O cardamomo e a pimenta-rosa soltam faíscas sobre as brasas de sândalo. Um fio de fumaça de incenso desenha letras de prata no ar e deixa atrás de si uma névoa atalcada de íris e o aroma profundo do oud.',
+    ),
+    'Крошка миндаля, глоток густого эспрессо и ложка воздушного маскарпоне под тонкой вуалью какао. Уже зовут в зал, а так хочется ещё минутку посидеть вдвоём в этом облаке ванили и жжёного сахара.': (
+        'A fleck of almond, a sip of rich espresso and a spoonful of airy mascarpone under a fine veil of cocoa. The bell is calling you back to your seats, but how lovely it would be to linger just one more minute, the two of you in this cloud of vanilla and burnt sugar.',
+        'Una pizca de almendra, un sorbo de espresso intenso y una cucharada de mascarpone ligero como el aire bajo un fino velo de cacao. Ya llaman al público a la sala, pero qué ganas de quedarse un minuto más a solas los dos en esta nube de vainilla y azúcar quemado.',
+        'Ein Mandelsplitter, ein Schluck kräftiger Espresso und ein Löffel luftiger Mascarpone unter einem feinen Schleier aus Kakao. Schon ruft die Klingel zurück in den Saal. Wie schön wäre es, noch eine Minute zu zweit in dieser Wolke aus Vanille und gebranntem Zucker zu verweilen.',
+        'Un éclat d’amande, une gorgée d’expresso bien serré et une cuillerée de mascarpone aérien sous un fin voile de cacao. La sonnerie vous rappelle déjà en salle. Comme on aimerait rester encore une minute à deux dans ce nuage de vanille et de sucre brûlé.',
+        'Uma lasquinha de amêndoa, um gole de café expresso encorpado e uma colher de mascarpone leve como o ar sob um véu fino de cacau. Já chamam o público de volta à sala, mas dá tanta vontade de ficar mais um minutinho a dois nessa nuvem de baunilha e açúcar queimado.',
+    ),
+    'Морозная хвоя покалывает кожу, чёрный перец обжигает губы. За можжевельником тянет берёзовым дымом и тёплой кожей. У старого дуба рядом с вашими следами на снегу появляются волчьи.': (
+        'Frosty pine needles prick your skin and black pepper stings your lips. Beyond the juniper, you catch a whiff of birch smoke and warm leather. By the old oak, a wolf’s tracks appear beside your own in the snow.',
+        'Las agujas de pino cubiertas de escarcha te pinchan la piel y la pimienta negra te quema los labios. De detrás del enebro llega un olor a humo de abedul y cuero cálido. Junto al viejo roble, en la nieve, aparecen al lado de tus huellas las de un lobo.',
+        'Frostige Kiefernnadeln prickeln auf deiner Haut, schwarzer Pfeffer brennt auf deinen Lippen. Hinter dem Wacholder weht ein Hauch von Birkenrauch und warmem Leder herüber. An der alten Eiche zeichnet sich neben deinen Fußstapfen im Schnee die Fährte eines Wolfs ab.',
+        'Les aiguilles de pin givrées vous picotent la peau, le poivre noir vous brûle les lèvres. De derrière le genévrier vous parviennent des effluves de fumée de bouleau et de cuir chaud. Au pied du vieux chêne, les empreintes d’un loup apparaissent dans la neige à côté des vôtres.',
+        'Agulhas de pinheiro cobertas de geada pinicam a pele, a pimenta-do-reino arde nos lábios. De trás do zimbro vem um cheiro de fumaça de bétula e couro aquecido. Perto do velho carvalho, surgem na neve, ao lado das suas pegadas, as de um lobo.',
+    ),
+    'Красная смородина лопается в ладони, и её сок смешивается с зелёной горечью трав. В тёплом шлейфе полевой розы и пшеничной соломы остаётся целое лето, а между последними страницами — алый лепесток мака.': (
+        'A redcurrant bursts in your palm, its juice mingling with the green bitterness of crushed grass. A whole summer lingers in the warm scent of wild rose and wheat straw. Between the last few pages lies a single scarlet poppy petal.',
+        'Una grosella roja estalla en la palma de tu mano y su jugo se mezcla con el amargor verde de las hierbas. En la estela tibia de la rosa silvestre y la paja de trigo queda un verano entero. Entre las últimas páginas, un pétalo escarlata de amapola.',
+        'Eine rote Johannisbeere zerplatzt in deiner Hand. Ihr Saft vermischt sich mit der grünen Bitterkeit der Gräser. Im warmen Duft von Wildrose und Weizenstroh bleibt ein ganzer Sommer zurück, zwischen den letzten Seiten ein scharlachrotes Mohnblütenblatt.',
+        'Une groseille rouge éclate au creux de votre main. Son jus se mêle à l’amertume verte des herbes. Tout un été demeure dans le sillage chaud de la rose des champs et de la paille de blé. Entre les dernières pages, un pétale écarlate de coquelicot.',
+        'Uma groselha vermelha estoura na palma da mão, e o suco se mistura ao amargor verde das ervas. No rastro morno de rosa-do-campo e palha de trigo, fica um verão inteiro. Entre as últimas páginas, uma pétala escarlate de papoula.',
+    ),
+}
+_PERFUME_PYRAMIDS = {
+    'Верхние ноты — можжевельник, горький лимон.\nСердце — чёрный чай, шафран.\nШлейф — замша, дым костра.': (
+        ('juniper, bitter lemon', 'black tea, saffron', 'suede, campfire smoke'),
+        ('enebro, limón amargo', 'té negro, azafrán', 'ante, humo de hoguera'),
+        ('Wacholder, Bitterzitrone', 'Schwarztee, Safran', 'Veloursleder, Lagerfeuerrauch'),
+        ('genévrier, citron amer', 'thé noir, safran', 'daim, fumée de feu de bois'),
+        ('zimbro, limão amargo', 'chá preto, açafrão', 'camurça, fumaça de fogueira'),
+    ),
+    'Верхние ноты — красный апельсин, имбирь.\nСердце — нероли, лист инжира.\nШлейф — светлый кедр, бензоин.': (
+        ('blood orange, ginger', 'neroli, fig leaf', 'pale cedarwood, benzoin'),
+        ('naranja sanguina, jengibre', 'neroli, hoja de higuera', 'cedro claro, benjuí'),
+        ('Blutorange, Ingwer', 'Neroli, Feigenblatt', 'helles Zedernholz, Benzoe'),
+        ('orange sanguine, gingembre', 'néroli, feuille de figuier', 'cèdre blond, benjoin'),
+        ('laranja sanguínea, gengibre', 'néroli, folha de figueira', 'cedro claro, benjoim'),
+    ),
+    'Верхние ноты — кардамон, розовый перец.\nСердце — ладан, сухой ирис.\nШлейф — уд, тлеющий сандал.': (
+        ('cardamom, pink pepper', 'frankincense, dry iris', 'oud, smoldering sandalwood'),
+        ('cardamomo, pimienta rosa', 'incienso, iris seco', 'oud, brasas de sándalo'),
+        ('Kardamom, rosa Pfeffer', 'Weihrauch, trockene Iris', 'Oud, glimmendes Sandelholz'),
+        ('cardamome, baies roses', 'encens, iris sec', 'oud, braises de santal'),
+        ('cardamomo, pimenta-rosa', 'olíbano, íris seca', 'oud, sândalo em brasa'),
+    ),
+    'Верхние ноты — ледяная мята, лайм.\nСердце — шалфей, озон.\nШлейф — ветивер, мокрый камень.': (
+        ('icy mint, lime', 'sage, ozone', 'vetiver, wet stone'),
+        ('menta helada, lima', 'salvia, ozono', 'vetiver, piedra mojada'),
+        ('Eisminze, Limette', 'Salbei, Ozon', 'Vetiver, nasser Stein'),
+        ('menthe glacée, citron vert', 'sauge, ozone', 'vétiver, pierre mouillée'),
+        ('hortelã gelada, limão-taiti', 'sálvia, ozônio', 'vetiver, pedra molhada'),
+    ),
+    'Верхние ноты — мандарин, липовый цвет.\nСердце — акация, луговой мёд.\nШлейф — пчелиный воск, дуб.': (
+        ('mandarin, linden blossom', 'acacia, meadow honey', 'beeswax, oak'),
+        ('mandarina, flor de tilo', 'acacia, miel de pradera', 'cera de abeja, roble'),
+        ('Mandarine, Lindenblüte', 'Akazie, Wiesenhonig', 'Bienenwachs, Eiche'),
+        ('mandarine, fleur de tilleul', 'acacia, miel de prairie', 'cire d’abeille, chêne'),
+        ('tangerina, flor de tília', 'acácia, mel de flores do campo', 'cera de abelha, carvalho'),
+    ),
+    'Верхние ноты — абрикос, белый персик.\nСердце — пион, миндальный цвет.\nШлейф — белый мускус, кашемир.': (
+        ('apricot, white peach', 'peony, almond blossom', 'white musk, cashmere'),
+        ('albaricoque, melocotón blanco', 'peonía, flor de almendro', 'almizcle blanco, cachemira'),
+        ('Aprikose, weißer Pfirsich', 'Pfingstrose, Mandelblüte', 'weißer Moschus, Kaschmir'),
+        ('abricot, pêche blanche', 'pivoine, fleur d’amandier', 'musc blanc, cachemire'),
+        ('damasco, pêssego branco', 'peônia, flor de amendoeira', 'almíscar branco, caxemira'),
+    ),
+    'Верхние ноты — чёрная смородина, бергамот.\nСердце — спелая слива, фиалка.\nШлейф — давана, бархатная замша.': (
+        ('blackcurrant, bergamot', 'ripe plum, violet', 'davana, velvety suede'),
+        ('grosella negra, bergamota', 'ciruela madura, violeta', 'davana, ante aterciopelado'),
+        ('schwarze Johannisbeere, Bergamotte', 'reife Pflaume, Veilchen', 'Davana, samtiges Veloursleder'),
+        ('cassis, bergamote', 'prune mûre, violette', 'davana, daim velouté'),
+        ('groselha-preta, bergamota', 'ameixa madura, violeta', 'davana, camurça aveludada'),
+    ),
+    'Верхние ноты — бадьян, цедра лимона.\nСердце — корица, печёное яблоко.\nШлейф — кожа, ваниль.': (
+        ('star anise, lemon zest', 'cinnamon, baked apple', 'leather, vanilla'),
+        ('anís estrellado, ralladura de limón', 'canela, manzana asada', 'cuero, vainilla'),
+        ('Sternanis, Zitronenabrieb', 'Zimt, Bratapfel', 'Leder, Vanille'),
+        ('badiane, zeste de citron', 'cannelle, pomme au four', 'cuir, vanille'),
+        ('anis-estrelado, raspas de limão', 'canela, maçã assada', 'couro, baunilha'),
+    ),
+    'Верхние ноты — сосновая хвоя, ягоды можжевельника.\nСердце — ель, кедровая стружка.\nШлейф — дубовый мох, смола.': (
+        ('pine needles, juniper berries', 'spruce, cedar shavings', 'oakmoss, resin'),
+        ('agujas de pino, bayas de enebro', 'abeto rojo, virutas de cedro', 'musgo de roble, resina'),
+        ('Kiefernnadeln, Wacholderbeeren', 'Fichte, Zedernholzspäne', 'Eichenmoos, Harz'),
+        ('aiguilles de pin, baies de genièvre', 'épicéa, copeaux de cèdre', 'mousse de chêne, résine'),
+        ('agulhas de pinheiro, bagas de zimbro', 'abeto-vermelho, aparas de cedro', 'musgo de carvalho, resina'),
+    ),
+    'Верхние ноты — клюква, розовый перец.\nСердце — красное вино, тёмная роза.\nШлейф — пачули, дубовая бочка.': (
+        ('cranberry, pink pepper', 'red wine, dark rose', 'patchouli, oak barrel'),
+        ('arándano rojo, pimienta rosa', 'vino tinto, rosa oscura', 'pachulí, barrica de roble'),
+        ('Cranberry, rosa Pfeffer', 'Rotwein, dunkle Rose', 'Patschuli, Eichenfass'),
+        ('canneberge, baies roses', 'vin rouge, rose sombre', 'patchouli, fût de chêne'),
+        ('cranberry, pimenta-rosa', 'vinho tinto, rosa escura', 'patchuli, barril de carvalho'),
+    ),
+    'Верхние ноты — юдзу, искристая вода.\nСердце — жасмин, зелёный чай.\nШлейф — рисовая пудра, мускус.': (
+        ('yuzu, sparkling water', 'jasmine, green tea', 'rice powder, musk'),
+        ('yuzu, agua con gas', 'jazmín, té verde', 'polvos de arroz, almizcle'),
+        ('Yuzu, Sprudelwasser', 'Jasmin, grüner Tee', 'Reispuder, Moschus'),
+        ('yuzu, eau pétillante', 'jasmin, thé vert', 'poudre de riz, musc'),
+        ('yuzu, água com gás', 'jasmim, chá verde', 'pó de arroz, almíscar'),
+    ),
+    'Верхние ноты — лист лимона, огурец.\nСердце — бамбук, водяная лилия.\nШлейф — кипарис, влажная земля.': (
+        ('lemon leaf, cucumber', 'bamboo, water lily', 'cypress, damp earth'),
+        ('hoja de limonero, pepino', 'bambú, nenúfar', 'ciprés, tierra húmeda'),
+        ('Zitronenblatt, Gurke', 'Bambus, Seerose', 'Zypresse, feuchte Erde'),
+        ('feuille de citronnier, concombre', 'bambou, nénuphar', 'cyprès, terre humide'),
+        ('folha de limoeiro, pepino', 'bambu, nenúfar', 'cipreste, terra úmida'),
+    ),
+    'Верхние ноты — бергамот, тимьян.\nСердце — лаванда, ирис.\nШлейф — бобы тонка, старая бумага.': (
+        ('bergamot, thyme', 'lavender, iris', 'tonka bean, old paper'),
+        ('bergamota, tomillo', 'lavanda, iris', 'haba tonka, papel antiguo'),
+        ('Bergamotte, Thymian', 'Lavendel, Iris', 'Tonkabohne, altes Papier'),
+        ('bergamote, thym', 'lavande, iris', 'fève tonka, vieux papier'),
+        ('bergamota, tomilho', 'lavanda, íris', 'fava-tonca, papel antigo'),
+    ),
+    'Верхние ноты — альдегиды, груша.\nСердце — хлопок, ландыш.\nШлейф — белый мускус, сандал.': (
+        ('aldehydes, pear', 'cotton, lily of the valley', 'white musk, sandalwood'),
+        ('aldehídos, pera', 'algodón, lirio de los valles', 'almizcle blanco, sándalo'),
+        ('Aldehyde, Birne', 'Baumwolle, Maiglöckchen', 'weißer Moschus, Sandelholz'),
+        ('aldéhydes, poire', 'coton, muguet', 'musc blanc, santal'),
+        ('aldeídos, pera', 'algodão, lírio-do-vale', 'almíscar branco, sândalo'),
+    ),
+    'Верхние ноты — маракуйя, зелёное манго.\nСердце — франжипани, гибискус.\nШлейф — кокосовое молоко, амбра.': (
+        ('passion fruit, green mango', 'frangipani, hibiscus', 'coconut milk, amber'),
+        ('maracuyá, mango verde', 'frangipani, hibisco', 'leche de coco, ámbar'),
+        ('Passionsfrucht, grüne Mango', 'Frangipani, Hibiskus', 'Kokosmilch, Amber'),
+        ('fruit de la passion, mangue verte', 'fleur de frangipanier, hibiscus', 'lait de coco, ambre'),
+        ('maracujá, manga verde', 'jasmim-manga, hibisco', 'leite de coco, âmbar'),
+    ),
+    'Верхние ноты — горький апельсин, тмин.\nСердце — шафран, прогретая глина.\nШлейф — мирра, сухой кедр.': (
+        ('bitter orange, caraway', 'saffron, sunbaked clay', 'myrrh, dry cedarwood'),
+        ('naranja amarga, alcaravea', 'azafrán, arcilla al sol', 'mirra, cedro seco'),
+        ('Bitterorange, Kümmel', 'Safran, sonnenwarmer Ton', 'Myrrhe, trockenes Zedernholz'),
+        ('orange amère, carvi', 'safran, argile chaude', 'myrrhe, cèdre sec'),
+        ('laranja-amarga, alcarávia', 'açafrão, argila aquecida pelo sol', 'mirra, cedro seco'),
+    ),
+    'Верхние ноты — морская соль, грейпфрут.\nСердце — шалфей, лавр.\nШлейф — морская древесина, серая амбра.': (
+        ('sea salt, grapefruit', 'sage, bay leaf', 'driftwood, ambergris'),
+        ('sal marina, pomelo', 'salvia, laurel', 'madera a la deriva, ámbar gris'),
+        ('Meersalz, Grapefruit', 'Salbei, Lorbeer', 'Treibholz, Ambra'),
+        ('sel marin, pamplemousse', 'sauge, laurier', 'bois flotté, ambre gris'),
+        ('sal marinho, toranja', 'sálvia, louro', 'madeira à deriva, âmbar-cinzento'),
+    ),
+    'Верхние ноты — ром, сушёная вишня.\nСердце — табачный лист, какао.\nШлейф — ваниль, бобы тонка.': (
+        ('rum, dried cherry', 'tobacco leaf, cocoa', 'vanilla, tonka bean'),
+        ('ron, cereza seca', 'hoja de tabaco, cacao', 'vainilla, haba tonka'),
+        ('Rum, getrocknete Kirsche', 'Tabakblatt, Kakao', 'Vanille, Tonkabohne'),
+        ('rhum, cerise séchée', 'feuille de tabac, cacao', 'vanille, fève tonka'),
+        ('rum, cereja seca', 'folha de tabaco, cacau', 'baunilha, fava-tonca'),
+    ),
+    'Верхние ноты — кипарис, зелёный перец.\nСердце — ветивер, чернила.\nШлейф — влажный мох, чёрное дерево.': (
+        ('cypress, green peppercorn', 'vetiver, ink', 'damp moss, ebony'),
+        ('ciprés, pimienta verde', 'vetiver, tinta', 'musgo húmedo, ébano'),
+        ('Zypresse, grüner Pfeffer', 'Vetiver, Tinte', 'feuchtes Moos, Ebenholz'),
+        ('cyprès, poivre vert', 'vétiver, encre', 'mousse humide, ébène'),
+        ('cipreste, pimenta-verde', 'vetiver, tinta', 'musgo úmido, ébano'),
+    ),
+    'Верхние ноты — ананас, лайм.\nСердце — кокос, ночной жасмин.\nШлейф — тёплый песок, сандал.': (
+        ('pineapple, lime', 'coconut, night-blooming jasmine', 'warm sand, sandalwood'),
+        ('piña, lima', 'coco, jazmín de noche', 'arena cálida, sándalo'),
+        ('Ananas, Limette', 'Kokosnuss, Nachtjasmin', 'warmer Sand, Sandelholz'),
+        ('ananas, citron vert', 'noix de coco, jasmin de nuit', 'sable chaud, santal'),
+        ('abacaxi, limão-taiti', 'coco, dama-da-noite', 'areia quente, sândalo'),
+    ),
+    'Верхние ноты — розовый грейпфрут, помело.\nСердце — ревень, чайная роза.\nШлейф — мягкий мускус, кедр.': (
+        ('pink grapefruit, pomelo', 'rhubarb, tea rose', 'soft musk, cedarwood'),
+        ('toronja rosada, pomelo chino', 'ruibarbo, rosa de té', 'almizcle suave, cedro'),
+        ('rosa Grapefruit, Pomelo', 'Rhabarber, Teerose', 'sanfter Moschus, Zedernholz'),
+        ('pomélo rose, pamplemousse', 'rhubarbe, rose thé', 'musc doux, cèdre'),
+        ('toranja-rosa, pomelo', 'ruibarbo, rosa-chá', 'almíscar suave, cedro'),
+    ),
+    'Верхние ноты — петитгрейн, лимонная кожура.\nСердце — флёрдоранж, мимоза.\nШлейф — акациевый мёд, амбра.': (
+        ('petitgrain, lemon peel', 'orange blossom, mimosa', 'acacia honey, amber'),
+        ('petitgrain, piel de limón', 'azahar, mimosa', 'miel de acacia, ámbar'),
+        ('Petitgrain, Zitronenschale', 'Orangenblüte, Mimose', 'Akazienhonig, Amber'),
+        ('petit-grain, écorce de citron', 'fleur d’oranger, mimosa', 'miel d’acacia, ambre'),
+        ('petitgrain, casca de limão', 'flor de laranjeira, mimosa', 'mel de acácia, âmbar'),
+    ),
+    'Верхние ноты — гранат, малина.\nСердце — дамасская роза, шафран.\nШлейф — ладан, тёмный мёд.': (
+        ('pomegranate, raspberry', 'Damask rose, saffron', 'frankincense, dark honey'),
+        ('granada, frambuesa', 'rosa de Damasco, azafrán', 'incienso, miel oscura'),
+        ('Granatapfel, Himbeere', 'Damaszenerrose, Safran', 'Weihrauch, dunkler Honig'),
+        ('grenade, framboise', 'rose de Damas, safran', 'encens, miel sombre'),
+        ('romã, framboesa', 'rosa-damascena, açafrão', 'olíbano, mel escuro'),
+    ),
+    'Верхние ноты — эспрессо, миндаль.\nСердце — маскарпоне, какао.\nШлейф — ваниль, жжёный сахар.': (
+        ('espresso, almond', 'mascarpone, cocoa', 'vanilla, burnt sugar'),
+        ('café expreso, almendra', 'mascarpone, cacao', 'vainilla, azúcar quemado'),
+        ('Espresso, Mandel', 'Mascarpone, Kakao', 'Vanille, gebrannter Zucker'),
+        ('expresso, amande', 'mascarpone, cacao', 'vanille, sucre brûlé'),
+        ('café expresso, amêndoa', 'mascarpone, cacau', 'baunilha, açúcar queimado'),
+    ),
+    'Верхние ноты — морозная хвоя, чёрный перец.\nСердце — можжевельник, дым берёзы.\nШлейф — кожа, мшистый дуб.': (
+        ('frosted pine needles, black pepper', 'juniper, birch smoke', 'leather, mossy oak'),
+        ('agujas de pino escarchadas, pimienta negra', 'enebro, humo de abedul', 'cuero, roble cubierto de musgo'),
+        ('bereifte Kiefernnadeln, schwarzer Pfeffer', 'Wacholder, Birkenrauch', 'Leder, bemooste Eiche'),
+        ('aiguilles de pin givrées, poivre noir', 'genévrier, fumée de bouleau', 'cuir, chêne moussu'),
+        ('agulhas de pinheiro geladas, pimenta-preta', 'zimbro, fumaça de bétula', 'couro, carvalho coberto de musgo'),
+    ),
+    'Верхние ноты — красная смородина, стебли трав.\nСердце — мак, полевая роза.\nШлейф — пшеничная солома, мускус.': (
+        ('redcurrant, grass stems', 'poppy, field rose', 'wheat straw, musk'),
+        ('grosella roja, tallos de hierba', 'amapola, rosa silvestre', 'paja de trigo, almizcle'),
+        ('rote Johannisbeere, Grashalme', 'Mohnblüte, Feldrose', 'Weizenstroh, Moschus'),
+        ('groseille rouge, tiges d’herbe', 'coquelicot, rose des champs', 'paille de blé, musc'),
+        ('groselha-vermelha, hastes de capim', 'papoula, rosa-do-campo', 'palha de trigo, almíscar'),
+    ),
+}
+_PERFUME_EFFECTS = {
+    '+{0} к коэффициенту опыта за текст': (
+        '+{0} to XP multiplier for writing',
+        '+{0} al coeficiente de experiencia al escribir',
+        '+{0} auf den EP-Multiplikator beim Schreiben',
+        '+{0} au coefficient d’expérience à l’écriture',
+        '+{0} no coeficiente de experiência ao escrever',
+    ),
+    '+{0} к коэффициенту монет за текст': (
+        '+{0} to coin multiplier for writing',
+        '+{0} al coeficiente de monedas al escribir',
+        '+{0} auf den Münz-Multiplikator beim Schreiben',
+        '+{0} au coefficient de pièces à l’écriture',
+        '+{0} no coeficiente de moedas ao escrever',
+    ),
+}
+for _index, (_language, _pyramid) in enumerate((
+    ("en", "Top notes — {}.\nHeart — {}.\nBase — {}."),
+    ("es", "Salida — {}.\nCorazón — {}.\nFondo — {}."),
+    ("de", "Kopfnote — {}.\nHerznote — {}.\nBasisnote — {}."),
+    ("fr", "Tête — {}.\nCœur — {}.\nFond — {}."),
+    ("pt_BR", "Saída — {}.\nCoração — {}.\nFundo — {}."),
+)):
+    TRANSLATION_OVERRIDES[_language].update({
+        key: values[_index] for key, values in _PERFUME_DESCRIPTIONS.items()
+    })
+    TRANSLATION_OVERRIDES[_language].update({
+        key: _pyramid.format(*values[_index]) for key, values in _PERFUME_PYRAMIDS.items()
+    })
+    # Vue looks up the complete effect label, including the displayed number.
+    for _effect, _translations in _PERFUME_EFFECTS.items():
+        TRANSLATION_OVERRIDES[_language][_effect] = _translations[_index]
+        for _hundredths in (10, 13, 16, 20, 30, 35, 40, 45, 50, 65, 75, 85, 100):
+            _amount = f"{_hundredths / 100:.2f}"
+            _source_amount = _amount.replace(".", ",")
+            TRANSLATION_OVERRIDES[_language][_effect.format(_source_amount)] = (
+                _translations[_index].format(_amount if _language == "en" else _source_amount)
+            )
+
+
+_PERFUME_HELP = {
+    "en": (
+        "Under Perfume, compare 26 new fragrances by tier. You can keep one bottle of each in your inventory. "
+        "Only the strongest XP bonus and the strongest coin bonus in each tier apply. If you sell one of those bottles, "
+        "the next best bonus of the same kind in that tier takes over, if available. Bonuses from different tiers add up. "
+        "Budget adds up to +0.20, Luxury up to +0.50 and Niche up to +1.00, for a maximum of +1.70 per multiplier. "
+        "These bonuses apply only when your text grows. Streak rewards and the effects of the three original fragrances stay the same."
+    ),
+    "es": (
+        "En Perfume puedes comparar 26 fragancias nuevas por gama. Puedes guardar un frasco de cada una en el inventario. "
+        "En cada gama solo cuentan la mayor bonificación de experiencia y la mayor de monedas. Si vendes uno de esos frascos, "
+        "se activa la siguiente mejor bonificación del mismo tipo y gama, si la hay. Las bonificaciones de distintas gamas se suman. "
+        "Económico aporta hasta +0,20, Lujo hasta +0,50 y Nicho hasta +1,00, con un máximo de +1,70 por coeficiente. "
+        "Solo se aplican cuando aumenta la extensión del texto. Las recompensas por rachas y los efectos de las tres fragancias originales no cambian."
+    ),
+    "de": (
+        "Unter Parfüm kannst du 26 neue Düfte nach Klasse vergleichen. Du kannst einen Flakon pro Duft im Inventar haben. "
+        "Pro Klasse zählen nur der höchste EP-Bonus und der höchste Münzbonus. Verkaufst du einen dieser Flakons, "
+        "gilt der nächstbeste verfügbare Bonus derselben Art und Klasse. Die Boni verschiedener Klassen addieren sich. "
+        "Budget bringt bis zu +0,20, Luxus bis zu +0,50 und Nische bis zu +1,00, insgesamt also höchstens +1,70 pro Multiplikator. "
+        "Die Boni gelten nur, wenn dein Text länger wird. Streak-Belohnungen und die Effekte der drei bisherigen Düfte bleiben gleich."
+    ),
+    "fr": (
+        "Dans Parfum, comparez 26 nouvelles fragrances par gamme. Vous pouvez garder un flacon par parfum. "
+        "Par gamme, seuls le meilleur bonus d’expérience et le meilleur bonus de pièces comptent. "
+        "En cas de vente, le meilleur bonus restant du même type dans cette gamme prend le relais, s’il existe. Les bonus des différentes gammes se cumulent. "
+        "Économique donne jusqu’à +0,20, Luxe jusqu’à +0,50 et Niche jusqu’à +1,00, soit au maximum +1,70 par coefficient. "
+        "Ces bonus s’appliquent uniquement lorsque votre texte s’allonge. Les récompenses de série et les effets des trois parfums d’origine restent inchangés."
+    ),
+    "pt_BR": (
+        "Em Perfume, compare as 26 novas fragrâncias por categoria. Você pode guardar um frasco de cada uma no inventário. "
+        "Em cada categoria, só valem o maior bônus de experiência e o maior de moedas. Se você vender um desses frascos, "
+        "o próximo maior bônus do mesmo tipo e categoria entra em vigor, se houver. Os bônus de categorias diferentes se somam. "
+        "Econômico dá até +0,20, Luxo até +0,50 e Nicho até +1,00, para um total de até +1,70 por coeficiente. "
+        "Esses bônus só valem quando o texto aumenta de tamanho. As recompensas por sequências e os efeitos das três fragrâncias originais continuam iguais."
+    ),
+}
+
 _GAME_CARD_STRINGS = {
+    'Бюджет': ['Budget', 'Económico', 'Budget', 'Économique', 'Econômico'],
+    'Люкс': ['Luxury', 'Lujo', 'Luxus', 'Luxe', 'Luxo'],
+    'Ниша': ['Niche', 'Nicho', 'Nische', 'Niche', 'Nicho'],
+    'Класс парфюма': ['Perfume tier', 'Gama de perfumes', 'Parfümklasse', 'Gamme de parfums', 'Categoria de perfume'],
+    'За текст вы получаете лучший бонус к опыту и лучший к монетам в каждом классе. Бонусы разных классов складываются.': [
+        'Writing earns you the best XP bonus and the best coin bonus in each tier. Bonuses from different tiers add up.',
+        'Al escribir, recibes la mejor bonificación de experiencia y la mejor de monedas de cada gama. Las bonificaciones de distintas gamas se suman.',
+        'Beim Schreiben zählt pro Klasse der höchste Bonus für EP und für Münzen. Die Boni verschiedener Klassen addieren sich.',
+        'Quand vous écrivez, vous obtenez le meilleur bonus d’expérience et le meilleur bonus de pièces de chaque gamme. Les bonus des différentes gammes se cumulent.',
+        'Ao escrever, você recebe o maior bônus de experiência e o maior de moedas de cada categoria. Os bônus de categorias diferentes se somam.',
+    ],
+    'В этом классе уже действует более сильный бонус от «{0}».': [
+        '“{0}” already gives you a stronger bonus in this tier.',
+        '«{0}» ya te da una bonificación mayor en esta gama.',
+        '„{0}“ gibt dir in dieser Klasse bereits einen höheren Bonus.',
+        '« {0} » vous accorde déjà un bonus plus élevé dans cette gamme.',
+        '“{0}” já dá um bônus maior nesta categoria.',
+    ],
+    'В этом классе пока нет ароматов.': [
+        'No fragrances in this tier yet.',
+        'Aún no hay fragancias de esta gama.',
+        'In dieser Klasse gibt es noch keine Düfte.',
+        'Aucun parfum dans cette gamme pour le moment.',
+        'Ainda não há fragrâncias nesta categoria.',
+    ],
     # Game cards, item actions and custom award illustrations.
     'Магазин': ['Store', 'Tienda', 'Shop', 'Magasin', 'Loja'],
     'Кабинет': ['Cabinet', 'Gabinete', 'Kabinett', 'Cabinet', 'Gabinete'],
@@ -6628,10 +7100,11 @@ _GAME_GUIDES = {
 </body></html>""",
     },
     "shop_inventory": {
-        "en": """<html><body>
+        "en": f"""<html><body>
 <h2>Store and inventory</h2>
 <p>In Game → Store, choose potions, items or perfume. Open an item card to check its effect, required level and quantity limit. Set the quantity, check the total and select Buy or Add to cart.</p>
 <p>Select + on a card to add one item. Select the check mark that appears to open the cart and change the quantity. In the item window, hold Shift and select Buy to add the selected quantity to the cart.</p>
+<p>{_PERFUME_HELP["en"]}</p>
 <ul>
 <li>Starting at level 3, you may be offered a loan to cover a shortfall on eligible items.</li>
 <li>Perfume prices rise with inflation. Some items have stock limits or are one-of-a-kind items.</li>
@@ -6643,10 +7116,11 @@ _GAME_GUIDES = {
 <p>Under Awards, select Create an award. Enter a name, choose an icon and set a price. You can apply inflation. Open the card to edit or delete the award. Buy and use it to treat yourself in real life. It has no effect on game stats.</p>
 <p>The default award icon is a trophy. Your icon choice is saved only on this device.</p>
 </body></html>""",
-        "es": """<html><body>
+        "es": f"""<html><body>
 <h2>Tienda e inventario</h2>
 <p>En Juego → Tienda, elige pociones, artículos o perfume. Abre la tarjeta de un artículo para consultar su efecto, el nivel requerido y el límite de unidades. Indica la cantidad, comprueba el total y pulsa «Comprar» o «Añadir al carrito».</p>
 <p>El botón «+» de la tarjeta añade una unidad. Pulsa la marca de verificación que aparece para abrir el carrito y cambiar la cantidad. En la ventana del artículo, mantén pulsada la tecla Shift y pulsa «Comprar» para añadir al carrito la cantidad elegida.</p>
+<p>{_PERFUME_HELP["es"]}</p>
 <ul>
 <li>A partir del nivel 3, si no tienes suficientes monedas, puedes recibir una oferta de crédito por la cantidad que falte para ciertos artículos.</li>
 <li>Los precios de los perfumes aumentan con la inflación. Algunos artículos tienen límites de stock o son artículos únicos.</li>
@@ -6658,10 +7132,11 @@ _GAME_GUIDES = {
 <p>En Premios, pulsa «Crear un premio». Introduce un nombre, elige un icono y fija el precio. Puedes aplicar la inflación. Abre la tarjeta para editar o eliminar el premio. Cómpralo y úsalo para darte un gusto en la vida real. No afecta a tus estadísticas del juego.</p>
 <p>El icono predeterminado del premio es un trofeo. El icono elegido se guarda solo en este dispositivo.</p>
 </body></html>""",
-        "de": """<html><body>
+        "de": f"""<html><body>
 <h2>Shop und Inventar</h2>
 <p>Wähle unter Spiel → Shop Zaubertränke, Artikel oder Parfüm aus. Öffne eine Artikelkarte, um Wirkung, erforderliche Stufe und Höchstmenge zu sehen. Gib die Menge an, prüfe die Summe und wähle „Kaufen“ oder „In den Warenkorb legen“.</p>
 <p>Mit „+“ auf der Karte legst du ein Stück in den Warenkorb. Über das Häkchen öffnest du den Warenkorb und kannst die Menge ändern. Halte im Artikelfenster die Umschalttaste (Shift) gedrückt und wähle „Kaufen“, um die gewählte Menge in den Warenkorb zu legen.</p>
+<p>{_PERFUME_HELP["de"]}</p>
 <ul>
 <li>Wenn dir Münzen fehlen, ist ab Stufe 3 bei bestimmten Artikeln ein Kredit in Höhe des fehlenden Betrags möglich.</li>
 <li>Die Preise für Parfüms steigen mit der Inflation. Einige Artikel unterliegen einer Lagerbeschränkung oder sind Unikate.</li>
@@ -6673,10 +7148,11 @@ _GAME_GUIDES = {
 <p>Lege unter Auszeichnungen eine eigene Auszeichnung an. Wähle Namen und Symbol und gib den Preis ein. Du kannst die Inflation berücksichtigen. Öffne die Karte zum Bearbeiten oder Löschen. Kaufe und nutze die Auszeichnung, um dir im Alltag etwas zu gönnen. Deine Spielwerte bleiben unverändert.</p>
 <p>Das Standardsymbol für Auszeichnungen ist ein Pokal. Deine Symbolwahl wird nur auf diesem Gerät gespeichert.</p>
 </body></html>""",
-        "fr": """<html><body>
+        "fr": f"""<html><body>
 <h2>Magasin et inventaire</h2>
 <p>Dans Jeu → Magasin, choisissez les potions, les articles ou le parfum. Ouvrez la fiche d’un article pour consulter son effet, le niveau requis et la quantité maximale. Indiquez la quantité, vérifiez le total et sélectionnez « Acheter » ou « Ajouter au panier ».</p>
 <p>Le bouton « + » de la fiche ajoute une unité. Sélectionnez la coche qui apparaît pour ouvrir le panier et modifier la quantité. Dans la fenêtre de l’article, maintenez la touche Maj (Shift) et sélectionnez « Acheter » pour ajouter la quantité choisie au panier.</p>
+<p>{_PERFUME_HELP["fr"]}</p>
 <ul>
 <li>À partir du niveau 3, un crédit peut vous être proposé pour couvrir la somme manquante sur certains articles.</li>
 <li>Le prix des parfums augmente avec l’inflation. Certains articles ont des limites de stock ou sont des pièces uniques.</li>
@@ -6688,10 +7164,11 @@ _GAME_GUIDES = {
 <p>Dans Récompenses, sélectionnez « Créer une récompense ». Donnez-lui un nom, choisissez une icône et fixez un prix. Vous pouvez appliquer l’inflation. Ouvrez la fiche pour modifier ou supprimer la récompense. Achetez-la et utilisez-la pour vous faire plaisir dans la vie réelle. Elle ne modifie pas vos statistiques de jeu.</p>
 <p>L’icône par défaut de la récompense est un trophée. Votre choix d’icône est enregistré uniquement sur cet appareil.</p>
 </body></html>""",
-        "pt_BR": """<html><body>
+        "pt_BR": f"""<html><body>
 <h2>Loja e inventário</h2>
 <p>Em Jogo → Loja, escolha poções, itens ou perfume. Abra o cartão de um item para conferir o efeito, o nível exigido e a quantidade máxima. Informe a quantidade, confira o total e selecione “Comprar” ou “Adicionar ao carrinho”.</p>
 <p>O botão “+” no cartão adiciona uma unidade. Selecione a marca de verificação que aparece para abrir o carrinho e alterar a quantidade. Na janela do item, mantenha Shift pressionado e selecione “Comprar” para adicionar a quantidade escolhida ao carrinho.</p>
+<p>{_PERFUME_HELP["pt_BR"]}</p>
 <ul>
 <li>A partir do nível 3, se faltarem moedas, você poderá receber uma oferta de crédito para cobrir a diferença em certos itens.</li>
 <li>Os preços dos perfumes aumentam com a inflação. Alguns itens têm limites de estoque ou são itens únicos.</li>

@@ -3,6 +3,7 @@ import { IonIcon } from '@ionic/vue'
 import { addOutline, cartOutline, checkmarkOutline, chevronForwardOutline, lockClosedOutline } from 'ionicons/icons'
 import { computed, ref, watch } from 'vue'
 
+import { activeWritingPerfumes, writingPerfumes } from '@/cloud/perfumes'
 import { useLocaleStore } from '@/stores/locale'
 import type { GameInventory, GameItem, InventoryCommand, ShopCatalog } from '@/types/game'
 import { cartCapacity, coinShortfall, inventoryItemCount } from '@/utils/gameCart'
@@ -52,7 +53,38 @@ const categories = computed(() =>
 const selectedCategory = computed(() =>
   categories.value.find((group) => group.key === category.value) ?? categories.value[0],
 )
-const current = computed(() => selectedCategory.value?.items.find((item) => item.id === selectedId.value))
+const tierLabels = { all: 'Все', budget: 'Бюджет', luxury: 'Люкс', niche: 'Ниша' } as const
+type TierFilter = keyof typeof tierLabels
+const selectedTier = ref<TierFilter>('all')
+
+function perfumeTier(item: GameItem): Exclude<TierFilter, 'all'> | undefined {
+  if (item.category !== 'Парфюм' || item.known === false) return
+  // The original three bottles only take part in the display filter.
+  if (item.key === 'First Cherry' || item.key === 'My Dance') return 'luxury'
+  if (item.key === 'Marocco&Bejuin') return 'niche'
+  const tier = writingPerfumes.get(item.key)?.tier
+  if (tier === 'budget' || tier === 'luxury' || tier === 'niche') return tier
+}
+
+const rows = computed(() => selectedCategory.value?.items.map(item => ({ item, tier: perfumeTier(item) })) ?? [])
+const tierCounts = computed(() => {
+  const counts = { all: rows.value.length, budget: 0, luxury: 0, niche: 0 }
+  for (const { tier } of rows.value) if (tier) counts[tier]++
+  return counts
+})
+const visibleRows = computed(() => selectedTier.value === 'all'
+  ? rows.value
+  : rows.value.filter(row => row.tier === selectedTier.value))
+const selection = computed(() => visibleRows.value.find(row => row.item.id === selectedId.value))
+const current = computed(() => selection.value?.item)
+const currentPerfume = computed(() => selection.value?.tier && writingPerfumes.get(selection.value.item.key))
+const strongerPerfume = computed(() => {
+  const perfume = currentPerfume.value
+  if (!perfume) return
+  const bottles = props.inventory.categories.find(group => group.key === 'Парфюм')?.items ?? []
+  const winners = activeWritingPerfumes(key => bottles.some(item => item.key === key && item.count > 0))
+  return winners.find(item => item.tier === perfume.tier && item.target === perfume.target && item.bonus > perfume.bonus)
+})
 const effect = computed(() => {
   const item = current.value
   if (!item || item.known === false) return ''
@@ -76,7 +108,10 @@ watch([() => props.view, () => props.initialInventoryCategory, categories], () =
   }
 }, { immediate: true })
 
-watch([() => props.view, category], close)
+watch([() => props.view, category], () => {
+  selectedTier.value = 'all'
+  close()
+})
 watch(current, (item) => { if (!item) close() })
 
 function selectCategory(key: string): void {
@@ -203,11 +238,20 @@ function buyMore(event: MouseEvent): void {
       </button>
     </div>
 
-    <p v-if="!selectedCategory?.items.length" class="empty-copy">
-      {{ view === 'inventory' ? t('В этой категории пока нет предметов.') : t('Каталог пуст.') }}
+    <div v-if="selectedCategory?.key === 'Парфюм'" class="perfume-filters" role="group" :aria-label="t('Класс парфюма')">
+      <button
+        v-for="(label, tier) in tierLabels" :key="tier" :value="tier" type="button"
+        :aria-pressed="selectedTier === tier" @click="selectedTier = tier"
+      >
+        {{ t(label) }} <small>{{ tierCounts[tier] }}</small>
+      </button>
+    </div>
+    <p v-if="!visibleRows.length" class="empty-copy">
+      {{ selectedTier !== 'all' ? t('В этом классе пока нет ароматов.')
+        : view === 'inventory' ? t('В этой категории пока нет предметов.') : t('Каталог пуст.') }}
     </p>
     <div v-else class="item-grid game-showcase">
-      <article v-for="item in selectedCategory.items" :key="item.id" class="item-card game-tile">
+      <article v-for="{ item, tier } in visibleRows" :key="item.id" class="item-card game-tile">
         <button type="button" class="item-details" :value="item.key" aria-haspopup="dialog" @click="open(item)">
           <GameArt :icon="itemIcon(item.key)" />
           <span v-if="view === 'inventory'" class="count-badge game-tile-badge">×{{ item.count }}</span>
@@ -216,6 +260,7 @@ function buyMore(event: MouseEvent): void {
           </span>
           <span v-else-if="cartCapacity(item, inventory) === 0" class="game-tile-badge">{{ t('Лимит') }}</span>
           <span class="game-tile-copy">
+            <span v-if="tier" class="perfume-tier" :data-tier="tier">{{ t(tierLabels[tier]) }}</span>
             <span class="game-tile-name">{{ itemName(item) }}</span>
             <span v-if="view === 'inventory'" class="item-summary game-tile-meta">
               <span>{{ summary(item) }}</span>
@@ -243,11 +288,17 @@ function buyMore(event: MouseEvent): void {
     >
       <p class="item-meta">
         {{ t(current.category) }}
+        <span v-if="selection?.tier" class="perfume-tier" :data-tier="selection.tier">{{ t(tierLabels[selection.tier]) }}</span>
         <template v-if="current.level && current.level > 1"> · {{ t('Требуемый уровень') }} {{ current.level }}</template>
         · {{ t('В инвентаре') }} {{ owned }}<template v-if="current.maximum_quantity && current.maximum_quantity < 10_000"> / {{ current.maximum_quantity }}</template>
       </p>
       <p v-if="current.description" class="item-description">{{ description(current) }}</p>
+      <p v-if="currentPerfume" class="perfume-pyramid">{{ t(currentPerfume.pyramid) }}</p>
       <p v-if="effect" class="item-effect">{{ effect }}</p>
+      <p v-if="currentPerfume" class="perfume-rule">
+        <strong v-if="strongerPerfume">{{ t('В этом классе уже действует более сильный бонус от «{0}».', { 0: strongerPerfume.key }) }}</strong>
+        {{ t('За текст вы получаете лучший бонус к опыту и лучший к монетам в каждом классе. Бонусы разных классов складываются.') }}
+      </p>
       <div v-if="showQuantity" class="quantity-row">
         <label for="item-count">{{ t('Количество') }}</label>
         <div class="stepper">
@@ -319,6 +370,41 @@ function buyMore(event: MouseEvent): void {
 }
 .item-category[aria-pressed="true"] { border-color: var(--nf-color-primary); color: var(--nf-color-text); }
 .item-category small { margin-left: .2rem; color: var(--nf-color-text-muted); font-weight: 450; }
+.perfume-filters { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: var(--nf-space-4); }
+.perfume-filters button {
+  min-height: 2rem;
+  padding: .3rem .65rem;
+  border: 1px solid var(--nf-color-border);
+  border-radius: 2rem;
+  background: transparent;
+  color: var(--nf-color-text);
+  font-size: .84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.perfume-filters button:hover { border-color: var(--nf-color-primary); }
+.perfume-filters button[aria-pressed="true"] {
+  background: var(--nf-color-primary-soft);
+  border-color: var(--nf-color-primary);
+}
+.perfume-filters button:focus-visible { outline: 3px solid var(--nf-color-focus); outline-offset: 2px; }
+.perfume-filters small { margin-left: .2rem; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.perfume-tier {
+  --tier-color: var(--nf-color-accent);
+  display: inline-flex;
+  align-self: flex-start;
+  padding: .14rem .45rem;
+  border-radius: var(--nf-radius-sm);
+  background: color-mix(in srgb, var(--tier-color) 14%, var(--nf-color-surface));
+  color: var(--nf-color-text);
+  font-size: .75rem;
+  font-weight: 650;
+}
+.perfume-tier[data-tier="luxury"] { --tier-color: #da991c; }
+.perfume-tier[data-tier="niche"] { --tier-color: #9c76ed; }
+.item-meta .perfume-tier { margin-left: .35rem; }
+.perfume-rule { font-size: .86rem; line-height: 1.45; color: var(--nf-color-text-muted); }
+.perfume-rule strong { display: block; color: var(--nf-color-text); margin-bottom: .35rem; }
 .cart-trigger ion-icon { font-size: 1.2rem; }
 .cart-trigger strong { color: var(--nf-color-primary); font-variant-numeric: tabular-nums; }
 .item-details {
@@ -363,6 +449,12 @@ function buyMore(event: MouseEvent): void {
 .item-add:disabled { opacity: .5; }
 .item-meta, .empty-copy { color: var(--nf-color-text-muted); font-size: .88rem; }
 .item-description { white-space: pre-line; }
+.perfume-pyramid {
+  white-space: pre-line;
+  color: var(--nf-color-text-muted);
+  font-size: .88rem;
+  line-height: 1.5;
+}
 .item-effect { color: var(--nf-color-accent); font-weight: 650; }
 .quantity-row { margin: .85rem 0; }
 .stepper {

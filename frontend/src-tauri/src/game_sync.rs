@@ -152,6 +152,26 @@ pub fn loss_health(state: &mut Value, length: u64) -> Result<()> {
     }
     Ok(())
 }
+/// Derive both inputs from the account immediately before the writing reward.
+/// The inventory stays in account history, never in the project event.
+pub(crate) fn writing_coefficients(state: &Value) -> Result<(String, String)> {
+    let inventory = state["inventory"].as_array().ok_or("invalid_game_payload")?;
+    let coefficient = |field: &str, key: &str| -> Result<String> {
+        let bonus = crate::game::perfume_bonus(key, |name| {
+            inventory.iter().any(|row| {
+                row["category"] == "Парфюм" && row["item_id"] == name
+                    && row["count"].as_u64().is_some_and(|count| count > 0)
+            })
+        });
+        let micros = amount(&state[field])? + (bonus * 1_000_000.0).round() as i128;
+        if micros > progress_codec::MAX_AMOUNT {
+            return Err("game_resource_limit".into());
+        }
+        Ok(progress_codec::decimal(micros))
+    };
+    Ok((coefficient("coin_coefficient", "coins")?, coefficient("experience_coefficient", "exp")?))
+}
+
 /// Frozen native v1 inputs, including its historical float rounding convention.
 pub fn writing_reward(a: &Value, rule: &str) -> Result<Value> {
     let delta = float(&a["fact"]["delta"])?;
@@ -411,15 +431,13 @@ fn transition_with_source(
                     return Err("game_invalid_rule".into());
                 }
                 if writing {
-                    for (input, field) in [
-                        ("inspiration", "inspiration"),
-                        ("writing_bonus", "writing_bonus"),
-                        ("coin_coefficient", "coin_coefficient"),
-                        ("experience_coefficient", "experience_coefficient"),
-                    ] {
-                        if source["action"][input] != state[field] {
-                            return Err("game_invalid_rule".into());
-                        }
+                    let (coins, experience) = writing_coefficients(&state)?;
+                    if source["action"]["inspiration"] != state["inspiration"]
+                        || source["action"]["writing_bonus"] != state["writing_bonus"]
+                        || source["action"]["coin_coefficient"] != coins
+                        || source["action"]["experience_coefficient"] != experience
+                    {
+                        return Err("game_invalid_rule".into());
                     }
                     state["coins"] = decimal(tenth(
                         float(&state["coins"])? + float(&a["reward"]["coins"])?,
@@ -542,6 +560,21 @@ fn transition_with_source(
                     || !matches!(a["operation"].as_str(), Some("buy" | "sell"))
                 {
                     return Err("game_unsupported_local_mutation".into());
+                }
+                if a["category"] == "Парфюм" {
+                    let level = state["level"].as_i64().ok_or("invalid_game_payload")?;
+                    if let Some((required, buy, sell)) =
+                        crate::game::writing_perfume_offer(text(a, "item_id")?, level)
+                    {
+                        let price = match a["operation"].as_str() {
+                            Some("buy") if level >= required && a["after_count"] == 1 => buy,
+                            Some("sell") => sell,
+                            _ => return Err("game_invalid_rule".into()),
+                        };
+                        if a["unit_price"] != decimal(price)? {
+                            return Err("game_invalid_rule".into());
+                        }
+                    }
                 }
                 let expected = amount(&a["unit_price"])?
                     * a["count"].as_i64().unwrap() as i128
@@ -1623,6 +1656,63 @@ mod tests {
             stable_action_id(a, "writing", &json!(["a", "bc"]))
         );
     }
+    #[test]
+    fn game_perfume_replay_checks_level_price_and_single_copy() {
+        let mut buy = vectors().into_iter()
+            .find(|e| e["action"]["kind"] == "inventory" && e["action"]["operation"] == "buy")
+            .unwrap();
+        let parent = buy["header"]["parents"][0].as_str().unwrap().to_string();
+        let mut base = vectors().into_iter()
+            .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
+            .unwrap()["action"]["base"].clone();
+        base["coins"] = json!("10000.000000");
+        buy["action"] = json!({"kind":"inventory","operation":"buy","category":"Парфюм",
+            "item_id":"Bumblebee Post","count":1,"before_count":0,"after_count":1,
+            "unit_price":"3200.000000","coins_delta":"-3200.000000"});
+        let apply = |event: &Value, state: &Value| {
+            transition(event, &BTreeMap::from([(parent.clone(), state.clone())]))
+        };
+        assert_eq!(apply(&buy, &base).unwrap_err(), "game_invalid_rule");
+        base["level"] = json!(3);
+        assert_eq!(apply(&buy, &base).unwrap_err(), "game_invalid_rule");
+        buy["action"]["unit_price"] = json!("4160.000000");
+        buy["action"]["coins_delta"] = json!("-4160.000000");
+        let after = apply(&buy, &base).unwrap();
+        assert_eq!(after["coins"], "5840.000000");
+        buy["action"]["before_count"] = json!(1);
+        buy["action"]["after_count"] = json!(2);
+        assert_eq!(apply(&buy, &after).unwrap_err(), "game_invalid_rule");
+    }
+
+    #[test]
+    fn game_perfume_replay_requires_the_owned_bonus_even_for_self_consistent_rewards() {
+        let (mut writing, mut credit) = pair();
+        let mut base = vectors().into_iter()
+            .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
+            .unwrap()["action"]["base"].clone();
+        base["level"] = json!(3);
+        base["inventory"] = json!([
+            {"category":"Парфюм","item_id":"Paper Dove","count":1},
+            {"category":"Предметы","item_id":"Lavender Margins","count":1}
+        ]);
+        let parent = credit["header"]["parents"][0].as_str().unwrap().to_string();
+        let parents = BTreeMap::from([(parent, base)]);
+        for coefficient in ["1.000000", "1.200000", "1.100000"] {
+            writing["action"]["coin_coefficient"] = json!(coefficient);
+            let reward = writing_reward(&writing["action"], "native-game-v1").unwrap();
+            writing["action"]["reward"] = reward.clone();
+            credit["action"]["reward"] = reward;
+            let result = transition_with_source(&credit, &parents, Some(&writing));
+            if coefficient == "1.100000" {
+                let state = result.unwrap();
+                assert_eq!(state["coins"], "261.000000");
+                assert_eq!(state["experience"], "1000.000000");
+            } else {
+                assert_eq!(result.unwrap_err(), "game_invalid_rule");
+            }
+        }
+    }
+
     #[test]
     fn game_native_rule_projection_matches_existing_reward_and_level_effects() {
         let (mut p, mut r) = pair();

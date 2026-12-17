@@ -187,10 +187,21 @@ fn apply_event(
         "ProgressAdded" if delta > 0.0 => {
             let multiplier = (1.0 + number(gamer.get("inspiration")) / 100.0 * 0.1)
                 * (1.0 + number(gamer.get("writing_reward_bonus")));
+            // Owning a fragrance changes this writing reward only. Keep the saved
+            // coefficients intact for sales, streaks and historical replay.
+            let writing_cf = |key| {
+                let base = gamer_cf(gamer, key);
+                let bonus = perfume_bonus(key, |name| item_count(gamer, "Парфюм", name) > 0);
+                if bonus == 0.0 {
+                    base
+                } else {
+                    ((base + bonus) * 1_000_000.0).round() / 1_000_000.0
+                }
+            };
             let coins =
-                rounded_increment(delta / 100.0 * 10.0 * gamer_cf(gamer, "coins") * multiplier);
+                rounded_increment(delta / 100.0 * 10.0 * writing_cf("coins") * multiplier);
             let experience =
-                rounded_increment(delta / 100.0 * 500.0 * gamer_cf(gamer, "exp") * multiplier);
+                rounded_increment(delta / 100.0 * 500.0 * writing_cf("exp") * multiplier);
             gamer.insert(
                 "coins".to_string(),
                 json!(rounded_increment(number(gamer.get("coins")) + coins)),
@@ -1146,6 +1157,68 @@ const CATALOG: &[CatalogItem] = &[
     },
 ];
 
+#[derive(serde::Deserialize)]
+struct WritingPerfume {
+    key: String,
+    tier: String,
+    description: String,
+    effect: String,
+    price: f64,
+    level: i64,
+    target: String,
+    bonus: f64,
+}
+
+// The same immutable data drives the Web shop and both reward replay engines.
+static PERFUMES: std::sync::LazyLock<Vec<WritingPerfume>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../src/cloud/perfumes.json"))
+        .expect("invalid bundled perfume catalog")
+});
+
+fn active_writing_perfumes(owned: impl Fn(&str) -> bool) -> impl Iterator<Item = &'static WritingPerfume> {
+    let mut winners = std::collections::BTreeMap::new();
+    for item in PERFUMES.iter().filter(|item| owned(&item.key)) {
+        let group = (item.tier.as_str(), item.target.as_str());
+        let winner = winners.entry(group).or_insert(item);
+        if item.bonus > winner.bonus {
+            *winner = item;
+        }
+    }
+    winners.into_values()
+}
+
+pub(crate) fn perfume_bonus(key: &str, owned: impl Fn(&str) -> bool) -> f64 {
+    let hundredths: i64 = active_writing_perfumes(owned)
+        .filter(|item| item.target == key)
+        .map(|item| (item.bonus * 100.0).round() as i64)
+        .sum();
+    hundredths as f64 / 100.0
+}
+
+fn shop_price(base: f64, level: i64) -> f64 {
+    rounded_money(base * (1.0 + (level.max(1) - 1) as f64 * 0.15))
+}
+
+pub(crate) fn writing_perfume_offer(key: &str, level: i64) -> Option<(i64, f64, f64)> {
+    let item = PERFUMES.iter().find(|item| item.key == key)?;
+    Some((item.level, shop_price(item.price, level), rounded_money(item.price * 0.75)))
+}
+
+fn catalog() -> impl Iterator<Item = CatalogItem> {
+    CATALOG.iter().copied().chain(PERFUMES.iter().map(|item| CatalogItem {
+        category: "Парфюм",
+        key: &item.key,
+        price: item.price,
+        level: item.level,
+        maximum: Some(1),
+        usable: false,
+        buyable: true,
+        sellable: true,
+        credit_allowed: true,
+        apply_inflation: true,
+    }))
+}
+
 fn game_object(value: &mut Value) -> GameResult<&mut Map<String, Value>> {
     value
         .as_object_mut()
@@ -1901,6 +1974,11 @@ fn inventory_buff_definitions(category: &str, item_key: &str) -> Vec<InventoryBu
     }
 
     if category == "Парфюм" {
+        if let Some(item) = PERFUMES.iter().find(|item| item.key == item_key) {
+            return vec![inventory_buff_definition(
+                &item.key, &item.effect, &item.target, item.bonus, false,
+            )];
+        }
         if item_identifier_matches(item_key, "First Cherry") {
             return vec![inventory_buff_definition(
                 "🍒 Почерк вишни",
@@ -2025,6 +2103,9 @@ fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) 
         }
     }
 
+    let perfumes: Vec<_> = active_writing_perfumes(|name| item_count(gamer, "Парфюм", name) > 0)
+        .map(|item| item.key.as_str())
+        .collect();
     if let Some(items) = gamer.get("items").and_then(Value::as_object) {
         for (category, values) in items {
             let Some(values) = values.as_object() else {
@@ -2038,6 +2119,14 @@ fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) 
                 if count <= 0 {
                     continue;
                 }
+                let count = if category == "Парфюм" && PERFUMES.iter().any(|p| p.key == *item_key) {
+                    if !perfumes.contains(&item_key.as_str()) {
+                        continue;
+                    }
+                    1
+                } else {
+                    count
+                };
                 let source = catalog_metadata(item_key).0.to_string();
                 for definition in inventory_buff_definitions(category, item_key) {
                     if definition.buff_type == "negative" {
@@ -2077,18 +2166,14 @@ fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) 
 }
 
 fn catalog_item(category: &str, key: &str) -> Option<CatalogItem> {
-    CATALOG
-        .iter()
-        .copied()
-        .find(|item| item.category == category && item.key == key)
+    catalog().find(|item| item.category == category && item.key == key)
 }
 
 fn catalog_item_json(gamer: &Map<String, Value>, item: CatalogItem, include_count: bool) -> Value {
     let count = item_count(gamer, item.category, item.key);
     let (name, description, effect) = catalog_metadata(item.key);
     let price = if item.apply_inflation {
-        let multiplier = 1.0 + (integer_field(gamer, "level", 1).max(1) - 1) as f64 * 0.15;
-        rounded_money(item.price * multiplier)
+        shop_price(item.price, integer_field(gamer, "level", 1))
     } else {
         item.price
     };
@@ -2201,6 +2286,9 @@ const REWARD_METADATA: &[(&str, &str, &str)] = &[
 ];
 
 fn catalog_metadata(key: &str) -> (&'static str, &'static str, Option<&'static str>) {
+    if let Some(item) = PERFUMES.iter().find(|item| item.key == key) {
+        return (&item.key, &item.description, Some(&item.effect));
+    }
     if let Some((_, name, description, effect)) = ITEM_METADATA
         .iter()
         .find(|(item_key, _, _, _)| item_identifier_matches(key, item_key))
@@ -2259,10 +2347,9 @@ fn notifications_state(root: &Map<String, Value>) -> Value {
 fn catalog_state(gamer: &Map<String, Value>, include_count: bool) -> Value {
     let mut categories: Vec<Value> = Vec::new();
     for category in ["Зелья", "Предметы", "Парфюм"] {
-        let items: Vec<Value> = CATALOG
-            .iter()
+        let items: Vec<Value> = catalog()
             .filter(|item| item.category == category)
-            .map(|item| catalog_item_json(gamer, *item, include_count))
+            .map(|item| catalog_item_json(gamer, item, include_count))
             .collect();
         categories.push(json!({"key": category, "name": category, "items": items}));
     }
@@ -2614,6 +2701,52 @@ fn relic_progress(gamer: &Map<String, Value>, definition: &RelicDefinition) -> i
     unlocked_projects.min(definition.required_projects)
 }
 
+#[test]
+fn game_writing_perfumes_share_catalog_metadata_and_cap_the_full_set() {
+    let gamer = json!({"level":32, "coins":1000000});
+    let shop = catalog_state(gamer.as_object().unwrap(), false);
+    let products = shop["categories"][2]["items"].as_array().unwrap();
+    assert_eq!(products.len(), 3 + 26);
+    for (product, item) in products[3..].iter().zip(PERFUMES.iter()) {
+        assert_eq!(product["key"], item.key);
+        assert_eq!(product["description"], item.description);
+        assert_eq!(product["effect"], item.effect);
+        assert_eq!(product["usable"], false);
+        assert_eq!(product["maximum_quantity"], 1);
+        assert_eq!(product["can_buy"], true);
+        let buff = inventory_buff_definitions("Парфюм", &item.key);
+        assert_eq!(buff.len(), 1);
+        assert_eq!(buff[0].target, item.target);
+        assert_eq!(buff[0].value, item.bonus);
+        assert!(!buff[0].stackable);
+    }
+    assert_eq!(active_writing_perfumes(|_| true).count(), 6);
+    assert_eq!(perfume_bonus("exp", |_| true), 1.70);
+    assert_eq!(perfume_bonus("coins", |_| true), 1.70);
+    assert_eq!(perfume_bonus("health_recovery", |_| true), 0.0);
+}
+
+#[test]
+fn game_perfume_tiers_only_show_and_reward_the_best_owned_bottle_per_target() {
+    let mut gamer = json!({"items":{"Парфюм":{
+        "Lavender Margins":2, "Bumblebee Post":1, "Paper Dove":1, "Velvet Backstage":1,
+    }}});
+    for (bonus, active, sold) in [(0.43, "Bumblebee Post", false), (0.40, "Lavender Margins", true)] {
+        if sold {
+            gamer["items"]["Парфюм"].as_object_mut().unwrap().remove("Bumblebee Post");
+        }
+        let profile = gamer.as_object().unwrap();
+        let owned = |name: &str| item_count(profile, "Парфюм", name) > 0;
+        assert_eq!(perfume_bonus("exp", owned), bonus);
+        assert_eq!(perfume_bonus("coins", owned), 0.10);
+        let view = buffs_projection(profile, "2026-12-17T10:00:00", "2026-12-17T10:00:00Z");
+        let shown = view["positive"].as_array().unwrap();
+        assert_eq!(shown.len(), 3);
+        assert!(shown.iter().any(|buff| buff["source"] == active && buff["stacks"] == 1));
+        assert!(shown.iter().any(|buff| buff["source"] == "Velvet Backstage"));
+        assert!(shown.iter().any(|buff| buff["source"] == "Paper Dove"));
+    }
+}
 fn manuscripts_projection(gamer: &Map<String, Value>) -> Value {
     let journeys = gamer.get("manuscript_journeys").and_then(Value::as_object).map(|values| values.iter().map(|(key, milestones)| json!({"owner_key":key,"owner_name":Value::Null,"received_milestones":milestones.as_array().map(|items| items.iter().map(integer_value).collect::<Vec<_>>()).unwrap_or_default()})).collect::<Vec<_>>()).unwrap_or_default();
     let unlocked_relics = gamer.get("cabinet_relics").and_then(Value::as_array);
@@ -3188,9 +3321,7 @@ impl GameApplicationService {
                     }
                     let new_count = checked_inventory_total(current, count, item.maximum)?;
                     let item_price = if item.apply_inflation {
-                        let multiplier =
-                            1.0 + (integer_field(gamer, "level", 1).max(1) - 1) as f64 * 0.15;
-                        rounded_money(item.price * multiplier)
+                        shop_price(item.price, integer_field(gamer, "level", 1))
                     } else {
                         item.price
                     };
@@ -3204,7 +3335,7 @@ impl GameApplicationService {
                     Ok((
                         Some(format!("Куплено: {} x{}.", item.key, count)),
                         Some(
-                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":item.price,"total_price":total}),
+                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":item_price,"total_price":total}),
                         ),
                     ))
                 }
