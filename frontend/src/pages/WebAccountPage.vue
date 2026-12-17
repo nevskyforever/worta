@@ -21,6 +21,19 @@ const router = useRouter()
 const t = useLocaleStore().translate
 const session = webAccountSession()
 const unlocked = ref(session.status === 'unlocked')
+// No keystrokes, positions or content leave the tab. Automated sync never reports presence.
+const activity = new AbortController()
+let lastInteraction = -Infinity
+function foreground(event: Event) {
+  const now = performance.now()
+  if (!event.isTrusted || !unlocked.value || document.hidden || now - lastInteraction < 60_000) return
+  lastInteraction = now
+  void session.recordActivity(activity.signal).catch(() => { /* Telemetry must not interrupt writing. */ })
+}
+for (const name of ['pointerdown', 'keydown', 'wheel']) {
+  window.addEventListener(name, foreground, { signal: activity.signal, passive: true, capture: true })
+}
+onBeforeUnmount(() => activity.abort())
 provide(webSettingsKey, webSettingsAdapter(session, unlocked))
 const history = (signal: AbortSignal, mark?: string[]) => session.notifications(signal, mark)
 const helpOpen = computed(() => route.name === 'web-workspace' && route.query.section === 'help')

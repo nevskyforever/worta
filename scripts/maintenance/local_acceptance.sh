@@ -162,6 +162,8 @@ backend_checks() {
     tests/test_cloud_limits.py \
     tests/test_cloud_reserved_usernames.py \
     tests/test_cloud_admin.py \
+    tests/test_cloud_monitoring.py \
+    tests/test_cloud_totp.py \
     tests/test_cloud_invitations.py \
     tests/test_cloud_legal_acceptance.py \
     tests/test_cloud_projects.py \
@@ -188,6 +190,12 @@ backend_checks() {
 frontend_checks() {
   cd "$repo_root/frontend"
   npm test -- --run \
+    src/api/admin.spec.ts \
+    src/components/admin/AdminConsole.spec.ts \
+    src/components/TotpLoginDialog.spec.ts \
+    src/components/settings/WebRegistrationLink.spec.ts \
+    src/pages/InvitationPage.spec.ts \
+    src/pages/RegistrationPage.spec.ts \
     src/api/cloudProjects.spec.ts \
     src/platform/web/cloudRead.spec.ts \
     src/platform/web/replayReceiver.spec.ts \

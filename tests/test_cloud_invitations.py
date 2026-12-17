@@ -62,7 +62,7 @@ def test_private_invitation_authorization_creation_acceptance_and_replay(cloud_c
     assert client.post('/api/v1/admin/invitations', json=payload, headers=normal_headers).status_code == 403
     headers = _admin(client, engine)
     assert client.get('/api/v1/auth/registration').json()['mode'] == 'closed'
-    assert client.patch('/api/v1/admin/registration', json={'mode': 'open'}, headers=headers).status_code == 409
+    assert client.patch('/api/v1/admin/registration', json={'mode': 'open'}, headers=headers).status_code == 403
     issued = client.post('/api/v1/admin/invitations', json=payload, headers=headers)
     assert issued.status_code == 201, issued.json()
     assert issued.json()['status'] == 'pending'
@@ -115,6 +115,8 @@ def test_private_invitation_revoke_expiry_reissue_and_capacity(cloud_client):
     }).status_code == 400
     second = client.post('/api/v1/admin/invitations', json=payload, headers=headers).json()
     second_token = _issued_token(client)
+    history = client.get('/api/v1/admin/invitations?limit=1&offset=1', headers=headers).json()
+    assert len(history) == 1 and history[0]['id'] == first['id'] and history[0]['status'] == 'revoked'
     with Session(engine) as session:
         session.get(AdminInvitation, second['id']).expires_at = utc_now() - timedelta(seconds=1)
         session.commit()
@@ -178,12 +180,141 @@ def test_failed_invitation_delivery_revokes_token_and_allows_retry(cloud_client,
 
 def test_populated_invitation_history_blocks_downgrade(cloud_client, monkeypatch):
     client, engine = cloud_client
-    headers = _admin(client, engine)
-    assert client.post('/api/v1/admin/invitations', headers=headers,
-        json={'username': 'KeptWriter', 'email': 'kept@example.com'}).status_code == 201
+    # A legacy, pre-TOTP issuer is required to exercise the invitation history
+    # guard itself. Enrolled administrators prevent downgrade at an earlier step.
+    issuer = create_user(engine, username='LegacyIssuer', email='issuer@example.com')
+    recipient = create_user(engine, username='KeptWriter', email='kept@example.com', status='pending')
+    with Session(engine) as session:
+        session.get(User, issuer).role = 'admin'
+        session.add(AdminInvitation(created_by_id=issuer, user_id=recipient, token_hash='0' * 64,
+                                    expires_at=utc_now() + timedelta(hours=72)))
+        session.commit()
     monkeypatch.setenv('NFPROGRESS_DATABASE_URL', engine.url.render_as_string(hide_password=False))
     config = AlembicConfig(str(Path(__file__).resolve().parents[1] / 'alembic.ini'))
     with pytest.raises(RuntimeError, match='invitation history'):
         command.downgrade(config, 'c18_compression_readers')
     with Session(engine) as session:
         assert session.scalar(select(AdminInvitation.id)) is not None
+
+
+def test_existing_named_link_and_minimal_admin_rights_survive_upgrade(cloud_client, monkeypatch):
+    from backend.app.cloud.tokens import TokenService
+    from test_cloud_auth import AUTH_SECRET
+
+    client, engine = cloud_client
+    issuer = create_user(engine, username='LegacyAdmin', email='admin@example.com')
+    recipient = create_user(engine, username='LegacyWriter', email='writer@example.com', status='pending')
+    invitation_id, raw, digest = TokenService(AUTH_SECRET).issue_admin_invitation_token()
+    with Session(engine) as session:
+        user = session.get(User, issuer)
+        user.role, user.email_verified = 'admin', True
+        session.add(AdminInvitation(id=invitation_id, created_by_id=issuer, user_id=recipient, token_hash=digest,
+                                    expires_at=utc_now() + timedelta(hours=72)))
+        session.commit()
+    monkeypatch.setenv('NFPROGRESS_DATABASE_URL', engine.url.render_as_string(hide_password=False))
+    monkeypatch.delenv('WORTA_OWNER_USER_ID', raising=False)
+    config = AlembicConfig(str(Path(__file__).resolve().parents[1] / 'alembic.ini'))
+    command.downgrade(config, 'merge_sync_game')
+    command.upgrade(config, 'head')
+    command.upgrade(config, 'head')
+    headers = {'Authorization': f"Bearer {login(client, 'LegacyAdmin', admin=True).json()['access_token']}"}
+    access = client.get('/api/v1/admin/access', headers=headers).json()
+    assert access['admin_level'] == 1 and not access['is_owner'] and access['pending_invitations'] == 1
+    assert client.get('/api/v1/admin/users', headers=headers).status_code == 403
+    assert client.patch('/api/v1/admin/registration', headers=headers, json={'mode': 'open'}).status_code == 403
+    endpoint = '/api/v1/auth/invitations/'
+    payload = _accept_payload(client, raw)
+    assert client.post(endpoint + 'accept', json={**payload, 'username': 'Override'}).status_code == 409
+    assert client.post(endpoint + 'accept', json=payload).json()['username'] == 'LegacyWriter'
+
+
+def test_recipient_name_is_atomic_reserved_and_rechecked_at_activation(cloud_client, monkeypatch):
+    client, engine = cloud_client
+    headers = _admin(client, engine)
+    with Session(engine) as session:
+        owner = session.scalar(select(User.id).where(User.role == 'admin'))
+    monkeypatch.setenv('WORTA_OWNER_USER_ID', str(owner))
+    assert client.post('/api/v1/admin/reserved-usernames', json={'username': 'reserved'}, headers=headers).status_code == 200
+    response = client.post('/api/v1/admin/invitations', headers=headers, json={'email': 'new@example.com'})
+    assert response.status_code == 201 and response.json()['username'] is None
+    assert 'Выберите логин' in client.app.state.email_sender.messages[-1].body
+    token = _issued_token(client)
+    endpoint = '/api/v1/auth/invitations/'
+    payload = _accept_payload(client, token)
+    assert client.post(endpoint + 'accept', json=payload).status_code == 422
+    for invalid in ['\x00', 'line\nbreak', 'ß' * 128]:
+        assert not client.post(endpoint + 'username', json={'token': token, 'username': invalid}).json()['available']
+        assert client.post(endpoint + 'accept', json={**payload, 'username': invalid}).status_code == 422
+    for name in ['RESERVED', 'privateadmin']:
+        assert not client.post(endpoint + 'username', json={'token': token, 'username': name}).json()['available']
+        assert client.post(endpoint + 'accept', json={**payload, 'username': name}).status_code == 409
+    assert client.post(endpoint + 'username', json={'token': token, 'username': 'NewAuthor'}).json()['available']
+    create_user(engine, username='newauthor', email='taken@example.test')
+    assert client.post(endpoint + 'accept', json={**payload, 'username': 'NewAuthor'}).status_code == 409
+    assert client.patch('/api/v1/admin/registration', headers=headers, json={'mode': 'approval'}).status_code == 200
+    assert client.post(endpoint + 'accept', json={**payload, 'username': 'NewAuthor2'}).json()['username'] == 'NewAuthor2'
+    assert client.post(endpoint + 'username', json={'token': token, 'username': 'NewAuthor3'}).status_code == 400
+    assert login(client, 'NewAuthor2', 'new private password long').status_code == 200
+
+
+def test_admin_invite_needs_separate_otp_before_it_grants_any_access(cloud_client, monkeypatch):
+    from test_cloud_auth import authenticator_code
+    client, engine = cloud_client
+    admin = _admin(client, engine)
+    with Session(engine) as session:
+        owner = session.scalar(select(User.id).where(User.role == 'admin'))
+    monkeypatch.setenv('WORTA_OWNER_USER_ID', str(owner))
+    deputy_id = create_user(engine, username='Deputy', email='deputy@example.test')
+    with Session(engine) as session:
+        deputy = session.get(User, deputy_id)
+        deputy.role, deputy.admin_level, deputy.email_verified = 'admin', 3, True
+        session.commit()
+    deputy_auth = {'Authorization': f"Bearer {login(client, 'Deputy', admin=True).json()['access_token']}"}
+    response = client.post('/api/v1/admin/invitations', headers=admin,
+                           json={'email': 'newadmin@example.com', 'admin_level': 2})
+    assert response.status_code == 201 and response.json()['admin_level'] == 2
+    sender = client.app.state.email_sender
+    for path in ('email/verification', 'password-reset'):
+        assert client.post(f'/api/v1/auth/{path}/request', json={'email': 'newadmin@example.com'}).status_code == 202
+    assert len(sender.messages) == 1
+    assert client.get('/api/v1/admin/invitations', headers=deputy_auth).json() == []
+    assert client.post(f"/api/v1/admin/invitations/{response.json()['id']}/revoke",
+                       headers=deputy_auth).status_code == 404
+    token = _issued_token(client)
+    url = '/api/v1/auth/invitations/'
+    payload = {**_accept_payload(client, token), 'username': 'newadmin'}
+    details = client.post(url + 'documents', json={'token': token})
+    assert details.headers['cache-control'] == 'no-store'
+    assert details.json()['email'] == 'newadmin@example.com'
+    assert details.json()['username'] is None
+    challenge = details.json()['totp']
+    assert client.post(url + 'accept', json=payload).status_code == 422
+    with Session(engine) as session:
+        pending = session.scalar(select(User).where(User.email == 'newadmin@example.com'))
+        assert pending.role == 'user' and pending.status == 'pending'
+        pending_id = pending.id
+    assert client.post(f'/api/v1/admin/users/{pending_id}/approve', headers=deputy_auth).status_code == 409
+    assert client.post(f'/api/v1/admin/users/{pending_id}/reject', headers=deputy_auth).status_code == 409
+    otp = authenticator_code(challenge['uri'], int(utc_now().timestamp()) // 30)
+    payload.update(challenge=challenge['challenge'], code=otp)
+    assert client.post(url + 'accept', json=payload).status_code == 200
+    with Session(engine) as session:
+        member = session.get(User, pending_id)
+        assert member.role == 'admin' and member.admin_level == 2 and member.email_verified
+    assert client.post(url + 'documents', json={'token': token}).status_code == 400
+    login_challenge = client.post('/api/v1/auth/login', json={
+        'username': 'newadmin', 'password': 'new private password long', 'admin_mode': True,
+    }).json()['detail']
+    assert login_challenge['code'] == 'totp_required' and 'uri' not in login_challenge
+
+
+def test_downgrade_refuses_loss_of_new_invitation_semantics(cloud_client, monkeypatch):
+    client, engine = cloud_client
+    admin = _admin(client, engine)
+    assert client.post('/api/v1/admin/invitations', headers=admin, json={'email': 'new@example.com'}).status_code == 201
+    monkeypatch.setenv('NFPROGRESS_DATABASE_URL', engine.url.render_as_string(hide_password=False))
+    config = AlembicConfig(str(Path(__file__).resolve().parents[1] / 'alembic.ini'))
+    with pytest.raises(RuntimeError, match='administrator permissions'):
+        command.downgrade(config, 'admin_totp')
+    with Session(engine) as session:
+        assert session.scalar(select(AdminInvitation.choose_username))

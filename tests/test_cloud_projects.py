@@ -137,7 +137,7 @@ def test_cloud_project_constraints_cascade_missing_limits_and_migration_roundtri
     command.downgrade(config, 'c6_reserved_usernames')
     assert 'cloud_projects' not in inspect(migrated_database).get_table_names()
     with Session(migrated_database) as session:
-        assert session.get(User, user_id) is not None
+        assert session.scalar(text('SELECT id FROM users WHERE id = :id'), {'id': user_id}) == user_id
         assert session.get(GlobalLimits, 1) is not None
     command.upgrade(config, 'head')
     with Session(migrated_database) as session:

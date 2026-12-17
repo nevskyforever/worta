@@ -4,6 +4,7 @@ import { IonApp, IonRouterOutlet } from '@ionic/vue'
 import { RouterView } from 'vue-router'
 
 import { apiErrorMessage } from '@/api/client'
+import TotpLoginDialog from '@/components/TotpLoginDialog.vue'
 import { settingsApi } from '@/api/settings'
 import UserAgreementGate from '@/components/agreement/UserAgreementGate.vue'
 import { desktopNotifications } from '@/cloud/desktopNotifications'
@@ -141,6 +142,7 @@ onBeforeUnmount(() => {
 
 <template>
   <IonApp>
+    <TotpLoginDialog />
     <WebAccountPage v-if="router.currentRoute.value.meta.webAccount" @vue:mounted="finishStartup" />
     <RouterView v-else-if="router.currentRoute.value.meta.admin" />
     <IonRouterOutlet v-else-if="isStandaloneRoute" />

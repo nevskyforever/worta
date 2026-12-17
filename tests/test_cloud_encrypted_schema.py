@@ -79,7 +79,7 @@ def test_c13_wire_dtos_accept_only_canonical_base64url_and_c11_shapes():
 def _drop_all(connection) -> None:
     for table in ('encrypted_blobs', 'encrypted_objects', 'user_crypto', 'sync_events', 'sync_devices', 'sync_user_state', 'cloud_projects',
                   'reserved_usernames', 'user_limit_overrides', 'global_limits', 'registration_settings',
-                  'password_reset_tokens', 'email_verification_tokens', 'auth_refresh_tokens', 'auth_sessions',
+                  'password_reset_tokens', 'email_verification_tokens', 'auth_refresh_tokens', 'auth_sessions', 'admin_totp', 'user_activity',
                   'users', 'alembic_version'):
         connection.execute(text(f'DROP TABLE IF EXISTS {table} CASCADE'))
 
@@ -361,7 +361,7 @@ def test_merge_both_sync_histories(migrated_database, previous):
     command.upgrade(config, 'head')
     command.upgrade(config, 'head')
     with migrated_database.connect() as db:
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'merge_sync_game'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'admin_activity'
         assert db.scalar(text('SELECT server_sequence FROM sync_events WHERE event_id=:event'), {'event': EVENT_ID}) == 1
         assert db.scalar(text("SELECT to_regclass('public.ix_sync_events_project_type')")) is not None
         assert 'account_game_savings_events' in {col['name'] for col in inspect(db).get_columns('sync_devices')}

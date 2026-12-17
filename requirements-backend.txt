@@ -13,3 +13,5 @@ alembic>=1.14,<2
 Mako>=1.4.2
 pwdlib[argon2]>=0.2,<1
 PyJWT>=2.15,<3
+cryptography>=51.0.1,<52
+prometheus-client>=0.27,<0.28

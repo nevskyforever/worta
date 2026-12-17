@@ -22,7 +22,7 @@ from test_cloud_auth import (AUTH_SECRET, cloud_client, create_user, login,
 
 
 def _token_from(sender, path: str) -> str:
-    separator = '#' if path == '/reset-password' else r'\?'
+    separator = '#'
     match = re.search(rf'{path}{separator}token=([^\s]+)', sender.messages[-1].body)
     assert match
     return match.group(1)
@@ -103,7 +103,7 @@ def test_smtp_modes_config_redaction_and_trusted_links(monkeypatch, caplog, clou
     access = login(client).json()['access_token']
     client.post('/api/v1/account/email/verification/request', headers={
         'Authorization': f'Bearer {access}', 'Host': 'attacker.test', 'X-Forwarded-Host': 'attacker.test'})
-    assert 'https://app.example.test/verify-email?' in client.app.state.email_sender.messages[-1].body
+    assert 'https://app.example.test/verify-email#' in client.app.state.email_sender.messages[-1].body
 
 
 @pytest.mark.parametrize('security,factory', [

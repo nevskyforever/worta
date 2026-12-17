@@ -290,6 +290,8 @@ def test_production_cloud_keeps_real_login_and_admin_authorization(migrated_data
         with Session(migrated_database) as session:
             admin = session.get(User, admin_id)
             admin.role = 'admin'
+            # Reading the user list requires the limits permission.
+            admin.admin_level = 2
             session.commit()
         normal_login = login(client, 'Normal')
         admin_workspace = login(client, 'Admin')

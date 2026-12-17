@@ -1,0 +1,29 @@
+[Unit]
+Description=worta local metrics (Prometheus)
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+Environment=GOMAXPROCS=1
+StateDirectory=worta-monitoring
+StateDirectoryMode=0700
+Environment=GOMEMLIMIT=88MiB
+ExecStart=/opt/worta/monitoring/prometheus --config.file=/opt/worta/monitoring/prometheus.yml --storage.tsdb.path=/var/lib/worta-monitoring --storage.tsdb.retention.time=31d --storage.tsdb.retention.size=128MB --web.listen-address=127.0.0.1:19090 --query.max-concurrency=2
+MemoryHigh=128M
+MemoryMax=176M
+Restart=on-failure
+RestartSec=15s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

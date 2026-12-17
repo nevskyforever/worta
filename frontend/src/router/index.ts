@@ -9,6 +9,8 @@ const router = createRouter({
     { path: '/admin/login', name: 'admin-login', component: () => import('@/pages/AdminLoginPage.vue'), meta: { admin: true, title: 'Администрирование' } },
     { path: '/admin', name: 'admin', component: () => import('@/pages/AdminPage.vue'), meta: { admin: true, requiresAdmin: true, title: 'Администрирование' } },
     { path: '/invite', name: 'invite', component: () => import('@/pages/InvitationPage.vue'), meta: { standalone: true, title: 'Приглашение' } },
+    { path: '/register', name: 'web-register', component: () => import('@/pages/RegistrationPage.vue'), meta: { standalone: true, title: 'Регистрация' } },
+    { path: '/verify-email', name: 'web-verify', component: () => import('@/pages/RegistrationPage.vue'), props: { verification: true }, meta: { standalone: true, title: 'Подтверждение почты' } },
     { path: '/reset-password', name: 'web-password-reset', component: () => import('@/pages/PasswordResetPage.vue'), meta: { standalone: true, title: 'Восстановление пароля' } },
     { path: '/login', name: 'web-login', component: () => import('@/pages/WebAccountPage.vue'), meta: { standalone: true, webAccount: true, title: 'Вход' } },
     { path: '/cloud', name: 'web-workspace', component: () => import('@/pages/WebAccountPage.vue'), meta: { standalone: true, webAccount: true, title: 'Облачные проекты' } },
@@ -96,7 +98,7 @@ router.beforeEach(async (to) => {
   if (to.name === 'admin-login' && adminSession.active()) return { name: 'admin' }
   if (to.meta.requiresAdmin && !adminSession.active()) return { name: 'admin-login' }
   if (currentPlatform() === 'web' && !to.meta.admin && !to.meta.standalone) return { name: 'web-login' }
-  if (to.name === 'web-password-reset' && currentPlatform() !== 'web') return { name: 'projects' }
+  if (['web-password-reset', 'web-register', 'web-verify'].includes(String(to.name)) && currentPlatform() !== 'web') return { name: 'projects' }
   if (to.meta.webAccount) {
     if (currentPlatform() !== 'web') return { name: 'projects' }
     const { prepareWebAccountSession } = await import('@/platform/web/webAccountSession')

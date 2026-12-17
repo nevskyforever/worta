@@ -3,7 +3,10 @@ from __future__ import annotations
 import os
 import re
 import threading
+import uuid
 import base64
+import hmac
+from urllib.parse import parse_qs, urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -20,6 +23,7 @@ from sqlalchemy.orm import Session
 from backend.app.cloud.email import RecordingEmailSender
 from backend.app.cloud.models import (AuthRefreshToken, AuthSession, EmailVerificationToken,
                                       PasswordResetToken, User)
+from backend.app.cloud.passwords import PasswordService
 from backend.app.cloud.repositories import normalize_username
 from backend.app.cloud.services import AccountService, AuthenticationError, AuthenticationService
 from backend.app.cloud.legal_documents import (DEFAULT_LEGAL_DOCUMENT_REGISTRY,
@@ -66,6 +70,8 @@ def migrated_database(monkeypatch):
         connection.execute(text('DROP TABLE IF EXISTS email_verification_tokens CASCADE'))
         connection.execute(text('DROP TABLE IF EXISTS auth_refresh_tokens CASCADE'))
         connection.execute(text('DROP TABLE IF EXISTS auth_sessions CASCADE'))
+        connection.execute(text('DROP TABLE IF EXISTS user_activity CASCADE'))
+        connection.execute(text('DROP TABLE IF EXISTS admin_totp CASCADE'))
         connection.execute(text('DROP TABLE IF EXISTS users CASCADE'))
         connection.execute(text('DROP TABLE IF EXISTS alembic_version CASCADE'))
     alembic_config = AlembicConfig(str(ROOT / 'alembic.ini'))
@@ -93,6 +99,8 @@ def migrated_database(monkeypatch):
             connection.execute(text('DROP TABLE IF EXISTS email_verification_tokens CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS auth_refresh_tokens CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS auth_sessions CASCADE'))
+            connection.execute(text('DROP TABLE IF EXISTS user_activity CASCADE'))
+            connection.execute(text('DROP TABLE IF EXISTS admin_totp CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS users CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS alembic_version CASCADE'))
         engine.dispose()
@@ -105,6 +113,18 @@ def cloud_client(migrated_database, tmp_path):
     app.state.email_sender = RecordingEmailSender()
     with TestClient(app) as client:
         yield client, migrated_database
+
+
+def create_historical_user(engine, username='Arthur', email='arthur@example.test'):
+    """Seed the pre-admin schema without relying on the latest ORM fields."""
+    user_id = uuid.uuid4()
+    with engine.begin() as conn:
+        conn.execute(text("""INSERT INTO users
+                         (id, username, username_normalized, email, email_normalized, password_hash, status)
+                         VALUES (:id, :username, :normalized, :email, :email, :password, 'active')"""),
+                     dict(id=user_id, username=username, normalized=normalize_username(username),
+                          email=email, password=PasswordService().hash('correct horse battery staple')))
+    return user_id
 
 
 def create_user(engine, *, username='Arthur', email='arthur@example.test', password='correct horse battery staple',
@@ -131,8 +151,31 @@ def create_user(engine, *, username='Arthur', email='arthur@example.test', passw
         return user.id
 
 
+def authenticator_code(uri: str, step: int) -> str:
+    seed = base64.b32decode(parse_qs(urlsplit(uri).query)['secret'][0])
+    digest = hmac.digest(seed, step.to_bytes(8, 'big'), 'sha1')
+    offset = digest[-1] & 15
+    digits = int.from_bytes(digest[offset:offset + 4], 'big') & 0x7fff_ffff
+    return str(digits).zfill(6)[-6:]
+
+
 def login(client, username='Arthur', password='correct horse battery staple', *, admin=False):
-    return client.post('/api/v1/auth/login', json={'username': username, 'password': password, 'admin_mode': admin})
+    response = client.post('/api/v1/auth/login', json={'username': username, 'password': password, 'admin_mode': admin})
+    if response.status_code != 401 or response.json()['detail']['code'] != 'totp_required':
+        return response
+    detail = response.json()['detail']
+    if not hasattr(client, '_test_authenticators'):
+        client._test_authenticators = {}
+    key = username.casefold()
+    step = int(utc_now().timestamp()) // 30
+    if 'uri' in detail:
+        client._test_authenticators[key] = (detail['uri'], step)
+    uri, next_step = client._test_authenticators[key]
+    next_step = max(step, next_step)
+    client._test_authenticators[key] = (uri, next_step + 1)
+    return client.post('/api/v1/auth/login', json={
+        'challenge': detail['challenge'], 'code': authenticator_code(uri, next_step),
+    })
 
 
 def accept_current_legal_documents(client, headers, language='ru'):
@@ -320,7 +363,7 @@ def test_initial_crypto_provisioning_concurrent_create_uses_database_identity_co
 
 def test_c2_schema_and_repeated_head_upgrade(migrated_database, monkeypatch):
     assert set(inspect(migrated_database).get_table_names()) == {
-        'alembic_version', 'users', 'auth_sessions', 'auth_refresh_tokens',
+        'alembic_version', 'users', 'auth_sessions', 'auth_refresh_tokens', 'admin_totp', 'user_activity',
         'email_verification_tokens', 'password_reset_tokens', 'registration_settings',
         'global_limits', 'user_limit_overrides', 'reserved_usernames', 'cloud_projects', 'admin_invitations',
         'user_document_acceptances', 'notification_reads', 'web_preferences',
@@ -330,7 +373,7 @@ def test_c2_schema_and_repeated_head_upgrade(migrated_database, monkeypatch):
     monkeypatch.setenv('NFPROGRESS_DATABASE_URL', _database_url())
     command.upgrade(AlembicConfig(str(ROOT / 'alembic.ini')), 'head')
     with migrated_database.connect() as connection:
-        assert connection.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'merge_sync_game'
+        assert connection.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'admin_activity'
     command.downgrade(AlembicConfig(str(ROOT / 'alembic.ini')), 'c2_account_auth_core')
     assert 'email_verification_tokens' not in inspect(migrated_database).get_table_names()
     assert 'password_reset_tokens' not in inspect(migrated_database).get_table_names()
