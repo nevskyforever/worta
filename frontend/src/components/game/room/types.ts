@@ -1,12 +1,27 @@
+import type { Frame } from './gestures'
+
+export interface BookArtwork {
+  image: HTMLCanvasElement
+  color: string
+}
+
+export interface RoomBook {
+  title: string
+  cover: number
+  artwork?: BookArtwork
+}
+
 export interface RoomMode {
   angle: number
   elev: number
   close: boolean
+  library?: boolean
+  frame?: Frame
   night: boolean
   lamp: boolean
   moving: boolean
   unlocked: boolean[]
-  books: string[]
+  books: RoomBook[]
 }
 
 export interface RoomHit {

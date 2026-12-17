@@ -44,9 +44,11 @@ describe('Game help on desktop and web', () => {
     expect(sync.textContent).toContain('+')
     expect(sync.textContent).toContain(labels['Навыки'])
     const cabinet = article(result, 'cabinet')
-    for (const key of ['Комната', 'Наборы', 'Рукописи']) {
+    for (const key of ['Кабинет', 'Приблизить витрину', 'Приблизить книжный шкаф', 'Все рукописи']) {
       expect(cabinet.textContent).toContain(labels[key])
     }
+    expect(cabinet.textContent).toMatch(/\b8\b.*\b16\b/)
+    expect(cabinet.textContent).toContain('3D')
     expect(cabinet.textContent).toContain('20:00')
     expect(cabinet.textContent).toContain('07:00')
     expect(cabinet.querySelectorAll('li')).toHaveLength(8)
