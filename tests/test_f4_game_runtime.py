@@ -67,6 +67,7 @@ def test_writing_perfumes_match_desktop_and_web(monkeypatch):
         assert re.fullmatch(r"[A-Za-z ’'-]+", item.name)
         assert item.tier == row['tier']
         assert item.description == row['description']
+        assert item.pyramid == row['pyramid']
         assert item.effect == row['effect']
         assert item.target == row['target']
         assert item.bonus == row['bonus']

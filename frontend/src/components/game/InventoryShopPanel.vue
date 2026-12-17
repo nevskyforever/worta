@@ -296,6 +296,7 @@ function buyMore(event: MouseEvent): void {
         · {{ t('В инвентаре') }} {{ owned }}<template v-if="current.maximum_quantity && current.maximum_quantity < 10_000"> / {{ current.maximum_quantity }}</template>
       </p>
       <p v-if="current.description" class="item-description">{{ description(current) }}</p>
+      <p v-if="currentPerfume" class="perfume-pyramid">{{ t(currentPerfume.pyramid) }}</p>
       <p v-if="effect" class="item-effect">{{ effect }}</p>
       <p v-if="currentPerfume" class="perfume-rule">
         <strong v-if="strongerPerfume">{{ t('В этом классе уже действует более сильный бонус от «{0}».', { 0: strongerPerfume.key }) }}</strong>
@@ -456,6 +457,12 @@ function buyMore(event: MouseEvent): void {
 .item-add:disabled { opacity: .5; }
 .item-meta, .empty-copy { color: var(--nf-color-text-muted); font-size: .88rem; }
 .item-description { white-space: pre-line; }
+.perfume-pyramid {
+  white-space: pre-line;
+  color: var(--nf-color-text-muted);
+  font-size: .88rem;
+  line-height: 1.5;
+}
 .item-effect { color: var(--nf-color-accent); font-weight: 650; }
 .quantity-row { margin: .85rem 0; }
 .stepper {

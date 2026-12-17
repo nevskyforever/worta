@@ -2,6 +2,7 @@ import { createPinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
+import { writingPerfumes } from '@/cloud/perfumes'
 import type { GameInventory, ShopCatalog } from '@/types/game'
 
 import InventoryShopPanel from './InventoryShopPanel.vue'
@@ -65,7 +66,7 @@ describe('InventoryShopPanel', () => {
     const perfumes = {
       name: 'Парфюм', key: 'Парфюм',
       items: ['Paper Dove', 'Wings of Zest', 'Blush Interlude', 'Clockwork Thaw', 'First Cherry'].map(key => ({
-        id: 'Парфюм:' + key, key, name: key, category: 'Парфюм', description: null,
+        id: 'Парфюм:' + key, key, name: key, category: 'Парфюм', description: writingPerfumes.get(key)?.description ?? null,
         sellable: true, buy: true, usable: false, count: 1, maximum_quantity: 1,
       })),
     }
@@ -87,6 +88,8 @@ describe('InventoryShopPanel', () => {
     await wrapper.get('[data-action="confirm-sale"]').trigger('click')
     expect(wrapper.emitted('sell')).toEqual([[{ category: 'Парфюм', item_id: 'Wings of Zest', count: 1 }]])
     await open('Paper Dove')
+    expect(wrapper.get('.item-description').text()).toContain('хлопковой рубашки, высушенной на ветру')
+    expect(wrapper.get('.perfume-pyramid').text()).toContain('Сердце — хлопок, ландыш.')
     expect(wrapper.get('.perfume-rule strong').text()).toContain('«Wings of Zest»')
     const updated = structuredClone(data)
     updated.categories.at(-1)!.items[1]!.count = 0

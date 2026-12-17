@@ -91,7 +91,8 @@ describe('Web game shop', () => {
     expect(card().text()).toContain('Лимит')
     await card().trigger('click')
     expect(wrapper.get('.item-meta .perfume-tier').text()).toBe('Ниша')
-    expect(wrapper.get('.item-description').text().split('\n')).toEqual([
+    expect(wrapper.get('.item-description').text()).toContain('До рассвета на карте появится новый остров.')
+    expect(wrapper.get('.perfume-pyramid').text().split('\n')).toEqual([
       'Верхние ноты — можжевельник, горький лимон.',
       'Сердце — чёрный чай, шафран.',
       'Шлейф — замша, дым костра.',
@@ -123,6 +124,8 @@ describe('Web game shop', () => {
     expect(wrapper.get('.item-details[value="My Dance"] .perfume-tier').text()).toBe('Люкс')
     await wrapper.get('.item-details[value="First Cherry"]').trigger('click')
     expect(wrapper.get('.item-meta .perfume-tier').text()).toBe('Люкс')
+    expect(wrapper.get('.item-description').text()).toContain('Сочная чёрная вишня')
+    expect(wrapper.find('.perfume-pyramid').exists()).toBe(false)
     expect(wrapper.find('.perfume-rule').exists()).toBe(false)
     await wrapper.get('.game-detail-close').trigger('click')
     await filter('niche').trigger('click')

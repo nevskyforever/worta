@@ -232,23 +232,26 @@ def test_project_note_units_are_localized():
     assert localized_unit_name("symbols", 2, "es") == "caracteres"
 
 
-def test_writing_perfumes_keep_english_names_and_localize_pyramids_and_bonuses():
+def test_writing_perfumes_keep_english_names_and_localize_descriptions_pyramids_and_bonuses():
     perfumes = game_data.WRITING_PERFUMES
     assert len({item.name for item in perfumes}) == 26
     assert all(re.fullmatch(r"[A-Za-z ’'-]+", item.name) for item in perfumes)
     for language in ("ru", *TARGET_LANGUAGES):
         labels = TRANSLATIONS[language]
+        assert len({labels[item.description] for item in perfumes}) == len(perfumes)
         for item in perfumes:
             assert game_data.ITEM_REGISTRY["Парфюм"][item.name] is item
             assert tr(item.name, language) == item.name
-            notes = labels[item.description].splitlines()
+            description = labels[item.description]
+            assert description.strip() and '\n' not in description
+            notes = labels[item.pyramid].splitlines()
             assert len(notes) == 3 and all(note.strip() for note in notes)
             amount = f'+{item.bonus:.2f}'
             if language != "en":
                 amount = amount.replace('.', ',')
             assert labels[item.effect].startswith(amount + " ")
             if language != "ru":
-                assert not re.search(r"[А-Яа-яЁё]", labels[item.description] + labels[item.effect])
+                assert not re.search(r"[А-Яа-яЁё]", description + labels[item.pyramid] + labels[item.effect])
 
 
 def test_inventory_and_buff_display_names_keep_canonical_registry_keys():
