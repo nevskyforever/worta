@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>worta · Кабинет</title>
+</head>
+<body>
+  <div class="app-shell app-shell--bottom app-shell--cloud">
+    <main class="app-main" style="overflow: auto">
+      <div id="app" class="game-workspace"></div>
+    </main>
+    <nav class="mobile-navigation"></nav>
+  </div>
+  <script type="module">
+    import { createApp, h } from 'vue'
+    import { createPinia } from 'pinia'
+    import '@ionic/vue/css/core.css'
+    import '@ionic/vue/css/normalize.css'
+    import '@ionic/vue/css/structure.css'
+    import '@ionic/vue/css/typography.css'
+    import '../src/theme/tokens.css'
+    import '../src/theme/global.css'
+    import '../src/components/game/game-workspace.css'
+    import GameHeader from '../src/components/game/GameHeader.vue'
+    import GameTabPanel from '../src/components/game/GameTabPanel.vue'
+    import CabinetPanel from '../src/components/game/CabinetPanel.vue'
+    import ShoppingCart from '../src/components/game/ShoppingCart.vue'
+
+    const params = new URLSearchParams(location.search)
+    const profile = { level: 18, coins: 250, health: 85, max_health: 100, inspiration: 60, max_inspiration: 100, writing_session_streak: 7 }
+    const journeys = Array.from({ length: params.has('empty') ? 0 : 17 }, (_, i) => ({
+      owner_key: 'project:' + i, owner_name: 'Том ' + (i + 1), received_milestones: [100],
+    }))
+    const manuscripts = { journeys, milestones: [], cabinet: { relics: [], sets: [] } }
+    createApp({
+      render: () => [
+        h(GameHeader),
+        params.has('cart') && h(ShoppingCart, {
+          floating: true, lines: [{ item: { id: '1', price: 250 }, count: 1 }],
+          coins: 250, canOpenCredit: false, creditAllowed: false, busy: false,
+        }),
+        h(GameTabPanel, { modelValue: 'cabinet', profile }, () => h(CabinetPanel, { manuscripts })),
+      ],
+    }).use(createPinia()).mount('#app')
+  </script>
+</body>
+</html>
