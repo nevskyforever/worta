@@ -119,6 +119,21 @@ def capture_local(db: Any, event: Any, context: dict[str, Any], before: dict[str
     return True
 
 
+def _writing_action(gamer: dict[str, Any], base: dict[str, Any], progress: dict[str, Any], entity: str) -> dict[str, Any]:
+    from nfprogress.core.game_state import _writing_grant
+    # Freeze the grant before final balance rounding. Only this project action
+    # carries the effective coefficients, never the saved account snapshot.
+    fact = progress['entries'][0]
+    grant = _writing_grant(gamer, float(fact['delta']))
+    return dict(
+        kind='writing', progress_event_id=progress['header']['event_id'],
+        progress_entity_id=entity, fact=fact, inspiration=base['inspiration'],
+        writing_bonus=base['writing_bonus'], coin_coefficient=fixed(grant.coin_coefficient),
+        experience_coefficient=fixed(grant.experience_coefficient),
+        reward=dict(coins=fixed(grant.coins), experience=fixed(grant.experience)),
+    )
+
+
 def _capture(db: Any, event: Any, context: dict[str, Any], before: dict[str, Any], after: dict[str, Any], account: str, user: str, device: str, owner: str) -> None:
     from nfprogress.core.game_state import DeterministicGameRules, _gamer_cf
     if DeterministicGameRules().apply(before, event, context) != after:
@@ -174,8 +189,7 @@ def _capture(db: Any, event: Any, context: dict[str, Any], before: dict[str, Any
         if progress['header']['account_id'] != user or progress['header']['stage_id'] != stage or fact['delta'] != fixed(event['delta_symbols']):
             raise GameWriterError('game_scope_mismatch')
         gid = stable_id(user, 'writing', [p, stage, progress['header']['event_id'], fact['entry_id']])
-        action = dict(kind='writing', progress_event_id=progress['header']['event_id'], progress_entity_id=entity, fact=fact,
-            inspiration=base['inspiration'], writing_bonus=base['writing_bonus'], coin_coefficient=base['coin_coefficient'], experience_coefficient=base['experience_coefficient'])
+        action = _writing_action(gamer, base, progress, entity)
     else:
         # Completion requires an authenticated, finished structural source. A
         # compatibility-only status change cannot manufacture cloud authority.
@@ -196,15 +210,10 @@ def _capture(db: Any, event: Any, context: dict[str, Any], before: dict[str, Any
         cid = 'completion:' + owner
         gid = stable_id(user, 'completion', [p, stage, cid])
         action = dict(kind='completion', completion_id=cid, progress_event_id=row[0], progress_entity_id=entity, total_symbols=total)
+        action['reward'] = dict(coins=fixed(after['gamer']['coins'] - gamer['coins']),
+                                experience=fixed(after['gamer']['exp'] - gamer['exp']))
     next_base = json.loads(canonical(base));next_project = json.loads(canonical(snapshots[owner]))
-    reward_coins = after['gamer']['coins'] - gamer['coins']
-    # Writing rounds the *final balance*, so freeze the rule's grant rather than
-    # incorrectly treating that rounded balance difference as the reward input.
-    if kind == 'ProgressAdded':
-        delta = float(action['fact']['delta']);multiplier = (1 + float(base['inspiration']) / 100 * .1) * (1 + float(base['writing_bonus']))
-        reward_coins = math.ceil((delta / 100 * 10 * float(base['coin_coefficient']) * multiplier - 1e-9) * 10) / 10
-    reward = dict(coins=fixed(reward_coins), experience=fixed(after['gamer']['exp'] - gamer['exp']))
-    action['reward'] = reward
+    reward = action['reward']
     next_base.update(coins=fixed(after['gamer']['coins']), experience=fixed(after['gamer']['exp']), writing_bonus=fixed(after['gamer'].get('writing_reward_bonus', 0)))
     if kind != 'ProgressAdded':
         next_base['completion_claims'] = sorted(after['gamer']['complete_bonus_projects'], key=lambda s: s.encode('utf-16-be'))

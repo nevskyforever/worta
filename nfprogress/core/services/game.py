@@ -161,12 +161,12 @@ def _registry_item_payload(
         *,
         include_count: bool,
 ) -> JSONDict:
-    price = gamer.round_money(item.price)
+    price = gamer.round_money(item.price_for(gamer))
     sell_price = gamer.round_money(item.sell_price)
     category_items = gamer.items.get(category, {})
     count = int(category_items.get(key, 0)) if isinstance(category_items, dict) else 0
     maximum = getattr(item, 'maximum_quantity_in_stock', None)
-    effect = None
+    effect = getattr(item, 'effect', None)
     item_function = getattr(item, '_func', None)
     if callable(item_function):
         try:
@@ -1474,7 +1474,7 @@ class GameService:
             limit_message = item.get_purchase_limit_message(current_count, count)
             if limit_message:
                 raise ConflictError('item_inventory_limit', limit_message)
-            unit_price = gamer.round_money(item.price)
+            unit_price = gamer.round_money(item.price_for(gamer))
             total_price = gamer.round_money(unit_price * count)
             if gamer.get_coins() < total_price:
                 raise ConflictError('not_enough_coins', 'Недостаточно монет!')

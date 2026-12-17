@@ -1,5 +1,8 @@
 import items from '@/assets/game/items.webp'
 import goods from '@/assets/game/goods.webp'
+import perfumeArt from '@/assets/game/perfumes.webp'
+import perfumeArt2 from '@/assets/game/perfumes-2.webp'
+import perfumes from '@/cloud/perfumes.json'
 import potions from '@/assets/game/potions.webp'
 import collection from '@/assets/game/collection.webp'
 import character from '@/assets/game/character.webp'
@@ -114,6 +117,16 @@ const itemMap = new Map<string,string>([
   ['Банковский жетон','bank'], ['Знак коллекционера','collector'],
 ])
 itemKeys.forEach((key,i) => itemMap.set(key, itemIcons[i]!))
+// A bottle keeps its illustration when the shop order changes.
+perfumes.forEach(({ key, sprite: i }) => {
+  const [url, index, columns, rows] = i < 16
+    ? [perfumeArt, i, 4, 4] as const
+    : [perfumeArt2, i - 16, 5, 2] as const
+  const icon = 'perfume-' + (i + 3)
+  register(icon, url, (index % columns + 0.5) * 300, (Math.floor(index / columns) + 0.5) * 300,
+    300, columns * 300, rows * 300)
+  itemMap.set(key, icon)
+})
 const timed = [
   'Часовое зелье познания', 'Часовое зелье доходности',
   'Часовое зелье просвещения', 'Часовое зелье супердоходности',

@@ -57,7 +57,26 @@ def test_game_mutation_routes_reach_the_classified_sqlite_boundary():
             else:
                 assert guarded(call),(route,call)
     sinks={name for name,(_,_,raw) in service.items() if re.search(r'(?:UPDATE|INSERT INTO) game_state',raw)}
-    assert sinks=={'process_pending_events','mutate_portable_sqlite','refresh_global_loss'}
+    assert sinks == {
+        'process_pending_events', 'mutate_portable_sqlite', 'refresh_global_loss',
+        'settle_local_progress', 'freeze_global_sqlite', 'mark_notification',
+    }
+    # A local writing reward must claim the pending event in the caller's
+    # transaction. Portable accounts settle through the paired writer instead.
+    signature, _, local = service['settle_local_progress']
+    assert 'rusqlite::Transaction' in signature
+    assert (local.index('portable_account(tx)') < local.index('tx.savepoint()')
+            < local.index('UPDATE domain_events') < local.index('processed_at IS NULL')
+            < local.index('if claimed == 0') < local.index('apply_event(')
+            < local.index('UPDATE game_state') < local.rindex('savepoint.commit()'))
+    freeze = service['freeze_global_sqlite'][2]
+    assert (freeze.index('connection.transaction()') < freeze.index('capture_global_freeze(&tx')
+            < freeze.index('UPDATE game_state') < freeze.index('tx.commit()'))
+    notifications = service['mark_notification'][2]
+    assert (notifications.index('TransactionBehavior::Immediate') < notifications.index('Self::load(&tx)')
+            < notifications.index('object_map(root, "notifications")')
+            < notifications.index('UPDATE game_state') < notifications.index('tx.commit()'))
+    assert 'gamer_object(' not in notifications and 'apply_event(' not in notifications
     # Calendar loss is called inside the transaction owned by the event processor.
     processor=service['process_pending_events'][1]
     assert processor.index('.transaction()') < processor.index('refresh_global_loss(&transaction') < processor.index('transaction.commit()')

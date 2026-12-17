@@ -79,6 +79,64 @@ describe('Web game shop', () => {
     expect(wrapper.get('.game-detail').text()).not.toContain('Восстанавливает 25 вдохновения')
   })
 
+  it('shows perfume pyramids, level gates and the one-bottle limit in the shared shop', async () => {
+    const { wrapper, state } = setup()
+    const key = 'Midnight Cartographer'
+    await wrapper.findAll('.item-category')[2]!.trigger('click')
+    expect(wrapper.findAll('.item-details')).toHaveLength(29)
+    const card = () => wrapper.get('.item-details[value="' + key + '"]')
+    expect(wrapper.get('.item-details[value="Poppies in the Epilogue"]').text()).toContain('Уровень 32')
+    expect(card().get('.perfume-tier').text()).toBe('Ниша')
+    await wrapper.setProps({ state: { ...state, level: 23, inventory: [{ category: 'Парфюм', item_id: key, count: 1 }] } })
+    expect(card().text()).toContain('Лимит')
+    await card().trigger('click')
+    expect(wrapper.get('.item-meta .perfume-tier').text()).toBe('Ниша')
+    expect(wrapper.get('.item-description').text()).toContain('До рассвета на карте появится новый остров.')
+    expect(wrapper.get('.perfume-pyramid').text().split('\n')).toEqual([
+      'Верхние ноты — можжевельник, горький лимон.',
+      'Сердце — чёрный чай, шафран.',
+      'Шлейф — замша, дым костра.',
+    ])
+    expect(wrapper.get('.item-effect').text()).toBe('+0,75 к коэффициенту опыта за текст')
+    expect(wrapper.get('.perfume-rule').text()).toContain('Бонусы разных классов складываются.')
+    expect(wrapper.find('.perfume-rule strong').exists()).toBe(false)
+    expect(wrapper.find('[data-action="use"]').exists()).toBe(false)
+  })
+
+  it('filters perfume tiers without losing the cart or applying writing rules to classic bottles', async () => {
+    const { wrapper, state, trade } = setup()
+    await wrapper.setProps({ state: { ...state, coins: '100000.000000', level: 5,
+      inventory: [{ category: 'Парфюм', item_id: 'Wings of Zest', count: 1 }] } })
+    await wrapper.get('.item-category[value="Парфюм"]').trigger('click')
+    const filter = (value: string) => wrapper.get('.perfume-filters button[value="' + value + '"]')
+    expect(wrapper.get('.perfume-filters').attributes('aria-label')).toBe('Класс парфюма')
+    expect(wrapper.findAll('.perfume-filters button').map(button => button.text()))
+      .toEqual(['Все 29', 'Бюджет 8', 'Люкс 12', 'Ниша 9'])
+    await filter('budget').trigger('click')
+    expect(filter('budget').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.item-card')).toHaveLength(8)
+    await wrapper.get('.item-details[value="Paper Dove"]').trigger('click')
+    expect(wrapper.get('.perfume-rule strong').text()).toContain('«Wings of Zest»')
+    await wrapper.get('.purchase-confirm__actions button:nth-child(2)').trigger('click')
+    expect(trade).not.toHaveBeenCalled()
+    await filter('luxury').trigger('click')
+    expect(wrapper.findAll('.item-card')).toHaveLength(12)
+    expect(wrapper.get('.item-details[value="My Dance"] .perfume-tier').text()).toBe('Люкс')
+    await wrapper.get('.item-details[value="First Cherry"]').trigger('click')
+    expect(wrapper.get('.item-meta .perfume-tier').text()).toBe('Люкс')
+    expect(wrapper.get('.item-description').text()).toContain('Сочная чёрная вишня')
+    expect(wrapper.find('.perfume-pyramid').exists()).toBe(false)
+    expect(wrapper.find('.perfume-rule').exists()).toBe(false)
+    await wrapper.get('.game-detail-close').trigger('click')
+    await filter('niche').trigger('click')
+    expect(wrapper.get('.item-details[value="Marocco&Bejuin"] .perfume-tier').text()).toBe('Ниша')
+    expect(wrapper.getComponent(ShoppingCart).props('lines')[0]?.item.key).toBe('Paper Dove')
+    await wrapper.get('.item-category[value="Предметы"]').trigger('click')
+    expect(wrapper.find('.perfume-filters').exists()).toBe(false)
+    await wrapper.get('.item-category[value="Парфюм"]').trigger('click')
+    expect(filter('all').attributes('aria-pressed')).toBe('true')
+  })
+
   it('refreshes prices on level changes and preserves the cart when a server trade fails', async () => {
     const { wrapper, state, trade } = setup()
     trade.mockResolvedValue(false)
