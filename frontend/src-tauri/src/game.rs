@@ -198,8 +198,7 @@ fn apply_event(
                     ((base + bonus) * 1_000_000.0).round() / 1_000_000.0
                 }
             };
-            let coins =
-                rounded_increment(delta / 100.0 * 10.0 * writing_cf("coins") * multiplier);
+            let coins = rounded_increment(delta / 100.0 * 10.0 * writing_cf("coins") * multiplier);
             let experience =
                 rounded_increment(delta / 100.0 * 500.0 * writing_cf("exp") * multiplier);
             gamer.insert(
@@ -1175,7 +1174,9 @@ static PERFUMES: std::sync::LazyLock<Vec<WritingPerfume>> = std::sync::LazyLock:
         .expect("invalid bundled perfume catalog")
 });
 
-fn active_writing_perfumes(owned: impl Fn(&str) -> bool) -> impl Iterator<Item = &'static WritingPerfume> {
+fn active_writing_perfumes(
+    owned: impl Fn(&str) -> bool,
+) -> impl Iterator<Item = &'static WritingPerfume> {
     let mut winners = std::collections::BTreeMap::new();
     for item in PERFUMES.iter().filter(|item| owned(&item.key)) {
         let group = (item.tier.as_str(), item.target.as_str());
@@ -1201,22 +1202,29 @@ fn shop_price(base: f64, level: i64) -> f64 {
 
 pub(crate) fn writing_perfume_offer(key: &str, level: i64) -> Option<(i64, f64, f64)> {
     let item = PERFUMES.iter().find(|item| item.key == key)?;
-    Some((item.level, shop_price(item.price, level), rounded_money(item.price * 0.75)))
+    Some((
+        item.level,
+        shop_price(item.price, level),
+        rounded_money(item.price * 0.75),
+    ))
 }
 
 fn catalog() -> impl Iterator<Item = CatalogItem> {
-    CATALOG.iter().copied().chain(PERFUMES.iter().map(|item| CatalogItem {
-        category: "Парфюм",
-        key: &item.key,
-        price: item.price,
-        level: item.level,
-        maximum: Some(1),
-        usable: false,
-        buyable: true,
-        sellable: true,
-        credit_allowed: true,
-        apply_inflation: true,
-    }))
+    CATALOG
+        .iter()
+        .copied()
+        .chain(PERFUMES.iter().map(|item| CatalogItem {
+            category: "Парфюм",
+            key: &item.key,
+            price: item.price,
+            level: item.level,
+            maximum: Some(1),
+            usable: false,
+            buyable: true,
+            sellable: true,
+            credit_allowed: true,
+            apply_inflation: true,
+        }))
 }
 
 fn game_object(value: &mut Value) -> GameResult<&mut Map<String, Value>> {
@@ -1976,7 +1984,11 @@ fn inventory_buff_definitions(category: &str, item_key: &str) -> Vec<InventoryBu
     if category == "Парфюм" {
         if let Some(item) = PERFUMES.iter().find(|item| item.key == item_key) {
             return vec![inventory_buff_definition(
-                &item.key, &item.effect, &item.target, item.bonus, false,
+                &item.key,
+                &item.effect,
+                &item.target,
+                item.bonus,
+                false,
             )];
         }
         if item_identifier_matches(item_key, "First Cherry") {
@@ -2119,7 +2131,8 @@ fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) 
                 if count <= 0 {
                     continue;
                 }
-                let count = if category == "Парфюм" && PERFUMES.iter().any(|p| p.key == *item_key) {
+                let count = if category == "Парфюм" && PERFUMES.iter().any(|p| p.key == *item_key)
+                {
                     if !perfumes.contains(&item_key.as_str()) {
                         continue;
                     }
@@ -2731,9 +2744,15 @@ fn game_perfume_tiers_only_show_and_reward_the_best_owned_bottle_per_target() {
     let mut gamer = json!({"items":{"Парфюм":{
         "Lavender Margins":2, "Bumblebee Post":1, "Paper Dove":1, "Velvet Backstage":1,
     }}});
-    for (bonus, active, sold) in [(0.43, "Bumblebee Post", false), (0.40, "Lavender Margins", true)] {
+    for (bonus, active, sold) in [
+        (0.43, "Bumblebee Post", false),
+        (0.40, "Lavender Margins", true),
+    ] {
         if sold {
-            gamer["items"]["Парфюм"].as_object_mut().unwrap().remove("Bumblebee Post");
+            gamer["items"]["Парфюм"]
+                .as_object_mut()
+                .unwrap()
+                .remove("Bumblebee Post");
         }
         let profile = gamer.as_object().unwrap();
         let owned = |name: &str| item_count(profile, "Парфюм", name) > 0;
@@ -2742,8 +2761,12 @@ fn game_perfume_tiers_only_show_and_reward_the_best_owned_bottle_per_target() {
         let view = buffs_projection(profile, "2026-12-17T10:00:00", "2026-12-17T10:00:00Z");
         let shown = view["positive"].as_array().unwrap();
         assert_eq!(shown.len(), 3);
-        assert!(shown.iter().any(|buff| buff["source"] == active && buff["stacks"] == 1));
-        assert!(shown.iter().any(|buff| buff["source"] == "Velvet Backstage"));
+        assert!(shown
+            .iter()
+            .any(|buff| buff["source"] == active && buff["stacks"] == 1));
+        assert!(shown
+            .iter()
+            .any(|buff| buff["source"] == "Velvet Backstage"));
         assert!(shown.iter().any(|buff| buff["source"] == "Paper Dove"));
     }
 }

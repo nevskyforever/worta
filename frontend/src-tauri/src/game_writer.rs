@@ -968,10 +968,18 @@ mod tests {
         source["gamer"]["level"] = json!(3);
         source["gamer"]["coins"] = json!(10000);
         let (mut db, path, scope, fixture) = seed_with_source(true, Some(source));
-        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
         let trade = |db: &mut Connection, name: &str, operation| {
             crate::game::GameApplicationService::inventory_sqlite(
-                db, "Парфюм".into(), name.into(), 1, operation,
+                db,
+                "Парфюм".into(),
+                name.into(),
+                1,
+                operation,
             )
         };
         let names = ["Lavender Margins", "Paper Dove"];
@@ -980,7 +988,12 @@ mod tests {
             assert!(trade(&mut db, name, "buy").is_err());
         }
         enqueue_writing(&db, &scope, &fixture);
-        assert_eq!(crate::game::process_pending_events(&mut db, 10).unwrap().processed, 1);
+        assert_eq!(
+            crate::game::process_pending_events(&mut db, 10)
+                .unwrap()
+                .processed,
+            1
+        );
         for name in names {
             trade(&mut db, name, "sell").unwrap();
         }
@@ -993,7 +1006,10 @@ mod tests {
         assert_eq!(state["inventory"], json!([]));
         assert_eq!(state["coin_coefficient"], "1.000000");
         assert_eq!(state["experience_coefficient"], "1.000000");
-        assert_eq!(game_sync::writing_coefficients(&state).unwrap(), ("1.000000".into(), "1.000000".into()));
+        assert_eq!(
+            game_sync::writing_coefficients(&state).unwrap(),
+            ("1.000000".into(), "1.000000".into())
+        );
         drop(db);
         std::fs::remove_file(path).unwrap();
     }

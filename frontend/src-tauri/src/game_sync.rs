@@ -155,11 +155,14 @@ pub fn loss_health(state: &mut Value, length: u64) -> Result<()> {
 /// Derive both inputs from the account immediately before the writing reward.
 /// The inventory stays in account history, never in the project event.
 pub(crate) fn writing_coefficients(state: &Value) -> Result<(String, String)> {
-    let inventory = state["inventory"].as_array().ok_or("invalid_game_payload")?;
+    let inventory = state["inventory"]
+        .as_array()
+        .ok_or("invalid_game_payload")?;
     let coefficient = |field: &str, key: &str| -> Result<String> {
         let bonus = crate::game::perfume_bonus(key, |name| {
             inventory.iter().any(|row| {
-                row["category"] == "Парфюм" && row["item_id"] == name
+                row["category"] == "Парфюм"
+                    && row["item_id"] == name
                     && row["count"].as_u64().is_some_and(|count| count > 0)
             })
         });
@@ -169,7 +172,10 @@ pub(crate) fn writing_coefficients(state: &Value) -> Result<(String, String)> {
         }
         Ok(progress_codec::decimal(micros))
     };
-    Ok((coefficient("coin_coefficient", "coins")?, coefficient("experience_coefficient", "exp")?))
+    Ok((
+        coefficient("coin_coefficient", "coins")?,
+        coefficient("experience_coefficient", "exp")?,
+    ))
 }
 
 /// Frozen native v1 inputs, including its historical float rounding convention.
@@ -1658,13 +1664,16 @@ mod tests {
     }
     #[test]
     fn game_perfume_replay_checks_level_price_and_single_copy() {
-        let mut buy = vectors().into_iter()
+        let mut buy = vectors()
+            .into_iter()
             .find(|e| e["action"]["kind"] == "inventory" && e["action"]["operation"] == "buy")
             .unwrap();
         let parent = buy["header"]["parents"][0].as_str().unwrap().to_string();
-        let mut base = vectors().into_iter()
+        let mut base = vectors()
+            .into_iter()
             .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
-            .unwrap()["action"]["base"].clone();
+            .unwrap()["action"]["base"]
+            .clone();
         base["coins"] = json!("10000.000000");
         buy["action"] = json!({"kind":"inventory","operation":"buy","category":"Парфюм",
             "item_id":"Bumblebee Post","count":1,"before_count":0,"after_count":1,
@@ -1687,9 +1696,11 @@ mod tests {
     #[test]
     fn game_perfume_replay_requires_the_owned_bonus_even_for_self_consistent_rewards() {
         let (mut writing, mut credit) = pair();
-        let mut base = vectors().into_iter()
+        let mut base = vectors()
+            .into_iter()
             .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
-            .unwrap()["action"]["base"].clone();
+            .unwrap()["action"]["base"]
+            .clone();
         base["level"] = json!(3);
         base["inventory"] = json!([
             {"category":"Парфюм","item_id":"Paper Dove","count":1},
