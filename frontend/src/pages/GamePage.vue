@@ -2,7 +2,7 @@
 import GameTabPanel from '@/components/game/GameTabPanel.vue'
 import { type GameTab, initialGameTab, saveGameTab } from '@/components/game/gameTab'
 import GameHeader from '@/components/game/GameHeader.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { IonContent, IonPage, onIonViewWillEnter } from '@ionic/vue'
 import { alertCircleOutline, sparklesOutline } from 'ionicons/icons'
 
@@ -11,6 +11,8 @@ import { gameApi } from '@/api/game'
 import { settingsApi } from '@/api/settings'
 import AwardsBankPanel from '@/components/game/AwardsBankPanel.vue'
 import CabinetPanel from '@/components/game/CabinetPanel.vue'
+import { manuscriptNames, manuscriptNamesKey } from '@/components/game/room/library'
+import { getProjectReadRepository } from '@/infrastructure/projects/projectReadRepository'
 import ChallengesPanel from '@/components/game/ChallengesPanel.vue'
 import CreditConfirmDialog from '@/components/game/CreditConfirmDialog.vue'
 import GameOverview from '@/components/game/GameOverview.vue'
@@ -42,6 +44,26 @@ const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
 const tab = ref<GameTab>(initialGameTab())
+const cabinetNames = shallowRef(new Map<string, string>())
+provide(manuscriptNamesKey, cabinetNames)
+// Native game snapshots carry stable owner keys without project or stage titles.
+watch(() => tab.value === 'cabinet' && window.__TAURI_INTERNALS__
+  && state.value?.manuscripts.journeys.some(journey => !journey.owner_name) ? state.value.manuscripts : null,
+async (manuscripts, _, onCleanup) => {
+  if (!manuscripts) {
+    cabinetNames.value = new Map()
+    return
+  }
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const projects = await getProjectReadRepository().listProjects({}, controller.signal)
+    if (!controller.signal.aborted) cabinetNames.value = manuscriptNames(projects)
+  } catch {
+    // Keep earned milestones readable even if the local project catalog is unavailable.
+    if (!controller.signal.aborted) cabinetNames.value = new Map()
+  }
+}, { immediate: true })
 const bankPreview = ref<GameCommandResponse['result']>(null)
 const inventoryCategory = ref('')
 const lotteryDraws = ref<LotteryDraw[]>([])

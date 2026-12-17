@@ -1,0 +1,174 @@
+.cabinet-room {
+  position: relative;
+  container-type: inline-size;
+  margin-top: var(--nf-space-4);
+  border-radius: var(--nf-radius-md);
+  background: radial-gradient(ellipse at 48% 41%, var(--nf-color-surface-raised),
+    color-mix(in srgb, var(--nf-color-surface-muted) 93%, var(--nf-color-primary)) 95%);
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.cabinet-room.is-night:not(:has(.room-missing)) {
+  background: radial-gradient(ellipse at 48% 44%, #414f71, #19243a 85%);
+}
+
+.room-stage {
+  width: 100%;
+  height: clamp(264px, 60cqw, 650px);
+  touch-action: pan-y;
+  cursor: grab;
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.room-scene {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 11px 9px rgb(30 40 67 / 12%));
+}
+
+.room-object {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: none;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.room-object:focus-visible,
+.room-object:hover {
+  background: radial-gradient(ellipse, #fff1 47%, #fff5 74%, transparent 77%);
+  box-shadow: 0 0 0 2px #fffa, 0 0 20px #fff3;
+  z-index: 1;
+}
+.moving, .moving .room-object { cursor: grabbing; }
+.moving .room-object { pointer-events: none; }
+
+.room-tip {
+  pointer-events: none;
+  display: none;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% + .4rem);
+  background: #1f293d;
+  color: white;
+  padding: .35rem .6rem;
+  font-size: .79rem;
+  line-height: 1.4;
+  border-radius: var(--nf-radius-sm);
+  width: max-content;
+  max-width: min(13rem, 45cqw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-tip.below { top: calc(100% + .4rem); bottom: auto; }
+.room-tip.edge { right: 0; left: auto; transform: none; }
+.room-tip.start { left: 0; transform: none; }
+.room-object:focus-visible .room-tip { display: block; }
+@media (hover: hover) {
+  .room-object:hover .room-tip { display: block; }
+}
+
+.room-tools, .pagination {
+  position: absolute;
+  display: flex;
+  gap: .5rem;
+  bottom: 1rem;
+  left: 1rem;
+}
+
+.room-pad, .room-tools > button {
+  display: flex;
+  align-items: center;
+  padding: .15rem;
+  border-radius: var(--nf-radius-md);
+  background: var(--nf-color-surface-raised);
+  box-shadow: var(--nf-shadow-card), 0 0 0 1px var(--nf-color-border);
+}
+
+.room-tools button, .room-pad button {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+  color: var(--nf-color-text);
+  border: 0;
+  cursor: pointer;
+  font-size: 1.25rem;
+  border-radius: var(--nf-radius-sm);
+}
+.room-pad button {
+  width: 2.3rem;
+  height: 2.3rem;
+  background: none;
+}
+.room-pad button:disabled { opacity: .4; cursor: default; }
+.room-tools button[aria-pressed=true],
+.room-tools button:hover, .room-pad button:enabled:hover {
+  color: var(--nf-color-primary);
+  background: var(--nf-color-primary-soft);
+}
+.reverse { transform: scaleX(-1); }
+.pagination {
+  left: auto;
+  right: 1rem;
+  gap: .2rem;
+  color: var(--nf-color-text);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+.room-missing {
+  display: grid;
+  justify-items: center;
+  gap: var(--nf-space-3);
+  padding: var(--nf-space-5);
+  text-align: center;
+}
+.room-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1.6rem;
+  height: 1.6rem;
+  border: .2rem solid var(--nf-color-primary-soft);
+  border-top-color: var(--nf-color-primary);
+  border-radius: 50%;
+  animation: loading .9s linear infinite;
+}
+.recent::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: -10%;
+  border-radius: 50%;
+  animation: shine 1.5s ease-out 2;
+  background: radial-gradient(circle, #fff6 10%, #ffea8b55 44%, #fff0 72%);
+  box-shadow: 0 0 15px #fff0a6;
+}
+@keyframes loading { to { transform: rotate(360deg); } }
+@keyframes shine {
+  0%, 100% { opacity: 0; transform: scale(.75); }
+  35% { opacity: 1; transform: scale(1.07); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recent::before, .room-loading { animation: none; }
+}
+@container (max-width: 46rem) {
+  .room-stage { height: clamp(200px, 74cqw, 450px); }
+  .room-tools, .pagination {
+    position: static;
+    justify-content: center;
+    width: fit-content;
+    margin: 0 auto .75rem;
+  }
+  .room-tools, .room-pad { gap: .2rem; }
+  .room-tools button, .room-pad button { width: min(16cqw, 2.75rem); height: 2.75rem; }
+  .room-tools > button { height: 3.05rem; }
+}
