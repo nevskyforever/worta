@@ -11,6 +11,7 @@ import type {
 
 defineProps<{
   awards: CustomAwardsState
+  awardError?: string
   bank: BankState
   preview: GameCommandResponse['result']
   busy: boolean
@@ -42,16 +43,17 @@ const t = locale.translate
 
 <template>
   <section class="game-panel" :aria-labelledby="'rewards-bank-title'">
-    <header class="panel-heading">
+    <header v-if="view === 'bank'" class="panel-heading">
       <div>
         <p>{{ t('Личные цели и экономика') }}</p>
-        <h2 id="rewards-bank-title">{{ view === 'awards' ? t('Награды') : t('Банк') }}</h2>
+        <h2 id="rewards-bank-title">{{ t('Банк') }}</h2>
       </div>
     </header>
 
     <CustomAwardsPanel
       v-if="view === 'awards'"
       :awards="awards"
+      :error="awardError"
       :busy="busy"
       @create="(name, price, applyInflation) => emit('createAward', name, price, applyInflation)"
       @update="(id, name, price, applyInflation) => emit('updateAward', id, name, price, applyInflation)"
@@ -59,7 +61,14 @@ const t = locale.translate
       @buy="(id, count) => emit('buyAward', id, count)"
       @sell="(id, count) => emit('sellAward', id, count)"
       @use="(id, count) => emit('useAward', id, count)"
-    />
+    >
+      <header class="panel-heading">
+        <div>
+          <p>{{ t('Личные цели и экономика') }}</p>
+          <h2 id="rewards-bank-title">{{ t('Награды') }}</h2>
+        </div>
+      </header>
+    </CustomAwardsPanel>
 
     <BankPanel
       v-else

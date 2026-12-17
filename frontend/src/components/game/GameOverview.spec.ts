@@ -7,7 +7,10 @@ import { useLocaleStore } from '@/stores/locale'
 import { gameStateFixture } from '@/test/gameFixtures'
 import type { GameBuff, GameBuffs } from '@/types/game'
 
+import GameArt from './GameArt.vue'
+import GameDetailDialog from './GameDetailDialog.vue'
 import GameOverview from './GameOverview.vue'
+import GameTabPanel from './GameTabPanel.vue'
 
 function buff(overrides: Partial<GameBuff> = {}): GameBuff {
   return {
@@ -41,7 +44,7 @@ function mountOverview(buffs: GameBuffs) {
     },
     global: {
       plugins: [pinia],
-      stubs: { AnimatedNumber: true },
+      stubs: { AnimatedNumber: true, teleport: true },
     },
   })
 }
@@ -66,7 +69,9 @@ describe('GameOverview effects', () => {
       negative: [],
     })
 
-    expect(wrapper.text()).toContain('⭐️ Квестовая специализация: опыт')
+    expect(wrapper.get('.buff-list strong').text()).toBe('Квестовая специализация: опыт')
+    expect(wrapper.get('.buff-list').findComponent(GameArt).exists()).toBe(true)
+    expect(wrapper.get('.buff-list').text()).toContain('Бессрочно')
     expect(wrapper.find('.buff-timer').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -88,12 +93,16 @@ describe('GameOverview effects', () => {
       negative: [],
     })
 
-    expect(wrapper.text()).toContain('Применено зелье познания')
+    expect(wrapper.get('.buff-list strong').text()).toBe('Супер бустер опыта')
+    expect(wrapper.text()).not.toContain('Применено зелье познания')
+    await wrapper.get('.buff-list button').trigger('click')
+    expect(wrapper.getComponent(GameDetailDialog).text()).toContain('Применено зелье познания')
     expect(wrapper.get('.buff-timer').text()).toBe('106:08:03')
 
     vi.advanceTimersByTime(1_000)
     await nextTick()
     expect(wrapper.get('.buff-timer').text()).toBe('106:08:02')
+    expect(wrapper.getComponent(GameDetailDialog).text()).toContain('106:08:02')
     wrapper.unmount()
   })
 
@@ -107,13 +116,31 @@ describe('GameOverview effects', () => {
       negative: [buff({ ...timing, name: 'Временное ограничение', type: 'negative' })],
     })
     expect(wrapper.findAll('.buff-timer').map((timer) => timer.text())).toEqual(['00:01', '00:01'])
+    await wrapper.get('.buff-panel--negative button').trigger('click')
+    expect(wrapper.getComponent(GameDetailDialog).text()).toContain('−1')
     vi.advanceTimersByTime(1_000)
     await nextTick()
 
     expect(wrapper.text()).toContain('Постоянный эффект')
     expect(wrapper.text()).not.toContain('Временное усиление')
     expect(wrapper.text()).not.toContain('Временное ограничение')
+    expect(wrapper.findComponent(GameDetailDialog).exists()).toBe(false)
     expect(wrapper.emitted('effectsExpired')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('uses the confirmed source item art and lists each signed stack in the details', async () => {
+    const wrapper = mountOverview({
+      server_time: '2026-09-06T15:00:00Z',
+      positive: [buff({ name: '💃 Ритм танца', target: 'health_recovery', source: 'My Dance' })],
+      negative: [buff({ name: 'Ограничение', value: 0.1, stacks: 3, type: 'negative' })],
+    })
+    expect(wrapper.get('[data-effect-icon="perfume-1"] strong').text()).toBe('Ритм танца')
+    await wrapper.get('.overview-heading .detail-link').trigger('click')
+    const detail = wrapper.getComponent(GameDetailDialog)
+    expect(detail.text()).toContain('Ритм танца')
+    expect(detail.text()).toContain('Ограничение ×3')
+    expect(detail.text()).toContain('−0,3')
     wrapper.unmount()
   })
 
@@ -132,6 +159,74 @@ describe('GameOverview effects', () => {
     expect(wrapper.text()).toContain('+14,515')
     expect(wrapper.text()).toContain('+1,3')
     expect(wrapper.text()).toContain('+2,5')
+    wrapper.unmount()
+  })
+})
+
+describe('Character resource cards', () => {
+  it('distinguishes a pending reward from an active coefficient, including the selected specialization', async () => {
+    const state = gameStateFixture()
+    const wrapper = mountOverview(state.buffs)
+    await wrapper.setProps({
+      profile: { ...state.profile, pending_bonuses: { session: 0.5 } },
+      specializations: {
+        ...state.specializations,
+        selected: 'ritualist',
+        items: [{
+          key: 'ritualist', name: 'Ритуалист', selected: true, description: 'Писательские сессии',
+          mastery_rank: 2, mastery_experience: 8, passive_bonus: 0.3,
+          ability: {
+            name: 'Сила ритуала', description: 'Даёт +30% к следующей успешной сессии.',
+            pending: true, remaining_seconds: 0, cooldown_hours: 24,
+          },
+        }],
+      },
+    })
+    expect(wrapper.get('.overview-heading').text()).toContain('Ритуалист · Ранг 2')
+    expect(wrapper.findAll('.tag-list button')).toHaveLength(2)
+    expect(wrapper.get('.tag-list').text()).toContain('Сила ритуала')
+    expect(wrapper.find('.buff-summary-card').exists()).toBe(false)
+    await wrapper.get('.tag-list button').trigger('click')
+    expect(wrapper.getComponent(GameDetailDialog).text()).toContain('Бонус следующей успешной сессии: +50%')
+    await wrapper.setProps({ profile: state.profile })
+    expect(wrapper.findComponent(GameDetailDialog).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows current profile details and keeps the project freeze selection and busy guard', async () => {
+    const state = gameStateFixture()
+    const wrapper = mountOverview(state.buffs)
+    expect(wrapper.findAll('.resource-card')).toHaveLength(5)
+    await wrapper.get('.health-card').trigger('click')
+    const dialog = wrapper.getComponent(GameDetailDialog)
+    expect(dialog.props('icon')).toBe('health')
+    expect(dialog.text()).toContain('80 / 100')
+    await wrapper.setProps({ profile: { ...state.profile, health: 99 } })
+    expect(dialog.text()).toContain('99 / 100')
+    dialog.vm.$emit('close')
+    await nextTick()
+    await wrapper.get('.freeze-target-select').setValue('project-id')
+    await wrapper.setProps({ busy: true })
+    expect(wrapper.get('.freeze-panel button').attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ busy: false })
+    await wrapper.get('.freeze-panel button').trigger('click')
+    expect(wrapper.emitted('applyFreeze')).toEqual([['project', 'project-id']])
+    wrapper.unmount()
+  })
+
+  it('opens the same details in the compact shelf and uses the existing tab navigation', async () => {
+    const wrapper = mount(GameTabPanel, {
+      props: { modelValue: 'inventory', profile: gameStateFixture().profile },
+      global: { plugins: [createPinia()], stubs: { teleport: true } },
+    })
+    expect(wrapper.findAll('.quick-stat')).toHaveLength(5)
+    const coins = wrapper.get('.quick-stat--coins')
+    expect(coins.findComponent(GameArt).props('compact')).toBe(true)
+    await coins.trigger('click')
+    expect(wrapper.getComponent(GameDetailDialog).props('icon')).toBe('coins')
+    await wrapper.get('.stat-details .nf-button').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([['shop']])
+    expect(wrapper.findComponent(GameDetailDialog).exists()).toBe(false)
     wrapper.unmount()
   })
 })

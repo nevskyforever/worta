@@ -741,7 +741,7 @@ onBeforeUnmount(() => {
         </header>
 
         <div
-          v-if="(showTodaySummary && todaySummary) || (streaksEnabled && globalStreak?.enabled)"
+          v-if="(showTodaySummary && todaySummary) || (streaksEnabled && globalStreak?.enabled && globalStreak.status !== 'Off')"
           class="workspace-summaries"
         >
           <section v-if="showTodaySummary && todaySummary" class="workspace-summary workspace-summary--today" role="status">
@@ -752,7 +752,7 @@ onBeforeUnmount(() => {
             <strong>{{ locale.formatNumber(todaySummary.symbols, 0) }} {{ locale.formatUnit('symbols', todaySummary.symbols) }}</strong>
           </section>
 
-          <section v-if="streaksEnabled && globalStreak?.enabled" class="workspace-summary workspace-summary--streak">
+          <section v-if="streaksEnabled && globalStreak?.enabled && globalStreak.status !== 'Off'" class="workspace-summary workspace-summary--streak">
             <div>
               <p>{{ t('Ритм всех проектов') }}</p>
               <h2>{{ t('Глобальный стрик') }}</h2>

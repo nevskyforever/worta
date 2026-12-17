@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GameTabPanel from '@/components/game/GameTabPanel.vue'
+import { type GameTab, initialGameTab, saveGameTab } from '@/components/game/gameTab'
+import GameHeader from '@/components/game/GameHeader.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonContent, IonPage, onIonViewWillEnter } from '@ionic/vue'
 import { alertCircleOutline, sparklesOutline } from 'ionicons/icons'
@@ -8,21 +11,19 @@ import { gameApi } from '@/api/game'
 import { settingsApi } from '@/api/settings'
 import AwardsBankPanel from '@/components/game/AwardsBankPanel.vue'
 import CabinetPanel from '@/components/game/CabinetPanel.vue'
-import CharacterQuickStats from '@/components/game/CharacterQuickStats.vue'
 import ChallengesPanel from '@/components/game/ChallengesPanel.vue'
 import CreditConfirmDialog from '@/components/game/CreditConfirmDialog.vue'
 import GameOverview from '@/components/game/GameOverview.vue'
 import GrowthPanel from '@/components/game/GrowthPanel.vue'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
 import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
-import PurchaseConfirmDialog from '@/components/game/PurchaseConfirmDialog.vue'
 import ShoppingCart, { type CartLine } from '@/components/game/ShoppingCart.vue'
 import WritingSessionPanel from '@/components/game/WritingSessionPanel.vue'
 import StatePanel from '@/components/ui/StatePanel.vue'
 import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
-import { cartCapacity, clampCartCount, reconcileCart } from '@/utils/gameCart'
+import { cartCapacity, clampCartCount, coinShortfall, reconcileCart } from '@/utils/gameCart'
 import { gameResponseMessages } from '@/utils/gameNotifications'
 import type {
   BankProductRequest,
@@ -33,17 +34,6 @@ import type {
   WritingSessionStart,
 } from '@/types/game'
 
-type GameTab =
-  | 'overview'
-  | 'sessions'
-  | 'challenges'
-  | 'inventory'
-  | 'shop'
-  | 'growth'
-  | 'cabinet'
-  | 'awards'
-  | 'bank'
-
 const locale = useLocaleStore()
 const notifications = useNotificationsStore()
 const t = locale.translate
@@ -51,30 +41,12 @@ const state = ref<GameState | null>(null)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-function readSavedGameTab(): string | null {
-  try {
-    return window.sessionStorage.getItem('nfprogress:game-tab')
-  } catch {
-    return null
-  }
-}
-
-function saveGameTab(value: GameTab): void {
-  try {
-    window.sessionStorage.setItem('nfprogress:game-tab', value)
-  } catch {
-    // View state persistence is optional in restricted browser contexts.
-  }
-}
-
-const savedGameTab = readSavedGameTab()
-const tab = ref<GameTab>([
-  'overview', 'sessions', 'challenges', 'inventory', 'shop', 'growth', 'cabinet', 'awards', 'bank',
-].includes(savedGameTab ?? '') ? savedGameTab as GameTab : 'overview')
+const tab = ref<GameTab>(initialGameTab())
 const bankPreview = ref<GameCommandResponse['result']>(null)
 const inventoryCategory = ref('')
 const lotteryDraws = ref<LotteryDraw[]>([])
 const pendingPurchase = ref<InventoryCommand | null>(null)
+const cart = ref<InstanceType<typeof ShoppingCart> | null>(null)
 const cartLines = ref<CartLine[]>([])
 const pendingCredit = ref<{
   amount: number
@@ -114,21 +86,9 @@ function applyDeveloperState(event: Event): void {
   if (stateEvent.detail) applyState(stateEvent.detail)
 }
 
-const tabs: ReadonlyArray<{ key: GameTab; label: string }> = [
-  { key: 'overview', label: 'Обзор' },
-  { key: 'sessions', label: 'Сессии' },
-  { key: 'challenges', label: 'Испытания' },
-  { key: 'inventory', label: 'Инвентарь' },
-  { key: 'shop', label: 'Магазин' },
-  { key: 'growth', label: 'Развитие' },
-  { key: 'cabinet', label: 'Кабинет' },
-  { key: 'awards', label: 'Награды' },
-  { key: 'bank', label: 'Банк' },
-]
-
 function applyState(nextState: GameState): void {
-  state.value = nextState
-  cartLines.value = reconcileCart(cartLines.value, nextState.inventory)
+  state.value = { ...nextState, specializations: { ...nextState.specializations, receivedAtMs: Date.now() } }
+  cartLines.value = reconcileCart(cartLines.value, nextState.inventory, nextState.shop)
   notifications.setGameHistory(nextState.notifications)
   scheduleSessionCompletion(nextState)
   scheduleEffectsRefresh(nextState)
@@ -287,6 +247,7 @@ function inventoryCommand(
   }[action]
   if (action === 'buy') {
     pendingPurchase.value = payload
+    void confirmPurchase()
     return
   }
   if (action === 'use' && payload.item_id === 'Лотерейный билет') {
@@ -329,7 +290,7 @@ async function confirmPurchase(): Promise<void> {
   const item = pendingPurchaseItem.value
   if (!payload || !item || !state.value || busy.value) return
   const total = (item.price ?? 0) * payload.count
-  const shortfall = Math.max(0, total - state.value.profile.coins)
+  const shortfall = coinShortfall(total, state.value.profile.coins)
   if (shortfall > 0 && state.value.bank.can_open_credit && item.credit_allowed !== false) {
     busy.value = true
     error.value = ''
@@ -351,23 +312,16 @@ async function confirmPurchase(): Promise<void> {
   await runCommand(() => gameApi.buyItem(payload))
 }
 
-function addPendingPurchaseToCart(): void {
-  const payload = pendingPurchase.value
-  const item = pendingPurchaseItem.value
-  if (payload && item) addToCart(item, payload.count)
-  pendingPurchase.value = null
-}
-
 async function checkoutCart(useCredit: boolean, days: number, approvedCredit = false): Promise<void> {
   if (busy.value || !cartLines.value.length || !state.value) return
-  cartLines.value = reconcileCart(cartLines.value, state.value.inventory)
+  cartLines.value = reconcileCart(cartLines.value, state.value.inventory, state.value.shop)
   if (!cartLines.value.length) return
   busy.value = true
   error.value = ''
   try {
     let currentState = {} as GameState
     const responses: GameCommandResponse[] = []
-    const shortfall = Math.max(0, cartTotal.value - state.value.profile.coins)
+    const shortfall = coinShortfall(cartTotal.value, state.value.profile.coins)
     if (useCredit && shortfall > 0 && !approvedCredit) {
       const preview = await gameApi.previewBankProduct({
         product_type: 'credit', amount: shortfall, days: Math.floor(days),
@@ -408,6 +362,7 @@ async function checkoutCart(useCredit: boolean, days: number, approvedCredit = f
 }
 
 function cancelCreditPreview(): void {
+  pendingPurchase.value = null
   pendingCredit.value = null
 }
 
@@ -430,7 +385,7 @@ async function checkoutPurchaseWithCredit(days: number): Promise<void> {
   error.value = ''
   try {
     const total = (item.price ?? 0) * payload.count
-    const shortfall = Math.max(0, total - state.value.profile.coins)
+    const shortfall = coinShortfall(total, state.value.profile.coins)
     const credit = await gameApi.openBankCredit(shortfall, days)
     const purchase = await gameApi.buyItem(payload)
     pendingPurchase.value = null
@@ -510,14 +465,6 @@ onBeforeUnmount(() => {
     <IonContent :fullscreen="true" class="game-content">
       <main class="game-workspace">
         <LotteryTicketDialog :draws="lotteryDraws" @close="lotteryDraws = []" />
-        <PurchaseConfirmDialog
-          :item="pendingPurchaseItem"
-          :count="pendingPurchase?.count ?? 1"
-          :busy="busy"
-          @confirm="confirmPurchase"
-          @cancel="pendingPurchase = null"
-          @add-to-cart="addPendingPurchaseToCart"
-        />
         <CreditConfirmDialog
           :preview="pendingCredit?.preview ?? null"
           :amount="pendingCredit?.amount ?? 0"
@@ -527,6 +474,8 @@ onBeforeUnmount(() => {
           @cancel="cancelCreditPreview"
         />
         <ShoppingCart
+          ref="cart"
+          :floating="tab !== 'inventory' && tab !== 'shop'"
           :lines="displayedCartLines"
           :coins="state?.profile.coins ?? 0"
           :can-open-credit="state?.bank.can_open_credit ?? false"
@@ -537,15 +486,7 @@ onBeforeUnmount(() => {
           @clear="cartLines = []"
           @checkout="checkoutCart"
         />
-        <header class="page-header">
-          <div>
-            <p class="page-eyebrow">{{ t('Творческая мотивация') }}</p>
-            <h1>{{ t('Игровой режим') }}</h1>
-            <p class="page-introduction">
-              {{ t('Развивайте писательский ритм, а все награды доверяйте правилам nfprogress.').replace(/nfprogress/gi, 'worta') }}
-            </p>
-          </div>
-        </header>
+        <GameHeader />
 
         <StatePanel
           v-if="loading && !state"
@@ -573,34 +514,11 @@ onBeforeUnmount(() => {
         <template v-else-if="state">
           <p v-if="error" class="feedback feedback--error" role="alert">{{ error }}</p>
 
-          <nav class="game-tabs" role="tablist" :aria-label="t('Разделы игрового режима')">
-            <button
-              v-for="item in tabs"
-              :key="item.key"
-              :id="`game-tab-${item.key}`"
-              type="button"
-              role="tab"
-              :aria-selected="tab === item.key"
-              :aria-controls="`game-panel-${item.key}`"
-              :class="{ active: tab === item.key }"
-              @click="tab = item.key"
-            >
-              {{ t(item.label) }}
-            </button>
-          </nav>
-
-          <CharacterQuickStats v-if="tab !== 'overview'" :profile="state.profile" />
-
-          <section
-            :id="`game-panel-${tab}`"
-            class="active-game-panel"
-            role="tabpanel"
-            :aria-labelledby="`game-tab-${tab}`"
-            tabindex="0"
-          >
+          <GameTabPanel v-model="tab" :profile="state.profile">
             <GameOverview
               v-if="tab === 'overview'"
               :profile="state.profile"
+              :specializations="state.specializations"
               :bank="state.bank"
               :buffs="state.buffs"
               :streak-freezes="state.streak_freezes"
@@ -632,12 +550,15 @@ onBeforeUnmount(() => {
               v-else-if="tab === 'inventory' || tab === 'shop'"
               :inventory="state.inventory"
               :shop="state.shop"
+              :cart-lines="displayedCartLines"
+              :coins="state.profile.coins"
               :busy="busy"
               :view="tab"
               :can-open-credit="state.bank.can_open_credit ?? false"
               :initial-inventory-category="inventoryCategory"
               @buy="(payload) => inventoryCommand('buy', payload)"
               @add-to-cart="addToCart"
+              @open-cart="cart?.open()"
               @sell="(payload) => inventoryCommand('sell', payload)"
               @use="(payload) => inventoryCommand('use', payload)"
               @freeze="openFreezeSelector"
@@ -670,6 +591,7 @@ onBeforeUnmount(() => {
             <AwardsBankPanel
               v-else
               :awards="state.custom_awards"
+              :award-error="error"
               :bank="state.bank"
               :preview="bankPreview"
               :busy="busy"
@@ -691,57 +613,17 @@ onBeforeUnmount(() => {
               @withdraw-deposit="(early) => runCommand(() => gameApi.withdrawBankDeposit(early))"
               @withdraw-interest="runCommand(() => gameApi.withdrawBankDepositInterest())"
             />
-          </section>
+          </GameTabPanel>
         </template>
       </main>
     </IonContent>
   </IonPage>
 </template>
 
+<style scoped src="@/components/game/game-workspace.css"></style>
 <style scoped>
 .game-content {
   --background: var(--nf-color-canvas);
-}
-
-.game-workspace {
-  width: min(100%, 94rem);
-  min-height: 100%;
-  margin: 0 auto;
-  padding: calc(var(--nf-space-7) + env(safe-area-inset-top)) clamp(1rem, 3vw, 3.5rem)
-    calc(var(--nf-space-7) + env(safe-area-inset-bottom));
-}
-
-.page-header {
-  display: flex;
-  gap: var(--nf-space-5);
-  align-items: flex-end;
-  justify-content: space-between;
-}
-
-.page-eyebrow {
-  margin: 0 0 var(--nf-space-2);
-  color: var(--nf-color-accent);
-  font-size: 0.75rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.page-header h1 {
-  margin: 0;
-  color: var(--nf-color-text);
-  font-family: var(--nf-font-serif);
-  font-size: clamp(1.8rem, 3.5vw, 2.75rem);
-  font-weight: 650;
-  letter-spacing: -0.04em;
-}
-
-.page-introduction {
-  max-width: 47rem;
-  margin: var(--nf-space-3) 0 0;
-  color: var(--nf-color-text-muted);
-  font-size: clamp(1rem, 2vw, 1.1rem);
-  line-height: 1.6;
 }
 
 .command-feedback {
@@ -768,73 +650,5 @@ onBeforeUnmount(() => {
 .feedback--error {
   background: color-mix(in srgb, var(--nf-color-danger) 12%, var(--nf-color-surface));
   color: var(--nf-color-danger);
-}
-
-.game-tabs {
-  position: sticky;
-  z-index: 5;
-  top: 0;
-  display: flex;
-  width: fit-content;
-  max-width: 100%;
-  gap: var(--nf-space-1);
-  margin: 0 auto var(--nf-space-5);
-  padding: var(--nf-space-2);
-  overflow-x: auto;
-  scrollbar-width: thin;
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-md);
-  background: color-mix(in srgb, var(--nf-color-surface) 94%, transparent);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 0.75rem 1.75rem color-mix(in srgb, var(--nf-color-canvas) 34%, transparent);
-}
-
-.game-tabs button {
-  flex: 0 0 auto;
-  min-height: 2.75rem;
-  padding: 0.65rem 0.85rem;
-  border: 0;
-  border-radius: var(--nf-radius-sm);
-  background: transparent;
-  color: var(--nf-color-text-muted);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.game-tabs button.active {
-  background: var(--nf-color-primary-soft);
-  color: var(--nf-color-primary);
-  font-weight: 750;
-}
-
-.active-game-panel {
-  outline: none;
-}
-
-.active-game-panel:focus-visible {
-  outline: 3px solid var(--nf-color-focus);
-}
-
-@media (max-width: 44rem) {
-  .game-workspace {
-    padding-top: calc(var(--nf-space-5) + env(safe-area-inset-top));
-  }
-
-  .page-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .page-header .nf-button {
-    width: 100%;
-  }
-
-  .game-tabs {
-    width: auto;
-    max-width: none;
-    margin-inline: calc(-1 * clamp(1rem, 3vw, 3.5rem));
-    border-inline: 0;
-    border-radius: 0;
-  }
 }
 </style>

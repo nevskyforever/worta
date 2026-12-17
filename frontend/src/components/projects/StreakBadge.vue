@@ -1,18 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { IonIcon } from '@ionic/vue'
-import {
-  flameOutline,
-  heartDislikeOutline,
-  hourglassOutline,
-  moonOutline,
-  powerOutline,
-  rocketOutline,
-  snowOutline,
-  trophyOutline,
-} from 'ionicons/icons'
 
+import GameArt from '../game/GameArt.vue'
 import { useLocaleStore } from '@/stores/locale'
+import { streakIcon } from './streakIcon'
 
 type StreakScope = 'global' | 'project' | 'stage'
 
@@ -45,7 +36,7 @@ const statusKind = computed(() => {
   if (status === 'Freeze') return 'frozen'
   if (status.startsWith('Lose ')) return 'lost'
   if (status === 'Complete') return 'complete'
-  if (status === 'No' || status === 'Off') return 'inactive'
+  if (status === 'No') return 'inactive'
   return 'active'
 })
 
@@ -56,7 +47,6 @@ const statusLabel = computed(() => {
   if (status === 'Freeze') return t('заморожен')
   if (status === 'Active') return t('ещё не продлён сегодня')
   if (status === 'Complete') return t('завершён')
-  if (status === 'Off') return t('выключен')
   if (status.startsWith('Lose ')) {
     const lostDays = status.split(' ')[1]
     return status.endsWith(' Start')
@@ -64,20 +54,6 @@ const statusLabel = computed(() => {
       : t('потерян ({days} дн.)', { days: lostDays ?? 0 })
   }
   return t('ещё не начат')
-})
-
-// Mirror the distinct legacy streak states with vector icons rather than
-// relying on one flame for every state or on emoji glyphs.
-const statusIcon = computed(() => {
-  const status = props.status ?? 'No'
-  if (status === 'Go') return rocketOutline
-  if (status === 'Freeze') return snowOutline
-  if (status === 'Active') return hourglassOutline
-  if (status === 'Complete') return trophyOutline
-  if (status === 'Off') return powerOutline
-  if (status.startsWith('Lose ')) return heartDislikeOutline
-  if (status === 'No') return moonOutline
-  return flameOutline
 })
 
 const accessibleLabel = computed(() => {
@@ -94,6 +70,7 @@ const accessibleLabel = computed(() => {
 
 <template>
   <span
+    v-if="status !== 'Off'"
     class="streak-badge"
     :class="[
       `streak-badge--${statusKind}`,
@@ -102,7 +79,7 @@ const accessibleLabel = computed(() => {
     role="status"
     :aria-label="accessibleLabel"
   >
-    <IonIcon :icon="statusIcon" aria-hidden="true" />
+    <GameArt class="streak-badge__art" :icon="streakIcon(status)" compact />
     <span class="streak-badge__copy">
       <span class="streak-badge__title">{{ title }}</span>
       <span class="streak-badge__value">
@@ -120,10 +97,12 @@ const accessibleLabel = computed(() => {
 .streak-badge {
   --streak-color: var(--nf-color-accent);
   display: inline-grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 0.1rem var(--nf-space-2);
   align-items: center;
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 0.55rem 0.75rem;
   border: 1px solid color-mix(in srgb, var(--streak-color) 28%, var(--nf-color-border));
   border-radius: var(--nf-radius-pill);
@@ -131,17 +110,17 @@ const accessibleLabel = computed(() => {
   color: var(--nf-color-text);
 }
 
-.streak-badge > ion-icon {
-  grid-row: 1 / 3;
-  color: var(--streak-color);
-  font-size: 1.2rem;
+.streak-badge__art {
+  grid-row: 1 / span 3;
+  --game-art-size: 2rem;
 }
 
 .streak-badge__copy {
   display: flex;
   gap: var(--nf-space-1);
   align-items: baseline;
-  min-width: max-content;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .streak-badge__title,
@@ -154,7 +133,7 @@ const accessibleLabel = computed(() => {
 .streak-badge__title { font-weight: 750; }
 .streak-badge__value { color: var(--streak-color); font-size: 0.76rem; }
 .streak-badge__value strong { font-size: 0.98rem; }
-.streak-badge__status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.streak-badge__status { grid-column: 2 / -1; }
 .streak-badge__maximum { grid-column: 2 / -1; }
 
 .streak-badge--frozen { --streak-color: var(--nf-color-primary); }
@@ -167,7 +146,7 @@ const accessibleLabel = computed(() => {
   padding: 0.38rem 0.62rem;
 }
 
-.streak-badge--compact > ion-icon { grid-row: auto; font-size: 1rem; }
+.streak-badge--compact .streak-badge__art { grid-row: auto; --game-art-size: 1.35rem; }
 .streak-badge--compact .streak-badge__copy { gap: 0.3rem; }
 .streak-badge--compact .streak-badge__title { display: none; }
 .streak-badge--compact .streak-badge__status,

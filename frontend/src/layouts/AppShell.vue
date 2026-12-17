@@ -514,7 +514,8 @@ watchEffect(() => {
 
 :deep(.sidebar-global-streak.streak-badge--compact) {
   display: grid;
-  min-width: max-content;
+  min-width: 0;
+  padding-inline: var(--nf-space-1);
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto;
   justify-items: center;
@@ -526,9 +527,10 @@ watchEffect(() => {
   min-width: 0;
   justify-content: center;
   flex-wrap: wrap;
+  text-align: center;
 }
 
-:deep(.sidebar-global-streak.streak-badge--compact > ion-icon) {
+:deep(.sidebar-global-streak.streak-badge--compact .streak-badge__art) {
   grid-column: 1;
   grid-row: auto;
 }

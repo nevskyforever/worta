@@ -46,7 +46,7 @@ describe('ProjectsPage streak summaries', () => {
       projectFixture({ streak_length: 2, streak_status: 'Active' }),
     ])
     vi.mocked(projectsApi.folders).mockResolvedValue([])
-    vi.mocked(projectsApi.globalStreak).mockResolvedValue({
+    vi.mocked(projectsApi.globalStreak).mockReset().mockResolvedValue({
       enabled: true,
       status: 'Go',
       length: 4,
@@ -73,8 +73,8 @@ describe('ProjectsPage streak summaries', () => {
     })
   })
 
-  it('shows global and project streaks from authoritative API data', async () => {
-    const wrapper = mount(ProjectsPage, {
+  function mountProjectsPage() {
+    return mount(ProjectsPage, {
       global: {
         plugins: [createPinia()],
         stubs: {
@@ -86,6 +86,23 @@ describe('ProjectsPage streak summaries', () => {
         },
       },
     })
+  }
+
+  it('hides the global summary as well as the project badge when their status is Off', async () => {
+    vi.mocked(projectsApi.globalStreak).mockResolvedValue({
+      enabled: true, status: 'Off', length: 0, max_length: 9,
+    })
+    vi.mocked(projectsApi.list).mockResolvedValue([projectFixture({ streak_status: 'Off' })])
+    const wrapper = mountProjectsPage()
+    await flushPromises()
+    expect(wrapper.find('.workspace-summary--today').exists()).toBe(true)
+    expect(wrapper.find('.workspace-summary--streak').exists()).toBe(false)
+    expect(wrapper.find('.project-card__streak').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows global and project streaks from authoritative API data', async () => {
+    const wrapper = mountProjectsPage()
     await flushPromises()
 
     expect(projectsApi.globalStreak).toHaveBeenCalledOnce()

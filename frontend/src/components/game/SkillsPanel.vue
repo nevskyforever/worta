@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
+
 import { useLocaleStore } from '@/stores/locale'
 import type { GameSkills } from '@/types/game'
+import GameArt from './GameArt.vue'
+import GameDetailDialog from './GameDetailDialog.vue'
 
-defineProps<{
+const props = defineProps<{
   skills: GameSkills
   busy: boolean
 }>()
@@ -13,82 +17,118 @@ const emit = defineEmits<{
 
 const locale = useLocaleStore()
 const t = locale.translate
+const openedKey = ref<string | null>(null)
+const opened = computed(() => props.skills.items.find(skill => skill.key === openedKey.value))
+const canInvest = computed(() => !props.busy && props.skills.available_points > 0)
+const icons: Record<string, string> = {
+  productivity: 'skill-0', profitability: 'skill-1', endurance: 'skill-2',
+}
+const targets: Record<string, string> = {
+  exp: 'Опыт', coins: 'Монеты', health_recovery: 'Восстановление здоровья',
+}
+
+function invest(key: string) {
+  if (!canInvest.value) return
+  openedKey.value = null
+  emit('increase', key)
+}
 </script>
 
 <template>
   <p class="notice">
-    {{ t('Доступно очков навыков') }}: <strong>{{ skills.available_points }}</strong>
+    {{ t('Доступно очков навыков') }}: <strong>{{ locale.formatNumber(skills.available_points) }}</strong>
   </p>
-  <div class="card-grid">
-    <article v-for="skill in skills.items" :key="skill.key" class="feature-card">
-      <h3>{{ t(skill.name) }}</h3>
-      <strong class="skill-level">{{ skill.points }}</strong>
-      <p>{{ t('Текущий бонус') }}: +{{ locale.formatNumber(skill.bonus * 100) }}%</p>
+  <div class="game-showcase">
+    <div v-for="skill in skills.items" :key="skill.key" class="game-tile">
       <button
-        class="nf-button"
+        class="growth-preview"
         type="button"
-        :disabled="busy || skills.available_points < 1"
-        @click="emit('increase', skill.key)"
+        aria-haspopup="dialog"
+        :aria-label="t(skill.name)"
+        @click="openedKey = skill.key"
       >
-        {{ t('Вложить 1 очко') }}
+        <GameArt :icon="icons[skill.key] ?? 'unknown'" />
       </button>
-    </article>
+      <article class="feature-card game-tile-copy growth-card">
+        <span class="game-tile-badge">
+          {{ t('Вложено') }} · <span class="skill-level">{{ locale.formatNumber(skill.points) }}</span>
+        </span>
+        <h3 class="game-tile-name">{{ t(skill.name) }}</h3>
+        <div class="growth-row">
+          <span class="game-tile-meta">
+            {{ t(targets[skill.target] ?? 'Текущий бонус') }} +{{ locale.formatNumber(skill.bonus * 100) }}%
+          </span>
+          <button
+            class="nf-button nf-button--secondary skill-plus"
+            type="button"
+            :aria-label="t('Вложить 1 очко') + ' · ' + t(skill.name)"
+            :title="t('Вложить 1 очко')"
+            :disabled="!canInvest"
+            @click="invest(skill.key)"
+          >+</button>
+        </div>
+      </article>
+    </div>
   </div>
   <details class="coefficients">
     <summary>{{ t('Подробные коэффициенты') }}</summary>
     <dl>
       <div v-for="coefficient in skills.coefficients" :key="coefficient.key">
-        <dt>{{ t(coefficient.name) }}</dt>
-        <dd>{{ locale.formatNumber(coefficient.value) }} · {{ t(coefficient.description) }}</dd>
+        <dt>{{ t(targets[coefficient.name] ?? coefficient.name) }}</dt>
+        <dd>
+          {{ locale.formatNumber(coefficient.value) }}
+          <template v-if="coefficient.description"> · {{ t(coefficient.description) }}</template>
+        </dd>
       </div>
     </dl>
   </details>
+
+  <GameDetailDialog
+    v-if="opened"
+    :title="t(opened.name)"
+    :icon="icons[opened.key] ?? 'unknown'"
+    @close="openedKey = null"
+  >
+    <div class="growth-details">
+      <p>{{ t(targets[opened.target] ?? 'Текущий бонус') }} · {{ t('Вложено') }} {{ locale.formatNumber(opened.points) }}</p>
+      <div class="growth-row">
+        {{ t('Текущий бонус') }} <strong>+{{ locale.formatNumber(opened.bonus * 100) }}%</strong>
+      </div>
+      <div v-if="skills.available_points > 0 && icons[opened.key]" class="growth-row">
+        {{ t('После улучшения') }} <strong>+{{ locale.formatNumber(opened.bonus * 100 + 25) }}%</strong>
+      </div>
+      <div class="growth-row">
+        {{ t('Доступно очков навыков') }} <strong>{{ locale.formatNumber(skills.available_points) }}</strong>
+      </div>
+      <div class="growth-row">
+        {{ t('Очков за уровень') }} <strong>{{ locale.formatNumber(skills.points_per_level) }}</strong>
+      </div>
+      <button class="nf-button skill-invest" type="button" :disabled="!canInvest" @click="invest(opened.key)">
+        {{ t('Вложить 1 очко') }}
+      </button>
+    </div>
+  </GameDetailDialog>
 </template>
 
 <style scoped>
-.notice,
-.feature-card h3,
-.feature-card p {
-  margin: 0;
-}
-
-.notice,
-.feature-card p {
+.notice {
+  margin: 0 0 var(--nf-space-4);
   color: var(--nf-color-text-muted);
   line-height: 1.5;
 }
 
-.notice {
-  margin-bottom: var(--nf-space-4);
+.game-tile-meta {
+  flex: 1 1 6rem;
 }
 
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--nf-space-3);
-}
-
-.feature-card {
-  display: grid;
-  gap: var(--nf-space-3);
-  padding: var(--nf-space-4);
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-md);
-  background: var(--nf-color-surface-raised);
-}
-
-.feature-card h3 {
-  font-family: var(--nf-font-serif);
-}
-
-.feature-card .nf-button {
-  align-self: end;
-  width: fit-content;
-}
-
-.skill-level {
+.skill-plus {
+  flex: 0 0 2.75rem;
+  justify-content: center;
+  padding: 0;
+  border-color: transparent;
+  background: var(--nf-color-primary-soft);
   color: var(--nf-color-primary);
-  font-size: 2rem;
+  font-size: 1.25rem;
 }
 
 .coefficients {
@@ -124,19 +164,9 @@ dd {
   font-weight: 750;
 }
 
-@media (max-width: 72rem) {
-  .card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 44rem) {
-  .card-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .feature-card .nf-button {
-    width: 100%;
+  .coefficients dl div {
+    flex-wrap: wrap;
   }
 }
 </style>

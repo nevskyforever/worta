@@ -1,0 +1,13 @@
+.game-workspace {
+  width: min(100%, 94rem);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: calc(var(--nf-space-7) + env(safe-area-inset-top)) clamp(1rem, 3vw, 3.5rem)
+    calc(var(--nf-space-7) + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 44rem) {
+  .game-workspace {
+    padding-top: calc(var(--nf-space-5) + env(safe-area-inset-top));
+  }
+}
