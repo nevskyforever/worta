@@ -206,8 +206,8 @@ describe('SettingsPage', () => {
     expect(wrapper.get('#settings-check-updates').text()).toContain('Установлена последняя версия')
   })
 
-  it.each([['5.3.9', '5.3.9'], ['6.0.0', '6.0'], ['6.0.1', '6.0.1'], ['6.0.2', '6.0 beta 2']])('displays runtime version %s as %s', async (version, label) => {
-    vi.stubEnv('VITE_DESKTOP_BETA', version === '6.0.2' ? '1' : '0')
+  it.each([['5.3.9', '5.3.9'], ['6.0.0', '6.0'], ['6.0.1', '6.0.1'], ['6.0.2', '6.0 beta 2'], ['6.0.3', '6.0 beta 3']])('displays runtime version %s as %s', async (version, label) => {
+    vi.stubEnv('VITE_DESKTOP_BETA', ['6.0.2', '6.0.3'].includes(version) ? '1' : '0')
     vi.mocked(settingsApi.get).mockResolvedValue({ ...webSettings, version })
     const wrapper = mount(SettingsPage, {
       global: {
