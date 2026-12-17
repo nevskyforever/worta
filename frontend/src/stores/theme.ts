@@ -2,34 +2,13 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import { syncNativeSystemBars } from '@/platform/runtime'
+import { initialTheme, THEME_KEY, type ThemePreference } from '@/theme/preference'
 
-export const THEME_PREFERENCES = ['system', 'light', 'dark'] as const
-export type ThemePreference = (typeof THEME_PREFERENCES)[number]
+export { isThemePreference, THEME_PREFERENCES, type ThemePreference } from '@/theme/preference'
 type ResolvedTheme = Exclude<ThemePreference, 'system'>
 
-export function isThemePreference(value: unknown): value is ThemePreference {
-  return (
-    typeof value === 'string' &&
-    THEME_PREFERENCES.includes(value as ThemePreference)
-  )
-}
-
-const STORAGE_KEY = 'nfprogress.theme'
-
-function savedPreference(): ThemePreference {
-  try {
-    const value = window.localStorage.getItem(STORAGE_KEY)
-    if (isThemePreference(value)) {
-      return value as ThemePreference
-    }
-  } catch {
-    // Storage can be unavailable in privacy-restricted webviews.
-  }
-  return 'system'
-}
-
 export const useThemeStore = defineStore('theme', () => {
-  const preference = ref<ThemePreference>(savedPreference())
+  const preference = ref<ThemePreference>(initialTheme())
   const systemIsDark = ref(false)
   let mediaQuery: MediaQueryList | null = null
 
@@ -57,7 +36,7 @@ export const useThemeStore = defineStore('theme', () => {
   function setPreference(value: ThemePreference): void {
     preference.value = value
     try {
-      window.localStorage.setItem(STORAGE_KEY, value)
+      window.localStorage.setItem(THEME_KEY, value)
     } catch {
       // The in-memory preference still applies for this session.
     }

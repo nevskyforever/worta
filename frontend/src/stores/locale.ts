@@ -3,8 +3,9 @@ import { computed, ref } from 'vue'
 
 import { contentApi } from '@/api/content'
 import type { SupportedLanguage, UnitCode } from '@/types/api'
+import { initialLanguage, LANGUAGE_KEY } from '../i18n/language'
 
-const STORAGE_KEY = 'nfprogress.language'
+export { isSupportedLanguage, SUPPORTED_LANGUAGES } from '../i18n/language'
 
 const PROJECT_UNIT_FORMS: Record<UnitCode, readonly [string, string, string]> = {
   symbols: ['символ', 'символа', 'символов'],
@@ -28,50 +29,6 @@ function russianUnitFormIndex(value: number): 0 | 1 | 2 {
   return 2
 }
 
-export const SUPPORTED_LANGUAGES: ReadonlyArray<{
-  code: SupportedLanguage
-  displayName: string
-}> = [
-  { code: 'ru', displayName: 'Русский' },
-  { code: 'en', displayName: 'English' },
-  { code: 'es', displayName: 'Español' },
-  { code: 'de', displayName: 'Deutsch' },
-  { code: 'fr', displayName: 'Français' },
-  { code: 'pt_BR', displayName: 'Português (Brasil)' },
-]
-
-const SUPPORTED_CODES = new Set<SupportedLanguage>(
-  SUPPORTED_LANGUAGES.map(({ code }) => code),
-)
-
-export function isSupportedLanguage(value: unknown): value is SupportedLanguage {
-  return typeof value === 'string' && SUPPORTED_CODES.has(value as SupportedLanguage)
-}
-
-function normalizeLanguage(value: string | null | undefined): SupportedLanguage | null {
-  if (!value) return null
-  const normalized = value.replace('-', '_')
-  if (SUPPORTED_CODES.has(normalized as SupportedLanguage)) {
-    return normalized as SupportedLanguage
-  }
-  const primary = normalized.split('_')[0]?.toLowerCase()
-  if (primary === 'pt') return 'pt_BR'
-  if (primary && SUPPORTED_CODES.has(primary as SupportedLanguage)) {
-    return primary as SupportedLanguage
-  }
-  return null
-}
-
-function initialLanguage(): SupportedLanguage {
-  try {
-    const stored = normalizeLanguage(window.localStorage.getItem(STORAGE_KEY))
-    if (stored) return stored
-  } catch {
-    // Fall through to the browser language.
-  }
-  return normalizeLanguage(navigator.language) ?? 'ru'
-}
-
 export const useLocaleStore = defineStore('locale', () => {
   const language = ref<SupportedLanguage>(initialLanguage())
   const messages = ref<Record<string, string>>({})
@@ -93,7 +50,7 @@ export const useLocaleStore = defineStore('locale', () => {
     language.value = value
     document.documentElement.lang = localeTag.value
     try {
-      window.localStorage.setItem(STORAGE_KEY, value)
+      window.localStorage.setItem(LANGUAGE_KEY, value)
     } catch {
       // The selected language still applies until this webview closes.
     }

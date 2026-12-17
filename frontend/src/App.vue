@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonApp, IonRouterOutlet } from '@ionic/vue'
 import { RouterView } from 'vue-router'
 
@@ -45,6 +45,15 @@ const bootstrapState = ref<BootstrapState>('loading')
 const bootstrapError = ref<string | null>(null)
 let updateTimer: number | null = null
 const WebAccountPage = defineAsyncComponent(() => import('@/pages/WebAccountPage.vue'))
+
+function finishStartup() {
+  document.getElementById('worta-startup')?.remove()
+}
+
+onMounted(() => {
+  // The account page mounts asynchronously, after this root component.
+  if (!router.currentRoute.value.meta.webAccount) finishStartup()
+})
 const workspaceWindow = isWorkspaceWindow()
 const isStandaloneRoute = computed(() => router.currentRoute.value.meta.admin === true
   || router.currentRoute.value.meta.standalone === true)
@@ -132,7 +141,7 @@ onBeforeUnmount(() => {
 
 <template>
   <IonApp>
-    <WebAccountPage v-if="router.currentRoute.value.meta.webAccount" />
+    <WebAccountPage v-if="router.currentRoute.value.meta.webAccount" @vue:mounted="finishStartup" />
     <RouterView v-else-if="router.currentRoute.value.meta.admin" />
     <IonRouterOutlet v-else-if="isStandaloneRoute" />
     <div

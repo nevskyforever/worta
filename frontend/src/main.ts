@@ -21,7 +21,7 @@ import { useThemeStore } from './stores/theme'
 import './theme/tokens.css'
 import './theme/global.css'
 
-async function bootstrap(): Promise<void> {
+export async function bootstrap(): Promise<void> {
   await initializePlatformRuntime()
 
   const app = createApp(App)
@@ -48,5 +48,3 @@ async function bootstrap(): Promise<void> {
   }
   app.mount('#app')
 }
-
-void bootstrap()
