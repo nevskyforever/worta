@@ -44,14 +44,15 @@ const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
 const tab = ref<GameTab>(initialGameTab())
-const cabinetNames = shallowRef(new Map<string, string>())
+const cabinetNames = shallowRef(manuscriptNames([]))
+const projectRevision = ref(0)
 provide(manuscriptNamesKey, cabinetNames)
-// Native game snapshots carry stable owner keys without project or stage titles.
+// Refresh names and covers on catalog changes, not on every game timer or command.
 watch(() => tab.value === 'cabinet' && window.__TAURI_INTERNALS__
-  && state.value?.manuscripts.journeys.some(journey => !journey.owner_name) ? state.value.manuscripts : null,
-async (manuscripts, _, onCleanup) => {
-  if (!manuscripts) {
-    cabinetNames.value = new Map()
+  && state.value?.manuscripts.journeys.length ? projectRevision.value : null,
+async (revision, _, onCleanup) => {
+  if (revision === null) {
+    cabinetNames.value = manuscriptNames([])
     return
   }
   const controller = new AbortController()
@@ -61,7 +62,7 @@ async (manuscripts, _, onCleanup) => {
     if (!controller.signal.aborted) cabinetNames.value = manuscriptNames(projects)
   } catch {
     // Keep earned milestones readable even if the local project catalog is unavailable.
-    if (!controller.signal.aborted) cabinetNames.value = new Map()
+    if (!controller.signal.aborted) cabinetNames.value = manuscriptNames([])
   }
 }, { immediate: true })
 const bankPreview = ref<GameCommandResponse['result']>(null)
@@ -465,11 +466,15 @@ onMounted(() => {
   void loadState()
   void loadInventoryPreference()
   stopDataChanges = onDataChange((scope) => {
+    if (scope === 'projects') projectRevision.value++
     if (scope === 'projects' || scope === 'game-sync') void loadState()
   })
 })
 onIonViewWillEnter(() => {
-  if (state.value) void loadState()
+  if (state.value) {
+    projectRevision.value++
+    void loadState()
+  }
 })
 watch(tab, (value) => saveGameTab(value))
 onBeforeUnmount(() => {

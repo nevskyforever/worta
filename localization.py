@@ -6461,6 +6461,27 @@ _GAME_CARD_STRINGS = {
     'Повернуть вправо': ['Rotate right', 'Girar a la derecha', 'Nach rechts drehen', 'Tourner à droite', 'Girar para a direita'],
     'Исходный ракурс': ['Reset view', 'Restablecer vista', 'Ansicht zurücksetzen', 'Rétablir la vue initiale', 'Restaurar vista inicial'],
     'Приблизить шкафы': ['Zoom in on the shelves', 'Acercar las estanterías', 'Regale vergrößern', 'Zoomer sur les étagères', 'Aproximar as estantes'],
+    'Приблизить витрину': [
+        'Zoom in on the display case',
+        'Acercar la vitrina',
+        'Vitrine vergrößern',
+        'Zoomer sur la vitrine',
+        'Aproximar a vitrine',
+    ],
+    'Выберите книгу или предмет': [
+        'Choose a book or an item',
+        'Elige un libro o un objeto',
+        'Wähle ein Buch oder einen Gegenstand',
+        'Choisissez un livre ou un objet',
+        'Escolha um livro ou um item',
+    ],
+    'Приблизить книжный шкаф': [
+        'Zoom in on the bookcase',
+        'Acercar la estantería',
+        'Bücherregal vergrößern',
+        'Zoomer sur la bibliothèque',
+        'Aproximar a estante de livros',
+    ],
     'Показать комнату': ['Show the whole room', 'Ver toda la habitación', 'Ganzes Zimmer zeigen', 'Afficher toute la pièce', 'Mostrar a sala inteira'],
     'Показать кабинет днём': ['Show the room by day', 'Ver el gabinete de día', 'Kabinett bei Tag zeigen', 'Voir le cabinet de jour', 'Ver o gabinete de dia'],
     'Показать кабинет ночью': ['Show the room at night', 'Ver el gabinete de noche', 'Kabinett bei Nacht zeigen', 'Voir le cabinet de nuit', 'Ver o gabinete à noite'],
@@ -6687,10 +6708,13 @@ _GAME_GUIDES = {
         "en": """<html><body>
 <h2>Cabinet, Relics, and Sets</h2>
 <p>Open Game → Cabinet to view relics, sets and manuscript milestones.</p>
-<p>The Room tab opens first. Drag the scene or use the rotation arrows to look around. The magnifying glass zooms in on the shelves. Select a relic in the display case or its card under Relics to see how to unlock it and any bonus you’ve earned.</p>
-<p>Each manuscript that reaches the 100% milestone takes up one spot in the bookcase. If you have more than four books, you can page through them. Select a book to see its milestones. The stack on the desk opens all manuscripts. The laptop shows the milestones for one of them.</p>
+<p>The Cabinet opens directly in a 3D room. Drag the scene or use the arrows to rotate it. Select the magnifying glass “Zoom in on the display case” or the “Zoom in on the bookcase” button. On a phone, tapping a small book spine or relic first zooms in on the shelves. Tap the item again to open it.</p>
+<p>Point at an item and use the mouse wheel or a trackpad gesture to zoom in or out around the pointer. On a touchscreen, spread or pinch two fingers to zoom. When zoomed in, drag with the mouse or one finger to pan. The cube button resets the view.</p>
+<p>When a manuscript reaches 100%, its book appears in the bookcase with the spine facing out. The shelves fill from left to right, starting at the top. Each shelf holds 8 books. If you have more than 16 books, use the arrows to turn the page.</p>
+<p>The stack on the desk opens the “All manuscripts” list. Select a spine in the bookcase or a cover in the list to open the manuscript card and see the milestones you’ve reached as percentages. The laptop shows the milestones for one manuscript.</p>
+<p>The list and the card show the project cover. The binding matches the main color of the cover. If the project has no cover, the book keeps its default design.</p>
 <p>The desk lamp turns on automatically if you open the room between 20:00 and 07:00 local time. Click the lamp to switch it on or off. The moon or sun button switches between day and night.</p>
-<p>Under Sets, select a set to see which relics are missing. Manuscripts shows completed milestones and the next milestone for each work.</p>
+<p>Select a relic to read its description. Select the button with the set name in the description to see which relics belong to the set, your progress and any bonus you’ve earned.</p>
 <p>Relics unlock automatically when manuscripts reach milestones. For a locked relic, you can see your progress and the requirement. Its name and description appear once you unlock it.</p>
 <ul>
 <li>10% of one text: “Ink Candle”, +1% per written text.</li>
@@ -6707,10 +6731,13 @@ _GAME_GUIDES = {
         "es": """<html><body>
 <h2>Gabinete, reliquias y conjuntos</h2>
 <p>Abre Juego → Gabinete para ver reliquias, conjuntos e hitos de los manuscritos.</p>
-<p>La primera pestaña que se abre es Habitación. Arrastra la imagen o usa las flechas de rotación para mirar a tu alrededor. La lupa acerca las estanterías. Selecciona una reliquia en la vitrina o su tarjeta en la pestaña Reliquias para ver cómo desbloquearla y qué bonificación has obtenido.</p>
-<p>Cada manuscrito que alcanza el hito del 100 % ocupa un lugar en la estantería. Si tienes más de cuatro libros, puedes pasar de página. Selecciona un libro para ver los hitos alcanzados. La pila de libros del escritorio abre la lista de todos los manuscritos. El portátil muestra los hitos de uno de ellos.</p>
+<p>El Gabinete se abre directamente en una habitación en 3D. Arrastra la imagen o usa las flechas para girarla. Selecciona la lupa «Acercar la vitrina» o el botón «Acercar la estantería». En el móvil, al tocar un lomo o una reliquia pequeños, primero se acerca el mueble. Toca de nuevo el objeto para abrirlo.</p>
+<p>Sitúa el cursor sobre un objeto y usa la rueda del ratón o un gesto en el panel táctil para acercar o alejar la vista en ese punto. En una pantalla táctil, separa o junta dos dedos. Arrastra con el ratón o con un dedo para mover la vista ampliada. El botón del cubo restablece la vista inicial.</p>
+<p>Cuando un manuscrito alcanza el 100 %, su libro aparece en la estantería con el lomo hacia fuera. Los estantes se llenan de izquierda a derecha, empezando por el de arriba. En cada estante caben 8 libros. Si tienes más de 16 libros, usa las flechas para pasar de página.</p>
+<p>La pila de libros del escritorio abre la lista «Todos los manuscritos». Pulsa en un lomo de la estantería o en una portada de la lista para abrir la ficha del manuscrito y ver los porcentajes de los hitos alcanzados. El portátil muestra los hitos de un manuscrito.</p>
+<p>La portada del proyecto aparece en la lista y en la ficha. La encuadernación adopta el color predominante de la portada. Si el proyecto no tiene portada, el libro conserva el diseño predeterminado.</p>
 <p>Si abres el gabinete entre las 20:00 y las 07:00, hora local, la lámpara del escritorio se enciende automáticamente. Pulsa en la lámpara para encenderla o apagarla. El botón de la luna o el sol alterna entre el día y la noche.</p>
-<p>En Conjuntos, abre un conjunto para ver qué reliquias faltan. Manuscritos muestra los hitos alcanzados y el siguiente hito de cada obra.</p>
+<p>Selecciona una reliquia para leer su descripción. Pulsa en el botón con el nombre del conjunto para ver qué reliquias lo componen, tu progreso y la bonificación obtenida.</p>
 <p>Las reliquias se desbloquean automáticamente al alcanzar hitos en los manuscritos. Si una reliquia está bloqueada, verás el requisito y tu progreso. Su nombre y descripción aparecerán al desbloquearla.</p>
 <ul>
 <li>10% de un texto: “Ink Candle”, +1% por texto escrito.</li>
@@ -6727,10 +6754,13 @@ _GAME_GUIDES = {
         "de": """<html><body>
 <h2>Kabinett, Relikte und Sets</h2>
 <p>Öffne Spiel → Kabinett für Relikte, Sets und Meilensteine deiner Manuskripte.</p>
-<p>Zuerst öffnet sich der Tab „Zimmer“. Ziehe am Bild oder nutze die Drehpfeile, um dich umzusehen. Mit der Lupe vergrößerst du die Regale. Wähle ein Relikt in der Vitrine oder seine Karte unter „Relikte“, um die Freischaltbedingung und den bereits verdienten Bonus zu sehen.</p>
-<p>Jedes Manuskript, das 100 % erreicht, erhält einen Platz im Bücherregal. Bei mehr als vier Büchern kannst du durch die Seiten blättern. Wähle ein Buch, um die erreichten Meilensteine zu sehen. Der Bücherstapel auf dem Schreibtisch öffnet die Liste aller Manuskripte. Der Laptop zeigt die Meilensteine eines einzelnen Manuskripts.</p>
+<p>Im Kabinett öffnet sich direkt ein 3D-Zimmer. Ziehe am Bild oder nutze die Pfeile, um es zu drehen. Wähle die Lupe „Vitrine vergrößern“ oder die Schaltfläche „Bücherregal vergrößern“. Tippst du auf dem Smartphone einen kleinen Buchrücken oder ein Relikt an, wird zunächst das Möbelstück vergrößert. Tippe erneut auf das Objekt, um es zu öffnen.</p>
+<p>Zoome mit dem Mausrad oder einer Geste auf dem Touchpad an der Stelle, auf die der Mauszeiger zeigt. Auf dem Touchscreen ziehst du zwei Finger auseinander oder zusammen. Mit der Maus oder einem Finger verschiebst du die vergrößerte Ansicht. Die Schaltfläche mit dem Würfel stellt die ursprüngliche Ansicht wieder her.</p>
+<p>Wenn ein Manuskript 100 % erreicht, erscheint das Buch mit dem Rücken nach außen im Bücherregal. Die Regalböden füllen sich von links nach rechts, zuerst der oberste. Auf jeden Boden passen 8 Bücher. Bei mehr als 16 Büchern kannst du mit den Pfeilen umblättern.</p>
+<p>Der Bücherstapel auf dem Schreibtisch öffnet die Liste „Alle Manuskripte“. Wähle einen Buchrücken im Regal oder ein Cover in der Liste, um auf der Manuskriptkarte die erreichten Meilensteine in Prozent zu sehen. Der Laptop zeigt die Meilensteine eines Manuskripts.</p>
+<p>Das Projektcover erscheint in der Liste und auf der Karte. Der Einband übernimmt die Hauptfarbe des Covers. Ohne Projektcover behält das Buch sein Standarddesign.</p>
 <p>Wenn du das Zimmer zwischen 20:00 und 07:00 Uhr Ortszeit öffnest, geht die Schreibtischlampe automatisch an. Klicke auf die Lampe, um sie ein- oder auszuschalten. Mit der Mond- oder Sonnentaste wechselst du zwischen Tag und Nacht.</p>
-<p>Öffne unter Sets ein Set, um die fehlenden Relikte zu sehen. Unter Manuskripte findest du die erreichten Meilensteine und das nächste Ziel für jedes Werk.</p>
+<p>Wähle ein Relikt, um seine Beschreibung zu lesen. Über die Schaltfläche mit dem Setnamen erfährst du, welche Relikte dazugehören, wie weit du beim Sammeln bist und welchen Bonus du erhalten hast.</p>
 <p>Relikte werden automatisch freigeschaltet, wenn Manuskripte Meilensteine erreichen. Bei einem gesperrten Relikt siehst du die Voraussetzung und deinen Fortschritt. Name und Beschreibung erscheinen nach der Freischaltung.</p>
 <ul>
 <li>10 % eines Textes: „Tintenkerze“, +1 % pro geschriebenem Text.</li>
@@ -6747,10 +6777,13 @@ _GAME_GUIDES = {
         "fr": """<html><body>
 <h2>Cabinet, reliques et ensembles</h2>
 <p>Ouvrez Jeu → Cabinet pour voir les reliques, les ensembles et les jalons des manuscrits.</p>
-<p>L’onglet Pièce s’ouvre en premier. Faites glisser l’image ou utilisez les flèches de rotation pour regarder autour de vous. La loupe permet de rapprocher les étagères. Sélectionnez une relique dans la vitrine ou sa fiche dans l’onglet Reliques pour voir comment la débloquer et connaître le bonus obtenu.</p>
-<p>Chaque manuscrit qui atteint 100 % prend une place dans la bibliothèque. Au-delà de quatre livres, vous pouvez changer de page. Sélectionnez un livre pour voir les étapes franchies. La pile de livres sur le bureau ouvre la liste de tous les manuscrits. L’ordinateur portable affiche les étapes de l’un d’eux.</p>
+<p>Le cabinet s’ouvre directement sur une pièce en 3D. Faites glisser l’image ou utilisez les flèches pour la faire pivoter. Sélectionnez la loupe « Zoomer sur la vitrine » ou le bouton « Zoomer sur la bibliothèque ». Sur téléphone, touchez le dos d’un petit livre ou une relique pour agrandir le meuble, puis touchez à nouveau l’objet pour l’ouvrir.</p>
+<p>Placez le pointeur sur un objet et utilisez la molette ou un geste sur le pavé tactile pour zoomer ou dézoomer à cet endroit. Sur un écran tactile, écartez ou rapprochez deux doigts. Faites glisser la vue agrandie avec la souris ou un doigt. Le bouton avec le cube rétablit la vue initiale.</p>
+<p>Quand un manuscrit atteint 100 %, le livre apparaît dans la bibliothèque, le dos tourné vers vous. Les étagères se remplissent de gauche à droite, en commençant par celle du haut. Chaque étagère accueille 8 livres. Au-delà de 16 livres, utilisez les flèches pour changer de page.</p>
+<p>La pile de livres sur le bureau ouvre la liste « Tous les manuscrits ». Sélectionnez le dos d’un livre dans la bibliothèque ou sa couverture dans la liste pour ouvrir la fiche du manuscrit et voir les étapes franchies en pourcentage. L’ordinateur portable affiche les étapes d’un manuscrit.</p>
+<p>La couverture du projet figure dans la liste et sur la fiche. La reliure reprend la couleur dominante de la couverture. Si le projet n’a pas de couverture, le livre conserve son apparence par défaut.</p>
 <p>Si vous ouvrez le cabinet entre 20:00 et 07:00, heure locale, la lampe de bureau s’allume automatiquement. Cliquez dessus pour l’allumer ou l’éteindre. Le bouton représentant la lune ou le soleil permet de passer du jour à la nuit et inversement.</p>
-<p>Dans Ensembles, ouvrez un ensemble pour voir les reliques manquantes. Manuscrits indique les étapes franchies et la prochaine étape de chaque œuvre.</p>
+<p>Sélectionnez une relique pour lire sa description. Dans celle-ci, cliquez sur le bouton portant le nom de l’ensemble pour voir sa composition, votre progression et le bonus obtenu.</p>
 <p>Les reliques se débloquent automatiquement lorsque vos manuscrits franchissent des étapes. Pour une relique verrouillée, vous voyez la condition à remplir et votre progression. Son nom et sa description apparaissent une fois la relique débloquée.</p>
 <ul>
 <li>10% d'un texte : « Ink Candle », +1% par texte écrit.</li>
@@ -6767,10 +6800,13 @@ _GAME_GUIDES = {
         "pt_BR": """<html><body>
 <h2>Gabinete, relíquias e conjuntos</h2>
 <p>Abra Jogo → Gabinete para ver relíquias, conjuntos e marcos dos manuscritos.</p>
-<p>A aba Sala abre primeiro. Arraste a imagem ou use as setas de rotação para olhar ao redor. A lupa aproxima as estantes. Selecione uma relíquia na vitrine ou o cartão dela na aba Relíquias para ver como desbloqueá-la e conferir o bônus recebido.</p>
-<p>Cada manuscrito que atinge o marco de 100% ganha um lugar na estante. Se houver mais de quatro livros, você pode mudar de página. Selecione um livro para ver os marcos alcançados. A pilha de livros na mesa abre a lista de todos os manuscritos. O notebook mostra os marcos de um deles.</p>
+<p>O Gabinete abre diretamente em uma sala 3D. Arraste a imagem ou use as setas para girá-la. Selecione a lupa “Aproximar a vitrine” ou o botão “Aproximar a estante de livros”. No celular, ao tocar em uma lombada pequena ou em uma relíquia, o móvel se aproxima primeiro. Toque novamente no item para abri-lo.</p>
+<p>Posicione o cursor sobre um objeto e use a roda do mouse ou um gesto no touchpad para aproximar ou afastar a imagem nesse ponto. Na tela sensível ao toque, afaste ou aproxime dois dedos. Arraste a imagem ampliada com o mouse ou com um dedo. O botão com o cubo restaura a vista inicial.</p>
+<p>Quando um manuscrito chega a 100%, o livro aparece na estante com a lombada voltada para fora. As prateleiras são preenchidas da esquerda para a direita, começando pela de cima. Cada prateleira comporta 8 livros. Se houver mais de 16 livros, use as setas para mudar de página.</p>
+<p>A pilha de livros na mesa abre a lista “Todos os manuscritos”. Selecione uma lombada na estante ou uma capa na lista para abrir a ficha do manuscrito e ver os marcos alcançados em porcentagem. O notebook mostra os marcos de um manuscrito.</p>
+<p>A capa do projeto aparece na lista e na ficha. A encadernação usa a cor predominante da capa. Se o projeto não tiver capa, o livro mantém a aparência padrão.</p>
 <p>Se você abrir o gabinete entre 20:00 e 07:00, no horário local, a luminária da mesa acenderá automaticamente. Clique nela para acender ou apagar a luz. O botão da lua ou do sol alterna entre dia e noite.</p>
-<p>Em Conjuntos, abra um conjunto para ver quais relíquias faltam. A aba Manuscritos mostra os marcos alcançados e o próximo marco de cada obra.</p>
+<p>Selecione uma relíquia para ler a descrição. Nela, use o botão com o nome do conjunto para ver quais relíquias fazem parte dele, seu progresso e o bônus recebido.</p>
 <p>As relíquias são desbloqueadas automaticamente quando os manuscritos atingem os marcos. Nas relíquias bloqueadas, você vê a condição e o progresso. O nome e a descrição aparecem após o desbloqueio.</p>
 <ul>
 <li>10% de um texto: “Ink Candle”, +1% por texto escrito.</li>

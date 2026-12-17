@@ -42,7 +42,9 @@ export function createPrimitives(renderer: T.WebGLRenderer) {
     parent.add(object)
     return object
   }
-  function mesh(parent: T.Object3D, geometry: T.BufferGeometry, color: string, x = 0, y = 0, z = 0) {
+  function mesh(parent: T.Object3D, geometry: T.BufferGeometry, color: string | T.MeshStandardMaterial, x = 0, y = 0, z = 0) {
+    // A book's binding is recoloured independently as its project cover loads.
+    if (typeof color !== 'string') return surface(parent, geometry, color, x, y, z)
     let material = materials.get(color)
     if (!material) {
       material = new T.MeshStandardMaterial({ color, roughness: 0.79, metalness: 0.015 })
@@ -53,7 +55,10 @@ export function createPrimitives(renderer: T.WebGLRenderer) {
 
   // Face vertices are projected onto the rounded box, keeping the small wooden bevels
   // smooth without tessellating every flat surface in the scene.
-  function box(g: T.Object3D, x: number, y: number, z: number, w: number, h: number, d: number, c: string, r = 0) {
+  function box(
+    g: T.Object3D, x: number, y: number, z: number, w: number, h: number, d: number,
+    c: string | T.MeshStandardMaterial, r = 0,
+  ) {
     r = Math.min(w / 2 - 0.0001, h / 2 - 0.0001, d / 2 - 0.0001, r)
     if (r <= 0) {
       const b = mesh(

@@ -1,3 +1,7 @@
+import type { BookArtwork } from './types'
+
+export const bindingColors = ['#265897', '#197871', '#b75239', '#62469a'] as const
+
 // The same front cover is drawn on the shelf texture and in the manuscript dialog.
 const palettes = [
   ['#143b79', '#469ccc', '#fff3b7'],
@@ -30,7 +34,14 @@ export function drawBookCover(
   height: number,
   index: number,
   title: string,
+  artwork?: BookArtwork,
 ) {
+  if (artwork) {
+    ctx.fillStyle = artwork.color
+    ctx.fillRect(0, 0, width, height)
+    ctx.drawImage(artwork.image, 0, 0, width, height)
+    return
+  }
   const pattern = index % palettes.length
   const [ink, sky, sun] = palettes[pattern] ?? palettes[0]
   ctx.save()

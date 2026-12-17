@@ -14,16 +14,20 @@ const bounds: T.Vector3Tuple[] = [
   [4.3, -0.4, -2.61],
   [-0.2, 4.32, -2.103],
 ]
-const shelfBounds: T.Vector3Tuple[] = [-2.962, 3.989].flatMap((x) =>
+const shelfBounds: T.Vector3Tuple[] = [-0.78, 3.989].flatMap((x) =>
   (
     [
-      [-2.418, 4.097],
-      [-1.206, 0.184],
-      [-1.206, 4.038],
-      [-2.418, 0.22],
+      [-2.418, 3.54],
+      [-1.206, 0.64],
+      [-1.206, 3.47],
+      [-2.418, 0.67],
     ] as const
   ).map(([z, y]): T.Vector3Tuple => [x, y, z]),
 )
+
+const libraryBounds: T.Vector3Tuple[] = [-3.02, -0.81].flatMap(x => [
+  [x, 4.03, -2.37], [x, 4.03, -1.65], [x, .8, -1.65], [x, .8, -2.37],
+] as T.Vector3Tuple[])
 
 function frameRoom(camera: T.OrthographicCamera, mode: RoomMode, width: number, height: number) {
   const angle = T.MathUtils.degToRad(mode.angle),
@@ -33,14 +37,17 @@ function frameRoom(camera: T.OrthographicCamera, mode: RoomMode, width: number, 
     .multiplyScalar(23)
   camera.lookAt(0, 0, 0)
   camera.updateMatrixWorld()
-  const corners = mode.close ? shelfBounds : bounds
+  const corners = mode.library ? libraryBounds : mode.close ? shelfBounds : bounds
   const projected = corners.map((coord) => new T.Vector3(...coord).applyMatrix4(camera.matrixWorldInverse))
   const frame = new T.Box3().setFromPoints(projected)
   const size = frame.getSize(new T.Vector3()),
     center = frame.getCenter(new T.Vector3())
   const units = Math.max(size.y / height, size.x / width) * (mode.close ? 1.028 : 1.049)
-  const spanX = width * units,
-    spanY = height * units
+  const { scale = 1, panX = 0, panY = 0 } = mode.frame ?? {}
+  center.x += panX * width * units
+  center.y -= panY * height * units
+  const spanX = width * units / scale,
+    spanY = height * units / scale
   camera.left = center.x - spanX / 2
   camera.right = center.x + spanX / 2
   camera.top = center.y + spanY / 2
@@ -196,18 +203,21 @@ export function createRoomScene(canvas: HTMLCanvasElement): RoomScene {
     const result: RoomHit[] = []
     for (const { key, parent, center, width: w, height: h } of displays.anchors) {
       if (!parent.visible) continue
-      const onShelf = key.startsWith('m') || key.startsWith('r')
+      const book = key.startsWith('m')
+      const onShelf = book || key.startsWith('r')
       if (!onShelf && mode.close) continue
       const projected = center.clone().project(camera)
       const x = (projected.x + 1) / 2,
         y = (1 - projected.y) / 2
-      if (x < 0 || x > 1 || y < 0 || y > 1) continue
+      const hitWidth = (w / spanX) * (book ? Math.cos(angle) : onShelf ? Math.min(1.1, 1.117 * Math.cos(angle)) : 1)
+      const hitHeight = (h / spanY) * Math.min(1.085, 1.141 * Math.cos(elev))
+      if (x + hitWidth / 2 < 0 || x - hitWidth / 2 > 1 || y + hitHeight / 2 < 0 || y - hitHeight / 2 > 1) continue
       result.push({
         key,
         x,
         y,
-        width: (w / spanX) * (onShelf ? Math.min(1.1, 1.117 * Math.cos(angle)) : 1),
-        height: (h / spanY) * Math.min(1.085, 1.141 * Math.cos(elev)),
+        width: hitWidth,
+        height: hitHeight,
       })
     }
     return result

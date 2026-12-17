@@ -1,9 +1,11 @@
 import * as T from 'three'
-import { drawBookCover } from './cover'
+import { bindingColors, drawBookCover } from './cover'
 import type { furnishRoom } from './furnishings'
+import { booksPerShelf, shelfSize } from './library'
 import type { Primitives } from './primitives'
 import { makeRelic } from './relicModels'
-import type { RoomMode } from './types'
+import { drawSpine } from './spine'
+import type { RoomBook, RoomMode } from './types'
 
 interface Anchor {
   key: string
@@ -51,26 +53,74 @@ export function createDisplays(room: ReturnType<typeof furnishRoom>, shapes: Pri
     point('r' + id, spot, 0, 0.396, 0, 0.92, 0.914)
   }
 
-  const volumes = ['#265897', '#197871', '#b75239', '#62469a'].map((spineColor, i) => {
-    const texture = paint(325, 445)
-    const x = ((i % 2) - 0.5) * 0.783 - 0.024
-    const g = sub(library, x, levels[Math.floor(i / 2)]! + 0.006, 0.137)
+  const widths = [
+    0.206, 0.184, 0.224, 0.19, 0.207, 0.185, 0.217, 0.198,
+    0.21, 0.188, 0.206, 0.211, 0.202, 0.192, 0.204, 0.189,
+  ]
+  const heights = [
+    0.979, 0.902, 1.015, 0.959, 0.892, 0.934, 0.982, 0.918,
+    0.96, 0.891, 1.012, 0.979, 0.932, 0.966, 0.985, 0.915,
+  ]
+
+  function makeVolume(slot: number) {
+    const row = Math.floor(slot / booksPerShelf)
+    const span = widths[slot]!
+    const h = heights[slot]!, w = span - 0.004, d = 0.539 + (h - 0.9) * 0.39
+    const x = -0.821 + widths.slice(row * booksPerShelf, slot).reduce((a, b) => a + b, 0) + span / 2
+    const g = sub(library, x, levels[row]! + 0.003, 0.32 - ((slot * 7) % 5) * 0.006)
     g.visible = false
-    g.rotation.y = 0.045
-    g.scale.setScalar(1.15)
-    shade(g, 0, 0.007, 0.01, 0.95, 0.56, 0.395)
-    const holder = sub(g, 0, 0.004, -0.018)
-    holder.rotation.x = -0.113
-    box(holder, 0, 0.391, 0, 0.581, 0.772, 0.141, '#eae3d5', 0.02)
-    for (const z of [-0.078, 0.078]) box(holder, 0, 0.391, z, 0.597, 0.774, 0.035, spineColor, 0.017)
-    box(holder, -0.273, 0.391, 0.002, 0.078, 0.782, 0.191, spineColor, 0.023)
-    illustration(holder, 0.009, 0.395, 0.098, 0.551, 0.739, texture, 0.115)
-    const tag = sub(holder, 0.178, 0.723, 0.12)
-    box(tag, 0, 0, 0, 0.104, 0.146, 0.014, '#e8ae43', 0.005)
-    ball(tag, 0, 0, 0.011, 0.031, 0.031, 0.01, '#fff2bf')
-    point('m' + i, g, 0, 0.402, 0.064, 0.685, 0.997)
-    return { group: g, texture, title: undefined as string | undefined }
-  })
+    shade(g, 0, 0.002, -0.21, span * 1.8, 0.66, 0.4)
+    box(g, 0, h * 0.5, -d * 0.51, w - 0.032, h - 0.036, d - 0.034, '#f1e7cd', 0.008)
+    for (let q = -1; q <= 1; q++) {
+      box(g, q * w * 0.21, h - 0.016, -d * 0.48, 0.0013, 0.0018, d - 0.07, '#e1d6be', 0.001)
+    }
+
+    // One independently tinted cloth material per slot, shared by its spine and both boards.
+    const cloth = new T.MeshStandardMaterial({ roughness: 0.79, metalness: 0.015 })
+    for (const dir of [-1, 1]) {
+      box(g, dir * (w - 0.016) * 0.5, h * 0.5, -d * 0.5, 0.016, h, d, cloth, 0.0075)
+    }
+    const jacket = paint(325, 445)
+    const front = illustration(g, w / 2 + 0.001, h * 0.5, -d * 0.515, d - 0.043, h - 0.034, jacket, 0.08)
+    front.rotation.y = Math.PI / 2
+    box(g, 0, h * 0.5, -0.012, w, h, 0.064, cloth, 0.017)
+    const spine = paint(210, Math.round((210 * h) / w))
+    illustration(g, 0, h * 0.5, 0.02025, w - 0.014, h - 0.014, spine, 0.215)
+    point('m' + slot, g, 0, h * 0.5, 0.023, w * 0.923, h * 0.965)
+    // The rest of the room uses fixed world matrices. Commit the new book's transform once.
+    g.updateMatrixWorld(true)
+
+    let lastTitle: string | undefined
+    let lastColor: string | undefined
+    let lastCover: number | undefined
+    let lastImage: HTMLCanvasElement | undefined
+    return (next: RoomBook | undefined) => {
+      const wasVisible = g.visible
+      g.visible = !!next
+      if (next) {
+        const color = next.artwork?.color ?? bindingColors[next.cover] ?? bindingColors[0]
+        if (lastTitle !== next.title || lastColor !== color) {
+          cloth.color.set(color)
+          const canvas = spine.image
+          drawSpine(canvas.getContext('2d')!, canvas.width, canvas.height, next.title, color, slot)
+          spine.needsUpdate = true
+          lastColor = color
+        }
+        if (lastTitle !== next.title || lastCover !== next.cover || lastImage !== next.artwork?.image) {
+          const canvas = jacket.image
+          drawBookCover(canvas.getContext('2d')!, canvas.width, canvas.height, next.cover, next.title, next.artwork)
+          jacket.needsUpdate = true
+        }
+      }
+      lastTitle = next?.title
+      lastCover = next?.cover
+      lastImage = next?.artwork?.image
+      return wasVisible !== g.visible
+    }
+  }
+
+  // Allocate textures only as new positions fill. Reuse the slots on subsequent pages.
+  const volumes: ReturnType<typeof makeVolume>[] = []
 
   function update(mode: RoomMode) {
     let changed = false
@@ -80,19 +130,9 @@ export function createDisplays(room: ReturnType<typeof furnishRoom>, shapes: Pri
       open.visible = unlocked
       closed.visible = !unlocked
     }
-    volumes.forEach((volume, i) => {
-      const title = mode.books[i]
-      if (volume.title === title) return
-      const { group, texture } = volume
-      changed ||= group.visible !== (title !== undefined)
-      group.visible = title !== undefined
-      volume.title = title
-      const canvas = texture.image
-      const ctx = canvas.getContext('2d')
-      if (!ctx) throw new Error('Book cover context unavailable')
-      if (title === undefined) ctx.clearRect(0, 0, canvas.width, canvas.height)
-      else drawBookCover(ctx, canvas.width, canvas.height, i, title)
-      texture.needsUpdate = true
+    while (volumes.length < Math.min(mode.books.length, shelfSize)) volumes.push(makeVolume(volumes.length))
+    volumes.forEach((updateBook, i) => {
+      if (updateBook(mode.books[i])) changed = true
     })
     return changed
   }
