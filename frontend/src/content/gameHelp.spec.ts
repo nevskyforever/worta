@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest'
+
+import type { HelpSection } from '@/types/content'
+import { bundledHelp, bundledLanguages, bundledLocale } from './bundledContent'
+
+function flatten(sections: HelpSection[]): HelpSection[] {
+  return sections.flatMap(section => [section, ...flatten(section.children)])
+}
+
+function article(sections: HelpSection[], key: string) {
+  const section = sections.find(item => item.key === key)
+  if (!section) throw new Error('Missing help section ' + key)
+  return new DOMParser().parseFromString(section.content, 'text/html').body
+}
+
+describe('Game help on desktop and web', () => {
+  it.each(bundledLanguages())('describes the current controls in $code and preserves game rules', async ({ code }) => {
+    const result = flatten(await bundledHelp(code))
+    const labels = await bundledLocale(code)
+    const keys = ['character_skills', 'shop_inventory', 'web_game_shop', 'cloud_game_sync', 'cabinet', 'specializations', 'streaks']
+    for (const key of keys) {
+      const updated = article(result, key)
+      expect(updated.querySelector('h2')?.textContent).toBeTruthy()
+      if (code !== 'ru') expect(updated.textContent, key).not.toMatch(/[а-яё]/iu)
+    }
+
+    const shop = article(result, 'shop_inventory')
+    const webShop = article(result, 'web_game_shop')
+    expect(shop.textContent).toContain(labels['Разыграть'])
+    expect(shop.textContent).toMatch(/75\s*%/)
+    expect(shop.textContent).toContain('Shift')
+    expect(shop.textContent?.toLowerCase()).toContain(code === 'ru' ? 'кубка' : labels['Кубок']!.toLowerCase())
+    expect(shop.querySelectorAll('li')).toHaveLength(6)
+    const paragraphs = (body: HTMLElement) => Array.from(body.querySelectorAll('p'), p => p.textContent)
+    expect(paragraphs(webShop).slice(0, 2)).toEqual(paragraphs(shop).slice(0, 2))
+    expect(paragraphs(webShop)).toHaveLength(4)
+
+    const skills = article(result, 'character_skills')
+    expect(skills.textContent).toContain(labels['Обзор'])
+    expect(skills.textContent).toContain(labels['Подробные коэффициенты'])
+    const sync = article(result, 'cloud_game_sync')
+    expect(sync.textContent).toContain('+')
+    expect(sync.textContent).toContain(labels['Навыки'])
+    expect(article(result, 'cabinet').textContent).toContain(labels['Наборы'])
+    expect(article(result, 'cabinet').textContent).toContain(labels['Рукописи'])
+    expect(article(result, 'specializations').textContent).toContain(labels['Обзор'])
+  })
+})

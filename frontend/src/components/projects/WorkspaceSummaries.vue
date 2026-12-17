@@ -1,18 +1,24 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { IonIcon } from '@ionic/vue'
-import { pencilOutline, flameOutline } from 'ionicons/icons'
+import { pencilOutline } from 'ionicons/icons'
+import GameArt from '../game/GameArt.vue'
 import StreakBadge from './StreakBadge.vue'
+import { streakIcon } from './streakIcon'
 import { useLocaleStore } from '@/stores/locale'
 import type { GlobalStreakSummary } from '@/types/api'
 
-defineProps<{ phone?: boolean; symbols?: number; globalStreak?: GlobalStreakSummary | null }>()
+const props = defineProps<{ phone?: boolean; symbols?: number; globalStreak?: GlobalStreakSummary | null }>()
+const streak = computed(() =>
+  props.globalStreak?.enabled && props.globalStreak.status !== 'Off' ? props.globalStreak : null,
+)
 const locale = useLocaleStore()
 const t = locale.translate
 </script>
 
 <template>
   <div
-    v-if="symbols != null || globalStreak?.enabled"
+    v-if="symbols != null || streak"
     class="workspace-summaries" :class="{ phone }"
   >
     <section v-if="symbols != null" class="workspace-summary workspace-summary--today" role="status">
@@ -24,17 +30,17 @@ const t = locale.translate
       <strong>{{ locale.formatNumber(symbols, 0) }} {{ locale.formatUnit('symbols', symbols) }}</strong>
     </section>
 
-    <section v-if="globalStreak?.enabled" class="workspace-summary workspace-summary--streak">
-      <IonIcon v-if="phone" :icon="flameOutline" aria-hidden="true" />
+    <section v-if="streak" class="workspace-summary workspace-summary--streak">
+      <GameArt v-if="phone" class="phone-streak-art" :icon="streakIcon(streak.status)" compact />
       <div>
         <p>{{ t('Ритм всех проектов') }}</p>
         <h2>{{ t('Глобальный стрик') }}</h2>
       </div>
-      <strong v-if="phone">{{ new Intl.NumberFormat(locale.localeTag, { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(globalStreak.length) }}</strong>
+      <strong v-if="phone">{{ new Intl.NumberFormat(locale.localeTag, { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(streak.length) }}</strong>
       <StreakBadge v-else
-        :length="globalStreak.length"
-        :max-length="globalStreak.max_length"
-        :status="globalStreak.status"
+        :length="streak.length"
+        :max-length="streak.max_length"
+        :status="streak.status"
         scope="global"
         show-max
       />
@@ -67,6 +73,9 @@ const t = locale.translate
 .workspace-summary--today {
   border-left-color: var(--nf-color-success);
 }
+
+.workspace-summaries:not(.phone) .workspace-summary:only-child { grid-column: 1 / -1; }
+.workspace-summary--streak { flex-wrap: wrap; }
 
 .workspace-summary p,
 .workspace-summary h2,
@@ -133,12 +142,12 @@ const t = locale.translate
 }
 .phone .workspace-summary + .workspace-summary { border-left: 1px solid var(--nf-color-border); }
 .phone ion-icon { grid-row: 1 / 3; align-self: center; color: var(--nf-color-primary); font-size: 1.4rem; }
-.phone .workspace-summary--streak ion-icon { color: #eb740f; }
+.phone .phone-streak-art { grid-row: 1 / 3; align-self: center; }
 .phone p { display: none; }
 .phone h2 { margin: 0; font: 500 .75rem var(--nf-font-sans, sans-serif); color: var(--nf-color-text-muted); }
 .phone .workspace-summary strong { min-width: 0; color: var(--nf-color-text); font-size: .92rem; text-align: left; }
 @media (max-width: 359px) {
-  .phone ion-icon { display: none; }
+  .phone ion-icon, .phone .phone-streak-art { display: none; }
   .phone .workspace-summary { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

@@ -211,8 +211,11 @@ describe('GamePage', () => {
 
     await selectGameTab('Инвентарь')
     expect(wrapper.get('#inventory-title').text()).toBe('Инвентарь')
-    expect(wrapper.get('.item-grid').text()).toContain('🏅 Медаль качества')
-    expect(wrapper.text()).toContain('Повышает результат следующей успешной сессии на одну ступень.')
+    expect(wrapper.get('.item-grid .game-tile-name').text()).toBe('Медаль качества')
+    expect(wrapper.get('.item-grid .game-art').attributes('data-art')).toBe('medal')
+    await wrapper.get('.item-details').trigger('click')
+    expect(wrapper.get('.item-description').text()).toBe('Повышает результат следующей успешной сессии на одну ступень.')
+    await wrapper.get('.game-detail-close').trigger('click')
 
     await selectGameTab('Магазин')
     expect(wrapper.get('#inventory-title').text()).toBe('Магазин')
@@ -404,10 +407,14 @@ describe('GamePage', () => {
       .find((button) => button.text() === 'Инвентарь')
     await inventoryTab?.trigger('click')
 
-    const buyButton = wrapper.findAll('.item-card button')
+    await wrapper.get('.item-details').trigger('click')
+    expect(wrapper.find('.purchase-confirm-stub').exists()).toBe(false)
+    const buyButton = wrapper.findAll('.item-actions button')
       .find((button) => button.text() === 'Купить')
-    await buyButton?.trigger('click')
+    expect(buyButton).toBeDefined()
+    await buyButton!.trigger('click')
 
+    expect(wrapper.findAll('.game-detail')).toHaveLength(1)
     expect(wrapper.get('.purchase-confirm-stub').text())
       .toContain('Зелье воскрешения ×1')
     wrapper.unmount()

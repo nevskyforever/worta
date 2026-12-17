@@ -1,3 +1,5 @@
+import type { InjectionKey } from 'vue'
+
 export const gameTabs = [
   { key: 'overview', label: 'Обзор' },
   { key: 'sessions', label: 'Сессии' },
@@ -10,6 +12,7 @@ export const gameTabs = [
   { key: 'bank', label: 'Банк' },
 ] as const
 export type GameTab = typeof gameTabs[number]['key']
+export const openGameTab: InjectionKey<(tab: GameTab) => void> = Symbol('openGameTab')
 
 export function initialGameTab(available: readonly { key: GameTab }[] = gameTabs): GameTab {
   const saved = readSavedGameTab()

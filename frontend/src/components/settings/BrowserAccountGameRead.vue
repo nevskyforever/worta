@@ -28,7 +28,7 @@ import type { AccountGameBase } from '@/cloud/gameCodec'
 import { progressMicros } from '@/cloud/progressCodec'
 import type { GameInventory, GameSkills } from '@/types/game'
 import { useLocaleStore } from '@/stores/locale'
-const props=defineProps<{ creativeWritable?:boolean; dailyWritable?:boolean; specialtyWritable?:boolean; sessionsWritable?:boolean; weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
+const props=defineProps<{ creativeWritable?:boolean; dailyWritable?:boolean; specialtyWritable?:boolean; sessionsWritable?:boolean; weeklyWritable?: boolean; bankWritable?: boolean; questsWritable?: boolean; awardsWritable?: boolean; awardError?: string; surgeWritable?: boolean; skillsWritable?: boolean; hideStreak?: boolean; day?: string; value:AccountGameBase; view?: string; interactiveInventory?: boolean; inventoryCategory?: string}>()
 const inspiration = computed(() => ({
   creative_event:props.value.creative_event_pending==='unexpected_idea' ? 'unexpected_idea' as const : null,
   abilities: [{
@@ -201,7 +201,7 @@ const freezes = computed(() => ({
 </script>
 <template>
   <section data-testid="cloud-account-game">
-    <GameOverview v-if="view === 'overview'" cloud :profile="profile" :buffs="buffs" :bank="bank" :streak-freezes="freezes" :busy="false" />
+    <GameOverview v-if="view === 'overview'" cloud :profile="profile" :specializations="specializations" :buffs="buffs" :bank="bank" :streak-freezes="freezes" :busy="false" />
     <template v-if="!view || view === 'all'">
     <h4>{{ t('Параметры персонажа') }}</h4>
     <div class="resource-grid">
@@ -232,7 +232,7 @@ const freezes = computed(() => ({
       @pay-credit="bankAction('repay')" @repay-credit="bankAction('repay')"
       @partial-repay="bankAction('pay',$event)" @top-up-deposit="bankAction('top_up',$event)"
       @withdraw-deposit="bankAction('withdraw',0,0,$event)" @process-bank="bankAction('process')" />
-    <AwardsBankPanel v-if="view === 'awards'" view="awards" :awards="awards" :preview="null" :busy="!awardsWritable"
+    <AwardsBankPanel v-if="view === 'awards'" view="awards" :awards="awards" :award-error="awardError" :preview="null" :busy="!awardsWritable"
       @create-award="(name, price, inflation) => saveAward(null, name, price, inflation)"
       @update-award="saveAward"
       @delete-award="id => emit('award', {kind:'award',operation:'delete',id})"

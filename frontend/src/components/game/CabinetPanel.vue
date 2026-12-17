@@ -1,16 +1,48 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import { useLocaleStore } from '@/stores/locale'
-import type { ManuscriptsState } from '@/types/game'
+import type { CabinetRelic, ManuscriptsState } from '@/types/game'
+import GameArt from './GameArt.vue'
+import GameDetailDialog from './GameDetailDialog.vue'
 
-defineProps<{
+const props = defineProps<{
   manuscripts: ManuscriptsState
 }>()
 
 const locale = useLocaleStore()
 const t = locale.translate
-const view = ref<'relics' | 'sets' | 'journeys'>('relics')
+type CabinetView = 'relics' | 'sets' | 'journeys'
+const view = ref<CabinetView>('relics')
+const openedKey = ref<string | null>(null)
+const icons: Record<string, string> = {
+  ink_candle: 'relic-0', plot_map: 'relic-1', turning_quill: 'relic-2', final_lamp: 'relic-3',
+  first_binding: 'relic-4', chapter_shelf: 'relic-5', triple_map: 'relic-6', finished_shelf: 'relic-7',
+}
+const relics = computed(() => new Map(props.manuscripts.cabinet.relics.map(relic => [relic.key, relic])))
+const sets = computed(() => props.manuscripts.cabinet.sets.map(collection => ({
+  ...collection,
+  collected: collection.relics.filter(key => relics.value.get(key)?.unlocked).length,
+})))
+const completed = computed(() => sets.value.filter(collection => collection.unlocked))
+const openedRelic = computed(() => view.value === 'relics' ? relics.value.get(openedKey.value ?? '') : undefined)
+const openedSet = computed(() => view.value === 'sets' ? sets.value.find(item => item.key === openedKey.value) : undefined)
+const journeys = computed(() => {
+  const milestones = props.manuscripts.milestones.map(item => item.progress).sort((a, b) => a - b)
+  return props.manuscripts.journeys.map(journey => {
+    const reached = Math.max(0, ...journey.received_milestones)
+    return { ...journey, reached, next: milestones.find(progress => progress > reached) }
+  })
+})
+
+function relicName(relic?: CabinetRelic) {
+  return relic?.unlocked ? t(relic.name ?? relic.key) : t('Неизвестная реликвия')
+}
+
+function switchView(next: CabinetView) {
+  openedKey.value = null
+  view.value = next
+}
 </script>
 
 <template>
@@ -28,62 +60,106 @@ const view = ref<'relics' | 'sets' | 'journeys'>('relics')
           role="tab"
           :aria-selected="view === item"
           :class="{ active: view === item }"
-          @click="view = item"
+          @click="switchView(item)"
         >
           {{ t({ relics: 'Реликвии', sets: 'Наборы', journeys: 'Рукописи' }[item]) }}
         </button>
       </div>
     </header>
 
-    <div v-if="view === 'relics'" class="card-grid">
-      <article
-        v-for="relic in manuscripts.cabinet.relics"
-        :key="relic.key"
-        class="relic-card"
-        :class="{ 'relic-card--locked': !relic.unlocked }"
-      >
-        <span class="status" :class="{ 'status--unlocked': relic.unlocked }">
-          {{ relic.unlocked ? t('Открыто') : t('Закрыто') }}
-        </span>
-        <h3>{{ relic.unlocked ? t(relic.name ?? relic.key) : t('Неизвестная реликвия') }}</h3>
-        <p>{{ relic.unlocked ? t(relic.description ?? '') : t(relic.condition) }}</p>
-        <progress
-          :value="relic.progress"
-          :max="relic.required || 1"
-          :aria-label="t('Прогресс открытия реликвии')"
-        />
-        <small>{{ locale.formatNumber(relic.progress) }} / {{ locale.formatNumber(relic.required) }}</small>
-        <strong v-if="relic.unlocked && relic.effect_description">
-          {{ t(relic.effect_description) }}
-        </strong>
-      </article>
-    </div>
-
-    <div v-else-if="view === 'sets'" class="card-grid">
-      <article
-        v-for="collection in manuscripts.cabinet.sets"
+    <template v-if="view === 'relics'">
+      <p class="summary">
+        {{ t('Открыто') }} · {{ manuscripts.cabinet.relics.filter(item => item.unlocked).length }} / {{ manuscripts.cabinet.relics.length }}
+      </p>
+      <div class="game-showcase relic-shelf">
+        <button
+          v-for="relic in manuscripts.cabinet.relics"
+          :key="relic.key"
+          type="button"
+          class="game-tile relic-card"
+          :class="{ 'relic-card--locked': !relic.unlocked }"
+          aria-haspopup="dialog"
+          @click="openedKey = relic.key"
+        >
+          <GameArt :icon="icons[relic.key] ?? 'unknown'" :locked="!relic.unlocked" />
+          <span class="game-tile-badge">{{ relic.unlocked ? t('Открыто') : t('Закрыто') }}</span>
+          <span class="game-tile-copy">
+            <span class="game-tile-name">{{ relicName(relic) }}</span>
+            <span class="game-tile-meta">
+              {{ relic.unlocked ? t(relic.effect_description ?? relic.description ?? '') : t(relic.condition) }}
+            </span>
+            <span v-if="!relic.unlocked" class="relic-row">
+              {{ t('Рукописи') }} <strong>{{ locale.formatNumber(relic.progress) }} / {{ locale.formatNumber(relic.required) }}</strong>
+            </span>
+            <progress
+              :value="relic.progress"
+              :max="relic.required || 1"
+              :aria-label="t('Прогресс открытия реликвии')"
+            />
+          </span>
+        </button>
+      </div>
+      <button
+        v-for="collection in completed"
         :key="collection.key"
-        class="relic-card"
-        :class="{ 'relic-card--locked': !collection.unlocked }"
+        class="completed-set"
+        type="button"
+        @click="switchView('sets')"
       >
-        <span class="status" :class="{ 'status--unlocked': collection.unlocked }">
-          {{ collection.unlocked ? t('Собрано') : t('Не собрано') }}
+        <GameArt :icon="icons[collection.relics.at(-1) ?? ''] ?? 'unknown'" compact />
+        <span>
+          <strong>{{ t(collection.name) }}</strong>
+          <span class="game-tile-meta">{{ t(collection.description) }}</span>
         </span>
-        <h3>{{ t(collection.name) }}</h3>
-        <p>{{ t(collection.description) }}</p>
-        <small>{{ t('Реликвий в наборе') }}: {{ collection.relics.length }}</small>
-        <strong v-if="collection.unlocked">
-          {{ t('Бонус набора') }}: +{{ locale.formatNumber(collection.bonus * 100) }}%
-        </strong>
-      </article>
-    </div>
+        <span aria-hidden="true">›</span>
+      </button>
+    </template>
+
+    <template v-else-if="view === 'sets'">
+      <p class="summary">{{ t('Собрано') }} · {{ completed.length }} / {{ sets.length }}</p>
+      <div class="game-showcase set-shelf">
+        <button
+          v-for="collection in sets"
+          :key="collection.key"
+          type="button"
+          class="game-tile relic-card"
+          :class="{ 'relic-card--locked': !collection.unlocked }"
+          aria-haspopup="dialog"
+          @click="openedKey = collection.key"
+        >
+          <span class="set-art">
+            <GameArt
+              v-for="key in collection.relics"
+              :key="key"
+              :icon="icons[key] ?? 'unknown'"
+              :locked="!relics.get(key)?.unlocked"
+              compact
+            />
+          </span>
+          <span class="game-tile-copy">
+            <span class="game-tile-name">{{ t(collection.name) }}</span>
+            <span class="game-tile-meta">{{ t(collection.description) }}</span>
+            <span class="relic-row">
+              {{ collection.unlocked ? t('Собрано') : t('Не собрано') }}
+              <strong>{{ collection.collected }} / {{ collection.relics.length }}</strong>
+            </span>
+            <progress :value="collection.collected" :max="collection.relics.length || 1" :aria-label="t('Реликвий в наборе')" />
+          </span>
+        </button>
+      </div>
+    </template>
 
     <div v-else class="journey-list">
-      <p v-if="manuscripts.journeys.length === 0" class="empty-copy">
+      <p v-if="journeys.length === 0" class="empty-copy">
         {{ t('Рубежи рукописей появятся после работы над проектами.') }}
       </p>
-      <article v-for="journey in manuscripts.journeys" v-else :key="journey.owner_key">
-        <h3>{{ journey.owner_name ?? t('Удалённая рукопись') }}</h3>
+      <article v-for="journey in journeys" v-else :key="journey.owner_key">
+        <div class="relic-row">
+          <h3>{{ journey.owner_name ?? t('Удалённая рукопись') }}</h3>
+          <strong v-if="journey.next">{{ t('Следующий рубеж') }} · {{ journey.next }}%</strong>
+          <strong v-else-if="journey.reached === 100">{{ t('Все рубежи пройдены') }}</strong>
+        </div>
+        <progress :value="journey.reached" max="100" :aria-label="t('Полученные рубежи')" />
         <p>{{ t('Полученные рубежи') }}</p>
         <ul>
           <li v-for="milestone in journey.received_milestones" :key="milestone">
@@ -92,11 +168,54 @@ const view = ref<'relics' | 'sets' | 'journeys'>('relics')
         </ul>
       </article>
     </div>
+
+    <GameDetailDialog
+      v-if="openedRelic"
+      :title="relicName(openedRelic)"
+      :icon="icons[openedRelic.key] ?? 'unknown'"
+      :locked="!openedRelic.unlocked"
+      @close="openedKey = null"
+    >
+      <div class="relic-details">
+        <p v-if="openedRelic.unlocked && openedRelic.description">{{ t(openedRelic.description) }}</p>
+        <p>{{ t(openedRelic.condition) }}</p>
+        <strong v-if="openedRelic.unlocked && openedRelic.effect_description">{{ t(openedRelic.effect_description) }}</strong>
+        <div class="relic-row">
+          {{ t('Рукописи') }}
+          <strong>{{ locale.formatNumber(openedRelic.progress) }} / {{ locale.formatNumber(openedRelic.required) }}</strong>
+        </div>
+        <progress :value="openedRelic.progress" :max="openedRelic.required || 1" :aria-label="t('Прогресс открытия реликвии')" />
+        <div class="relic-row">
+          <button class="nf-button nf-button--secondary" type="button" @click="switchView('sets')">{{ t('Наборы') }}</button>
+          <button class="nf-button" type="button" @click="switchView('journeys')">{{ t('Рукописи') }}</button>
+        </div>
+      </div>
+    </GameDetailDialog>
+
+    <GameDetailDialog v-if="openedSet" :title="t(openedSet.name)" @close="openedKey = null">
+      <div class="relic-details">
+        <p>{{ t(openedSet.description) }}</p>
+        <strong v-if="openedSet.unlocked">{{ t('Бонус набора') }}: +{{ locale.formatNumber(openedSet.bonus * 100) }}%</strong>
+        <div class="relic-row">
+          {{ t('Реликвий в наборе') }} <strong>{{ openedSet.collected }} / {{ openedSet.relics.length }}</strong>
+        </div>
+        <div v-for="key in openedSet.relics" :key="key" class="set-member">
+          <GameArt :icon="icons[key] ?? 'unknown'" :locked="!relics.get(key)?.unlocked" compact />
+          <span>{{ relicName(relics.get(key)) }}</span>
+          <strong v-if="relics.get(key)?.unlocked">{{ t('Открыто') }}</strong>
+          <strong v-else-if="relics.has(key)">{{ relics.get(key)?.progress }} / {{ relics.get(key)?.required }}</strong>
+          <strong v-else>{{ t('Закрыто') }}</strong>
+        </div>
+        <button class="nf-button" type="button" @click="switchView('relics')">{{ t('Реликвии') }}</button>
+      </div>
+    </GameDetailDialog>
   </section>
 </template>
 
 <style scoped>
 .game-panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: var(--nf-space-5);
   border: 1px solid var(--nf-color-border);
   border-radius: var(--nf-radius-lg);
@@ -113,8 +232,7 @@ const view = ref<'relics' | 'sets' | 'journeys'>('relics')
 
 .panel-heading p,
 .panel-heading h2,
-.relic-card h3,
-.relic-card p,
+.relic-details p,
 .journey-list h3,
 .journey-list p,
 .empty-copy {
@@ -130,7 +248,6 @@ const view = ref<'relics' | 'sets' | 'journeys'>('relics')
 }
 
 .panel-heading h2,
-.relic-card h3,
 .journey-list h3 {
   font-family: var(--nf-font-serif);
 }
@@ -162,54 +279,114 @@ const view = ref<'relics' | 'sets' | 'journeys'>('relics')
   font-weight: 750;
 }
 
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--nf-space-3);
-  margin-top: var(--nf-space-5);
+.summary {
+  margin: var(--nf-space-4) 0 var(--nf-space-3);
+  color: var(--nf-color-text-muted);
+  font-weight: 650;
 }
 
-.relic-card {
-  display: grid;
-  gap: var(--nf-space-3);
-  min-width: 0;
-  padding: var(--nf-space-4);
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-md);
-  background: var(--nf-color-surface-raised);
+.relic-shelf {
+  --min-width: 10rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--min-width), 25% - var(--nf-space-3))), 1fr));
 }
 
-.relic-card--locked {
-  background: var(--nf-color-surface-muted);
+.set-shelf {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
 }
 
-.relic-card p,
-.relic-card small,
+.relic-card .game-tile-copy {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: var(--nf-space-2);
+}
+
+.relic-card .game-tile-meta {
+  margin-bottom: auto;
+}
+
+.relic-card .relic-row,
 .journey-list p,
 .empty-copy {
   color: var(--nf-color-text-muted);
+  font-size: 0.875rem;
   line-height: 1.5;
 }
 
-.status {
-  width: fit-content;
-  padding: 0.35rem 0.6rem;
-  border-radius: var(--nf-radius-pill);
-  background: var(--nf-color-surface-muted);
-  color: var(--nf-color-text-muted);
-  font-size: 0.75rem;
-  font-weight: 800;
+.set-art {
+  --game-art-size: clamp(2rem, 5vw, 3.5rem);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--nf-space-2);
+  min-height: 7rem;
+  width: 100%;
+  padding: var(--nf-space-2);
+  background: linear-gradient(145deg, var(--nf-color-primary-soft), var(--nf-color-surface-muted));
+  border-radius: var(--nf-radius-sm);
 }
 
-.status--unlocked {
-  background: var(--nf-color-primary-soft);
-  color: var(--nf-color-success);
+.completed-set,
+.set-member {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--nf-space-3);
+  overflow-wrap: anywhere;
+}
+
+.completed-set {
+  --game-art-size: 2.75rem;
+  width: 100%;
+  padding: var(--nf-space-3);
+  margin-top: var(--nf-space-4);
+  border: 1px solid var(--nf-color-border);
+  border-radius: var(--nf-radius-md);
+  background: var(--nf-color-surface-raised);
+  text-align: left;
+  color: var(--nf-color-text);
+  cursor: pointer;
+}
+
+.completed-set:hover,
+.completed-set:focus-visible {
+  border-color: var(--nf-color-primary);
+}
+
+.completed-set strong {
+  display: block;
+  margin-bottom: var(--nf-space-1);
+}
+
+.completed-set > span:last-child {
+  color: var(--nf-color-primary);
+  font-size: 1.5rem;
+}
+
+.relic-details {
+  display: grid;
+  gap: var(--nf-space-3);
+  line-height: 1.5;
+}
+
+.relic-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--nf-space-2);
+  overflow-wrap: anywhere;
+}
+
+.relic-row button {
+  flex: auto;
 }
 
 progress {
   width: 100%;
-  height: 0.6rem;
-  accent-color: var(--nf-color-primary);
+  height: 0.45rem;
+  accent-color: var(--nf-color-progress);
 }
 
 .journey-list {
@@ -222,6 +399,10 @@ progress {
   padding: var(--nf-space-4);
   border: 1px solid var(--nf-color-border);
   border-radius: var(--nf-radius-md);
+}
+
+.journey-list progress {
+  margin: var(--nf-space-3) 0;
 }
 
 .journey-list ul {
@@ -241,12 +422,6 @@ progress {
   font-weight: 750;
 }
 
-@media (max-width: 68rem) {
-  .card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 44rem) {
   .game-panel {
     padding: var(--nf-space-4);
@@ -256,9 +431,11 @@ progress {
     align-items: stretch;
     flex-direction: column;
   }
+}
 
-  .card-grid {
-    grid-template-columns: 1fr;
+@media (max-width: 32rem) {
+  .relic-shelf {
+    --min-width: 8rem;
   }
 }
 </style>

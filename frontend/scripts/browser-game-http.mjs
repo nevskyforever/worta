@@ -78,11 +78,15 @@ try {
     assert.equal(await accountPanel.locator('[data-testid="cloud-game-experience"]').textContent(),formatted.experience)
     assert.equal(await accountPanel.locator('[data-testid="cloud-game-level"]').textContent(),String(account.level))
     const items=accountPanel.locator('[data-testid="cloud-game-inventory"]')
-    assert.equal(await items.locator('button').count(),0)
+    assert.equal(await items.locator('button:not(.item-category, .item-details)').count(),0)
     for(const item of account.inventory){
-      await items.locator('select').selectOption(item.category)
-      const card=items.locator('.item-card').filter({hasText:item.item_id})
+      await items.locator(`.item-category[value=${JSON.stringify(item.category)}]`).click()
+      const card=items.locator(`.item-details[value=${JSON.stringify(item.item_id)}]`)
       assert.equal(await card.count(),1);assert.equal(await card.locator('.count-badge').textContent(),`×${item.count}`)
+      await card.click()
+      const details=items.locator('.game-detail')
+      assert.equal(await details.locator('button:not(.game-detail-close), input').count(),0)
+      await details.locator('.game-detail-close').click()
     }
     const state=expected.projections[JSON.stringify([fixture.project,null])]
     assert.equal(await panel.locator('[data-testid="cloud-game-completion"]').textContent(),state.completion_claimed?'☑':'☐')

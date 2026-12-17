@@ -1,0 +1,27 @@
+import { createPinia } from 'pinia'
+import { describe, expect, it } from 'vitest'
+
+import { useLocaleStore } from '@/stores/locale'
+import { bundledLanguages, bundledLocale } from './bundledContent'
+import { awardLabels } from '@/components/game/gameArt'
+
+describe('Game showcase translations', () => {
+  it.each(bundledLanguages())('loads the game catalog and preserves dynamic values in $code', async ({ code }) => {
+    const locale = useLocaleStore(createPinia())
+    locale.language = code
+    locale.messages = await bundledLocale(code)
+    for (const key of Object.values(awardLabels)) {
+      const label = locale.messages[key]
+      expect(label, key).toBeTruthy()
+      if (code === 'ru') expect(label).toBe(key)
+      else expect(label).not.toMatch(/[а-яё]/iu)
+      expect(label?.match(/\{\w+\}/g)).toEqual(key.match(/\{\w+\}/g))
+    }
+
+    expect(locale.translate('Сменить специализацию можно раз в {days} дн. Мастерство сохранится.', { days: 14 })).toContain('14')
+    expect(locale.translate('Повторная активация через {hours} ч после использования.', { hours: 24 })).toContain('24')
+    for (const key of ['После улучшения', 'Наборы', 'Рукописи', 'В корзине', 'Корзина пуста.', 'Значок награды', 'Подарок', 'Чтение', 'Кубок']) {
+      if (code !== 'ru') expect(locale.translate(key)).not.toBe(key)
+    }
+  })
+})

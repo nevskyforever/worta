@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 
 import { useLocaleStore } from '@/stores/locale'
-import AnimatedNumber from '@/components/ui/AnimatedNumber.vue'
-import type { BankState, GameBuffs, GameProfile, StreakFreezesState } from '@/types/game'
+import type { BankState, GameBuff, GameBuffs, GameProfile, SpecializationsState, StreakFreezesState } from '@/types/game'
+import CharacterQuickStats from './CharacterQuickStats.vue'
+import GameArt from './GameArt.vue'
+import GameDetailDialog from './GameDetailDialog.vue'
+import { gameLabel, itemIcon, specializationIcon } from './gameArt'
+import { openGameTab } from './gameTab'
 
 const props = defineProps<{
   profile: Pick<GameProfile, 'level' | 'experience' | 'next_level_experience' | 'coins' | 'health' |
@@ -14,6 +18,7 @@ const props = defineProps<{
   cloud?: boolean
   bank?: BankState
   buffs?: GameBuffs
+  specializations?: SpecializationsState
   streakFreezes: Omit<StreakFreezesState, 'date'>
   busy: boolean
 }>()
@@ -25,16 +30,12 @@ const emit = defineEmits<{
 
 const locale = useLocaleStore()
 const t = locale.translate
-
-const levelProgress = computed(() => {
-  if (props.profile.next_level_experience === null) return 100
-  if (props.profile.next_level_experience <= 0) return 0
-  return Math.min(100, (props.profile.experience / props.profile.next_level_experience) * 100)
-})
-
-const pendingBonuses = computed(() =>
-  Object.entries(props.profile.pending_bonuses).filter(([, value]) => value > 0),
-)
+const navigate = inject(openGameTab, null)
+const specialization = computed(() => props.specializations?.items.find((item) => item.selected))
+const showSpecialization = ref(false)
+const showTotals = ref(false)
+const selectedBuff = shallowRef<GameBuff | null>(null)
+const selectedBonusKey = ref<string | null>(null)
 const freezeTarget = ref('global')
 const clock = ref(Date.now())
 let clockTimer: ReturnType<typeof setInterval> | undefined
@@ -55,6 +56,15 @@ const activeBuffs = computed(() => ({
   positive: (props.buffs?.positive ?? []).filter((buff) => (remainingSeconds(buff) ?? 1) > 0),
   negative: (props.buffs?.negative ?? []).filter((buff) => (remainingSeconds(buff) ?? 1) > 0),
 }))
+const groups = [
+  { kind: 'positive', title: 'Активные усиления', empty: 'Сейчас активных усилений нет.' },
+  { kind: 'negative', title: 'Активные ограничения', empty: 'Сейчас активных ограничений нет.' },
+] as const
+
+watch(activeBuffs, ({ positive, negative }) => {
+  const buff = selectedBuff.value
+  if (buff && !positive.includes(buff) && !negative.includes(buff)) selectedBuff.value = null
+})
 
 const selectedFreezeProject = computed(() =>
   props.streakFreezes.projects.find((project) => project.project_id === freezeTarget.value),
@@ -86,14 +96,51 @@ const buffSummaries = computed<BuffSummary[]>(() => {
   ])
 })
 
-function bonusName(key: string): string {
-  const names: Record<string, string> = {
-    writing: 'Запись текста',
-    session: 'Писательская сессия',
-    challenge: 'Испытание',
-    manuscript: 'Рубеж рукописи',
+const bonusSources: Record<string, [string, string, string?]> = {
+  writing: ['Запись текста', 'inspiration', 'Бонус к следующей записи: +{0}%.'],
+  session: ['Писательская сессия', 'ink', 'Бонус следующей успешной сессии: +{0}%'],
+  challenge: ['Испытание', 'lightning'],
+  manuscript: ['Рубеж рукописи', 'compass', 'Бонус следующих рубежей рукописи: +{0}%'],
+}
+const pendingBonuses = computed(() => {
+  const bonuses = Object.entries(props.profile.pending_bonuses)
+    .filter(([, value]) => value > 0)
+    .map(([key, value]) => {
+      const [title, icon, description] = bonusSources[key] ?? [key, 'unknown']
+      const percent = locale.formatNumber(value * 100)
+      const text = '+' + percent + '%'
+      return {
+        key, title: t(title), icon, text,
+        detail: description ? t(description, { 0: percent })
+          : key === 'challenge' && value === 0.25 ? t('+25% к следующему испытанию.') : text,
+      }
+    })
+  for (const spec of props.specializations?.items ?? []) {
+    if (spec.ability.pending) bonuses.push({
+      key: 'spec-' + spec.key, title: gameLabel(t(spec.ability.name)),
+      icon: specializationIcon(spec.name), text: gameLabel(t(spec.name)), detail: t(spec.ability.description),
+    })
   }
-  return t(names[key] ?? key)
+  return bonuses
+})
+const selectedBonus = computed(() => pendingBonuses.value.find((row) => row.key === selectedBonusKey.value))
+watch(selectedBonus, (row) => { if (!row) selectedBonusKey.value = null })
+
+function buffIcon(buff: GameBuff): string {
+  const icon = itemIcon(gameLabel(buff.source || buff.name))
+  if (icon !== 'unknown') return icon
+  if (buff.name.includes('Супер бустер опыта')) return itemIcon('Часовое зелье просвещения')
+  if (buff.name.includes('Супербустер прибыли')) return itemIcon('Часовое зелье супердоходности')
+  if (buff.target === 'health_recovery') return 'health'
+  if (buff.target === 'coins') return 'coins'
+  if (buff.target === 'inspiration') return 'inspiration'
+  return 'lightning'
+}
+
+function modifier(buff: GameBuff): string {
+  const negative = activeBuffs.value.negative.includes(buff)
+  const amount = Math.abs(buff.value) * Math.max(1, buff.stacks)
+  return (negative ? '−' : '+') + locale.formatNumber(amount, 3) + ' · ' + targetName(buff.target || 'параметр')
 }
 
 function targetName(key: string): string {
@@ -141,76 +188,103 @@ watch(clock, () => {
 
 <template>
   <section class="overview" :aria-label="t('Состояние героя')">
-    <div class="resource-grid">
-      <article class="level-card resource-card">
-        <p>{{ t('Уровень') }}</p>
-        <strong :data-testid="cloud ? 'cloud-game-level' : undefined"><AnimatedNumber :value="profile.level" /></strong>
-        <progress
-          :value="levelProgress"
-          max="100"
-          :aria-label="t('Опыт до следующего уровня')"
-        />
-        <small v-if="profile.next_level_experience !== null">
-          <span :data-testid="cloud ? 'cloud-game-experience' : undefined">{{ locale.formatNumber(profile.experience, 0) }}</span> /
-          {{ locale.formatNumber(profile.next_level_experience, 0) }} {{ t('опыта') }}
-        </small>
-        <small v-else>{{ t('Максимальный уровень') }}</small>
-      </article>
+    <header class="overview-heading">
+      <h2>{{ t('Параметры персонажа') }}</h2>
+      <button
+        v-if="specialization"
+        type="button"
+        class="detail-link"
+        aria-haspopup="dialog"
+        @click="showSpecialization = true"
+      >
+        <GameArt :icon="specializationIcon(specialization.name)" compact />
+        {{ gameLabel(t(specialization.name)) }} · {{ t('Ранг') }} {{ specialization.mastery_rank }}
+      </button>
+    </header>
 
-      <article class="resource-card">
-        <p>{{ t('Монеты') }}</p>
-        <strong :data-testid="cloud ? 'cloud-game-coins' : undefined"><AnimatedNumber :value="profile.coins" /></strong>
-        <small v-if="bank?.credit">
-          {{ t('Кредит') }}: {{ locale.formatNumber(bank.credit.remaining) }}
-        </small>
-        <small v-if="bank?.deposit">
-          {{ t('Вклад') }}: {{ locale.formatNumber(bank.deposit.total) }}
-        </small>
-      </article>
+    <CharacterQuickStats expanded :profile="profile" :bank="bank" :cloud="cloud" />
 
-      <article class="resource-card">
-        <p>{{ t('Здоровье') }}</p>
-        <strong><AnimatedNumber :value="profile.health" /> / <AnimatedNumber :value="profile.max_health" /></strong>
-        <progress
-          :value="profile.health"
-          :max="profile.max_health || 1"
-          :aria-label="t('Запас здоровья')"
-        />
-      </article>
+    <header v-if="buffs || pendingBonuses.length" class="overview-heading">
+      <h2>{{ t('Эффекты') }}</h2>
+      <button
+        v-if="buffSummaries.length"
+        type="button"
+        class="detail-link"
+        aria-haspopup="dialog"
+        @click="showTotals = true"
+      >
+        {{ t('Подробные коэффициенты') }}
+        <span aria-hidden="true">›</span>
+      </button>
+    </header>
 
-      <article class="resource-card">
-        <p>{{ t('Вдохновение') }}</p>
-        <strong>
-          <AnimatedNumber :value="profile.inspiration" /> /
-          <AnimatedNumber :value="profile.max_inspiration" />
-        </strong>
-        <progress
-          :value="profile.inspiration"
-          :max="profile.max_inspiration || 1"
-          :aria-label="t('Запас вдохновения')"
-        />
-      </article>
+    <section v-if="buffSummaries.length" class="buff-summary-grid" :aria-label="t('Сводка эффектов')">
+      <div
+        v-for="summary in buffSummaries"
+        :key="summary.kind + summary.target"
+        class="buff-summary-card"
+        :class="'buff-summary-card--' + summary.kind"
+      >
+        <strong>{{ summary.kind === 'positive' ? '+' : '−' }}{{ locale.formatNumber(summary.value, 3) }}</strong>
+        <span>{{ targetName(summary.target) }}</span>
+      </div>
+    </section>
 
-      <article v-if="profile.writing_session_streak !== undefined" class="resource-card">
-        <p>{{ t('Стрик сессий') }}</p>
-        <strong><AnimatedNumber :value="profile.writing_session_streak" /></strong>
-        <small>
-          {{ t('Щиты') }}: {{ profile.session_streak_shields }} ·
-          {{ t('Медали качества') }}: {{ profile.session_grade_boosts }}
-        </small>
-      </article>
+    <ul v-if="pendingBonuses.length" class="tag-list" :aria-label="t('Ожидающие усиления')">
+      <li v-for="row in pendingBonuses" :key="row.key">
+        <button type="button" class="game-tile effect-card" aria-haspopup="dialog" @click="selectedBonusKey = row.key">
+          <GameArt :icon="row.icon" class="effect-art" />
+          <span class="game-tile-copy">
+            <strong class="game-tile-name">{{ row.title }}</strong>
+            <span class="game-tile-meta">{{ row.text }}</span>
+            <span class="effect-status">{{ t('Ожидает применения') }}</span>
+          </span>
+        </button>
+      </li>
+    </ul>
+
+    <div v-if="buffs" class="buff-columns">
+      <section
+        v-for="group in groups"
+        :key="group.kind"
+        class="buff-panel"
+        :class="'buff-panel--' + group.kind"
+        :aria-label="t(group.title)"
+      >
+        <p v-if="!activeBuffs[group.kind].length" class="empty-copy">{{ t(group.empty) }}</p>
+        <template v-else>
+          <h3>{{ t(group.title) }}</h3>
+          <ul class="buff-list">
+            <li v-for="(buff, index) in activeBuffs[group.kind]" :key="buff.name + ':' + buff.started_at + ':' + index">
+              <button
+                type="button"
+                class="game-tile effect-card"
+                :data-effect-icon="buffIcon(buff)"
+                aria-haspopup="dialog"
+                @click="selectedBuff = buff"
+              >
+                <GameArt :icon="buffIcon(buff)" class="effect-art" />
+                <span class="game-tile-copy">
+                  <strong class="game-tile-name">
+                    {{ gameLabel(t(buff.name)) }}<span v-if="buff.stacks > 1"> ×{{ buff.stacks }}</span>
+                  </strong>
+                  <span class="game-tile-meta">{{ modifier(buff) }}</span>
+                  <span class="effect-status">
+                    <template v-if="remainingLabel(buff)">
+                      {{ t('Осталось') }} <time class="buff-timer">{{ remainingLabel(buff) }}</time>
+                    </template>
+                    <template v-else>{{ t('Бессрочно') }}</template>
+                  </span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </template>
+      </section>
     </div>
 
-    <div v-if="pendingBonuses.length" class="summary-panel">
-      <h2>{{ t('Ожидающие усиления') }}</h2>
-      <ul class="tag-list">
-        <li v-for="[key, value] in pendingBonuses" :key="key">
-          {{ bonusName(key) }} +{{ locale.formatNumber(value * 100) }}%
-        </li>
-      </ul>
-    </div>
-
-    <section class="summary-panel freeze-panel" aria-labelledby="streak-freeze-title">
+    <section class="freeze-panel" aria-labelledby="streak-freeze-title">
+      <GameArt icon="freeze" class="effect-art" />
       <div>
         <h2 id="streak-freeze-title">{{ t('Заморозка стрика') }}</h2>
         <p>
@@ -250,95 +324,184 @@ watch(clock, () => {
       </button>
     </section>
 
-    <section
-      v-if="buffSummaries.length"
-      class="buff-summary-grid"
-      :aria-label="t('Сводка эффектов')"
+    <GameDetailDialog
+      v-if="selectedBuff"
+      :title="gameLabel(t(selectedBuff.name))"
+      :icon="buffIcon(selectedBuff)"
+      @close="selectedBuff = null"
     >
-      <article
-        v-for="summary in buffSummaries"
-        :key="`${summary.kind}:${summary.target}`"
-        class="buff-summary-card"
-        :class="`buff-summary-card--${summary.kind}`"
-      >
-        <strong>{{ summary.kind === 'positive' ? '+' : '−' }}{{ locale.formatNumber(summary.value, 3) }}</strong>
-        <span>{{ t('к параметру') }} {{ targetName(summary.target) }}</span>
-      </article>
-    </section>
-
-    <div v-if="buffs" class="buff-columns">
-      <section class="summary-panel buff-panel">
-        <h2>{{ t('Активные усиления') }}</h2>
-        <p v-if="activeBuffs.positive.length === 0" class="empty-copy">
-          {{ t('Сейчас активных усилений нет.') }}
+      <div class="detail-content">
+        <strong>{{ modifier(selectedBuff) }}<span v-if="selectedBuff.stacks > 1"> · ×{{ selectedBuff.stacks }}</span></strong>
+        <p v-if="selectedBuff.description">{{ gameLabel(t(selectedBuff.description)) }}</p>
+        <p v-if="selectedBuff.source">{{ t('Источник') }} · {{ gameLabel(t(selectedBuff.source)) }}</p>
+        <p v-if="remainingLabel(selectedBuff)">
+          {{ t('Осталось') }} <time class="buff-timer">{{ remainingLabel(selectedBuff) }}</time>
         </p>
-        <ul v-else class="buff-list">
-          <li v-for="(buff, index) in activeBuffs.positive" :key="`${buff.name}:${buff.started_at}:${index}`">
-            <strong>{{ t(buff.name) }}<span v-if="buff.stacks > 1"> ×{{ buff.stacks }}</span></strong>
-            <span>{{ t(buff.description) }}</span>
-            <time v-if="remainingLabel(buff)" class="buff-timer">{{ remainingLabel(buff) }}</time>
-          </li>
-        </ul>
-      </section>
+        <p v-else>{{ t('Бессрочно') }}</p>
+      </div>
+    </GameDetailDialog>
 
-      <section class="summary-panel buff-panel">
-        <h2>{{ t('Активные ограничения') }}</h2>
-        <p v-if="activeBuffs.negative.length === 0" class="empty-copy">
-          {{ t('Сейчас активных ограничений нет.') }}
+    <GameDetailDialog
+      v-if="selectedBonus"
+      :title="selectedBonus.title"
+      :icon="selectedBonus.icon"
+      @close="selectedBonusKey = null"
+    >
+      <div class="detail-content">
+        <strong>{{ selectedBonus.detail }}</strong>
+        <p>{{ t('Ожидает применения') }}</p>
+      </div>
+    </GameDetailDialog>
+
+    <GameDetailDialog
+      v-if="showTotals && buffs"
+      :title="t('Подробные коэффициенты')"
+      icon="lightning"
+      @close="showTotals = false"
+    >
+      <section v-for="group in groups" :key="group.kind" class="detail-content">
+        <h3>{{ t(group.title) }}</h3>
+        <p v-if="!activeBuffs[group.kind].length" class="empty-copy">{{ t(group.empty) }}</p>
+        <p v-for="(buff, i) in activeBuffs[group.kind]" :key="i" class="detail-line">
+          <GameArt :icon="buffIcon(buff)" compact />
+          <span>{{ gameLabel(t(buff.name)) }}<template v-if="buff.stacks > 1"> ×{{ buff.stacks }}</template></span>
+          <strong>{{ modifier(buff) }}</strong>
         </p>
-        <ul v-else class="buff-list">
-          <li v-for="buff in activeBuffs.negative" :key="`${buff.name}:${buff.started_at}`">
-            <strong>{{ t(buff.name) }}<span v-if="buff.stacks > 1"> ×{{ buff.stacks }}</span></strong>
-            <span>{{ t(buff.description) }}</span>
-            <time v-if="remainingLabel(buff)" class="buff-timer">{{ remainingLabel(buff) }}</time>
-          </li>
-        </ul>
       </section>
-    </div>
+    </GameDetailDialog>
+
+    <GameDetailDialog
+      v-if="showSpecialization && specialization"
+      :title="gameLabel(t(specialization.name))"
+      :icon="specializationIcon(specialization.name)"
+      @close="showSpecialization = false"
+    >
+      <div class="detail-content">
+        <strong>{{ t('Ранг мастерства') }} · {{ specialization.mastery_rank }}</strong>
+        <p>{{ t('Пассивный бонус') }} · +{{ locale.formatNumber(specialization.passive_bonus * 100) }}%</p>
+        <strong>{{ gameLabel(t(specialization.ability.name)) }}</strong>
+        <p>{{ t(specialization.ability.description) }}</p>
+        <button v-if="navigate" type="button" class="nf-button" @click="navigate('growth')">{{ t('Развитие') }}</button>
+      </div>
+    </GameDetailDialog>
   </section>
 </template>
 
-<style scoped src="./resource-cards.css"></style>
 <style scoped>
-.overview,
-.buff-columns {
+.overview {
   display: grid;
-  gap: var(--nf-space-4);
+  gap: var(--nf-space-3);
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
 }
-
-.summary-panel {
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-md);
+.overview-heading, .detail-link, .buff-summary-grid, .buff-summary-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nf-space-2);
+}
+.overview-heading {
+  justify-content: space-between;
+  margin-top: var(--nf-space-2);
+}
+h2, h3, p { margin: 0; }
+h2 { font-size: 1.15rem; }
+h3 { font-size: .95rem; }
+.detail-link {
+  padding: .35rem .5rem;
+  border: none;
+  border-radius: var(--nf-radius-sm);
+  color: var(--nf-color-primary);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+  font-size: .88rem;
+}
+.detail-link:hover { background: var(--nf-color-primary-soft); }
+.detail-link:focus-visible { outline: 3px solid var(--nf-color-focus); }
+.detail-link span { font-size: 1.2rem; }
+.buff-summary-card {
+  padding: .35rem .75rem;
+  border-radius: var(--nf-radius-pill);
   background: var(--nf-color-surface);
-  box-shadow: var(--nf-shadow-card);
+  border: 1px solid var(--nf-color-border);
+  font-size: .85rem;
 }
+.buff-summary-card--positive strong, .buff-panel--positive .effect-status {
+  color: color-mix(in srgb, var(--nf-color-success) 60%, var(--nf-color-text));
+}
+.buff-summary-card--negative strong, .buff-panel--negative .effect-status {
+  color: color-mix(in srgb, var(--nf-color-danger) 65%, var(--nf-color-text));
+}
+.buff-columns, .buff-panel, .tag-list, .buff-list, .detail-content {
+  display: grid;
+  gap: var(--nf-space-2);
+}
+.tag-list, .buff-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.buff-list {
+  max-height: 20rem;
+  overflow-y: auto;
+  padding: .25rem;
+  margin: -.25rem;
+}
+.effect-card.game-tile {
+  width: 100%;
+  height: 100%;
+  flex-direction: row;
+  align-items: center;
+  text-align: left;
+  gap: var(--nf-space-2);
+}
+.effect-art {
+  --game-art-size: 3.75rem;
+  flex: 0 0 4.75rem;
+  width: 4.75rem;
+}
+.effect-card .game-tile-copy { min-width: 0; overflow-wrap: anywhere; }
+.effect-status, .empty-copy {
+  font-size: .85rem;
+  color: var(--nf-color-text-muted);
+}
+.effect-status { font-weight: 650; }
+.buff-timer { font-variant-numeric: tabular-nums; }
+.detail-content { line-height: 1.45; overflow-wrap: anywhere; }
+.detail-content + .detail-content { margin-top: var(--nf-space-4); }
+.detail-line {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  align-items: center;
+  gap: var(--nf-space-2);
+  font-size: .9rem;
+}
+.detail-line strong { text-align: right; }
 
 .freeze-panel {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(12rem, auto) auto;
-  gap: var(--nf-space-4);
-  align-items: end;
+  grid-template-columns: auto minmax(0, 1fr) minmax(10rem, 13rem) auto;
+  gap: var(--nf-space-3);
+  align-items: center;
+  padding: var(--nf-space-3);
+  background: var(--nf-color-surface);
+  border: 1px solid var(--nf-color-border);
+  border-radius: var(--nf-radius-md);
 }
-
-.freeze-panel p {
-  margin: 0;
+.freeze-panel p, .freeze-panel label {
   color: var(--nf-color-text-muted);
-  line-height: 1.5;
+  font-size: .85rem;
+  line-height: 1.45;
 }
-
-.freeze-panel label {
-  display: grid;
-  gap: var(--nf-space-1);
-  color: var(--nf-color-text-muted);
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-
+.freeze-panel label { display: grid; min-width: 0; gap: var(--nf-space-1); }
 .freeze-target-select {
-  box-sizing: border-box;
-  width: 13rem;
+  width: 100%;
+  min-width: 0;
   height: 2.75rem;
-  padding: 0.6rem 0.7rem;
+  padding: .6rem .7rem;
   border: 1px solid var(--nf-color-border);
   border-radius: var(--nf-radius-sm);
   background: var(--nf-color-surface-raised);
@@ -346,155 +509,13 @@ watch(clock, () => {
   font: inherit;
   font-weight: 700;
 }
-
-.freeze-panel > .nf-button {
-  width: 13rem;
-  height: 2.75rem;
+.freeze-panel > .nf-button { align-self: end; min-height: 2.75rem; }
+@container (max-width: 55rem) {
+  .freeze-panel { grid-template-columns: auto minmax(0, 1fr); }
+  .freeze-panel label, .freeze-panel > .nf-button { grid-column: 1 / -1; }
 }
-
-.empty-copy {
-  margin: 0;
-  color: var(--nf-color-text-muted);
-}
-
-progress {
-  width: 100%;
-  height: 0.55rem;
-  overflow: hidden;
-  border: 0;
-  border-radius: var(--nf-radius-pill);
-  accent-color: var(--nf-color-primary);
-}
-
-.summary-panel {
-  padding: var(--nf-space-5);
-}
-
-.buff-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: var(--nf-space-2);
-}
-
-.buff-summary-card {
-  display: flex;
-  min-height: 3.25rem;
-  gap: var(--nf-space-2);
-  align-items: baseline;
-  padding: var(--nf-space-3);
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-sm);
-  background: var(--nf-color-surface);
-  box-shadow: var(--nf-shadow-card);
-}
-
-.buff-summary-card strong {
-  font-size: 1.05rem;
-  white-space: nowrap;
-}
-
-.buff-summary-card span {
-  color: var(--nf-color-text-muted);
-  font-size: 0.8rem;
-}
-
-.buff-summary-card--positive strong {
-  color: var(--nf-color-success);
-}
-
-.buff-summary-card--negative strong {
-  color: var(--nf-color-danger);
-}
-
-.summary-panel h2 {
-  margin: 0 0 var(--nf-space-3);
-  font-family: var(--nf-font-serif);
-  font-size: 1.2rem;
-}
-
-.tag-list,
-.buff-list {
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-
-.tag-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--nf-space-2);
-}
-
-.tag-list li {
-  padding: 0.4rem 0.7rem;
-  border-radius: var(--nf-radius-pill);
-  background: var(--nf-color-primary-soft);
-  color: var(--nf-color-primary);
-  font-size: 0.875rem;
-  font-weight: 700;
-}
-
-.buff-columns {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.buff-list {
-  display: grid;
-  max-height: 13rem;
-  gap: var(--nf-space-3);
-  overflow-y: auto;
-  padding-right: var(--nf-space-2);
-}
-
-.buff-panel {
-  min-height: 17rem;
-  padding: var(--nf-space-4);
-}
-
-.buff-list li {
-  display: grid;
-  gap: var(--nf-space-1);
-  padding-bottom: var(--nf-space-2);
-  border-bottom: 1px solid var(--nf-color-border);
-}
-
-.buff-list li:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.buff-list span {
-  color: var(--nf-color-text-muted);
-  line-height: 1.45;
-}
-.buff-list .buff-timer { color: var(--nf-color-primary); font-variant-numeric: tabular-nums; font-weight: 750; }
-
-@media (max-width: 75rem) {
-  .resource-grid {
-    grid-template-columns: repeat(3, minmax(10rem, 1fr));
-  }
-}
-
-@media (max-width: 42rem) {
-  .resource-grid,
-  .buff-columns {
-    grid-template-columns: 1fr;
-  }
-
-  .resource-card {
-    min-height: 0;
-  }
-
-  .freeze-panel {
-    grid-template-columns: 1fr;
-  }
-
-  .freeze-panel .nf-button {
-    width: 100%;
-  }
-
-  .freeze-target-select {
-    width: 100%;
-  }
+@container (max-width: 42rem) {
+  .tag-list, .buff-list { grid-template-columns: minmax(0, 1fr); }
+  .effect-art { --game-art-size: 3rem; width: 4rem; flex-basis: 4rem; }
 }
 </style>

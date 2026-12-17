@@ -116,6 +116,8 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
 
 <style scoped>
 .game-panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: var(--nf-space-5);
   border: 1px solid var(--nf-color-border);
   border-radius: var(--nf-radius-lg);
@@ -165,6 +167,76 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
   font-weight: 750;
 }
 
+:deep(.game-showcase) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+
+/* The illustration opens details across the tile. The action stays a separate control. */
+:deep(.growth-preview) {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+:deep(.growth-preview::after) {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--nf-radius-md);
+}
+
+:deep(.growth-preview:focus-visible::after) {
+  outline: 3px solid var(--nf-color-focus);
+}
+
+:deep(.growth-card) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--nf-space-2);
+}
+
+:deep(.growth-card h3) {
+  margin: 0;
+}
+
+:deep(.growth-card .game-tile-badge) {
+  pointer-events: none;
+}
+
+:deep(.growth-card .nf-button) {
+  position: relative;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:deep(.growth-row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nf-space-2);
+}
+
+:deep(.growth-card .growth-row) {
+  margin-top: auto;
+}
+
+:deep(.growth-details) {
+  display: grid;
+  gap: var(--nf-space-3);
+}
+
+:deep(.growth-details p) {
+  margin: 0;
+  line-height: 1.5;
+}
+
 [role='tabpanel']:focus-visible {
   outline: 3px solid var(--nf-color-focus);
   outline-offset: 3px;
@@ -173,6 +245,12 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
 @media (max-width: 44rem) {
   .game-panel {
     padding: var(--nf-space-4);
+  }
+}
+
+@media (max-width: 32rem) {
+  :deep(.game-showcase) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
   }
 }
 </style>

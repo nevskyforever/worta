@@ -17,14 +17,13 @@ import GameOverview from '@/components/game/GameOverview.vue'
 import GrowthPanel from '@/components/game/GrowthPanel.vue'
 import InventoryShopPanel from '@/components/game/InventoryShopPanel.vue'
 import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
-import PurchaseConfirmDialog from '@/components/game/PurchaseConfirmDialog.vue'
 import ShoppingCart, { type CartLine } from '@/components/game/ShoppingCart.vue'
 import WritingSessionPanel from '@/components/game/WritingSessionPanel.vue'
 import StatePanel from '@/components/ui/StatePanel.vue'
 import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
-import { cartCapacity, clampCartCount, reconcileCart } from '@/utils/gameCart'
+import { cartCapacity, clampCartCount, coinShortfall, reconcileCart } from '@/utils/gameCart'
 import { gameResponseMessages } from '@/utils/gameNotifications'
 import type {
   BankProductRequest,
@@ -47,6 +46,7 @@ const bankPreview = ref<GameCommandResponse['result']>(null)
 const inventoryCategory = ref('')
 const lotteryDraws = ref<LotteryDraw[]>([])
 const pendingPurchase = ref<InventoryCommand | null>(null)
+const cart = ref<InstanceType<typeof ShoppingCart> | null>(null)
 const cartLines = ref<CartLine[]>([])
 const pendingCredit = ref<{
   amount: number
@@ -88,7 +88,7 @@ function applyDeveloperState(event: Event): void {
 
 function applyState(nextState: GameState): void {
   state.value = { ...nextState, specializations: { ...nextState.specializations, receivedAtMs: Date.now() } }
-  cartLines.value = reconcileCart(cartLines.value, nextState.inventory)
+  cartLines.value = reconcileCart(cartLines.value, nextState.inventory, nextState.shop)
   notifications.setGameHistory(nextState.notifications)
   scheduleSessionCompletion(nextState)
   scheduleEffectsRefresh(nextState)
@@ -247,6 +247,7 @@ function inventoryCommand(
   }[action]
   if (action === 'buy') {
     pendingPurchase.value = payload
+    void confirmPurchase()
     return
   }
   if (action === 'use' && payload.item_id === 'Лотерейный билет') {
@@ -289,7 +290,7 @@ async function confirmPurchase(): Promise<void> {
   const item = pendingPurchaseItem.value
   if (!payload || !item || !state.value || busy.value) return
   const total = (item.price ?? 0) * payload.count
-  const shortfall = Math.max(0, total - state.value.profile.coins)
+  const shortfall = coinShortfall(total, state.value.profile.coins)
   if (shortfall > 0 && state.value.bank.can_open_credit && item.credit_allowed !== false) {
     busy.value = true
     error.value = ''
@@ -311,23 +312,16 @@ async function confirmPurchase(): Promise<void> {
   await runCommand(() => gameApi.buyItem(payload))
 }
 
-function addPendingPurchaseToCart(): void {
-  const payload = pendingPurchase.value
-  const item = pendingPurchaseItem.value
-  if (payload && item) addToCart(item, payload.count)
-  pendingPurchase.value = null
-}
-
 async function checkoutCart(useCredit: boolean, days: number, approvedCredit = false): Promise<void> {
   if (busy.value || !cartLines.value.length || !state.value) return
-  cartLines.value = reconcileCart(cartLines.value, state.value.inventory)
+  cartLines.value = reconcileCart(cartLines.value, state.value.inventory, state.value.shop)
   if (!cartLines.value.length) return
   busy.value = true
   error.value = ''
   try {
     let currentState = {} as GameState
     const responses: GameCommandResponse[] = []
-    const shortfall = Math.max(0, cartTotal.value - state.value.profile.coins)
+    const shortfall = coinShortfall(cartTotal.value, state.value.profile.coins)
     if (useCredit && shortfall > 0 && !approvedCredit) {
       const preview = await gameApi.previewBankProduct({
         product_type: 'credit', amount: shortfall, days: Math.floor(days),
@@ -368,6 +362,7 @@ async function checkoutCart(useCredit: boolean, days: number, approvedCredit = f
 }
 
 function cancelCreditPreview(): void {
+  pendingPurchase.value = null
   pendingCredit.value = null
 }
 
@@ -390,7 +385,7 @@ async function checkoutPurchaseWithCredit(days: number): Promise<void> {
   error.value = ''
   try {
     const total = (item.price ?? 0) * payload.count
-    const shortfall = Math.max(0, total - state.value.profile.coins)
+    const shortfall = coinShortfall(total, state.value.profile.coins)
     const credit = await gameApi.openBankCredit(shortfall, days)
     const purchase = await gameApi.buyItem(payload)
     pendingPurchase.value = null
@@ -470,14 +465,6 @@ onBeforeUnmount(() => {
     <IonContent :fullscreen="true" class="game-content">
       <main class="game-workspace">
         <LotteryTicketDialog :draws="lotteryDraws" @close="lotteryDraws = []" />
-        <PurchaseConfirmDialog
-          :item="pendingPurchaseItem"
-          :count="pendingPurchase?.count ?? 1"
-          :busy="busy"
-          @confirm="confirmPurchase"
-          @cancel="pendingPurchase = null"
-          @add-to-cart="addPendingPurchaseToCart"
-        />
         <CreditConfirmDialog
           :preview="pendingCredit?.preview ?? null"
           :amount="pendingCredit?.amount ?? 0"
@@ -487,6 +474,8 @@ onBeforeUnmount(() => {
           @cancel="cancelCreditPreview"
         />
         <ShoppingCart
+          ref="cart"
+          :floating="tab !== 'inventory' && tab !== 'shop'"
           :lines="displayedCartLines"
           :coins="state?.profile.coins ?? 0"
           :can-open-credit="state?.bank.can_open_credit ?? false"
@@ -529,6 +518,7 @@ onBeforeUnmount(() => {
             <GameOverview
               v-if="tab === 'overview'"
               :profile="state.profile"
+              :specializations="state.specializations"
               :bank="state.bank"
               :buffs="state.buffs"
               :streak-freezes="state.streak_freezes"
@@ -560,12 +550,15 @@ onBeforeUnmount(() => {
               v-else-if="tab === 'inventory' || tab === 'shop'"
               :inventory="state.inventory"
               :shop="state.shop"
+              :cart-lines="displayedCartLines"
+              :coins="state.profile.coins"
               :busy="busy"
               :view="tab"
               :can-open-credit="state.bank.can_open_credit ?? false"
               :initial-inventory-category="inventoryCategory"
               @buy="(payload) => inventoryCommand('buy', payload)"
               @add-to-cart="addToCart"
+              @open-cart="cart?.open()"
               @sell="(payload) => inventoryCommand('sell', payload)"
               @use="(payload) => inventoryCommand('use', payload)"
               @freeze="openFreezeSelector"
@@ -598,6 +591,7 @@ onBeforeUnmount(() => {
             <AwardsBankPanel
               v-else
               :awards="state.custom_awards"
+              :award-error="error"
               :bank="state.bank"
               :preview="bankPreview"
               :busy="busy"

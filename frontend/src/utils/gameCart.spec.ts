@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { GameInventory, GameItem } from '@/types/game'
-import { cartCapacity, clampCartCount, reconcileCart } from './gameCart'
+import { cartCapacity, clampCartCount, coinShortfall, reconcileCart } from './gameCart'
 
 function item(maximumQuantity: number | null): GameItem {
   return {
@@ -20,6 +20,12 @@ function inventory(count: number): GameInventory {
 }
 
 describe('game cart inventory limits', () => {
+  it('only offers credit for a positive shortfall in tenths of a coin', () => {
+    expect(coinShortfall(0.1 + 0.2, 0.3)).toBe(0)
+    expect(coinShortfall(652.5, 600.1)).toBe(52.4)
+    expect(coinShortfall(435, 500)).toBe(0)
+  })
+
   it('clamps requested quantities to the remaining inventory capacity', () => {
     expect(cartCapacity(item(5), inventory(3))).toBe(2)
     expect(clampCartCount(item(5), inventory(3), 10)).toBe(2)
@@ -33,6 +39,18 @@ describe('game cart inventory limits', () => {
     expect(reconcileCart([{ item: limited, count: 3 }], inventory(4)))
       .toEqual([{ item: limited, count: 1 }])
     expect(reconcileCart([{ item: limited, count: 3 }], inventory(5))).toEqual([])
+  })
+
+  it('updates the displayed price and limit from the latest offer without changing the saved item', () => {
+    const original = { ...item(5), price: 100 }
+    const offer = { ...original, price: 115, maximum_quantity: 3 }
+    const catalog = {
+      categories: [{ key: offer.category, name: offer.category, items: [offer] }],
+      custom_awards: { items: [] },
+    }
+    expect(reconcileCart([{ item: original, count: 3 }], inventory(1), catalog))
+      .toEqual([{ item: offer, count: 2 }])
+    expect(original.price).toBe(100)
   })
 
   it('keeps unlimited items unrestricted', () => {
