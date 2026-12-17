@@ -77,6 +77,18 @@ describe('cloud project detail', () => {
     expect(calculateLocalStatistics(next.project)).toMatchObject(statistics)
   })
 
+  it('shows the earned day only on the qualifying stage when the game base is still empty', () => {
+    const base = { enabled: true, maximum: 0, freezes: 0, history: [] }
+    const games = stages.map(({id}) => ({
+      event: {header: {stage_id: id}}, state: {streak: base},
+      displayStreak: id === 'a' ? {...base, maximum: 1, history: [{day, frozen: false}]} : undefined,
+    })) as unknown as Parameters<typeof projectDetail>[0]['games']
+    const view = projectDetail({...snapshot, games}, false, new Date(2026, 10, 23))
+    expect(view.project.stages[0]).toMatchObject({streak_status: 'Start', streak_length: 1, max_streak: 1})
+    expect(view.project.stages[1]).toMatchObject({streak_status: 'No', streak_length: 0})
+    expect(view.statistics('a')?.metrics).toMatchObject({current_streak: 1, max_streak: 1})
+  })
+
   it('shows verified stage series independently of project and account totals', () => {
     const games = [{
       event: {header: {stage_id: 'a'}},

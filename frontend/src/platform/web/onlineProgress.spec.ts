@@ -51,6 +51,9 @@ it('requires a verified progress append for each writing action and rejects repe
   expect(() => view.verifyGrowth(writing, base, 1, growth)).toThrow()
   expect(() => view.verifyGrowth(writing, base, 2, { ...growth, after:{ ...after, maximum: 99 } })).toThrow()
   expect(() => view.verifyGrowth(writing, base, 2, { ...growth, reward:{ ...growth.reward, coins:'999.000000' } })).toThrow()
-  expect(view.view(h.project_id).games[0]!.history).toHaveLength(2)
+  const owner = view.view(h.project_id).games[0]!
+  expect(owner.displayStreak?.history).toEqual([...owner.state.streak.history, { day: fact.writing_day, frozen: false }])
+  expect(owner.state.streak.history).toHaveLength(1)
+  expect(owner.history).toHaveLength(2)
   await expect(append(writing)).rejects.toThrow()
 })

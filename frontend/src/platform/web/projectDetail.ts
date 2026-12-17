@@ -18,7 +18,7 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
     const parent = id === root.id ? null : root.id
     const game = snapshot.games?.find(value => value.event.header.stage_id === (parent ? id : null))
     const chain = snapshot.progress?.find(value => value.stage_id === (parent ? id : null))
-    const streak = projectStreakView(game?.state.streak, day, webCreated && !chain?.entries.length
+    const streak = projectStreakView(game?.displayStreak ?? game?.state.streak, day, webCreated && !chain?.entries.length
       && stages.every(stage => !stage.progress_entries.length))
     const unit = (data.unit ?? chain?.unit ?? root.unit ?? 'symbols') as Project['unit']
     const goal = Number(data.goal ?? chain?.goal) || null

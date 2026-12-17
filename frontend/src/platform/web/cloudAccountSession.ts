@@ -24,8 +24,8 @@ import { sealWebOrder, sealWebStage } from './webStructure'
 import type { StageEdit } from './stageAuthor'
 import { sealWebMaterial, type MaterialEdit } from './materialAuthor'
 import type { BrowserProjectGame } from './gameApply'
-import type { AccountGameBase, ProjectGameEvent } from '@/cloud/gameCodec'
-import type { ProjectGameState } from '@/cloud/gameProjectTransition'
+import type { AccountGameBase } from '@/cloud/gameCodec'
+import type { OnlineProjectGame } from './onlineProgress'
 import { presentProgress, type BrowserProgressView, type ProgressSettings } from './progressView'
 import type { BrowserProjectMap } from './mapApply'
 import type { PortableDocument } from '@/cloud/documentCodec'
@@ -230,7 +230,7 @@ export class BrowserCloudAccountSession {
   }
 
   /** Online, bounded read-only recovery. No writer capability or ACK is granted. */
-  async readRecoveryProject(projectId: string, signal: AbortSignal): Promise<{ cursor: number; project: NativeLocalProject; notes: NativeLegacyNote[]; stages: ReplayStageView[]; documents: PortableDocument[]; maps: BrowserProjectMap[]; progress: BrowserProgressView[]; accountGame: AccountGameBase | null; games: {event:ProjectGameEvent;state:ProjectGameState;history:ProjectGameEvent[]}[] }> {
+  async readRecoveryProject(projectId: string, signal: AbortSignal): Promise<{ cursor: number; project: NativeLocalProject; notes: NativeLegacyNote[]; stages: ReplayStageView[]; documents: PortableDocument[]; maps: BrowserProjectMap[]; progress: BrowserProgressView[]; accountGame: AccountGameBase | null; games: OnlineProjectGame[] }> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
     const keys = this.keys, bindings = this.bindings, lease = identity && keys?.leaseForAccount(identity.local_account_id)
@@ -262,7 +262,7 @@ export class BrowserCloudAccountSession {
       if (progressChains.some(chain => chain.migration || chain.conflicted)) throw new BrowserCloudReadError('unsupported_history')
       const gameOwners = await storage.authenticateGames(this.auth,bindings,keys)
       const accountGame = gameOwners.find(value=>value.event.header.scope==='account')?.state as AccountGameBase | undefined
-      const games = gameOwners.filter(value => value.event.header.scope === 'project' && value.event.header.project_id === projectId) as (BrowserProjectGame & {event:ProjectGameEvent;state:ProjectGameState;history:ProjectGameEvent[]})[]
+      const games = gameOwners.filter(value => value.event.header.scope === 'project' && value.event.header.project_id === projectId) as (BrowserProjectGame & OnlineProjectGame)[]
       const maps = (await storage.authenticateMaps(this.auth, bindings, keys)).filter(map => map.project_id === projectId)
       const documents = (await storage.authenticateDocuments(this.auth, bindings, keys)).filter(document => document.project_id === projectId)
       const result = await local.withDecryptedSnapshot(scope, source.token, async value => ({

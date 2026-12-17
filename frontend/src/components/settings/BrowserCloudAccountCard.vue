@@ -244,7 +244,8 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
     const last = chain.entries.at(-1)
     total += progressDisplay(progressMicros(last?.new_total ?? chain.base_total), unit, last?.unit ?? unit)
   }
-  const streak = read.games?.find(value => value.event.header.stage_id === null)?.state.streak
+  const owner = read.games?.find(value => value.event.header.stage_id === null)
+  const streak = owner?.displayStreak ?? owner?.state.streak
   const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
   return {
     streak: streakEnabled.value && metadata.streak_enabled && metadata.deadline && (read.game?.state.global_streak.enabled ?? true)

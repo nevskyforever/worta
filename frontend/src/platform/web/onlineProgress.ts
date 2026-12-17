@@ -4,7 +4,7 @@ import type { ProgressEvent } from '@/cloud/progressCodec'
 import { transitionProgress } from '@/cloud/progressTransition'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { gameActionId, transitionGame, type ProjectGameState } from '@/cloud/gameProjectTransition'
-import { priorDayProgress, streakGrowth, type StreakPlan } from './streakGrowth'
+import { localStreakView, priorDayProgress, streakGrowth, type StreakPlan } from './streakGrowth'
 import type { AccountGameBase, AccountGameEvent, ProjectGameEvent, StreakBase } from '@/cloud/gameCodec'
 import type { BrowserProjectProgress } from './progressApply'
 import type { WebStructure } from './webStructure'
@@ -12,6 +12,7 @@ import type { WebStructure } from './webStructure'
 export interface OnlineProjectGame {
   event: ProjectGameEvent
   state: ProjectGameState
+  displayStreak?: StreakBase
   history: ProjectGameEvent[]
 }
 
@@ -75,8 +76,14 @@ export class OnlineProgress {
     const state = transitionGame(event, prior?.state) as ProjectGameState
     const history = prior?.history ?? []
     history.push(event)
-    this.projectGames.set(key, {event, history, state})
-    if (a.kind === 'writing') this.plans.set(h.event_id, { settings: { ...settings }, streak: state.streak, sequence })
+    let displayStreak = prior?.displayStreak
+    if (a.kind === 'writing') {
+      const previous = this.previous.get(a.progress_event_id)
+      if (previous === undefined) reject()
+      displayStreak = localStreakView(displayStreak ?? state.streak, settings, a.fact, previous)
+      this.plans.set(h.event_id, { settings: { ...settings }, streak: state.streak, sequence })
+    }
+    this.projectGames.set(key, { event, history, state, displayStreak })
     this.actions.set(h.event_id, event)
   }
 

@@ -4,13 +4,12 @@ import { computed } from 'vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
-import type { ProjectGameState } from '@/cloud/gameProjectTransition'
-import type { ProjectGameEvent } from '@/cloud/gameCodec'
+import type { OnlineProjectGame } from '@/platform/web/onlineProgress'
 import { progressMicros } from '@/cloud/progressCodec'
-const props=defineProps<{day?: string; value:{event:ProjectGameEvent;state:ProjectGameState;history:ProjectGameEvent[]}}>()
+const props=defineProps<{day?: string; value:OnlineProjectGame}>()
 const locale=useLocaleStore(),t=locale.translate
 const completionLabels: Record<SupportedLanguage,string>={ru:'Награда за завершение получена',en:'Completion reward claimed',es:'Recompensa por finalizar recibida',de:'Abschlussbelohnung erhalten',fr:'Récompense de fin reçue',pt_BR:'Recompensa de conclusão recebida'}
-const streak=computed(()=>props.value.state.streak)
+const streak=computed(()=>props.value.displayStreak ?? props.value.state.streak)
 // Native game_projection::streak_fields; no clock-driven Game mutation on read.
 const status = computed(() => streakView(streak.value, props.day).status)
 const rewards=computed(()=>props.value.history.filter(event=>event.action.kind==='writing'||event.action.kind==='completion'))
