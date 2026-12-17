@@ -1,5 +1,5 @@
 import definitions from '@/cloud/inventoryEffects.json'
-import { writingPerfumes } from '@/cloud/perfumes'
+import { activeWritingPerfumes } from '@/cloud/perfumes'
 import type { AccountGameBase } from '@/cloud/gameCodec'
 import type { GameBuff, GameBuffs } from '@/types/game'
 import { itemPresentation, normalized } from './itemPresentation'
@@ -13,12 +13,13 @@ const effects = new Map(Object.entries(definitions).flatMap(([category, items]) 
 export function inventoryEffects(inventory: AccountGameBase['inventory']): GameBuffs {
   const positive: GameBuff[] = []
   const merged = new Map<string, GameBuff>()
-  const seenPerfumes = new Set<string>()
+  const owned = new Set(inventory.filter(i => i.category === 'Парфюм' && i.count > 0).map(i => i.item_id))
+  const active = new Map(activeWritingPerfumes(key => owned.has(key)).map(item => [item.key, item]))
   for (const { category, item_id, count } of inventory) {
     if (count <= 0) continue
-    const perfume = category === 'Парфюм' && writingPerfumes.get(item_id)
-    if (perfume && !seenPerfumes.has(item_id)) {
-      seenPerfumes.add(item_id)
+    const perfume = category === 'Парфюм' && active.get(item_id)
+    if (perfume) {
+      active.delete(item_id)
       positive.push({
         name: item_id, source: item_id, description: perfume.effect, type: 'positive',
         target: perfume.target, value: perfume.bonus, stacks: 1, stackable: false,

@@ -64,6 +64,8 @@ def test_writing_perfumes_match_desktop_and_web(monkeypatch):
         item = game_data.ITEM_REGISTRY['Парфюм'][row['key']]
         assert isinstance(item, game_data.WritingPerfume)
         assert item.name == row['key']
+        assert re.fullmatch(r"[A-Za-z ’'-]+", item.name)
+        assert item.tier == row['tier']
         assert item.description == row['description']
         assert item.effect == row['effect']
         assert item.target == row['target']
@@ -79,6 +81,11 @@ def test_writing_perfumes_match_desktop_and_web(monkeypatch):
         resale = Decimal(row['price']) * Decimal('0.75')
         assert item.sell_price == float(resale.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP))
 
+    expected = sorted(rows, key=lambda row: (row['price'], row['level']))
+    assert list(game_data.ITEM_REGISTRY['Парфюм']) == [
+        'First Cherry', 'My Dance', 'Marocco&Bejuin', *(row['key'] for row in expected),
+    ]
+
 
 def test_perfume_cards_use_the_current_profile_without_reloading_each_bottle(monkeypatch):
     from nfprogress.core.services.game import _registry_item_payload
@@ -93,4 +100,4 @@ def test_perfume_cards_use_the_current_profile_without_reloading_each_bottle(mon
         card = _registry_item_payload(gamer, 'Парфюм', perfume.name, perfume, include_count=True)
         assert card['price'] == perfume.price_for(gamer)
         assert card['effect'] == perfume.effect
-        assert card['can_buy'] == (perfume.level == 3)
+        assert card['can_buy'] == (perfume.level <= gamer.level and card['price'] <= gamer.coins)

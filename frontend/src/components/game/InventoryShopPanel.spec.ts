@@ -60,6 +60,43 @@ const shop: ShopCatalog = {
 }
 
 describe('InventoryShopPanel', () => {
+  it('counts owned perfumes by tier and updates the stronger-bottle hint after a sale', async () => {
+    const data = structuredClone(inventory)
+    const perfumes = {
+      name: 'Парфюм', key: 'Парфюм',
+      items: ['Paper Dove', 'Wings of Zest', 'Blush Interlude', 'Clockwork Thaw', 'First Cherry'].map(key => ({
+        id: 'Парфюм:' + key, key, name: key, category: 'Парфюм', description: null,
+        sellable: true, buy: true, usable: false, count: 1, maximum_quantity: 1,
+      })),
+    }
+    data.categories.push(perfumes)
+    const wrapper = mount(InventoryShopPanel, {
+      props: { inventory: data, shop, busy: false, view: 'inventory', canOpenCredit: false, initialInventoryCategory: 'Парфюм' },
+      global: { plugins: [createPinia()] },
+    })
+    expect(wrapper.findAll('.perfume-filters small').map(count => count.text())).toEqual(['5', '3', '2', '0'])
+    await wrapper.get('.perfume-filters button[value="niche"]').trigger('click')
+    expect(wrapper.get('.empty-copy').text()).toBe('В этом классе пока нет ароматов.')
+    await wrapper.get('.perfume-filters button[value="budget"]').trigger('click')
+    expect(wrapper.emitted('inventoryCategory')).toBeUndefined()
+    expect(wrapper.findAll('.item-card')).toHaveLength(3)
+    const open = (key: string) => wrapper.get('.item-details[value="' + key + '"]').trigger('click')
+    await open('Wings of Zest')
+    expect(wrapper.find('.perfume-rule strong').exists()).toBe(false)
+    await wrapper.get('[data-action="sell"]').trigger('click')
+    await wrapper.get('[data-action="confirm-sale"]').trigger('click')
+    expect(wrapper.emitted('sell')).toEqual([[{ category: 'Парфюм', item_id: 'Wings of Zest', count: 1 }]])
+    await open('Paper Dove')
+    expect(wrapper.get('.perfume-rule strong').text()).toContain('«Wings of Zest»')
+    const updated = structuredClone(data)
+    updated.categories.at(-1)!.items[1]!.count = 0
+    await wrapper.setProps({ inventory: updated })
+    expect(wrapper.findAll('.perfume-filters small').map(count => count.text())).toEqual(['4', '2', '2', '0'])
+    expect(wrapper.findAll('.item-card')).toHaveLength(2)
+    expect(wrapper.get('.item-meta .perfume-tier').text()).toBe('Бюджет')
+    expect(wrapper.find('.perfume-rule strong').exists()).toBe(false)
+  })
+
   it('shows only owned items, updates after the last item is removed and keeps the shop catalog', async () => {
     const data = structuredClone(inventory)
     data.categories[0]!.items[0]!.count = 0

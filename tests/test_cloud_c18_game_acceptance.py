@@ -208,11 +208,12 @@ def test_writing_perfume_follows_purchase_and_sale_across_devices(cloud_client, 
         assert projections(a) == projections(b)
 
     exchange(a, ia)
-    for operation, total, earned in [('buy', 120, 101), ('sell', 140, 100)]:
-        result = game(tmp_path, a, ia, user, 'inventory', category='Парфюм',
-                      item_id='Ласточкина полночь', count=1, operation=operation)
-        assert result['ok']
-        exchange(a, ia)
+    for operation, total, xp, coins in [('buy', 120, 110, 2.2), ('sell', 140, 100, 2)]:
+        for item in ('Lavender Margins', 'Paper Dove'):
+            result = game(tmp_path, a, ia, user, 'inventory', category='Парфюм',
+                          item_id=item, count=1, operation=operation)
+            assert result['ok']
+            exchange(a, ia)
         previous = game(tmp_path, b, ib, user, 'state')['gamer']
         heads = progress(tmp_path, b, ib, user, 'view')['owners'][0]['tips']
         change = progress(tmp_path, b, ib, user, 'manual', expected=heads, total=total)
@@ -221,8 +222,10 @@ def test_writing_perfume_follows_purchase_and_sale_across_devices(cloud_client, 
         emit_progress(client, tmp_path, token, b, ib, user, amk)
         exchange(b, ib)
         confirmed = game(tmp_path, a, ia, user, 'state')['gamer']
-        assert confirmed['exp'] - previous['exp'] == earned
+        assert confirmed['exp'] - previous['exp'] == xp
+        assert confirmed['coins'] == round(previous['coins'] + coins, 1)
         assert confirmed['cf']['exp']['value'] == 1
+        assert confirmed['cf']['coins']['value'] == 1
 
 
 def test_legacy_bonus_snapshot_retries_and_restores_without_rewards(cloud_client, tmp_path):

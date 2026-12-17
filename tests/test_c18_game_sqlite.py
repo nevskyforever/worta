@@ -28,18 +28,21 @@ def test_python_writing_uses_perfumes_only_for_the_recorded_grant():
     assert _writing_action(gamer, base, progress, 'project') == original
 
     gamer['items'] = {
-        'Парфюм': {'Крылья цедры': 2, 'Розовый пробел': 1, 'Перо из дыма': 0},
-        'Предметы': {'Ласточкина полночь': 1},
+        'Парфюм': {
+            'Paper Dove': 2, 'Wings of Zest': 1, 'Bumblebee Post': 1,
+            'Midnight Cartographer': 1, 'Inkroot Nocturne': 1, 'Silver Smoke Quill': 0,
+        },
+        'Предметы': {'Pomegranate Plot': 1},
     }
     action = _writing_action(gamer, base, progress, 'project')
     assert action == {
-        **original, 'coin_coefficient': '1.010000', 'experience_coefficient': '1.030000',
-        'reward': {'coins': '10.100000', 'experience': '515.000000'},
+        **original, 'coin_coefficient': '1.160000', 'experience_coefficient': '1.880000',
+        'reward': {'coins': '11.600000', 'experience': '940.000000'},
     }
     event = {'event_type': 'ProgressAdded', 'delta_symbols': 100}
     after = DeterministicGameRules().apply({'gamer': gamer}, event, {})['gamer']
-    assert after['coins'] == 11.2  # Rounding the final balance is separate from the grant.
-    assert after['exp'] == 515
+    assert after['coins'] == 12.7  # Rounding the final balance is separate from the grant.
+    assert after['exp'] == 940
     assert after['cf'] == gamer['cf'] == {'coins': 1, 'exp': {'value': 1}}
     assert after['items'] == gamer['items']
 

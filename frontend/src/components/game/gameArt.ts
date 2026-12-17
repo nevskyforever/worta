@@ -117,8 +117,8 @@ const itemMap = new Map<string,string>([
   ['Банковский жетон','bank'], ['Знак коллекционера','collector'],
 ])
 itemKeys.forEach((key,i) => itemMap.set(key, itemIcons[i]!))
-// Catalog order follows the two 300px-cell sheets, left to right.
-perfumes.forEach(({ key }, i) => {
+// A bottle keeps its illustration when the shop order changes.
+perfumes.forEach(({ key, sprite: i }) => {
   const [url, index, columns, rows] = i < 16
     ? [perfumeArt, i, 4, 4] as const
     : [perfumeArt2, i - 16, 5, 2] as const

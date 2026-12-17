@@ -1160,6 +1160,7 @@ const CATALOG: &[CatalogItem] = &[
 #[derive(serde::Deserialize)]
 struct WritingPerfume {
     key: String,
+    tier: String,
     description: String,
     effect: String,
     price: f64,
@@ -1174,10 +1175,21 @@ static PERFUMES: std::sync::LazyLock<Vec<WritingPerfume>> = std::sync::LazyLock:
         .expect("invalid bundled perfume catalog")
 });
 
+fn active_writing_perfumes(owned: impl Fn(&str) -> bool) -> impl Iterator<Item = &'static WritingPerfume> {
+    let mut winners = std::collections::BTreeMap::new();
+    for item in PERFUMES.iter().filter(|item| owned(&item.key)) {
+        let group = (item.tier.as_str(), item.target.as_str());
+        let winner = winners.entry(group).or_insert(item);
+        if item.bonus > winner.bonus {
+            *winner = item;
+        }
+    }
+    winners.into_values()
+}
+
 pub(crate) fn perfume_bonus(key: &str, owned: impl Fn(&str) -> bool) -> f64 {
-    let hundredths: i64 = PERFUMES
-        .iter()
-        .filter(|item| item.target == key && owned(&item.key))
+    let hundredths: i64 = active_writing_perfumes(owned)
+        .filter(|item| item.target == key)
         .map(|item| (item.bonus * 100.0).round() as i64)
         .sum();
     hundredths as f64 / 100.0
@@ -2123,6 +2135,9 @@ fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) 
         }
     }
 
+    let perfumes: Vec<_> = active_writing_perfumes(|name| item_count(gamer, "Парфюм", name) > 0)
+        .map(|item| item.key.as_str())
+        .collect();
     if let Some(items) = gamer.get("items").and_then(Value::as_object) {
         for (category, values) in items {
             let Some(values) = values.as_object() else {
@@ -2137,6 +2152,9 @@ fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) 
                     continue;
                 }
                 let count = if category == "Парфюм" && PERFUMES.iter().any(|p| p.key == *item_key) {
+                    if !perfumes.contains(&item_key.as_str()) {
+                        continue;
+                    }
                     1
                 } else {
                     count
@@ -2719,7 +2737,7 @@ fn relic_progress(gamer: &Map<String, Value>, definition: &RelicDefinition) -> i
 
 #[test]
 fn game_writing_perfumes_share_catalog_metadata_and_cap_the_full_set() {
-    let gamer = json!({"level":27, "coins":1000000});
+    let gamer = json!({"level":32, "coins":1000000});
     let shop = catalog_state(gamer.as_object().unwrap(), false);
     let products = shop["categories"][2]["items"].as_array().unwrap();
     assert_eq!(products.len(), 3 + 26);
@@ -2736,11 +2754,33 @@ fn game_writing_perfumes_share_catalog_metadata_and_cap_the_full_set() {
         assert_eq!(buff[0].value, item.bonus);
         assert!(!buff[0].stackable);
     }
-    assert_eq!(perfume_bonus("exp", |_| true), 0.25);
-    assert_eq!(perfume_bonus("coins", |_| true), 0.25);
+    assert_eq!(active_writing_perfumes(|_| true).count(), 6);
+    assert_eq!(perfume_bonus("exp", |_| true), 1.70);
+    assert_eq!(perfume_bonus("coins", |_| true), 1.70);
     assert_eq!(perfume_bonus("health_recovery", |_| true), 0.0);
 }
 
+#[test]
+fn game_perfume_tiers_only_show_and_reward_the_best_owned_bottle_per_target() {
+    let mut gamer = json!({"items":{"Парфюм":{
+        "Lavender Margins":2, "Bumblebee Post":1, "Paper Dove":1, "Velvet Backstage":1,
+    }}});
+    for (bonus, active, sold) in [(0.43, "Bumblebee Post", false), (0.40, "Lavender Margins", true)] {
+        if sold {
+            gamer["items"]["Парфюм"].as_object_mut().unwrap().remove("Bumblebee Post");
+        }
+        let profile = gamer.as_object().unwrap();
+        let owned = |name: &str| item_count(profile, "Парфюм", name) > 0;
+        assert_eq!(perfume_bonus("exp", owned), bonus);
+        assert_eq!(perfume_bonus("coins", owned), 0.10);
+        let view = buffs_projection(profile, "2026-12-17T10:00:00", "2026-12-17T10:00:00Z");
+        let shown = view["positive"].as_array().unwrap();
+        assert_eq!(shown.len(), 3);
+        assert!(shown.iter().any(|buff| buff["source"] == active && buff["stacks"] == 1));
+        assert!(shown.iter().any(|buff| buff["source"] == "Velvet Backstage"));
+        assert!(shown.iter().any(|buff| buff["source"] == "Paper Dove"));
+    }
+}
 #[test]
 fn game_web_inventory_effects_match_native_definitions() {
     let web: Value = serde_json::from_str(include_str!("../../src/cloud/inventoryEffects.json")).unwrap();

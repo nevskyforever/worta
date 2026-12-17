@@ -2161,18 +2161,18 @@ mod tests {
             .unwrap()["action"]["base"].clone();
         base["coins"] = json!("10000.000000");
         buy["action"] = json!({"kind":"inventory","operation":"buy","category":"Парфюм",
-            "item_id":"Ласточкина полночь","count":1,"before_count":0,"after_count":1,
-            "unit_price":"2000.000000","coins_delta":"-2000.000000"});
+            "item_id":"Bumblebee Post","count":1,"before_count":0,"after_count":1,
+            "unit_price":"3200.000000","coins_delta":"-3200.000000"});
         let apply = |event: &Value, state: &Value| {
             transition(event, &BTreeMap::from([(parent.clone(), state.clone())]))
         };
         assert_eq!(apply(&buy, &base).unwrap_err(), "game_invalid_rule");
         base["level"] = json!(3);
         assert_eq!(apply(&buy, &base).unwrap_err(), "game_invalid_rule");
-        buy["action"]["unit_price"] = json!("2600.000000");
-        buy["action"]["coins_delta"] = json!("-2600.000000");
+        buy["action"]["unit_price"] = json!("4160.000000");
+        buy["action"]["coins_delta"] = json!("-4160.000000");
         let after = apply(&buy, &base).unwrap();
-        assert_eq!(after["coins"], "7400.000000");
+        assert_eq!(after["coins"], "5840.000000");
         buy["action"]["before_count"] = json!(1);
         buy["action"]["after_count"] = json!(2);
         assert_eq!(apply(&buy, &after).unwrap_err(), "game_invalid_rule");
@@ -2186,20 +2186,20 @@ mod tests {
             .unwrap()["action"]["base"].clone();
         base["level"] = json!(3);
         base["inventory"] = json!([
-            {"category":"Парфюм","item_id":"Крылья цедры","count":1},
-            {"category":"Предметы","item_id":"Ласточкина полночь","count":1}
+            {"category":"Парфюм","item_id":"Paper Dove","count":1},
+            {"category":"Предметы","item_id":"Lavender Margins","count":1}
         ]);
         let parent = credit["header"]["parents"][0].as_str().unwrap().to_string();
         let parents = BTreeMap::from([(parent, base)]);
-        for coefficient in ["1.000000", "1.020000", "1.010000"] {
+        for coefficient in ["1.000000", "1.200000", "1.100000"] {
             writing["action"]["coin_coefficient"] = json!(coefficient);
             let reward = writing_reward(&writing["action"], "native-game-v1").unwrap();
             writing["action"]["reward"] = reward.clone();
             credit["action"]["reward"] = reward;
             let result = transition_with_source(&credit, &parents, Some(&writing));
-            if coefficient == "1.010000" {
+            if coefficient == "1.100000" {
                 let state = result.unwrap();
-                assert_eq!(state["coins"], "260.100000");
+                assert_eq!(state["coins"], "261.000000");
                 assert_eq!(state["experience"], "1000.000000");
             } else {
                 assert_eq!(result.unwrap_err(), "game_invalid_rule");

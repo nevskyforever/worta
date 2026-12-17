@@ -1269,7 +1269,7 @@ mod tests {
                 db, "Парфюм".into(), name.into(), 1, operation,
             )
         };
-        let names = ["Ласточкина полночь", "Крылья цедры"];
+        let names = ["Lavender Margins", "Paper Dove"];
         for name in names {
             trade(&mut db, name, "buy").unwrap();
             assert!(trade(&mut db, name, "buy").is_err());
@@ -1280,11 +1280,11 @@ mod tests {
             trade(&mut db, name, "sell").unwrap();
         }
         // Rebuild from immutable history after selling. Only the intervening
-        // 20 symbols earned 2.1 coins and 101 XP. Resale excludes inflation.
+        // 20 symbols earned 2.2 coins and 110 XP. Resale excludes inflation.
         let head = game_sync::tips(&db, &scope.account_id, "account").unwrap();
         let state = game_sync::rebuild_chain(&db, &scope.account_id, "account", &head[0]).unwrap();
-        assert_eq!(state["coins"], "7527.100000");
-        assert_eq!(state["experience"], "101.000000");
+        assert_eq!(state["coins"], "8077.200000");
+        assert_eq!(state["experience"], "110.000000");
         assert_eq!(state["inventory"], json!([]));
         assert_eq!(state["coin_coefficient"], "1.000000");
         assert_eq!(state["experience_coefficient"], "1.000000");

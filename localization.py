@@ -6673,128 +6673,6 @@ for _language, _intro in {
 
 # The shop translates each pyramid as one string and keeps the three lines
 # when the player opens a card. Entries follow the order of the languages below.
-_PERFUME_STRINGS = {
-    'Ласточкина полночь': (
-        'Midnight of the Swallows', 'Medianoche de golondrinas', 'Schwalbenmitternacht', 'Minuit des hirondelles', 'Meia-noite das andorinhas',
-    ),
-    'Крылья цедры': (
-        'Wings of Zest', 'Alas de cítricos', 'Zitrusflügel', 'Ailes de zeste', 'Asas cítricas',
-    ),
-    'Перо из дыма': (
-        'A Quill of Smoke', 'Pluma de humo', 'Rauchfeder', 'Plume de fumée', 'Pena de fumaça',
-    ),
-    'Час ледохода': (
-        'When the Ice Breaks', 'La hora del deshielo', 'Stunde des Eisgangs', 'L’heure du dégel', 'Hora do degelo',
-    ),
-    'Почта шмелей': (
-        'Bumblebee Post', 'Correo de abejorros', 'Hummelpost', 'Le courrier des bourdons', 'Correio das mamangavas',
-    ),
-    'Абрикосовый бант': (
-        'Apricot Bow', 'Lazo de albaricoque', 'Aprikosenschleife', 'Nœud d’abricot', 'Laço de damasco',
-    ),
-    'Сливы за сценой': (
-        'Backstage Plums', 'Ciruelas entre bastidores', 'Pflaumen hinter der Bühne', 'Prunes en coulisses', 'Ameixas nos bastidores',
-    ),
-    'Пряный переплёт': (
-        'A Binding of Spice', 'Encuadernado en especias', 'Gewürzeinband', 'Reliure aux épices', 'Encadernação de especiarias',
-    ),
-    'Чердак егеря': (
-        'The Ranger’s Attic', 'El desván del guardabosques', 'Unterm Försterdach', 'Le grenier du garde forestier', 'O sótão do guarda-florestal',
-    ),
-    'Полумесяц в бокале': (
-        'Crescent in a Glass', 'Luna creciente en la copa', 'Mondsichel im Glas', 'Lune au fond du verre', 'Lua crescente na taça',
-    ),
-    'Жасмин на мягких лапах': (
-        'Jasmine on Velvet Paws', 'Jazmín de patas suaves', 'Jasmin auf Samtpfoten', 'Jasmin à pas de velours', 'Jasmim de patas macias',
-    ),
-    'Письмо на бамбуке': (
-        'A Letter on Bamboo', 'Carta sobre bambú', 'Brief auf Bambus', 'Lettre sur bambou', 'Carta em bambu',
-    ),
-    'Лаванда на полях': (
-        'Lavender in the Margins', 'Lavanda en los márgenes', 'Lavendel am Seitenrand', 'Lavande en marge', 'Lavanda nas margens',
-    ),
-    'Почерк голубки': (
-        'The Dove’s Handwriting', 'La letra de la paloma', 'Taubenschrift', 'L’écriture de la colombe', 'A letra da pomba',
-    ),
-    'Карнавал лепестков': (
-        'Petal Carnival', 'Carnaval de pétalos', 'Blütenkarneval', 'Carnaval de pétales', 'Carnaval de pétalas',
-    ),
-    'Закат в глине': (
-        'Sunset in Clay', 'Ocaso en arcilla', 'Abendrot in Ton', 'Couchant d’argile', 'Pôr do sol em argila',
-    ),
-    'Компас без севера': (
-        'A Compass Without North', 'Brújula sin norte', 'Kompass ohne Norden', 'Boussole sans nord', 'Bússola sem norte',
-    ),
-    'Табачный курсив': (
-        'Tobacco in Italics', 'Tabaco en cursiva', 'Tabak in Kursivschrift', 'Tabac en italique', 'Tabaco em itálico',
-    ),
-    'Корни чернил': (
-        'Roots of Ink', 'Raíces de tinta', 'Tintenwurzeln', 'Racines d’encre', 'Raízes de tinta',
-    ),
-    'Пальмы после титров': (
-        'Palms After the Credits', 'Palmeras tras los créditos', 'Palmen nach dem Abspann', 'Palmiers après le générique', 'Palmeiras após os créditos',
-    ),
-    'Розовый пробел': (
-        'A Space in Pink', 'Espacio en rosa', 'Rosa Leerzeichen', 'Espace en rose', 'Espaço em rosa',
-    ),
-    'Цветение в кавычках': (
-        'Bloom in Quotes', 'Floración entre comillas', 'Blüte in Anführungszeichen', 'Floraison entre guillemets', 'Floração entre aspas',
-    ),
-    'Сто зёрен сюжета': (
-        'A Hundred Story Seeds', 'Cien semillas de la trama', 'Hundert Samen einer Geschichte', 'Cent graines d’intrigue', 'Cem sementes da trama',
-    ),
-    'Кофе в антракте': (
-        'Intermission Coffee', 'Café en el entreacto', 'Kaffee in der Pause', 'Café à l’entracte', 'Café no intervalo',
-    ),
-    'Волчья сноска': (
-        'The Wolf’s Footnote', 'Nota al pie del lobo', 'Fußnote des Wolfs', 'Le loup en bas de page', 'Rodapé do lobo',
-    ),
-    'Маки в эпилоге': (
-        'Poppies in the Epilogue', 'Amapolas en el epílogo', 'Mohn im Epilog', 'Coquelicots en épilogue', 'Papoulas no epílogo',
-    ),
-    '+0,01 к коэффициенту опыта за текст': (
-        '+0.01 to XP multiplier for writing',
-        '+0,01 al coeficiente de experiencia al escribir',
-        '+0,01 auf den EP-Multiplikator beim Schreiben',
-        '+0,01 au coefficient d’expérience à l’écriture',
-        '+0,01 no coeficiente de experiência ao escrever',
-    ),
-    '+0,01 к коэффициенту монет за текст': (
-        '+0.01 to coin multiplier for writing',
-        '+0,01 al coeficiente de monedas al escribir',
-        '+0,01 auf den Münz-Multiplikator beim Schreiben',
-        '+0,01 au coefficient de pièces à l’écriture',
-        '+0,01 no coeficiente de moedas ao escrever',
-    ),
-    '+0,02 к коэффициенту опыта за текст': (
-        '+0.02 to XP multiplier for writing',
-        '+0,02 al coeficiente de experiencia al escribir',
-        '+0,02 auf den EP-Multiplikator beim Schreiben',
-        '+0,02 au coefficient d’expérience à l’écriture',
-        '+0,02 no coeficiente de experiência ao escrever',
-    ),
-    '+0,02 к коэффициенту монет за текст': (
-        '+0.02 to coin multiplier for writing',
-        '+0,02 al coeficiente de monedas al escribir',
-        '+0,02 auf den Münz-Multiplikator beim Schreiben',
-        '+0,02 au coefficient de pièces à l’écriture',
-        '+0,02 no coeficiente de moedas ao escrever',
-    ),
-    '+0,03 к коэффициенту опыта за текст': (
-        '+0.03 to XP multiplier for writing',
-        '+0,03 al coeficiente de experiencia al escribir',
-        '+0,03 auf den EP-Multiplikator beim Schreiben',
-        '+0,03 au coefficient d’expérience à l’écriture',
-        '+0,03 no coeficiente de experiência ao escrever',
-    ),
-    '+0,03 к коэффициенту монет за текст': (
-        '+0.03 to coin multiplier for writing',
-        '+0,03 al coeficiente de monedas al escribir',
-        '+0,03 auf den Münz-Multiplikator beim Schreiben',
-        '+0,03 au coefficient de pièces à l’écriture',
-        '+0,03 no coeficiente de moedas ao escrever',
-    ),
-}
 _PERFUME_PYRAMIDS = {
     'Верхние ноты — можжевельник, горький лимон.\nСердце — чёрный чай, шафран.\nШлейф — замша, дым костра.': (
         ('juniper, bitter lemon', 'black tea, saffron', 'suede, campfire smoke'),
@@ -6979,6 +6857,22 @@ _PERFUME_PYRAMIDS = {
         ('groselha-vermelha, hastes de capim', 'papoula, rosa-do-campo', 'palha de trigo, almíscar'),
     ),
 }
+_PERFUME_EFFECTS = {
+    '+{0} к коэффициенту опыта за текст': (
+        '+{0} to XP multiplier for writing',
+        '+{0} al coeficiente de experiencia al escribir',
+        '+{0} auf den EP-Multiplikator beim Schreiben',
+        '+{0} au coefficient d’expérience à l’écriture',
+        '+{0} no coeficiente de experiência ao escrever',
+    ),
+    '+{0} к коэффициенту монет за текст': (
+        '+{0} to coin multiplier for writing',
+        '+{0} al coeficiente de monedas al escribir',
+        '+{0} auf den Münz-Multiplikator beim Schreiben',
+        '+{0} au coefficient de pièces à l’écriture',
+        '+{0} no coeficiente de moedas ao escrever',
+    ),
+}
 for _index, (_language, _pyramid) in enumerate((
     ("en", "Top notes — {}.\nHeart — {}.\nBase — {}."),
     ("es", "Salida — {}.\nCorazón — {}.\nFondo — {}."),
@@ -6987,43 +6881,54 @@ for _index, (_language, _pyramid) in enumerate((
     ("pt_BR", "Saída — {}.\nCoração — {}.\nFundo — {}."),
 )):
     TRANSLATION_OVERRIDES[_language].update({
-        key: values[_index] for key, values in _PERFUME_STRINGS.items()
-    })
-    TRANSLATION_OVERRIDES[_language].update({
         key: _pyramid.format(*values[_index]) for key, values in _PERFUME_PYRAMIDS.items()
     })
+    # Vue looks up the complete effect label, including the displayed number.
+    for _effect, _translations in _PERFUME_EFFECTS.items():
+        TRANSLATION_OVERRIDES[_language][_effect] = _translations[_index]
+        for _hundredths in (10, 13, 16, 20, 30, 35, 40, 45, 50, 65, 75, 85, 100):
+            _amount = f"{_hundredths / 100:.2f}"
+            _source_amount = _amount.replace(".", ",")
+            TRANSLATION_OVERRIDES[_language][_effect.format(_source_amount)] = (
+                _translations[_index].format(_amount if _language == "en" else _source_amount)
+            )
 
 
 _PERFUME_HELP = {
     "en": (
-        "The Perfume collection includes 26 fragrances for writing. You can own one bottle of each. "
-        "Each fragrance gives you a bonus while the bottle is in your inventory. Selling it removes that bonus. "
-        "The bonuses add up and apply only when your text grows. The full collection adds 0.25 to the XP multiplier "
-        "and 0.25 to the coin multiplier. Streak rewards stay the same."
+        "Under Perfume, compare 26 new fragrances by tier. You can keep one bottle of each in your inventory. "
+        "Only the strongest XP bonus and the strongest coin bonus in each tier apply. If you sell one of those bottles, "
+        "the next best bonus of the same kind in that tier takes over, if available. Bonuses from different tiers add up. "
+        "Budget adds up to +0.20, Luxury up to +0.50 and Niche up to +1.00, for a maximum of +1.70 per multiplier. "
+        "These bonuses apply only when your text grows. Streak rewards and the effects of the three original fragrances stay the same."
     ),
     "es": (
-        "En Perfume hay 26 fragancias para escribir. Puedes tener un frasco de cada una. "
-        "Cada fragancia te da una bonificación mientras esté en tu inventario. Al venderla, pierdes esa bonificación. "
-        "Las bonificaciones se suman y solo se aplican cuando aumenta la extensión del texto. La colección completa "
-        "añade 0,25 al coeficiente de experiencia y 0,25 al de monedas. Las recompensas por rachas no cambian."
+        "En Perfume puedes comparar 26 fragancias nuevas por gama. Puedes guardar un frasco de cada una en el inventario. "
+        "En cada gama solo cuentan la mayor bonificación de experiencia y la mayor de monedas. Si vendes uno de esos frascos, "
+        "se activa la siguiente mejor bonificación del mismo tipo y gama, si la hay. Las bonificaciones de distintas gamas se suman. "
+        "Económico aporta hasta +0,20, Lujo hasta +0,50 y Nicho hasta +1,00, con un máximo de +1,70 por coeficiente. "
+        "Solo se aplican cuando aumenta la extensión del texto. Las recompensas por rachas y los efectos de las tres fragancias originales no cambian."
     ),
     "de": (
-        "Unter Parfüm findest du 26 Düfte fürs Schreiben. Du kannst von jedem Duft einen Flakon besitzen. "
-        "Jeder Duft wirkt, solange der Flakon im Inventar ist. Beim Verkauf entfällt sein Bonus. "
-        "Die Boni addieren sich und gelten nur, wenn dein Text länger wird. Die komplette Sammlung erhöht "
-        "den EP- und den Münz-Multiplikator um jeweils 0,25. Streak-Belohnungen bleiben gleich."
+        "Unter Parfüm kannst du 26 neue Düfte nach Klasse vergleichen. Du kannst einen Flakon pro Duft im Inventar haben. "
+        "Pro Klasse zählen nur der höchste EP-Bonus und der höchste Münzbonus. Verkaufst du einen dieser Flakons, "
+        "gilt der nächstbeste verfügbare Bonus derselben Art und Klasse. Die Boni verschiedener Klassen addieren sich. "
+        "Budget bringt bis zu +0,20, Luxus bis zu +0,50 und Nische bis zu +1,00, insgesamt also höchstens +1,70 pro Multiplikator. "
+        "Die Boni gelten nur, wenn dein Text länger wird. Streak-Belohnungen und die Effekte der drei bisherigen Düfte bleiben gleich."
     ),
     "fr": (
-        "La rubrique Parfum propose 26 fragrances pour écrire. Vous pouvez posséder un flacon de chaque fragrance. "
-        "Chaque flacon vous donne un bonus tant qu’il reste dans votre inventaire. Si vous le vendez, vous perdez son bonus. "
-        "Les bonus se cumulent et s’appliquent uniquement lorsque votre texte s’allonge. La collection complète "
-        "ajoute 0,25 au coefficient d’expérience et 0,25 à celui des pièces. Les récompenses de série restent inchangées."
+        "Dans Parfum, comparez 26 nouvelles fragrances par gamme. Vous pouvez garder un flacon par parfum. "
+        "Par gamme, seuls le meilleur bonus d’expérience et le meilleur bonus de pièces comptent. "
+        "En cas de vente, le meilleur bonus restant du même type dans cette gamme prend le relais, s’il existe. Les bonus des différentes gammes se cumulent. "
+        "Économique donne jusqu’à +0,20, Luxe jusqu’à +0,50 et Niche jusqu’à +1,00, soit au maximum +1,70 par coefficient. "
+        "Ces bonus s’appliquent uniquement lorsque votre texte s’allonge. Les récompenses de série et les effets des trois parfums d’origine restent inchangés."
     ),
     "pt_BR": (
-        "Em Perfume, há 26 fragrâncias para a escrita. Você pode ter um frasco de cada uma. "
-        "Cada fragrância dá um bônus enquanto o frasco estiver no inventário. Ao vendê-lo, você perde esse bônus. "
-        "Os bônus se somam e só valem quando o texto aumenta de tamanho. A coleção completa acrescenta 0,25 "
-        "ao coeficiente de experiência e 0,25 ao de moedas. As recompensas por sequências continuam iguais."
+        "Em Perfume, compare as 26 novas fragrâncias por categoria. Você pode guardar um frasco de cada uma no inventário. "
+        "Em cada categoria, só valem o maior bônus de experiência e o maior de moedas. Se você vender um desses frascos, "
+        "o próximo maior bônus do mesmo tipo e categoria entra em vigor, se houver. Os bônus de categorias diferentes se somam. "
+        "Econômico dá até +0,20, Luxo até +0,50 e Nicho até +1,00, para um total de até +1,70 por coeficiente. "
+        "Esses bônus só valem quando o texto aumenta de tamanho. As recompensas por sequências e os efeitos das três fragrâncias originais continuam iguais."
     ),
 }
 
@@ -7043,6 +6948,31 @@ for _language, (_title, _open, _use, _refresh) in {
 
 
 _WEB_ACCOUNT_STRINGS = {
+    'Бюджет': ['Budget', 'Económico', 'Budget', 'Économique', 'Econômico'],
+    'Люкс': ['Luxury', 'Lujo', 'Luxus', 'Luxe', 'Luxo'],
+    'Ниша': ['Niche', 'Nicho', 'Nische', 'Niche', 'Nicho'],
+    'Класс парфюма': ['Perfume tier', 'Gama de perfumes', 'Parfümklasse', 'Gamme de parfums', 'Categoria de perfume'],
+    'За текст вы получаете лучший бонус к опыту и лучший к монетам в каждом классе. Бонусы разных классов складываются.': [
+        'Writing earns you the best XP bonus and the best coin bonus in each tier. Bonuses from different tiers add up.',
+        'Al escribir, recibes la mejor bonificación de experiencia y la mejor de monedas de cada gama. Las bonificaciones de distintas gamas se suman.',
+        'Beim Schreiben zählt pro Klasse der höchste Bonus für EP und für Münzen. Die Boni verschiedener Klassen addieren sich.',
+        'Quand vous écrivez, vous obtenez le meilleur bonus d’expérience et le meilleur bonus de pièces de chaque gamme. Les bonus des différentes gammes se cumulent.',
+        'Ao escrever, você recebe o maior bônus de experiência e o maior de moedas de cada categoria. Os bônus de categorias diferentes se somam.',
+    ],
+    'В этом классе уже действует более сильный бонус от «{0}».': [
+        '“{0}” already gives you a stronger bonus in this tier.',
+        '«{0}» ya te da una bonificación mayor en esta gama.',
+        '„{0}“ gibt dir in dieser Klasse bereits einen höheren Bonus.',
+        '« {0} » vous accorde déjà un bonus plus élevé dans cette gamme.',
+        '“{0}” já dá um bônus maior nesta categoria.',
+    ],
+    'В этом классе пока нет ароматов.': [
+        'No fragrances in this tier yet.',
+        'Aún no hay fragancias de esta gama.',
+        'In dieser Klasse gibt es noch keine Düfte.',
+        'Aucun parfum dans cette gamme pour le moment.',
+        'Ainda não há fragrâncias nesta categoria.',
+    ],
     'Загрузка…': ['Loading…', 'Cargando…', 'Wird geladen…', 'Chargement…', 'Carregando…'],
     'Не удалось загрузить приложение.': ['Could not load the app.', 'No se pudo cargar la aplicación.', 'Die App konnte nicht geladen werden.', 'Impossible de charger l’application.', 'Não foi possível carregar o aplicativo.'],
     'Временный бонус предмета.': ['Temporary item bonus.', 'Bonificación temporal de objeto.', 'Vorübergehender Gegenstandsbonus.', 'Bonus temporaire d’objet.', 'Bônus temporário de item.'],

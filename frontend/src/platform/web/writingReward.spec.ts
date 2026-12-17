@@ -16,12 +16,12 @@ it('adds distinct new bottles once without rounding the saved coefficients or re
   state.experience_coefficient = '1.995001'
   state.inventory = [
     { category: 'Парфюм', item_id: 'First Cherry', count: 1 },
-    { category: 'Парфюм', item_id: 'Ласточкина полночь', count: 5 },
-    { category: 'Парфюм', item_id: 'Перо из дыма', count: 1 },
-    { category: 'Предметы', item_id: 'Крылья цедры', count: 1 },
-    { category: 'Парфюм', item_id: 'Крылья цедры', count: 0 },
+    { category: 'Парфюм', item_id: 'Lavender Margins', count: 5 },
+    { category: 'Парфюм', item_id: 'Velvet Backstage', count: 1 },
+    { category: 'Предметы', item_id: 'Paper Dove', count: 1 },
+    { category: 'Парфюм', item_id: 'Paper Dove', count: 0 },
   ]
-  expect(writingCoefficients(state)).toEqual({ coin_coefficient: '1.234567', experience_coefficient: '2.015001' })
+  expect(writingCoefficients(state)).toEqual({ coin_coefficient: '1.234567', experience_coefficient: '2.395001' })
 })
 
 it('derives writing bonuses from the confirmed inventory, matching the Desktop buy/write/sell sequence', async () => {
@@ -36,9 +36,9 @@ it('derives writing bonuses from the confirmed inventory, matching the Desktop b
     const event = inventoryTrade(game, device_id, index, operation)
     game = { head: event.header, state: transitionGame(event, game.state) as AccountGameBase }
   }
-  const names = ['Ласточкина полночь', 'Крылья цедры']
+  const names = ['Lavender Margins', 'Paper Dove']
   for (const name of names) trade(name, 'buy')
-  expect(game.state.coins).toBe('4150.000000')
+  expect(game.state.coins).toBe('5450.000000')
   expect(streakReward(game.state, 2)).toEqual(streakReward(state, 2))
   const plan = await planWriting({
     game, projectId: project_id, kind: 'metadata_only', cursor: 1,
@@ -48,14 +48,14 @@ it('derives writing bonuses from the confirmed inventory, matching the Desktop b
   const source = plan!.actions.at(-1)!
   const credit = plan!.credits[0]!
   expect(source.action).toMatchObject({
-    kind: 'writing', coin_coefficient: '1.010000', experience_coefficient: '1.010000',
-    reward: { coins: '2.100000', experience: '101.000000' },
+    kind: 'writing', coin_coefficient: '1.100000', experience_coefficient: '1.100000',
+    reward: { coins: '2.200000', experience: '110.000000' },
   })
   const forged = structuredClone(source)
   const payment = structuredClone(credit)
   if (forged.action.kind !== 'writing' || payment.action.kind !== 'reward') throw Error('fixture')
   // Both records agree on the inflated reward. Only checking the parent inventory catches it.
-  forged.action.experience_coefficient = '1.020000'
+  forged.action.experience_coefficient = '1.200000'
   forged.action.reward = writingReward(forged.action)
   payment.action.reward = forged.action.reward
   expect(() => transitionGame(payment, game.state, forged)).toThrow('game_invalid_rule')
@@ -63,7 +63,7 @@ it('derives writing bonuses from the confirmed inventory, matching the Desktop b
   game = { head: credit.header, state: plan!.state }
   for (const name of names) trade(name, 'sell')
   expect(game.state).toMatchObject({
-    inventory: [], coins: '7527.100000', experience: '101.000000',
+    inventory: [], coins: '8077.200000', experience: '110.000000',
     coin_coefficient: '1.000000', experience_coefficient: '1.000000',
   })
   expect(writingCoefficients(game.state)).toEqual(writingCoefficients(state))

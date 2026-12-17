@@ -185,31 +185,47 @@ def test_writing_perfumes_only_affect_positive_writing_while_owned(monkeypatch):
 
     gamer.give_symbol_bonus(100)
 
-    # Each bottle contributes once, even in a developer inventory with duplicates.
-    assert gamer.coins == 12.5
-    assert gamer.exp == 625
+    # Budget, luxury and niche give at most 0.20 + 0.50 + 1.00 per target.
+    assert gamer.coins == 27
+    assert gamer.exp == 1350
     assert gamer.get_cf_value('coins') == gamer.get_cf_value('exp') == 1
     assert gamer._writing_coefficient('coins', 0) == 1
     assert gamer._writing_coefficient('exp', -100) == 1
 
     gamer.give_streak_bonus('Go', 'Local', streak_len=2)
-    assert gamer.coins == 32.5
-    assert gamer.exp == 825
+    assert gamer.coins == 47
+    assert gamer.exp == 1550
 
     gamer.items['Парфюм'].clear()
     gamer.inspiration = 0
     gamer.give_symbol_bonus(100)
-    assert gamer.coins == 42.5
-    assert gamer.exp == 1325
+    assert gamer.coins == 57
+    assert gamer.exp == 2050
 
 
 def test_perfume_bonus_does_not_change_the_other_coefficient(monkeypatch):
     gamer = make_gamer(monkeypatch)
-    gamer.items['Парфюм'] = {'Ласточкина полночь': 1, 'Крылья цедры': 0}
+    gamer.items['Парфюм'] = {'Lavender Margins': 1, 'Paper Dove': 0}
     gamer.writing_reward_bonus = 0.25
     gamer.give_symbol_bonus(100)
     assert gamer.coins == 12.5
-    assert gamer.exp == 631.3
+    assert gamer.exp == 687.5
+
+
+def test_selling_the_strongest_perfume_reactivates_the_next_in_its_tier(monkeypatch):
+    gamer = make_gamer(monkeypatch)
+    owned = gamer.items['Парфюм'] = {
+        'Lavender Margins': 1, 'Blush Interlude': 1, 'Paper Dove': 1,
+        'Velvet Backstage': 1, 'Pomegranate Plot': 1, 'Midnight Cartographer': 1,
+        'First Cherry': 1, 'My Dance': 1, 'Marocco&Bejuin': 1,
+    }
+    assert gamer._writing_coefficient('exp', 100) == 2.45
+    assert gamer._writing_coefficient('coins', 100) == 1.10
+    del owned['Blush Interlude']
+    assert gamer._writing_coefficient('exp', 100) == 2.35
+    del owned['Pomegranate Plot']
+    assert gamer._writing_coefficient('exp', 100) == 2.15
+    assert gamer._writing_coefficient('coins', 100) == 1.10
 
 
 def test_creative_surge_spends_inspiration_on_next_text(monkeypatch):
