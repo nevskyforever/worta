@@ -43,8 +43,14 @@ describe('Game help on desktop and web', () => {
     const sync = article(result, 'cloud_game_sync')
     expect(sync.textContent).toContain('+')
     expect(sync.textContent).toContain(labels['Навыки'])
-    expect(article(result, 'cabinet').textContent).toContain(labels['Наборы'])
-    expect(article(result, 'cabinet').textContent).toContain(labels['Рукописи'])
+    const cabinet = article(result, 'cabinet')
+    for (const key of ['Комната', 'Наборы', 'Рукописи']) {
+      expect(cabinet.textContent).toContain(labels[key])
+    }
+    expect(cabinet.textContent).toContain('20:00')
+    expect(cabinet.textContent).toContain('07:00')
+    expect(cabinet.querySelectorAll('li')).toHaveLength(8)
+    expect(Array.from(cabinet.querySelectorAll('p')).some(p => /100\s*%/.test(p.textContent ?? ''))).toBe(true)
     expect(article(result, 'specializations').textContent).toContain(labels['Обзор'])
   })
 })

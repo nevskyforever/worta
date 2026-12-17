@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 
 import { useLocaleStore } from '@/stores/locale'
 import type { CabinetRelic, ManuscriptsState } from '@/types/game'
 import GameArt from './GameArt.vue'
 import GameDetailDialog from './GameDetailDialog.vue'
+import CabinetRoom from './room/CabinetRoom.vue'
+import BookCover from './room/BookCover.vue'
+import { cabinetBooks, manuscriptNamesKey, relicSlots, type CabinetBook } from './room/library'
 
 const props = defineProps<{
   manuscripts: ManuscriptsState
@@ -12,28 +15,33 @@ const props = defineProps<{
 
 const locale = useLocaleStore()
 const t = locale.translate
-type CabinetView = 'relics' | 'sets' | 'journeys'
-const view = ref<CabinetView>('relics')
+type CabinetView = 'room' | 'relics' | 'sets' | 'journeys'
+const view = ref<CabinetView>('room')
 const openedKey = ref<string | null>(null)
-const icons: Record<string, string> = {
-  ink_candle: 'relic-0', plot_map: 'relic-1', turning_quill: 'relic-2', final_lamp: 'relic-3',
-  first_binding: 'relic-4', chapter_shelf: 'relic-5', triple_map: 'relic-6', finished_shelf: 'relic-7',
-}
+const icons = Object.fromEntries(relicSlots.map((key, index) => [key, 'relic-' + index]))
+const names = inject(manuscriptNamesKey, null)
+const showLibrary = ref(false)
+const openBookKey = ref<string | null>(null)
 const relics = computed(() => new Map(props.manuscripts.cabinet.relics.map(relic => [relic.key, relic])))
 const sets = computed(() => props.manuscripts.cabinet.sets.map(collection => ({
   ...collection,
   collected: collection.relics.filter(key => relics.value.get(key)?.unlocked).length,
 })))
 const completed = computed(() => sets.value.filter(collection => collection.unlocked))
-const openedRelic = computed(() => view.value === 'relics' ? relics.value.get(openedKey.value ?? '') : undefined)
+const openedRelic = computed(() => view.value !== 'sets' ? relics.value.get(openedKey.value ?? '') : undefined)
 const openedSet = computed(() => view.value === 'sets' ? sets.value.find(item => item.key === openedKey.value) : undefined)
-const journeys = computed(() => {
-  const milestones = props.manuscripts.milestones.map(item => item.progress).sort((a, b) => a - b)
-  return props.manuscripts.journeys.map(journey => {
-    const reached = Math.max(0, ...journey.received_milestones)
-    return { ...journey, reached, next: milestones.find(progress => progress > reached) }
-  })
-})
+const journeys = computed(() => cabinetBooks(props.manuscripts, names?.value, number =>
+  names ? t('Книга') + ' ' + locale.formatNumber(number) : t('Удалённая рукопись')))
+const openedBook = computed(() => journeys.value.find(item => item.owner_key === openBookKey.value))
+
+function openBook(book: CabinetBook) {
+  openBookKey.value = book.owner_key
+}
+
+function closeBooks() {
+  openBookKey.value = null
+  showLibrary.value = false
+}
 
 function relicName(relic?: CabinetRelic) {
   return relic?.unlocked ? t(relic.name ?? relic.key) : t('Неизвестная реликвия')
@@ -41,6 +49,7 @@ function relicName(relic?: CabinetRelic) {
 
 function switchView(next: CabinetView) {
   openedKey.value = null
+  closeBooks()
   view.value = next
 }
 </script>
@@ -54,20 +63,31 @@ function switchView(next: CabinetView) {
       </div>
       <div class="view-switch" role="tablist" :aria-label="t('Раздел кабинета')">
         <button
-          v-for="item in (['relics', 'sets', 'journeys'] as const)"
+          v-for="item in (['room', 'relics', 'sets', 'journeys'] as const)"
           :key="item"
           type="button"
           role="tab"
+          :data-view="item"
           :aria-selected="view === item"
           :class="{ active: view === item }"
           @click="switchView(item)"
         >
-          {{ t({ relics: 'Реликвии', sets: 'Наборы', journeys: 'Рукописи' }[item]) }}
+          {{ t({ room: 'Комната', relics: 'Реликвии', sets: 'Наборы', journeys: 'Рукописи' }[item]) }}
+          <small v-if="item === 'relics'">{{ manuscripts.cabinet.relics.filter(r => r.unlocked).length }}/{{ relics.size }}</small>
         </button>
       </div>
     </header>
 
-    <template v-if="view === 'relics'">
+    <CabinetRoom
+      v-if="view === 'room'"
+      :relics="relics"
+      :journeys="journeys"
+      @relic="openedKey = $event"
+      @book="openBook"
+      @library="showLibrary = true"
+    />
+
+    <template v-else-if="view === 'relics'">
       <p class="summary">
         {{ t('Открыто') }} · {{ manuscripts.cabinet.relics.filter(item => item.unlocked).length }} / {{ manuscripts.cabinet.relics.length }}
       </p>
@@ -155,7 +175,11 @@ function switchView(next: CabinetView) {
       </p>
       <article v-for="journey in journeys" v-else :key="journey.owner_key">
         <div class="relic-row">
-          <h3>{{ journey.owner_name ?? t('Удалённая рукопись') }}</h3>
+          <h3>
+            <button type="button" class="book-link" aria-haspopup="dialog" @click="openBook(journey)">
+              {{ journey.title }}
+            </button>
+          </h3>
           <strong v-if="journey.next">{{ t('Следующий рубеж') }} · {{ journey.next }}%</strong>
           <strong v-else-if="journey.reached === 100">{{ t('Все рубежи пройдены') }}</strong>
         </div>
@@ -168,6 +192,42 @@ function switchView(next: CabinetView) {
         </ul>
       </article>
     </div>
+
+    <GameDetailDialog v-if="openedBook" :title="openedBook.title" @close="closeBooks">
+      <div class="relic-details">
+        <BookCover :title="openedBook.title" :index="openedBook.cover" />
+        <div class="relic-row">
+          {{ t('Полученные рубежи') }}
+          <strong>{{ openedBook.reached }}%</strong>
+        </div>
+        <progress :value="openedBook.reached" max="100" :aria-label="t('Полученные рубежи')" />
+        <p v-if="openedBook.received_milestones.length">
+          {{ openedBook.received_milestones.map(mark => mark + '%').join(' · ') }}
+        </p>
+        <strong v-if="openedBook.reached === 100">{{ t('Книга в шкафу') }}</strong>
+        <template v-else>
+          <strong v-if="openedBook.next">{{ t('Следующий рубеж') }} · {{ openedBook.next }}%</strong>
+          <p>{{ t('При достижении 100% рукопись появится в шкафу.') }}</p>
+        </template>
+        <button v-if="showLibrary" type="button" class="nf-button nf-button--secondary" @click="openBookKey = null">
+          {{ t('Назад') }}
+        </button>
+      </div>
+    </GameDetailDialog>
+    <GameDetailDialog v-else-if="showLibrary" :title="t('Все рукописи')" @close="closeBooks">
+      <div class="relic-details">
+        <p v-if="!journeys.length">{{ t('Рубежи рукописей появятся после работы над проектами.') }}</p>
+        <button v-for="book in journeys" :key="book.owner_key" type="button" class="book-row" @click="openBook(book)">
+          <BookCover :index="book.cover" :title="book.title" compact />
+          <span>
+            <strong>{{ book.title }}</strong>
+            <span class="game-tile-meta">{{ book.reached === 100 ? t('Книга в шкафу') : t('Полученные рубежи') }} · {{ book.reached }}%</span>
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
+        <p>{{ t('При достижении 100% рукопись появится в шкафу.') }}</p>
+      </div>
+    </GameDetailDialog>
 
     <GameDetailDialog
       v-if="openedRelic"
@@ -225,6 +285,7 @@ function switchView(next: CabinetView) {
 
 .panel-heading {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--nf-space-4);
   align-items: center;
   justify-content: space-between;
@@ -254,16 +315,17 @@ function switchView(next: CabinetView) {
 
 .view-switch {
   display: inline-flex;
+  flex-wrap: wrap;
   max-width: 100%;
   padding: var(--nf-space-1);
   overflow-x: auto;
   border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-pill);
+  border-radius: var(--nf-radius-lg);
   background: var(--nf-color-surface-muted);
 }
 
 .view-switch button {
-  flex: 0 0 auto;
+  flex: auto;
   min-height: 2.4rem;
   padding: 0.45rem 0.75rem;
   border: 0;
@@ -272,6 +334,40 @@ function switchView(next: CabinetView) {
   color: var(--nf-color-text-muted);
   cursor: pointer;
 }
+
+.view-switch small {
+  margin-left: .3rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.book-link {
+  padding: 0;
+  border: none;
+  color: var(--nf-color-primary);
+  cursor: pointer;
+  font: inherit;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.book-row {
+  display: grid;
+  align-items: center;
+  gap: var(--nf-space-3);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: var(--nf-space-3);
+  border: 1px solid var(--nf-color-border);
+  border-radius: var(--nf-radius-md);
+  background: var(--nf-color-surface-muted);
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.book-row:hover { border-color: var(--nf-color-primary); }
+.book-row strong { display: block; }
 
 .view-switch button.active {
   background: var(--nf-color-surface-raised);
@@ -434,6 +530,12 @@ progress {
 }
 
 @media (max-width: 32rem) {
+  .view-switch {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .view-switch button { padding: .4rem; font-size: .86rem; }
+  .view-switch small { display: none; }
   .relic-shelf {
     --min-width: 8rem;
   }

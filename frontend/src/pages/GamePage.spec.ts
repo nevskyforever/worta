@@ -231,6 +231,8 @@ describe('GamePage', () => {
 
     await selectGameTab('Кабинет')
     expect(wrapper.get('#cabinet-title').text()).toBe('Кабинет реликвий')
+    expect(wrapper.find('.cabinet-room').exists()).toBe(true)
+    await wrapper.get('[data-view="relics"]').trigger('click')
     expect(wrapper.get('.relic-card').text()).toContain('Чернильная свеча')
 
     await selectGameTab('Сессии')
