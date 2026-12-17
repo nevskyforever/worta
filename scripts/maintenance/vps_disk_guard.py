@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Read-only preflight and growth check for manual worta VPS deployments."""
+"""Read-only preflight and growth checks for worta deployments."""
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -23,6 +24,32 @@ def snapshot(path: Path) -> dict[str, int]:
         'free_inodes': fs.f_favail,
         'total_inodes': fs.f_files,
     }
+
+
+def hosting_usage(path: Path, device: int) -> dict[str, int]:
+    """Measure only the release host's worta tree, including private upload directories."""
+    root = path.lstat()
+    if not stat.S_ISDIR(root.st_mode) or root.st_dev != device:
+        raise ValueError('invalid hosting directory')
+    seen = {root.st_ino}
+    blocks = root.st_blocks
+
+    def visit(directory: Path) -> None:
+        nonlocal blocks
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if info.st_dev != device:
+                    raise ValueError('hosting directory crosses filesystems')
+                if info.st_ino in seen:
+                    continue
+                seen.add(info.st_ino)
+                blocks += info.st_blocks
+                if stat.S_ISDIR(info.st_mode):
+                    visit(Path(entry.path))
+
+    visit(path)
+    return dict(hosting_root=root.st_ino, hosting_bytes=blocks * 512, hosting_inodes=len(seen))
 
 
 def check_space(now: dict[str, int], peak_bytes: int, peak_inodes: int) -> None:
@@ -50,14 +77,25 @@ def postflight(now: dict[str, int], before: dict[str, int]) -> dict[str, int]:
     used = before['available'] - now['available']
     inodes = before['free_inodes'] - now['free_inodes']
     check_space(now, 0, 0)
+    # A shared filesystem includes other tenants. Always enforce the partition
+    # reserves and report its deltas, but charge only our own deployment tree.
+    extra = {}
+    if 'hosting_root' in now:
+        if now['hosting_root'] != before['hosting_root']:
+            raise ValueError('hosting directory changed since preflight')
+        extra = dict(filesystem_bytes_delta=used, filesystem_inodes_delta=inodes)
+        used = now['hosting_bytes'] - before['hosting_bytes']
+        inodes = now['hosting_inodes'] - before['hosting_inodes']
     if used > before['growth_bytes'] or inodes > before['growth_inodes']:
         raise ValueError(f'growth exceeds budget ({used} bytes, {inodes} inodes)')
-    return dict(now, used_bytes_delta=used, used_inodes_delta=inodes)
+    return dict(now, used_bytes_delta=used, used_inodes_delta=inodes, **extra)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--path', type=Path, default=Path('/'))
+    parser.add_argument('--shared-hosting', action='store_true',
+                        help='measure growth of the hosting directory while checking full disk reserves')
     modes = parser.add_subparsers(dest='mode', required=True)
     before = modes.add_parser('before')
     before.add_argument('--peak-mib', type=int, required=True)
@@ -69,6 +107,10 @@ def main() -> int:
     args = parser.parse_args()
     try:
         now = snapshot(args.path)
+        if args.shared_hosting:
+            if args.path.resolve() == Path('/'):
+                raise ValueError('specify the worta hosting directory')
+            now.update(hosting_usage(args.path, now['device']))
         if args.mode == 'before':
             result = preflight(now, args.peak_mib, args.peak_inodes, args.growth_mib, args.growth_inodes)
         else:

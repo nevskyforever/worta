@@ -61,3 +61,66 @@ def test_cli_round_trip_and_failure_exit_status(monkeypatch, capsys):
     monkeypatch.setattr(sys, 'argv', ['guard', 'after', '--baseline', 'not JSON'])
     assert guard.main() == 1
     assert 'failed' in capsys.readouterr().err
+
+
+def test_shared_hosting_isolates_release_from_other_tenants(tmp_path, monkeypatch, capsys):
+    root = tmp_path / 'worta'
+    (root / 'public_html' / 'app').mkdir(parents=True)
+    shared = dict(device=root.stat().st_dev, fsid=9, total_inodes=167763968,
+                  free_inodes=126007798, available=110397616128)
+    monkeypatch.setattr(guard, 'snapshot', lambda path: shared.copy())
+    command = ['guard', '--path', str(root), '--shared-hosting']
+    monkeypatch.setattr(sys, 'argv', command + ['before', '--peak-mib', '1024', '--peak-inodes', '128',
+                                               '--growth-mib', '896', '--growth-inodes', '64'])
+    assert guard.main() == 0
+    baseline = capsys.readouterr().out.strip()
+    stage = root / '.beta-release'
+    stage.mkdir()
+    (stage / 'installer.exe').write_bytes(b'installer')
+    (stage / 'installer.exe.sig').write_bytes(b'signature')
+    # Reproduce the full-partition deltas observed during beta 3 upload.
+    shared['free_inodes'] -= 123
+    shared['available'] -= 29921280
+    monkeypatch.setattr(sys, 'argv', command + ['after', '--baseline', baseline])
+    assert guard.main() == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['filesystem_inodes_delta'] == 123 and result['used_inodes_delta'] == 3
+    assert result['filesystem_bytes_delta'] == 29921280
+
+    # Growth in worta is still rejected if another tenant frees space.
+    shared['free_inodes'] += 200
+    for index in range(62):
+        (stage / f'part-{index}').touch()
+    assert guard.main() == 1
+    assert '65 inodes' in capsys.readouterr().err
+
+
+def test_hosting_reserves_scope_and_growth_are_enforced():
+    now = capacity() | dict(hosting_root=17, hosting_inodes=78, hosting_bytes=135168)
+    before = guard.preflight(now, 128, 100, 32, 50)
+    for change in (dict(available=guard.RESERVE - 1), dict(free_inodes=999),
+                   dict(hosting_root=22), dict(hosting_bytes=now['hosting_bytes'] + 32 * guard.MIB + 1)):
+        with pytest.raises(ValueError):
+            guard.postflight(now | change, before)
+    with pytest.raises(ValueError, match='invalid preflight'):
+        guard.postflight(capacity(), before)
+    with pytest.raises(ValueError, match='invalid preflight'):
+        guard.postflight(now, guard.preflight(capacity(), 128, 100, 32, 50))
+
+
+def test_hosting_usage_counts_links_once_and_does_not_follow_symlinks(tmp_path):
+    root = tmp_path / 'worta'
+    root.mkdir()
+    payload = root / 'installer'
+    payload.write_bytes(b'archive')
+    (root / 'alias').hardlink_to(payload)
+    (root / 'outside').symlink_to(tmp_path, target_is_directory=True)
+    device = root.stat().st_dev
+    usage = guard.hosting_usage(root, device)
+    assert usage['hosting_inodes'] == 3
+    assert usage['hosting_bytes'] == sum(
+        item.lstat().st_blocks * 512 for item in (root, payload, root / 'outside'))
+    with pytest.raises(ValueError, match='invalid hosting'):
+        guard.hosting_usage(root / 'outside', device)
+    with pytest.raises(ValueError, match='invalid hosting'):
+        guard.hosting_usage(root, device + 1)

@@ -31,7 +31,8 @@ remote() {
     nevskyfore@77.222.62.219 "cd $root && $1"
 }
 guard() {
-  remote "python3 - --path . $1" < scripts/maintenance/vps_disk_guard.py
+  # remote() starts in the worta hosting root, covering both private and public uploads.
+  remote "python3 - --path . --shared-hosting $1" < scripts/maintenance/vps_disk_guard.py
 }
 host() {
   remote "python3 - $release $1" < scripts/desktop_beta_site.py
