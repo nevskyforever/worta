@@ -1,4 +1,6 @@
 import { ApiError } from '@/api/client'
+import { manuscriptNamesKey } from '@/components/game/room/library'
+import { defineComponent, h, inject } from 'vue'
 import { createPinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -182,6 +184,46 @@ it('offers keyboard submission only when unlocked, preserves a failed name, and 
   await flushPromises()
   expect(wrapper.find('[data-testid="cloud-project-create"]').exists()).toBe(false)
   wrapper.unmount()
+})
+
+it('provides verified covers on direct game entry and drops an outdated cover when the reference changes', async () => {
+  const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
+  fixture.status = 'unlocked'
+  const cover = 'data:image/jpeg;base64,/9j/2Q=='
+  const read = {
+    projectId: 'server-project-1',
+    metadata: { name: 'Проект', cover_reference: { blob_id: 'a' } },
+    structure: { stages: [{ header: { entity_id: 's' }, stage: { name: 'Глава' } }] },
+  }
+  const session = Object.assign(new BrowserCloudAccountSession(), {
+    cloudSyncMode: async () => 3,
+    projectPauses: async () => [],
+    readCloudProject: async () => read,
+    readProjectCover: vi.fn().mockResolvedValue(cover),
+  })
+  const reader = defineComponent({
+    emits: ['updated'],
+    setup() {
+      const catalog = inject(manuscriptNamesKey)!
+      return () => {
+        const stage = catalog.value.get('stage:server-project-1:s')
+        return h('span', stage?.coverUrl === cover ? stage.title : 'fallback')
+      }
+    },
+  })
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'game' },
+    global: { plugins: [createPinia()], stubs: { BrowserCloudProjectRead: reader } },
+  })
+  try {
+    await flushPromises()
+    const game = wrapper.getComponent(reader)
+    expect(game.text()).toBe('Проект — Глава')
+    game.vm.$emit('updated', { ...read, metadata: { ...read.metadata, cover_reference: { blob_id: 'b' } } })
+    await flushPromises()
+    expect(game.text()).toBe('fallback')
+    expect(session.readProjectCover).toHaveBeenCalledExactlyOnceWith(read.projectId, read.metadata.cover_reference, expect.any(AbortSignal))
+  } finally { wrapper.unmount() }
 })
 
 it('reports incorrect credentials instead of session expiry when signing in by email', async () => {

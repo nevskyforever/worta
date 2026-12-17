@@ -4,7 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { gameApi } from '@/api/game'
 import { settingsApi } from '@/api/settings'
+import CabinetRoom from '@/components/game/room/CabinetRoom.vue'
+import { getProjectReadRepository } from '@/infrastructure/projects/projectReadRepository'
+import { announceDataChange } from '@/services/dataChanges'
 import { useNotificationsStore } from '@/stores/notifications'
+import { projectFixture } from '@/test/fixtures'
 import { gameStateFixture } from '@/test/gameFixtures'
 import type { SettingsResponse } from '@/types/content'
 
@@ -58,6 +62,40 @@ describe('GamePage', () => {
         },
       }),
     })
+  })
+
+  it('loads a native project cover for named stages and refreshes it only on catalog changes', async () => {
+    const cover = 'data:image/png;base64,AAAA'
+    const project = projectFixture({ id: 'p', cover_image: cover, stages: [projectFixture({ id: 's' })] })
+    const list = vi.spyOn(getProjectReadRepository(), 'listProjects').mockResolvedValue([project])
+    const state = gameStateFixture({
+      manuscripts: {
+        ...gameStateFixture().manuscripts,
+        journeys: [{ owner_key: 'stage:p:s', owner_name: 'Том', received_milestones: [100] }],
+      },
+    })
+    vi.mocked(gameApi.state).mockResolvedValue(state)
+    window.sessionStorage.setItem('nfprogress:game-tab', 'cabinet')
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    const wrapper = mount(GamePage, { global: { plugins: [createPinia()], stubs: { IonIcon: true } } })
+    try {
+      await flushPromises()
+      const book = () => wrapper.getComponent(CabinetRoom).props('journeys')[0]
+      expect(book()).toMatchObject({ title: 'Том', coverUrl: cover })
+      window.dispatchEvent(new CustomEvent('nfprogress:game-state-updated', { detail: structuredClone(state) }))
+      await flushPromises()
+      expect(list).toHaveBeenCalledOnce()
+
+      list.mockResolvedValue([{ ...project, cover_image: null }])
+      announceDataChange('projects')
+      await flushPromises()
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(book()?.coverUrl).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+      list.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('loads real state and applies an authoritative command response without a redundant reload', async () => {
@@ -230,10 +268,12 @@ describe('GamePage', () => {
     expect(wrapper.get('.feature-card').text()).toContain('Ритуалист')
 
     await selectGameTab('Кабинет')
-    expect(wrapper.get('#cabinet-title').text()).toBe('Кабинет реликвий')
+    expect(wrapper.get('#cabinet-title').text()).toBe('Кабинет')
     expect(wrapper.find('.cabinet-room').exists()).toBe(true)
-    await wrapper.get('[data-view="relics"]').trigger('click')
-    expect(wrapper.get('.relic-card').text()).toContain('Чернильная свеча')
+    expect(wrapper.getComponent(CabinetRoom).find('[role="tablist"]').exists()).toBe(false)
+    await wrapper.get('.room-missing button[data-relic="ink_candle"]').trigger('click')
+    expect(wrapper.get('dialog').attributes('aria-label')).toBe('Чернильная свеча')
+    await wrapper.get('.game-detail-close').trigger('click')
 
     await selectGameTab('Сессии')
     expect(wrapper.get('#writing-session-title').text()).toBe('Писательская сессия')
