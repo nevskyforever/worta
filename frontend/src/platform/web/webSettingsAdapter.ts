@@ -84,5 +84,5 @@ export function webSettingsAdapter(session:BrowserCloudAccountSession, unlocked:
     signal.throwIfAborted()
     return report()
   }
-  return {get,update,snapshot,failed,planningDay, get diagnostics() { return session.diagnostics }}
+  return {get,update,snapshot,failed,planningDay, get appearanceScope() { return session.currentIdentity?.local_account_id }, get diagnostics() { return session.diagnostics }}
 }

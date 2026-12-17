@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { provide } from 'vue'
+
 import type { GameProfile } from '@/types/game'
 import CharacterQuickStats from './CharacterQuickStats.vue'
 import GameTabs from './GameTabs.vue'
-import type { GameTab } from './gameTab'
+import { openGameTab, type GameTab } from './gameTab'
 
 const tab = defineModel<GameTab>({ required: true })
+provide(openGameTab, (next) => { tab.value = next })
 defineProps<{
   profile?: Pick<GameProfile, 'level' | 'coins' | 'health' | 'max_health' | 'inspiration' | 'max_inspiration' | 'writing_session_streak'>
   cloud?: boolean

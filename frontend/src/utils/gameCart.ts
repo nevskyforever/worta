@@ -1,8 +1,14 @@
-import type { GameInventory, GameItem } from '@/types/game'
+import type { GameInventory, GameItem, ShopCatalog } from '@/types/game'
 
 export interface CartEntry {
   item: GameItem
   count: number
+}
+
+// Prices and account trades use tenths. A floating-point residue must not
+// trigger a credit offer when the displayed balance covers the order.
+export function coinShortfall(total: number, coins: number): number {
+  return Math.max(0, Math.round((total - coins) * 10) / 10)
 }
 
 export function inventoryItemCount(item: GameItem, inventory: GameInventory): number {
@@ -26,9 +32,12 @@ export function clampCartCount(
   return capacity === null ? normalized : Math.min(normalized, capacity)
 }
 
-export function reconcileCart<T extends CartEntry>(lines: T[], inventory: GameInventory): T[] {
+export function reconcileCart<T extends CartEntry>(lines: T[], inventory: GameInventory, shop?: ShopCatalog): T[] {
   return lines.flatMap((line) => {
-    const count = clampCartCount(line.item, inventory, line.count)
-    return count > 0 ? [{ ...line, count }] : []
+    // Level-dependent prices can change while the cart is open.
+    const item = shop?.categories.find(group => group.key === line.item.category)
+      ?.items.find(offer => offer.key === line.item.key) ?? line.item
+    const count = clampCartCount(item, inventory, line.count)
+    return count > 0 ? [{ ...line, item, count }] : []
   })
 }

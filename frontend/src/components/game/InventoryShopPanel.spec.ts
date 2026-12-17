@@ -95,12 +95,13 @@ describe('InventoryShopPanel', () => {
       global: { plugins: [createPinia()] },
     })
 
-    const category = wrapper.get('.item-toolbar select')
-    expect((category.element as HTMLSelectElement).value).toBe('Награды')
-
-    await category.setValue('Зелья')
+    expect(wrapper.get('.item-category[aria-pressed=true]').text()).toContain('Награды')
+    await wrapper.findAll('.item-category')[1]!.trigger('click')
 
     expect(wrapper.emitted('inventoryCategory')?.[0]).toEqual(['Зелья'])
+    await wrapper.setProps({ view: 'shop' })
+    expect(wrapper.get('.item-category[aria-pressed=true]').text()).toContain('Зелья')
+    expect(wrapper.emitted('inventoryCategory')).toHaveLength(1)
   })
 
   it('uses the explicit usable flag and routes freeze to the streak selector', async () => {
@@ -110,17 +111,23 @@ describe('InventoryShopPanel', () => {
     })
 
     expect(wrapper.findAll('.item-card')).toHaveLength(3)
-    expect(wrapper.get('.item-card').text()).toContain('Использовать')
-    const freezeCard = wrapper.findAll('.item-card')[1]
-    expect(freezeCard?.text()).toContain('Выбрать серию')
-    const permanentCard = wrapper.findAll('.item-card')[2]
-    expect(permanentCard?.text()).not.toContain('Использовать')
-    expect(permanentCard?.text()).toContain('Купить')
-    const freezeButton = freezeCard?.findAll('button').find(
-      (button) => button.text() === 'Выбрать серию',
-    )
-    await freezeButton?.trigger('click')
+    const [ticket, freeze, permanent] = wrapper.findAll('.item-details')
+    expect(ticket!.text()).toContain('Лотерейный билет')
+    expect(ticket!.text()).not.toContain('🎟')
+    await ticket!.trigger('click')
+    expect(wrapper.get('.item-actions button:last-child').text()).toBe('Разыграть')
+    await wrapper.get('.item-actions button:last-child').trigger('click')
+    expect(wrapper.emitted('use')).toEqual([[{ category: 'Предметы', item_id: 'Лотерейный билет', count: 1 }]])
+    await permanent!.trigger('click')
+    expect(wrapper.get('.item-actions').text()).not.toContain('Использовать')
+    expect(wrapper.get('.item-actions').text()).toContain('Купить')
+    await wrapper.get('.game-detail-close').trigger('click')
+    await freeze!.trigger('click')
+    const freezeButton = wrapper.get('.item-actions button:last-child')
+    expect(freezeButton.text()).toBe('Выбрать серию')
+    await freezeButton.trigger('click')
     expect(wrapper.emitted('freeze')).toHaveLength(1)
+    expect(wrapper.find('.game-detail').exists()).toBe(false)
   })
 
   it('adds an item to the cart when Buy is clicked with Shift', async () => {
@@ -131,8 +138,8 @@ describe('InventoryShopPanel', () => {
       global: { plugins: [createPinia()] },
     })
 
-    const buyButton = wrapper.findAll('.item-card')[0]?.find('.nf-button')
-    await buyButton?.trigger('click', { shiftKey: true })
+    await wrapper.get('.item-details').trigger('click')
+    await wrapper.get('.item-actions .nf-button').trigger('click', { shiftKey: true })
 
     expect(wrapper.emitted('addToCart')?.[0]?.[0]).toMatchObject({
       key: 'Лотерейный билет',
@@ -156,15 +163,19 @@ describe('InventoryShopPanel', () => {
       global: { plugins: [createPinia()] },
     })
 
-    const buyButton = wrapper.findAll('.item-card')[0]?.find('.nf-button')
-    expect(buyButton?.attributes('disabled')).toBeUndefined()
-    await buyButton?.trigger('click')
+    await wrapper.get('.item-details').trigger('click')
+    const buyButton = wrapper.get('.item-actions .nf-button')
+    expect(buyButton.attributes('disabled')).toBeUndefined()
+    await buyButton.trigger('click')
+    expect(wrapper.emitted('buy')).toBeUndefined()
+    expect(wrapper.findAll('.game-detail')).toHaveLength(1)
+    await wrapper.get('.purchase-confirm__actions button:last-child').trigger('click')
     expect(wrapper.emitted('buy')?.[0]?.[0]).toMatchObject({
       item_id: 'Лотерейный билет',
     })
   })
 
-  it('disables buying when inventory has reached the item maximum', () => {
+  it('disables buying when inventory has reached the item maximum', async () => {
     const fullInventory: GameInventory = structuredClone(inventory)
     const item = fullInventory.categories[0]!.items[0]!
     item.count = 1
@@ -181,8 +192,8 @@ describe('InventoryShopPanel', () => {
       global: { plugins: [createPinia()] },
     })
 
-    const buyButton = wrapper.findAll('.item-card')[0]?.find('.nf-button')
-    expect(buyButton?.attributes('disabled')).toBeDefined()
+    await wrapper.get('.item-details').trigger('click')
+    expect(wrapper.get('.item-actions .nf-button').attributes('disabled')).toBeDefined()
   })
 })
 
@@ -192,13 +203,125 @@ it('retains selectable authenticated inventory while hiding mutation controls in
     global: { plugins: [createPinia()] },
   })
   expect(wrapper.findAll('.item-card')).toHaveLength(3)
-  expect(wrapper.findAll('button')).toHaveLength(0)
+  await wrapper.get('.item-details').trigger('click')
+  expect(wrapper.get('.item-description').text()).toBe('Лотерея')
+  expect(wrapper.find('.item-actions').exists()).toBe(false)
   expect(wrapper.find('input').exists()).toBe(false)
-  await wrapper.get('select').setValue('Зелья')
+  await wrapper.get('.game-detail-close').trigger('click')
+  await wrapper.findAll('.item-category')[1]!.trigger('click')
   expect(wrapper.findAll('.item-card')).toHaveLength(0)
   expect(wrapper.emitted('buy')).toBeUndefined()
   expect(wrapper.emitted('use')).toBeUndefined()
   await wrapper.setProps({readOnly:false})
-  await wrapper.get('select').setValue('Предметы')
-  expect(wrapper.findAll('button').length).toBeGreaterThan(0)
+  await wrapper.get('.item-category').trigger('click')
+  await wrapper.get('.item-details').trigger('click')
+  expect(wrapper.findAll('.item-actions button').length).toBeGreaterThan(0)
+})
+
+describe('item showcase', () => {
+  const product = {
+    ...inventory.categories[0]!.items[0]!, price: 29, can_buy: true, maximum_quantity: 4, credit_allowed: false,
+  }
+  const catalog = {
+    ...shop,
+    categories: [{
+      key: product.category,
+      name: product.category,
+      items: [product, { ...inventory.categories[0]!.items[1]!, available_for_level: false, level: 3 }],
+    }],
+  }
+
+  it('distinguishes adding one item, viewing the cart, and confirming a quantity', async () => {
+    const wrapper = mount(InventoryShopPanel, {
+      props: { inventory, shop: catalog, view: 'shop', busy: false, coins: 70, canOpenCredit: true },
+      global: { plugins: [createPinia()] },
+    })
+    expect(wrapper.findAll('.item-add')).toHaveLength(1)
+    await wrapper.get('.item-add').trigger('click')
+    expect(wrapper.emitted('addToCart')).toEqual([[product, 1]])
+    expect(wrapper.emitted('buy')).toBeUndefined()
+    await wrapper.setProps({ cartLines: [{ item: product, count: 2 }] })
+    await wrapper.get('.item-add.queued').trigger('click')
+    expect(wrapper.emitted('openCart')).toHaveLength(1)
+    expect(wrapper.emitted('addToCart')).toHaveLength(1)
+    await wrapper.get('.item-details').trigger('click')
+    expect(wrapper.findAll('.game-detail')).toHaveLength(1)
+    const quantity = wrapper.get('input')
+    expect(quantity.attributes('max')).toBe('3')
+    const add = wrapper.get('.purchase-confirm__actions button:nth-child(2)')
+    const buy = wrapper.get('.purchase-confirm__actions button:last-child')
+    expect(add.attributes('disabled')).toBeUndefined()
+    for (const invalid of ['', '0', '1.5', '4']) {
+      await quantity.setValue(invalid)
+      expect(add.attributes('disabled')).toBeDefined()
+      expect(buy.attributes('disabled')).toBeDefined()
+    }
+    await quantity.setValue('3')
+    expect(buy.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.shortfall').text()).toContain('17')
+    await quantity.setValue('2')
+    expect(add.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.purchase-confirm__total').text()).toContain('58')
+    await buy.trigger('click')
+    expect(wrapper.emitted('buy')).toEqual([[{ category: 'Предметы', item_id: product.key, count: 2 }]])
+    expect(wrapper.find('.game-detail').exists()).toBe(false)
+    await wrapper.findAll('.item-details')[1]!.trigger('click')
+    expect(wrapper.get('.item-meta').text()).toContain('Требуемый уровень 3')
+    expect(wrapper.get('.purchase-confirm__actions button:last-child').attributes('disabled')).toBeDefined()
+  })
+
+  it('previews resale, supports going back and only emits the confirmed selection', async () => {
+    const data = structuredClone(inventory)
+    Object.assign(data.categories[0]!.items[1]!, { count: 2, sell_price: 10.5 })
+    const wrapper = mount(InventoryShopPanel, {
+      props: { inventory: data, shop, busy: false, view: 'inventory', canOpenCredit: false },
+      global: { plugins: [createPinia()] },
+    })
+    await wrapper.findAll('.item-details')[1]!.trigger('click')
+    await wrapper.get('.stepper button:last-child').trigger('click')
+    await wrapper.get('.item-actions button:nth-child(2)').trigger('click')
+    expect(wrapper.text()).toContain('21 монет')
+    await wrapper.get('.item-actions button').trigger('click')
+    expect(wrapper.emitted('sell')).toBeUndefined()
+    await wrapper.get('.item-actions button:nth-child(2)').trigger('click')
+    await wrapper.get('.item-actions button:last-child').trigger('click')
+    expect(wrapper.emitted('sell')).toEqual([[{ category: 'Предметы', item_id: 'Заморозка', count: 2 }]])
+  })
+
+  it('preserves unknown names and passes current quantities to custom actions', async () => {
+    const data = structuredClone(inventory)
+    Object.assign(data.categories[0]!.items[0]!, { name: '🎟️ Мой предмет', known: false, count: 2 })
+    const wrapper = mount(InventoryShopPanel, {
+      props: { inventory: data, shop, busy: false, view: 'inventory', canOpenCredit: false },
+      slots: { actions: '<template #actions="{ item, quantity }">{{ item.name }} ×{{ quantity }}</template>' },
+      global: { plugins: [createPinia()] },
+    })
+    expect(wrapper.get('.item-details').text()).toContain('🎟️ Мой предмет')
+    await wrapper.get('.item-details').trigger('click')
+    await wrapper.get('input').setValue('2')
+    expect(wrapper.get('.item-actions').text()).toBe('🎟️ Мой предмет ×2')
+    await wrapper.setProps({ inventory: { categories: [] } })
+    expect(wrapper.find('.game-detail').exists()).toBe(false)
+  })
+
+  it('resolves an earned sign by its original key and displays its confirmed bonus without trade actions', async () => {
+    const key = '⭐️ Знак дисциплины'
+    const sign = {
+      ...product, id: 'Награды:' + key, key, name: key, known: true, category: 'Награды',
+      description: 'Награда за запасной день и заботу о стрике.', effect: null, buy: false, usable: false,
+    }
+    const wrapper = mount(InventoryShopPanel, {
+      props: {
+        inventory: { categories: [{ key: 'Награды', name: 'Награды', items: [sign] }] },
+        shop, busy: false, view: 'inventory', canOpenCredit: false,
+      },
+      global: { plugins: [createPinia()] },
+    })
+    expect(wrapper.get('.game-tile-name').text()).toBe('Знак дисциплины')
+    expect(wrapper.get('.item-details').attributes('value')).toBe(key)
+    await wrapper.get('.item-details').trigger('click')
+    expect(wrapper.get('.item-effect').text()).toContain('восстановлению здоровья')
+    expect(wrapper.get('.item-effect').text()).toContain('+0.025')
+    expect(wrapper.findAll('.item-actions button')).toHaveLength(0)
+  })
 })

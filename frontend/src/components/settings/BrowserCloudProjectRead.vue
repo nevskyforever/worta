@@ -1338,6 +1338,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <BrowserAccountGameRead :hide-streak="!streakEnabled" :day="planningDay" v-if="accountGame" :value="accountGame" :view="showProject ? 'all' : gameTab"
             :inventory-category="preferences?.snapshot.value?.values.inventory_filter" @inventory-category="saveInventoryCategory"
             :skills-writable="skillsWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
+            :award-error="gameWriteFailed ? t('Не удалось сохранить изменения.') : undefined"
             :awards-writable="awardsWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
             :quests-writable="questsWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"
             :bank-writable="bankWritable && gameWritable && !gameWriteFailed && !publishing && !!gameSource?.game"

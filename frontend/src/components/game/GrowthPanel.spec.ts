@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { gameStateFixture } from '@/test/gameFixtures'
 
+import GameDetailDialog from './GameDetailDialog.vue'
 import GrowthPanel from './GrowthPanel.vue'
 
 describe('GrowthPanel', () => {
@@ -50,5 +51,43 @@ describe('GrowthPanel', () => {
     expect(wrapper.text()).toContain('Ритуалист')
     expect(wrapper.text()).toContain('Даёт +25% к награде за успешную писательскую сессию.')
     expect(wrapper.text()).toContain('Сила ритуала')
+    await wrapper.get('.growth-preview').trigger('click')
+    const dialog = wrapper.getComponent(GameDetailDialog)
+    expect(dialog.props('icon')).toBe('spec-1')
+    expect(dialog.get('progress').attributes('max')).toBe('15')
+    expect(dialog.text()).toContain('+30%')
+    await dialog.get('.nf-button').trigger('click')
+    expect(wrapper.emitted('activateSpecialization')).toHaveLength(1)
+    expect(wrapper.findComponent(GameDetailDialog).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('previews skill bonuses, defers writes to the parent and observes new point and read-only state', async () => {
+    const { skills } = gameStateFixture()
+    skills.items = [{ key: 'endurance', name: 'Выносливость', points: 2, target: 'health_recovery', bonus: 0.5 }]
+    const wrapper = mount(GrowthPanel, {
+      props: { inspirationPoints: 0, skills, level: 4, busy: true },
+      global: { plugins: [createPinia()] },
+    })
+    expect(wrapper.get('.skill-plus').attributes('disabled')).toBeDefined()
+    await wrapper.get('.growth-preview').trigger('click')
+    const dialog = wrapper.getComponent(GameDetailDialog)
+    expect(dialog.props('icon')).toBe('skill-2')
+    expect(dialog.text()).toContain('Восстановление здоровья')
+    expect(dialog.text()).toContain('+50%')
+    expect(dialog.text()).toContain('+75%')
+    expect(dialog.get('.skill-invest').attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ busy: false, skills: { ...skills, available_points: 0 } })
+    expect(dialog.get('.skill-invest').attributes('disabled')).toBeDefined()
+    expect(dialog.text()).not.toContain('После улучшения')
+    expect(wrapper.emitted('increaseSkill')).toBeUndefined()
+    await wrapper.setProps({ skills })
+    await dialog.get('.skill-invest').trigger('click')
+    expect(wrapper.emitted('increaseSkill')).toEqual([['endurance']])
+    expect(wrapper.get('.skill-level').text()).toBe('2')
+    expect(wrapper.findComponent(GameDetailDialog).exists()).toBe(false)
+    await wrapper.get('.skill-plus').trigger('click')
+    expect(wrapper.emitted('increaseSkill')).toEqual([['endurance'], ['endurance']])
+    wrapper.unmount()
   })
 })

@@ -6662,22 +6662,22 @@ for _language, (_title, _open, _edit) in {
 _game_sync_help = next(section["content"] for section in HELP_SECTIONS if section["key"] == "cloud_game_sync")
 _desktop_game_help = _game_sync_help.split("<p>", 1)[0] + _game_sync_help.split("</p>", 1)[1]
 for _language, _intro in {
-    "en": "In Web settings you can disable game mode and the global streak. New entries earn no rewards while game mode is off. Both switches must be on for the global streak to grow and missed days to incur penalties. Previous progress is preserved. On the Web, open Game. Once your history is verified, you can view your character and skills. If all devices support saving, you can buy items in the store and sell them from your inventory. When you open Game or a project, the app checks your global streak using the start of your writing day. If you missed a full day after your last streak day, you lose 5 health points per day in the streak. At zero health, one resurrection potion is used automatically if available. Reopening does not cause damage again. The server confirms changes. In Game, open Growth and choose a skill. Each click spends one available point. The buttons are enabled when all registered devices support skill sync. In Inspiration, activate Creative Surge for 30 inspiration points. The next positive entry earns 25% more coins and experience. You can activate it again once the bonus is used. All devices must support this ability to sync it. On the Rewards tab you can create, edit, buy, sell and use your own rewards. Update all connected devices to sync rewards. Open Quests under Development. Select Start to take an available quest or Refuse to return it to the available list. The web app syncs these actions with compatible devices. Automatic quest completion is not yet available on the web.",
-    "es": "En los ajustes web puedes desactivar el modo de juego y la racha global. Sin el modo de juego, las nuevas entradas no dan recompensas. Ambos ajustes deben estar activos para aumentar la racha global y aplicar penalizaciones por días perdidos. Se conserva el progreso anterior. En la web, abre Juego. Tras verificar el historial, puedes consultar tu personaje y sus habilidades. Si todos los dispositivos permiten guardar, puedes comprar en la tienda y vender desde el inventario. Al abrir Juego o un proyecto, la aplicación comprueba la racha global según el inicio de tu día de escritura. Si dejaste pasar un día entero después del último día de la racha, pierdes 5 puntos de salud por cada día de la racha. Si la salud llega a cero, se usa automáticamente una poción de resurrección si tienes alguna. Volver a abrir la aplicación no repite el daño. El servidor confirma los cambios. En Juego, abre Desarrollo y elige una habilidad. Cada clic consume un punto disponible. Los botones se activan cuando todos los dispositivos registrados admiten la sincronización de habilidades. En Inspiración, activa Impulso creativo por 30 puntos de inspiración. La próxima entrada positiva te dará un 25% más de monedas y experiencia. Podrás volver a activarlo tras usar el bono. Todos los dispositivos deben admitir esta habilidad para sincronizarla. En Recompensas puedes crear, editar, comprar, vender y usar tus propias recompensas. Actualiza todos los dispositivos conectados para sincronizarlas. Abre las misiones en Desarrollo. Pulsa Empezar para aceptar una misión disponible o Rechazar para devolverla a la lista. La web sincroniza estas acciones con los dispositivos compatibles. La finalización automática de misiones aún no está disponible en la web.",
-    "de": "In den Webeinstellungen kannst du den Spielmodus und die globale Serie ausschalten. Ohne Spielmodus bringen neue Einträge keine Belohnungen. Nur wenn beide Optionen aktiv sind, wächst die globale Serie und es gibt Abzüge für verpasste Tage. Der bisherige Fortschritt bleibt erhalten. Öffne im Web das Spiel. Sobald der Verlauf geprüft ist, kannst du deine Figur und ihre Fähigkeiten ansehen. Wenn alle Geräte das Speichern unterstützen, kannst du im Shop einkaufen und Gegenstände aus dem Inventar verkaufen. Beim Öffnen des Spiels oder eines Projekts prüft die App anhand des Beginns deines Schreibtags die globale Serie. Wenn du nach dem letzten Tag der Serie einen ganzen Tag verpasst hast, verlierst du pro Serientag 5 Lebenspunkte. Bei null Lebenspunkten wird automatisch ein Wiederbelebungstrank verwendet, falls vorhanden. Erneutes Öffnen verursacht keinen weiteren Schaden. Der Server bestätigt die Änderungen. Öffne im Spiel die Entwicklung und wähle eine Fähigkeit aus. Jeder Klick verbraucht einen verfügbaren Punkt. Die Schaltflächen sind aktiv, wenn alle registrierten Geräte die Synchronisierung der Fähigkeiten unterstützen. Aktiviere unter Inspiration für 30 Inspirationspunkte die Fähigkeit „Kreativer Impuls“. Der nächste positive Eintrag bringt 25 % mehr Münzen und Erfahrung. Nach dem Verbrauch des Bonus kannst du die Fähigkeit erneut aktivieren. Zur Synchronisierung müssen alle Geräte sie unterstützen. Unter Belohnungen kannst du eigene Belohnungen erstellen, bearbeiten, kaufen, verkaufen und nutzen. Aktualisiere alle verbundenen Geräte, um Belohnungen zu synchronisieren. Öffne unter Entwicklung die Quests. Wähle Starten, um eine verfügbare Aufgabe anzunehmen, oder Ablehnen, um sie wieder freizugeben. Die Web-App synchronisiert diese Aktionen mit kompatiblen Geräten. Ein automatischer Abschluss ist im Web noch nicht verfügbar.",
-    "fr": "Dans les paramètres Web, vous pouvez désactiver le mode jeu et la série globale. Sans le mode jeu, les nouvelles entrées ne rapportent aucune récompense. Les deux options doivent être actives pour prolonger la série globale et appliquer les pénalités pour les jours manqués. Les progrès acquis sont conservés. Sur le Web, ouvrez le jeu. Après vérification de l’historique, vous pouvez consulter votre personnage et ses compétences. Si tous les appareils permettent l’enregistrement, vous pouvez acheter des objets dans la boutique et les vendre depuis l’inventaire. À l’ouverture du jeu ou d’un projet, l’application vérifie la série globale selon le début de votre journée d’écriture. Si vous avez manqué une journée entière après le dernier jour de la série, vous perdez 5 points de vie par jour de série. À zéro point de vie, une potion de résurrection est utilisée automatiquement si vous en avez une. Une nouvelle ouverture ne répète pas les dégâts. Le serveur confirme les modifications. Dans le jeu, ouvrez la section de progression et choisissez une compétence. Chaque clic dépense un point disponible. Les boutons sont actifs lorsque tous les appareils enregistrés prennent en charge la synchronisation des compétences. Dans Inspiration, activez Élan créatif pour 30 points d’inspiration. La prochaine entrée positive rapporte 25 % de pièces et d’expérience en plus. Vous pourrez le réactiver après utilisation du bonus. Tous les appareils doivent prendre en charge cette capacité pour la synchroniser. Dans Récompenses, vous pouvez créer, modifier, acheter, vendre et utiliser vos propres récompenses. Mettez à jour tous les appareils connectés pour les synchroniser. Ouvrez les quêtes dans Développement. Choisissez Commencer pour accepter une quête disponible ou Refuser pour la rendre à nouveau disponible. Ces actions sont synchronisées avec les appareils compatibles. La validation automatique des quêtes est encore indisponible sur le Web.",
-    "pt_BR": "Nas configurações da Web, você pode desativar o modo de jogo e a sequência global. Sem o modo de jogo, novos registros não dão recompensas. As duas opções precisam estar ativas para ampliar a sequência global e aplicar penalidades por dias perdidos. O progresso anterior é mantido. Na Web, abra o jogo. Após a verificação do histórico, você pode consultar seu personagem e suas habilidades. Se todos os dispositivos permitirem salvar, você pode comprar itens na loja e vendê-los pelo inventário. Ao abrir o jogo ou um projeto, o aplicativo verifica a sequência global com base no início do seu dia de escrita. Se você perdeu um dia inteiro após o último dia da sequência, perde 5 pontos de vida por dia da sequência. Ao chegar a zero, uma poção de ressurreição é usada automaticamente se estiver disponível. Abrir novamente não causa outro dano. O servidor confirma as alterações. No jogo, abra a seção de desenvolvimento e escolha uma habilidade. Cada clique gasta um ponto disponível. Os botões ficam ativos quando todos os dispositivos registrados permitem sincronizar habilidades. Em Inspiração, ative Impulso criativo por 30 pontos de inspiração. O próximo registro positivo rende 25% mais moedas e experiência. Você pode reativar a habilidade após usar o bônus. Todos os dispositivos precisam oferecer suporte à habilidade para sincronizá-la. Na aba Recompensas, você pode criar, editar, comprar, vender e usar suas próprias recompensas. Atualize todos os dispositivos conectados para sincronizá-las. Abra as missões em Desenvolvimento. Escolha Começar para aceitar uma missão disponível ou Recusar para devolvê-la à lista. O aplicativo web sincroniza essas ações com os dispositivos compatíveis. A conclusão automática de missões ainda não está disponível na web.",
+    "en": "In Web settings you can disable game mode and the global streak. New entries earn no rewards while game mode is off. Both switches must be on for the global streak to grow and missed days to incur penalties. Previous progress is preserved. On the Web, open Game. Once your history is verified, you can view your character and skills. If all devices support saving, you can buy items in the store and sell them from your inventory. When you open Game or a project, the app checks your global streak using the start of your writing day. If you missed a full day after your last streak day, you lose 5 health points per day in the streak. At zero health, one resurrection potion is used automatically if available. Reopening does not cause damage again. The server confirms changes. Under Development → Skills, select an illustration to compare your current bonus with the next upgrade. The + button immediately spends one point. You get two points per level. You cannot refund or reassign them. Expand Multiplier details to check the totals. The default award icon is a trophy. Your icon choice is saved only on this device. On the web it is specific to the current browser. The buttons are enabled when all registered devices support skill sync. In Inspiration, activate Creative Surge for 30 inspiration points. The next positive entry earns 25% more coins and experience. You can activate it again once the bonus is used. All devices must support this ability to sync it. On the Rewards tab you can create, edit, buy, sell and use your own rewards. Update all connected devices to sync rewards. Open Quests under Development. Select Start to take an available quest or Refuse to return it to the available list. The web app syncs these actions with compatible devices. Automatic quest completion is not yet available on the web.",
+    "es": "En los ajustes web puedes desactivar el modo de juego y la racha global. Sin el modo de juego, las nuevas entradas no dan recompensas. Ambos ajustes deben estar activos para aumentar la racha global y aplicar penalizaciones por días perdidos. Se conserva el progreso anterior. En la web, abre Juego. Tras verificar el historial, puedes consultar tu personaje y sus habilidades. Si todos los dispositivos permiten guardar, puedes comprar en la tienda y vender desde el inventario. Al abrir Juego o un proyecto, la aplicación comprueba la racha global según el inicio de tu día de escritura. Si dejaste pasar un día entero después del último día de la racha, pierdes 5 puntos de salud por cada día de la racha. Si la salud llega a cero, se usa automáticamente una poción de resurrección si tienes alguna. Volver a abrir la aplicación no repite el daño. El servidor confirma los cambios. En Desarrollo → Habilidades, pulsa la ilustración para comparar la bonificación actual con la que obtendrás al mejorar. El botón «+» gasta un punto al instante. Recibes dos puntos por nivel. No puedes recuperarlos ni reasignarlos. Despliega «Detalle de los multiplicadores» para consultar los totales. El icono predeterminado del premio es un trofeo. El icono elegido se guarda solo en este dispositivo y, en la web, solo en el navegador actual. Los botones se activan cuando todos los dispositivos registrados admiten la sincronización de habilidades. En Inspiración, activa Impulso creativo por 30 puntos de inspiración. La próxima entrada positiva te dará un 25% más de monedas y experiencia. Podrás volver a activarlo tras usar el bono. Todos los dispositivos deben admitir esta habilidad para sincronizarla. En Recompensas puedes crear, editar, comprar, vender y usar tus propias recompensas. Actualiza todos los dispositivos conectados para sincronizarlas. Abre las misiones en Desarrollo. Pulsa Empezar para aceptar una misión disponible o Rechazar para devolverla a la lista. La web sincroniza estas acciones con los dispositivos compatibles. La finalización automática de misiones aún no está disponible en la web.",
+    "de": "In den Webeinstellungen kannst du den Spielmodus und die globale Serie ausschalten. Ohne Spielmodus bringen neue Einträge keine Belohnungen. Nur wenn beide Optionen aktiv sind, wächst die globale Serie und es gibt Abzüge für verpasste Tage. Der bisherige Fortschritt bleibt erhalten. Öffne im Web das Spiel. Sobald der Verlauf geprüft ist, kannst du deine Figur und ihre Fähigkeiten ansehen. Wenn alle Geräte das Speichern unterstützen, kannst du im Shop einkaufen und Gegenstände aus dem Inventar verkaufen. Beim Öffnen des Spiels oder eines Projekts prüft die App anhand des Beginns deines Schreibtags die globale Serie. Wenn du nach dem letzten Tag der Serie einen ganzen Tag verpasst hast, verlierst du pro Serientag 5 Lebenspunkte. Bei null Lebenspunkten wird automatisch ein Wiederbelebungstrank verwendet, falls vorhanden. Erneutes Öffnen verursacht keinen weiteren Schaden. Der Server bestätigt die Änderungen. Wähle unter Entwicklung → Fähigkeiten die Abbildung aus, um den aktuellen Bonus mit dem nächsten zu vergleichen. Mit „+“ gibst du sofort einen Punkt aus. Du erhältst zwei Punkte pro Stufe. Vergebene Punkte kannst du weder zurückholen noch neu verteilen. Unter „Multiplikatoren im Detail“ findest du die Gesamtwerte. Das Standardsymbol für Auszeichnungen ist ein Pokal. Deine Symbolwahl wird nur auf diesem Gerät und im Web nur im aktuellen Browser gespeichert. Die Schaltflächen sind aktiv, wenn alle registrierten Geräte die Synchronisierung der Fähigkeiten unterstützen. Aktiviere unter Inspiration für 30 Inspirationspunkte die Fähigkeit „Kreativer Impuls“. Der nächste positive Eintrag bringt 25 % mehr Münzen und Erfahrung. Nach dem Verbrauch des Bonus kannst du die Fähigkeit erneut aktivieren. Zur Synchronisierung müssen alle Geräte sie unterstützen. Unter Belohnungen kannst du eigene Belohnungen erstellen, bearbeiten, kaufen, verkaufen und nutzen. Aktualisiere alle verbundenen Geräte, um Belohnungen zu synchronisieren. Öffne unter Entwicklung die Quests. Wähle Starten, um eine verfügbare Aufgabe anzunehmen, oder Ablehnen, um sie wieder freizugeben. Die Web-App synchronisiert diese Aktionen mit kompatiblen Geräten. Ein automatischer Abschluss ist im Web noch nicht verfügbar.",
+    "fr": "Dans les paramètres Web, vous pouvez désactiver le mode jeu et la série globale. Sans le mode jeu, les nouvelles entrées ne rapportent aucune récompense. Les deux options doivent être actives pour prolonger la série globale et appliquer les pénalités pour les jours manqués. Les progrès acquis sont conservés. Sur le Web, ouvrez le jeu. Après vérification de l’historique, vous pouvez consulter votre personnage et ses compétences. Si tous les appareils permettent l’enregistrement, vous pouvez acheter des objets dans la boutique et les vendre depuis l’inventaire. À l’ouverture du jeu ou d’un projet, l’application vérifie la série globale selon le début de votre journée d’écriture. Si vous avez manqué une journée entière après le dernier jour de la série, vous perdez 5 points de vie par jour de série. À zéro point de vie, une potion de résurrection est utilisée automatiquement si vous en avez une. Une nouvelle ouverture ne répète pas les dégâts. Le serveur confirme les modifications. Dans Développement → Compétences, sélectionnez une illustration pour comparer le bonus actuel à celui de la prochaine amélioration. Le bouton « + » dépense immédiatement un point. Chaque niveau rapporte deux points. Vous ne pouvez ni les récupérer ni les réattribuer. Dépliez « Détail des multiplicateurs » pour consulter les valeurs finales. L’icône par défaut de la récompense est un trophée. Votre choix d’icône est enregistré uniquement sur cet appareil et, sur le Web, uniquement dans le navigateur actuel. Les boutons sont actifs lorsque tous les appareils enregistrés prennent en charge la synchronisation des compétences. Dans Inspiration, activez Élan créatif pour 30 points d’inspiration. La prochaine entrée positive rapporte 25 % de pièces et d’expérience en plus. Vous pourrez le réactiver après utilisation du bonus. Tous les appareils doivent prendre en charge cette capacité pour la synchroniser. Dans Récompenses, vous pouvez créer, modifier, acheter, vendre et utiliser vos propres récompenses. Mettez à jour tous les appareils connectés pour les synchroniser. Ouvrez les quêtes dans Développement. Choisissez Commencer pour accepter une quête disponible ou Refuser pour la rendre à nouveau disponible. Ces actions sont synchronisées avec les appareils compatibles. La validation automatique des quêtes est encore indisponible sur le Web.",
+    "pt_BR": "Nas configurações da Web, você pode desativar o modo de jogo e a sequência global. Sem o modo de jogo, novos registros não dão recompensas. As duas opções precisam estar ativas para ampliar a sequência global e aplicar penalidades por dias perdidos. O progresso anterior é mantido. Na Web, abra o jogo. Após a verificação do histórico, você pode consultar seu personagem e suas habilidades. Se todos os dispositivos permitirem salvar, você pode comprar itens na loja e vendê-los pelo inventário. Ao abrir o jogo ou um projeto, o aplicativo verifica a sequência global com base no início do seu dia de escrita. Se você perdeu um dia inteiro após o último dia da sequência, perde 5 pontos de vida por dia da sequência. Ao chegar a zero, uma poção de ressurreição é usada automaticamente se estiver disponível. Abrir novamente não causa outro dano. O servidor confirma as alterações. Em Desenvolvimento → Habilidades, selecione a ilustração para comparar o bônus atual com o da próxima melhoria. O botão “+” gasta um ponto imediatamente. Você recebe dois pontos por nível. Não é possível recuperar nem transferir os pontos gastos. Expanda “Detalhes dos multiplicadores” para conferir os valores finais. O ícone padrão do prêmio é um troféu. Sua escolha de ícone fica salva apenas neste dispositivo e, na Web, apenas no navegador atual. Os botões ficam ativos quando todos os dispositivos registrados permitem sincronizar habilidades. Em Inspiração, ative Impulso criativo por 30 pontos de inspiração. O próximo registro positivo rende 25% mais moedas e experiência. Você pode reativar a habilidade após usar o bônus. Todos os dispositivos precisam oferecer suporte à habilidade para sincronizá-la. Na aba Recompensas, você pode criar, editar, comprar, vender e usar suas próprias recompensas. Atualize todos os dispositivos conectados para sincronizá-las. Abra as missões em Desenvolvimento. Escolha Começar para aceitar uma missão disponível ou Recusar para devolvê-la à lista. O aplicativo web sincroniza essas ações com os dispositivos compatíveis. A conclusão automática de missões ainda não está disponível na web.",
 }.items():
     _desktop_article = TRANSLATION_OVERRIDES[_language][_desktop_game_help]
     TRANSLATION_OVERRIDES[_language][_game_sync_help] = _desktop_article.replace("</h2>", f"</h2><p>{_intro}</p>", 1)
 
 _web_shop = next(section for section in HELP_SECTIONS if section["key"] == "web_game_shop")
 for _language, (_title, _open, _use, _refresh) in {
-    'en': ('Game shop on the Web', 'Open Game → Store. Choose a quantity and click Buy. Check the price and confirm or select Add to cart. Hold Shift while clicking Buy to add directly to the cart.', 'In Game, open Inventory, choose Potions, enter a quantity and select Use. The web app supports instant health and inspiration potions when all devices support their use. Each potion is consumed even if the stat is already at its maximum. Under Items, prepare up to three streak shields and one quality medal. The inkwell adds 25% to your next successful session. The total bonus including the spark cannot exceed 100%. The compass and textbook store pending bonuses. Reduce the quantity if it exceeds the limit. Rejected actions cost no items. Update all devices to sync. A timed potion starts when used. Each ticket pays out once. Syncing again preserves the same numbers. Use one New Goal Token at a time to switch to the next option for the same day without spending inspiration. You need an unfinished goal and another available option.', 'Trading requires a connection, a verified game profile and format support on all devices. Cart lines are charged separately. If disconnected, reopen Inventory and check your purchases before retrying. You can also sell items there. Sync on Desktop to receive changes.'),
-    'es': ('Tienda del juego en la Web', 'Abre Juego → Tienda. Elige la cantidad y pulsa Comprar. Revisa el precio y confirma o pulsa Añadir al carrito. Mantén Shift al pulsar Comprar para añadir directamente al carrito.', 'En Juego, abre Inventario, elige Pociones, indica la cantidad y pulsa Usar. Puedes usar pociones instantáneas de salud e inspiración en la web cuando todos tus dispositivos lo admitan. La poción se consume incluso si ya has alcanzado el máximo. En Objetos puedes preparar hasta tres escudos de racha y una medalla de calidad. El tintero añade un 25% a la próxima sesión exitosa. El máximo con la chispa es del 100%. La brújula y el manual guardan bonificaciones pendientes. Reduce la cantidad si supera el límite. Si se rechaza la acción, conservas los objetos. Actualiza todos los dispositivos para sincronizar. La poción temporal empieza al usarla. Cada boleto paga una vez. Al sincronizar de nuevo se conservan los números. Usa una ficha de nueva meta a la vez para pasar a la siguiente opción del día sin gastar inspiración. Necesitas una meta sin terminar y otra opción disponible.', 'Necesitas conexión, un perfil de juego verificado y compatibilidad en todos los dispositivos. Cada línea del carrito se cobra por separado. Si se corta la conexión, vuelve a abrir el inventario y comprueba las compras antes de repetirlas. Allí también puedes vender objetos. Sincroniza en Desktop para recibir los cambios.'),
-    'de': ('Spielladen im Web', 'Öffne Spiel → Shop. Wähle die Menge und klicke auf Kaufen. Prüfe den Preis und bestätige oder wähle In den Warenkorb legen. Mit Shift und einem Klick auf Kaufen legst du die Ware direkt in den Warenkorb.', 'Öffne im Spiel das Inventar, wähle Tränke, gib die Menge ein und klicke auf Verwenden. Wenn alle Geräte dies unterstützen, kannst du im Web sofort wirkende Tränke für Gesundheit und Inspiration verwenden. Auch bei voller Anzeige wird der Trank verbraucht. Unter Gegenstände kannst du bis zu drei Serienschilde und eine Qualitätsmedaille vorbereiten. Das Tintenfass bringt 25% für die nächste erfolgreiche Sitzung. Mit Funken sind höchstens 100% möglich. Kompass und Lehrbuch speichern ausstehende Boni. Verringere die Menge, wenn sie das Limit überschreitet. Bei Ablehnung bleiben die Gegenstände erhalten. Aktualisiere alle Geräte zum Synchronisieren. Der Trank wirkt ab der Anwendung. Jedes Los zahlt nur einmal aus. Die Zahlen bleiben beim erneuten Synchronisieren gleich. Mit einer Zielmarke wechselst du ohne Inspiration zur nächsten Option desselben Tages. Dafür brauchst du ein offenes Ziel und eine weitere verfügbare Option.', 'Du brauchst eine Verbindung, ein geprüftes Spielprofil und Formatunterstützung auf allen Geräten. Jede Position wird einzeln abgerechnet. Öffne bei Verbindungsabbruch das Inventar erneut und prüfe vor dem nächsten Versuch deine Käufe. Dort kannst du auch Gegenstände verkaufen. Synchronisiere in Desktop, um die Änderungen zu erhalten.'),
-    'fr': ('Boutique du jeu sur le Web', 'Ouvrez Jeu → Magasin. Choisissez la quantité et cliquez sur Acheter. Vérifiez le prix puis confirmez ou choisissez Ajouter au panier. Maintenez Shift en cliquant sur Acheter pour ajouter directement au panier.', 'Dans Jeu, ouvrez Inventaire, choisissez Potions, indiquez la quantité et sélectionnez Utiliser. Les potions instantanées de santé et d’inspiration sont disponibles sur le Web si tous les appareils les prennent en charge. La potion est consommée même si la jauge est pleine. Dans Objets, préparez jusqu’à trois boucliers de série et une médaille de qualité. L’encrier ajoute 25% à la prochaine session réussie. Le bonus total avec l’étincelle est limité à 100%. La boussole et le manuel enregistrent des bonus en attente. Réduisez la quantité si elle dépasse la limite. Aucun objet n’est dépensé en cas de refus. Mettez tous les appareils à jour pour synchroniser. La durée de la potion commence à son utilisation. Chaque billet ne paie qu’une fois. Une nouvelle synchronisation conserve les mêmes numéros. Utilisez un jeton de nouvel objectif à la fois pour passer au choix suivant du même jour sans dépenser d’inspiration. Il faut un objectif en cours et un autre choix disponible.', 'Il faut une connexion, un profil de jeu vérifié et des appareils compatibles. Chaque ligne du panier est facturée séparément. En cas de coupure, rouvrez l’inventaire et vérifiez vos achats avant de réessayer. Vous pouvez aussi y vendre des objets. Synchronisez sur Desktop pour recevoir les changements.'),
-    'pt_BR': ('Loja do jogo na Web', 'Abra Jogo → Loja. Escolha a quantidade e clique em Comprar. Confira o preço e confirme ou escolha Adicionar ao carrinho. Segure Shift ao clicar em Comprar para adicionar diretamente ao carrinho.', 'Em Jogo, abra o Inventário, selecione Poções, informe a quantidade e clique em Usar. Na Web, as poções instantâneas de saúde e inspiração ficam disponíveis quando todos os dispositivos permitem seu uso. A poção é consumida mesmo quando o atributo já está no máximo. Em Itens, prepare até três escudos de sequência e uma medalha de qualidade. O tinteiro acrescenta 25% à próxima sessão bem-sucedida. O bônus total com a faísca tem limite de 100%. A bússola e o manual guardam bônus pendentes. Reduza a quantidade se ultrapassar o limite. Se a ação for recusada, você mantém os itens. Atualize todos os dispositivos para sincronizar. A duração da poção começa no uso. Cada bilhete paga uma vez. Uma nova sincronização preserva os números. Use uma ficha de nova meta por vez para passar à próxima opção do dia sem gastar inspiração. É preciso ter uma meta em andamento e outra opção disponível.', 'É preciso ter conexão, perfil de jogo verificado e suporte ao formato em todos os dispositivos. Cada linha do carrinho é cobrada separadamente. Se a conexão cair, reabra o inventário e confira as compras antes de tentar de novo. Lá você também pode vender itens. Sincronize no Desktop para receber as alterações.'),
+    'en': ('Game shop on the Web', 'In Game → Store, choose potions, items or perfume. Open an item card to check its effect, required level and quantity limit. Set the quantity, check the total and select Buy or Add to cart.</p>\n<p>Select + on a card to add one item. Select the check mark that appears to open the cart and change the quantity. In the item window, hold Shift and select Buy to add the selected quantity to the cart.', 'In Game, open Inventory, choose Potions, enter a quantity and select Use. The web app supports instant health and inspiration potions when all devices support their use. Each potion is consumed even if the stat is already at its maximum. Under Items, prepare up to three streak shields and one quality medal. The inkwell adds 25% to your next successful session. The total bonus including the spark cannot exceed 100%. The compass and textbook store pending bonuses. Reduce the quantity if it exceeds the limit. Rejected actions cost no items. Update all devices to sync. A timed potion starts when used. Each ticket pays out once. Syncing again preserves the same numbers. Use one New Goal Token at a time to switch to the next option for the same day without spending inspiration. You need an unfinished goal and another available option.', 'Trading requires a connection, a verified game profile and format support on all devices. Cart lines are charged separately. If disconnected, reopen Inventory and check your purchases before retrying. You can also sell items there. Sync on Desktop to receive changes.'),
+    'es': ('Tienda del juego en la Web', 'En Juego → Tienda, elige pociones, artículos o perfume. Abre la tarjeta de un artículo para consultar su efecto, el nivel requerido y el límite de unidades. Indica la cantidad, comprueba el total y pulsa «Comprar» o «Añadir al carrito».</p>\n<p>El botón «+» de la tarjeta añade una unidad. Pulsa la marca de verificación que aparece para abrir el carrito y cambiar la cantidad. En la ventana del artículo, mantén pulsada la tecla Shift y pulsa «Comprar» para añadir al carrito la cantidad elegida.', 'En Juego, abre Inventario, elige Pociones, indica la cantidad y pulsa Usar. Puedes usar pociones instantáneas de salud e inspiración en la web cuando todos tus dispositivos lo admitan. La poción se consume incluso si ya has alcanzado el máximo. En Objetos puedes preparar hasta tres escudos de racha y una medalla de calidad. El tintero añade un 25% a la próxima sesión exitosa. El máximo con la chispa es del 100%. La brújula y el manual guardan bonificaciones pendientes. Reduce la cantidad si supera el límite. Si se rechaza la acción, conservas los objetos. Actualiza todos los dispositivos para sincronizar. La poción temporal empieza al usarla. Cada boleto paga una vez. Al sincronizar de nuevo se conservan los números. Usa una ficha de nueva meta a la vez para pasar a la siguiente opción del día sin gastar inspiración. Necesitas una meta sin terminar y otra opción disponible.', 'Necesitas conexión, un perfil de juego verificado y compatibilidad en todos los dispositivos. Cada línea del carrito se cobra por separado. Si se corta la conexión, vuelve a abrir el inventario y comprueba las compras antes de repetirlas. Allí también puedes vender objetos. Sincroniza en Desktop para recibir los cambios.'),
+    'de': ('Spielladen im Web', 'Wähle unter Spiel → Shop Zaubertränke, Artikel oder Parfüm aus. Öffne eine Artikelkarte, um Wirkung, erforderliche Stufe und Höchstmenge zu sehen. Gib die Menge an, prüfe die Summe und wähle „Kaufen“ oder „In den Warenkorb legen“.</p>\n<p>Mit „+“ auf der Karte legst du ein Stück in den Warenkorb. Über das Häkchen öffnest du den Warenkorb und kannst die Menge ändern. Halte im Artikelfenster die Umschalttaste (Shift) gedrückt und wähle „Kaufen“, um die gewählte Menge in den Warenkorb zu legen.', 'Öffne im Spiel das Inventar, wähle Tränke, gib die Menge ein und klicke auf Verwenden. Wenn alle Geräte dies unterstützen, kannst du im Web sofort wirkende Tränke für Gesundheit und Inspiration verwenden. Auch bei voller Anzeige wird der Trank verbraucht. Unter Gegenstände kannst du bis zu drei Serienschilde und eine Qualitätsmedaille vorbereiten. Das Tintenfass bringt 25% für die nächste erfolgreiche Sitzung. Mit Funken sind höchstens 100% möglich. Kompass und Lehrbuch speichern ausstehende Boni. Verringere die Menge, wenn sie das Limit überschreitet. Bei Ablehnung bleiben die Gegenstände erhalten. Aktualisiere alle Geräte zum Synchronisieren. Der Trank wirkt ab der Anwendung. Jedes Los zahlt nur einmal aus. Die Zahlen bleiben beim erneuten Synchronisieren gleich. Mit einer Zielmarke wechselst du ohne Inspiration zur nächsten Option desselben Tages. Dafür brauchst du ein offenes Ziel und eine weitere verfügbare Option.', 'Du brauchst eine Verbindung, ein geprüftes Spielprofil und Formatunterstützung auf allen Geräten. Jede Position wird einzeln abgerechnet. Öffne bei Verbindungsabbruch das Inventar erneut und prüfe vor dem nächsten Versuch deine Käufe. Dort kannst du auch Gegenstände verkaufen. Synchronisiere in Desktop, um die Änderungen zu erhalten.'),
+    'fr': ('Boutique du jeu sur le Web', 'Dans Jeu → Magasin, choisissez les potions, les articles ou le parfum. Ouvrez la fiche d’un article pour consulter son effet, le niveau requis et la quantité maximale. Indiquez la quantité, vérifiez le total et sélectionnez « Acheter » ou « Ajouter au panier ».</p>\n<p>Le bouton « + » de la fiche ajoute une unité. Sélectionnez la coche qui apparaît pour ouvrir le panier et modifier la quantité. Dans la fenêtre de l’article, maintenez la touche Maj (Shift) et sélectionnez « Acheter » pour ajouter la quantité choisie au panier.', 'Dans Jeu, ouvrez Inventaire, choisissez Potions, indiquez la quantité et sélectionnez Utiliser. Les potions instantanées de santé et d’inspiration sont disponibles sur le Web si tous les appareils les prennent en charge. La potion est consommée même si la jauge est pleine. Dans Objets, préparez jusqu’à trois boucliers de série et une médaille de qualité. L’encrier ajoute 25% à la prochaine session réussie. Le bonus total avec l’étincelle est limité à 100%. La boussole et le manuel enregistrent des bonus en attente. Réduisez la quantité si elle dépasse la limite. Aucun objet n’est dépensé en cas de refus. Mettez tous les appareils à jour pour synchroniser. La durée de la potion commence à son utilisation. Chaque billet ne paie qu’une fois. Une nouvelle synchronisation conserve les mêmes numéros. Utilisez un jeton de nouvel objectif à la fois pour passer au choix suivant du même jour sans dépenser d’inspiration. Il faut un objectif en cours et un autre choix disponible.', 'Il faut une connexion, un profil de jeu vérifié et des appareils compatibles. Chaque ligne du panier est facturée séparément. En cas de coupure, rouvrez l’inventaire et vérifiez vos achats avant de réessayer. Vous pouvez aussi y vendre des objets. Synchronisez sur Desktop pour recevoir les changements.'),
+    'pt_BR': ('Loja do jogo na Web', 'Em Jogo → Loja, escolha poções, itens ou perfume. Abra o cartão de um item para conferir o efeito, o nível exigido e a quantidade máxima. Informe a quantidade, confira o total e selecione “Comprar” ou “Adicionar ao carrinho”.</p>\n<p>O botão “+” no cartão adiciona uma unidade. Selecione a marca de verificação que aparece para abrir o carrinho e alterar a quantidade. Na janela do item, mantenha Shift pressionado e selecione “Comprar” para adicionar a quantidade escolhida ao carrinho.', 'Em Jogo, abra o Inventário, selecione Poções, informe a quantidade e clique em Usar. Na Web, as poções instantâneas de saúde e inspiração ficam disponíveis quando todos os dispositivos permitem seu uso. A poção é consumida mesmo quando o atributo já está no máximo. Em Itens, prepare até três escudos de sequência e uma medalha de qualidade. O tinteiro acrescenta 25% à próxima sessão bem-sucedida. O bônus total com a faísca tem limite de 100%. A bússola e o manual guardam bônus pendentes. Reduza a quantidade se ultrapassar o limite. Se a ação for recusada, você mantém os itens. Atualize todos os dispositivos para sincronizar. A duração da poção começa no uso. Cada bilhete paga uma vez. Uma nova sincronização preserva os números. Use uma ficha de nova meta por vez para passar à próxima opção do dia sem gastar inspiração. É preciso ter uma meta em andamento e outra opção disponível.', 'É preciso ter conexão, perfil de jogo verificado e suporte ao formato em todos os dispositivos. Cada linha do carrinho é cobrada separadamente. Se a conexão cair, reabra o inventário e confira as compras antes de tentar de novo. Lá você também pode vender itens. Sincronize no Desktop para receber as alterações.'),
 }.items():
     TRANSLATION_OVERRIDES[_language][_web_shop["title"]] = _title
     TRANSLATION_OVERRIDES[_language][_web_shop["content"]] = f"<html><body>\n<h2>{_title}</h2>\n<p>{_open}</p>\n<p>{_use}</p>\n<p>{_refresh}</p>\n</body></html>"
@@ -6745,12 +6745,527 @@ _WEB_ACCOUNT_STRINGS = {
     '+25% к следующей записи.': ['+25% on the next entry.', '+25% en la próxima entrada.', '+25% für den nächsten Eintrag.', '+25% pour la prochaine entrée.', '+25% no próximo registro.'],
     'Тексты': ['Texts', 'Textos', 'Texte', 'Textes', 'Textos'],
     'Магазин': ['Store', 'Tienda', 'Shop', 'Magasin', 'Loja'],
+    'Кабинет': ['Cabinet', 'Gabinete', 'Kabinett', 'Cabinet', 'Gabinete'],
+    'Магазин и инвентарь': [
+        'Store and inventory', 'Tienda e inventario', 'Shop und Inventar', 'Magasin et inventaire', 'Loja e inventário',
+    ],
     'Недоступно': ['Unavailable', 'No disponible', 'Nicht verfügbar', 'Indisponible', 'Indisponível'],
     'Данные проекта ещё не опубликованы. Синхронизируйте проект в настольном приложении.': ['Project data has not been published yet. Sync the project in the desktop app.', 'Los datos del proyecto aún no se han publicado. Sincroniza el proyecto en la aplicación de escritorio.', 'Projektdaten wurden noch nicht veröffentlicht. Synchronisiere das Projekt in der Desktop-App.', 'Les données du projet ne sont pas encore publiées. Synchronisez le projet dans l’application de bureau.', 'Os dados do projeto ainda não foram publicados. Sincronize o projeto no aplicativo de desktop.'],
     'Чтобы открыть игру, опубликуйте игровой профиль из настольного приложения и обновите проект.': ['Publish your game profile from the desktop app and refresh the project to open the game.', 'Publica tu perfil de juego desde la aplicación de escritorio y actualiza el proyecto para abrir el juego.', 'Veröffentliche dein Spielprofil in der Desktop-App und aktualisiere das Projekt, um das Spiel zu öffnen.', 'Publiez votre profil de jeu depuis l’application de bureau et actualisez le projet pour ouvrir le jeu.', 'Publique seu perfil de jogo no aplicativo de desktop e atualize o projeto para abrir o jogo.'],
     'Запомнить меня': ['Remember me', 'Recordarme', 'Angemeldet bleiben', 'Se souvenir de moi', 'Lembrar de mim'],
     'Доверять этому устройству': ['Trust this device', 'Confiar en este dispositivo', 'Diesem Gerät vertrauen', 'Faire confiance à cet appareil', 'Confiar neste dispositivo'],
     'Развивайте писательский ритм, а все награды доверяйте правилам worta.': ['Build your writing rhythm and let worta handle rewards.', 'Desarrolla tu ritmo de escritura y deja que worta gestione las recompensas.', 'Entwickle deinen Schreibrhythmus und überlasse worta die Belohnungen.', 'Trouvez votre rythme d’écriture et laissez worta gérer les récompenses.', 'Desenvolva seu ritmo de escrita e deixe as recompensas com o worta.'],
+
+    # Existing project layout and mobile editor toolbar labels.
+    'Крупные обложки': ['Large covers', 'Portadas grandes', 'Große Cover', 'Grandes couvertures', 'Capas grandes'],
+    'Компактный список': ['Compact list', 'Lista compacta', 'Kompakte Liste', 'Liste compacte', 'Lista compacta'],
+    'Табуляция': ['Tab', 'Tabulación', 'Tabulator', 'Tabulation', 'Tabulação'],
+    'Длинное тире': ['Em dash', 'Raya', 'Geviertstrich', 'Tiret cadratin', 'Travessão'],
+    'Кавычки-ёлочки': ['Angle quotes', 'Comillas angulares', 'Guillemets', 'Guillemets', 'Aspas angulares'],
+
+    # Game cards, item actions and custom award illustrations.
+    'Обзор': ['Overview', 'Resumen', 'Übersicht', 'Vue d’ensemble', 'Visão geral'],
+    'Параметры персонажа': ['Character stats', 'Estadísticas del personaje', 'Charakterwerte', 'Statistiques du personnage', 'Atributos do personagem'],
+    'Стрик сессий': ['Session streak', 'Racha de sesiones', 'Sitzungsserie', 'Série de séances', 'Sequência de sessões'],
+    'Подробные коэффициенты': [
+        'Multiplier details',
+        'Detalle de los multiplicadores',
+        'Multiplikatoren im Detail',
+        'Détail des multiplicateurs',
+        'Detalhes dos multiplicadores',
+    ],
+    'Ожидающие усиления': ['Pending boosts', 'Potenciadores pendientes', 'Ausstehende Verstärkungen', 'Bonus en attente', 'Bônus pendentes'],
+    'За работу над текстом вы получаете опыт и повышаете уровень.': [
+        'Work on your writing to earn experience and level up.',
+        'Al trabajar en tu texto, ganas experiencia y subes de nivel.',
+        'Wenn du an deinem Text arbeitest, sammelst du Erfahrung und steigst auf.',
+        'En travaillant sur votre texte, vous gagnez de l’expérience et montez de niveau.',
+        'Ao trabalhar no seu texto, você ganha experiência e sobe de nível.',
+    ],
+    'Монеты можно потратить в магазине и на личные награды.': [
+        'Spend coins in the shop or on personal rewards.',
+        'Puedes gastar monedas en la tienda o en recompensas personales.',
+        'Du kannst Münzen im Shop oder für persönliche Belohnungen ausgeben.',
+        'Dépensez vos pièces dans la boutique ou pour des récompenses personnelles.',
+        'Você pode gastar moedas na loja ou em recompensas pessoais.',
+    ],
+    'Чтобы восстановить здоровье, используйте зелье здоровья.': [
+        'Use a health potion to restore health.',
+        'Usa una poción de salud para recuperar salud.',
+        'Mit einem Heiltrank stellst du deine Gesundheit wieder her.',
+        'Utilisez une potion de soin pour récupérer des points de vie.',
+        'Use uma poção de vida para recuperar a saúde.',
+    ],
+    'Вдохновение можно расходовать на творческие способности.': [
+        'Spend inspiration to use creative abilities.',
+        'Puedes usar la inspiración para activar habilidades creativas.',
+        'Mit Inspiration kannst du kreative Fähigkeiten einsetzen.',
+        'Utilisez votre inspiration pour activer des capacités créatives.',
+        'Use a inspiração para ativar habilidades criativas.',
+    ],
+    'Щит защищает серию при неудаче, а медаль повышает оценку успешной сессии.': [
+        'A shield protects your streak if a session fails. A medal raises the grade of a successful session.',
+        'Un escudo protege tu racha si fallas. Una medalla mejora la calificación de una sesión exitosa.',
+        'Ein Schild schützt deine Serie bei einem Fehlschlag. Eine Medaille verbessert die Bewertung einer erfolgreichen Sitzung.',
+        'Un bouclier protège votre série en cas d’échec. Une médaille améliore la note d’une séance réussie.',
+        'Um escudo protege sua sequência em caso de falha. Uma medalha aumenta a nota de uma sessão bem-sucedida.',
+    ],
+    'Вложено': ['Points spent', 'Puntos invertidos', 'Vergebene Punkte', 'Points investis', 'Pontos investidos'],
+    'После улучшения': ['After upgrade', 'Tras la mejora', 'Nach der Verbesserung', 'Après amélioration', 'Após a melhoria'],
+    'Очков за уровень': ['Points per level', 'Puntos por nivel', 'Punkte pro Stufe', 'Points par niveau', 'Pontos por nível'],
+    'Сменить специализацию можно раз в {days} дн. Мастерство сохранится.': [
+        'You can change your specialization every {days} days. You keep your mastery.',
+        'Puedes cambiar de especialización cada {days} días. Conservarás tu maestría.',
+        'Du kannst deine Spezialisierung alle {days} Tage wechseln. Deine Meisterschaft bleibt erhalten.',
+        'Vous pouvez changer de spécialisation tous les {days} jours. Votre maîtrise est conservée.',
+        'Você pode mudar de especialização a cada {days} dias. Seu domínio será mantido.',
+    ],
+    'Повторная активация через {hours} ч после использования.': [
+        'You can activate this ability again {hours} hours after using it.',
+        'Puedes volver a activar esta habilidad {hours} h después de usarla.',
+        'Du kannst diese Fähigkeit nach {hours} Std. erneut aktivieren.',
+        'Vous pouvez réactiver cette capacité {hours} h après son utilisation.',
+        'Você pode reativar esta habilidade {hours} h após o uso.',
+    ],
+    'Следующий рубеж': ['Next milestone', 'Próximo hito', 'Nächster Meilenstein', 'Prochaine étape', 'Próximo marco'],
+    'Все рубежи пройдены': [
+        'All milestones reached',
+        'Todos los hitos alcanzados',
+        'Alle Meilensteine erreicht',
+        'Toutes les étapes franchies',
+        'Todos os marcos alcançados',
+    ],
+    'Наборы': ['Sets', 'Conjuntos', 'Sets', 'Ensembles', 'Conjuntos'],
+    'Рукописи': ['Manuscripts', 'Manuscritos', 'Manuskripte', 'Manuscrits', 'Manuscritos'],
+    'Уменьшить количество': ['Decrease quantity', 'Reducir cantidad', 'Menge verringern', 'Réduire la quantité', 'Diminuir quantidade'],
+    'Увеличить количество': ['Increase quantity', 'Aumentar cantidad', 'Menge erhöhen', 'Augmenter la quantité', 'Aumentar quantidade'],
+    'Корзина пуста.': ['Your cart is empty.', 'El carrito está vacío.', 'Dein Warenkorb ist leer.', 'Votre panier est vide.', 'Seu carrinho está vazio.'],
+    'В корзине': ['In cart', 'En el carrito', 'Im Warenkorb', 'Dans le panier', 'No carrinho'],
+    'Продолжить выбор': ['Continue shopping', 'Seguir comprando', 'Weiter einkaufen', 'Continuer mes achats', 'Continuar comprando'],
+    'Вы получите': ['You’ll receive', 'Recibirás', 'Du erhältst', 'Vous recevrez', 'Você receberá'],
+    'Разыграть': ['Play ticket', 'Jugar boleto', 'Los spielen', 'Jouer le billet', 'Jogar bilhete'],
+    'Получено': ['Earned', 'Obtenido', 'Erhalten', 'Obtenu', 'Recebido'],
+    'Значок награды': ['Reward icon', 'Icono de la recompensa', 'Belohnungssymbol', 'Icône de récompense', 'Ícone da recompensa'],
+    'Значок сохраняется только на этом устройстве.': [
+        'The icon is saved on this device only.',
+        'El icono solo se guarda en este dispositivo.',
+        'Das Symbol wird nur auf diesem Gerät gespeichert.',
+        'L’icône est enregistrée uniquement sur cet appareil.',
+        'O ícone é salvo apenas neste dispositivo.',
+    ],
+    'Не удалось сохранить значок награды.': [
+        'Couldn’t save the reward icon.',
+        'No se pudo guardar el icono de la recompensa.',
+        'Das Belohnungssymbol konnte nicht gespeichert werden.',
+        'Impossible d’enregistrer l’icône de récompense.',
+        'Não foi possível salvar o ícone da recompensa.',
+    ],
+    'Подарок': ['Gift', 'Regalo', 'Geschenk', 'Cadeau', 'Presente'],
+    'Десерт': ['Dessert', 'Postre', 'Nachtisch', 'Dessert', 'Sobremesa'],
+    'Кофе': ['Coffee', 'Café', 'Kaffee', 'Café', 'Café'],
+    'Кино': ['Movies', 'Cine', 'Kino', 'Cinéma', 'Cinema'],
+    'Прогулка': ['Walk', 'Paseo', 'Spaziergang', 'Promenade', 'Passeio'],
+    'Суши': ['Sushi', 'Sushi', 'Sushi', 'Sushis', 'Sushi'],
+    'Пицца': ['Pizza', 'Pizza', 'Pizza', 'Pizza', 'Pizza'],
+    'Мороженое': ['Ice cream', 'Helado', 'Eis', 'Glace', 'Sorvete'],
+    'Шоколад': ['Chocolate', 'Chocolate', 'Schokolade', 'Chocolat', 'Chocolate'],
+    'Чай': ['Tea', 'Té', 'Tee', 'Thé', 'Chá'],
+    'Круассан': ['Croissant', 'Cruasán', 'Croissant', 'Croissant', 'Croissant'],
+    'Лимонад': ['Lemonade', 'Limonada', 'Limonade', 'Limonade', 'Limonada'],
+    'Отдых': ['Relaxation', 'Descanso', 'Erholung', 'Détente', 'Descanso'],
+    'Музыка': ['Music', 'Música', 'Musik', 'Musique', 'Música'],
+    'Видеоигры': ['Video games', 'Videojuegos', 'Videospiele', 'Jeux vidéo', 'Videogames'],
+    'Фотография': ['Photography', 'Fotografía', 'Fotografie', 'Photographie', 'Fotografia'],
+    'Гитара': ['Guitar', 'Guitarra', 'Gitarre', 'Guitare', 'Violão'],
+    'Театр': ['Theater', 'Teatro', 'Theater', 'Théâtre', 'Teatro'],
+    'Рисование': ['Drawing', 'Dibujo', 'Zeichnen', 'Dessin', 'Desenho'],
+    'Настольные игры': ['Board games', 'Juegos de mesa', 'Brettspiele', 'Jeux de société', 'Jogos de tabuleiro'],
+    'Ванна': ['Bath', 'Baño', 'Bad', 'Bain', 'Banho de banheira'],
+    'Поход': ['Camping', 'Acampada', 'Camping', 'Camping', 'Acampamento'],
+    'Поездка': ['Ride', 'Excursión', 'Ausflug', 'Balade', 'Volta de moto'],
+    'Пляж': ['Beach', 'Playa', 'Strand', 'Plage', 'Praia'],
+    'Полёт': ['Flight', 'Vuelo', 'Flug', 'Vol', 'Voo'],
+    'Путешествие': ['Travel', 'Viaje', 'Reise', 'Voyage', 'Viagem'],
+    'Цветы': ['Flowers', 'Flores', 'Blumen', 'Fleurs', 'Flores'],
+    'Бег': ['Running', 'Correr', 'Laufen', 'Course à pied', 'Corrida'],
+    'Йога': ['Yoga', 'Yoga', 'Yoga', 'Yoga', 'Ioga'],
+    'Сон': ['Sleep', 'Sueño', 'Schlaf', 'Sommeil', 'Sono'],
+    'Покупки': ['Shopping', 'Compras', 'Einkaufen', 'Shopping', 'Compras'],
+    'Чтение': ['Reading', 'Lectura', 'Lesen', 'Lecture', 'Leitura'],
+    'Кубок': ['Trophy', 'Trofeo', 'Pokal', 'Trophée', 'Troféu'],
 }
 for _index, _language in enumerate(("en", "es", "de", "fr", "pt_BR")):
     TRANSLATION_OVERRIDES[_language].update({key: values[_index] for key, values in _WEB_ACCOUNT_STRINGS.items()})
+
+
+# Shared Desktop and Web instructions for the game cards.
+_GAME_GUIDES = {
+    "character_skills": {
+        "en": """<html><body>
+<h2>Character parameters and skills</h2>
+<p>Open Game → Overview. Select a stat card to learn how it works. On other tabs, select the small icon to see the same details. Under Effects, select a boost for details. You can also see bonuses waiting to take effect.</p>
+<ul>
+<li><b>Productivity</b> adds +0.25 to the experience multiplier for each invested point.</li>
+<li><b>Profitability</b> adds +0.25 to the coin multiplier per point.</li>
+<li><b>Endurance</b> restores an additional 0.25 health per hour per point.</li>
+</ul>
+<p>Under Development → Skills, select an illustration to compare your current bonus with the next upgrade. The + button immediately spends one point. You get two points per level. You cannot refund or reassign them. Expand Multiplier details to check the totals.</p>
+<p>Temporary buffs, debuffs, and permanent item effects are added on top of the base multipliers. Lists show the parameter, amount, number of additions, and remaining time.</p>
+</body></html>""",
+        "es": """<html><body>
+<h2>Parámetros del personaje y habilidades</h2>
+<p>Abre Juego → Resumen. Pulsa la tarjeta de un atributo para ver cómo funciona. En las demás pestañas, pulsa el icono pequeño para ver los mismos detalles. En Efectos puedes consultar cada potenciador y ver qué bonificaciones esperan a aplicarse.</p>
+<ul>
+<li><b>Productividad</b> agrega +0,25 al coeficiente de experiencia por cada punto invertido.</li>
+<li><b>Rentabilidad</b> agrega +0,25 al coeficiente de monedas por punto.</li>
+<li><b>Resistencia</b> restaura adicionalmente 0,25 de salud por hora por punto.</li>
+</ul>
+<p>En Desarrollo → Habilidades, pulsa la ilustración para comparar la bonificación actual con la que obtendrás al mejorar. El botón «+» gasta un punto al instante. Recibes dos puntos por nivel. No puedes recuperarlos ni reasignarlos. Despliega «Detalle de los multiplicadores» para consultar los totales.</p>
+<p>Los buffs temporales, debuffs y efectos permanentes de los objetos se suman sobre los coeficientes base. Las listas muestran el parámetro, la magnitud, el número de sumas y el tiempo restante.</p>
+</body></html>""",
+        "de": """<html><body>
+<h2>Charakter- und Fähigkeitsparameter</h2>
+<p>Öffne Spiel → Übersicht. Wähle die Karte eines Charakterwerts, um seine Wirkung zu sehen. Auf anderen Reitern öffnet das kleine Symbol dieselben Details. Unter Effekte kannst du einzelne Verstärkungen öffnen und sehen, welche Boni noch auf ihren Einsatz warten.</p>
+<ul>
+<li><b>Produktivität</b> fügt +0,25 zum Erfahrungskoeffizienten für jeden investierten Punkt hinzu.</li>
+<li><b>Ertrag</b> fügt +0,25 zum Münz-Koeffizienten pro Punkt hinzu.</li>
+<li><b>Ausdauer</b> stellt zusätzlich 0,25 Gesundheit pro Stunde pro Punkt wieder her.</li>
+</ul>
+<p>Wähle unter Entwicklung → Fähigkeiten die Abbildung aus, um den aktuellen Bonus mit dem nächsten zu vergleichen. Mit „+“ gibst du sofort einen Punkt aus. Du erhältst zwei Punkte pro Stufe. Vergebene Punkte kannst du weder zurückholen noch neu verteilen. Unter „Multiplikatoren im Detail“ findest du die Gesamtwerte.</p>
+<p>Temporäre Buffs, Debuffs und dauerhafte Effekte von Gegenständen werden über die Basiswerte hinaus hinzugerechnet. Listen zeigen den Parameter, die Größe, die Anzahl der Additionen und die verbleibende Zeit an.</p>
+</body></html>""",
+        "fr": """<html><body>
+<h2>Paramètres du personnage et compétences</h2>
+<p>Ouvrez Jeu → Vue d’ensemble. Sélectionnez la carte d’une statistique pour connaître son rôle. Sur les autres onglets, la petite icône ouvre les mêmes détails. Dans Effets, sélectionnez un bonus pour en savoir plus. Vous y verrez aussi les bonus en attente.</p>
+<ul>
+<li><b>Productivité</b> ajoute +0,25 au coefficient d'expérience pour chaque point investi.</li>
+<li><b>Rentabilité</b> ajoute +0,25 au coefficient de pièces par point.</li>
+<li><b>Endurance</b> récupère en plus 0,25 de santé par heure par point.</li>
+</ul>
+<p>Dans Développement → Compétences, sélectionnez une illustration pour comparer le bonus actuel à celui de la prochaine amélioration. Le bouton « + » dépense immédiatement un point. Chaque niveau rapporte deux points. Vous ne pouvez ni les récupérer ni les réattribuer. Dépliez « Détail des multiplicateurs » pour consulter les valeurs finales.</p>
+<p>Les buffs temporaires, debuffs et effets permanents des objets s'ajoutent aux coefficients de base. Les listes montrent le paramètre, la valeur, le nombre d'additions et le temps restant.</p>
+</body></html>""",
+        "pt_BR": """<html><body>
+<h2>Parâmetros do personagem e habilidades</h2>
+<p>Abra Jogo → Visão geral. Selecione o cartão de um atributo para saber como ele funciona. Nas outras abas, o ícone pequeno abre os mesmos detalhes. Em Efeitos, selecione um bônus para saber mais. Você também pode ver quais bônus aguardam aplicação.</p>
+<ul>
+<li><b>Produtividade</b> adiciona +0,25 ao coeficiente de experiência por cada ponto investido.</li>
+<li><b>Rentabilidade</b> adiciona +0,25 ao coeficiente de moedas por ponto.</li>
+<li><b>Resistência</b> restaura adicionalmente 0,25 de saúde por hora por ponto.</li>
+</ul>
+<p>Em Desenvolvimento → Habilidades, selecione a ilustração para comparar o bônus atual com o da próxima melhoria. O botão “+” gasta um ponto imediatamente. Você recebe dois pontos por nível. Não é possível recuperar nem transferir os pontos gastos. Expanda “Detalhes dos multiplicadores” para conferir os valores finais.</p>
+<p>Buffs temporários, debuffs e efeitos permanentes de itens são adicionados sobre os coeficientes base. As listas mostram o parâmetro, o valor, o número de adições e o tempo restante.</p>
+</body></html>""",
+    },
+    "shop_inventory": {
+        "en": """<html><body>
+<h2>Store and inventory</h2>
+<p>In Game → Store, choose potions, items or perfume. Open an item card to check its effect, required level and quantity limit. Set the quantity, check the total and select Buy or Add to cart.</p>
+<p>Select + on a card to add one item. Select the check mark that appears to open the cart and change the quantity. In the item window, hold Shift and select Buy to add the selected quantity to the cart.</p>
+<ul>
+<li>Starting at level 3, you may be offered a loan to cover a shortfall on eligible items.</li>
+<li>Perfume prices rise with inflation. Some items have stock limits or are one-of-a-kind items.</li>
+<li>Inventory remembers the selected category. Open a card to use an item, buy more or sell it. Check how many coins you will receive before confirming a sale. Equipment stays active while in your inventory. For a lottery ticket, select Play ticket.</li>
+<li>When you sell a standard item, you receive 75% of its base price. The amount per item is rounded to the nearest tenth of a coin, then multiplied by the number of items. Quest rewards and some unique items cannot be sold.</li>
+<li>“Freeze” is used through a separate selection of a suitable project or global streak.</li>
+<li>The lottery ticket opens a separate “5 out of 30” drawing window: the numbers appear in order, matches are highlighted in green, and mismatches are highlighted in red. The prize is awarded after the drawing is completed and depends on two or more matching numbers.</li>
+</ul>
+<p>Under Awards, select Create an award. Enter a name, choose an icon and set a price. You can apply inflation. Open the card to edit or delete the award. Buy and use it to treat yourself in real life. It has no effect on game stats.</p>
+<p>The default award icon is a trophy. Your icon choice is saved only on this device. On the web it is specific to the current browser.</p>
+</body></html>""",
+        "es": """<html><body>
+<h2>Tienda e inventario</h2>
+<p>En Juego → Tienda, elige pociones, artículos o perfume. Abre la tarjeta de un artículo para consultar su efecto, el nivel requerido y el límite de unidades. Indica la cantidad, comprueba el total y pulsa «Comprar» o «Añadir al carrito».</p>
+<p>El botón «+» de la tarjeta añade una unidad. Pulsa la marca de verificación que aparece para abrir el carrito y cambiar la cantidad. En la ventana del artículo, mantén pulsada la tecla Shift y pulsa «Comprar» para añadir al carrito la cantidad elegida.</p>
+<ul>
+<li>A partir del nivel 3, si no tienes suficientes monedas, puedes recibir una oferta de crédito por la cantidad que falte para ciertos artículos.</li>
+<li>Los precios de los perfumes aumentan con la inflación. Algunos artículos tienen límites de stock o son artículos únicos.</li>
+<li>El inventario recuerda la categoría seleccionada. Abre una tarjeta para usar el artículo, comprar más unidades o venderlo. Comprueba cuántas monedas recibirás antes de confirmar la venta. El equipo mantiene su efecto mientras está en el inventario. Para participar en la lotería, pulsa «Jugar boleto».</li>
+<li>Al vender un artículo estándar, recibes el 75 % de su precio base. El importe por unidad se redondea a la décima de moneda más cercana y luego se multiplica por la cantidad de artículos. Las recompensas de misiones y algunos artículos únicos no se pueden vender.</li>
+<li>"Congelar" se utiliza mediante una selección separada de un proyecto adecuado o racha global.</li>
+<li>El billete de lotería abre una ventana de sorteo separada "5 de 30": los números aparecen en orden, las coincidencias se resaltan en verde y las discrepancias se resaltan en rojo. El premio se otorga una vez completado el sorteo y depende de dos o más números coincidentes.</li>
+</ul>
+<p>En Premios, pulsa «Crear un premio». Introduce un nombre, elige un icono y fija el precio. Puedes aplicar la inflación. Abre la tarjeta para editar o eliminar el premio. Cómpralo y úsalo para darte un gusto en la vida real. No afecta a tus estadísticas del juego.</p>
+<p>El icono predeterminado del premio es un trofeo. El icono elegido se guarda solo en este dispositivo y, en la web, solo en el navegador actual.</p>
+</body></html>""",
+        "de": """<html><body>
+<h2>Shop und Inventar</h2>
+<p>Wähle unter Spiel → Shop Zaubertränke, Artikel oder Parfüm aus. Öffne eine Artikelkarte, um Wirkung, erforderliche Stufe und Höchstmenge zu sehen. Gib die Menge an, prüfe die Summe und wähle „Kaufen“ oder „In den Warenkorb legen“.</p>
+<p>Mit „+“ auf der Karte legst du ein Stück in den Warenkorb. Über das Häkchen öffnest du den Warenkorb und kannst die Menge ändern. Halte im Artikelfenster die Umschalttaste (Shift) gedrückt und wähle „Kaufen“, um die gewählte Menge in den Warenkorb zu legen.</p>
+<ul>
+<li>Wenn dir Münzen fehlen, ist ab Stufe 3 bei bestimmten Artikeln ein Kredit in Höhe des fehlenden Betrags möglich.</li>
+<li>Die Preise für Parfüms steigen mit der Inflation. Einige Artikel unterliegen einer Lagerbeschränkung oder sind Unikate.</li>
+<li>Das Inventar merkt sich die ausgewählte Kategorie. Öffne eine Karte, um den Artikel zu benutzen, nachzukaufen oder zu verkaufen. Prüfe vor dem Bestätigen, wie viele Münzen du für den Verkauf erhältst. Ausrüstung wirkt, solange sie im Inventar liegt. Wähle bei einem Lotterielos „Los spielen“.</li>
+<li>Beim Verkauf eines Standardartikels erhalten Sie 75 % des Grundpreises. Der Betrag pro Stück wird auf eine Nachkommastelle gerundet und dann mit der Stückzahl multipliziert. Questbelohnungen und einige einzigartige Gegenstände können nicht verkauft werden.</li>
+<li>„Freeze“ wird durch eine separate Auswahl eines geeigneten Projekts oder globalen Streaks verwendet.</li>
+<li>Der Lottoschein öffnet ein separates Ziehungsfenster „5 aus 30“: Die Zahlen werden der Reihe nach angezeigt, Übereinstimmungen werden grün hervorgehoben und Nichtübereinstimmungen werden rot hervorgehoben. Der Preis wird nach Abschluss der Ziehung vergeben und hängt von zwei oder mehr übereinstimmenden Zahlen ab.</li>
+</ul>
+<p>Lege unter Auszeichnungen eine eigene Auszeichnung an. Wähle Namen und Symbol und gib den Preis ein. Du kannst die Inflation berücksichtigen. Öffne die Karte zum Bearbeiten oder Löschen. Kaufe und nutze die Auszeichnung, um dir im Alltag etwas zu gönnen. Deine Spielwerte bleiben unverändert.</p>
+<p>Das Standardsymbol für Auszeichnungen ist ein Pokal. Deine Symbolwahl wird nur auf diesem Gerät und im Web nur im aktuellen Browser gespeichert.</p>
+</body></html>""",
+        "fr": """<html><body>
+<h2>Magasin et inventaire</h2>
+<p>Dans Jeu → Magasin, choisissez les potions, les articles ou le parfum. Ouvrez la fiche d’un article pour consulter son effet, le niveau requis et la quantité maximale. Indiquez la quantité, vérifiez le total et sélectionnez « Acheter » ou « Ajouter au panier ».</p>
+<p>Le bouton « + » de la fiche ajoute une unité. Sélectionnez la coche qui apparaît pour ouvrir le panier et modifier la quantité. Dans la fenêtre de l’article, maintenez la touche Maj (Shift) et sélectionnez « Acheter » pour ajouter la quantité choisie au panier.</p>
+<ul>
+<li>À partir du niveau 3, un crédit peut vous être proposé pour couvrir la somme manquante sur certains articles.</li>
+<li>Le prix des parfums augmente avec l’inflation. Certains articles ont des limites de stock ou sont des pièces uniques.</li>
+<li>L’inventaire mémorise la catégorie choisie. Ouvrez une fiche pour utiliser un article, en racheter ou le vendre. Vérifiez le montant que vous recevrez avant de confirmer la vente. L’équipement reste actif tant qu’il est dans l’inventaire. Pour un billet de loterie, sélectionnez « Jouer le billet ».</li>
+<li>Quand vous vendez un objet standard, vous recevez 75 % de son prix de base. Le montant par objet est arrondi au dixième de pièce le plus proche, puis multiplié par le nombre d’objets. Les récompenses de quête et certains objets uniques ne peuvent pas être vendus.</li>
+<li>« Freeze » est utilisé via une sélection séparée d'un projet approprié ou d'une série globale.</li>
+<li>Le billet de loterie ouvre une fenêtre de tirage distincte « 5 sur 30 » : les numéros apparaissent dans l'ordre, les correspondances sont surlignées en vert et les disparités sont surlignées en rouge. Le prix est attribué une fois le tirage terminé et dépend de deux ou plusieurs numéros correspondants.</li>
+</ul>
+<p>Dans Récompenses, sélectionnez « Créer une récompense ». Donnez-lui un nom, choisissez une icône et fixez un prix. Vous pouvez appliquer l’inflation. Ouvrez la fiche pour modifier ou supprimer la récompense. Achetez-la et utilisez-la pour vous faire plaisir dans la vie réelle. Elle ne modifie pas vos statistiques de jeu.</p>
+<p>L’icône par défaut de la récompense est un trophée. Votre choix d’icône est enregistré uniquement sur cet appareil et, sur le Web, uniquement dans le navigateur actuel.</p>
+</body></html>""",
+        "pt_BR": """<html><body>
+<h2>Loja e inventário</h2>
+<p>Em Jogo → Loja, escolha poções, itens ou perfume. Abra o cartão de um item para conferir o efeito, o nível exigido e a quantidade máxima. Informe a quantidade, confira o total e selecione “Comprar” ou “Adicionar ao carrinho”.</p>
+<p>O botão “+” no cartão adiciona uma unidade. Selecione a marca de verificação que aparece para abrir o carrinho e alterar a quantidade. Na janela do item, mantenha Shift pressionado e selecione “Comprar” para adicionar a quantidade escolhida ao carrinho.</p>
+<ul>
+<li>A partir do nível 3, se faltarem moedas, você poderá receber uma oferta de crédito para cobrir a diferença em certos itens.</li>
+<li>Os preços dos perfumes aumentam com a inflação. Alguns itens têm limites de estoque ou são itens únicos.</li>
+<li>O inventário lembra a categoria selecionada. Abra o cartão para usar o item, comprar mais ou vender. Confira quantas moedas receberá antes de confirmar a venda. O equipamento permanece ativo enquanto estiver no inventário. Para um bilhete de loteria, selecione “Jogar bilhete”.</li>
+<li>Ao vender um item padrão, você recebe 75% do preço base. O valor por unidade é arredondado para o décimo de moeda mais próximo e depois multiplicado pela quantidade de itens. As recompensas da missão e alguns itens exclusivos não podem ser vendidos.</li>
+<li>“Congelar” é usado por meio de uma seleção separada de um projeto adequado ou sequência global.</li>
+<li>O bilhete de loteria abre uma janela de sorteio separada “5 de 30”: os números aparecem em ordem, as correspondências são destacadas em verde e as incompatibilidades são destacadas em vermelho. O prêmio é concedido após a conclusão do sorteio e depende de dois ou mais números acertados.</li>
+</ul>
+<p>Em Prêmios, crie um prêmio. Informe o nome, escolha o ícone e defina o preço. Você pode aplicar a inflação. Abra o cartão para editar ou excluir o prêmio. Compre e use o prêmio para se recompensar na vida real. Ele não altera os atributos do jogo.</p>
+<p>O ícone padrão do prêmio é um troféu. Sua escolha de ícone fica salva apenas neste dispositivo e, na Web, apenas no navegador atual.</p>
+</body></html>""",
+    },
+    "cabinet": {
+        "en": """<html><body>
+<h2>Cabinet, Relics, and Sets</h2>
+<p>Open a relic card to see how to unlock it. Unlocked relics also show their bonus. Under Sets, select a set to see which relics are missing. Manuscripts shows completed milestones and the next milestone for each work.</p>
+<p>Open Game → Cabinet to view relics, sets and manuscript milestones. To transfer earned achievements to the web, all devices must support the cabinet format. Publish your game progress in the desktop cloud settings.</p>
+<p>Relics are opened automatically along the boundaries of different manuscripts. A locked relic hides the name and description, but shows the condition and progress.</p>
+<ul>
+<li>10% of one text: “Ink Candle”, +1% per written text.</li>
+<li>50% of one text: “Map of plot twists”, +3% for tests.</li>
+<li>100% of one text: “Binding of the first manuscript”, +5% for completions.</li>
+<li>25% of three texts: “First Chapter Shelf”, +3% for successful sessions.</li>
+<li>75% of one text: “Tipping Point Pen”, +5% abroad.</li>
+<li>90% of one text: “Finish line lamp”, +10% to inspiration received.</li>
+<li>50% of three texts: “Atlas of Three Worlds”, +2% for written text.</li>
+<li>100% of three texts: “Shelf of completed manuscripts”, +10% for completions.</li>
+</ul>
+<p>The “Path of the Great Manuscript” set of five relics of one full path adds +3% to all coins and experience rewards. An “Author's Library” of three multi-project relics increases inspiration received by 20%. The effects of relics and open sets stack.</p>
+</body></html>""",
+        "es": """<html><body>
+<h2>Gabinete, reliquias y conjuntos</h2>
+<p>Abre la tarjeta de una reliquia para ver cómo desbloquearla. Si ya la has desbloqueado, verás su bonificación. En Conjuntos, abre un conjunto para ver qué reliquias faltan. Manuscritos muestra los hitos alcanzados y el siguiente hito de cada obra.</p>
+<p>Abre Juego → Gabinete para ver reliquias, conjuntos e hitos de los manuscritos. Para transferir logros a la web, todos los dispositivos deben admitir el formato del gabinete. Publica el progreso del juego en los ajustes de la nube de la aplicación de escritorio.</p>
+<p>Las reliquias se abren automáticamente a lo largo de los límites de diferentes manuscritos. Una reliquia bloqueada oculta el nombre y la descripción, pero muestra el estado y el progreso.</p>
+<ul>
+<li>10% de un texto: “Ink Candle”, +1% por texto escrito.</li>
+<li>50% de un texto: “Mapa de giros argumentales”, +3% para pruebas.</li>
+<li>100% de un texto: “Encuadernación del primer manuscrito”, +5% para finalizaciones.</li>
+<li>25% de tres textos: “First Chapter Shelf”, +3% por sesiones exitosas.</li>
+<li>75% de un texto: “Tipping Point Pen”, +5% en el extranjero.</li>
+<li>90% de un texto: “Lámpara de meta”, +10% a la inspiración recibida.</li>
+<li>50% de tres textos: “Atlas de los Tres Mundos”, +2% para texto escrito.</li>
+<li>100% de tres textos: “Estante de manuscritos terminados”, +10% para finalizaciones.</li>
+</ul>
+<p>El conjunto “Camino del Gran Manuscrito” de cinco reliquias de un camino completo agrega +3% a todas las monedas y recompensas de experiencia. Una “Biblioteca del autor” de tres reliquias de proyectos múltiples aumenta la inspiración recibida en un 20%. Los efectos de las reliquias y los conjuntos abiertos se acumulan.</p>
+</body></html>""",
+        "de": """<html><body>
+<h2>Kabinett, Relikte und Sets</h2>
+<p>Öffne eine Reliktkarte, um die Freischaltbedingung zu sehen. Bei freigeschalteten Relikten siehst du auch den Bonus. Öffne unter Sets ein Set, um die fehlenden Relikte zu sehen. Unter Manuskripte findest du die erreichten Meilensteine und das nächste Ziel für jedes Werk.</p>
+<p>Öffne Spiel → Kabinett für Relikte, Sets und Meilensteine deiner Manuskripte. Alle Geräte müssen das Kabinettformat unterstützen, damit du Erfolge ins Web übertragen kannst. Veröffentliche den Spielfortschritt in den Cloud-Einstellungen der Desktop-App.</p>
+<p>Relikte werden automatisch entlang der Grenzen verschiedener Manuskripte geöffnet. Ein verschlossenes Relikt verbirgt den Namen und die Beschreibung, zeigt jedoch den Zustand und den Fortschritt an.</p>
+<ul>
+<li>10 % eines Textes: „Tintenkerze“, +1 % pro geschriebenem Text.</li>
+<li>50 % eines Textes: „Karte der Handlungsstränge“, +3 % für Tests.</li>
+<li>100 % eines Textes: „Einband des ersten Manuskripts“, +5 % für Vervollständigungen.</li>
+<li>25 % von drei Texten: „First Chapter Shelf“, +3 % für erfolgreiche Sitzungen.</li>
+<li>75 % eines Textes: „Tipping Point Pen“, +5 % im Ausland.</li>
+<li>90 % eines Textes: „Ziellinienlampe“, +10 % auf erhaltene Inspiration.</li>
+<li>50 % von drei Texten: „Atlas der drei Welten“, +2 % für geschriebenen Text.</li>
+<li>100 % von drei Texten: „Regal abgeschlossener Manuskripte“, +10 % für Vervollständigungen.</li>
+</ul>
+<p>Das Set „Pfad des Großen Manuskripts“ besteht aus fünf Relikten eines vollständigen Pfads und erhöht alle Münzen und Erfahrungsbelohnungen um +3 %. Eine „Autorenbibliothek“ mit drei Multiprojekt-Relikten erhöht die erhaltene Inspiration um 20 %. Die Effekte von Relikten und offenen Sets sind stapelbar.</p>
+</body></html>""",
+        "fr": """<html><body>
+<h2>Cabinet, reliques et ensembles</h2>
+<p>Ouvrez la fiche d’une relique pour voir comment la débloquer. Une fois la relique débloquée, son bonus s’affiche aussi. Dans Ensembles, ouvrez un ensemble pour voir les reliques manquantes. Manuscrits indique les étapes franchies et la prochaine étape de chaque œuvre.</p>
+<p>Ouvrez Jeu → Cabinet pour voir les reliques, les ensembles et les jalons des manuscrits. Pour transférer vos succès vers le Web, tous les appareils doivent prendre en charge le format du cabinet. Publiez votre progression dans les paramètres cloud de l’application de bureau.</p>
+<p>Les reliques sont ouvertes automatiquement le long des limites des différents manuscrits. Une relique verrouillée cache le nom et la description, mais affiche l'état et la progression.</p>
+<ul>
+<li>10% d'un texte : « Ink Candle », +1% par texte écrit.</li>
+<li>50 % d'un texte : « Carte des rebondissements », +3 % pour les tests.</li>
+<li>100 % d'un texte : « Reliure du premier manuscrit », +5 % pour les complétions.</li>
+<li>25% de trois textes : « First Chapter Shelf », +3% pour les séances réussies.</li>
+<li>75% d'un texte : « Tipping Point Pen », +5% à l'étranger.</li>
+<li>90% d'un texte : « Lampe de ligne d'arrivée », +10% à l'inspiration reçue.</li>
+<li>50 % de trois textes : « Atlas des Trois Mondes », +2 % pour le texte écrit.</li>
+<li>100 % de trois textes : « Rayon de manuscrits terminés », +10 % pour les achèvements.</li>
+</ul>
+<p>L'ensemble « Chemin du Grand Manuscrit » composé de cinq reliques d'un chemin complet ajoute +3 % à toutes les pièces et récompenses d'expérience. Une « Bibliothèque d'auteur » composée de trois reliques multi-projets augmente l'inspiration reçue de 20 %. Les effets des reliques et des ensembles ouverts se cumulent.</p>
+</body></html>""",
+        "pt_BR": """<html><body>
+<h2>Gabinete, relíquias e conjuntos</h2>
+<p>Abra o cartão de uma relíquia para ver como desbloqueá-la. As relíquias desbloqueadas também mostram o bônus. Em Conjuntos, abra um conjunto para ver quais relíquias faltam. A aba Manuscritos mostra os marcos alcançados e o próximo marco de cada obra.</p>
+<p>Abra Jogo → Gabinete para ver relíquias, conjuntos e marcos dos manuscritos. Para transferir as conquistas para a Web, todos os dispositivos devem aceitar o formato do gabinete. Publique o progresso do jogo nas configurações da nuvem do aplicativo para computador.</p>
+<p>As relíquias são abertas automaticamente ao longo dos limites de diferentes manuscritos. Uma relíquia bloqueada esconde o nome e a descrição, mas mostra a condição e o progresso.</p>
+<ul>
+<li>10% de um texto: “Ink Candle”, +1% por texto escrito.</li>
+<li>50% de um texto: “Mapa de reviravoltas”, +3% para testes.</li>
+<li>100% de um texto: “Encadernação do primeiro manuscrito”, +5% para conclusões.</li>
+<li>25% de três textos: “Prateleira do Primeiro Capítulo”, +3% para sessões bem-sucedidas.</li>
+<li>75% de um texto: “Tipping Point Pen”, +5% no exterior.</li>
+<li>90% de um texto: “Lâmpada da linha de chegada”, +10% para inspiração recebida.</li>
+<li>50% de três textos: “Atlas dos Três Mundos”, +2% para texto escrito.</li>
+<li>100% de três textos: “Estante de manuscritos concluídos”, +10% para conclusões.</li>
+</ul>
+<p>O conjunto “Caminho do Grande Manuscrito” de cinco relíquias de um caminho completo adiciona +3% a todas as moedas e recompensas de experiência. Uma “Biblioteca do Autor” com três relíquias multiprojeto aumenta a inspiração recebida em 20%. Os efeitos de relíquias e conjuntos abertos se acumulam.</p>
+</body></html>""",
+    },
+    "streaks": {
+        "en": """<html><body>
+<h2>Streaks and frosts</h2>
+<p>The moon means your streak has yet to start. A flame marks the first day and a rocket means you extended the streak today. An hourglass means you still need to extend it today. A snowflake marks a freeze, a trophy a completed streak, a broken heart a lost streak and a flame with an arrow a fresh start after a loss. The icon is hidden when tracking is off.</p>
+<p>Enable Streaks in the settings, then in the create or edit project/source form, leave Track Streaks enabled. For new entities, the checkbox is enabled by default; old entities with the local flag cleared are connected when the general setting is re-enabled. A local streak begins or extends when the current quantity reaches that day's cumulative goal.</p>
+<ul>
+<li>The global streak is extended if the daily goal is met in at least one active streak source.</li>
+<li>Statuses show whether the streak has started, was renewed today, is awaiting renewal, frozen, lost or completed along with the project.</li>
+<li>In the new interface, the global streak is located above the list of projects. The project's streak is shown when the parent's deadline; if the parent does not have a deadline, own streaks are shown on the tiles of sources with deadlines and inside the open source.</li>
+<li>The Freeze item covers one missed day of a suitable local or global streak. Autofreeze uses the item automatically if the condition has not yet been met and freezing is allowed.</li>
+<li>Archiving a project removes its deadline and interrupts the streak. Disabling an entity's streak clears its current streak.</li>
+<li>Disabling the general Streaks setting clears local and global streaks in all projects and sources.</li>
+</ul>
+<p>In game mode, starting, continuing and completing streaks provide rewards. Losing a global streak causes damage to the character; successfully applied freezing prevents this loss.</p>
+</body></html>""",
+        "es": """<html><body>
+<h2>Rayas y heladas</h2>
+<p>La luna indica que aún no has iniciado la racha. La llama marca el primer día y el cohete indica que ya la has prolongado hoy. El reloj de arena recuerda que todavía debes prolongarla hoy. El copo de nieve indica una congelación, el trofeo una racha completada, el corazón roto una racha perdida y la llama con una flecha un nuevo comienzo tras perderla. El icono se oculta al desactivar el seguimiento.</p>
+<p>Habilite Streaks en la configuración, luego en el formulario de creación o edición de proyecto/fuente, deje Track Streaks habilitado. Para entidades nuevas, la casilla de verificación está habilitada de forma predeterminada; Las entidades antiguas con la bandera local borrada se conectan cuando se vuelve a habilitar la configuración general. Una racha local comienza o se extiende cuando la cantidad actual alcanza la meta acumulativa de ese día.</p>
+<ul>
+<li>La racha global se extiende si se cumple el objetivo diario en al menos una fuente de racha activa.</li>
+<li>Los estados muestran si la racha comenzó, se renovó hoy, está pendiente de renovación, está congelada, perdida o completada junto con el proyecto.</li>
+<li>En la nueva interfaz, la racha global se encuentra encima de la lista de proyectos. La racha del proyecto se muestra cuando llega la fecha límite de los padres; Si el padre no tiene una fecha límite, sus propias rayas se muestran en los mosaicos de fuentes con fechas límite y dentro del código abierto.</li>
+<li>El elemento Congelar cubre un día perdido de una racha local o global adecuada. La congelación automática utiliza el elemento automáticamente si aún no se ha cumplido la condición y se permite la congelación.</li>
+<li>Archivar un proyecto elimina su fecha límite e interrumpe la racha. Deshabilitar la racha de una entidad borra su racha actual.</li>
+<li>Al deshabilitar la configuración general de Rayas se borran las rayas locales y globales en todos los proyectos y fuentes.</li>
+</ul>
+<p>En el modo de juego, iniciar, continuar y completar rachas proporciona recompensas. Perder una racha global causa daño al personaje; La congelación aplicada con éxito evita esta pérdida.</p>
+</body></html>""",
+        "de": """<html><body>
+<h2>Streaks und Frost</h2>
+<p>Der Mond bedeutet, dass die Serie noch nicht begonnen hat. Die Flamme markiert den ersten Tag, die Rakete eine heute verlängerte Serie. Die Sanduhr erinnert dich daran, die Serie heute noch zu verlängern. Die Schneeflocke steht für eine eingefrorene Serie, der Pokal für den Abschluss, das gebrochene Herz für den Verlust und die Flamme mit Pfeil für einen Neustart nach einem Verlust. Bei ausgeschalteter Erfassung ist das Symbol ausgeblendet.</p>
+<p>Aktivieren Sie Streaks in den Einstellungen und lassen Sie Track Streaks dann im Formular zum Erstellen oder Bearbeiten von Projekten/Quellen aktiviert. Für neue Entitäten ist das Kontrollkästchen standardmäßig aktiviert; Alte Entitäten mit gelöschtem Lokalflag werden verbunden, wenn die allgemeine Einstellung wieder aktiviert wird. Ein lokaler Streak beginnt oder verlängert sich, wenn die aktuelle Menge das kumulative Ziel dieses Tages erreicht.</p>
+<ul>
+<li>Der globale Streak wird verlängert, wenn das Tagesziel in mindestens einer aktiven Streak-Quelle erreicht wird.</li>
+<li>Der Status zeigt an, ob der Streak begonnen hat, heute erneuert wurde, auf eine Erneuerung wartet, eingefroren ist, verloren gegangen ist oder zusammen mit dem Projekt abgeschlossen wurde.</li>
+<li>In der neuen Benutzeroberfläche befindet sich der globale Streak über der Liste der Projekte. Der Streak des Projekts wird angezeigt, wenn die Frist der Eltern abgelaufen ist; Wenn das übergeordnete Element keine Frist hat, werden eigene Streaks auf den Kacheln von Quellen mit Fristen und innerhalb der Open Source angezeigt.</li>
+<li>Der Freeze-Artikel deckt einen verpassten Tag eines geeigneten lokalen oder globalen Streaks ab. Autofreeze verwendet den Artikel automatisch, wenn die Bedingung noch nicht erfüllt ist und das Einfrieren erlaubt ist.</li>
+<li>Durch die Archivierung eines Projekts wird dessen Frist aufgehoben und der Streak unterbrochen. Durch das Deaktivieren des Streaks einer Entität wird der aktuelle Streak gelöscht.</li>
+<li>Durch Deaktivieren der allgemeinen Streaks-Einstellung werden lokale und globale Streaks in allen Projekten und Quellen gelöscht.</li>
+</ul>
+<p>Im Spielmodus gibt es Belohnungen für das Starten, Fortsetzen und Abschließen von Streaks. Der Verlust eines globalen Streaks verursacht Schaden am Charakter; Ein erfolgreich angewandtes Einfrieren verhindert diesen Verlust.</p>
+</body></html>""",
+        "fr": """<html><body>
+<h2>Traces et gelées</h2>
+<p>La lune indique que la série n’a pas encore commencé. La flamme marque le premier jour et la fusée indique que la série a été prolongée aujourd’hui. Le sablier vous rappelle de la prolonger avant la fin de la journée. Le flocon indique un gel, la coupe une série terminée, le cœur brisé une série perdue et la flamme entourée d’une flèche un nouveau départ après une perte. L’icône disparaît lorsque le suivi est désactivé.</p>
+<p>Activez Streaks dans les paramètres, puis dans le formulaire de création ou de modification de projet/source, laissez Track Streaks activé. Pour les nouvelles entités, la case à cocher est activée par défaut ; les anciennes entités dont le drapeau local est effacé sont connectées lorsque le paramètre général est réactivé. Une série locale commence ou se prolonge lorsque la quantité actuelle atteint l'objectif cumulatif de la journée.</p>
+<ul>
+<li>La série globale est prolongée si l'objectif quotidien est atteint dans au moins une source de série active.</li>
+<li>Les statuts indiquent si la série a commencé, a été renouvelée aujourd'hui, est en attente de renouvellement, gelée, perdue ou terminée avec le projet.</li>
+<li>Dans la nouvelle interface, la série globale se situe au dessus de la liste des projets. La série du projet est affichée lorsque la date limite du parent ; si le parent n'a pas de date limite, ses propres séries sont affichées sur les vignettes des sources avec des dates limites et à l'intérieur de l'open source.</li>
+<li>L'élément Gel couvre une journée manquée d'une série locale ou globale appropriée. Autofreeze utilise l'élément automatiquement si la condition n'est pas encore remplie et que le gel est autorisé.</li>
+<li>L'archivage d'un projet supprime sa date limite et interrompt la série. La désactivation de la série d'une entité efface sa série actuelle.</li>
+<li>La désactivation du paramètre général Stries efface les stries locales et globales dans tous les projets et sources.</li>
+</ul>
+<p>En mode jeu, commencer, continuer et terminer des séries offrent des récompenses. La perte d'une série globale cause des dégâts au personnage ; Une congélation appliquée avec succès évite cette perte.</p>
+</body></html>""",
+        "pt_BR": """<html><body>
+<h2>Estrias e geadas</h2>
+<p>A lua indica que a sequência ainda não começou. A chama marca o primeiro dia e o foguete indica que você já estendeu a sequência hoje. A ampulheta lembra que ainda é preciso estendê-la hoje. O floco de neve indica congelamento, o troféu uma sequência concluída, o coração partido uma sequência perdida e a chama com uma seta um recomeço após a perda. O ícone fica oculto quando o acompanhamento está desativado.</p>
+<p>Habilite Streaks nas configurações e, em seguida, no formulário de criação ou edição de projeto/fonte, deixe Track Streaks ativado. Para novas entidades, a caixa de seleção está habilitada por padrão; entidades antigas com o sinalizador local desmarcado são conectadas quando a configuração geral é reativada. Uma sequência local começa ou se estende quando a quantidade atual atinge a meta acumulada daquele dia.</p>
+<ul>
+<li>A sequência global será estendida se a meta diária for atingida em pelo menos uma fonte de sequência ativa.</li>
+<li>Os status mostram se a sequência foi iniciada, foi renovada hoje, está aguardando renovação, congelada, perdida ou concluída junto com o projeto.</li>
+<li>Na nova interface, a sequência global está localizada acima da lista de projetos. A sequência do projeto é mostrada quando termina o prazo dos pais; caso o pai não tenha prazo, sequências próprias são mostradas nos blocos de fontes com prazos e dentro do código aberto.</li>
+<li>O item Congelar cobre um dia perdido de uma sequência local ou global adequada. O Autofreeze usa o item automaticamente se a condição ainda não tiver sido atendida e o congelamento for permitido.</li>
+<li>Arquivar um projeto elimina seu prazo e interrompe a sequência. Desabilitar a sequência de uma entidade limpa sua sequência atual.</li>
+<li>Desativar a configuração geral de sequências limpa as sequências locais e globais em todos os projetos e fontes.</li>
+</ul>
+<p>No modo de jogo, sequências de início, continuação e conclusão oferecem recompensas. Perder uma sequência global causa danos ao personagem; o congelamento aplicado com sucesso evita essa perda.</p>
+</body></html>""",
+    },
+    "specializations": {
+        "en": """<html><body>
+<h2>Specializations and mastery</h2>
+<p>Under Development → Specialization, select an illustration to see the passive bonus, mastery and active ability. You can also open your current specialization from Overview.</p>
+<p>Specializations open at level 3. Once selected, you can change direction only after 14 days. The passive bonus increases by 2.5 percentage points for each new skill rank; Ranks are achieved at 0, 3, 8, 15 and 25 mastery experience.</p>
+<ul>
+<li><b>Marathon runner:</b> from +15% for entries of at least 3,000 characters; such a recording gives the experience of mastery.</li>
+<li><b>Ritualist:</b> from +25% for successful sessions; Every success provides mastery experience.</li>
+<li><b>Finisher:</b> from +20% for completing sources and projects; Mastery comes from milestones and completions.</li>
+<li><b>Researcher:</b> from +20% for daily and weekly trials; completed challenges grant mastery.</li>
+<li><b>Editor:</b> from +25% for successful sessions with the intent to edit; They also develop skills.</li>
+</ul>
+<p>"Textbook of Mastery" adds 2 experience for the current specialization. Experience from different specializations is stored separately and retained after a shift.</p>
+<p>Update all connected devices to sync your specialization and active ability. On the web, wait for server confirmation. You can activate the ability again once the effect has been used and at least 24 hours have passed.</p>
+</body></html>""",
+        "es": """<html><body>
+<h2>Especializaciones y dominio</h2>
+<p>En Desarrollo → Especialización, pulsa la ilustración para ver la bonificación pasiva, la maestría y la habilidad activa. También puedes abrir tu especialización actual desde Resumen.</p>
+<p>Las especializaciones se abren en el nivel 3. Una vez seleccionadas, puedes cambiar de dirección solo después de 14 días. La bonificación pasiva aumenta en 2,5 puntos porcentuales por cada nuevo rango de habilidad; Los rangos se alcanzan con 0, 3, 8, 15 y 25 de experiencia de maestría.</p>
+<ul>
+<li><b>Corredor de maratón:</b> desde +15% para entradas de al menos 3.000 caracteres; una grabación así proporciona la experiencia de dominio.</li>
+<li><b>Ritualista:</b> desde +25% para sesiones exitosas; Cada éxito proporciona una experiencia de dominio.</li>
+<li><b>Finalizador:</b> desde +20% para completar fuentes y proyectos; El dominio proviene de hitos y logros.</li>
+<li><b>Investigador:</b> desde +20% para pruebas diarias y semanales; Los desafíos completados otorgan dominio.</li>
+<li><b>Editor:</b> desde +25% para sesiones exitosas con intención de editar; También desarrollan habilidades.</li>
+</ul>
+<p>"Textbook of Mastery" agrega 2 experiencias para la especialización actual. La experiencia de diferentes especializaciones se almacena por separado y se conserva después de un turno.</p>
+<p>Actualiza todos los dispositivos conectados para sincronizar la especialización y su habilidad activa. En la web, espera la confirmación del servidor. Podrás volver a activarla cuando hayas usado el efecto y hayan pasado al menos 24 horas.</p>
+</body></html>""",
+        "de": """<html><body>
+<h2>Spezialisierungen und Meisterschaft</h2>
+<p>Wähle unter Entwicklung → Spezialisierung die Abbildung aus, um den passiven Bonus, den Meisterschaftsfortschritt und die aktive Fähigkeit zu sehen. Deine aktuelle Spezialisierung kannst du auch über die Übersicht öffnen.</p>
+<p>Spezialisierungen sind ab Stufe 3 möglich. Nach der Auswahl können Sie die Richtung erst nach 14 Tagen ändern. Der passive Bonus erhöht sich mit jedem neuen Fähigkeitsrang um 2,5 Prozentpunkte; Ränge werden mit 0, 3, 8, 15 und 25 Meisterschaftserfahrung erreicht.</p>
+<ul>
+<li><b>Marathonläufer:</b> ab +15 % für Einträge mit mindestens 3.000 Zeichen; Eine solche Aufnahme vermittelt das Erlebnis der Meisterschaft.</li>
+<li><b>Ritualist:</b> ab +25 % für erfolgreiche Sitzungen; Jeder Erfolg bringt Meisterschaftserfahrung.</li>
+<li><b>Finisher:</b> ab +20 % für die Vervollständigung von Quellen und Projekten; Meisterschaft entsteht durch Meilensteine ​​und Abschlüsse.</li>
+<li><b>Forscher:</b> ab +20 % für tägliche und wöchentliche Testversionen; Abgeschlossene Herausforderungen gewähren Meisterschaft.</li>
+<li><b>Herausgeber:</b> ab +25 % für erfolgreiche Sitzungen mit Bearbeitungsabsicht; Sie entwickeln auch Fähigkeiten.</li>
+</ul>
+<p>„Lehrbuch der Meisterschaft“ fügt 2 Erfahrungspunkte für die aktuelle Spezialisierung hinzu. Erfahrungen aus unterschiedlichen Spezialisierungen werden getrennt gespeichert und bleiben auch nach einer Schicht erhalten.</p>
+<p>Aktualisiere alle verbundenen Geräte, um Spezialisierung und aktive Fähigkeit zu synchronisieren. Warte im Web auf die Serverbestätigung. Nach Verbrauch des Effekts und frühestens nach 24 Stunden ist die Fähigkeit wieder verfügbar.</p>
+</body></html>""",
+        "fr": """<html><body>
+<h2>Spécialisations et maîtrise</h2>
+<p>Dans Développement → Spécialisation, sélectionnez une illustration pour voir le bonus passif, la maîtrise et la capacité active. Vous pouvez aussi ouvrir votre spécialisation actuelle dans Vue d’ensemble.</p>
+<p>Les spécialisations s'ouvrent au niveau 3. Une fois sélectionnée, vous ne pourrez changer de direction qu'au bout de 14 jours. Le bonus passif augmente de 2,5 points de pourcentage pour chaque nouveau rang de compétence ; Les rangs sont obtenus avec 0, 3, 8, 15 et 25 d'expérience de maîtrise.</p>
+<ul>
+<li><b>Marathonien :</b> à partir de +15% pour les saisies d'au moins 3 000 caractères ; un tel enregistrement donne l'expérience de la maîtrise.</li>
+<li><b>Ritualiste :</b> à partir de +25% pour les séances réussies ; Chaque succès offre une expérience de maîtrise.</li>
+<li><b>Finisseur :</b> à partir de +20% pour la réalisation de sources et de projets ; La maîtrise vient des jalons et des réalisations.</li>
+<li><b>Chercheur :</b> à partir de +20% pour les essais quotidiens et hebdomadaires ; les défis terminés confèrent la maîtrise.</li>
+<li><b>Editeur :</b> à partir de +25 % pour les sessions réussies avec intention d'éditer ; Ils développent également des compétences.</li>
+</ul>
+<p>"Textbook of Mastery" ajoute 2 points d'expérience pour la spécialisation actuelle. L'expérience des différentes spécialisations est stockée séparément et conservée après un quart de travail.</p>
+<p>Mettez à jour tous les appareils connectés pour synchroniser la spécialisation et sa capacité active. Sur le Web, attendez la confirmation du serveur. La réactivation est possible après utilisation de l’effet et au moins 24 heures après l’activation.</p>
+</body></html>""",
+        "pt_BR": """<html><body>
+<h2>Especializações e domínio</h2>
+<p>Em Desenvolvimento → Especialização, selecione a ilustração para ver o bônus passivo, a maestria e a habilidade ativa. Você também pode abrir sua especialização atual em Visão geral.</p>
+<p>As especializações abrem no nível 3. Depois de selecionadas, você só poderá mudar de direção após 14 dias. O bônus passivo aumenta em 2,5 pontos percentuais para cada nova classificação de habilidade; As classificações são alcançadas em 0, 3, 8, 15 e 25 de experiência de domínio.</p>
+<ul>
+<li><b>Corredor de maratona:</b> de +15% para entradas com pelo menos 3.000 caracteres; tal gravação proporciona a experiência de maestria.</li>
+<li><b>Ritualista:</b> de +25% para sessões bem-sucedidas; Todo sucesso proporciona experiência de maestria.</li>
+<li><b>Finalizador:</b> de +20% para conclusão de fontes e projetos; O domínio vem de marcos e conclusões.</li>
+<li><b>Pesquisador:</b> de +20% para testes diários e semanais; desafios concluídos concedem maestria.</li>
+<li><b>Editor:</b> de +25% para sessões bem-sucedidas com intenção de edição; Eles também desenvolvem habilidades.</li>
+</ul>
+<p>"Textbook of Mastery" adiciona 2 pontos de experiência para a especialização atual. A experiência de diferentes especializações é armazenada separadamente e retida após um turno.</p>
+<p>Atualize todos os dispositivos conectados para sincronizar a especialização e a habilidade ativa. Na web, aguarde a confirmação do servidor. A reativação exige o uso do efeito e um intervalo de pelo menos 24 horas.</p>
+</body></html>""",
+    },
+}
+for _section, _localized in _GAME_GUIDES.items():
+    for _language, _article in _localized.items():
+        TRANSLATION_OVERRIDES[_language][_help_article_source(_section)] = _article

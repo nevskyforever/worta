@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { gameStateFixture } from '@/test/gameFixtures'
+import GameDetailDialog from './GameDetailDialog.vue'
 import SpecializationPanel from './SpecializationPanel.vue'
 
 afterEach(() => vi.useRealTimers())
@@ -51,5 +52,26 @@ it('preserves pending effects after cooldown and resets the timer on a new snaps
   expect(panel.get('.active-ability button').attributes('disabled')).toBeDefined()
   await panel.setProps({specializations:{...panel.props().specializations, receivedAtMs:Date.now()}})
   expect(panel.get('.notice').text()).toContain('1')
+  panel.unmount()
+})
+
+it('keeps details available before unlock and gates selection on level, cooldown and write access', async () => {
+  const panel = setup()
+  await panel.setProps({ level: 2 })
+  await panel.findAll('.growth-preview')[1]!.trigger('click')
+  const dialog = panel.getComponent(GameDetailDialog)
+  expect(dialog.props('icon')).toBe('spec-4')
+  expect(dialog.get('.specialization-select').attributes('disabled')).toBeDefined()
+  expect(dialog.text()).toContain('Специализации откроются на уровне 3.')
+  await panel.setProps({ level: 3 })
+  expect(dialog.get('.specialization-select').attributes('disabled')).toBeDefined()
+  await panel.setProps({ busy: true })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(dialog.get('.specialization-select').attributes('disabled')).toBeDefined()
+  expect(panel.emitted('select')).toBeUndefined()
+  await panel.setProps({ busy: false })
+  await dialog.get('.specialization-select').trigger('click')
+  expect(panel.emitted('select')).toEqual([['editor']])
+  expect(panel.findComponent(GameDetailDialog).exists()).toBe(false)
   panel.unmount()
 })

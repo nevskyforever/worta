@@ -1,9 +1,17 @@
 <script setup lang="ts">
+import { IonIcon } from '@ionic/vue'
+import { addOutline, cartOutline, checkmarkOutline, chevronForwardOutline, lockClosedOutline } from 'ionicons/icons'
 import { computed, ref, watch } from 'vue'
 
+import inventoryEffects from '@/cloud/inventoryEffects.json'
 import { useLocaleStore } from '@/stores/locale'
 import type { GameInventory, GameItem, InventoryCommand, ShopCatalog } from '@/types/game'
-import { cartCapacity } from '@/utils/gameCart'
+import { cartCapacity, coinShortfall, inventoryItemCount } from '@/utils/gameCart'
+import GameArt from './GameArt.vue'
+import GameDetailDialog from './GameDetailDialog.vue'
+import PurchaseConfirmDialog from './PurchaseConfirmDialog.vue'
+import type { CartLine } from './ShoppingCart.vue'
+import { gameLabel, itemIcon } from './gameArt'
 
 const props = defineProps<{
   inventory: GameInventory
@@ -14,11 +22,14 @@ const props = defineProps<{
   canOpenCredit: boolean
   hideFreeze?: boolean
   initialInventoryCategory?: string
+  cartLines?: CartLine[]
+  coins?: number
 }>()
 
 const emit = defineEmits<{
   buy: [payload: InventoryCommand]
   addToCart: [item: GameItem, count: number]
+  openCart: []
   sell: [payload: InventoryCommand]
   use: [payload: InventoryCommand]
   freeze: []
@@ -28,367 +39,363 @@ const emit = defineEmits<{
 const locale = useLocaleStore()
 const t = locale.translate
 const category = ref('')
+const selectedId = ref<string | null>(null)
+const mode = ref<'inventory' | 'buy' | 'sell'>('inventory')
 const count = ref(1)
-
+const cartCount = computed(() => props.cartLines?.reduce((sum, line) => sum + line.count, 0) ?? 0)
 const categories = computed(() =>
   props.view === 'inventory'
-    ? props.inventory.categories.map((category) => ({
-      ...category,
-      items: category.items.filter((item) => item.count > 0),
+    ? props.inventory.categories.map((group) => ({
+      ...group,
+      items: group.items.filter((item) => item.count > 0),
     }))
     : props.shop.categories,
 )
-
 const selectedCategory = computed(() =>
-  categories.value.find((item) => item.key === category.value) ?? categories.value[0],
+  categories.value.find((group) => group.key === category.value) ?? categories.value[0],
 )
-
-watch(
-  categories,
-  (items) => {
-    if (!items.some((item) => item.key === category.value)) {
-      category.value = items[0]?.key ?? ''
-    }
-  },
-  { immediate: true },
-)
-
-function applyPreferredInventoryCategory(): void {
-  const preferred = props.initialInventoryCategory
-  if (
-    props.view === 'inventory'
-    && preferred
-    && props.inventory.categories.some((item) => item.key === preferred)
-  ) {
-    category.value = preferred
+const current = computed(() => selectedCategory.value?.items.find((item) => item.id === selectedId.value))
+const effect = computed(() => {
+  const item = current.value
+  if (!item || item.known === false) return ''
+  if (item.category === 'Награды') {
+    const reward = Object.entries(inventoryEffects.Награды)
+      .find(([key]) => gameLabel(key) === gameLabel(item.key))
+    if (reward) return reward[1].map(buff => t(buff.description)).join(' ')
   }
-}
+  // The legacy inspiration potions all share the +25 label, even the +10 and +50 variants.
+  if (item.category === 'Зелья' && item.description && item.effect === 'Восстанавливает 25 вдохновения') return ''
+  // These short labels summarize the same effect already stated in the full description.
+  if (item.description && ['Чернильница потока', 'Компас рукописи', 'Учебник мастерства', 'Медаль качества'].includes(item.key)) return ''
+  return item.effect ? gameLabel(t(item.effect)) : ''
+})
 
-watch(
-  [() => props.initialInventoryCategory, () => props.inventory.categories],
-  applyPreferredInventoryCategory,
-  { immediate: true },
-)
+watch([() => props.view, () => props.initialInventoryCategory, categories], () => {
+  const preferred = props.view === 'inventory' && props.initialInventoryCategory
+  if (preferred && categories.value.some(group => group.key === preferred)) {
+    category.value = preferred
+  } else if (!categories.value.some(group => group.key === category.value)) {
+    category.value = categories.value[0]?.key ?? ''
+  }
+}, { immediate: true })
 
-function onCategoryChange(event: Event): void {
-  const target = event.target
-  if (!(target instanceof HTMLSelectElement)) return
-  category.value = target.value
-  if (props.view === 'inventory') emit('inventoryCategory', category.value)
+watch([() => props.view, category], close)
+watch(current, (item) => { if (!item) close() })
+
+function selectCategory(key: string): void {
+  if (category.value === key) return
+  category.value = key
+  if (props.view === 'inventory') emit('inventoryCategory', key)
 }
 
 function itemName(item: GameItem): string {
-  return item.known === false ? item.name : t(item.name)
+  return item.known === false ? item.name : gameLabel(t(item.name))
 }
 
-function payload(item: GameItem): InventoryCommand {
-  return {
-    category: item.category,
-    item_id: item.key,
-    count: Math.max(1, Math.min(1_000, Math.floor(count.value || 1))),
-  }
+function description(item: GameItem): string {
+  return item.description ? t(item.description).split('\n').map(gameLabel).join('\n') : ''
 }
 
-function buy(item: GameItem, event: MouseEvent): void {
-  const quantity = payload(item).count
-  if (event.shiftKey) {
-    emit('addToCart', item, quantity)
-    return
-  }
-  emit('buy', payload(item))
+function summary(item: GameItem): string {
+  if (item.category === 'Награды' && item.known) return t('Получено')
+  // Potion descriptions include the precise amount and duration.
+  if (item.category !== 'Зелья' && item.effect) return gameLabel(t(item.effect))
+  return description(item)
 }
 
 function isFreeze(item: GameItem): boolean {
-  return item.key === 'Заморозка' || item.name.includes('Заморозка')
-}
-
-function isUsable(item: GameItem): boolean {
-  return item.usable
+  return item.key === 'Заморозка' || (item.known !== false && item.name.includes('Заморозка'))
 }
 
 function canPurchase(item: GameItem): boolean {
-  if (cartCapacity(item, props.inventory) === 0) return false
-  if (item.can_buy) return true
-  if (!props.canOpenCredit || item.credit_allowed === false || !item.available_for_level) return false
-  return true
+  if (!item.buy || item.available_for_level === false || cartCapacity(item, props.inventory) === 0) return false
+  return !!item.can_buy || (props.canOpenCredit && item.credit_allowed !== false && !!item.available_for_level)
+}
+
+function queued(item: GameItem): number {
+  return props.cartLines?.find(line => line.item.id === item.id)?.count ?? 0
+}
+
+const owned = computed(() => current.value ? inventoryItemCount(current.value, props.inventory) : 0)
+const purchaseMaximum = computed(() => current.value
+  ? Math.min(1_000, cartCapacity(current.value, props.inventory) ?? 1_000)
+  : 0)
+const maximum = computed(() => mode.value === 'buy' ? purchaseMaximum.value : Math.min(1_000, owned.value))
+const showQuantity = computed(() => {
+  const item = current.value
+  if (!item || maximum.value < 1) return false
+  if (mode.value === 'buy') return item.buy && item.available_for_level !== false
+  return item.sellable || (item.usable && !isFreeze(item))
+})
+const valid = computed(() => Number.isSafeInteger(count.value) && count.value > 0 && count.value <= maximum.value)
+const shortfall = computed(() => {
+  if (!current.value || !valid.value || props.coins === undefined) return 0
+  return coinShortfall((current.value.price ?? 0) * count.value, props.coins)
+})
+const canBuy = computed(() => !!current.value && valid.value && canPurchase(current.value)
+  && (!shortfall.value || (props.canOpenCredit && current.value.credit_allowed !== false)))
+const canAdd = computed(() => {
+  const item = current.value
+  if (!item || !valid.value || !canPurchase(item)) return false
+  const line = props.cartLines?.find(entry => entry.item.id === item.id)
+  const capacity = line?.maximumCount ?? cartCapacity(item, props.inventory)
+  return capacity === null || count.value + (line?.count ?? 0) <= capacity
+})
+
+function open(item: GameItem): void {
+  selectedId.value = item.id
+  mode.value = props.view === 'shop' ? 'buy' : 'inventory'
+  count.value = 1
+}
+
+function close(): void {
+  selectedId.value = null
+}
+
+function quickAdd(item: GameItem): void {
+  if (queued(item)) emit('openCart')
+  else if (!props.busy && !props.readOnly && canPurchase(item)) emit('addToCart', item, 1)
+}
+
+function addToCart(): void {
+  if (!current.value || props.readOnly || props.busy || !canAdd.value) return
+  emit('addToCart', current.value, count.value)
+  close()
+}
+
+function submit(action: 'buy' | 'use' | 'sell'): void {
+  const item = current.value
+  if (!item || props.readOnly || props.busy || !valid.value) return
+  const payload = { category: item.category, item_id: item.key, count: count.value }
+  if (action === 'buy' && canBuy.value) emit('buy', payload)
+  else if (action === 'sell' && item.sellable) emit('sell', payload)
+  else if (action === 'use' && item.usable) emit('use', payload)
+  else return
+  close()
+}
+
+function buyMore(event: MouseEvent): void {
+  if (event.shiftKey) {
+    addToCart()
+    return
+  }
+  mode.value = 'buy'
+  if (!valid.value) count.value = 1
 }
 </script>
 
 <template>
-  <section class="game-panel" :aria-labelledby="'inventory-title'">
-    <header class="panel-heading">
-      <div>
-        <p>{{ t('Предметы и эффекты') }}</p>
-        <h2 id="inventory-title">{{ view === 'inventory' ? t('Инвентарь') : t('Магазин') }}</h2>
-      </div>
-    </header>
-
+  <section class="game-panel" aria-labelledby="inventory-title">
+    <h2 id="inventory-title">{{ view === 'inventory' ? t('Инвентарь') : t('Магазин') }}</h2>
     <div class="item-toolbar">
-      <label>
-        <span>{{ t('Категория') }}</span>
-        <select :value="category" @change="onCategoryChange">
-          <option v-for="item in categories" :key="item.key" :value="item.key">
-            {{ t(item.name) }}
-          </option>
-        </select>
-      </label>
-      <label v-if="!readOnly">
-        <span>{{ t('Количество') }}</span>
-        <input v-model.number="count" type="number" min="1" max="1000" step="1" />
-      </label>
+      <div class="item-categories" role="group" :aria-label="t('Категория')">
+        <button
+          v-for="group in categories" :key="group.key" :value="group.key" type="button" class="item-category"
+          :aria-pressed="group.key === selectedCategory?.key" @click="selectCategory(group.key)"
+        >
+          {{ t(group.name) }} <small>{{ group.items.length }}</small>
+        </button>
+      </div>
+      <button
+        v-if="!readOnly && !$slots.actions && (view === 'shop' || cartCount)"
+        class="nf-button nf-button--secondary cart-trigger" type="button" aria-haspopup="dialog"
+        @click="emit('openCart')"
+      >
+        <IonIcon :icon="cartOutline" aria-hidden="true" />
+        {{ t('Корзина') }} <strong v-if="cartCount">{{ cartCount }}</strong>
+      </button>
     </div>
 
-    <p v-if="!selectedCategory || selectedCategory.items.length === 0" class="empty-copy">
+    <p v-if="!selectedCategory?.items.length" class="empty-copy">
       {{ view === 'inventory' ? t('В этой категории пока нет предметов.') : t('Каталог пуст.') }}
     </p>
-
-    <div v-else class="item-grid">
-      <article v-for="item in selectedCategory.items" :key="item.id" class="item-card">
-        <header>
-          <div>
-            <h3>{{ itemName(item) }}</h3>
-            <span v-if="view === 'inventory'" class="count-badge">×{{ item.count }}</span>
-          </div>
-          <span v-if="view === 'shop' && item.price !== undefined" class="price">
-            {{ locale.formatNumber(item.price) }} {{ t('монет') }}
+    <div v-else class="item-grid game-showcase">
+      <article v-for="item in selectedCategory.items" :key="item.id" class="item-card game-tile">
+        <button type="button" class="item-details" :value="item.key" aria-haspopup="dialog" @click="open(item)">
+          <GameArt :icon="itemIcon(item.key)" />
+          <span v-if="view === 'inventory'" class="count-badge game-tile-badge">×{{ item.count }}</span>
+          <span v-else-if="item.available_for_level === false" class="game-tile-badge">
+            <IonIcon :icon="lockClosedOutline" aria-hidden="true" /> {{ t('Уровень') }} {{ item.level }}
           </span>
-        </header>
-        <p v-if="item.description">{{ t(item.description) }}</p>
-        <p v-if="item.effect" class="effect">{{ t(item.effect) }}</p>
-        <p v-if="item.level && item.level > 1" class="meta">
-          {{ t('Требуемый уровень') }}: {{ item.level }}
-        </p>
-        <div v-if="!readOnly && $slots.actions" class="button-row">
-          <slot name="actions" :item="item" :quantity="payload(item).count" />
-        </div>
-        <div v-else-if="!readOnly" class="button-row">
-          <button
-            v-if="item.buy && (view === 'shop' || view === 'inventory')"
-            class="nf-button"
-            type="button"
-            :disabled="busy || !canPurchase(item)"
-            @click="buy(item, $event)"
-          >
-            {{ t('Купить') }}
-          </button>
-          <button
-            v-if="view === 'inventory' && isUsable(item) && !isFreeze(item)"
-            class="nf-button"
-            type="button"
-            :disabled="busy || count > item.count"
-            @click="emit('use', payload(item))"
-          >
-            {{ t('Использовать') }}
-          </button>
-          <button
-            v-if="view === 'inventory' && !hideFreeze && isFreeze(item)"
-            class="nf-button"
-            type="button"
-            :disabled="busy || item.count < 1"
-            @click="emit('freeze')"
-          >
-            {{ t('Выбрать серию') }}
-          </button>
-          <button
-            v-if="view === 'inventory' && item.sellable"
-            class="nf-button nf-button--secondary"
-            type="button"
-            :disabled="busy || count > item.count"
-            @click="emit('sell', payload(item))"
-          >
-            {{ t('Продать') }}
-            <span v-if="item.sell_price !== undefined">· {{ locale.formatNumber(item.sell_price) }}</span>
-          </button>
-        </div>
+          <span v-else-if="cartCapacity(item, inventory) === 0" class="game-tile-badge">{{ t('Лимит') }}</span>
+          <span class="game-tile-copy">
+            <span class="game-tile-name">{{ itemName(item) }}</span>
+            <span v-if="view === 'inventory'" class="item-summary game-tile-meta">
+              <span>{{ summary(item) }}</span>
+              <IonIcon :icon="chevronForwardOutline" aria-hidden="true" />
+            </span>
+            <span v-else-if="item.price !== undefined" class="price">
+              <GameArt compact icon="coins" /> {{ locale.formatNumber(item.price) }}
+              <span class="price-unit">{{ t('монет') }}</span>
+            </span>
+          </span>
+        </button>
+        <button
+          v-if="view === 'shop' && !readOnly && !$slots.actions && item.buy && item.available_for_level !== false && cartCapacity(item, inventory) !== 0"
+          type="button" class="item-add" :class="{ queued: queued(item) }"
+          :aria-label="(queued(item) ? t('В корзине') : t('В корзину')) + ' · ' + itemName(item)"
+          :disabled="busy || (!queued(item) && !canPurchase(item))" @click="quickAdd(item)"
+        >
+          <IonIcon :icon="queued(item) ? checkmarkOutline : addOutline" aria-hidden="true" />
+        </button>
       </article>
     </div>
+
+    <GameDetailDialog
+      v-if="current" class="item-dialog" :title="itemName(current)" :icon="itemIcon(current.key)" @close="close"
+    >
+      <p class="item-meta">
+        {{ t(current.category) }}
+        <template v-if="current.level && current.level > 1"> · {{ t('Требуемый уровень') }} {{ current.level }}</template>
+        · {{ t('В инвентаре') }} {{ owned }}<template v-if="current.maximum_quantity && current.maximum_quantity < 10_000"> / {{ current.maximum_quantity }}</template>
+      </p>
+      <p v-if="current.description" class="item-description">{{ description(current) }}</p>
+      <p v-if="effect" class="item-effect">{{ effect }}</p>
+      <template v-if="!readOnly">
+        <div v-if="showQuantity || $slots.actions" class="quantity-row">
+          <label for="item-count">{{ t('Количество') }}</label>
+          <div class="stepper">
+            <button type="button" :aria-label="t('Уменьшить количество')" :disabled="busy || count <= 1" @click="count--">−</button>
+            <input id="item-count" v-model.number="count" :disabled="busy" type="number" inputmode="numeric" min="1" :max="maximum" step="1" required />
+            <button type="button" :aria-label="t('Увеличить количество')" :disabled="busy || count >= maximum" @click="count++">+</button>
+          </div>
+        </div>
+        <div v-if="$slots.actions" class="item-actions">
+          <slot name="actions" :item="current" :quantity="valid ? count : 1" />
+        </div>
+        <PurchaseConfirmDialog
+          v-else-if="mode === 'buy' && current.buy" :item="current" :count="valid ? count : 0"
+          :busy="busy" :can-buy="canBuy" :can-add="canAdd" :shortfall="shortfall" :queued="queued(current)"
+          :back="view === 'inventory'" @cancel="view === 'inventory' ? mode = 'inventory' : close()"
+          @confirm="submit('buy')" @add-to-cart="addToCart"
+        />
+        <template v-else-if="mode === 'sell' && current.sellable">
+          <div v-if="current.sell_price !== undefined && valid" class="quantity-row">
+            {{ t('Вы получите') }} <strong>{{ locale.formatNumber(current.sell_price * count) }} {{ t('монет') }}</strong>
+          </div>
+          <div class="item-actions">
+            <button type="button" class="nf-button nf-button--secondary" @click="mode = 'inventory'">{{ t('Назад') }}</button>
+            <button type="button" class="nf-button" data-action="confirm-sale" :disabled="busy || !valid" @click="submit('sell')">{{ t('Продать') }}</button>
+          </div>
+        </template>
+        <div v-else-if="view === 'inventory'" class="item-actions">
+          <button v-if="current.buy" type="button" class="nf-button nf-button--secondary" :disabled="busy || !canPurchase(current)" @click="buyMore">
+            {{ t('Купить') }}
+          </button>
+          <button v-if="current.sellable" type="button" data-action="sell" class="nf-button nf-button--secondary" :disabled="busy || !valid" @click="mode = 'sell'">
+            {{ t('Продать') }}
+          </button>
+          <button v-if="!hideFreeze && isFreeze(current)" type="button" class="nf-button" :disabled="busy || !owned" @click="close(); emit('freeze')">
+            {{ t('Выбрать серию') }}
+          </button>
+          <button v-else-if="current.usable && !isFreeze(current)" type="button" data-action="use" class="nf-button" :disabled="busy || !valid" @click="submit('use')">
+            {{ current.key === 'Лотерейный билет' ? t('Разыграть') : t('Использовать') }}
+          </button>
+        </div>
+      </template>
+    </GameDetailDialog>
   </section>
 </template>
 
 <style scoped>
 .game-panel {
-  padding: var(--nf-space-5);
+  padding: clamp(.6rem, 2vw, var(--nf-space-5));
   border: 1px solid var(--nf-color-border);
   border-radius: var(--nf-radius-lg);
   background: var(--nf-color-surface);
   box-shadow: var(--nf-shadow-card);
 }
-
-.panel-heading,
-.item-card header,
-.item-card header > div,
-.button-row,
-.item-toolbar {
+#inventory-title { margin: 0 0 .6rem; font-size: 1.3rem; }
+.item-toolbar, .item-categories, .item-actions, .quantity-row, .cart-trigger, .item-summary, .price {
   display: flex;
-  gap: var(--nf-space-3);
   align-items: center;
+  gap: .55rem;
 }
-
-.panel-heading,
-.item-card header {
-  justify-content: space-between;
-}
-
-.panel-heading p,
-.panel-heading h2,
-.item-card h3,
-.item-card p,
-.empty-copy {
-  margin: 0;
-}
-
-.panel-heading p {
-  color: var(--nf-color-accent);
-  font-size: 0.75rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.panel-heading h2,
-.item-card h3 {
-  font-family: var(--nf-font-serif);
-}
-
-.view-switch {
-  display: inline-flex;
-  padding: var(--nf-space-1);
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-pill);
-  background: var(--nf-color-surface-muted);
-}
-
-.view-switch button {
-  min-height: 2.4rem;
-  padding: 0.45rem 0.8rem;
-  border: 0;
-  border-radius: var(--nf-radius-pill);
+.item-toolbar, .item-categories, .item-actions, .quantity-row { flex-wrap: wrap; }
+.item-toolbar, .quantity-row, .item-summary { justify-content: space-between; }
+.item-toolbar { margin-bottom: var(--nf-space-4); }
+.item-categories { column-gap: 1rem; }
+.item-category, .item-details, .item-add { cursor: pointer; border: 0; }
+.item-category:focus-visible, .item-details:focus-visible, .item-add:focus-visible { outline: 3px solid var(--nf-color-focus); }
+.item-category {
+  padding: .6rem 0;
+  color: var(--nf-color-text-muted);
+  font-size: .9rem;
+  font-weight: 650;
   background: transparent;
-  color: var(--nf-color-text-muted);
-  cursor: pointer;
+  border-bottom: 3px solid transparent;
 }
-
-.view-switch button.active {
-  background: var(--nf-color-surface-raised);
-  color: var(--nf-color-primary);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
-  font-weight: 750;
-}
-
-.item-toolbar {
-  margin: var(--nf-space-5) 0;
-}
-
-.item-toolbar label {
-  display: grid;
-  gap: var(--nf-space-1);
-  color: var(--nf-color-text-muted);
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-
-.item-toolbar select,
-.item-toolbar input {
-  min-height: 2.7rem;
-  padding: 0.55rem 0.7rem;
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-sm);
-  background: var(--nf-color-surface-raised);
-  color: var(--nf-color-text);
-}
-
-.item-toolbar select {
-  min-width: 13rem;
-}
-
-.item-toolbar input {
-  width: 7rem;
-}
-
-.item-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--nf-space-3);
-}
-
-.item-card {
-  display: grid;
-  gap: var(--nf-space-3);
+.item-category[aria-pressed="true"] { border-color: var(--nf-color-primary); color: var(--nf-color-text); }
+.item-category small { margin-left: .2rem; color: var(--nf-color-text-muted); font-weight: 450; }
+.cart-trigger ion-icon { font-size: 1.2rem; }
+.cart-trigger strong { color: var(--nf-color-primary); font-variant-numeric: tabular-nums; }
+.item-details {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-self: stretch;
   min-width: 0;
-  padding: var(--nf-space-4);
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  border-radius: inherit;
+  font: inherit;
+  line-height: 1.35;
+}
+.item-details .game-tile-copy { align-self: stretch; }
+.item-summary, .price { margin-top: auto; padding-top: .55rem; }
+.item-summary > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.item-summary ion-icon { flex: none; }
+.price { min-height: 2.4rem; padding-right: 2rem; gap: .25rem; font-weight: 750; overflow-wrap: anywhere; }
+.price-unit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.item-add {
+  position: absolute;
+  right: .6rem;
+  bottom: .55rem;
+  width: 2rem;
+  height: 2rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 1.25rem;
+  color: var(--nf-color-primary);
+  background: color-mix(in srgb, var(--nf-color-primary) 12%, var(--nf-color-surface-raised));
+}
+.item-add.queued { color: var(--nf-color-accent); background: color-mix(in srgb, currentColor 12%, transparent); }
+.item-add:disabled { opacity: .5; }
+.item-meta, .empty-copy { color: var(--nf-color-text-muted); font-size: .88rem; }
+.item-description { white-space: pre-line; }
+.item-effect { color: var(--nf-color-accent); font-weight: 650; }
+.quantity-row { margin: .85rem 0; }
+.stepper {
+  display: flex;
+  align-items: center;
   border: 1px solid var(--nf-color-border);
   border-radius: var(--nf-radius-md);
-  background: var(--nf-color-surface-raised);
+  overflow: hidden;
 }
-
-.item-card header > div {
-  min-width: 0;
+.stepper button, .stepper input {
+  border: 0;
+  padding: .5rem;
+  background: transparent;
+  color: var(--nf-color-text);
+  height: 2.35rem;
+  text-align: center;
 }
-
-.item-card h3 {
-  overflow-wrap: anywhere;
-  font-size: 1.05rem;
-}
-
-.item-card p,
-.empty-copy {
-  color: var(--nf-color-text-muted);
-  line-height: 1.45;
-}
-
-.item-card .effect {
-  color: var(--nf-color-primary);
-}
-
-.item-card .meta {
-  font-size: 0.8rem;
-}
-
-.count-badge,
-.price {
-  flex: 0 0 auto;
-  font-size: 0.85rem;
-  font-weight: 750;
-}
-
-.count-badge {
-  color: var(--nf-color-primary);
-}
-
-.price {
-  color: var(--nf-color-warning);
-}
-
-.button-row {
-  align-self: end;
-  flex-wrap: wrap;
-}
-
-@media (max-width: 72rem) {
-  .item-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 44rem) {
-  .panel-heading,
-  .item-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .view-switch,
-  .item-toolbar select,
-  .item-toolbar input {
-    width: 100%;
-  }
-
-  .view-switch button {
-    flex: 1;
-  }
-
-  .item-grid {
-    grid-template-columns: 1fr;
-  }
+.stepper input { width: 4rem; appearance: textfield; }
+.stepper input::-webkit-inner-spin-button { appearance: none; }
+.stepper input:invalid { outline: 1px solid var(--nf-color-danger); }
+.stepper button { width: 2.35rem; background: var(--nf-color-surface-muted); font-size: 1.25rem; }
+.stepper button:disabled { opacity: .45; }
+.item-actions { justify-content: flex-end; }
+@media (max-height: 40rem) {
+  .item-dialog :deep(.game-detail-art) { --game-art-size: 4.5rem; margin-bottom: .6rem; }
+  .item-description, .item-effect, .item-meta { margin: .6rem 0; }
 }
 </style>

@@ -19,9 +19,12 @@ it('shows real account balances and canonical inventory in six languages, with n
   expect(wrapper.text()).toContain(locale.translate('Навыки'))
   expect(wrapper.get('[data-testid="cloud-game-coins"]').text()).toBe(locale.formatNumber(Number(value.coins),2))
   expect(wrapper.get('[data-testid="cloud-game-level"]').text()).toBe(String(value.level))
-  expect(wrapper.findAll('button')).toHaveLength(0)
-  expect(wrapper.findAll('input')).toHaveLength(0)
+  expect(wrapper.findAll('button:not(.item-category, .item-details)')).toHaveLength(0)
   expect(wrapper.get('.count-badge').text()).toBe('×2')
+  await wrapper.get('.item-details').trigger('click')
+  expect(wrapper.get('.game-detail .game-art').attributes('data-art')).toBe('freeze')
+  expect(wrapper.findAll('button:not(.item-category, .item-details, .game-detail-close), input')).toHaveLength(0)
+  await wrapper.get('.game-detail-close').trigger('click')
  }
  const next=structuredClone(value);next.coins='225.000000';next.inventory[0]!.count=3
  await wrapper.setProps({value:next})
