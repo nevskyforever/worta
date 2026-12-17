@@ -31,7 +31,7 @@ from .tokens import SESSION_LIFETIME
 from .totp import InvalidTotp, TotpRequired
 from .schemas import TotpLoginRequest
 from .services import IssuedTokens
-from .services import (AccountEmailService, AuthenticationError,
+from .services import (AccountBlockedError, AccountEmailService, AuthenticationError,
                        AuthenticationService, RecoveryTokenError,
                        LimitsService, LimitsUnavailableError, RegistrationService,
                        RegistrationUnavailableError)
@@ -271,6 +271,9 @@ def _login_result(payload: LoginRequest | TotpLoginRequest, session: Session,
     except InvalidTotp as error:
         raise HTTPException(429 if error.code == 'totp_limited' else 401,
                             detail={'code': error.code}) from None
+    except AccountBlockedError:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            detail={'code': 'account_blocked', 'message': 'Account is blocked.'}) from None
     except AuthenticationError:
         raise _authentication_failure() from None
 

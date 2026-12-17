@@ -30,6 +30,7 @@ import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { documentViewsKey, type DocumentViewState } from './documentViewState'
 import { provide, inject, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
+import { loginErrorMessage } from '@/api/userAuth'
 import type { CloudProjectsResponse } from '@/api/cloudProjects'
 import { confirmationFor } from '@/api/legalDocuments'
 import { takeRestoreError } from '@/platform/web/webAccountSession'
@@ -830,9 +831,8 @@ async function signIn(): Promise<void> {
       return
     }
     if (cause instanceof ApiError && cause.code === 'legal_document_version_changed') legalConfirmed.value = {}
-    error.value = cause instanceof ApiError && cause.status === 401 && cause.code === 'invalid_credentials'
-      ? t('Неверный логин, адрес электронной почты или пароль.')
-      : safeError(cause, 'login')
+    const message = loginErrorMessage(cause)
+    error.value = message ? t(message) : safeError(cause, 'login')
   } finally {
     refresh()
     busy.value = false

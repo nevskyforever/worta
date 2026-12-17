@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { adminSession } from '@/api/admin'
 import { ApiError } from '@/api/client'
+import { loginErrorMessage } from '@/api/userAuth'
 import { totpCopy } from '@/components/totpCopy'
 import { useLocaleStore } from '@/stores/locale'
 
@@ -26,7 +27,9 @@ async function submit(event: Event): Promise<void> {
     await router.replace('/admin')
   } catch (reason) {
     if (reason instanceof ApiError && reason.code === 'totp_cancelled') return
-    error.value = reason instanceof ApiError && reason.status === 401 ? words.value.wrong : t('Не удалось войти.')
+    error.value = reason instanceof ApiError && reason.status === 401
+      ? words.value.wrong
+      : t(loginErrorMessage(reason) ?? 'Не удалось войти.')
   } finally {
     loading.value = false
   }

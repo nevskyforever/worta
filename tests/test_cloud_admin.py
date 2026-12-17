@@ -65,6 +65,9 @@ def test_admin_lifecycle_capacity_revocation_and_protection(cloud_client, monkey
         assert session.scalars(select(AuthRefreshToken).where(AuthRefreshToken.session_id.in_(
             select(AuthSession.id).where(AuthSession.user_id == pending_id),
         ))).one().revoked_at is not None
+    assert login(client, 'Pending').json()['detail']['code'] == 'account_blocked'
+    assert client.post(f'/api/v1/admin/users/{pending_id}/unblock', headers=headers).status_code == 200
+    assert login(client, 'Pending').status_code == 200
     assert client.post(f'/api/v1/admin/users/{admin_id}/block', headers=headers).json()['detail']['code'] == 'admin_account_protected'
     assert client.post(f'/api/v1/admin/users/{admin_id}/sessions/revoke', headers=headers).json()['detail']['code'] == 'admin_account_protected'
 
@@ -289,6 +292,8 @@ def test_owner_only_protected_role_lifecycle_and_delete(cloud_client, monkeypatc
     second = _headers(client, 'Deputy')
     assert client.post(url + '/block', headers=admin).json()['status'] == 'blocked'
     assert client.get('/api/v1/admin/access', headers=second).status_code == 401
+    blocked = login(client, 'Deputy', admin=True)
+    assert blocked.status_code == 403 and blocked.json()['detail']['code'] == 'account_blocked'
     assert client.post(url + '/unblock', headers=admin).json()['status'] == 'active'
     assert client.patch(url + '/role', headers=admin, json={'admin_level': None}).json()['role'] == 'user'
     assert client.patch(url + '/role', headers=admin, json={'admin_level': 2}).json()['totp_enabled']
@@ -296,7 +301,9 @@ def test_owner_only_protected_role_lifecycle_and_delete(cloud_client, monkeypatc
     assert client.patch(self_url + '/role', headers=admin, json={'admin_level': None}).status_code == 403
     assert client.request('DELETE', self_url, headers=admin, json={'confirm_username': 'Admin'}).status_code == 403
     assert client.request('DELETE', url, headers=admin, json={'confirm_username': 'wrong'}).status_code == 409
-    assert client.request('DELETE', url, headers=admin, json={'confirm_username': 'Deputy'}).status_code == 200
+    removed = client.request('DELETE', url, headers=admin, json={'confirm_username': 'Deputy'})
+    assert removed.status_code == 200 and removed.json()['code'] == 'user_deleted'
+    assert client.get('/api/v1/admin/users?search=Deputy', headers=admin).json()['users'] == []
     assert client.request('DELETE', url, headers=admin, json={'confirm_username': 'Deputy'}).status_code == 404
     assert client.get('/api/v1/admin/invitations', headers=admin).json()[0]['status'] == 'revoked'
     with Session(engine) as session:

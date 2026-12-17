@@ -7892,6 +7892,7 @@ for _language, (_title, *_paragraphs) in {
 
 # Keep the shared catalog consistent with the standalone pages loaded before sign-in.
 _ADMIN_CONSOLE_STRINGS = {
+    'Аккаунт заблокирован.': ('This account is blocked.', 'Esta cuenta está bloqueada.', 'Dieses Konto ist gesperrt.', 'Ce compte est bloqué.', 'Esta conta está bloqueada.'),
     '2FA настроена': ('2FA enabled', '2FA configurada', '2FA eingerichtet', '2FA configurée', '2FA configurada'),
     '2FA при следующем входе': ('2FA setup on next sign-in', 'Configurar 2FA al iniciar sesión', '2FA bei nächster Anmeldung', '2FA à configurer à la connexion', 'Configurar 2FA no próximo acesso'),
     '{0} по ссылке из этого письма.\n{1}{2}\nСсылка действует 72 часа и используется один раз.': ('{0} using the link in this email.\n{1}{2}\nThe link is valid for 72 hours and can be used once.', '{0} mediante el enlace de este correo.\n{1}{2}\nEl enlace es de un solo uso y caduca en 72 horas.', '{0} über den Link in dieser E-Mail.\n{1}{2}\nDer Link ist 72 Stunden gültig und kann einmal verwendet werden.', '{0} en suivant le lien dans cet e-mail.\n{1}{2}\nCe lien à usage unique est valable 72 heures.', '{0} usando o link deste e-mail.\n{1}{2}\nO link é de uso único e vale por 72 horas.'),

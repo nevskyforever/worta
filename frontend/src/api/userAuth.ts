@@ -1,4 +1,4 @@
-import { apiRequest } from './client'
+import { ApiError, apiRequest } from './client'
 import { loginWithTotp, type TotpProof } from './totp'
 
 export interface UserAuthTokens {
@@ -16,6 +16,15 @@ export interface CurrentUserAccount {
   role: string
   status: string
   created_at: string
+}
+
+export function loginErrorMessage(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null
+  if (error.status === 403 && error.code === 'account_blocked') return 'Аккаунт заблокирован.'
+  if (error.status === 401 && error.code === 'invalid_credentials') {
+    return 'Неверный логин, адрес электронной почты или пароль.'
+  }
+  return null
 }
 
 function authorization(accessToken: string): Headers {

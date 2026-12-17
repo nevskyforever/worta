@@ -21,6 +21,7 @@ import { computed, ref } from 'vue'
 import type { CurrentUserCryptoRecord } from '@/api/accountCrypto'
 import { ApiError } from '@/api/client'
 import { projectsApi } from '@/api/projects'
+import { loginErrorMessage } from '@/api/userAuth'
 import { StaleAuthContextError } from '@/auth/userAuth'
 import {
   AccountCryptoAlreadyProvisionedError,
@@ -342,14 +343,13 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     errorMessage.value = safeErrorMessage(error)
     errorCode.value = technicalCode(error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown_error')
     hasRemainingWork.value = false
-    if (isAuthenticationFailure(error)) {
+    const loginError = signingIn ? loginErrorMessage(error) : null
+    if (loginError || isAuthenticationFailure(error)) {
       lifecycleEpoch += 1
       stopRecovery()
       clearPending()
       resetVisibleSession()
-      if (signingIn && error instanceof ApiError && error.code === 'invalid_credentials') {
-        errorMessage.value = 'Неверный логин, адрес электронной почты или пароль.'
-      }
+      errorMessage.value = loginError
       busy.value = false
       status.value = 'logged_out'
       return

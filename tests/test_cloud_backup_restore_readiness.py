@@ -8,7 +8,7 @@ import secrets
 import shutil
 import subprocess
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -58,6 +58,48 @@ def _config(url: str, data_dir: Path, blob_dir: Path) -> RuntimeConfig:
 
 def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _check_account_cascades(container: str, database: str, runtime: str, user_id: UUID) -> None:
+    """Recreate the split table ownership on the disposable restored database."""
+    repair = (ROOT / 'deploy/vps/restore-account-cascade.sql').read_text(encoding='utf-8')
+    sql = f"""
+        BEGIN;
+        INSERT INTO web_preferences (user_id, revision, nonce, ciphertext)
+            SELECT id, 1, repeat('n', 24)::bytea, repeat('x', 1040)::bytea FROM users;
+        INSERT INTO notification_reads SELECT user_id, event_id FROM sync_events;
+        CREATE ROLE worta_stage_migrate NOLOGIN;
+        REVOKE CONNECT ON DATABASE "{database}" FROM PUBLIC;
+        REVOKE USAGE ON SCHEMA public FROM PUBLIC;
+        ALTER TABLE web_preferences OWNER TO worta_stage_migrate;
+        ALTER TABLE notification_reads OWNER TO worta_stage_migrate;
+        SET LOCAL ROLE "{runtime}";
+        DO $$
+        BEGIN
+            DELETE FROM users WHERE id = '{user_id}';
+            RAISE EXCEPTION 'Missing schema usage did not prevent deletion';
+        EXCEPTION WHEN insufficient_privilege THEN
+            IF SQLERRM NOT LIKE '%schema public%' THEN RAISE; END IF;
+        END $$;
+        RESET ROLE;
+        {repair}
+        {repair}
+        SET LOCAL ROLE "{runtime}";
+        DELETE FROM users WHERE id = '{user_id}';
+        RESET ROLE;
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT FROM users) OR EXISTS (SELECT FROM web_preferences)
+               OR EXISTS (SELECT FROM notification_reads)
+               OR has_schema_privilege('worta_stage_migrate', 'public', 'CREATE')
+               OR has_database_privilege('worta_stage_migrate', current_database(), 'CONNECT')
+            THEN RAISE EXCEPTION 'Unexpected cascade or role privileges';
+            END IF;
+        END $$;
+        ROLLBACK;
+    """
+    _docker(container, 'psql', '-X', '-U', 'postgres', '-d', database,
+            '-v', 'ON_ERROR_STOP=1', input_data=sql.encode())
 
 
 @pytest.mark.skipif(not os.environ.get('NFPROGRESS_RESTORE_TEST_CONTAINER'),
@@ -225,6 +267,7 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
             assert corrupt.json()['detail']['code'] == 'encrypted_blob_corrupt'
             shutil.copy2(backup_blobs / relative_blob, target_blob)
             assert client.get(route, headers=headers).content == ciphertext
+        _check_account_cascades(container, target_db, role, user_id)
     finally:
         if source_engine is not None:
             source_engine.dispose()

@@ -228,17 +228,21 @@ it('provides verified covers on direct game entry and drops an outdated cover wh
   } finally { wrapper.unmount() }
 })
 
-it('reports incorrect credentials instead of session expiry when signing in by email', async () => {
-  fixture.login.mockImplementationOnce(() => { throw new ApiError(401, 'invalid_credentials', 'Invalid credentials.') })
+it.each([
+  [401, 'invalid_credentials', 'Неверный логин, адрес электронной почты или пароль.'],
+  [403, 'account_blocked', 'Аккаунт заблокирован.'],
+] as const)('reports %s %s when signing in by email', async (status, code, message) => {
+  fixture.login.mockImplementationOnce(() => { throw new ApiError(status, code, 'Server detail') })
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'
   const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [pinia] } })
   await wrapper.get('input[autocomplete="username"]').setValue('one@example.test')
-  await wrapper.get('input[autocomplete="current-password"]').setValue('wrong')
+  await wrapper.get('input[autocomplete="current-password"]').setValue('password')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(wrapper.text()).toContain('Неверный логин, адрес электронной почты или пароль.')
-  expect(wrapper.text()).not.toContain('Сеанс аккаунта истёк')
+  expect(wrapper.get('[role="alert"]').text()).toBe(message)
+  expect(wrapper.get('[data-status]').attributes('data-status')).toBe('logged_out')
+  expect(wrapper.get<HTMLInputElement>('input[autocomplete="current-password"]').element.value).toBe('')
   wrapper.unmount()
 })
 

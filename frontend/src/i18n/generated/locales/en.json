@@ -389,6 +389,7 @@
   "Адрес ссылки": "Link address",
   "Адрес удалённого API задаётся конфигурацией приложения, а не хранится как пользовательский секрет.": "The remote API address is set by the application configuration and is not stored as a user secret.",
   "Аккаунт администратора защищён.": "Protected administrator account.",
+  "Аккаунт заблокирован.": "This account is blocked.",
   "Аккаунт и все его облачные данные будут удалены без возможности восстановления.": "The account and all its cloud data will be permanently deleted.",
   "Аккаунт или проект не совпадает. Данные не изменены.": "The account or project does not match. No data was changed.",
   "Аккаунт создаётся в ожидании. Ссылка отправляется на указанный email и действует 72 часа.": "A pending account is created. The link is emailed and expires after 72 hours.",

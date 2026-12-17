@@ -418,13 +418,36 @@ def test_login_account_access_logout_and_ownership(cloud_client):
     assert client.post('/api/v1/auth/refresh', json={'refresh_token': tokens['refresh_token']}).status_code == 401
 
 
-@pytest.mark.parametrize('status', ['pending', 'rejected', 'blocked'])
-def test_non_active_users_cannot_login(cloud_client, status):
+@pytest.mark.parametrize('status', ['pending', 'rejected'])
+def test_unapproved_users_cannot_login(cloud_client, status):
     client, engine = cloud_client
     create_user(engine, status=status)
     response = login(client)
     assert response.status_code == 401
     assert response.json()['detail']['code'] == 'invalid_credentials'
+
+
+@pytest.mark.parametrize('browser', [False, True])
+def test_blocked_account_is_reported_only_after_password_verification(cloud_client, browser):
+    client, engine = cloud_client
+    user_id = create_user(engine, status='blocked')
+    url = '/api/v1/auth/browser/login' if browser else '/api/v1/auth/login'
+    headers = {'X-Worta-Browser': '1'} if browser else {}
+    identifier = 'ARTHUR@example.test' if browser else 'Arthur'
+    wrong = client.post(url, headers=headers, json={'username': identifier, 'password': 'wrong'})
+    unknown = client.post(url, headers=headers, json={'username': 'Nobody', 'password': 'wrong'})
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json()
+    assert wrong.json()['detail']['code'] == 'invalid_credentials'
+
+    blocked = client.post(url, headers=headers, json={
+        'username': identifier, 'password': 'correct horse battery staple',
+    })
+    assert blocked.status_code == 403
+    assert blocked.json()['detail']['code'] == 'account_blocked'
+    assert 'set-cookie' not in blocked.headers
+    with Session(engine) as session:
+        assert session.query(AuthSession).filter_by(user_id=user_id).count() == 0
 
 
 def test_bad_credentials_have_same_contract(cloud_client):

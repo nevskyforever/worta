@@ -40,6 +40,10 @@ class AuthenticationError(Exception):
     """A deliberately generic public authentication failure."""
 
 
+class AccountBlockedError(AuthenticationError):
+    """Only raised for a password verified against the current account."""
+
+
 class RecoveryTokenError(Exception):
     """A deliberately generic token failure."""
 
@@ -1679,8 +1683,11 @@ class AuthenticationService:
         # Serialize first enrollment, promotion and password resets after hashing.
         user = session.scalar(select(User).where(User.id == user.id).with_for_update()
                               .execution_options(populate_existing=True))
-        if (user is None or checked_hash != user.password_hash or user.status != 'active'
-                or (admin_mode and user.role != 'admin')):
+        if user is None or checked_hash != user.password_hash:
+            raise AuthenticationError()
+        if user.status == 'blocked':
+            raise AccountBlockedError()
+        if user.status != 'active' or (admin_mode and user.role != 'admin'):
             raise AuthenticationError()
         if updated_hash is not None:
             user.password_hash = updated_hash

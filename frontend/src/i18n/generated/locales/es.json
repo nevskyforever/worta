@@ -389,6 +389,7 @@
   "Адрес ссылки": "Dirección del enlace",
   "Адрес удалённого API задаётся конфигурацией приложения, а не хранится как пользовательский секрет.": "La dirección de API remota la establece la configuración de la aplicación y no se almacena como un secreto de usuario.",
   "Аккаунт администратора защищён.": "Cuenta de administrador protegida.",
+  "Аккаунт заблокирован.": "Esta cuenta está bloqueada.",
   "Аккаунт и все его облачные данные будут удалены без возможности восстановления.": "La cuenta y todos sus datos en la nube se eliminarán de forma permanente.",
   "Аккаунт или проект не совпадает. Данные не изменены.": "La cuenta o el proyecto no coincide. No se modificaron los datos.",
   "Аккаунт создаётся в ожидании. Ссылка отправляется на указанный email и действует 72 часа.": "Se crea una cuenta pendiente. El enlace se envía por correo y caduca en 72 horas.",
