@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::note_sync::{self, NoteDeleteScope, NoteSyncError};
-use crate::sqlite::StorageError;
+use crate::sqlite::{self, StorageError};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProjectRecord {
@@ -531,6 +531,7 @@ impl<'connection> ProjectsRepository<'connection> {
                 id: entry_id.to_string(),
             });
         }
+        sqlite::compact_progress_order(&transaction)?;
         transaction.commit()?;
         Ok(())
     }
@@ -548,15 +549,19 @@ impl<'connection> ProjectsRepository<'connection> {
             "DELETE FROM project_extensions WHERE entity_type='stage' AND entity_id=?1",
             [stage_id],
         )?;
-        let deleted = transaction
-            .execute("DELETE FROM stages WHERE id=?1", [stage_id])
-            .map_err(map_constraint)?;
-        if deleted != 1 {
-            return Err(RepositoryError::NotFound {
+        let project_id = transaction
+            .query_row(
+                "DELETE FROM stages WHERE id=?1 RETURNING project_id",
+                [stage_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(map_constraint)?
+            .ok_or_else(|| RepositoryError::NotFound {
                 entity: "stage",
                 id: stage_id.to_string(),
-            });
-        }
+            })?;
+        sqlite::compact_after_stage_delete(&transaction, &project_id)?;
         transaction.commit()?;
         Ok(())
     }
@@ -604,6 +609,7 @@ impl<'connection> ProjectsRepository<'connection> {
                 id: stage_id.to_string(),
             });
         }
+        sqlite::compact_after_stage_delete(&transaction, project_id)?;
         transaction.commit()?;
         Ok(())
     }
@@ -650,6 +656,7 @@ impl<'connection> ProjectsRepository<'connection> {
         transaction
             .execute("DELETE FROM projects WHERE id=?1", [project_id])
             .map_err(map_constraint)?;
+        sqlite::compact_after_project_delete(&transaction)?;
         transaction.commit()?;
         Ok(())
     }
@@ -733,6 +740,7 @@ impl<'connection> ProjectsRepository<'connection> {
         transaction
             .execute("DELETE FROM projects WHERE id=?1", [project_id])
             .map_err(map_constraint)?;
+        sqlite::compact_after_project_delete(&transaction)?;
         transaction.commit()?;
         Ok(())
     }
@@ -1118,6 +1126,99 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let connection = crate::sqlite::open_database(&root.join("nfprogress.db")).unwrap();
         (root, connection)
+    }
+
+    fn interleaved_history(db: &Connection) {
+        configure_delete_database(db, false);
+        db.execute_batch(
+            "INSERT INTO projects(id,name,infinite,unit,status,payload_json)
+             VALUES('q','Other',0,'symbols','active','{}');
+             INSERT INTO project_order VALUES('q',1);
+             INSERT INTO stages(id,project_id,name,infinite,unit,status,payload_json)
+             VALUES('t','p','Next',0,'symbols','active','{}');
+             INSERT INTO stage_order VALUES('t','p',1);
+             INSERT INTO progress_entries(id,project_id,stage_id,payload_json)
+             VALUES('a','q',NULL,'{}'),('b','p','s','{}'),('c','q',NULL,'{}'),
+                   ('d','p','s','{}'),('e','q',NULL,'{}');
+             INSERT INTO progress_order VALUES('e',4),('b',1),('c',2),('d',3),('a',0);",
+        )
+        .unwrap();
+    }
+
+    fn history_ids(db: &Connection) -> Vec<String> {
+        db.prepare("SELECT entry_id FROM progress_order ORDER BY position")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn deleting_interleaved_progress_or_its_parent_keeps_history_reopenable() {
+        for operation in [
+            "entry",
+            "stage",
+            "stage_storage",
+            "project",
+            "project_storage",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("nfprogress.db");
+            let mut db = crate::sqlite::open_database(&path).unwrap();
+            interleaved_history(&db);
+            let mut repo = ProjectsRepository::new(&mut db);
+            match operation {
+                "entry" => repo.delete_progress("b"),
+                "stage" => repo.delete_stage_with_notes("s", "p"),
+                "stage_storage" => repo.delete_stage_storage("s"),
+                "project" => repo.delete_project_with_notes("p"),
+                "project_storage" => repo.delete_project_storage("p"),
+                _ => unreachable!(),
+            }
+            .unwrap();
+            drop(db);
+            let db = crate::sqlite::open_database(&path).unwrap();
+            let expected = if operation == "entry" {
+                vec!["a", "c", "d", "e"]
+            } else {
+                vec!["a", "c", "e"]
+            };
+            assert_eq!(history_ids(&db), expected, "{operation}");
+        }
+    }
+
+    #[test]
+    fn protected_progress_order_rolls_back_the_entire_stage_delete() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("nfprogress.db");
+        let mut db = crate::sqlite::open_database(&path).unwrap();
+        interleaved_history(&db);
+        insert_test_note(&db, "note", Some("s"), false);
+        db.execute(
+            "INSERT INTO cloud_sync_state(account_id,device_id,pull_cursor,ack_cursor,created_at,updated_at)
+             VALUES('account',?1,0,0,'now','now')",
+            [TEST_DEVICE_ID],
+        ).unwrap();
+        db.execute_batch(
+            "INSERT INTO cloud_sync_project_bindings(project_id,account_id,created_at,updated_at)
+             VALUES('q','account','now','now');
+             INSERT INTO cloud_progress_migrations VALUES('account','q','project',NULL,'active','candidate',NULL);",
+        ).unwrap();
+        let error = ProjectsRepository::new(&mut db)
+            .delete_stage_with_notes("s", "p")
+            .unwrap_err();
+        assert!(error.to_string().contains("progress_order_is_derived"));
+        drop(db);
+        let db = crate::sqlite::open_database(&path).unwrap();
+        assert_eq!(history_ids(&db), ["a", "b", "c", "d", "e"]);
+        assert_eq!(
+            db.query_row("SELECT stage_id FROM notes WHERE id='note'", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap(),
+            "s"
+        );
     }
 
     #[test]
