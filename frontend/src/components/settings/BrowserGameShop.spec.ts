@@ -79,6 +79,25 @@ describe('Web game shop', () => {
     expect(wrapper.get('.game-detail').text()).not.toContain('Восстанавливает 25 вдохновения')
   })
 
+  it('shows perfume pyramids, level gates and the one-bottle limit in the shared shop', async () => {
+    const { wrapper, state } = setup()
+    const key = 'Ласточкина полночь'
+    await wrapper.findAll('.item-category')[2]!.trigger('click')
+    expect(wrapper.findAll('.item-details')).toHaveLength(29)
+    const card = () => wrapper.get('.item-details[value="' + key + '"]')
+    expect(wrapper.get('.item-details[value="Маки в эпилоге"]').text()).toContain('Уровень 27')
+    await wrapper.setProps({ state: { ...state, inventory: [{ category: 'Парфюм', item_id: key, count: 1 }] } })
+    expect(card().text()).toContain('Лимит')
+    await card().trigger('click')
+    expect(wrapper.get('.item-description').text().split('\n')).toEqual([
+      'Верхние ноты — можжевельник, горький лимон.',
+      'Сердце — чёрный чай, шафран.',
+      'Шлейф — замша, дым костра.',
+    ])
+    expect(wrapper.get('.item-effect').text()).toBe('+0,01 к коэффициенту опыта за текст')
+    expect(wrapper.find('[data-action="use"]').exists()).toBe(false)
+  })
+
   it('refreshes prices on level changes and preserves the cart when a server trade fails', async () => {
     const { wrapper, state, trade } = setup()
     trade.mockResolvedValue(false)

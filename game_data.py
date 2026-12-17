@@ -162,6 +162,9 @@ class Item:
             return self._price()
         return self._price
 
+    def price_for(self, gamer) -> float:
+        return self.price
+
     @property
     def sell_price(self):
         return round(self.price * 0.75, 1)
@@ -221,6 +224,41 @@ class Item:
 
     def about(self):
         return f'{self.name}: {self.description} (Цена: {self.price})'
+
+
+class WritingPerfume(Item):
+    """A writing-only bonus. A regular inventory Buff would also change streak rewards."""
+
+    def __init__(self, name: str, description: str, effect: str, level: int,
+                 price: int, target: str, bonus: float):
+        super().__init__(name, price, item_type='Парфюм', level=level,
+                         description=description, maximum_quantity_in_stock=1)
+        self.effect = effect
+        self.target = target
+        self.bonus = bonus
+
+    @property
+    def price(self) -> float:
+        return self.price_for(game.load_game())
+
+    def price_for(self, gamer) -> float:
+        return math.floor(self._price * gamer.calculate_inflation() * 10 + 0.5) / 10
+
+    @property
+    def sell_price(self) -> float:
+        return math.floor(self._price * 0.75 * 10 + 0.5) / 10
+
+
+def writing_coefficient(base: float, target: str, items: dict) -> float:
+    """Derive a single writing reward input without changing the saved coefficient."""
+    owned = items.get('Парфюм') if isinstance(items, dict) else None
+    if not isinstance(owned, dict):
+        return base
+    bonus = sum(
+        item.bonus for item in WRITING_PERFUMES
+        if item.target == target and owned.get(item.name, 0) > 0
+    )
+    return round(base + bonus, 6) if bonus else base
 
 
 def custom_award_base_price(award):
@@ -2008,6 +2046,219 @@ super_coin_potion_7days = FuncItem(name='🧪⚡️  Недельное зель
                                              buff_type=Buff.POSITIVE,
                                              duration_minutes=60*24*7))
 
+# This module ships without frontend assets in legacy and migration tools.
+# Keep the same canonical entries as frontend/src/cloud/perfumes.json.
+WRITING_PERFUMES = (
+    WritingPerfume(
+        'Ласточкина полночь',
+        'Верхние ноты — можжевельник, горький лимон.\n'
+        'Сердце — чёрный чай, шафран.\n'
+        'Шлейф — замша, дым костра.',
+        '+0,01 к коэффициенту опыта за текст',
+        level=3, price=2000, target='exp', bonus=0.01,
+    ),
+    WritingPerfume(
+        'Крылья цедры',
+        'Верхние ноты — красный апельсин, имбирь.\n'
+        'Сердце — нероли, лист инжира.\n'
+        'Шлейф — светлый кедр, бензоин.',
+        '+0,01 к коэффициенту монет за текст',
+        level=3, price=2500, target='coins', bonus=0.01,
+    ),
+    WritingPerfume(
+        'Перо из дыма',
+        'Верхние ноты — кардамон, розовый перец.\n'
+        'Сердце — ладан, сухой ирис.\n'
+        'Шлейф — уд, тлеющий сандал.',
+        '+0,01 к коэффициенту опыта за текст',
+        level=5, price=3100, target='exp', bonus=0.01,
+    ),
+    WritingPerfume(
+        'Час ледохода',
+        'Верхние ноты — ледяная мята, лайм.\n'
+        'Сердце — шалфей, озон.\n'
+        'Шлейф — ветивер, мокрый камень.',
+        '+0,01 к коэффициенту монет за текст',
+        level=5, price=3875, target='coins', bonus=0.01,
+    ),
+    WritingPerfume(
+        'Почта шмелей',
+        'Верхние ноты — мандарин, липовый цвет.\n'
+        'Сердце — акация, луговой мёд.\n'
+        'Шлейф — пчелиный воск, дуб.',
+        '+0,01 к коэффициенту опыта за текст',
+        level=7, price=4200, target='exp', bonus=0.01,
+    ),
+    WritingPerfume(
+        'Абрикосовый бант',
+        'Верхние ноты — абрикос, белый персик.\n'
+        'Сердце — пион, миндальный цвет.\n'
+        'Шлейф — белый мускус, кашемир.',
+        '+0,01 к коэффициенту монет за текст',
+        level=7, price=5250, target='coins', bonus=0.01,
+    ),
+    WritingPerfume(
+        'Сливы за сценой',
+        'Верхние ноты — чёрная смородина, бергамот.\n'
+        'Сердце — спелая слива, фиалка.\n'
+        'Шлейф — давана, бархатная замша.',
+        '+0,01 к коэффициенту опыта за текст',
+        level=9, price=5300, target='exp', bonus=0.01,
+    ),
+    WritingPerfume(
+        'Пряный переплёт',
+        'Верхние ноты — бадьян, цедра лимона.\n'
+        'Сердце — корица, печёное яблоко.\n'
+        'Шлейф — кожа, ваниль.',
+        '+0,01 к коэффициенту монет за текст',
+        level=9, price=6625, target='coins', bonus=0.01,
+    ),
+    WritingPerfume(
+        'Чердак егеря',
+        'Верхние ноты — сосновая хвоя, ягоды можжевельника.\n'
+        'Сердце — ель, кедровая стружка.\n'
+        'Шлейф — дубовый мох, смола.',
+        '+0,02 к коэффициенту опыта за текст',
+        level=11, price=6400, target='exp', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Полумесяц в бокале',
+        'Верхние ноты — клюква, розовый перец.\n'
+        'Сердце — красное вино, тёмная роза.\n'
+        'Шлейф — пачули, дубовая бочка.',
+        '+0,02 к коэффициенту монет за текст',
+        level=11, price=8000, target='coins', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Жасмин на мягких лапах',
+        'Верхние ноты — юдзу, искристая вода.\n'
+        'Сердце — жасмин, зелёный чай.\n'
+        'Шлейф — рисовая пудра, мускус.',
+        '+0,02 к коэффициенту опыта за текст',
+        level=13, price=7500, target='exp', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Письмо на бамбуке',
+        'Верхние ноты — лист лимона, огурец.\n'
+        'Сердце — бамбук, водяная лилия.\n'
+        'Шлейф — кипарис, влажная земля.',
+        '+0,02 к коэффициенту монет за текст',
+        level=13, price=9375, target='coins', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Лаванда на полях',
+        'Верхние ноты — бергамот, тимьян.\n'
+        'Сердце — лаванда, ирис.\n'
+        'Шлейф — бобы тонка, старая бумага.',
+        '+0,02 к коэффициенту опыта за текст',
+        level=15, price=8600, target='exp', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Почерк голубки',
+        'Верхние ноты — альдегиды, груша.\n'
+        'Сердце — хлопок, ландыш.\n'
+        'Шлейф — белый мускус, сандал.',
+        '+0,02 к коэффициенту монет за текст',
+        level=15, price=10750, target='coins', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Карнавал лепестков',
+        'Верхние ноты — маракуйя, зелёное манго.\n'
+        'Сердце — франжипани, гибискус.\n'
+        'Шлейф — кокосовое молоко, амбра.',
+        '+0,02 к коэффициенту опыта за текст',
+        level=17, price=9700, target='exp', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Закат в глине',
+        'Верхние ноты — горький апельсин, тмин.\n'
+        'Сердце — шафран, прогретая глина.\n'
+        'Шлейф — мирра, сухой кедр.',
+        '+0,02 к коэффициенту монет за текст',
+        level=17, price=12125, target='coins', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Компас без севера',
+        'Верхние ноты — морская соль, грейпфрут.\n'
+        'Сердце — шалфей, лавр.\n'
+        'Шлейф — морская древесина, серая амбра.',
+        '+0,02 к коэффициенту опыта за текст',
+        level=19, price=10800, target='exp', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Табачный курсив',
+        'Верхние ноты — ром, сушёная вишня.\n'
+        'Сердце — табачный лист, какао.\n'
+        'Шлейф — ваниль, бобы тонка.',
+        '+0,02 к коэффициенту монет за текст',
+        level=19, price=13500, target='coins', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Корни чернил',
+        'Верхние ноты — кипарис, зелёный перец.\n'
+        'Сердце — ветивер, чернила.\n'
+        'Шлейф — влажный мох, чёрное дерево.',
+        '+0,02 к коэффициенту опыта за текст',
+        level=21, price=11900, target='exp', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Пальмы после титров',
+        'Верхние ноты — ананас, лайм.\n'
+        'Сердце — кокос, ночной жасмин.\n'
+        'Шлейф — тёплый песок, сандал.',
+        '+0,02 к коэффициенту монет за текст',
+        level=21, price=14875, target='coins', bonus=0.02,
+    ),
+    WritingPerfume(
+        'Розовый пробел',
+        'Верхние ноты — розовый грейпфрут, помело.\n'
+        'Сердце — ревень, чайная роза.\n'
+        'Шлейф — мягкий мускус, кедр.',
+        '+0,03 к коэффициенту опыта за текст',
+        level=23, price=13000, target='exp', bonus=0.03,
+    ),
+    WritingPerfume(
+        'Цветение в кавычках',
+        'Верхние ноты — петитгрейн, лимонная кожура.\n'
+        'Сердце — флёрдоранж, мимоза.\n'
+        'Шлейф — акациевый мёд, амбра.',
+        '+0,03 к коэффициенту монет за текст',
+        level=23, price=16250, target='coins', bonus=0.03,
+    ),
+    WritingPerfume(
+        'Сто зёрен сюжета',
+        'Верхние ноты — гранат, малина.\n'
+        'Сердце — дамасская роза, шафран.\n'
+        'Шлейф — ладан, тёмный мёд.',
+        '+0,03 к коэффициенту опыта за текст',
+        level=25, price=14100, target='exp', bonus=0.03,
+    ),
+    WritingPerfume(
+        'Кофе в антракте',
+        'Верхние ноты — эспрессо, миндаль.\n'
+        'Сердце — маскарпоне, какао.\n'
+        'Шлейф — ваниль, жжёный сахар.',
+        '+0,03 к коэффициенту монет за текст',
+        level=25, price=17625, target='coins', bonus=0.03,
+    ),
+    WritingPerfume(
+        'Волчья сноска',
+        'Верхние ноты — морозная хвоя, чёрный перец.\n'
+        'Сердце — можжевельник, дым берёзы.\n'
+        'Шлейф — кожа, мшистый дуб.',
+        '+0,03 к коэффициенту опыта за текст',
+        level=27, price=15200, target='exp', bonus=0.03,
+    ),
+    WritingPerfume(
+        'Маки в эпилоге',
+        'Верхние ноты — красная смородина, стебли трав.\n'
+        'Сердце — мак, полевая роза.\n'
+        'Шлейф — пшеничная солома, мускус.',
+        '+0,03 к коэффициенту монет за текст',
+        level=27, price=19000, target='coins', bonus=0.03,
+    ),
+)
+
 # Реестр предметов
 ITEM_REGISTRY = {'Зелья':
                      {'Микро зелье здоровья': health_potion_5,
@@ -2088,9 +2339,12 @@ ITEM_REGISTRY = {'Зелья':
                              'Знак глобального квартала': global_quarter_badge,
                              'Знак глобального полугодия': global_half_year_badge,
                              'Знак глобального года': global_year_badge,},}
-ITEM_REGISTRY['Парфюм'] = {'First Cherry': first_cherry,
-                           'My Dance': my_dance,
-                           'Marocco&Bejuin': marocco_bejuin,}
+ITEM_REGISTRY['Парфюм'] = {
+    'First Cherry': first_cherry,
+    'My Dance': my_dance,
+    'Marocco&Bejuin': marocco_bejuin,
+    **{item.name: item for item in WRITING_PERFUMES},
+}
 
 # Ключи наград должны совпадать с их отображаемыми именами.
 ITEM_REGISTRY['Награды'] = {

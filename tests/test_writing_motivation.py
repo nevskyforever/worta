@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 
 import engine
 import game
+import game_data
 
 
 def make_gamer(monkeypatch):
@@ -175,6 +176,40 @@ def test_inspiration_increases_writing_rewards(monkeypatch):
 
     assert gamer.coins == 10.5
     assert gamer.exp == 525
+
+
+def test_writing_perfumes_only_affect_positive_writing_while_owned(monkeypatch):
+    gamer = make_gamer(monkeypatch)
+    gamer.items['Парфюм'] = {item.name: 2 for item in game_data.WRITING_PERFUMES}
+    gamer.update_cf()
+
+    gamer.give_symbol_bonus(100)
+
+    # Each bottle contributes once, even in a developer inventory with duplicates.
+    assert gamer.coins == 12.5
+    assert gamer.exp == 625
+    assert gamer.get_cf_value('coins') == gamer.get_cf_value('exp') == 1
+    assert gamer._writing_coefficient('coins', 0) == 1
+    assert gamer._writing_coefficient('exp', -100) == 1
+
+    gamer.give_streak_bonus('Go', 'Local', streak_len=2)
+    assert gamer.coins == 32.5
+    assert gamer.exp == 825
+
+    gamer.items['Парфюм'].clear()
+    gamer.inspiration = 0
+    gamer.give_symbol_bonus(100)
+    assert gamer.coins == 42.5
+    assert gamer.exp == 1325
+
+
+def test_perfume_bonus_does_not_change_the_other_coefficient(monkeypatch):
+    gamer = make_gamer(monkeypatch)
+    gamer.items['Парфюм'] = {'Ласточкина полночь': 1, 'Крылья цедры': 0}
+    gamer.writing_reward_bonus = 0.25
+    gamer.give_symbol_bonus(100)
+    assert gamer.coins == 12.5
+    assert gamer.exp == 631.3
 
 
 def test_creative_surge_spends_inspiration_on_next_text(monkeypatch):

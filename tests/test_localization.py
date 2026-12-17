@@ -232,6 +232,16 @@ def test_project_note_units_are_localized():
     assert localized_unit_name("symbols", 2, "es") == "caracteres"
 
 
+def test_writing_perfumes_preserve_pyramids_and_bonus_amounts_in_every_language():
+    for language in ("ru", *TARGET_LANGUAGES):
+        labels = TRANSLATIONS[language]
+        assert len({labels[item.name] for item in game_data.WRITING_PERFUMES}) == 26
+        for item in game_data.WRITING_PERFUMES:
+            notes = labels[item.description].splitlines()
+            assert len(notes) == 3 and all(note.strip() for note in notes)
+            assert f'{item.bonus:.2f}' in labels[item.effect].replace(',', '.')
+
+
 def test_inventory_and_buff_display_names_keep_canonical_registry_keys():
     cyrillic = re.compile(r"[А-Яа-яЁё]")
     canonical_names = {

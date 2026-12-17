@@ -2089,6 +2089,10 @@ class Gamer:
         return processed_symbols
 
     # === 4. ИГРОВАЯ ЛОГИКА ===
+    def _writing_coefficient(self, target: str, symbols: int) -> float:
+        base = self.get_cf_value(target, 1.0)
+        return game_data.writing_coefficient(base, target, self.items) if symbols > 0 else base
+
     def give_symbol_bonus(self, symbols, project_key=None, project_progress=None):
         self.normalize_motivation()
         reward_multiplier = (
@@ -2098,12 +2102,12 @@ class Gamer:
             * self._specialization_ability_multiplier('writing', symbols=symbols)
             * (1 + self.get_cabinet_bonus('writing'))
         )
-        exp_cf = self.get_cf_value('exp', 1.0)
+        exp_cf = self._writing_coefficient('exp', symbols)
         exps = self.add_exp(
             symbols / 100 * game_data.base_exp_bonus * exp_cf * reward_multiplier
         )
         self.save()
-        coins_cf = self.get_cf_value('coins', 1.0)
+        coins_cf = self._writing_coefficient('coins', symbols)
         coins = symbols / 100 * game_data.base_coin_bonus * coins_cf * reward_multiplier
         coins = self.set_coins(coins)
         if symbols > 0:

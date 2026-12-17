@@ -4,6 +4,7 @@ import { questCatalog } from './gameQuests'
 import { applyAward } from './gameAwards'
 import { canonical } from './projectMetadataCodec'
 import { progressMicros } from './progressCodec'
+import { perfumeBonus, perfumePrices, writingPerfumes } from './perfumes'
 import { validateGameEvent, type GameEvent, type ProjectGameEvent, type AccountGameBase, type StreakBase, type GameReward } from './gameCodec'
 export interface ProjectGameState { streak: StreakBase; completion_claimed: boolean }
 export type GameState = ProjectGameState | AccountGameBase
@@ -88,6 +89,21 @@ export function streakReward(account: AccountGameBase, length: number): GameRewa
   }
 }
 type Writing = Extract<ProjectGameEvent['action'], {kind:'writing'}>
+// Both authoring and replay use the inventory of this exact account revision.
+// Add in millionths so the existing decimal format and reward rounding stay intact.
+export function writingCoefficients(account: AccountGameBase) {
+  function coefficient(base: string, key: 'coins' | 'exp') {
+    const bonus = perfumeBonus(key, account.inventory)
+    const micros = progressMicros(base) + BigInt(Math.round(bonus * 1_000_000))
+    if (micros > 1_000_000_000_000_000_000n) fail()
+    return `${micros / 1_000_000n}.${(micros % 1_000_000n).toString().padStart(6, '0')}`
+  }
+  return {
+    coin_coefficient: coefficient(account.coin_coefficient, 'coins'),
+    experience_coefficient: coefficient(account.experience_coefficient, 'exp'),
+  }
+}
+
 export function writingReward(a: Omit<Writing, 'reward'>): GameReward {
   const multiplier=(1+amount(a.inspiration)/100*0.1)*(1+amount(a.writing_bonus))
   return {coins:decimal(tenth(amount(a.fact.delta)/100*10*amount(a.coin_coefficient)*multiplier)),
@@ -319,6 +335,12 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
   if(a.kind==='inventory'){
     if (e.header.rule !== 'native-game-v1') fail()
     const account=state as AccountGameBase
+    const perfume = a.category === 'Парфюм' && writingPerfumes.get(a.item_id)
+    if (perfume) {
+      const { buy, sell } = perfumePrices(perfume.price, account.level)
+      if (a.operation === 'use' || (a.operation === 'buy' && (account.level < perfume.level || a.after_count !== 1))
+        || a.unit_price !== decimal(a.operation === 'buy' ? buy : sell)) fail()
+    }
     let winnings = 0
     if (e.version === 17) {
       const next = nextDailyOption(account)
@@ -362,7 +384,10 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
   const account=state as AccountGameBase, reward=(a as {reward:GameReward}).reward
   const change=(key:'coins'|'experience',delta:bigint)=>{const n=progressMicros(account[key])+delta;if(n<0n||n>1000000000000000000n)fail();account[key]=`${n/1000000n}.${(n%1000000n).toString().padStart(6,'0')}`}
   if(source.action.kind==='writing'){
-    for(const key of ['inspiration','writing_bonus','coin_coefficient','experience_coefficient'] as const)if(source.action[key]!==account[key])fail()
+    const expected = writingCoefficients(account)
+    if (source.action.inspiration !== account.inspiration || source.action.writing_bonus !== account.writing_bonus
+      || source.action.coin_coefficient !== expected.coin_coefficient
+      || source.action.experience_coefficient !== expected.experience_coefficient) fail()
     account.coins=decimal(tenth(amount(account.coins)+amount(reward.coins)))
     account.writing_bonus='0.000000'
     if(e.header.rule==='native-game-v1'){

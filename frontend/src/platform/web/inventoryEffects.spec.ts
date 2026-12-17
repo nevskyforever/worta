@@ -1,5 +1,20 @@
 import { expect, it } from 'vitest'
+import { perfumeBonus, writingPerfumes } from '@/cloud/perfumes'
 import { inventoryEffects } from './inventoryEffects'
+
+it('matches the actual writing bonus for each perfume and caps the complete set', () => {
+  const inventory = [...writingPerfumes.keys()].map(item_id => ({ category: 'Парфюм', item_id, count: 2 }))
+  const { positive } = inventoryEffects(inventory)
+  expect(positive).toHaveLength(26)
+  for (const [index, item] of [...writingPerfumes.values()].entries()) {
+    expect(positive[index]).toMatchObject({
+      source: item.key, name: item.key, description: item.effect, stacks: 1,
+      target: item.target, value: item.bonus, stackable: false, expires_at: null,
+    })
+  }
+  expect(perfumeBonus('coins', inventory)).toBe(0.25)
+  expect(perfumeBonus('exp', inventory)).toBe(0.25)
+})
 
 it('projects both item effects independently and ignores wrong categories and zero quantities', () => {
   const view = inventoryEffects([

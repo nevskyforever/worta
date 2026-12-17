@@ -32,6 +32,12 @@ def _timed_coefficient_items():
 
 
 def _other_shop_items():
+    for perfume in game_data.WRITING_PERFUMES:
+        yield pytest.param(
+            perfume.item_type, perfume.name, perfume,
+            PERMANENT_ITEM_AFFORDABILITY_DAYS, id=f'Парфюм-{perfume.name}',
+        )
+
     for category in ('Предметы', 'Зелья'):
         for registry_name, item in game_data.ITEM_REGISTRY[category].items():
             buffs = [buff for buff in item.get_buffs() if buff is not None]

@@ -6671,6 +6671,362 @@ for _language, _intro in {
     _desktop_article = TRANSLATION_OVERRIDES[_language][_desktop_game_help]
     TRANSLATION_OVERRIDES[_language][_game_sync_help] = _desktop_article.replace("</h2>", f"</h2><p>{_intro}</p>", 1)
 
+# The shop translates each pyramid as one string and keeps the three lines
+# when the player opens a card. Entries follow the order of the languages below.
+_PERFUME_STRINGS = {
+    'Ласточкина полночь': (
+        'Midnight of the Swallows', 'Medianoche de golondrinas', 'Schwalbenmitternacht', 'Minuit des hirondelles', 'Meia-noite das andorinhas',
+    ),
+    'Крылья цедры': (
+        'Wings of Zest', 'Alas de cítricos', 'Zitrusflügel', 'Ailes de zeste', 'Asas cítricas',
+    ),
+    'Перо из дыма': (
+        'A Quill of Smoke', 'Pluma de humo', 'Rauchfeder', 'Plume de fumée', 'Pena de fumaça',
+    ),
+    'Час ледохода': (
+        'When the Ice Breaks', 'La hora del deshielo', 'Stunde des Eisgangs', 'L’heure du dégel', 'Hora do degelo',
+    ),
+    'Почта шмелей': (
+        'Bumblebee Post', 'Correo de abejorros', 'Hummelpost', 'Le courrier des bourdons', 'Correio das mamangavas',
+    ),
+    'Абрикосовый бант': (
+        'Apricot Bow', 'Lazo de albaricoque', 'Aprikosenschleife', 'Nœud d’abricot', 'Laço de damasco',
+    ),
+    'Сливы за сценой': (
+        'Backstage Plums', 'Ciruelas entre bastidores', 'Pflaumen hinter der Bühne', 'Prunes en coulisses', 'Ameixas nos bastidores',
+    ),
+    'Пряный переплёт': (
+        'A Binding of Spice', 'Encuadernado en especias', 'Gewürzeinband', 'Reliure aux épices', 'Encadernação de especiarias',
+    ),
+    'Чердак егеря': (
+        'The Ranger’s Attic', 'El desván del guardabosques', 'Unterm Försterdach', 'Le grenier du garde forestier', 'O sótão do guarda-florestal',
+    ),
+    'Полумесяц в бокале': (
+        'Crescent in a Glass', 'Luna creciente en la copa', 'Mondsichel im Glas', 'Lune au fond du verre', 'Lua crescente na taça',
+    ),
+    'Жасмин на мягких лапах': (
+        'Jasmine on Velvet Paws', 'Jazmín de patas suaves', 'Jasmin auf Samtpfoten', 'Jasmin à pas de velours', 'Jasmim de patas macias',
+    ),
+    'Письмо на бамбуке': (
+        'A Letter on Bamboo', 'Carta sobre bambú', 'Brief auf Bambus', 'Lettre sur bambou', 'Carta em bambu',
+    ),
+    'Лаванда на полях': (
+        'Lavender in the Margins', 'Lavanda en los márgenes', 'Lavendel am Seitenrand', 'Lavande en marge', 'Lavanda nas margens',
+    ),
+    'Почерк голубки': (
+        'The Dove’s Handwriting', 'La letra de la paloma', 'Taubenschrift', 'L’écriture de la colombe', 'A letra da pomba',
+    ),
+    'Карнавал лепестков': (
+        'Petal Carnival', 'Carnaval de pétalos', 'Blütenkarneval', 'Carnaval de pétales', 'Carnaval de pétalas',
+    ),
+    'Закат в глине': (
+        'Sunset in Clay', 'Ocaso en arcilla', 'Abendrot in Ton', 'Couchant d’argile', 'Pôr do sol em argila',
+    ),
+    'Компас без севера': (
+        'A Compass Without North', 'Brújula sin norte', 'Kompass ohne Norden', 'Boussole sans nord', 'Bússola sem norte',
+    ),
+    'Табачный курсив': (
+        'Tobacco in Italics', 'Tabaco en cursiva', 'Tabak in Kursivschrift', 'Tabac en italique', 'Tabaco em itálico',
+    ),
+    'Корни чернил': (
+        'Roots of Ink', 'Raíces de tinta', 'Tintenwurzeln', 'Racines d’encre', 'Raízes de tinta',
+    ),
+    'Пальмы после титров': (
+        'Palms After the Credits', 'Palmeras tras los créditos', 'Palmen nach dem Abspann', 'Palmiers après le générique', 'Palmeiras após os créditos',
+    ),
+    'Розовый пробел': (
+        'A Space in Pink', 'Espacio en rosa', 'Rosa Leerzeichen', 'Espace en rose', 'Espaço em rosa',
+    ),
+    'Цветение в кавычках': (
+        'Bloom in Quotes', 'Floración entre comillas', 'Blüte in Anführungszeichen', 'Floraison entre guillemets', 'Floração entre aspas',
+    ),
+    'Сто зёрен сюжета': (
+        'A Hundred Story Seeds', 'Cien semillas de la trama', 'Hundert Samen einer Geschichte', 'Cent graines d’intrigue', 'Cem sementes da trama',
+    ),
+    'Кофе в антракте': (
+        'Intermission Coffee', 'Café en el entreacto', 'Kaffee in der Pause', 'Café à l’entracte', 'Café no intervalo',
+    ),
+    'Волчья сноска': (
+        'The Wolf’s Footnote', 'Nota al pie del lobo', 'Fußnote des Wolfs', 'Le loup en bas de page', 'Rodapé do lobo',
+    ),
+    'Маки в эпилоге': (
+        'Poppies in the Epilogue', 'Amapolas en el epílogo', 'Mohn im Epilog', 'Coquelicots en épilogue', 'Papoulas no epílogo',
+    ),
+    '+0,01 к коэффициенту опыта за текст': (
+        '+0.01 to XP multiplier for writing',
+        '+0,01 al coeficiente de experiencia al escribir',
+        '+0,01 auf den EP-Multiplikator beim Schreiben',
+        '+0,01 au coefficient d’expérience à l’écriture',
+        '+0,01 no coeficiente de experiência ao escrever',
+    ),
+    '+0,01 к коэффициенту монет за текст': (
+        '+0.01 to coin multiplier for writing',
+        '+0,01 al coeficiente de monedas al escribir',
+        '+0,01 auf den Münz-Multiplikator beim Schreiben',
+        '+0,01 au coefficient de pièces à l’écriture',
+        '+0,01 no coeficiente de moedas ao escrever',
+    ),
+    '+0,02 к коэффициенту опыта за текст': (
+        '+0.02 to XP multiplier for writing',
+        '+0,02 al coeficiente de experiencia al escribir',
+        '+0,02 auf den EP-Multiplikator beim Schreiben',
+        '+0,02 au coefficient d’expérience à l’écriture',
+        '+0,02 no coeficiente de experiência ao escrever',
+    ),
+    '+0,02 к коэффициенту монет за текст': (
+        '+0.02 to coin multiplier for writing',
+        '+0,02 al coeficiente de monedas al escribir',
+        '+0,02 auf den Münz-Multiplikator beim Schreiben',
+        '+0,02 au coefficient de pièces à l’écriture',
+        '+0,02 no coeficiente de moedas ao escrever',
+    ),
+    '+0,03 к коэффициенту опыта за текст': (
+        '+0.03 to XP multiplier for writing',
+        '+0,03 al coeficiente de experiencia al escribir',
+        '+0,03 auf den EP-Multiplikator beim Schreiben',
+        '+0,03 au coefficient d’expérience à l’écriture',
+        '+0,03 no coeficiente de experiência ao escrever',
+    ),
+    '+0,03 к коэффициенту монет за текст': (
+        '+0.03 to coin multiplier for writing',
+        '+0,03 al coeficiente de monedas al escribir',
+        '+0,03 auf den Münz-Multiplikator beim Schreiben',
+        '+0,03 au coefficient de pièces à l’écriture',
+        '+0,03 no coeficiente de moedas ao escrever',
+    ),
+}
+_PERFUME_PYRAMIDS = {
+    'Верхние ноты — можжевельник, горький лимон.\nСердце — чёрный чай, шафран.\nШлейф — замша, дым костра.': (
+        ('juniper, bitter lemon', 'black tea, saffron', 'suede, campfire smoke'),
+        ('enebro, limón amargo', 'té negro, azafrán', 'ante, humo de hoguera'),
+        ('Wacholder, Bitterzitrone', 'Schwarztee, Safran', 'Veloursleder, Lagerfeuerrauch'),
+        ('genévrier, citron amer', 'thé noir, safran', 'daim, fumée de feu de bois'),
+        ('zimbro, limão amargo', 'chá preto, açafrão', 'camurça, fumaça de fogueira'),
+    ),
+    'Верхние ноты — красный апельсин, имбирь.\nСердце — нероли, лист инжира.\nШлейф — светлый кедр, бензоин.': (
+        ('blood orange, ginger', 'neroli, fig leaf', 'pale cedarwood, benzoin'),
+        ('naranja sanguina, jengibre', 'neroli, hoja de higuera', 'cedro claro, benjuí'),
+        ('Blutorange, Ingwer', 'Neroli, Feigenblatt', 'helles Zedernholz, Benzoe'),
+        ('orange sanguine, gingembre', 'néroli, feuille de figuier', 'cèdre blond, benjoin'),
+        ('laranja sanguínea, gengibre', 'néroli, folha de figueira', 'cedro claro, benjoim'),
+    ),
+    'Верхние ноты — кардамон, розовый перец.\nСердце — ладан, сухой ирис.\nШлейф — уд, тлеющий сандал.': (
+        ('cardamom, pink pepper', 'frankincense, dry iris', 'oud, smoldering sandalwood'),
+        ('cardamomo, pimienta rosa', 'incienso, iris seco', 'oud, brasas de sándalo'),
+        ('Kardamom, rosa Pfeffer', 'Weihrauch, trockene Iris', 'Oud, glimmendes Sandelholz'),
+        ('cardamome, baies roses', 'encens, iris sec', 'oud, braises de santal'),
+        ('cardamomo, pimenta-rosa', 'olíbano, íris seca', 'oud, sândalo em brasa'),
+    ),
+    'Верхние ноты — ледяная мята, лайм.\nСердце — шалфей, озон.\nШлейф — ветивер, мокрый камень.': (
+        ('icy mint, lime', 'sage, ozone', 'vetiver, wet stone'),
+        ('menta helada, lima', 'salvia, ozono', 'vetiver, piedra mojada'),
+        ('Eisminze, Limette', 'Salbei, Ozon', 'Vetiver, nasser Stein'),
+        ('menthe glacée, citron vert', 'sauge, ozone', 'vétiver, pierre mouillée'),
+        ('hortelã gelada, limão-taiti', 'sálvia, ozônio', 'vetiver, pedra molhada'),
+    ),
+    'Верхние ноты — мандарин, липовый цвет.\nСердце — акация, луговой мёд.\nШлейф — пчелиный воск, дуб.': (
+        ('mandarin, linden blossom', 'acacia, meadow honey', 'beeswax, oak'),
+        ('mandarina, flor de tilo', 'acacia, miel de pradera', 'cera de abeja, roble'),
+        ('Mandarine, Lindenblüte', 'Akazie, Wiesenhonig', 'Bienenwachs, Eiche'),
+        ('mandarine, fleur de tilleul', 'acacia, miel de prairie', 'cire d’abeille, chêne'),
+        ('tangerina, flor de tília', 'acácia, mel de flores do campo', 'cera de abelha, carvalho'),
+    ),
+    'Верхние ноты — абрикос, белый персик.\nСердце — пион, миндальный цвет.\nШлейф — белый мускус, кашемир.': (
+        ('apricot, white peach', 'peony, almond blossom', 'white musk, cashmere'),
+        ('albaricoque, melocotón blanco', 'peonía, flor de almendro', 'almizcle blanco, cachemira'),
+        ('Aprikose, weißer Pfirsich', 'Pfingstrose, Mandelblüte', 'weißer Moschus, Kaschmir'),
+        ('abricot, pêche blanche', 'pivoine, fleur d’amandier', 'musc blanc, cachemire'),
+        ('damasco, pêssego branco', 'peônia, flor de amendoeira', 'almíscar branco, caxemira'),
+    ),
+    'Верхние ноты — чёрная смородина, бергамот.\nСердце — спелая слива, фиалка.\nШлейф — давана, бархатная замша.': (
+        ('blackcurrant, bergamot', 'ripe plum, violet', 'davana, velvety suede'),
+        ('grosella negra, bergamota', 'ciruela madura, violeta', 'davana, ante aterciopelado'),
+        ('schwarze Johannisbeere, Bergamotte', 'reife Pflaume, Veilchen', 'Davana, samtiges Veloursleder'),
+        ('cassis, bergamote', 'prune mûre, violette', 'davana, daim velouté'),
+        ('groselha-preta, bergamota', 'ameixa madura, violeta', 'davana, camurça aveludada'),
+    ),
+    'Верхние ноты — бадьян, цедра лимона.\nСердце — корица, печёное яблоко.\nШлейф — кожа, ваниль.': (
+        ('star anise, lemon zest', 'cinnamon, baked apple', 'leather, vanilla'),
+        ('anís estrellado, ralladura de limón', 'canela, manzana asada', 'cuero, vainilla'),
+        ('Sternanis, Zitronenabrieb', 'Zimt, Bratapfel', 'Leder, Vanille'),
+        ('badiane, zeste de citron', 'cannelle, pomme au four', 'cuir, vanille'),
+        ('anis-estrelado, raspas de limão', 'canela, maçã assada', 'couro, baunilha'),
+    ),
+    'Верхние ноты — сосновая хвоя, ягоды можжевельника.\nСердце — ель, кедровая стружка.\nШлейф — дубовый мох, смола.': (
+        ('pine needles, juniper berries', 'spruce, cedar shavings', 'oakmoss, resin'),
+        ('agujas de pino, bayas de enebro', 'abeto rojo, virutas de cedro', 'musgo de roble, resina'),
+        ('Kiefernnadeln, Wacholderbeeren', 'Fichte, Zedernholzspäne', 'Eichenmoos, Harz'),
+        ('aiguilles de pin, baies de genièvre', 'épicéa, copeaux de cèdre', 'mousse de chêne, résine'),
+        ('agulhas de pinheiro, bagas de zimbro', 'abeto-vermelho, aparas de cedro', 'musgo de carvalho, resina'),
+    ),
+    'Верхние ноты — клюква, розовый перец.\nСердце — красное вино, тёмная роза.\nШлейф — пачули, дубовая бочка.': (
+        ('cranberry, pink pepper', 'red wine, dark rose', 'patchouli, oak barrel'),
+        ('arándano rojo, pimienta rosa', 'vino tinto, rosa oscura', 'pachulí, barrica de roble'),
+        ('Cranberry, rosa Pfeffer', 'Rotwein, dunkle Rose', 'Patschuli, Eichenfass'),
+        ('canneberge, baies roses', 'vin rouge, rose sombre', 'patchouli, fût de chêne'),
+        ('cranberry, pimenta-rosa', 'vinho tinto, rosa escura', 'patchuli, barril de carvalho'),
+    ),
+    'Верхние ноты — юдзу, искристая вода.\nСердце — жасмин, зелёный чай.\nШлейф — рисовая пудра, мускус.': (
+        ('yuzu, sparkling water', 'jasmine, green tea', 'rice powder, musk'),
+        ('yuzu, agua con gas', 'jazmín, té verde', 'polvos de arroz, almizcle'),
+        ('Yuzu, Sprudelwasser', 'Jasmin, grüner Tee', 'Reispuder, Moschus'),
+        ('yuzu, eau pétillante', 'jasmin, thé vert', 'poudre de riz, musc'),
+        ('yuzu, água com gás', 'jasmim, chá verde', 'pó de arroz, almíscar'),
+    ),
+    'Верхние ноты — лист лимона, огурец.\nСердце — бамбук, водяная лилия.\nШлейф — кипарис, влажная земля.': (
+        ('lemon leaf, cucumber', 'bamboo, water lily', 'cypress, damp earth'),
+        ('hoja de limonero, pepino', 'bambú, nenúfar', 'ciprés, tierra húmeda'),
+        ('Zitronenblatt, Gurke', 'Bambus, Seerose', 'Zypresse, feuchte Erde'),
+        ('feuille de citronnier, concombre', 'bambou, nénuphar', 'cyprès, terre humide'),
+        ('folha de limoeiro, pepino', 'bambu, nenúfar', 'cipreste, terra úmida'),
+    ),
+    'Верхние ноты — бергамот, тимьян.\nСердце — лаванда, ирис.\nШлейф — бобы тонка, старая бумага.': (
+        ('bergamot, thyme', 'lavender, iris', 'tonka bean, old paper'),
+        ('bergamota, tomillo', 'lavanda, iris', 'haba tonka, papel antiguo'),
+        ('Bergamotte, Thymian', 'Lavendel, Iris', 'Tonkabohne, altes Papier'),
+        ('bergamote, thym', 'lavande, iris', 'fève tonka, vieux papier'),
+        ('bergamota, tomilho', 'lavanda, íris', 'fava-tonca, papel antigo'),
+    ),
+    'Верхние ноты — альдегиды, груша.\nСердце — хлопок, ландыш.\nШлейф — белый мускус, сандал.': (
+        ('aldehydes, pear', 'cotton, lily of the valley', 'white musk, sandalwood'),
+        ('aldehídos, pera', 'algodón, lirio de los valles', 'almizcle blanco, sándalo'),
+        ('Aldehyde, Birne', 'Baumwolle, Maiglöckchen', 'weißer Moschus, Sandelholz'),
+        ('aldéhydes, poire', 'coton, muguet', 'musc blanc, santal'),
+        ('aldeídos, pera', 'algodão, lírio-do-vale', 'almíscar branco, sândalo'),
+    ),
+    'Верхние ноты — маракуйя, зелёное манго.\nСердце — франжипани, гибискус.\nШлейф — кокосовое молоко, амбра.': (
+        ('passion fruit, green mango', 'frangipani, hibiscus', 'coconut milk, amber'),
+        ('maracuyá, mango verde', 'frangipani, hibisco', 'leche de coco, ámbar'),
+        ('Passionsfrucht, grüne Mango', 'Frangipani, Hibiskus', 'Kokosmilch, Amber'),
+        ('fruit de la passion, mangue verte', 'fleur de frangipanier, hibiscus', 'lait de coco, ambre'),
+        ('maracujá, manga verde', 'jasmim-manga, hibisco', 'leite de coco, âmbar'),
+    ),
+    'Верхние ноты — горький апельсин, тмин.\nСердце — шафран, прогретая глина.\nШлейф — мирра, сухой кедр.': (
+        ('bitter orange, caraway', 'saffron, sunbaked clay', 'myrrh, dry cedarwood'),
+        ('naranja amarga, alcaravea', 'azafrán, arcilla al sol', 'mirra, cedro seco'),
+        ('Bitterorange, Kümmel', 'Safran, sonnenwarmer Ton', 'Myrrhe, trockenes Zedernholz'),
+        ('orange amère, carvi', 'safran, argile chaude', 'myrrhe, cèdre sec'),
+        ('laranja-amarga, alcarávia', 'açafrão, argila aquecida pelo sol', 'mirra, cedro seco'),
+    ),
+    'Верхние ноты — морская соль, грейпфрут.\nСердце — шалфей, лавр.\nШлейф — морская древесина, серая амбра.': (
+        ('sea salt, grapefruit', 'sage, bay leaf', 'driftwood, ambergris'),
+        ('sal marina, pomelo', 'salvia, laurel', 'madera a la deriva, ámbar gris'),
+        ('Meersalz, Grapefruit', 'Salbei, Lorbeer', 'Treibholz, Ambra'),
+        ('sel marin, pamplemousse', 'sauge, laurier', 'bois flotté, ambre gris'),
+        ('sal marinho, toranja', 'sálvia, louro', 'madeira à deriva, âmbar-cinzento'),
+    ),
+    'Верхние ноты — ром, сушёная вишня.\nСердце — табачный лист, какао.\nШлейф — ваниль, бобы тонка.': (
+        ('rum, dried cherry', 'tobacco leaf, cocoa', 'vanilla, tonka bean'),
+        ('ron, cereza seca', 'hoja de tabaco, cacao', 'vainilla, haba tonka'),
+        ('Rum, getrocknete Kirsche', 'Tabakblatt, Kakao', 'Vanille, Tonkabohne'),
+        ('rhum, cerise séchée', 'feuille de tabac, cacao', 'vanille, fève tonka'),
+        ('rum, cereja seca', 'folha de tabaco, cacau', 'baunilha, fava-tonca'),
+    ),
+    'Верхние ноты — кипарис, зелёный перец.\nСердце — ветивер, чернила.\nШлейф — влажный мох, чёрное дерево.': (
+        ('cypress, green peppercorn', 'vetiver, ink', 'damp moss, ebony'),
+        ('ciprés, pimienta verde', 'vetiver, tinta', 'musgo húmedo, ébano'),
+        ('Zypresse, grüner Pfeffer', 'Vetiver, Tinte', 'feuchtes Moos, Ebenholz'),
+        ('cyprès, poivre vert', 'vétiver, encre', 'mousse humide, ébène'),
+        ('cipreste, pimenta-verde', 'vetiver, tinta', 'musgo úmido, ébano'),
+    ),
+    'Верхние ноты — ананас, лайм.\nСердце — кокос, ночной жасмин.\nШлейф — тёплый песок, сандал.': (
+        ('pineapple, lime', 'coconut, night-blooming jasmine', 'warm sand, sandalwood'),
+        ('piña, lima', 'coco, jazmín de noche', 'arena cálida, sándalo'),
+        ('Ananas, Limette', 'Kokosnuss, Nachtjasmin', 'warmer Sand, Sandelholz'),
+        ('ananas, citron vert', 'noix de coco, jasmin de nuit', 'sable chaud, santal'),
+        ('abacaxi, limão-taiti', 'coco, dama-da-noite', 'areia quente, sândalo'),
+    ),
+    'Верхние ноты — розовый грейпфрут, помело.\nСердце — ревень, чайная роза.\nШлейф — мягкий мускус, кедр.': (
+        ('pink grapefruit, pomelo', 'rhubarb, tea rose', 'soft musk, cedarwood'),
+        ('toronja rosada, pomelo chino', 'ruibarbo, rosa de té', 'almizcle suave, cedro'),
+        ('rosa Grapefruit, Pomelo', 'Rhabarber, Teerose', 'sanfter Moschus, Zedernholz'),
+        ('pomélo rose, pamplemousse', 'rhubarbe, rose thé', 'musc doux, cèdre'),
+        ('toranja-rosa, pomelo', 'ruibarbo, rosa-chá', 'almíscar suave, cedro'),
+    ),
+    'Верхние ноты — петитгрейн, лимонная кожура.\nСердце — флёрдоранж, мимоза.\nШлейф — акациевый мёд, амбра.': (
+        ('petitgrain, lemon peel', 'orange blossom, mimosa', 'acacia honey, amber'),
+        ('petitgrain, piel de limón', 'azahar, mimosa', 'miel de acacia, ámbar'),
+        ('Petitgrain, Zitronenschale', 'Orangenblüte, Mimose', 'Akazienhonig, Amber'),
+        ('petit-grain, écorce de citron', 'fleur d’oranger, mimosa', 'miel d’acacia, ambre'),
+        ('petitgrain, casca de limão', 'flor de laranjeira, mimosa', 'mel de acácia, âmbar'),
+    ),
+    'Верхние ноты — гранат, малина.\nСердце — дамасская роза, шафран.\nШлейф — ладан, тёмный мёд.': (
+        ('pomegranate, raspberry', 'Damask rose, saffron', 'frankincense, dark honey'),
+        ('granada, frambuesa', 'rosa de Damasco, azafrán', 'incienso, miel oscura'),
+        ('Granatapfel, Himbeere', 'Damaszenerrose, Safran', 'Weihrauch, dunkler Honig'),
+        ('grenade, framboise', 'rose de Damas, safran', 'encens, miel sombre'),
+        ('romã, framboesa', 'rosa-damascena, açafrão', 'olíbano, mel escuro'),
+    ),
+    'Верхние ноты — эспрессо, миндаль.\nСердце — маскарпоне, какао.\nШлейф — ваниль, жжёный сахар.': (
+        ('espresso, almond', 'mascarpone, cocoa', 'vanilla, burnt sugar'),
+        ('café expreso, almendra', 'mascarpone, cacao', 'vainilla, azúcar quemado'),
+        ('Espresso, Mandel', 'Mascarpone, Kakao', 'Vanille, gebrannter Zucker'),
+        ('expresso, amande', 'mascarpone, cacao', 'vanille, sucre brûlé'),
+        ('café expresso, amêndoa', 'mascarpone, cacau', 'baunilha, açúcar queimado'),
+    ),
+    'Верхние ноты — морозная хвоя, чёрный перец.\nСердце — можжевельник, дым берёзы.\nШлейф — кожа, мшистый дуб.': (
+        ('frosted pine needles, black pepper', 'juniper, birch smoke', 'leather, mossy oak'),
+        ('agujas de pino escarchadas, pimienta negra', 'enebro, humo de abedul', 'cuero, roble cubierto de musgo'),
+        ('bereifte Kiefernnadeln, schwarzer Pfeffer', 'Wacholder, Birkenrauch', 'Leder, bemooste Eiche'),
+        ('aiguilles de pin givrées, poivre noir', 'genévrier, fumée de bouleau', 'cuir, chêne moussu'),
+        ('agulhas de pinheiro geladas, pimenta-preta', 'zimbro, fumaça de bétula', 'couro, carvalho coberto de musgo'),
+    ),
+    'Верхние ноты — красная смородина, стебли трав.\nСердце — мак, полевая роза.\nШлейф — пшеничная солома, мускус.': (
+        ('redcurrant, grass stems', 'poppy, field rose', 'wheat straw, musk'),
+        ('grosella roja, tallos de hierba', 'amapola, rosa silvestre', 'paja de trigo, almizcle'),
+        ('rote Johannisbeere, Grashalme', 'Mohnblüte, Feldrose', 'Weizenstroh, Moschus'),
+        ('groseille rouge, tiges d’herbe', 'coquelicot, rose des champs', 'paille de blé, musc'),
+        ('groselha-vermelha, hastes de capim', 'papoula, rosa-do-campo', 'palha de trigo, almíscar'),
+    ),
+}
+for _index, (_language, _pyramid) in enumerate((
+    ("en", "Top notes — {}.\nHeart — {}.\nBase — {}."),
+    ("es", "Salida — {}.\nCorazón — {}.\nFondo — {}."),
+    ("de", "Kopfnote — {}.\nHerznote — {}.\nBasisnote — {}."),
+    ("fr", "Tête — {}.\nCœur — {}.\nFond — {}."),
+    ("pt_BR", "Saída — {}.\nCoração — {}.\nFundo — {}."),
+)):
+    TRANSLATION_OVERRIDES[_language].update({
+        key: values[_index] for key, values in _PERFUME_STRINGS.items()
+    })
+    TRANSLATION_OVERRIDES[_language].update({
+        key: _pyramid.format(*values[_index]) for key, values in _PERFUME_PYRAMIDS.items()
+    })
+
+
+_PERFUME_HELP = {
+    "en": (
+        "The Perfume collection includes 26 fragrances for writing. You can own one bottle of each. "
+        "Each fragrance gives you a bonus while the bottle is in your inventory. Selling it removes that bonus. "
+        "The bonuses add up and apply only when your text grows. The full collection adds 0.25 to the XP multiplier "
+        "and 0.25 to the coin multiplier. Streak rewards stay the same."
+    ),
+    "es": (
+        "En Perfume hay 26 fragancias para escribir. Puedes tener un frasco de cada una. "
+        "Cada fragancia te da una bonificación mientras esté en tu inventario. Al venderla, pierdes esa bonificación. "
+        "Las bonificaciones se suman y solo se aplican cuando aumenta la extensión del texto. La colección completa "
+        "añade 0,25 al coeficiente de experiencia y 0,25 al de monedas. Las recompensas por rachas no cambian."
+    ),
+    "de": (
+        "Unter Parfüm findest du 26 Düfte fürs Schreiben. Du kannst von jedem Duft einen Flakon besitzen. "
+        "Jeder Duft wirkt, solange der Flakon im Inventar ist. Beim Verkauf entfällt sein Bonus. "
+        "Die Boni addieren sich und gelten nur, wenn dein Text länger wird. Die komplette Sammlung erhöht "
+        "den EP- und den Münz-Multiplikator um jeweils 0,25. Streak-Belohnungen bleiben gleich."
+    ),
+    "fr": (
+        "La rubrique Parfum propose 26 fragrances pour écrire. Vous pouvez posséder un flacon de chaque fragrance. "
+        "Chaque flacon vous donne un bonus tant qu’il reste dans votre inventaire. Si vous le vendez, vous perdez son bonus. "
+        "Les bonus se cumulent et s’appliquent uniquement lorsque votre texte s’allonge. La collection complète "
+        "ajoute 0,25 au coefficient d’expérience et 0,25 à celui des pièces. Les récompenses de série restent inchangées."
+    ),
+    "pt_BR": (
+        "Em Perfume, há 26 fragrâncias para a escrita. Você pode ter um frasco de cada uma. "
+        "Cada fragrância dá um bônus enquanto o frasco estiver no inventário. Ao vendê-lo, você perde esse bônus. "
+        "Os bônus se somam e só valem quando o texto aumenta de tamanho. A coleção completa acrescenta 0,25 "
+        "ao coeficiente de experiência e 0,25 ao de moedas. As recompensas por sequências continuam iguais."
+    ),
+}
+
 _web_shop = next(section for section in HELP_SECTIONS if section["key"] == "web_game_shop")
 for _language, (_title, _open, _use, _refresh) in {
     'en': ('Game shop on the Web', 'In Game → Store, choose potions, items or perfume. Open an item card to check its effect, required level and quantity limit. Set the quantity, check the total and select Buy or Add to cart.</p>\n<p>Select + on a card to add one item. Select the check mark that appears to open the cart and change the quantity. In the item window, hold Shift and select Buy to add the selected quantity to the cart.', 'In Game, open Inventory, choose Potions, enter a quantity and select Use. The web app supports instant health and inspiration potions when all devices support their use. Each potion is consumed even if the stat is already at its maximum. Under Items, prepare up to three streak shields and one quality medal. The inkwell adds 25% to your next successful session. The total bonus including the spark cannot exceed 100%. The compass and textbook store pending bonuses. Reduce the quantity if it exceeds the limit. Rejected actions cost no items. Update all devices to sync. A timed potion starts when used. Each ticket pays out once. Syncing again preserves the same numbers. Use one New Goal Token at a time to switch to the next option for the same day without spending inspiration. You need an unfinished goal and another available option.', 'Trading requires a connection, a verified game profile and format support on all devices. Cart lines are charged separately. If disconnected, reopen Inventory and check your purchases before retrying. You can also sell items there. Sync on Desktop to receive changes.'),
@@ -6680,10 +7036,15 @@ for _language, (_title, _open, _use, _refresh) in {
     'pt_BR': ('Loja do jogo na Web', 'Em Jogo → Loja, escolha poções, itens ou perfume. Abra o cartão de um item para conferir o efeito, o nível exigido e a quantidade máxima. Informe a quantidade, confira o total e selecione “Comprar” ou “Adicionar ao carrinho”.</p>\n<p>O botão “+” no cartão adiciona uma unidade. Selecione a marca de verificação que aparece para abrir o carrinho e alterar a quantidade. Na janela do item, mantenha Shift pressionado e selecione “Comprar” para adicionar a quantidade escolhida ao carrinho.', 'Em Jogo, abra o Inventário, selecione Poções, informe a quantidade e clique em Usar. Na Web, as poções instantâneas de saúde e inspiração ficam disponíveis quando todos os dispositivos permitem seu uso. A poção é consumida mesmo quando o atributo já está no máximo. Em Itens, prepare até três escudos de sequência e uma medalha de qualidade. O tinteiro acrescenta 25% à próxima sessão bem-sucedida. O bônus total com a faísca tem limite de 100%. A bússola e o manual guardam bônus pendentes. Reduza a quantidade se ultrapassar o limite. Se a ação for recusada, você mantém os itens. Atualize todos os dispositivos para sincronizar. A duração da poção começa no uso. Cada bilhete paga uma vez. Uma nova sincronização preserva os números. Use uma ficha de nova meta por vez para passar à próxima opção do dia sem gastar inspiração. É preciso ter uma meta em andamento e outra opção disponível.', 'É preciso ter conexão, perfil de jogo verificado e suporte ao formato em todos os dispositivos. Cada linha do carrinho é cobrada separadamente. Se a conexão cair, reabra o inventário e confira as compras antes de tentar de novo. Lá você também pode vender itens. Sincronize no Desktop para receber as alterações.'),
 }.items():
     TRANSLATION_OVERRIDES[_language][_web_shop["title"]] = _title
-    TRANSLATION_OVERRIDES[_language][_web_shop["content"]] = f"<html><body>\n<h2>{_title}</h2>\n<p>{_open}</p>\n<p>{_use}</p>\n<p>{_refresh}</p>\n</body></html>"
+    TRANSLATION_OVERRIDES[_language][_web_shop["content"]] = (
+        f"<html><body>\n<h2>{_title}</h2>\n<p>{_open}</p>\n<p>{_PERFUME_HELP[_language]}</p>\n"
+        f"<p>{_use}</p>\n<p>{_refresh}</p>\n</body></html>"
+    )
 
 
 _WEB_ACCOUNT_STRINGS = {
+    'Загрузка…': ['Loading…', 'Cargando…', 'Wird geladen…', 'Chargement…', 'Carregando…'],
+    'Не удалось загрузить приложение.': ['Could not load the app.', 'No se pudo cargar la aplicación.', 'Die App konnte nicht geladen werden.', 'Impossible de charger l’application.', 'Não foi possível carregar o aplicativo.'],
     'Временный бонус предмета.': ['Temporary item bonus.', 'Bonificación temporal de objeto.', 'Vorübergehender Gegenstandsbonus.', 'Bonus temporaire d’objet.', 'Bônus temporário de item.'],
 
     '📠 Почерк Хемингуэя': ['📠 Hemingway’s handwriting', '📠 La letra de Hemingway', '📠 Hemingways Handschrift', '📠 L’écriture de Hemingway', '📠 A escrita de Hemingway'],
@@ -7011,10 +7372,11 @@ _GAME_GUIDES = {
 </body></html>""",
     },
     "shop_inventory": {
-        "en": """<html><body>
+        "en": f"""<html><body>
 <h2>Store and inventory</h2>
 <p>In Game → Store, choose potions, items or perfume. Open an item card to check its effect, required level and quantity limit. Set the quantity, check the total and select Buy or Add to cart.</p>
 <p>Select + on a card to add one item. Select the check mark that appears to open the cart and change the quantity. In the item window, hold Shift and select Buy to add the selected quantity to the cart.</p>
+<p>{_PERFUME_HELP["en"]}</p>
 <ul>
 <li>Starting at level 3, you may be offered a loan to cover a shortfall on eligible items.</li>
 <li>Perfume prices rise with inflation. Some items have stock limits or are one-of-a-kind items.</li>
@@ -7026,10 +7388,11 @@ _GAME_GUIDES = {
 <p>Under Awards, select Create an award. Enter a name, choose an icon and set a price. You can apply inflation. Open the card to edit or delete the award. Buy and use it to treat yourself in real life. It has no effect on game stats.</p>
 <p>The default award icon is a trophy. Your icon choice is saved only on this device. On the web it is specific to the current browser.</p>
 </body></html>""",
-        "es": """<html><body>
+        "es": f"""<html><body>
 <h2>Tienda e inventario</h2>
 <p>En Juego → Tienda, elige pociones, artículos o perfume. Abre la tarjeta de un artículo para consultar su efecto, el nivel requerido y el límite de unidades. Indica la cantidad, comprueba el total y pulsa «Comprar» o «Añadir al carrito».</p>
 <p>El botón «+» de la tarjeta añade una unidad. Pulsa la marca de verificación que aparece para abrir el carrito y cambiar la cantidad. En la ventana del artículo, mantén pulsada la tecla Shift y pulsa «Comprar» para añadir al carrito la cantidad elegida.</p>
+<p>{_PERFUME_HELP["es"]}</p>
 <ul>
 <li>A partir del nivel 3, si no tienes suficientes monedas, puedes recibir una oferta de crédito por la cantidad que falte para ciertos artículos.</li>
 <li>Los precios de los perfumes aumentan con la inflación. Algunos artículos tienen límites de stock o son artículos únicos.</li>
@@ -7041,10 +7404,11 @@ _GAME_GUIDES = {
 <p>En Premios, pulsa «Crear un premio». Introduce un nombre, elige un icono y fija el precio. Puedes aplicar la inflación. Abre la tarjeta para editar o eliminar el premio. Cómpralo y úsalo para darte un gusto en la vida real. No afecta a tus estadísticas del juego.</p>
 <p>El icono predeterminado del premio es un trofeo. El icono elegido se guarda solo en este dispositivo y, en la web, solo en el navegador actual.</p>
 </body></html>""",
-        "de": """<html><body>
+        "de": f"""<html><body>
 <h2>Shop und Inventar</h2>
 <p>Wähle unter Spiel → Shop Zaubertränke, Artikel oder Parfüm aus. Öffne eine Artikelkarte, um Wirkung, erforderliche Stufe und Höchstmenge zu sehen. Gib die Menge an, prüfe die Summe und wähle „Kaufen“ oder „In den Warenkorb legen“.</p>
 <p>Mit „+“ auf der Karte legst du ein Stück in den Warenkorb. Über das Häkchen öffnest du den Warenkorb und kannst die Menge ändern. Halte im Artikelfenster die Umschalttaste (Shift) gedrückt und wähle „Kaufen“, um die gewählte Menge in den Warenkorb zu legen.</p>
+<p>{_PERFUME_HELP["de"]}</p>
 <ul>
 <li>Wenn dir Münzen fehlen, ist ab Stufe 3 bei bestimmten Artikeln ein Kredit in Höhe des fehlenden Betrags möglich.</li>
 <li>Die Preise für Parfüms steigen mit der Inflation. Einige Artikel unterliegen einer Lagerbeschränkung oder sind Unikate.</li>
@@ -7056,10 +7420,11 @@ _GAME_GUIDES = {
 <p>Lege unter Auszeichnungen eine eigene Auszeichnung an. Wähle Namen und Symbol und gib den Preis ein. Du kannst die Inflation berücksichtigen. Öffne die Karte zum Bearbeiten oder Löschen. Kaufe und nutze die Auszeichnung, um dir im Alltag etwas zu gönnen. Deine Spielwerte bleiben unverändert.</p>
 <p>Das Standardsymbol für Auszeichnungen ist ein Pokal. Deine Symbolwahl wird nur auf diesem Gerät und im Web nur im aktuellen Browser gespeichert.</p>
 </body></html>""",
-        "fr": """<html><body>
+        "fr": f"""<html><body>
 <h2>Magasin et inventaire</h2>
 <p>Dans Jeu → Magasin, choisissez les potions, les articles ou le parfum. Ouvrez la fiche d’un article pour consulter son effet, le niveau requis et la quantité maximale. Indiquez la quantité, vérifiez le total et sélectionnez « Acheter » ou « Ajouter au panier ».</p>
 <p>Le bouton « + » de la fiche ajoute une unité. Sélectionnez la coche qui apparaît pour ouvrir le panier et modifier la quantité. Dans la fenêtre de l’article, maintenez la touche Maj (Shift) et sélectionnez « Acheter » pour ajouter la quantité choisie au panier.</p>
+<p>{_PERFUME_HELP["fr"]}</p>
 <ul>
 <li>À partir du niveau 3, un crédit peut vous être proposé pour couvrir la somme manquante sur certains articles.</li>
 <li>Le prix des parfums augmente avec l’inflation. Certains articles ont des limites de stock ou sont des pièces uniques.</li>
@@ -7071,10 +7436,11 @@ _GAME_GUIDES = {
 <p>Dans Récompenses, sélectionnez « Créer une récompense ». Donnez-lui un nom, choisissez une icône et fixez un prix. Vous pouvez appliquer l’inflation. Ouvrez la fiche pour modifier ou supprimer la récompense. Achetez-la et utilisez-la pour vous faire plaisir dans la vie réelle. Elle ne modifie pas vos statistiques de jeu.</p>
 <p>L’icône par défaut de la récompense est un trophée. Votre choix d’icône est enregistré uniquement sur cet appareil et, sur le Web, uniquement dans le navigateur actuel.</p>
 </body></html>""",
-        "pt_BR": """<html><body>
+        "pt_BR": f"""<html><body>
 <h2>Loja e inventário</h2>
 <p>Em Jogo → Loja, escolha poções, itens ou perfume. Abra o cartão de um item para conferir o efeito, o nível exigido e a quantidade máxima. Informe a quantidade, confira o total e selecione “Comprar” ou “Adicionar ao carrinho”.</p>
 <p>O botão “+” no cartão adiciona uma unidade. Selecione a marca de verificação que aparece para abrir o carrinho e alterar a quantidade. Na janela do item, mantenha Shift pressionado e selecione “Comprar” para adicionar a quantidade escolhida ao carrinho.</p>
+<p>{_PERFUME_HELP["pt_BR"]}</p>
 <ul>
 <li>A partir do nível 3, se faltarem moedas, você poderá receber uma oferta de crédito para cobrir a diferença em certos itens.</li>
 <li>Os preços dos perfumes aumentam com a inflação. Alguns itens têm limites de estoque ou são itens únicos.</li>
