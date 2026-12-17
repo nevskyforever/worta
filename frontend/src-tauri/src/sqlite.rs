@@ -1147,17 +1147,63 @@ fn validate_stage_order(connection: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
-pub(crate) fn compact_progress_order(connection: &Connection) -> rusqlite::Result<()> {
-    let mut query = connection.prepare("SELECT entry_id FROM progress_order ORDER BY position")?;
-    let ids = query
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut update = connection
-        .prepare("UPDATE progress_order SET position=?1 WHERE entry_id=?2 AND position<>?1")?;
-    for (position, id) in ids.iter().enumerate() {
-        update.execute(rusqlite::params![position as i64, id])?;
+// Fill holes from left to right so each destination is free under UNIQUE(position).
+// Snapshot the affected IDs before updating the index used by the ordered scan.
+fn compact_order(
+    tx: &Transaction<'_>,
+    select: &str,
+    params: impl rusqlite::Params,
+    update: &str,
+) -> rusqlite::Result<()> {
+    let mut query = tx.prepare(select)?;
+    let mut rows = query.query(params)?;
+    let mut changes = Vec::new();
+    let mut position = 0_i64;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, i64>(1)? != position {
+            changes.push((position, row.get::<_, String>(0)?));
+        }
+        position += 1;
+    }
+    let mut update = tx.prepare(update)?;
+    for (position, id) in changes {
+        update.execute(rusqlite::params![position, id])?;
     }
     Ok(())
+}
+
+pub(crate) fn compact_progress_order(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    compact_order(
+        tx,
+        "SELECT entry_id, position FROM progress_order ORDER BY position",
+        [],
+        "UPDATE progress_order SET position=?1 WHERE entry_id=?2",
+    )
+}
+
+// Cascading deletes remove progress from the global history, including entries
+// interleaved with those of other projects. Keep both orders in the same commit.
+pub(crate) fn compact_after_stage_delete(
+    tx: &Transaction<'_>,
+    project_id: &str,
+) -> rusqlite::Result<()> {
+    compact_order(
+        tx,
+        "SELECT stage_id, position FROM stage_order WHERE project_id=?1 ORDER BY position",
+        [project_id],
+        "UPDATE stage_order SET position=?1 WHERE stage_id=?2",
+    )?;
+    compact_progress_order(tx)
+}
+
+pub(crate) fn compact_after_project_delete(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    compact_order(
+        tx,
+        "SELECT project_id, position FROM project_order ORDER BY position",
+        [],
+        "UPDATE project_order SET position=?1 WHERE project_id=?2",
+    )?;
+    compact_progress_order(tx)
 }
 
 fn validate_progress_order(connection: &Connection) -> Result<(), StorageError> {
