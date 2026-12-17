@@ -79,6 +79,26 @@ it('round trips a native account through buy and sell, rejects replay and foreig
   expect(() => inventoryTrade(sold, device_id, 0, 'sell')).toThrow()
 })
 
+it('rechecks perfume ownership, level and price even when replaying a balanced trade', () => {
+  const { account_id, device_id } = genesis.header
+  const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)
+  const index = shopCatalog.findIndex(item => item[1] === 'Bumblebee Post')
+  Object.assign(game.state, { coins: '10000.000000', level: 3, inventory: [] })
+  const event = inventoryTrade(game, device_id, index, 'buy')
+  const bought = applyOnlineGame(game, event, descriptor(event), account_id)
+  expect(bought.state.coins).toBe('5840.000000')
+  expect(() => inventoryTrade(bought, device_id, index, 'buy')).toThrow('trade_unavailable')
+  const forged = structuredClone(event)
+  Object.assign(forged.action, { unit_price: '3200.000000', coins_delta: '-3200.000000' })
+  for (const level of [1, 3]) {
+    game.state.level = level
+    expect(() => applyOnlineGame(game, forged, descriptor(forged), account_id)).toThrow('game_invalid_rule')
+  }
+  const sale = inventoryTrade(bought, device_id, index, 'sell')
+  Object.assign(sale.action, { unit_price: '4160.000000', coins_delta: '4160.000000' })
+  expect(() => applyOnlineGame(bought, sale, descriptor(sale), account_id)).toThrow('game_invalid_rule')
+})
+
 it('applies Desktop level, inflation and inventory limits to the canonical shop keys', () => {
   const {account_id, device_id} = genesis.header
   const game = applyOnlineGame(undefined, genesis, descriptor(genesis), account_id)

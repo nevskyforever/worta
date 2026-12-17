@@ -1,6 +1,6 @@
 import { priorDayProgress, streakGrowth } from './streakGrowth'
 import { canonical } from '@/cloud/projectMetadataCodec'
-import { completionReward, gameActionId, transitionGame, writingReward } from '@/cloud/gameProjectTransition'
+import { completionReward, gameActionId, transitionGame, writingCoefficients, writingReward } from '@/cloud/gameProjectTransition'
 import { frameGameEvent, type AccountGameEvent, type AccountGameBase, type ProjectGameEvent } from '@/cloud/gameCodec'
 import type { ProgressEvent } from '@/cloud/progressCodec'
 import { prepareProgressAppend } from '@/cloud/progressAuthor'
@@ -81,9 +81,9 @@ export async function planWriting(read: BrowserCloudProjectRead, progress: Progr
   }
   const { account_id, project_id, stage_id } = progress.header
   const id = await gameActionId(account_id, 'writing', [project_id, stage_id, progress.header.event_id, fact.entry_id])
-  const { inspiration, writing_bonus, coin_coefficient, experience_coefficient } = account.state
+  const { inspiration, writing_bonus } = account.state
   const action = { kind: 'writing' as const, progress_entity_id: progress.header.entity_id, progress_event_id: progress.header.event_id,
-    fact, inspiration, writing_bonus, coin_coefficient, experience_coefficient }
+    fact, inspiration, writing_bonus, ...writingCoefficients(account.state) }
   const reward = writingReward(action)
   const { source, owner, actions, credit, settings } = await rewardPair(read, account, progress.header, id, { ...action, reward })
   const credits = [credit]

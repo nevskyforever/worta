@@ -1,3 +1,5 @@
+import perfumes from '@/cloud/perfumes.json'
+
 // Display strings from game.rs. Never substitute these for signed inventory identifiers.
 const items: [string, string, string, (string | null)?][] = [
   ["Микро зелье здоровья", "🧪  Микро зелье здоровья", "🧪  Восстанавливает здоровье на 5 единиц", "Восстанавливает здоровье"],
@@ -83,6 +85,8 @@ const items: [string, string, string, (string | null)?][] = [
   ["⭐️ Знак глобального года", "⭐️ Знак глобального года", "Награда за год глобального стрика."],
 
 ]
+
+for (const { key, description, effect } of perfumes) items.push([key, key, description, effect])
 
 export function normalized(key: string) {
   return key.replace(/👑|💎|❄️|💸|🧪|⭐️?/gu, '').toLowerCase().trim()

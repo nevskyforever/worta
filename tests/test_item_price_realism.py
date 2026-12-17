@@ -32,6 +32,12 @@ def _timed_coefficient_items():
 
 
 def _other_shop_items():
+    for perfume in game_data.WRITING_PERFUMES:
+        yield pytest.param(
+            perfume.item_type, perfume.name, perfume,
+            PERMANENT_ITEM_AFFORDABILITY_DAYS, id=f'Парфюм-{perfume.name}',
+        )
+
     for category in ('Предметы', 'Зелья'):
         for registry_name, item in game_data.ITEM_REGISTRY[category].items():
             buffs = [buff for buff in item.get_buffs() if buff is not None]
@@ -62,6 +68,24 @@ def _reference_daily_income(level):
     )
     streak_income = 10 * coins_cf * streak_length * inflation
     return writing_income + streak_income
+
+
+@pytest.mark.parametrize('target', ['exp', 'coins'])
+def test_perfume_tiers_progress_in_strength_and_base_price(monkeypatch, target):
+    gamer = game.Gamer(level=1)
+    monkeypatch.setattr(game_data.game, 'load_game', lambda: gamer)
+    perfumes = [item for item in game_data.WRITING_PERFUMES if item.target == target]
+    assert {item.tier for item in perfumes} == {'budget', 'luxury', 'niche'}
+    previous_level = previous_price = previous_bonus = 0
+    for tier, maximum in [('budget', 0.20), ('luxury', 0.50), ('niche', 1.00)]:
+        for item in perfumes:
+            if item.tier != tier:
+                continue
+            assert item.level > previous_level
+            assert item.price > previous_price
+            assert item.bonus > previous_bonus
+            previous_level, previous_price, previous_bonus = item.level, item.price, item.bonus
+        assert previous_bonus == maximum
 
 
 @pytest.mark.parametrize(('registry_name', 'item'), list(_timed_coefficient_items()))

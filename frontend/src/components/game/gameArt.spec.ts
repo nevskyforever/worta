@@ -6,6 +6,12 @@ import { itemPresentation } from '@/platform/web/itemPresentation'
 import { awardIcons, gameLabel, gameSprite, itemIcon } from './gameArt'
 
 describe('Game illustrations', () => {
+  it('keeps the lavender, compass and poppies on their bottles in price order', () => {
+    expect(itemIcon('Lavender Margins')).toBe('perfume-15')
+    expect(itemIcon('Northless Passage')).toBe('perfume-19')
+    expect(itemIcon('Poppies in the Epilogue')).toBe('perfume-28')
+  })
+
   it('covers the entire catalog, including inventory rewards, without altering the keys', () => {
     const keys = [...shopCatalog.map(([, key]) => key), ...Object.keys(inventoryEffects.Награды)]
     const art = keys.map(key => {

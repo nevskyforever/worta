@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import date, datetime, time
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, NamedTuple
 
 import engine
 import game as legacy_game
@@ -457,6 +457,28 @@ def _rounded_increment(value: float) -> float:
     return round(math.ceil((value - 1e-9) * 10) / 10, 1)
 
 
+class _WritingGrant(NamedTuple):
+    coin_coefficient: float
+    experience_coefficient: float
+    coins: float
+    experience: float
+
+
+def _writing_grant(gamer: Mapping[str, Any], delta: float) -> _WritingGrant:
+    """Keep local settlement and the python-game-v1 writing inputs identical."""
+    inventory = gamer.get('items', {})
+    coins = game_data.writing_coefficient(_gamer_cf(gamer, 'coins'), 'coins', inventory)
+    exp = game_data.writing_coefficient(_gamer_cf(gamer, 'exp'), 'exp', inventory)
+    multiplier = (
+        1 + _numeric(gamer.get('inspiration')) / legacy_game.MAX_INSPIRATION * 0.1
+    ) * (1 + _numeric(gamer.get('writing_reward_bonus')))
+    return _WritingGrant(
+        coins, exp,
+        _rounded_increment(delta / 100 * game_data.base_coin_bonus * coins * multiplier),
+        _rounded_increment(delta / 100 * game_data.base_exp_bonus * exp * multiplier),
+    )
+
+
 class GameEventConsumer:
     """Apply F2 events exactly once in the same transaction as Game state."""
 
@@ -517,19 +539,9 @@ class DeterministicGameRules:
         event_type = str(event['event_type'])
         delta = _numeric(event['delta_symbols'])
         if event_type == 'ProgressAdded' and delta > 0:
-            multiplier = (
-                1 + _numeric(gamer.get('inspiration')) / legacy_game.MAX_INSPIRATION * 0.1
-            ) * (1 + _numeric(gamer.get('writing_reward_bonus')))
-            exp_reward = _rounded_increment(
-                delta / 100 * game_data.base_exp_bonus
-                * _gamer_cf(gamer, 'exp') * multiplier
-            )
-            coin_reward = _rounded_increment(
-                delta / 100 * game_data.base_coin_bonus
-                * _gamer_cf(gamer, 'coins') * multiplier
-            )
-            gamer['exp'] = _numeric(gamer.get('exp')) + exp_reward
-            gamer['coins'] = _rounded_increment(_numeric(gamer.get('coins')) + coin_reward)
+            grant = _writing_grant(gamer, delta)
+            gamer['exp'] = _numeric(gamer.get('exp')) + grant.experience
+            gamer['coins'] = _rounded_increment(_numeric(gamer.get('coins')) + grant.coins)
             gamer['writing_reward_bonus'] = 0.0
         elif event_type == 'ProgressDeleted':
             # Legacy semantics are intentionally non-reversible: deletion is

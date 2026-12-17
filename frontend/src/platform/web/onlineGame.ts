@@ -1,4 +1,6 @@
 import { drawTotal, rollTicket, timedEffect } from '@/cloud/gameItemEffects'
+import perfumes from '@/cloud/perfumes.json'
+import { perfumePrices } from '@/cloud/perfumes'
 import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, AccountGameBase, ProjectGameEvent } from '@/cloud/gameCodec'
 import { streakLossAfter } from '@/cloud/gameCodec'
@@ -48,6 +50,7 @@ export const shopCatalog = [
   ['Парфюм', 'First Cherry', 50000.0, 1, 1, true],
   ['Парфюм', 'My Dance', 75000.0, 1, 1, true],
   ['Парфюм', 'Marocco&Bejuin', 125000.0, 1, 1, true],
+  ...perfumes.map(item => ['Парфюм', item.key, item.price, item.level, 1, true] as const),
 ] as const
 
 const money = (price: number) => Math.round(price * 10) / 10
@@ -55,8 +58,8 @@ const money = (price: number) => Math.round(price * 10) / 10
 export function shopOffer(state: AccountGameBase, index: number) {
   const [category, name, cost, level, maximum, inflation] = shopCatalog[index]!
   const count = state.inventory.find(i => i.category === category && i.item_id === name)?.count ?? 0
-  const buy = inflation ? money(cost * (1 + (state.level - 1) * 0.15)) : cost
-  return { index, category, name, level, count, buy, sell: money(cost * 0.75),
+  const { buy, sell } = inflation ? perfumePrices(cost, state.level) : { buy: cost, sell: money(cost * 0.75) }
+  return { index, category, name, level, count, buy, sell,
     canBuy: count < maximum && state.level >= level && Number(state.coins) >= buy }
 }
 
