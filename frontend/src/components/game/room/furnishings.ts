@@ -1,6 +1,7 @@
 import * as T from 'three'
 import type { Primitives } from './primitives'
 import type { RoomMode } from './types'
+import { createWindowView } from './windowView'
 
 const pi = Math.PI
 function landscape(c: CanvasRenderingContext2D, w: number, h: number, night = false, logo = false) {
@@ -244,12 +245,13 @@ export function furnishRoom(scene: T.Scene, shapes: Primitives, shadowSize: numb
   // Window, landscape and roller blind.
   const win = sub(base, -4.014, 2.739, 0.15)
   win.rotation.y = pi / 2
-  const skyMaps = [false, true].map((n) => paint(900, 600, (c, w, h) => landscape(c, w, h, n)))
-  const glass = sheet(win, 0, 0, 0.012, 3.83, 2.18, new T.MeshBasicMaterial({ map: skyMaps[0]! }), 0)
+  const updateView = createWindowView(win, shapes, shadowSize === 1024 ? 0.5 : 1)
   for (const x of [-1.95, -0.73, 0.73, 1.95])
     box(win, x, 0, 0.073, Math.abs(x) > 1 ? 0.115 : 0.064, 2.3, 0.118, '#fffdf3', 0.013)
   for (const y of [-1.13, 0.64, 1.13]) box(win, 0, y, 0.07, 4, y === 0.64 ? 0.07 : 0.105, 0.146, '#fffdf3', 0.017)
-  box(win, 0, -1.16, 0.13, 4.18, 0.118, 0.41, '#e1ba91', 0.025)
+  const sillThickness = 0.118
+  const sill = box(win, 0, -1.16, 0.184, 4.18, sillThickness, 0.474, '#e1ba91', 0.025)
+  sill.name = 'window-sill'
   box(win, 0, 1.09, 0.165, 4.03, 0.22, 0.21, '#eee1c8', 0.044)
   for (const y of [0.96, 0.91]) box(win, 0, y, 0.205, 4.04, 0.054, 0.096, '#f8ebd3', 0.016)
   rod(win, [1.78, 1, 0.22], [1.78, 0.22, 0.22], 0.011, '#ac8c75')
@@ -260,19 +262,19 @@ export function furnishRoom(scene: T.Scene, shapes: Primitives, shadowSize: numb
     shade(g, 0, 0.013, 0, 0.94, 0.76, 0.32)
     cyl(g, 0, 0.265, 0, 0.315, 0.23, 0.53, color, 40)
     cyl(g, 0, 0.49, 0, 0.335, 0.329, 0.105, color, 40)
-    cyl(g, 0, 0.549, 0, 0.29, 0.29, 0.02, '#745241')
+    cyl(g, 0, 0.536, 0, 0.293, 0.293, 0.016, '#745241')
     const count = tall ? 15 : 11
     for (let i = 0; i < count; i++) {
       const angle = i * 2.399,
         rad = (tall ? 0.3 : 0.173) + rand() * 0.28,
         high = 0.56 + (tall ? 0.81 : 0.27) + rand() * (tall ? 0.85 : 0.33),
         x = Math.cos(angle) * rad,
-        z = Math.sin(angle) * rad
+        z = Math.sin(angle) * rad * (tall ? 0.82 : 0.63)
       const col = ['#4b9172', '#72b088', '#2d8063', '#80b477', '#5f9973'][i % 5]!
-      rod(g, [0, 0.55, 0], [x, high, z], 0.017, '#4e885e')
+      rod(g, [Math.cos(angle) * 0.085, 0.514, Math.sin(angle) * 0.085], [x, high, z], 0.022, '#397759')
       const leaf = sub(g, x, high, z)
       leaf.rotation.y = -angle
-      const l = ball(leaf, 0.102, 0.049, 0, tall ? 0.34 : 0.24, 0.051, tall ? 0.162 : 0.112, col)
+      const l = ball(leaf, 0.055, 0.012, 0, tall ? 0.34 : 0.24, 0.051, tall ? 0.162 : 0.112, col)
       l.rotation.z = rand() * 0.84 - 0.11
       l.rotation.x = rand() * 0.9 - 0.45
     }
@@ -327,7 +329,7 @@ export function furnishRoom(scene: T.Scene, shapes: Primitives, shadowSize: numb
   })
   sheet(rug, 0, 0, 0, 5.13, 2.56, new T.MeshStandardMaterial({ map: rugTex, alphaTest: 0.5, roughness: 1 }))
   const foreground = sub(base)
-  const desk = sub(foreground, -3.142, 0, 0.316)
+  const desk = sub(foreground, -2.973, 0, 0.32)
   desk.rotation.y = pi / 2
   shade(desk, 0, 0.012, 0, 5.48, 2.42, 0.27)
   box(desk, 0, 1.155, 0, 3.75, 0.142, 1.55, '#e6bb8b', 0.048)
@@ -343,9 +345,9 @@ export function furnishRoom(scene: T.Scene, shapes: Primitives, shadowSize: numb
     box(desk, x, 0.985, 0.758, 0.39, 0.042, 0.065, '#967357', 0.013)
   }
   const top = sub(desk, 0, 1.254, 0)
-  box(top, -0.15, 0.016, 0.018, 1.86, 0.03, 1.134, '#91a7c6', 0.012)
-  const pc = sub(top, -0.108, 0.039, 0.037)
-  pc.rotation.y = -0.44
+  box(top, -0.15, 0.014, 0.063, 1.86, 0.03, 1.31, '#91a7c6', 0.012)
+  const pc = sub(top, -0.108, 0.029, 0.108)
+  pc.rotation.y = -0.21
   shade(pc, 0, 0.002, 0, 1.73, 1.325, 0.43)
   box(pc, 0, 0.032, 0, 1.32, 0.064, 0.888, '#d9dce6', 0.026)
   box(pc, 0, 0.066, 0.236, 0.464, 0.008, 0.25, '#a2acbb', 0.003)
@@ -353,7 +355,8 @@ export function furnishRoom(scene: T.Scene, shapes: Primitives, shadowSize: numb
   for (let i = -5; i < 6; i++) box(pc, i * 0.102, 0.083, -0.153, 0.01, 0.006, 0.374, '#bac3cf')
   for (let i = 0; i < 3; i++) box(pc, 0, 0.083, -0.256 + i * 0.104, 1.146, 0.006, 0.012, '#bac3cf')
   const lid = sub(pc, 0, 0.066, -0.39)
-  lid.rotation.x = -0.19
+  lid.name = 'laptop-lid'
+  lid.rotation.x = -0.137
   box(lid, 0, 0.436, 0, 1.33, 0.885, 0.061, '#263453', 0.03)
   const screen = illustration(
     lid,
@@ -373,17 +376,20 @@ export function furnishRoom(scene: T.Scene, shapes: Primitives, shadowSize: numb
   const light = new T.PointLight('#ffbb78', 0.26, 3.8, 1.5)
   light.position.set(0.085, 0.65, 0.12)
   lamp.add(light)
-  const mug = sub(top, -1.169, 0.003, 0.302)
+  const mug = sub(top, -1.265, 0, 0.323)
   mug.rotation.y = -0.23
   shade(mug, 0, 0.005, 0, 0.585, 0.52, 0.33)
   cyl(mug, 0, 0.158, 0, 0.161, 0.138, 0.316, '#eef4ff')
   cyl(mug, 0, 0.317, 0, 0.135, 0.135, 0.004, '#764123')
   hoop(mug, -0.141, 0.163, 0, 0.091, 0.028, '#edf5ff')
-  const book = stack(top, 1.273, 0.01, 0.361, 1.04, 3)
+  const book = stack(top, 1.273, 0.001, 0.265, 1.04, 3)
   book.rotation.y = -0.15
   rod(book, [-0.21, 0.416, 0.132], [0.27, 0.416, -0.146], 0.024, inkBlue)
-  plant(top, 1.496, 0.01, -0.413, 0.51, '#f9f8ec')
-  const seat = sub(foreground, -1.573, 0, 0.65)
+  const planter = sub(win, 1.59, sill.position.y + sillThickness / 2, 0.234)
+  const saucer = cyl(planter, 0, 0.013, 0, 0.162, 0.148, 0.026, '#cc7855', 40)
+  saucer.name = 'window-saucer'
+  plant(planter, 0, 0.026, 0, 0.5, '#e58d63')
+  const seat = sub(foreground, -1.404, 0, 0.658)
   seat.rotation.y = -1.24
   shade(seat, 0, 0.024, 0, 2.129, 1.92, 0.291)
   for (const i of [-1, 1])
@@ -466,7 +472,7 @@ export function furnishRoom(scene: T.Scene, shapes: Primitives, shadowSize: numb
     }
   }
   plant(foreground, 3.618, 0.012, 0.714, 0.645, '#f7f4ed', true)
-  plant(base, -3.704, 0.015, 2.109, 0.48, '#cb7752', true)
+  plant(base, -3.709, 0.001, 2.278, 0.398, '#cb7752', true)
 
   const library = sub(base, -1.914, 0, -2.016),
     lw = 1.908
@@ -505,7 +511,7 @@ export function furnishRoom(scene: T.Scene, shapes: Primitives, shadowSize: numb
   function applyLighting(mode: RoomMode) {
     foreground.visible = !mode.close
     const night = mode.night
-    glass.material.map = skyMaps[+night]!
+    updateView(mode)
     screen.material.emissiveIntensity = night ? 0.67 : 0.25
     hemi.intensity = night ? 0.98 : 1.845
     hemi.color.set(night ? '#b4c9ff' : '#fff8f1')

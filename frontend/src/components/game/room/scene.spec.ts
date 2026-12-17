@@ -1,4 +1,4 @@
-import { CanvasTexture, Mesh, MeshStandardMaterial, PointLight, Scene } from 'three'
+import { Box3, CanvasTexture, Mesh, MeshBasicMaterial, MeshStandardMaterial, PointLight, Scene, Vector2 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createRoomScene } from './scene'
@@ -73,6 +73,48 @@ function setup() {
 }
 
 describe('cabinet 3D scene', () => {
+  it('keeps the laptop clear of the sill and the planter supported by it', () => {
+    const { room, view } = setup()
+    room.render(view)
+    const scene = gpu.draw.mock.calls[0]![0]
+    const bounds = (name: string) => new Box3().setFromObject(scene.getObjectByName(name)!, true)
+    const sill = bounds('window-sill')
+    const saucer = bounds('window-saucer')
+    expect(bounds('laptop-lid').min.x).toBeGreaterThan(sill.max.x)
+    expect(saucer.min.y).toBeCloseTo(sill.max.y, 5)
+    for (const axis of ['x', 'z'] as const) {
+      expect(saucer.min[axis]).toBeGreaterThan(sill.min[axis])
+      expect(saucer.max[axis]).toBeLessThan(sill.max[axis])
+    }
+    room.dispose()
+  })
+
+  it('shifts distant scenery more than the foreground and reuses the layers until nightfall', () => {
+    const { room, view } = setup()
+    room.render(view)
+    const scene = gpu.draw.mock.calls[0]![0]
+    const maps = [0, 1, 2, 3].map(index => {
+      const plane = scene.getObjectByName('window-layer-' + index) as Mesh
+      return (plane.material as MeshBasicMaterial).map!
+    })
+    const centers = () => maps.map(m => new Vector2(0.5, 0.5).applyMatrix3(m.matrix))
+    const start = centers()
+    const versions = maps.map(m => m.version)
+    view.angle = 57
+    view.moving = true
+    room.render(view)
+    const offsets = centers().map((p, i) => p.distanceTo(start[i]!))
+    expect(offsets[3]).toBeGreaterThan(0)
+    for (let i = 1; i < offsets.length; i++) expect(offsets[i - 1]).toBeGreaterThan(offsets[i]!)
+    expect(maps.map(m => m.version)).toEqual(versions)
+    view.moving = false
+    view.night = true
+    room.render(view)
+    room.render(view)
+    expect(maps.map(m => m.version)).toEqual(versions.map(v => v + 1))
+    room.dispose()
+  })
+
   it('keeps empty shelves unlabelled and projects just the visible objects as books and relics change', () => {
     const { room, view, fillText, rotate } = setup()
     const keys = () => room.render(view).map((hit) => hit.key)
