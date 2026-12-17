@@ -6837,6 +6837,38 @@ _WEB_ACCOUNT_STRINGS = {
     ],
     'Наборы': ['Sets', 'Conjuntos', 'Sets', 'Ensembles', 'Conjuntos'],
     'Рукописи': ['Manuscripts', 'Manuscritos', 'Manuskripte', 'Manuscrits', 'Manuscritos'],
+    'Комната': ['Room', 'Habitación', 'Zimmer', 'Pièce', 'Sala'],
+    'Повернуть влево': ['Rotate left', 'Girar a la izquierda', 'Nach links drehen', 'Tourner à gauche', 'Girar para a esquerda'],
+    'Повернуть вправо': ['Rotate right', 'Girar a la derecha', 'Nach rechts drehen', 'Tourner à droite', 'Girar para a direita'],
+    'Исходный ракурс': ['Reset view', 'Restablecer vista', 'Ansicht zurücksetzen', 'Rétablir la vue initiale', 'Restaurar vista inicial'],
+    'Приблизить шкафы': ['Zoom in on the shelves', 'Acercar las estanterías', 'Regale vergrößern', 'Zoomer sur les étagères', 'Aproximar as estantes'],
+    'Показать комнату': ['Show the whole room', 'Ver toda la habitación', 'Ganzes Zimmer zeigen', 'Afficher toute la pièce', 'Mostrar a sala inteira'],
+    'Показать кабинет днём': ['Show the room by day', 'Ver el gabinete de día', 'Kabinett bei Tag zeigen', 'Voir le cabinet de jour', 'Ver o gabinete de dia'],
+    'Показать кабинет ночью': ['Show the room at night', 'Ver el gabinete de noche', 'Kabinett bei Nacht zeigen', 'Voir le cabinet de nuit', 'Ver o gabinete à noite'],
+    'Включить лампу': ['Turn on the lamp', 'Encender la lámpara', 'Lampe einschalten', 'Allumer la lampe', 'Acender a luminária'],
+    'Выключить лампу': ['Turn off the lamp', 'Apagar la lámpara', 'Lampe ausschalten', 'Éteindre la lampe', 'Apagar a luminária'],
+    'Все рукописи': ['All manuscripts', 'Todos los manuscritos', 'Alle Manuskripte', 'Tous les manuscrits', 'Todos os manuscritos'],
+    'Книжный шкаф': ['Bookcase', 'Estantería', 'Bücherregal', 'Bibliothèque', 'Estante de livros'],
+    'Предыдущие книги': ['Previous books', 'Libros anteriores', 'Vorherige Bücher', 'Livres précédents', 'Livros anteriores'],
+    'Следующие книги': ['Next books', 'Libros siguientes', 'Nächste Bücher', 'Livres suivants', 'Próximos livros'],
+    'При достижении 100% рукопись появится в шкафу.': [
+        'The manuscript will appear in the bookcase when it reaches 100%.',
+        'El manuscrito aparecerá en la estantería cuando alcance el 100 %.',
+        'Sobald das Manuskript 100 % erreicht, erscheint es im Bücherregal.',
+        'Le manuscrit apparaîtra dans la bibliothèque une fois les 100 % atteints.',
+        'O manuscrito aparecerá na estante quando atingir 100%.',
+    ],
+    'Книга в шкафу': ['In the bookcase', 'En la estantería', 'Im Bücherregal', 'Dans la bibliothèque', 'Na estante'],
+    'Рабочий стол': ['Desk', 'Escritorio', 'Schreibtisch', 'Bureau', 'Mesa de trabalho'],
+    'Открыть рукопись': ['Open manuscript', 'Abrir manuscrito', 'Manuskript öffnen', 'Ouvrir le manuscrit', 'Abrir manuscrito'],
+    'Книга': ['Book', 'Libro', 'Buch', 'Livre', 'Livro'],
+    'Трёхмерный вид недоступен. Все предметы доступны в списках.': [
+        'The 3D view is unavailable. You can find all items in the lists.',
+        'La vista 3D no está disponible. Puedes consultar todos los objetos en las listas.',
+        'Die 3D-Ansicht ist nicht verfügbar. Du findest alle Gegenstände in den Listen.',
+        'La vue 3D est indisponible. Tous les objets restent accessibles dans les listes.',
+        'A visualização em 3D está indisponível. Você pode ver todos os itens nas listas.',
+    ],
     'Уменьшить количество': ['Decrease quantity', 'Reducir cantidad', 'Menge verringern', 'Réduire la quantité', 'Diminuir quantidade'],
     'Увеличить количество': ['Increase quantity', 'Aumentar cantidad', 'Menge erhöhen', 'Augmenter la quantité', 'Aumentar quantidade'],
     'Корзина пуста.': ['Your cart is empty.', 'El carrito está vacío.', 'Dein Warenkorb ist leer.', 'Votre panier est vide.', 'Seu carrinho está vazio.'],
@@ -7037,15 +7069,18 @@ _GAME_GUIDES = {
     "cabinet": {
         "en": """<html><body>
 <h2>Cabinet, Relics, and Sets</h2>
-<p>Open a relic card to see how to unlock it. Unlocked relics also show their bonus. Under Sets, select a set to see which relics are missing. Manuscripts shows completed milestones and the next milestone for each work.</p>
+<p>The Room tab opens first. Drag the scene or use the rotation arrows to look around. The magnifying glass zooms in on the shelves. Select a relic in the display case or its card under Relics to see how to unlock it and any bonus you’ve earned.</p>
+<p>Each manuscript that reaches the 100% milestone takes up one spot in the bookcase. If you have more than four books, you can page through them. Select a book to see its milestones. The stack on the desk opens all manuscripts. The laptop shows the milestones for one of them.</p>
+<p>The desk lamp turns on automatically if you open the room between 20:00 and 07:00 local time. Click the lamp to switch it on or off. The moon or sun button switches between day and night.</p>
+<p>Under Sets, select a set to see which relics are missing. Manuscripts shows completed milestones and the next milestone for each work.</p>
 <p>Open Game → Cabinet to view relics, sets and manuscript milestones. To transfer earned achievements to the web, all devices must support the cabinet format. Publish your game progress in the desktop cloud settings.</p>
-<p>Relics are opened automatically along the boundaries of different manuscripts. A locked relic hides the name and description, but shows the condition and progress.</p>
+<p>Relics unlock automatically when manuscripts reach milestones. For a locked relic, you can see your progress and the requirement. Its name and description appear once you unlock it.</p>
 <ul>
 <li>10% of one text: “Ink Candle”, +1% per written text.</li>
 <li>50% of one text: “Map of plot twists”, +3% for tests.</li>
 <li>100% of one text: “Binding of the first manuscript”, +5% for completions.</li>
 <li>25% of three texts: “First Chapter Shelf”, +3% for successful sessions.</li>
-<li>75% of one text: “Tipping Point Pen”, +5% abroad.</li>
+<li>75% of one manuscript earns the “Tipping Point Feather” and +5% to manuscript milestone rewards.</li>
 <li>90% of one text: “Finish line lamp”, +10% to inspiration received.</li>
 <li>50% of three texts: “Atlas of Three Worlds”, +2% for written text.</li>
 <li>100% of three texts: “Shelf of completed manuscripts”, +10% for completions.</li>
@@ -7054,15 +7089,18 @@ _GAME_GUIDES = {
 </body></html>""",
         "es": """<html><body>
 <h2>Gabinete, reliquias y conjuntos</h2>
-<p>Abre la tarjeta de una reliquia para ver cómo desbloquearla. Si ya la has desbloqueado, verás su bonificación. En Conjuntos, abre un conjunto para ver qué reliquias faltan. Manuscritos muestra los hitos alcanzados y el siguiente hito de cada obra.</p>
+<p>La primera pestaña que se abre es Habitación. Arrastra la imagen o usa las flechas de rotación para mirar a tu alrededor. La lupa acerca las estanterías. Selecciona una reliquia en la vitrina o su tarjeta en la pestaña Reliquias para ver cómo desbloquearla y qué bonificación has obtenido.</p>
+<p>Cada manuscrito que alcanza el hito del 100 % ocupa un lugar en la estantería. Si tienes más de cuatro libros, puedes pasar de página. Selecciona un libro para ver los hitos alcanzados. La pila de libros del escritorio abre la lista de todos los manuscritos. El portátil muestra los hitos de uno de ellos.</p>
+<p>Si abres el gabinete entre las 20:00 y las 07:00, hora local, la lámpara del escritorio se enciende automáticamente. Pulsa en la lámpara para encenderla o apagarla. El botón de la luna o el sol alterna entre el día y la noche.</p>
+<p>En Conjuntos, abre un conjunto para ver qué reliquias faltan. Manuscritos muestra los hitos alcanzados y el siguiente hito de cada obra.</p>
 <p>Abre Juego → Gabinete para ver reliquias, conjuntos e hitos de los manuscritos. Para transferir logros a la web, todos los dispositivos deben admitir el formato del gabinete. Publica el progreso del juego en los ajustes de la nube de la aplicación de escritorio.</p>
-<p>Las reliquias se abren automáticamente a lo largo de los límites de diferentes manuscritos. Una reliquia bloqueada oculta el nombre y la descripción, pero muestra el estado y el progreso.</p>
+<p>Las reliquias se desbloquean automáticamente al alcanzar hitos en los manuscritos. Si una reliquia está bloqueada, verás el requisito y tu progreso. Su nombre y descripción aparecerán al desbloquearla.</p>
 <ul>
 <li>10% de un texto: “Ink Candle”, +1% por texto escrito.</li>
 <li>50% de un texto: “Mapa de giros argumentales”, +3% para pruebas.</li>
 <li>100% de un texto: “Encuadernación del primer manuscrito”, +5% para finalizaciones.</li>
 <li>25% de tres textos: “First Chapter Shelf”, +3% por sesiones exitosas.</li>
-<li>75% de un texto: “Tipping Point Pen”, +5% en el extranjero.</li>
+<li>Al alcanzar el 75 % de un manuscrito, obtienes la «Pluma de punto de inflexión» y un 5 % más de recompensas por hitos de manuscritos.</li>
 <li>90% de un texto: “Lámpara de meta”, +10% a la inspiración recibida.</li>
 <li>50% de tres textos: “Atlas de los Tres Mundos”, +2% para texto escrito.</li>
 <li>100% de tres textos: “Estante de manuscritos terminados”, +10% para finalizaciones.</li>
@@ -7071,15 +7109,18 @@ _GAME_GUIDES = {
 </body></html>""",
         "de": """<html><body>
 <h2>Kabinett, Relikte und Sets</h2>
-<p>Öffne eine Reliktkarte, um die Freischaltbedingung zu sehen. Bei freigeschalteten Relikten siehst du auch den Bonus. Öffne unter Sets ein Set, um die fehlenden Relikte zu sehen. Unter Manuskripte findest du die erreichten Meilensteine und das nächste Ziel für jedes Werk.</p>
+<p>Zuerst öffnet sich der Tab „Zimmer“. Ziehe am Bild oder nutze die Drehpfeile, um dich umzusehen. Mit der Lupe vergrößerst du die Regale. Wähle ein Relikt in der Vitrine oder seine Karte unter „Relikte“, um die Freischaltbedingung und den bereits verdienten Bonus zu sehen.</p>
+<p>Jedes Manuskript, das 100 % erreicht, erhält einen Platz im Bücherregal. Bei mehr als vier Büchern kannst du durch die Seiten blättern. Wähle ein Buch, um die erreichten Meilensteine zu sehen. Der Bücherstapel auf dem Schreibtisch öffnet die Liste aller Manuskripte. Der Laptop zeigt die Meilensteine eines einzelnen Manuskripts.</p>
+<p>Wenn du das Zimmer zwischen 20:00 und 07:00 Uhr Ortszeit öffnest, geht die Schreibtischlampe automatisch an. Klicke auf die Lampe, um sie ein- oder auszuschalten. Mit der Mond- oder Sonnentaste wechselst du zwischen Tag und Nacht.</p>
+<p>Öffne unter Sets ein Set, um die fehlenden Relikte zu sehen. Unter Manuskripte findest du die erreichten Meilensteine und das nächste Ziel für jedes Werk.</p>
 <p>Öffne Spiel → Kabinett für Relikte, Sets und Meilensteine deiner Manuskripte. Alle Geräte müssen das Kabinettformat unterstützen, damit du Erfolge ins Web übertragen kannst. Veröffentliche den Spielfortschritt in den Cloud-Einstellungen der Desktop-App.</p>
-<p>Relikte werden automatisch entlang der Grenzen verschiedener Manuskripte geöffnet. Ein verschlossenes Relikt verbirgt den Namen und die Beschreibung, zeigt jedoch den Zustand und den Fortschritt an.</p>
+<p>Relikte werden automatisch freigeschaltet, wenn Manuskripte Meilensteine erreichen. Bei einem gesperrten Relikt siehst du die Voraussetzung und deinen Fortschritt. Name und Beschreibung erscheinen nach der Freischaltung.</p>
 <ul>
 <li>10 % eines Textes: „Tintenkerze“, +1 % pro geschriebenem Text.</li>
 <li>50 % eines Textes: „Karte der Handlungsstränge“, +3 % für Tests.</li>
 <li>100 % eines Textes: „Einband des ersten Manuskripts“, +5 % für Vervollständigungen.</li>
 <li>25 % von drei Texten: „First Chapter Shelf“, +3 % für erfolgreiche Sitzungen.</li>
-<li>75 % eines Textes: „Tipping Point Pen“, +5 % im Ausland.</li>
+<li>Bei 75 % eines Manuskripts erhältst du die „Kipppunktfeder“ und 5 % mehr Belohnungen für Manuskriptmeilensteine.</li>
 <li>90 % eines Textes: „Ziellinienlampe“, +10 % auf erhaltene Inspiration.</li>
 <li>50 % von drei Texten: „Atlas der drei Welten“, +2 % für geschriebenen Text.</li>
 <li>100 % von drei Texten: „Regal abgeschlossener Manuskripte“, +10 % für Vervollständigungen.</li>
@@ -7088,15 +7129,18 @@ _GAME_GUIDES = {
 </body></html>""",
         "fr": """<html><body>
 <h2>Cabinet, reliques et ensembles</h2>
-<p>Ouvrez la fiche d’une relique pour voir comment la débloquer. Une fois la relique débloquée, son bonus s’affiche aussi. Dans Ensembles, ouvrez un ensemble pour voir les reliques manquantes. Manuscrits indique les étapes franchies et la prochaine étape de chaque œuvre.</p>
+<p>L’onglet Pièce s’ouvre en premier. Faites glisser l’image ou utilisez les flèches de rotation pour regarder autour de vous. La loupe permet de rapprocher les étagères. Sélectionnez une relique dans la vitrine ou sa fiche dans l’onglet Reliques pour voir comment la débloquer et connaître le bonus obtenu.</p>
+<p>Chaque manuscrit qui atteint 100 % prend une place dans la bibliothèque. Au-delà de quatre livres, vous pouvez changer de page. Sélectionnez un livre pour voir les étapes franchies. La pile de livres sur le bureau ouvre la liste de tous les manuscrits. L’ordinateur portable affiche les étapes de l’un d’eux.</p>
+<p>Si vous ouvrez le cabinet entre 20:00 et 07:00, heure locale, la lampe de bureau s’allume automatiquement. Cliquez dessus pour l’allumer ou l’éteindre. Le bouton représentant la lune ou le soleil permet de passer du jour à la nuit et inversement.</p>
+<p>Dans Ensembles, ouvrez un ensemble pour voir les reliques manquantes. Manuscrits indique les étapes franchies et la prochaine étape de chaque œuvre.</p>
 <p>Ouvrez Jeu → Cabinet pour voir les reliques, les ensembles et les jalons des manuscrits. Pour transférer vos succès vers le Web, tous les appareils doivent prendre en charge le format du cabinet. Publiez votre progression dans les paramètres cloud de l’application de bureau.</p>
-<p>Les reliques sont ouvertes automatiquement le long des limites des différents manuscrits. Une relique verrouillée cache le nom et la description, mais affiche l'état et la progression.</p>
+<p>Les reliques se débloquent automatiquement lorsque vos manuscrits franchissent des étapes. Pour une relique verrouillée, vous voyez la condition à remplir et votre progression. Son nom et sa description apparaissent une fois la relique débloquée.</p>
 <ul>
 <li>10% d'un texte : « Ink Candle », +1% par texte écrit.</li>
 <li>50 % d'un texte : « Carte des rebondissements », +3 % pour les tests.</li>
 <li>100 % d'un texte : « Reliure du premier manuscrit », +5 % pour les complétions.</li>
 <li>25% de trois textes : « First Chapter Shelf », +3% pour les séances réussies.</li>
-<li>75% d'un texte : « Tipping Point Pen », +5% à l'étranger.</li>
+<li>À 75 % d’un manuscrit, vous obtenez la « Plume du point de basculement » et 5 % de récompenses en plus pour les étapes des manuscrits.</li>
 <li>90% d'un texte : « Lampe de ligne d'arrivée », +10% à l'inspiration reçue.</li>
 <li>50 % de trois textes : « Atlas des Trois Mondes », +2 % pour le texte écrit.</li>
 <li>100 % de trois textes : « Rayon de manuscrits terminés », +10 % pour les achèvements.</li>
@@ -7105,15 +7149,18 @@ _GAME_GUIDES = {
 </body></html>""",
         "pt_BR": """<html><body>
 <h2>Gabinete, relíquias e conjuntos</h2>
-<p>Abra o cartão de uma relíquia para ver como desbloqueá-la. As relíquias desbloqueadas também mostram o bônus. Em Conjuntos, abra um conjunto para ver quais relíquias faltam. A aba Manuscritos mostra os marcos alcançados e o próximo marco de cada obra.</p>
+<p>A aba Sala abre primeiro. Arraste a imagem ou use as setas de rotação para olhar ao redor. A lupa aproxima as estantes. Selecione uma relíquia na vitrine ou o cartão dela na aba Relíquias para ver como desbloqueá-la e conferir o bônus recebido.</p>
+<p>Cada manuscrito que atinge o marco de 100% ganha um lugar na estante. Se houver mais de quatro livros, você pode mudar de página. Selecione um livro para ver os marcos alcançados. A pilha de livros na mesa abre a lista de todos os manuscritos. O notebook mostra os marcos de um deles.</p>
+<p>Se você abrir o gabinete entre 20:00 e 07:00, no horário local, a luminária da mesa acenderá automaticamente. Clique nela para acender ou apagar a luz. O botão da lua ou do sol alterna entre dia e noite.</p>
+<p>Em Conjuntos, abra um conjunto para ver quais relíquias faltam. A aba Manuscritos mostra os marcos alcançados e o próximo marco de cada obra.</p>
 <p>Abra Jogo → Gabinete para ver relíquias, conjuntos e marcos dos manuscritos. Para transferir as conquistas para a Web, todos os dispositivos devem aceitar o formato do gabinete. Publique o progresso do jogo nas configurações da nuvem do aplicativo para computador.</p>
-<p>As relíquias são abertas automaticamente ao longo dos limites de diferentes manuscritos. Uma relíquia bloqueada esconde o nome e a descrição, mas mostra a condição e o progresso.</p>
+<p>As relíquias são desbloqueadas automaticamente quando os manuscritos atingem os marcos. Nas relíquias bloqueadas, você vê a condição e o progresso. O nome e a descrição aparecem após o desbloqueio.</p>
 <ul>
 <li>10% de um texto: “Ink Candle”, +1% por texto escrito.</li>
 <li>50% de um texto: “Mapa de reviravoltas”, +3% para testes.</li>
 <li>100% de um texto: “Encadernação do primeiro manuscrito”, +5% para conclusões.</li>
 <li>25% de três textos: “Prateleira do Primeiro Capítulo”, +3% para sessões bem-sucedidas.</li>
-<li>75% de um texto: “Tipping Point Pen”, +5% no exterior.</li>
+<li>Ao atingir 75% de um manuscrito, você recebe a “Pena do Ponto de Virada” e ganha 5% a mais em recompensas pelos marcos dos manuscritos.</li>
 <li>90% de um texto: “Lâmpada da linha de chegada”, +10% para inspiração recebida.</li>
 <li>50% de três textos: “Atlas dos Três Mundos”, +2% para texto escrito.</li>
 <li>100% de três textos: “Estante de manuscritos concluídos”, +10% para conclusões.</li>

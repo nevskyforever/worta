@@ -27,8 +27,37 @@ function setup() {
 }
 
 describe('CabinetPanel', () => {
+  it('keeps book details and the existing lists accessible without WebGL', async () => {
+    const wrapper = setup()
+    await wrapper.setProps({
+      manuscripts: {
+        ...wrapper.props('manuscripts'),
+        journeys: [{ owner_key: 'book', owner_name: 'Первый том', received_milestones: [50] }],
+      },
+    })
+    await wrapper.get('.room-missing button').trigger('click')
+    await wrapper.get('.book-row').trigger('click')
+    expect(wrapper.getComponent(GameDetailDialog).props('title')).toBe('Первый том')
+    expect(wrapper.get('dialog progress').attributes('value')).toBe('50')
+    expect(wrapper.get('dialog').text()).not.toContain('Книга в шкафу')
+    await wrapper.setProps({
+      manuscripts: {
+        ...wrapper.props('manuscripts'),
+        journeys: [{ owner_key: 'book', owner_name: 'Первый том', received_milestones: [50, 100] }],
+      },
+    })
+    expect(wrapper.get('dialog').text()).toContain('Книга в шкафу')
+    await wrapper.get('dialog .nf-button--secondary').trigger('click')
+    expect(wrapper.getComponent(GameDetailDialog).props('title')).toBe('Все рукописи')
+    await wrapper.get('.game-detail-close').trigger('click')
+    expect(wrapper.findComponent(GameDetailDialog).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('renders the legacy relic set with its description in the dialog and keeps locked rewards hidden', async () => {
     const wrapper = setup()
+    expect(wrapper.get('[data-view="room"]').attributes('aria-selected')).toBe('true')
+    await wrapper.get('[data-view="relics"]').trigger('click')
     expect(wrapper.text()).toContain('Чернильная свеча')
     expect(wrapper.text()).toContain('+1%')
     expect(wrapper.text()).toContain('Достигните рубежа 50% в одном тексте.')
@@ -57,6 +86,7 @@ describe('CabinetPanel', () => {
 
   it('maps the shared catalog by key and counts only earned relics towards set bonuses', async () => {
     const wrapper = setup()
+    await wrapper.get('[data-view="relics"]').trigger('click')
     const manuscripts = cabinetProjection({
       relics: ['ink_candle', 'plot_map', 'turning_quill', 'final_lamp', 'first_binding'],
       journeys: ['a', 'b', 'c'].map(owner => ({ owner, milestones: [10, 25, 50, 75, 90, 100] })),
@@ -76,7 +106,7 @@ describe('CabinetPanel', () => {
 
   it('uses the highest received milestone without inventing live project progress or changing user titles', async () => {
     const wrapper = setup()
-    await wrapper.findAll('[role="tab"]')[2]!.trigger('click')
+    await wrapper.get('[data-view="journeys"]').trigger('click')
     expect(wrapper.text()).toContain('Рубежи рукописей появятся после работы над проектами.')
     await wrapper.setProps({
       manuscripts: {

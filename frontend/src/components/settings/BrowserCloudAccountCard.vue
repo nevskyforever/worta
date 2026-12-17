@@ -44,6 +44,7 @@ import StatePanel from '@/components/ui/StatePanel.vue'
 
 import ProjectCreateDialog from '@/components/projects/ProjectCreateDialog.vue'
 import BrowserCloudProjectRead from './BrowserCloudProjectRead.vue'
+import { manuscriptNames, manuscriptNamesKey } from '@/components/game/room/library'
 const planOpen = ref(false)
 const BrowserEncryptedWorkspace = defineAsyncComponent(() => import('./BrowserEncryptedWorkspace.vue'))
 type Copy = { unlocked: string; badPassword: string; writerBusy: string; storageUnavailable: string; legalRequired: string; acceptRevision: string; acceptCurrent: string; stale: string; onlineOnly: string; cloudProjects: string; refreshProjects: string; projectCount: string; noCloudProjects: string; projectIdsOnly: string; localWorkspace: string; connectionFailed: string; openCloudProject: string }
@@ -113,6 +114,14 @@ const legalConfirmed = ref<Record<string, boolean>>({})
 const cloudProjects = ref<CloudProjectsResponse | null>(null)
 const covers = ref<Record<string, { blob: string; url: string }>>({})
 const cloudProjectMetadata = ref<Record<string, CloudProjectMetadata | null>>({})
+// Match the cabinet to already verified names from this session only.
+provide(manuscriptNamesKey, computed(() => manuscriptNames(
+  Object.values(cloudProjectMetadata.value).flatMap(read => read ? [{
+    id: read.projectId, name: read.metadata.name,
+    stages: (read.structure?.stages ?? []).flatMap(row => row.stage
+      ? [{ id: row.header.entity_id, name: row.stage.name }] : []),
+  }] : []),
+)))
 const cloudProjectMetadataLoading = ref<Record<string, boolean>>({})
 const cloudProjectMetadataError = ref<Record<string, string>>({})
 const selectedCloudProject = ref<string | null>(null)
