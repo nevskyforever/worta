@@ -20,7 +20,7 @@ from backend.app.cloud.tokens import utc_now
 from backend.app.config import RuntimeConfig
 from backend.app.main import create_app
 from test_cloud_auth import (AUTH_SECRET, ROOT, _database_url, cloud_client,
-                             create_user, login, migrated_database)
+                             create_historical_user, create_user, login, migrated_database)
 
 
 INITIAL_RESERVED_USERNAMES = {
@@ -114,7 +114,7 @@ def test_c6_upgrade_downgrade_and_existing_reserved_name_user_are_non_retroactiv
             'c3_email_account_recovery', 'c4_registration_controls',
             'c5_limits_framework'):
         command.upgrade(config, revision)
-    user_id = create_user(migrated_database, username='Admin', email='admin@example.test')
+    user_id = create_historical_user(migrated_database, username='Admin', email='admin@example.test')
     # C5 predates admin_mode. Seed the historical columns, then exercise the
     # current login service only after the complete upgrade.
     now = utc_now()
@@ -143,7 +143,8 @@ def test_c6_upgrade_downgrade_and_existing_reserved_name_user_are_non_retroactiv
 
     command.upgrade(config, 'c6_reserved_usernames')
     with Session(migrated_database) as session:
-        user = session.get(User, user_id)
+        user = session.execute(text('SELECT username, username_normalized, status FROM users WHERE id = :id'),
+                               {'id': user_id}).one()
         assert user is not None and user.username == 'Admin' and user.username_normalized == 'admin'
         assert user.status == 'active'
         assert session.get(ReservedUsername, 'admin') is not None
@@ -157,7 +158,7 @@ def test_c6_upgrade_downgrade_and_existing_reserved_name_user_are_non_retroactiv
     command.downgrade(config, 'c5_limits_framework')
     assert 'reserved_usernames' not in inspect(migrated_database).get_table_names()
     with Session(migrated_database) as session:
-        assert session.get(User, user_id) is not None
+        assert session.scalar(text('SELECT id FROM users WHERE id = :id'), {'id': user_id}) == user_id
         assert session.execute(text('SELECT mode, max_users FROM registration_settings')).one() == ('open', 7)
         assert session.get(GlobalLimits, 1).max_cloud_projects == 20
     command.upgrade(config, 'c6_reserved_usernames')

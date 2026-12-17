@@ -1,0 +1,15 @@
+global:
+  scrape_interval: 30s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: host
+    static_configs:
+      - targets: ["127.0.0.1:19100"]
+    metric_relabel_configs:
+      - source_labels: [__name__, mountpoint]
+        regex: '(node_cpu_seconds_total|node_memory_MemTotal_bytes|node_memory_MemAvailable_bytes);|node_filesystem_(size|avail)_bytes;/'
+        action: keep
+  - job_name: api
+    metrics_path: /internal/metrics
+    static_configs:
+      - targets: ["127.0.0.1:8000"]

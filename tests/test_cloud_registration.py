@@ -36,7 +36,7 @@ def _set_policy(engine, *, mode: str, max_users: int | None = None) -> None:
 
 
 def _token(sender) -> str:
-    match = re.search(r'/verify-email\?token=([^\s]+)', sender.messages[-1].body)
+    match = re.search(r'/verify-email#token=([^\s]+)', sender.messages[-1].body)
     assert match
     return match.group(1)
 
@@ -358,3 +358,26 @@ def test_concurrent_last_slot_activation_never_exceeds_limit(migrated_database):
         assert session.scalar(select(func.count()).select_from(User).where(User.status == 'active')) == 10
         candidates = session.scalars(select(User).where(User.username_normalized.like('candidate%'))).all()
         assert sorted((user.status, user.email_verified) for user in candidates) == [('active', True), ('pending', True)]
+
+
+def test_public_registration_mode_is_readable_only_from_approved_landing_origins(cloud_client):
+    client, _ = cloud_client
+    url = '/api/v1/auth/registration'
+    for host in ('https://worta.ru', 'https://www.worta.ru'):
+        result = client.get(url, headers={'Origin': host})
+        assert result.headers['access-control-allow-origin'] == host
+        assert 'no-store' in result.headers['cache-control']
+        assert 'access-control-allow-credentials' not in result.headers
+    assert 'access-control-allow-origin' not in client.get(
+        url, headers={'Origin': 'https://elsewhere.example'}).headers
+
+
+def test_public_signup_and_resend_share_bounded_attempts(cloud_client):
+    client, _ = cloud_client
+    for _ in range(12):
+        assert _register(client).status_code == 403
+    response = client.post('/api/v1/auth/email/verification/request',
+                           json={'email': 'new@example.com'}, headers={'X-Forwarded-For': '192.0.2.1'})
+    assert response.status_code == 429
+    assert response.headers['retry-after'] == '60'
+    assert not client.app.state.email_sender.messages

@@ -23,7 +23,6 @@ https://app.worta.ru {
 	@wrongHost not host app.worta.ru
 	@wrongMethod not method GET POST PUT PATCH DELETE HEAD OPTIONS
 	@ambiguous expression `{http.request.uri}.matches(r'(?i)^[^?]*(%25|%2e|%2f|%5c|%[01][0-9a-f]|%7f|%3b|%e2%88%95|%e2%81%84|%ef%bc%8f|;|//|\\|/\.\.?(/|\?|$))')`
-	@signup path /api/v1/auth/register /api/v1/auth/register/*
 	@adminApi path /api/v1/admin /api/v1/admin/*
 	@adminUi path /admin /admin/*
 	@cloud path /api/v1 /api/v1/* /api/v2/sync/encrypted /api/v2/sync/encrypted/* /api/v3/sync/encrypted /api/v3/sync/encrypted/*
@@ -40,9 +39,6 @@ https://app.worta.ru {
 			respond "Method not allowed" 405
 		}
 		handle @ambiguous {
-			respond "Not found" 404
-		}
-		handle @signup {
 			respond "Not found" 404
 		}
 		handle @adminApi {

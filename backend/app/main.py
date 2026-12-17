@@ -31,8 +31,9 @@ from nfprogress.core.migration import cutover_game, cutover_projects
 from .config import RuntimeConfig
 from .db import CloudDatabase, DatabaseReadiness
 from .dependencies import Services, require_session
-from .cloud.router import router as cloud_router
+from .cloud.router import SignupThrottle, router as cloud_router
 from .cloud.admin_router import router as cloud_admin_router
+from .cloud.monitoring import ApiMeasurements, router as monitoring_router
 from .cloud.projects_router import router as cloud_projects_router
 from .cloud.sync_router import router as cloud_sync_router
 from .cloud.sync_v2_router import router as cloud_sync_v2_router
@@ -242,6 +243,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.runtime_config = runtime_config
+    app.state.signup_throttle = SignupThrottle()
     app.state.services = services
     app.state.cloud_database = cloud_database
     app.state.email_sender = email_sender_from_config(runtime_config)
@@ -254,6 +256,8 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
                        'X-WORTA-Crypto-Version', 'X-WORTA-AAD-Version', 'X-WORTA-Nonce'],
         expose_headers=['X-WORTA-Crypto-Version', 'X-WORTA-AAD-Version', 'X-WORTA-Nonce'],
     )
+    if os.getenv('WORTA_MONITORING') == '1':
+        app.add_middleware(ApiMeasurements)
     app.add_middleware(_ApiResponseHeaders)
 
     @app.exception_handler(DomainError)
@@ -326,6 +330,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     app.include_router(cloud_recovery_router)
     app.include_router(cloud_encrypted_blobs_router)
     app.include_router(cloud_admin_router)
+    app.include_router(monitoring_router)
     if services is None:
         from fastapi import Body
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.cloud.models import GlobalLimits, User, UserLimitOverrides
 from backend.app.cloud.services import LimitsService
-from test_cloud_auth import ROOT, _database_url, cloud_client, create_user, login, migrated_database
+from test_cloud_auth import ROOT, _database_url, cloud_client, create_historical_user, create_user, login, migrated_database
 
 
 def _set_global(engine, value: int) -> None:
@@ -44,13 +44,13 @@ def test_c5_migration_chain_downgrade_and_existing_c4_data(migrated_database, mo
             'c3_email_account_recovery', 'c4_registration_controls',
     ):
         command.upgrade(config, revision)
-    user_id = create_user(migrated_database)
+    user_id = create_historical_user(migrated_database)
     with migrated_database.begin() as connection:
         connection.execute(text("UPDATE registration_settings SET mode = 'open', max_users = 7 WHERE id = 1"))
 
     command.upgrade(config, 'c5_limits_framework')
     with Session(migrated_database) as session:
-        assert session.get(User, user_id) is not None
+        assert session.scalar(text('SELECT id FROM users WHERE id = :id'), {'id': user_id}) == user_id
         assert session.execute(text('SELECT mode, max_users FROM registration_settings')).one() == ('open', 7)
         assert session.get(GlobalLimits, 1).max_cloud_projects == 20
         assert LimitsService().effective_for_user(session, user_id).max_cloud_projects == 20
@@ -59,7 +59,7 @@ def test_c5_migration_chain_downgrade_and_existing_c4_data(migrated_database, mo
     assert 'global_limits' not in inspect(migrated_database).get_table_names()
     assert 'user_limit_overrides' not in inspect(migrated_database).get_table_names()
     with Session(migrated_database) as session:
-        assert session.get(User, user_id) is not None
+        assert session.scalar(text('SELECT id FROM users WHERE id = :id'), {'id': user_id}) == user_id
         assert session.execute(text('SELECT mode, max_users FROM registration_settings')).one() == ('open', 7)
     command.upgrade(config, 'c5_limits_framework')
     command.upgrade(config, 'head')

@@ -70,6 +70,12 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
+class TotpLoginRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    challenge: str = Field(min_length=1, max_length=128)
+    code: str = Field(min_length=1, max_length=32)
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=1, max_length=1024)
 
@@ -93,8 +99,8 @@ class RegistrationRequest(BaseModel):
     @field_validator('username')
     @classmethod
     def username_must_not_be_whitespace(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError('Username must not be empty.')
+        if not value.strip() or not value.isprintable() or len(value.strip().casefold()) > 128:
+            raise ValueError('Invalid username.')
         return value
 
     @field_validator('email')
@@ -110,13 +116,14 @@ class RegistrationRequest(BaseModel):
 
 class AdminInvitationCreateRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    username: str = Field(min_length=1, max_length=128)
+    username: str | None = Field(default=None, min_length=1, max_length=128)
+    admin_level: int | None = Field(default=None, ge=1, le=3, strict=True)
     email: str = Field(min_length=1, max_length=320)
 
     @field_validator('username')
     @classmethod
-    def username_must_not_be_whitespace(cls, value: str) -> str:
-        if not value.strip():
+    def username_must_not_be_whitespace(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
             raise ValueError('Username must not be empty.')
         return value
 
@@ -133,7 +140,8 @@ class AdminInvitationCreateRequest(BaseModel):
 
 class AdminInvitationResponse(BaseModel):
     id: UUID
-    username: str
+    username: str | None
+    admin_level: int | None
     email: str
     status: Literal['pending', 'accepted', 'revoked', 'expired']
     created_at: datetime
@@ -166,13 +174,29 @@ class LegalDocumentStatusResponse(BaseModel):
     missing_required_document_ids: list[str]
 
 
+class InvitationDocumentsResponse(LegalDocumentStatusResponse):
+    username: str | None
+    email: str
+    admin_level: int | None
+    totp: dict[str, str] | None = None
+
+
 class InvitationDocumentsRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     token: str = Field(min_length=1, max_length=1024)
     language: Literal['ru', 'en', 'es', 'de', 'fr', 'pt_BR'] = 'ru'
 
 
+class InvitationUsernameRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    token: str = Field(min_length=1, max_length=1024)
+    username: str = Field(min_length=1, max_length=128)
+
+
 class InvitationAcceptRequest(BaseModel):
+    username: str | None = Field(default=None, min_length=1, max_length=128)
+    challenge: str | None = Field(default=None, max_length=1024)
+    code: str | None = Field(default=None, pattern=r'^[0-9]{6}$')
     model_config = ConfigDict(extra='forbid')
     token: str = Field(min_length=1, max_length=1024)
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
@@ -712,7 +736,28 @@ class V3EncryptedSyncPullResponse(BaseModel):
     has_more: bool
 
 
+class AdminRolePatch(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    admin_level: int | None = Field(ge=1, le=3, strict=True)
+
+
+class AdminDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    confirm_username: str = Field(min_length=1, max_length=128)
+
+
+class AdminAccessResponse(BaseModel):
+    user_id: UUID
+    is_owner: bool
+    admin_level: int
+    pending_invitations: int
+
+
 class AdminUserResponse(BaseModel):
+    admin_level: int | None
+    is_owner: bool
+    totp_enabled: bool
+    invitation_pending: bool
     id: UUID
     username: str
     email: str
@@ -726,6 +771,7 @@ class AdminUserResponse(BaseModel):
 
 
 class AdminUsersResponse(BaseModel):
+    counts: dict[str, int]
     users: list[AdminUserResponse]
     total: int
     limit: int
@@ -735,7 +781,7 @@ class AdminUsersResponse(BaseModel):
 class AdminRegistrationPatch(BaseModel):
     model_config = ConfigDict(extra='forbid')
     mode: Literal['open', 'approval', 'closed'] | None = None
-    max_users: int | None = Field(default=None, ge=0)
+    max_users: int | None = Field(default=None, ge=0, le=2_147_483_647, strict=True)
 
     @model_validator(mode='after')
     def explicit_mode_must_be_valid(self) -> 'AdminRegistrationPatch':
@@ -752,7 +798,7 @@ class AdminRegistrationResponse(BaseModel):
 
 class AdminLimitsPatch(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    max_cloud_projects: int = Field(ge=0)
+    max_cloud_projects: int = Field(ge=0, le=2_147_483_647, strict=True)
 
 
 class AdminLimitsResponse(BaseModel):
@@ -761,7 +807,7 @@ class AdminLimitsResponse(BaseModel):
 
 class AdminUserLimitPatch(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    max_cloud_projects_override: int | None = Field(ge=0)
+    max_cloud_projects_override: int | None = Field(ge=0, le=2_147_483_647, strict=True)
 
 
 class AdminUserLimitResponse(BaseModel):

@@ -1,4 +1,5 @@
 import { apiRequest } from './client'
+import { loginWithTotp, type TotpProof } from './totp'
 
 export interface UserAuthTokens {
   access_token: string
@@ -23,7 +24,10 @@ function authorization(accessToken: string): Headers {
 
 export const userAuthApi = {
   login(username: string, password: string): Promise<UserAuthTokens> {
-    return apiRequest('/api/v1/auth/login', { method: 'POST', body: { username, password } })
+    return loginWithTotp(
+      apiRequest<UserAuthTokens>('/api/v1/auth/login', { method: 'POST', body: { username, password } }),
+      proof => apiRequest<UserAuthTokens>('/api/v1/auth/login', { method: 'POST', body: proof }),
+    )
   },
   refresh(refreshToken: string): Promise<UserAuthTokens> {
     return apiRequest('/api/v1/auth/refresh', { method: 'POST', body: { refresh_token: refreshToken } })
@@ -41,7 +45,7 @@ export type UserAuthTransport = typeof userAuthApi
 
 export type BrowserTokens = Omit<UserAuthTokens, 'refresh_token'> & { refresh_token: null }
 
-async function browserSession(action: 'login' | 'restore', body?: { username: string; password: string }): Promise<BrowserTokens> {
+async function browserSession(action: 'login' | 'restore', body?: { username: string; password: string } | TotpProof): Promise<BrowserTokens> {
   const request = () => apiRequest<Omit<UserAuthTokens, 'refresh_token'>>('/api/v1/auth/browser/' + action,
     { method: 'POST', headers: { 'X-Worta-Browser': '1' }, body })
   const response = navigator.locks ? await navigator.locks.request('worta-session', request) : await request()
@@ -49,7 +53,10 @@ async function browserSession(action: 'login' | 'restore', body?: { username: st
 }
 
 export const browserAuthApi = {
-  login: (username: string, password: string) => browserSession('login', { username, password }),
+  login: (username: string, password: string) => loginWithTotp(
+    browserSession('login', { username, password }),
+    proof => browserSession('login', proof),
+  ),
   restore: () => browserSession('restore'),
   forget: () => apiRequest<void>('/api/v1/auth/browser/forget', { method: 'POST', headers: { 'X-Worta-Browser': '1' } }),
 }

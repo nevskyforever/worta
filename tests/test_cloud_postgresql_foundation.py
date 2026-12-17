@@ -165,6 +165,8 @@ def test_alembic_upgrade_empty_postgresql_database_to_head_twice(monkeypatch):
             connection.execute(text('DROP TABLE IF EXISTS email_verification_tokens CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS auth_refresh_tokens CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS auth_sessions CASCADE'))
+            connection.execute(text('DROP TABLE IF EXISTS user_activity CASCADE'))
+            connection.execute(text('DROP TABLE IF EXISTS admin_totp CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS users CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS alembic_version'))
 
@@ -176,14 +178,14 @@ def test_alembic_upgrade_empty_postgresql_database_to_head_twice(monkeypatch):
 
         with migration_engine.connect() as connection:
             assert set(inspect(connection).get_table_names()) == {
-                'alembic_version', 'users', 'auth_sessions', 'auth_refresh_tokens',
+                'alembic_version', 'users', 'auth_sessions', 'auth_refresh_tokens', 'admin_totp', 'user_activity',
                 'email_verification_tokens', 'password_reset_tokens', 'registration_settings',
                 'global_limits', 'user_limit_overrides', 'reserved_usernames', 'cloud_projects', 'admin_invitations',
                 'user_document_acceptances', 'notification_reads', 'web_preferences',
                 'sync_user_state', 'sync_devices', 'sync_events', 'user_crypto', 'encrypted_objects', 'encrypted_blobs',
             }
             assert connection.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == (
-                'merge_sync_game'
+                'admin_activity'
             )
     finally:
         with migration_engine.begin() as connection:
@@ -206,6 +208,8 @@ def test_alembic_upgrade_empty_postgresql_database_to_head_twice(monkeypatch):
             connection.execute(text('DROP TABLE IF EXISTS email_verification_tokens CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS auth_refresh_tokens CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS auth_sessions CASCADE'))
+            connection.execute(text('DROP TABLE IF EXISTS user_activity CASCADE'))
+            connection.execute(text('DROP TABLE IF EXISTS admin_totp CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS users CASCADE'))
             connection.execute(text('DROP TABLE IF EXISTS alembic_version'))
         migration_engine.dispose()
@@ -224,7 +228,7 @@ def test_alembic_c8_c9_roundtrip_preserves_prior_cloud_data(monkeypatch):
             for table in ('notification_reads', 'web_preferences', 'admin_invitations', 'encrypted_blobs', 'encrypted_objects', 'user_crypto', 'sync_events', 'sync_devices', 'sync_user_state', 'cloud_projects',
                           'reserved_usernames', 'user_limit_overrides', 'global_limits',
                           'registration_settings', 'password_reset_tokens',
-                          'email_verification_tokens', 'auth_refresh_tokens', 'auth_sessions',
+                          'email_verification_tokens', 'auth_refresh_tokens', 'auth_sessions', 'admin_totp', 'user_activity',
                           'users', 'alembic_version'):
                 connection.execute(text(f'DROP TABLE IF EXISTS {table} CASCADE'))
         monkeypatch.setenv('NFPROGRESS_DATABASE_URL', test_database_url)
@@ -255,7 +259,7 @@ def test_alembic_c8_c9_roundtrip_preserves_prior_cloud_data(monkeypatch):
             for table in ('notification_reads', 'web_preferences', 'admin_invitations', 'encrypted_blobs', 'encrypted_objects', 'user_crypto', 'sync_events', 'sync_devices', 'sync_user_state', 'cloud_projects',
                           'reserved_usernames', 'user_limit_overrides', 'global_limits',
                           'registration_settings', 'password_reset_tokens',
-                          'email_verification_tokens', 'auth_refresh_tokens', 'auth_sessions',
+                          'email_verification_tokens', 'auth_refresh_tokens', 'auth_sessions', 'admin_totp', 'user_activity',
                           'users', 'alembic_version'):
                 connection.execute(text(f'DROP TABLE IF EXISTS {table} CASCADE'))
         migration_engine.dispose()

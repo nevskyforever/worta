@@ -5,8 +5,10 @@ import { nextTick } from 'vue'
 import { ApiError } from '@/api/client'
 import { useLocaleStore } from '@/stores/locale'
 
-const api = vi.hoisted(() => ({ documents: vi.fn(), accept: vi.fn() }))
+const api = vi.hoisted(() => ({ documents: vi.fn(), accept: vi.fn(), available: vi.fn() }))
 vi.mock('@/api/invitations', () => ({ invitationApi: api }))
+vi.mock('vue-router', () => ({ RouterLink: { props: ['to'], template: '<a :href="to.name"><slot /></a>' } }))
+vi.mock('qrcode', () => ({ toCanvas: vi.fn() }))
 import InvitationPage from './InvitationPage.vue'
 
 function document(id: string, title: string, content: string, revision = '1') {
@@ -39,6 +41,7 @@ function ruPinia() {
 }
 
 beforeEach(() => {
+  api.available.mockReset().mockResolvedValue({ available: true })
   api.documents.mockReset().mockResolvedValue(current)
   api.accept.mockReset().mockResolvedValue({ code: 'invitation_accepted', username: 'Writer' })
   Object.defineProperty(window, 'localStorage', {
@@ -86,7 +89,7 @@ it('clears password fields and sends exact server versions only after confirmati
     'iv1.synthetic.secret', 'synthetic long password', 'ru',
     current.documents.map(({ document_id, revision, content_checksum, language }) => ({
       document_id, revision, content_checksum, language,
-    })),
+    })), {},
   )
   expect(wrapper.text()).toContain('Аккаунт готов')
   expect(wrapper.find('form').exists()).toBe(false)
@@ -145,6 +148,66 @@ it('refuses a missing invitation token', async () => {
   expect(wrapper.find('form').exists()).toBe(false)
   expect(wrapper.find('[role="alert"]').exists()).toBe(true)
   expect(api.documents).not.toHaveBeenCalled()
+  expect(api.accept).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('preserves assigned names in old invitations and does not check them again', async () => {
+  api.documents.mockResolvedValueOnce({ ...current, username: 'Writer' })
+  const wrapper = mount(InvitationPage, { global: { plugins: [ruPinia()] } })
+  await flushPromises()
+  const username = wrapper.get<HTMLInputElement>('[name="username"]')
+  expect(username.element.readOnly).toBe(true)
+  expect(username.element.value).toBe('Writer')
+  expect(api.available).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('checks the chosen login and requires an authenticator code for an administrator', async () => {
+  const totp = { uri: 'otpauth://totp/worta?secret=EXAMPLE', challenge: 'test-challenge' }
+  api.documents.mockResolvedValueOnce({ ...current, username: null, email: 'admin@example.org', admin_level: 1, totp })
+  api.available.mockResolvedValueOnce({ available: false })
+  const wrapper = mount(InvitationPage, { global: { plugins: [ruPinia()] } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('admin@example.org')
+  expect(wrapper.find('canvas').exists()).toBe(true)
+  for (const checkbox of wrapper.findAll('input[type="checkbox"]')) await checkbox.setValue(true)
+  const name = wrapper.get('[name="username"]')
+  vi.useFakeTimers()
+  try {
+    await name.setValue('Taken')
+    await vi.advanceTimersByTimeAsync(450)
+    expect(api.available).toHaveBeenCalledWith('iv1.synthetic.secret', 'Taken')
+    expect(name.attributes('aria-invalid')).toBe('true')
+    await name.setValue('Writer')
+    await vi.advanceTimersByTimeAsync(450)
+    expect(name.attributes('aria-invalid')).toBe('false')
+    expect(wrapper.text()).toContain('Логин свободен')
+  } finally { vi.useRealTimers() }
+  for (const field of wrapper.findAll('input[type="password"]')) await field.setValue('synthetic long password')
+  const otp = wrapper.get('[autocomplete="one-time-code"]')
+  await otp.setValue('12345')
+  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await wrapper.get('form').trigger('submit')
+  expect(api.accept).not.toHaveBeenCalled()
+  await otp.setValue('123456')
+  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.accept.mock.calls[0]?.[4]).toEqual({ username: 'Writer', challenge: 'test-challenge', code: '123456' })
+  expect(wrapper.find('canvas').exists()).toBe(false)
+  expect(wrapper.html()).not.toContain('EXAMPLE')
+  expect(wrapper.get('a').attributes('href')).toBe('admin-login')
+  expect(window.localStorage.setItem).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('refuses to activate an admin without enrollment details', async () => {
+  api.documents.mockResolvedValueOnce({ ...current, username: null, admin_level: 2, totp: null })
+  const wrapper = mount(InvitationPage, { global: { plugins: [ruPinia()] } })
+  await flushPromises()
+  expect(wrapper.find('form').exists()).toBe(false)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(true)
   expect(api.accept).not.toHaveBeenCalled()
   wrapper.unmount()
 })

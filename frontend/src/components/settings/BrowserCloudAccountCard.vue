@@ -25,6 +25,7 @@ import { progressMicros } from '@/cloud/progressCodec'
 import { progressPercentage } from '@/core/projects/calculations'
 import type { UnitCode } from '@/types/api'
 import { RouterLink } from 'vue-router'
+import WebRegistrationLink from './WebRegistrationLink.vue'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { documentViewsKey, type DocumentViewState } from './documentViewState'
 import { provide, inject, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
@@ -1063,6 +1064,7 @@ defineExpose({ refreshSection, refreshDisabled, notificationHost, selectionLoadi
       <label>{{ t('Пароль аккаунта') }} <input ref="accountPasswordInput" type="password" autocomplete="current-password" required /></label>
       <label v-if="props.session" class="browser-preference"><input v-model="remember" type="checkbox" /> {{ t('Запомнить меня') }}</label>
       <button class="nf-button" type="submit" :disabled="busy || !username">{{ t('Войти в облачный аккаунт') }}</button>
+      <WebRegistrationLink v-if="props.session" />
       <RouterLink v-if="props.session" :to="{ name: 'web-password-reset' }">{{ t('Восстановление пароля') }}</RouterLink>
     </form>
     <div v-else-if="status === 'legal_required'" class="browser-cloud-account__legal">

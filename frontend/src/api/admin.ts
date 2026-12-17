@@ -1,11 +1,44 @@
 import { ApiError, apiRequest } from './client'
+import { loginWithTotp } from './totp'
 
 export interface AdminTokens { access_token: string; refresh_token: string; access_expires_in: number }
-export interface AdminUser { id: string; username: string; email: string; email_verified: boolean; role: string; status: string; registration_mode_at_signup: string | null; created_at: string; max_cloud_projects_override: number | null; effective_max_cloud_projects: number }
-export interface AdminUsers { users: AdminUser[]; total: number; limit: number; offset: number }
+export type AdminLevel = 1 | 2 | 3
+export type AccountStatus = 'pending' | 'active' | 'blocked' | 'rejected'
+export interface AdminAccess { user_id: string; is_owner: boolean; admin_level: AdminLevel; pending_invitations: number }
+export interface AdminUser {
+  id: string
+  username: string
+  email: string
+  email_verified: boolean
+  role: 'user' | 'admin'
+  status: AccountStatus
+  registration_mode_at_signup: string | null
+  created_at: string
+  max_cloud_projects_override: number | null
+  effective_max_cloud_projects: number
+  is_owner: boolean
+  admin_level: AdminLevel | null
+  totp_enabled: boolean
+  invitation_pending: boolean
+}
+export interface AdminUsers {
+  users: AdminUser[]
+  total: number
+  limit: number
+  offset: number
+  counts: Record<AccountStatus, number>
+}
 export interface RegistrationSettings { mode: 'open' | 'approval' | 'closed'; max_users: number | null; active_users: number }
 export interface ReservedUsername { username_normalized: string; created_at: string }
-export interface AdminInvitation { id: string; username: string; email: string; status: 'pending' | 'accepted' | 'revoked' | 'expired'; created_at: string; expires_at: string }
+export interface AdminInvitation {
+  id: string
+  username: string | null
+  email: string
+  admin_level: AdminLevel | null
+  status: 'pending' | 'accepted' | 'revoked' | 'expired'
+  created_at: string
+  expires_at: string
+}
 export interface AccountMe { id: string; username: string; email: string; email_verified: boolean; role: string; status: string; created_at: string }
 
 let tokens: AdminTokens | null = null
@@ -39,12 +72,12 @@ function invalidate(expected: number): void {
   sessionInvalidated?.()
 }
 
-async function authorized<T>(path: string, options: Parameters<typeof apiRequest<T>>[1] = {}): Promise<T> {
+export async function authorized<T>(path: string, options: Parameters<typeof apiRequest<T>>[1] = {}): Promise<T> {
   if (!tokens) return Promise.reject(new Error('Административная сессия не открыта.'))
   const expected = generation
   const request = async () => {
     requireCurrent(expected)
-    const result = await apiRequest<T>(path, { ...options, headers: { ...options.headers, Authorization: `Bearer ${tokens?.access_token ?? ''}` } })
+    const result = await apiRequest<T>(path, { ...options, cache: 'no-store', headers: { ...options.headers, Authorization: `Bearer ${tokens?.access_token ?? ''}` } })
     requireCurrent(expected)
     return result
   }
@@ -83,7 +116,10 @@ export const adminSession = {
   async login(username: string, password: string): Promise<AccountMe> {
     clearSession()
     const expected = generation
-    const candidate = await apiRequest<AdminTokens>('/api/v1/auth/login', { method: 'POST', body: { username, password, admin_mode: true } })
+    const candidate = await loginWithTotp(
+      apiRequest<AdminTokens>('/api/v1/auth/login', { method: 'POST', body: { username, password, admin_mode: true } }),
+      proof => apiRequest<AdminTokens>('/api/v1/auth/login', { method: 'POST', body: proof }),
+    )
     if (!validTokens(candidate)) throw new Error('Административная сессия не открыта.')
     const headers = { Authorization: `Bearer ${candidate.access_token}` }
     try {
@@ -112,9 +148,15 @@ export const adminSession = {
 }
 
 export const adminApi = {
+  access: () => authorized<AdminAccess>('/api/v1/admin/access'),
   users: (query = '') => authorized<AdminUsers>(`/api/v1/admin/users${query ? `?${query}` : ''}`),
-  invitations: () => authorized<AdminInvitation[]>('/api/v1/admin/invitations'),
-  issueInvitation: (username: string, email: string) => authorized<AdminInvitation>('/api/v1/admin/invitations', { method: 'POST', body: { username, email } }),
+  invitations: (offset = 0) => authorized<AdminInvitation[]>(`/api/v1/admin/invitations?offset=${offset}`),
+  issueInvitation: (email: string, admin_level: AdminLevel | null) =>
+    authorized<AdminInvitation>('/api/v1/admin/invitations', { method: 'POST', body: { email, admin_level } }),
+  changeRole: (id: string, admin_level: AdminLevel | null) =>
+    authorized<AdminUser>(`/api/v1/admin/users/${id}/role`, { method: 'PATCH', body: { admin_level } }),
+  deleteUser: (id: string, confirm_username: string) =>
+    authorized<{ code: string }>(`/api/v1/admin/users/${id}`, { method: 'DELETE', body: { confirm_username } }),
   revokeInvitation: (id: string) => authorized<AdminInvitation>(`/api/v1/admin/invitations/${id}/revoke`, { method: 'POST' }),
   lifecycle: (id: string, action: 'approve' | 'reject' | 'block' | 'unblock') => authorized<AdminUser>(`/api/v1/admin/users/${id}/${action}`, { method: 'POST' }),
   revoke: (id: string) => authorized<{ code: string }>(`/api/v1/admin/users/${id}/sessions/revoke`, { method: 'POST' }),

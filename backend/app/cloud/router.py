@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import time
+from collections import deque
+from threading import Lock
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
@@ -16,6 +19,7 @@ from .legal_documents import (DEFAULT_LEGAL_DOCUMENT_REGISTRY, DocumentConfirmat
 from .schemas import (AccountLimitsResponse, AccountResponse, AuthenticatedLegalAcceptRequest,
                       CurrentUserCryptoResponse, InitialCryptoProvisioningRequest,
                       InvitationAcceptRequest, InvitationDocumentsRequest,
+                      InvitationDocumentsResponse, InvitationUsernameRequest,
                       LegalDocumentResponse, LegalDocumentStatusResponse, LoginRequest,
                       PasswordKdfDto, PasswordResetConfirmRequest, PasswordWrappedAmkDto,
                       PasswordResetRequest, PublicVerificationRequest,
@@ -24,6 +28,8 @@ from .schemas import (AccountLimitsResponse, AccountResponse, AuthenticatedLegal
                       encode_canonical_base64url,
                       VerificationTokenRequest)
 from .tokens import SESSION_LIFETIME
+from .totp import InvalidTotp, TotpRequired
+from .schemas import TotpLoginRequest
 from .services import IssuedTokens
 from .services import (AccountEmailService, AuthenticationError,
                        AuthenticationService, RecoveryTokenError,
@@ -33,6 +39,26 @@ from .tokens import TokenService
 
 
 router = APIRouter(prefix='/api/v1', tags=['cloud authentication'])
+
+
+class SignupThrottle:
+    """Bound anonymous email and Argon2 work in the single backend process."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._attempts: deque[tuple[float, str]] = deque()
+
+    def check(self, request: Request) -> None:
+        # Uvicorn resolves the trusted reverse proxy. Ignore arbitrary forwarded headers.
+        address = request.client.host if request.client else ''
+        with self._lock:
+            now = time.monotonic()
+            while self._attempts and self._attempts[0][0] <= now - 60:
+                self._attempts.popleft()
+            if len(self._attempts) >= 120 or sum(peer == address for _, peer in self._attempts) >= 12:
+                raise HTTPException(429, detail={'code': 'registration_rate_limited'},
+                                    headers={'Retry-After': '60'})
+            self._attempts.append((now, address))
 
 
 def _legal_registry(request: Request):
@@ -134,7 +160,13 @@ def _send(sender: EmailSender, message: OutgoingEmail) -> None:
 
 
 @router.get('/auth/registration')
-def registration_policy(request: Request, session: Session = Depends(get_cloud_session)) -> dict[str, bool | str]:
+def registration_policy(request: Request, response: Response,
+                        session: Session = Depends(get_cloud_session)) -> dict[str, bool | str]:
+    # Only the public policy is shared with the landing page. No credentials.
+    origin = request.headers.get('origin')
+    if origin in {'https://worta.ru', 'https://www.worta.ru'}:
+        response.headers['Access-Control-Allow-Origin'] = origin
+        response.headers['Vary'] = 'Origin'
     settings = _registration_service(request).public_policy(session)
     return {
         'mode': settings.mode,
@@ -146,6 +178,7 @@ def registration_policy(request: Request, session: Session = Depends(get_cloud_s
 @router.post('/auth/register', status_code=status.HTTP_202_ACCEPTED)
 def register(payload: RegistrationRequest, background: BackgroundTasks, request: Request,
         session: Session = Depends(get_cloud_session), sender: EmailSender = Depends(get_email_sender)) -> dict[str, str]:
+    request.app.state.signup_throttle.check(request)
     config = request.app.state.runtime_config
     try:
         result = _registration_service(request).register(
@@ -167,29 +200,41 @@ def register(payload: RegistrationRequest, background: BackgroundTasks, request:
             'code': 'username_reserved', 'message': 'This username is reserved.',
         })
     if result.verification_token and result.email:
-        link = _trusted_link(request, '/verify-email', result.verification_token)
+        link = _trusted_link(request, '/verify-email', result.verification_token, fragment=True)
         if link:
             background.add_task(_send, sender, OutgoingEmail(result.email, 'Подтверждение email',
                 f'Подтвердите email: {link}\nСсылка действует 24 часа. Если это были не вы, проигнорируйте письмо.'))
     return {'code': 'registration_request_accepted'}
 
 
-@router.post('/auth/invitations/documents', response_model=LegalDocumentStatusResponse)
+@router.post('/auth/invitations/documents', response_model=InvitationDocumentsResponse)
 def invitation_documents(payload: InvitationDocumentsRequest, request: Request,
-        response: Response, session: Session = Depends(get_cloud_session)) -> LegalDocumentStatusResponse:
+        response: Response, session: Session = Depends(get_cloud_session)) -> InvitationDocumentsResponse:
     service = PrivateInvitationService(
         TokenService(request.app.state.runtime_config.require_auth_secret()),
         legal_registry=_legal_registry(request),
     )
     try:
-        service.inspect(session, raw_token=payload.token)
         documents = service.documents(payload.language)
+        details = service.details(session, payload.token)
     except InvitationError as error:
         raise HTTPException(error.status_code, detail={'code': error.code}) from None
     except LegalDocumentError as error:
         raise HTTPException(error.status_code, detail={'code': error.code}) from None
     response.headers['Cache-Control'] = 'no-store'
-    return _legal_response(documents, tuple(item for item in documents if item.mandatory))
+    legal = _legal_response(documents, tuple(item for item in documents if item.mandatory))
+    return InvitationDocumentsResponse(**legal.model_dump(), **details)
+
+
+@router.post('/auth/invitations/username')
+def check_invitation_username(payload: InvitationUsernameRequest, request: Request,
+        response: Response, session: Session = Depends(get_cloud_session)) -> dict[str, bool]:
+    service = PrivateInvitationService(TokenService(request.app.state.runtime_config.require_auth_secret()))
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        return {'available': service.available(session, payload.token, payload.username)}
+    except InvitationError as error:
+        raise HTTPException(error.status_code, detail={'code': error.code}) from None
 
 
 @router.post('/auth/invitations/accept')
@@ -203,6 +248,7 @@ def accept_invitation(payload: InvitationAcceptRequest, request: Request,
         user = service.accept(
             session, raw_token=payload.token, password=payload.password,
             language=payload.language, documents=_confirmations(payload),
+            username=payload.username, challenge=payload.challenge, code=payload.code,
         )
     except ValueError:
         raise HTTPException(422, detail={'code': 'invalid_password'}) from None
@@ -213,14 +259,26 @@ def accept_invitation(payload: InvitationAcceptRequest, request: Request,
     return {'code': 'invitation_accepted', 'username': user.username}
 
 
-@router.post('/auth/login', response_model=TokenResponse)
-def login(payload: LoginRequest, session: Session = Depends(get_cloud_session),
-          service: AuthenticationService = Depends(get_authentication_service)) -> TokenResponse:
+def _login_result(payload: LoginRequest | TotpLoginRequest, session: Session,
+                  service: AuthenticationService, *, browser: bool) -> IssuedTokens:
     try:
-        result = service.login(session, username=payload.username, password=payload.password,
-                               admin_mode=payload.admin_mode)
+        if isinstance(payload, TotpLoginRequest):
+            return service.finish_totp(session, challenge=payload.challenge, code=payload.code, browser=browser)
+        return service.login(session, username=payload.username, password=payload.password,
+                             admin_mode=payload.admin_mode and not browser, browser=browser)
+    except TotpRequired as required:
+        raise HTTPException(401, detail={'code': 'totp_required', **required.challenge}) from None
+    except InvalidTotp as error:
+        raise HTTPException(429 if error.code == 'totp_limited' else 401,
+                            detail={'code': error.code}) from None
     except AuthenticationError:
         raise _authentication_failure() from None
+
+
+@router.post('/auth/login', response_model=TokenResponse)
+def login(payload: LoginRequest | TotpLoginRequest, session: Session = Depends(get_cloud_session),
+          service: AuthenticationService = Depends(get_authentication_service)) -> TokenResponse:
+    result = _login_result(payload, session, service, browser=False)
     return TokenResponse(access_token=result.access_token, refresh_token=result.refresh_token,
                          access_expires_in=result.access_expires_in)
 
@@ -242,12 +300,9 @@ def _browser_session(response: Response, result: IssuedTokens) -> dict:
 
 
 @router.post('/auth/browser/login', dependencies=[Depends(_browser_request)])
-def browser_login(payload: LoginRequest, response: Response, session: Session = Depends(get_cloud_session),
+def browser_login(payload: LoginRequest | TotpLoginRequest, response: Response, session: Session = Depends(get_cloud_session),
                   service: AuthenticationService = Depends(get_authentication_service)) -> dict:
-    try:
-        return _browser_session(response, service.login(session, username=payload.username, password=payload.password))
-    except AuthenticationError:
-        raise _authentication_failure() from None
+    return _browser_session(response, _login_result(payload, session, service, browser=True))
 
 
 @router.post('/auth/browser/restore', dependencies=[Depends(_browser_request)])
@@ -432,7 +487,7 @@ def request_verification(background: BackgroundTasks, request: Request,
         current: AuthenticatedUser = Depends(get_current_user), session: Session = Depends(get_cloud_session),
         sender: EmailSender = Depends(get_email_sender)) -> dict[str, str]:
     token = _email_service(request).issue_verification(session, current.user)
-    link = _trusted_link(request, '/verify-email', token) if token else None
+    link = _trusted_link(request, '/verify-email', token, fragment=True) if token else None
     if token and link:
         background.add_task(_send, sender, OutgoingEmail(current.user.email, 'Подтверждение email',
             f'Подтвердите email: {link}\nСсылка действует 24 часа. Если это были не вы, проигнорируйте письмо.'))
@@ -442,10 +497,11 @@ def request_verification(background: BackgroundTasks, request: Request,
 @router.post('/auth/email/verification/request', status_code=status.HTTP_202_ACCEPTED)
 def request_public_verification(payload: PublicVerificationRequest, background: BackgroundTasks, request: Request,
         session: Session = Depends(get_cloud_session), sender: EmailSender = Depends(get_email_sender)) -> dict[str, str]:
+    request.app.state.signup_throttle.check(request)
     issued = _registration_service(request).issue_public_verification(session, payload.email)
     if issued is not None:
         email, token = issued
-        link = _trusted_link(request, '/verify-email', token)
+        link = _trusted_link(request, '/verify-email', token, fragment=True)
         if link:
             background.add_task(_send, sender, OutgoingEmail(email, 'Подтверждение email',
                 f'Подтвердите email: {link}\nСсылка действует 24 часа. Если это были не вы, проигнорируйте письмо.'))

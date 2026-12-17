@@ -20,6 +20,8 @@ class User(Base):
     __tablename__ = 'users'
     __table_args__ = (
         CheckConstraint("role IN ('user', 'admin')", name='ck_users_role'),
+        CheckConstraint("admin_level IS NULL OR (role = 'admin' AND admin_level IN (1, 2, 3))",
+                        name='ck_users_admin_level'),
         CheckConstraint(
             "status IN ('pending', 'active', 'rejected', 'blocked')",
             name='ck_users_status',
@@ -38,6 +40,7 @@ class User(Base):
     email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
     role: Mapped[str] = mapped_column(String(16), nullable=False, default='user', server_default=text("'user'"))
+    admin_level: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default='pending', server_default=text("'pending'"))
     registration_mode_at_signup: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=UTC_NOW)
@@ -365,9 +368,25 @@ class EncryptedBlob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=UTC_NOW)
 
 
+class AdminTotp(Base):
+    """Only ciphertext and a digest of the short-lived login challenge are stored."""
+
+    __tablename__ = 'admin_totp'
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    encrypted_seed: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_step: Mapped[int | None] = mapped_column(BIGINT)
+    challenge_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    purpose: Mapped[str | None] = mapped_column(String(64))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AuthSession(Base):
     __tablename__ = 'auth_sessions'
     admin_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
+    totp_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
@@ -417,10 +436,16 @@ class AdminInvitation(Base):
     """Single-use, administrator-issued access to a pending user account."""
 
     __tablename__ = 'admin_invitations'
+    __table_args__ = (
+        CheckConstraint('admin_level IS NULL OR admin_level IN (1, 2, 3)',
+                        name='ck_admin_invitations_level'),
+    )
+    admin_level: Mapped[int | None] = mapped_column(Integer)
+    choose_username: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
-    created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'), nullable=False)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=UTC_NOW)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -463,3 +488,11 @@ class UserDocumentAcceptance(Base):
     accepted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=UTC_NOW,
     )
+
+
+class UserActivity(Base):
+    """Last foreground interaction per account and minute, retained for 30 days."""
+    __tablename__ = 'user_activity'
+    minute: Mapped[int] = mapped_column(BIGINT, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    seen_at: Mapped[int] = mapped_column(BIGINT, nullable=False)

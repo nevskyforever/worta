@@ -34,6 +34,8 @@ class UserRepository:
         return session.scalar(select(User).where(User.username_normalized == normalize_username(username)))
 
     def get_for_login(self, session: Session, identifier: str) -> User | None:
+        if '\x00' in identifier:
+            return None
         # Preserve existing logins even if another account uses that name as its email.
         by_name = User.username_normalized == normalize_username(identifier)
         return session.scalar(select(User).where(
@@ -45,7 +47,7 @@ class UserRepository:
 
     def list_admin(self, session: Session, *, limit: int, offset: int,
                    status: str | None = None, role: str | None = None,
-                   search: str | None = None) -> tuple[list[User], int]:
+                   search: str | None = None, descending: bool = False) -> tuple[list[User], int]:
         statement = select(User)
         if status is not None:
             statement = statement.where(User.status == status)
@@ -57,7 +59,8 @@ class UserRepository:
                 User.username_normalized.like(value) | User.email_normalized.like(value),
             )
         total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
-        users = session.scalars(statement.order_by(User.created_at, User.id).limit(limit).offset(offset)).all()
+        order = (User.created_at.desc(), User.id.desc()) if descending else (User.created_at, User.id)
+        users = session.scalars(statement.order_by(*order).limit(limit).offset(offset)).all()
         return users, total
 
     def create(self, session: Session, *, username: str, email: str, password_hash: str,
@@ -75,7 +78,9 @@ class RegistrationSettingsRepository:
     def get(self, session: Session, *, lock: bool = False) -> RegistrationSettings | None:
         statement = select(RegistrationSettings).where(RegistrationSettings.id == self.SINGLETON_ID)
         if lock:
-            statement = statement.with_for_update()
+            # Request sessions keep loaded objects after commit. Refresh the
+            # initial public read if policy changed during password hashing.
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return session.scalar(statement)
 
 
@@ -106,7 +111,7 @@ class GlobalLimitsRepository:
     def get(self, session: Session, *, lock: bool = False) -> GlobalLimits | None:
         statement = select(GlobalLimits).where(GlobalLimits.id == self.SINGLETON_ID)
         if lock:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return session.scalar(statement)
 
 
@@ -282,13 +287,13 @@ class AuthRepository:
     def get_session(self, session: Session, session_id: object, *, lock: bool = False) -> AuthSession | None:
         statement = select(AuthSession).where(AuthSession.id == session_id)
         if lock:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return session.scalar(statement)
 
     def get_refresh_token(self, session: Session, token_id: object, *, lock: bool = False) -> AuthRefreshToken | None:
         statement = select(AuthRefreshToken).where(AuthRefreshToken.id == token_id)
         if lock:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return session.scalar(statement)
 
     def revoke_active_tokens(self, session: Session, session_id: object, now: object) -> None:

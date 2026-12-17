@@ -19,7 +19,7 @@ import { createGameProfile, accountAction, inventoryTrade, missedWritingDay, spe
 import { frameGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
 import { encryptAccountObject } from '@/crypto/accountObjectCrypto'
 import { transitionGame } from '@/cloud/gameProjectTransition'
-import { ApiError } from '@/api/client'
+import { ApiError, apiRequest } from '@/api/client'
 import { sealWebOrder, sealWebStage } from './webStructure'
 import type { StageEdit } from './stageAuthor'
 import { sealWebMaterial, type MaterialEdit } from './materialAuthor'
@@ -358,6 +358,13 @@ export class BrowserCloudAccountSession {
   // The synchronous refresh listener can consume the just-verified feed.
   // Never send plaintext with the DOM event or retain it for another refresh.
   private progressFeed?: BrowserCloudProjectRead['notifications']
+
+  async recordActivity(signal: AbortSignal): Promise<void> {
+    if (this.status !== 'unlocked') return
+    await this.auth.authorized(token => apiRequest<void>('/api/v1/account/activity', {
+      headers: { Authorization: 'Bearer ' + token }, method: 'POST', signal,
+    }))
+  }
 
   async notifications(signal: AbortSignal, mark: string[] = []): Promise<GameNotifications> {
     const operation = this.unlockedSync(signal)

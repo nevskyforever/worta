@@ -1,0 +1,25 @@
+[Unit]
+Description=worta local metrics (Node Exporter)
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+Environment=GOMAXPROCS=1
+ExecStart=/opt/worta/monitoring/node_exporter --web.listen-address=127.0.0.1:19100 --collector.disable-defaults --collector.cpu --collector.meminfo --collector.filesystem
+MemoryMax=48M
+Restart=on-failure
+RestartSec=15s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

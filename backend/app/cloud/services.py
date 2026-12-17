@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .admin_access import invalidate_access, locked_target, require_access
 from .models import (AuthRefreshToken, AuthSession, CloudProject, EmailVerificationToken, SyncDevice, SyncEvent,
                      GlobalLimits, PasswordResetToken, RegistrationSettings, SyncUserState,
                      ReservedUsername, User, UserLimitOverrides)
@@ -24,6 +27,10 @@ from .schemas import (ENCRYPTED_SYNC_VERSION, MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEX
 from .tokens import (ACCESS_TOKEN_LIFETIME, EMAIL_VERIFICATION_TOKEN_LIFETIME,
                      PASSWORD_RESET_TOKEN_LIFETIME, SESSION_LIFETIME,
                      TokenService, utc_now)
+from .totp import invalidate_challenge, start_login_totp, verify_login_totp
+
+if TYPE_CHECKING:
+    from ..dependencies import AuthenticatedUser
 
 
 _DEFAULT_PASSWORDS = PasswordService()
@@ -1615,6 +1622,12 @@ class RegistrationService:
                 lock_username_namespace(session, username)
                 if self._reserved_usernames.is_reserved(session, username):
                     return RegistrationResult('username_reserved')
+                # Both identifiers work at login. Preserve existing legacy aliases,
+                # but never let a new claim obscure a different user's sign-in.
+                if session.scalar(select(User.id).where(
+                        (User.email_normalized == normalize_username(username)) |
+                        (User.username_normalized == normalize_email(email))).limit(1)) is not None:
+                    return RegistrationResult('registration_request_accepted')
                 token_id, raw_token, token_hash = self._tokens.issue_email_verification_token()
                 now = self._now()
                 user = self._users.create(
@@ -1649,20 +1662,42 @@ class AuthenticationService:
 
     @staticmethod
     def _usable(user: User, session: AuthSession, now: datetime) -> bool:
-        return user.status == 'active' and session.revoked_at is None and session.expires_at > now
+        return (user.status == 'active' and session.revoked_at is None and session.expires_at > now
+                and (not session.admin_mode or user.role == 'admin')
+                and (user.role != 'admin' or session.totp_verified))
 
-    def login(self, session: Session, *, username: str, password: str, admin_mode: bool = False) -> IssuedTokens:
+    def login(self, session: Session, *, username: str, password: str, admin_mode: bool = False,
+              browser: bool = False) -> IssuedTokens:
         user = self._users.get_for_login(session, username)
         if user is None:
             self._passwords.verify_dummy(password)
             raise AuthenticationError()
-        valid, updated_hash = self._passwords.verify(password, user.password_hash)
-        if not valid or user.status != 'active' or (admin_mode and user.role != 'admin'):
+        checked_hash = user.password_hash
+        valid, updated_hash = self._passwords.verify(password, checked_hash)
+        if not valid:
+            raise AuthenticationError()
+        # Serialize first enrollment, promotion and password resets after hashing.
+        user = session.scalar(select(User).where(User.id == user.id).with_for_update()
+                              .execution_options(populate_existing=True))
+        if (user is None or checked_hash != user.password_hash or user.status != 'active'
+                or (admin_mode and user.role != 'admin')):
             raise AuthenticationError()
         if updated_hash is not None:
             user.password_hash = updated_hash
+        if user.role == 'admin':
+            start_login_totp(session, user, self._tokens, admin_mode=admin_mode, browser=browser)
+        return self._login_session(session, user, admin_mode=False, verified=False)
+
+    def finish_totp(self, session: Session, *, challenge: str, code: str, browser: bool) -> IssuedTokens:
+        user, admin_mode = verify_login_totp(session, self._tokens, challenge, code, browser=browser)
+        return self._login_session(session, user, admin_mode=admin_mode, verified=True)
+
+    def _login_session(self, session: Session, user: User, *, admin_mode: bool, verified: bool) -> IssuedTokens:
+        if user.role == 'admin' and not verified:
+            raise AuthenticationError()
         now = utc_now()
-        auth_session = AuthSession(user_id=user.id, admin_mode=admin_mode, expires_at=now + SESSION_LIFETIME, last_used_at=now)
+        auth_session = AuthSession(user_id=user.id, admin_mode=admin_mode, totp_verified=verified,
+                                   expires_at=now + SESSION_LIFETIME, last_used_at=now)
         session.add(auth_session)
         session.flush()
         issued, raw_refresh_token = self._issue_refresh(session, auth_session, now)
@@ -1679,11 +1714,16 @@ class AuthenticationService:
             replay_detected = False
             result: IssuedTokens | None = None
             with session.begin():
-                refresh = self._auth.get_refresh_token(session, token_id, lock=True)
-                if refresh is None:
-                    raise AuthenticationError()
-                auth_session = self._auth.get_session(session, refresh.session_id, lock=True)
+                # Logout, blocking and promotion lock the session before its
+                # refresh tokens. Rotation must use the same order.
+                session_id = select(AuthRefreshToken.session_id).where(
+                    AuthRefreshToken.id == token_id).scalar_subquery()
+                auth_session = self._auth.get_session(session, session_id, lock=True)
                 if auth_session is None:
+                    raise AuthenticationError()
+                refresh = self._auth.get_refresh_token(session, token_id, lock=True)
+                if (refresh is None or refresh.session_id != auth_session.id
+                        or not self._tokens.verify_refresh_secret(secret, refresh.token_hash)):
                     raise AuthenticationError()
                 # Any previously consumed token signals replay, even if a prior
                 # rotation already revoked it. Locking serializes concurrent use.
@@ -1693,8 +1733,7 @@ class AuthenticationService:
                 else:
                     user = self._users.get_by_id(session, auth_session.user_id)
                     if (user is None or not self._usable(user, auth_session, now)
-                            or refresh.revoked_at is not None or refresh.expires_at <= now
-                            or not self._tokens.verify_refresh_secret(secret, refresh.token_hash)):
+                            or refresh.revoked_at is not None or refresh.expires_at <= now):
                         raise AuthenticationError()
                     refresh.used_at = now
                     refresh.revoked_at = now
@@ -1742,29 +1781,19 @@ class AuthenticationService:
 class AdminService:
     """Small C7 administration service over the existing C2--C6 authority."""
 
-    def __init__(self, now_provider=utc_now) -> None:
-        self._now = now_provider
+    def __init__(self, *, admin: AuthenticatedUser) -> None:
+        self._admin = admin
         self._users = UserRepository()
-        self._auth = AuthRepository()
         self._settings = RegistrationSettingsRepository()
         self._limits = GlobalLimitsRepository()
         self._overrides = UserLimitOverridesRepository()
         self._reserved = ReservedUsernameRepository()
 
-    @staticmethod
-    def _protected(user: User) -> None:
-        if user.role == 'admin':
-            raise AdminOperationError('admin_account_protected', 'Administrator accounts are protected.')
-
-    @staticmethod
-    def _not_found() -> None:
-        raise AdminOperationError('user_not_found', 'User was not found.', 404)
-
-    def _locked_user(self, session: Session, user_id: object) -> User:
-        user = session.scalar(select(User).where(User.id == user_id).with_for_update())
-        if user is None:
-            self._not_found()
-        return user
+    @contextmanager
+    def _authorized(self, session: Session, level: int, *, owner_only: bool = False):
+        session.commit()
+        with session.begin():
+            yield require_access(session, self._admin, level, owner_only=owner_only, lock=True)
 
     @staticmethod
     def _require_capacity(session: Session, settings: RegistrationSettings) -> None:
@@ -1774,10 +1803,8 @@ class AdminService:
 
     def approve(self, session: Session, user_id: object) -> User:
         try:
-            session.commit()
-            with session.begin():
-                user = self._locked_user(session, user_id)
-                self._protected(user)
+            with self._authorized(session, 3) as actor:
+                user = locked_target(session, actor, user_id)
                 if user.status == 'active':
                     return user
                 if user.status not in {'pending', 'rejected'}:
@@ -1796,10 +1823,8 @@ class AdminService:
 
     def reject(self, session: Session, user_id: object) -> User:
         try:
-            session.commit()
-            with session.begin():
-                user = self._locked_user(session, user_id)
-                self._protected(user)
+            with self._authorized(session, 3) as actor:
+                user = locked_target(session, actor, user_id)
                 if user.status == 'rejected':
                     return user
                 if user.status != 'pending':
@@ -1812,16 +1837,14 @@ class AdminService:
 
     def block(self, session: Session, user_id: object) -> User:
         try:
-            session.commit()
-            with session.begin():
-                user = self._locked_user(session, user_id)
-                self._protected(user)
+            with self._authorized(session, 3) as actor:
+                user = locked_target(session, actor, user_id)
                 if user.status == 'blocked':
                     return user
                 if user.status != 'active':
                     raise AdminOperationError('invalid_user_status', 'Only active users can be blocked.')
                 user.status = 'blocked'
-                self._auth.revoke_user_sessions(session, user.id, self._now())
+                invalidate_access(session, user, revoke_invites=user.role == 'admin')
                 return user
         except AdminOperationError:
             session.rollback()
@@ -1829,10 +1852,8 @@ class AdminService:
 
     def unblock(self, session: Session, user_id: object) -> User:
         try:
-            session.commit()
-            with session.begin():
-                user = self._locked_user(session, user_id)
-                self._protected(user)
+            with self._authorized(session, 3) as actor:
+                user = locked_target(session, actor, user_id)
                 if user.status == 'active':
                     return user
                 if user.status != 'blocked':
@@ -1851,20 +1872,18 @@ class AdminService:
 
     def revoke_sessions(self, session: Session, user_id: object) -> tuple[int, int]:
         try:
-            session.commit()
-            with session.begin():
-                user = self._locked_user(session, user_id)
-                self._protected(user)
-                return self._auth.revoke_user_sessions(session, user.id, self._now())
+            with self._authorized(session, 3) as actor:
+                user = locked_target(session, actor, user_id)
+                return invalidate_access(session, user)
         except AdminOperationError:
             session.rollback()
             raise
 
-    def update_registration(self, session: Session, *, mode: str | None, max_users: int | None | object) -> RegistrationSettings:
-        if mode is not None and mode != 'closed':
-            raise AdminOperationError('registration_locked', 'Public registration remains closed.', 409)
-        session.commit()
-        with session.begin():
+    def update_registration(self, session: Session, *, mode: str | None, max_users: int | None | object,
+                            owner_authorized: bool = False) -> RegistrationSettings:
+        if mode is not None and (not owner_authorized or mode not in {'open', 'approval', 'closed'}):
+            raise AdminOperationError('owner_required', 'Only the owner can change registration.', 403)
+        with self._authorized(session, 2, owner_only=mode is not None):
             settings = self._settings.get(session, lock=True)
             if settings is None:
                 raise AdminOperationError('registration_unavailable', 'Registration settings are unavailable.', 503)
@@ -1875,8 +1894,7 @@ class AdminService:
             return settings
 
     def update_global_limits(self, session: Session, max_cloud_projects: int) -> GlobalLimits:
-        session.commit()
-        with session.begin():
+        with self._authorized(session, 2):
             limits = self._limits.get(session, lock=True)
             if limits is None:
                 raise AdminOperationError('limits_unavailable', 'Limits are unavailable.', 503)
@@ -1885,9 +1903,8 @@ class AdminService:
 
     def update_override(self, session: Session, user_id: object, value: int | None) -> tuple[int | None, int]:
         try:
-            session.commit()
-            with session.begin():
-                user = self._locked_user(session, user_id)
+            with self._authorized(session, 2) as actor:
+                user = locked_target(session, actor, user_id, limit_only=True)
                 limits = self._limits.get(session, lock=True)
                 if limits is None:
                     raise AdminOperationError('limits_unavailable', 'Limits are unavailable.', 503)
@@ -1907,8 +1924,9 @@ class AdminService:
     def add_reserved_username(self, session: Session, username: str) -> ReservedUsername:
         normalized = normalize_username(username)
         try:
-            session.commit()
-            with session.begin():
+            with self._authorized(session, 3, owner_only=True):
+                if not normalized or not username.isprintable() or len(normalized) > 128:
+                    raise AdminOperationError('username_invalid', 'Invalid username.', 422)
                 lock_username_namespace(session, normalized)
                 existing = session.get(ReservedUsername, normalized)
                 if existing is not None:
@@ -1924,8 +1942,9 @@ class AdminService:
 
     def remove_reserved_username(self, session: Session, username: str) -> bool:
         normalized = normalize_username(username)
-        session.commit()
-        with session.begin():
+        with self._authorized(session, 3, owner_only=True):
+            if not normalized or '\x00' in normalized:
+                raise AdminOperationError('username_invalid', 'Invalid username.', 422)
             lock_username_namespace(session, normalized)
             return self._reserved.remove(session, normalized)
 
@@ -1966,6 +1985,8 @@ class AccountEmailService:
         return raw
 
     def issue_verification_for_public_email(self, session: Session, email: str) -> tuple[str, str] | None:
+        if '\x00' in email:
+            return None
         normalized = normalize_email(email)
         now = self._now()
         session.commit()
@@ -1995,7 +2016,8 @@ class AccountEmailService:
             raise
 
     def issue_password_reset(self, session: Session, email: str) -> tuple[str, str] | None:
-        from .repositories import normalize_email
+        if '\x00' in email:
+            return None
         normalized = normalize_email(email)
         now = self._now()
         session.commit()
@@ -2028,17 +2050,18 @@ class AccountEmailService:
         now = self._now()
         try:
             with session.begin():
+                user = self._lock_account(session, EmailVerificationToken, token_id)
                 token = session.scalar(select(EmailVerificationToken).where(
-                    EmailVerificationToken.id == token_id).with_for_update())
+                    EmailVerificationToken.id == token_id, EmailVerificationToken.user_id == user.id)
+                    .with_for_update().execution_options(populate_existing=True))
                 if token is None or token.used_at or token.revoked_at or token.expires_at <= now \
                         or not self._tokens.verify_refresh_secret(secret, token.token_hash):
                     raise RecoveryTokenError()
-                user = session.scalar(select(User).where(User.id == token.user_id).with_for_update())
-                if user is None or user.email_normalized != token.email_normalized:
+                if user.email_normalized != token.email_normalized or user.status not in {'pending', 'active'}:
                     raise RecoveryTokenError()
                 user.email_verified = True
                 token.used_at = now
-                if user.registration_mode_at_signup == 'open':
+                if user.status == 'pending' and user.registration_mode_at_signup == 'open':
                     settings = session.scalar(select(RegistrationSettings).where(
                         RegistrationSettings.id == RegistrationSettingsRepository.SINGLETON_ID,
                     ).with_for_update())
@@ -2052,7 +2075,7 @@ class AccountEmailService:
                         result = EmailVerificationResult('active', 'active')
                     else:
                         result = EmailVerificationResult('pending', 'capacity_reached')
-                elif user.registration_mode_at_signup == 'approval':
+                elif user.status == 'pending' and user.registration_mode_at_signup == 'approval':
                     result = EmailVerificationResult('pending', 'approval_required')
                 else:
                     result = EmailVerificationResult(user.status, 'unchanged')
@@ -2070,16 +2093,18 @@ class AccountEmailService:
         now = self._now()
         try:
             with session.begin():
+                user = self._lock_account(session, PasswordResetToken, token_id)
                 token = session.scalar(select(PasswordResetToken).where(
-                    PasswordResetToken.id == token_id).with_for_update())
+                    PasswordResetToken.id == token_id, PasswordResetToken.user_id == user.id)
+                    .with_for_update().execution_options(populate_existing=True))
                 if token is None or token.used_at or token.revoked_at or token.expires_at <= now \
                         or not self._tokens.verify_refresh_secret(secret, token.token_hash):
                     raise RecoveryTokenError()
-                user = session.scalar(select(User).where(User.id == token.user_id).with_for_update())
-                if user is None or user.status != 'active':
+                if user.status != 'active':
                     raise RecoveryTokenError()
                 email = user.email
                 user.password_hash = self._passwords.hash(new_password)
+                invalidate_challenge(session, user.id)
                 token.used_at = now
                 session.execute(update(PasswordResetToken).where(
                     PasswordResetToken.user_id == user.id, PasswordResetToken.id != token.id,
@@ -2094,6 +2119,17 @@ class AccountEmailService:
         except RecoveryTokenError:
             session.rollback()
             raise
+
+    @staticmethod
+    def _lock_account(session: Session, model, token_id) -> User:
+        # Match issuance and administrative revocation: lock the account before
+        # the token, then re-read the token state while the account is locked.
+        owner_id = select(model.user_id).where(model.id == token_id).scalar_subquery()
+        user = session.scalar(select(User).where(User.id == owner_id)
+                              .with_for_update().execution_options(populate_existing=True))
+        if user is None:
+            raise RecoveryTokenError()
+        return user
 
     def _is_throttled(self, session: Session, model, user_id, now: datetime) -> bool:
         # Token history is PostgreSQL-backed, shared across workers, and is audit retained.

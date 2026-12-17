@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import select
@@ -8,18 +10,19 @@ from sqlalchemy.orm import Session
 
 from backend.app import admin_cli
 from backend.app.cloud.models import AuthRefreshToken, AuthSession, RegistrationSettings, ReservedUsername, User
-from backend.app.cloud.services import AdminService, RegistrationService
+from backend.app.cloud.services import RegistrationService
 from backend.app.cloud.tokens import TokenService
 from test_cloud_auth import AUTH_SECRET, cloud_client, create_user, login, migrated_database
 
 
-def _admin(engine, username='Admin', email='admin@example.test'):
+def _admin(engine, monkeypatch, username='Admin', email='admin@example.test'):
     user_id = create_user(engine, username=username, email=email)
     with Session(engine) as session:
         user = session.get(User, user_id)
         user.role = 'admin'
         user.email_verified = True
         session.commit()
+    monkeypatch.setenv('WORTA_OWNER_USER_ID', str(user_id))
     return user_id
 
 
@@ -27,10 +30,10 @@ def _headers(client, username='Admin'):
     return {'Authorization': f"Bearer {login(client, username, admin=True).json()['access_token']}"}
 
 
-def test_admin_authorization_list_and_safe_metadata(cloud_client):
+def test_admin_authorization_list_and_safe_metadata(cloud_client, monkeypatch):
     client, engine = cloud_client
     create_user(engine, username='Normal', email='normal@example.test')
-    _admin(engine)
+    _admin(engine, monkeypatch)
     assert client.get('/api/v1/admin/users').status_code == 401
     denied = client.get('/api/v1/admin/users', headers={'Authorization': f"Bearer {login(client, 'Normal').json()['access_token']}"})
     assert denied.status_code == 403 and denied.json()['detail']['code'] == 'admin_required'
@@ -41,9 +44,9 @@ def test_admin_authorization_list_and_safe_metadata(cloud_client):
     assert 'password_hash' not in payload['users'][0] and 'refresh_token' not in payload['users'][0]
 
 
-def test_admin_lifecycle_capacity_revocation_and_protection(cloud_client):
+def test_admin_lifecycle_capacity_revocation_and_protection(cloud_client, monkeypatch):
     client, engine = cloud_client
-    admin_id = _admin(engine)
+    admin_id = _admin(engine, monkeypatch)
     pending_id = create_user(engine, username='Pending', email='pending@example.test', status='pending')
     with Session(engine) as session:
         session.get(User, pending_id).email_verified = True
@@ -66,9 +69,9 @@ def test_admin_lifecycle_capacity_revocation_and_protection(cloud_client):
     assert client.post(f'/api/v1/admin/users/{admin_id}/sessions/revoke', headers=headers).json()['detail']['code'] == 'admin_account_protected'
 
 
-def test_admin_own_limit_applies_to_writer_session(cloud_client):
+def test_admin_own_limit_applies_to_writer_session(cloud_client, monkeypatch):
     client, engine = cloud_client
-    admin_id = _admin(engine)
+    admin_id = _admin(engine, monkeypatch)
     headers = _headers(client)
     writer = {'Authorization': f"Bearer {login(client, 'Admin').json()['access_token']}"}
     url = f'/api/v1/admin/users/{admin_id}/limits'
@@ -79,14 +82,20 @@ def test_admin_own_limit_applies_to_writer_session(cloud_client):
         assert client.get('/api/v1/cloud/projects', headers=writer).json()['max_cloud_projects'] == effective
 
 
-def test_admin_policy_limits_and_reservations(cloud_client):
+def test_admin_policy_limits_and_reservations(cloud_client, monkeypatch):
     client, engine = cloud_client
     user_id = create_user(engine, username='Writer', email='writer@example.test')
-    _admin(engine)
+    _admin(engine, monkeypatch)
     headers = _headers(client)
-    assert client.patch('/api/v1/admin/registration', json={'mode': 'approval'}, headers=headers).status_code == 409
+    assert client.patch('/api/v1/admin/registration', json={'mode': 'approval'}, headers=headers).json()['mode'] == 'approval'
     assert client.patch('/api/v1/admin/registration', json={'mode': 'closed', 'max_users': 0}, headers=headers).json()['max_users'] == 0
     assert client.patch('/api/v1/admin/limits', json={'max_cloud_projects': 0}, headers=headers).json() == {'max_cloud_projects': 0}
+    for bad_limit in [True, -1, 2**31]:
+        for route, key in [('limits', 'max_cloud_projects'), ('registration', 'max_users'),
+                           (f'users/{user_id}/limits', 'max_cloud_projects_override')]:
+            assert client.patch('/api/v1/admin/' + route, json={key: bad_limit}, headers=headers).status_code == 422
+    for username in ['  ', '\x00', 'ß' * 128]:
+        assert client.post('/api/v1/admin/reserved-usernames', json={'username': username}, headers=headers).status_code == 422
     assert client.patch(f'/api/v1/admin/users/{user_id}/limits', json={'max_cloud_projects_override': 7}, headers=headers).json()['effective_max_cloud_projects'] == 7
     assert client.patch(f'/api/v1/admin/users/{user_id}/limits', json={'max_cloud_projects_override': None}, headers=headers).json()['effective_max_cloud_projects'] == 0
     added = client.post('/api/v1/admin/reserved-usernames', json={'username': ' Example '}, headers=headers)
@@ -95,8 +104,11 @@ def test_admin_policy_limits_and_reservations(cloud_client):
     assert client.post('/api/v1/admin/reserved-usernames', json={'username': 'Writer'}, headers=headers).json()['detail']['code'] == 'username_in_use'
 
 
-def test_registration_and_reservation_race_has_one_namespace_claim(migrated_database):
+def test_registration_and_reservation_race_has_one_namespace_claim(cloud_client, monkeypatch):
     """Real independent PostgreSQL sessions exercise C6/C7 advisory locking."""
+    client, migrated_database = cloud_client
+    _admin(migrated_database, monkeypatch)
+    auth = _headers(client)
     with Session(migrated_database) as session:
         settings = session.get(RegistrationSettings, 1)
         assert settings is not None
@@ -115,12 +127,9 @@ def test_registration_and_reservation_race_has_one_namespace_claim(migrated_data
             ).code
 
     def reserve() -> None:
-        with Session(migrated_database) as session:
-            barrier.wait()
-            try:
-                outcomes['reservation'] = AdminService().add_reserved_username(session, ' RaceName ')
-            except Exception as error:  # expected username_in_use is inspected below
-                outcomes['reservation'] = getattr(error, 'code', type(error).__name__)
+        barrier.wait()
+        result = client.post('/api/v1/admin/reserved-usernames', headers=auth, json={'username': ' RaceName '})
+        outcomes['reservation'] = result.status_code if result.is_success else result.json()['detail']['code']
 
     left = threading.Thread(target=register)
     right = threading.Thread(target=reserve)
@@ -134,6 +143,7 @@ def test_registration_and_reservation_race_has_one_namespace_claim(migrated_data
         assert outcomes['reservation'] == 'username_in_use'
     else:
         assert outcomes['registration'] == 'username_reserved'
+        assert outcomes['reservation'] == 200
 
 
 def test_admin_cli_create_promote_restore_and_no_password_argv(migrated_database, monkeypatch, capsys):
@@ -167,9 +177,9 @@ def test_admin_cli_create_promote_restore_and_no_password_argv(migrated_database
         admin_cli._parser().parse_args(['create', '--password', 'secret'])
 
 
-def test_separate_workspace_and_admin_sessions(cloud_client):
+def test_separate_workspace_and_admin_sessions(cloud_client, monkeypatch):
     client, engine = cloud_client
-    _admin(engine)
+    _admin(engine, monkeypatch)
     create_user(engine, username='Normal', email='normal@example.test')
     assert login(client, 'Normal', admin=True).status_code == 401
     for admin in (False, True):
@@ -198,10 +208,15 @@ def test_workspace_admin_downgrade_never_elevates_sessions(cloud_client, monkeyp
     from test_cloud_auth import _database_url, ROOT, command, AlembicConfig
     from sqlalchemy import text
     client, engine = cloud_client
-    _admin(engine)
+    from backend.app.cloud.tokens import utc_now, SESSION_LIFETIME
+    admin_id = _admin(engine, monkeypatch)
     create_user(engine, username='Normal', email='normal@example.test')
-    for username in ('Normal', 'Admin'):
-        assert login(client, username).status_code == 200
+    assert login(client, 'Normal').status_code == 200
+    # Seed a historical pre-MFA workspace session. Downgrading an enrolled
+    # administrator is forbidden and covered separately by test_cloud_totp.
+    with Session(engine) as session:
+        session.add(AuthSession(user_id=admin_id, admin_mode=False, expires_at=utc_now() + SESSION_LIFETIME))
+        session.commit()
     monkeypatch.setenv('NFPROGRESS_DATABASE_URL', _database_url())
     cfg = AlembicConfig(str(ROOT / 'alembic.ini'))
     command.downgrade(cfg, 'project_pause')
@@ -211,3 +226,170 @@ def test_workspace_admin_downgrade_never_elevates_sessions(cloud_client, monkeyp
     command.upgrade(cfg, 'head')
     with engine.connect() as db:
         assert db.execute(text('SELECT admin_mode FROM auth_sessions')).scalars().all() == [False, False]
+
+
+@pytest.mark.parametrize('level', [1, 2, 3])
+def test_delegated_rights_are_enforced_by_server(cloud_client, monkeypatch, level):
+    client, engine = cloud_client
+    owner = _admin(engine, monkeypatch)
+    deputy = create_user(engine, username='Deputy', email='deputy@example.test')
+    writer = create_user(engine, username='User', email='normal@example.test')
+    with Session(engine) as session:
+        delegated = session.get(User, deputy)
+        delegated.role, delegated.admin_level, delegated.email_verified = 'admin', level, True
+        session.commit()
+    auth = _headers(client, 'Deputy')
+    base = '/api/v1/admin'
+    access = client.get(base + '/access', headers=auth).json()
+    assert access['admin_level'] == level and not access['is_owner']
+    assert client.get(base + '/users', headers=auth).status_code == (200 if level >= 2 else 403)
+    assert client.get(base + '/reserved-usernames', headers=auth).status_code == 403
+    assert client.patch(base + '/registration', json={'mode': 'open'}, headers=auth).status_code == 403
+    assert client.patch(base + '/registration', json={'max_users': 20}, headers=auth).status_code == (200 if level >= 2 else 403)
+    assert client.patch(base + '/limits', json={'max_cloud_projects': 3}, headers=auth).status_code == (200 if level >= 2 else 403)
+    user = base + f'/users/{writer}'
+    assert client.patch(user + '/limits', json={'max_cloud_projects_override': 3}, headers=auth).status_code == (200 if level >= 2 else 403)
+    assert client.post(user + '/block', headers=auth).status_code == (200 if level == 3 else 403)
+    assert client.patch(user + '/role', headers=auth, json={'admin_level': 1}).status_code == 403
+    assert client.post(base + '/invitations', headers=auth,
+                       json={'email': 'new@example.com', 'admin_level': 1}).status_code == 403
+    for target, name in [(owner, 'Admin'), (deputy, 'Deputy')]:
+        url = base + f'/users/{target}'
+        for action in ['approve', 'reject', 'block', 'unblock', 'sessions/revoke']:
+            assert client.post(url + '/' + action, headers=auth).status_code == 403
+        assert client.patch(url + '/role', headers=auth, json={'admin_level': None}).status_code == 403
+        assert client.patch(url + '/limits', headers=auth, json={'max_cloud_projects_override': 3}).status_code == 403
+        assert client.request('DELETE', url, headers=auth, json={'confirm_username': name}).status_code == 403
+    assert client.request('DELETE', user, headers=auth, json={'confirm_username': 'User'}).status_code == (200 if level == 3 else 403)
+
+
+def test_owner_only_protected_role_lifecycle_and_delete(cloud_client, monkeypatch):
+    client, engine = cloud_client
+    owner = _admin(engine, monkeypatch)
+    admin = _headers(client)
+    target = create_user(engine, username='Deputy', email='deputy@example.com')
+    with Session(engine) as session:
+        session.get(User, target).email_verified = True
+        session.commit()
+    url = f'/api/v1/admin/users/{target}'
+    old = {'Authorization': f"Bearer {login(client, 'Deputy').json()['access_token']}"}
+    assert client.post('/api/v1/auth/password-reset/request', json={'email': 'deputy@example.com'}).status_code == 202
+    reset_link = client.app.state.email_sender.messages[-1].body.split('#token=')[1].split()[0]
+    assert client.patch(url + '/role', headers=admin, json={'admin_level': True}).status_code == 422
+    assert client.patch(url + '/role', headers=admin, json={'admin_level': 4}).status_code == 422
+    assert client.patch(url + '/role', headers=admin, json={'admin_level': 1}).json()['admin_level'] == 1
+    assert client.post('/api/v1/auth/password-reset/confirm', json={
+        'token': reset_link, 'new_password': 'replaced password from old link',
+    }).status_code == 400
+    assert client.get('/api/v1/account/me', headers=old).status_code == 401
+    first = _headers(client, 'Deputy')
+    assert client.post('/api/v1/admin/invitations', json={'email': 'sub@example.com'}, headers=first).status_code == 201
+    assert client.patch(url + '/role', headers=admin, json={'admin_level': 3}).status_code == 200
+    assert client.get('/api/v1/admin/access', headers=first).status_code == 401
+    second = _headers(client, 'Deputy')
+    assert client.post(url + '/block', headers=admin).json()['status'] == 'blocked'
+    assert client.get('/api/v1/admin/access', headers=second).status_code == 401
+    assert client.post(url + '/unblock', headers=admin).json()['status'] == 'active'
+    assert client.patch(url + '/role', headers=admin, json={'admin_level': None}).json()['role'] == 'user'
+    assert client.patch(url + '/role', headers=admin, json={'admin_level': 2}).json()['totp_enabled']
+    self_url = f'/api/v1/admin/users/{owner}'
+    assert client.patch(self_url + '/role', headers=admin, json={'admin_level': None}).status_code == 403
+    assert client.request('DELETE', self_url, headers=admin, json={'confirm_username': 'Admin'}).status_code == 403
+    assert client.request('DELETE', url, headers=admin, json={'confirm_username': 'wrong'}).status_code == 409
+    assert client.request('DELETE', url, headers=admin, json={'confirm_username': 'Deputy'}).status_code == 200
+    assert client.request('DELETE', url, headers=admin, json={'confirm_username': 'Deputy'}).status_code == 404
+    assert client.get('/api/v1/admin/invitations', headers=admin).json()[0]['status'] == 'revoked'
+    with Session(engine) as session:
+        assert session.get(User, target) is None
+        assert session.get(User, owner).role == 'admin'
+        assert session.scalar(select(User).where(User.email == 'sub@example.com')) is not None
+
+
+def test_rejected_application_cannot_be_activated_by_old_email(cloud_client, monkeypatch):
+    from test_cloud_registration import _register, _token
+
+    client, engine = cloud_client
+    _admin(engine, monkeypatch)
+    auth = _headers(client)
+    for mode in ('approval', 'open'):
+        assert client.patch('/api/v1/admin/registration', headers=auth, json={'mode': mode}).status_code == 200
+        assert _register(client, username=mode, email=f'{mode}@example.com').status_code == 202
+        link = _token(client.app.state.email_sender)
+        with Session(engine) as session:
+            target = session.scalar(select(User.id).where(User.username == mode))
+        assert client.post(f'/api/v1/admin/users/{target}/reject', headers=auth).status_code == 200
+        assert client.post('/api/v1/auth/email/verify', json={'token': link}).status_code == 400
+        with Session(engine) as session:
+            user = session.get(User, target)
+            assert user.status == 'rejected' and not user.email_verified
+
+
+def test_registration_closing_during_hash_is_enforced_in_live_request_session(cloud_client, monkeypatch):
+    client, engine = cloud_client
+    _admin(engine, monkeypatch)
+    auth = _headers(client)
+    endpoint = '/api/v1/admin/registration'
+    assert client.patch(endpoint, headers=auth, json={'mode': 'open'}).status_code == 200
+
+    def close_while_hashing(_password):
+        assert client.patch(endpoint, headers=auth, json={'mode': 'closed'}).status_code == 200
+        return 'irrelevant'
+
+    passwords = Mock()
+    passwords.hash.side_effect = close_while_hashing
+    service = RegistrationService(TokenService(AUTH_SECRET), passwords=passwords)
+    with Session(engine, expire_on_commit=False, autoflush=False) as session:
+        result = service.register(session, username='Late', email='late@example.com',
+                                  password='test registration password', email_delivery_available=True)
+        assert result.code == 'registration_closed' and result.verification_token is None
+        assert session.scalar(select(User.id).where(User.username == 'Late')) is None
+
+
+def test_new_registrations_and_invites_do_not_shadow_login_identifiers(cloud_client, monkeypatch):
+    from test_cloud_registration import _register
+
+    client, engine = cloud_client
+    _admin(engine, monkeypatch, email='admin@example.com')
+    auth = _headers(client)
+    create_user(engine, username='occupied@example.com', email='writer@example.test')
+    assert client.patch('/api/v1/admin/registration', headers=auth, json={'mode': 'open'}).status_code == 200
+    for name, email in [('ADMIN@example.com', 'other@example.com'), ('Other', 'occupied@example.com')]:
+        assert _register(client, username=name, email=email).json() == {'code': 'registration_request_accepted'}
+        assert client.post('/api/v1/admin/invitations', headers=auth,
+                            json={'username': name, 'email': email}).status_code == 409
+    assert not client.app.state.email_sender.messages
+
+
+def test_concurrent_promotion_and_delegated_deletion_are_serialized(cloud_client, monkeypatch):
+    client, engine = cloud_client
+    _admin(engine, monkeypatch)
+    auth = _headers(client)
+    deputy = create_user(engine, username='Deputy', email='deputy@example.test')
+    target = create_user(engine, username='Writer', email='writer@example.test')
+    with Session(engine) as session:
+        user = session.get(User, deputy)
+        user.role, user.admin_level, user.email_verified = 'admin', 3, True
+        session.get(User, target).email_verified = True
+        session.commit()
+    moderator = _headers(client, 'Deputy')
+    start = threading.Barrier(2)
+    url = f'/api/v1/admin/users/{target}'
+
+    def promote():
+        start.wait(timeout=10)
+        return client.patch(url + '/role', headers=auth, json={'admin_level': 1}).status_code
+
+    def remove():
+        start.wait(timeout=10)
+        return client.request('DELETE', url, headers=moderator, json={'confirm_username': 'Writer'}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        promotion, deletion = pool.submit(promote), pool.submit(remove)
+        outcomes = (promotion.result(timeout=15), deletion.result(timeout=15))
+    assert outcomes in [(200, 403), (404, 200)]
+    with Session(engine) as session:
+        row = session.get(User, target)
+        if outcomes[0] == 200:
+            assert row.role == 'admin' and row.admin_level == 1
+        else:
+            assert row is None

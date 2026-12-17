@@ -39,6 +39,10 @@ class TokenService:
     def __init__(self, secret: str) -> None:
         self._secret = secret
 
+    def totp_encryption_key(self) -> bytes:
+        # Domain-separated from JWT signatures and from other authentication purposes.
+        return hmac.digest(self._secret.encode(), b'worta/admin-totp/aes256gcm/v1', 'sha256')
+
     def issue_access_token(self, user_id: uuid.UUID, session_id: uuid.UUID, now: datetime | None = None) -> str:
         issued_at = now or utc_now()
         payload = {
