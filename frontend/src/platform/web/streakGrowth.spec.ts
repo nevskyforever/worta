@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import fixtures from '@/cloud/__fixtures__/gameCodecV1.json'
 import type { AccountGameEvent, StreakBase } from '@/cloud/gameCodec'
 import type { ProgressFact } from '@/cloud/progressCodec'
-import { priorDayProgress, streakGrowth } from './streakGrowth'
+import { localStreakView, priorDayProgress, streakGrowth } from './streakGrowth'
 
 const genesis = fixtures.examples.find(item => item.name === 'account-genesis')!.event as AccountGameEvent
 if (genesis.action.kind !== 'genesis') throw new Error('missing genesis')
@@ -37,4 +37,20 @@ it('respects disabled, frozen, already rewarded and missed days across a year bo
   const result = grow({ ...streak, history: [{day: '2026-12-31', frozen: false}] })!
   expect(result.reward).toEqual({ coins: '23.000000', experience: '2000.000000' })
   expect(result.after.history).toHaveLength(2)
+})
+
+it('starts a stage from its own cumulative goal, counts each day once and preserves its best run', () => {
+  const stage = { ...plan, goal: 10000, unit: 'symbols', deadline: '2027-01-03', personal_goal: 500 }
+  const entry = { ...fact, unit: 'symbols' as const, new_total: '1792.000000', delta: '174.000000' }
+  const initial = { ...streak, maximum: 0 }
+  expect(localStreakView(initial, stage, entry, 0n)).toBe(initial)
+  expect(localStreakView(initial, { ...stage, streak_enabled: false }, entry, 685000000n)).toBe(initial)
+  const start = localStreakView(initial, stage, entry, 685000000n)
+  expect(start).toMatchObject({ maximum: 1, history: [{ day: entry.writing_day, frozen: false }] })
+  expect(localStreakView(start, stage, entry, 685000000n)).toBe(start)
+  const next = localStreakView(start, stage, { ...entry, writing_day: '2027-01-02' }, 685000000n)
+  expect(next.history).toHaveLength(2)
+  const restart = localStreakView(next, stage, { ...entry, writing_day: '2027-01-04', new_total: '10000.000000' }, 0n)
+  expect(restart).toMatchObject({ maximum: 2, history: [{ day: '2027-01-04', frozen: false }] })
+  expect(initial.history).toEqual([])
 })

@@ -11,14 +11,11 @@ export function priorDayProgress(entries: ProgressFact[], day: string) {
   return entries.reduce((sum, entry) => entry.writing_day === day ? sum + progressMicros(entry.delta) : sum, 0n)
 }
 
-/** Match game_sync::growth_effect. Only the authenticated owner chain can prove a goal. */
-export function streakGrowth(plan: StreakPlan, fact: ProgressFact, previous: bigint, project: StreakBase, account: AccountGameBase) {
+function meetsGoal(plan: StreakPlan, fact: ProgressFact, previous: bigint) {
   const day = fact.writing_day
-  const before = account.global_streak
-  if (!project.enabled || !before.enabled || !plan.streak_enabled || plan.infinite ||
-    !['active', 'активен'].includes(plan.status) || (before.last_reward_day && before.last_reward_day >= day)) return
+  if (!plan.streak_enabled || plan.infinite || !['active', 'активен'].includes(plan.status)) return false
   const factor = UNIT_FACTORS[plan.unit as keyof typeof UNIT_FACTORS]
-  if (!factor || (!plan.deadline && !plan.personal_goal)) return
+  if (!factor || (!plan.deadline && !plan.personal_goal)) return false
   const total = Number(progressMicros(fact.new_total)) / 1e6
   const added = previous + progressMicros(fact.delta)
   const base = total - Number(added) / 1e6
@@ -31,7 +28,26 @@ export function streakGrowth(plan: StreakPlan, fact: ProgressFact, previous: big
     else if (personal > 0) target = Math.min(target, goal)
     else target = base + Math.max(goal - base, 0) / (remaining + 1)
   }
-  if (!(target > 0 && total >= target)) return
+  return target > 0 && total >= target
+}
+
+// A writing event leaves the protocol's project state unchanged. Keep this
+// display history separate so it can never affect global reward validation.
+export function localStreakView(base: StreakBase, plan: StreakPlan, fact: ProgressFact, previous: bigint) {
+  const day = fact.writing_day
+  const last = base.history.at(-1)
+  if (!base.enabled || (last && last.day >= day) || !meetsGoal(plan, fact, previous)) return base
+  const history = last && days(day) - days(last.day) === 1 ? [...base.history] : []
+  history.push({ day, frozen: false })
+  return { ...base, history, maximum: Math.max(base.maximum, history.length), lost_day: null, lost_length: 0 }
+}
+
+/** Match game_sync::growth_effect. Only the authenticated owner chain can prove a goal. */
+export function streakGrowth(plan: StreakPlan, fact: ProgressFact, previous: bigint, project: StreakBase, account: AccountGameBase) {
+  const day = fact.writing_day
+  const before = account.global_streak
+  if (!project.enabled || !before.enabled || (before.last_reward_day && before.last_reward_day >= day)
+    || !meetsGoal(plan, fact, previous)) return
 
   const after = structuredClone(before)
   const recent = project.history.at(-1)
