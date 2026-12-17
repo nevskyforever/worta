@@ -108,7 +108,7 @@ svg { display: block; }
 .button-quiet { background: transparent; color: var(--text); }
 .button-quiet:hover { background: var(--accent-soft); }
 .button-small { min-height: 42px; padding-inline: 15px; background: var(--text); color: var(--page); }
-.button-small:hover { background: var(--accent-strong); color: #211b35; }
+.button-small:hover { background: var(--accent-strong); color: var(--page); }
 .theme-toggle, .menu-toggle { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); color: var(--accent); cursor: pointer; transition: background-color .18s ease, border-color .18s ease, transform .18s ease; }
 .menu-toggle { display: none; }
 .theme-toggle { font-size: 21px; }
@@ -359,4 +359,21 @@ h2 { margin-bottom: 17px; font-size: clamp(32px, 4vw, 48px); font-weight: 660; l
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+.header-login { display:flex; align-items:center; gap:9px; }
+.header-login .button { white-space:nowrap; }
+.header-login .button-primary { background: var(--accent-strong); color: var(--page); }
+.header-login .button-primary:hover { background: var(--accent); }
+.header-inner [hidden], .hero-footnote[hidden], #availability[hidden], a[hidden] { display:none !important; }
+@media (min-width: 861px) and (max-width: 1100px) {
+  /* The closed beta button already links to the availability section. */
+  .primary-nav:has([data-invite-only]:not([hidden])) > a[href="#availability"] { display: none; }
+  .site-header .button-small { padding-inline: 12px; }
+}
+@media (max-width: 580px) {
+  html:has(#register:not([hidden])) { scroll-padding-top: 132px; }
+  .header-inner:has(#register:not([hidden])) .header-login { order: 1; width:100%; }
+  .header-inner:has(#register:not([hidden])) .header-login a { flex:1; min-height:40px; }
+  .header-inner:has(#register:not([hidden])) .menu-toggle { order:0; margin-left:auto; }
 }

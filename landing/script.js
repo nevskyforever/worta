@@ -170,3 +170,49 @@
     document.body.classList.add('motion-ready')
   }
 })()
+
+;(() => {
+  const signup = document.querySelector('#register')
+  if (!signup) return
+  const block = document.querySelector('#availability')
+  const description = document.querySelector('#access-description')
+  const footnote = document.querySelector('.hero-footnote')
+  const invitation = document.querySelector('[data-invite-only]')
+  const links = [...document.querySelectorAll('a[href="#availability"]')]
+  const original = [description.textContent, footnote.textContent]
+  const approval = 'Регистрация по заявкам. Подтвердите почту и дождитесь одобрения администратора.'
+  function apply(mode) {
+    const open = mode === 'open'
+    const review = mode === 'approval'
+    signup.hidden = !(open || review)
+    invitation.hidden = !signup.hidden
+    block.hidden = open
+    footnote.hidden = open
+    description.textContent = review ? approval : original[0]
+    footnote.textContent = review ? approval : original[1]
+    for (const link of links) link.hidden = open
+  }
+  let pending = false
+  async function refresh() {
+    if (pending || document.hidden) return
+    pending = true
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 6500)
+    try {
+      const result = await fetch('https://app.worta.ru/api/v1/auth/registration', {
+        credentials: 'omit', cache: 'no-store', signal: controller.signal,
+      })
+      const policy = result.ok ? await result.json() : null
+      apply(policy?.registration_enabled === true ? policy.mode : 'closed')
+    } catch {
+      apply('closed')
+    } finally {
+      clearTimeout(timeout)
+      pending = false
+    }
+  }
+  refresh()
+  window.addEventListener('pageshow', event => { if (event.persisted) refresh() })
+  document.addEventListener('visibilitychange', refresh)
+  setInterval(refresh, 60000)
+})()
