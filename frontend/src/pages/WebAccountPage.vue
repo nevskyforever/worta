@@ -178,7 +178,7 @@ function syncRoute(status: typeof session.status): void {
 .cloud-sync-card__account { margin: 0; overflow-wrap: anywhere; }
 .web-account--workspace :deep(.document-editor-view__header) { padding-inline-end: 3.75rem; }
 .web-account { max-width: 32rem; width: 100%; margin: 0 auto; padding: clamp(2rem, 7vh, 5rem) 1.25rem; }
-.web-account h1 { display: grid; justify-items: center; gap: .5rem; margin: 0 0 .5rem; font: 700 clamp(2.2rem, 6vw, 3rem) Arial, sans-serif; }
+.web-account h1 { display: grid; justify-items: center; gap: .5rem; margin: 0 0 .5rem; color: var(--worta-wordmark); font: 700 clamp(2.2rem, 6vw, 3rem) Arial, sans-serif; }
 .web-account h1::before { content: ''; width: 6rem; height: 6rem; border-radius: 1.35rem; background: url('/icons/icon-192.webp') center / cover no-repeat; box-shadow: 0 12px 30px rgb(0 0 0 / 12%); }
 .web-account:not(.web-account--workspace) :deep(.settings-card) { padding: clamp(1.5rem, 5vw, 2.5rem); border-radius: 1.25rem; box-shadow: 0 16px 48px rgb(0 0 0 / 7%); }
 .web-account:not(.web-account--workspace) :deep(.settings-card__heading) { text-align: center; }
