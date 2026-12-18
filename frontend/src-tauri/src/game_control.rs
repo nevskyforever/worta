@@ -355,9 +355,13 @@ pub fn ordinary(
             view(db, scope)
         }
         Request::Reconcile { now } => {
-            let queued = game_sync::reconcile_latest(db, scope, &now)?;
+            let decision = game_sync::reconcile_latest(db, scope, &now)?;
             let pending = crate::sync_work::game_conflicts(db, &scope.account_id).map_err(sql)?;
-            Ok(json!({"queued":queued,"pending":pending}))
+            let mut result = json!({"queued":decision.queued,"pending":pending});
+            if decision.archived != 0 {
+                result["archived"] = json!(decision.archived);
+            }
+            Ok(result)
         }
         Request::Pending { sealed } => Ok(json!(game_transport::pending(db, scope, sealed)?)),
         Request::Seal {

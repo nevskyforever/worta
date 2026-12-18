@@ -1303,11 +1303,11 @@ mod tests {
         );
         for seq in 5..=6 {
             assert_eq!(
-                game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(),
+                game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
                 1
             );
             assert_eq!(
-                game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(),
+                game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
                 0
             );
             let (id,frame,project):(String,Vec<u8>,bool)=db.query_row("SELECT event_id,canonical_frame,scope='project' FROM cloud_game_events WHERE state='unsealed'",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
@@ -1332,7 +1332,7 @@ mod tests {
             assert!(game_sync::ack_proven(&db, "local", seq).unwrap());
         }
         assert_eq!(
-            game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(),
+            game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
             0
         );
         assert_eq!(
@@ -1357,6 +1357,9 @@ mod tests {
             "local_successor",
             "equivalent",
             "trade",
+            "double_sale",
+            "double_sale_rebuy",
+            "double_sale_in_flight",
             "invalid_trade",
             "new_change",
             "changed_account",
@@ -1364,12 +1367,17 @@ mod tests {
             "unproven_before_reward",
             "developer",
         ] {
-            let (mut db, path, scope, _) = if matches!(scenario, "trade" | "invalid_trade") {
+            let double_sale = matches!(scenario, "double_sale" | "double_sale_rebuy" | "double_sale_in_flight");
+            let in_flight = matches!(scenario, "in_flight" | "double_sale_in_flight");
+            let (mut db, path, scope, _) = if double_sale || matches!(scenario, "trade" | "invalid_trade") {
                 let mut initial = json!({"gamer":serde_json::from_str::<Value>(
                     include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")
                 ).unwrap()});
                 initial["gamer"]["level"] = json!(3);
                 initial["gamer"]["coins"] = json!(10000);
+                if double_sale {
+                    initial["gamer"]["items"] = json!({"Парфюм":{"Paper Dove":1}});
+                }
                 seed_with_source(true, Some(initial), 0.0)
             } else {
                 seed()
@@ -1441,6 +1449,11 @@ mod tests {
                     let before = crate::progress_codec::micros(original["coins"].as_str().unwrap()).unwrap();
                     peer["action"]["base"]["coins"] = json!(crate::progress_codec::decimal(before + 1_000_000_000_000));
                 }
+                if double_sale {
+                    // The peer sold the only bottle for 1500 and separately earned 37.
+                    peer["action"]["base"]["inventory"] = json!([]);
+                    peer["action"]["base"]["coins"] = json!("11537.000000");
+                }
                 let frame = game_codec::frame(&peer).unwrap();
                 let cipher = vec![2; frame.len() + 16];
                 insert_game_inbox(&db, &peer, 4, &cipher);
@@ -1472,6 +1485,27 @@ mod tests {
                 assert!(changed["gamer"]["items"]["Парфюм"]["Paper Dove"].is_null());
                 assert!(changed["gamer"]["coins"].as_f64() < initial["gamer"]["coins"].as_f64());
             }
+            if double_sale {
+                // Both writing rewards and the subsequent purchase survive. A
+                // repurchase hides the duplicate sale in a net inventory diff.
+                let before = game_projection::account_base(&state(&db)).unwrap();
+                let earned = crate::progress_codec::micros(before["coins"].as_str().unwrap()).unwrap();
+                assert!(earned > 10_000_000_000);
+                let (item, cost) = if scenario == "double_sale_rebuy" {
+                    ("Paper Dove", 2_600_000_000_i128)
+                } else {
+                    ("Lavender Margins", 1_950_000_000_i128)
+                };
+                for (name, operation) in [("Paper Dove", "sell"), (item, "buy")] {
+                    crate::game::GameApplicationService::inventory_sqlite(
+                        &mut db, "Парфюм".into(), name.into(), 1, operation,
+                    )
+                    .unwrap();
+                }
+                let changed = game_projection::account_base(&state(&db)).unwrap();
+                assert_eq!(changed["inventory"], json!([{"category":"Парфюм","item_id":item,"count":1}]));
+                assert_eq!(changed["coins"], crate::progress_codec::decimal(earned + 1_500_000_000 - cost));
+            }
             if scenario == "invalid_trade" {
                 // A plausible notice and inventory change without the debit.
                 crate::game::GameApplicationService::mutate_portable_sqlite(
@@ -1487,13 +1521,22 @@ mod tests {
             }
             let local = state(&db);
             let mut portable = game_projection::account_base(&local).unwrap();
+            let include_peer_earnings = |projection: &mut Value| {
+                if double_sale {
+                    let coins = crate::progress_codec::micros(projection["coins"].as_str().unwrap()).unwrap();
+                    projection["coins"] = json!(crate::progress_codec::decimal(coins + 37_000_000));
+                }
+            };
+            include_peer_earnings(&mut portable);
             if scenario == "both_earned" {
                 let earned = crate::progress_codec::micros(portable["coins"].as_str().unwrap()).unwrap();
                 portable["coins"] = json!(crate::progress_codec::decimal(earned + 1_000_000_000_000));
             }
             let retained = count(&db, "cloud_game_local_mutations");
             assert!(retained > 0);
-            let queued = game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap();
+            let decision = game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap();
+            assert_eq!(decision.archived, usize::from(double_sale), "{scenario}");
+            let queued = decision.queued;
             assert_eq!(state(&db), local);
             if matches!(
                 scenario,
@@ -1505,7 +1548,7 @@ mod tests {
             } else {
                 assert_eq!(queued, 1, "{scenario}");
                 assert_eq!(
-                    game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(),
+                    game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
                     0
                 );
                 let (id, frame): (String,Vec<u8>) = db.query_row(
@@ -1527,7 +1570,7 @@ mod tests {
                     .unwrap();
                 crate::game_transport::receipt(&mut db, &scope, &id, echo_seq, false, NOW).unwrap();
                 assert!(count(&db, "cloud_game_blockers") > 0);
-                if scenario == "in_flight" {
+                if in_flight {
                     // A third local writing reward arrives after upload but
                     // before the server echoes the first two.
                     db.execute("INSERT INTO domain_events(event_id,event_type,project_id,progress_id,delta_symbols,context_json,created_at) VALUES('writing-3','ProgressAdded','local-book','entry-3',1000,'{}',?1)", [NOW]).unwrap();
@@ -1549,7 +1592,7 @@ mod tests {
                             .unwrap();
                     assert_eq!(
                         result,
-                        if matches!(scenario, "new_change" | "changed_account" | "in_flight") {
+                        if in_flight || matches!(scenario, "new_change" | "changed_account") {
                             "conflict_preserved"
                         } else {
                             "applied"
@@ -1559,13 +1602,13 @@ mod tests {
                 }
                 if scenario == "retry_projection" {
                     assert_eq!(
-                        game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(),
+                        game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
                         0
                     );
                     assert!(count(&db, "cloud_game_blockers") > 0);
                     db.execute("UPDATE cloud_game_projection AS p SET snapshot_json=(SELECT snapshot_json FROM cloud_game_snapshots s WHERE s.account_id=p.account_id AND s.event_id=p.head_event_id) WHERE owner_key!='account'", []).unwrap();
                     assert_eq!(
-                        game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(),
+                        game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
                         0
                     );
                 }
@@ -1573,10 +1616,11 @@ mod tests {
                 if scenario == "new_change" {
                     assert_eq!(state(&db)["gamer"]["coins"], 12346);
                     assert!(count(&db, "cloud_game_blockers") > 0);
-                } else if scenario == "in_flight" {
-                    let expected = game_projection::account_base(&state(&db)).unwrap();
+                } else if in_flight {
+                    let mut expected = game_projection::account_base(&state(&db)).unwrap();
+                    include_peer_earnings(&mut expected);
                     assert_ne!(expected["coins"], portable["coins"]);
-                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(),1);
+                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,1);
                     let frame: Vec<u8> = db.query_row("SELECT canonical_frame FROM cloud_game_events WHERE state='unsealed'",[],|r|r.get(0)).unwrap();
                     let next = game_codec::unframe(&frame, false).unwrap();
                     assert_eq!(next["action"]["base"]["coins"], expected["coins"]);
@@ -1589,7 +1633,7 @@ mod tests {
                     assert_eq!(game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false).unwrap(), "applied");
                     assert_eq!(game_projection::account_base(&state(&db)).unwrap(), expected);
                     assert_eq!(count(&db, "cloud_game_blockers"), 0);
-                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(), 0);
+                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued, 0);
                 } else if scenario == "changed_account" {
                     assert_eq!(state(&db), local);
                     assert!(count(&db, "cloud_game_blockers") > 0);

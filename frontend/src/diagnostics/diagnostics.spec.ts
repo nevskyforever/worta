@@ -18,6 +18,8 @@ describe('support diagnostic privacy and orchestration', () => {
     const h = adapter()
     const hostile = { password: secret, AMK: secret, key: secret, token: secret, Authorization: secret, nonce: secret, email: secret, username: secret, name: secret, note: secret, document: secret, payload: {text: secret}, status: secret, error_code: secret, count: 2, retry: true }
     expect(sanitizeContext(hostile)).toEqual({count: 2, retry: true})
+    expect(sanitizeContext({ archived: 1, event_id: secret })).toEqual({ archived: 1 })
+    expect(sanitizeContext({ archived: secret })).toEqual({})
     h.service.record('documents', 'load', 'failed', undefined, hostile, 'error')
     await h.service.copy(); await h.service.export()
     expect(JSON.stringify(h.events)).not.toContain(secret)

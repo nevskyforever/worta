@@ -67,9 +67,9 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
     const {scope,context}=await this.gameGate(account,device)
     await native(scope,{action:'compensate',...decision,now:now()});this.assertCurrent(context)
   }
-  async reconcileGame(account:string,device:string):Promise<{queued:number;pending:boolean}>{
+  async reconcileGame(account:string,device:string):Promise<{queued:number;pending:boolean;archived?:number}>{
     const {scope,context}=await this.gameGate(account,device)
-    const result=await native<{queued:number;pending:boolean}>(scope,{action:'reconcile',now:now()})
+    const result=await native<{queued:number;pending:boolean;archived?:number}>(scope,{action:'reconcile',now:now()})
     this.assertCurrent(context)
     return result
   }
@@ -105,7 +105,7 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
       if(h.account_id!==context.userId||h.device_id!==device||!row.nonce||!row.ciphertext)throw new GameSyncError('game_scope_mismatch')
       // Recheck the paired gate before EACH request, including its account half.
       await this.gameGate(account,device);this.assertCurrent(context)
-      const version = row.event.version === 20 || row.event.version === 19 || row.event.version === 18 || row.event.version === 17 || row.event.version === 16 || row.event.version === 15 || row.event.version === 14 || row.event.version === 13 || row.event.version === 12 || row.event.version === 11 || row.event.version === 10 || row.event.version === 9 || row.event.version === 8 || row.event.version === 7 || row.event.version === 6 || row.event.version === 5 || row.event.version === 4 || row.event.version === 3 ? row.event.version : undefined
+      const version = row.event.version === 21 || row.event.version === 20 || row.event.version === 19 || row.event.version === 18 || row.event.version === 17 || row.event.version === 16 || row.event.version === 15 || row.event.version === 14 || row.event.version === 13 || row.event.version === 12 || row.event.version === 11 || row.event.version === 10 || row.event.version === 9 || row.event.version === 8 || row.event.version === 7 || row.event.version === 6 || row.event.version === 5 || row.event.version === 4 || row.event.version === 3 ? row.event.version : undefined
       if (version) {
         const gate = await this.auth.authorized(t => encryptedSyncV3Api.gameReaderGate(t, version))
         this.assertCurrent(context)

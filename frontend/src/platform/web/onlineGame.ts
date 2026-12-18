@@ -4,7 +4,7 @@ import { perfumePrices } from '@/cloud/perfumes'
 import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, AccountGameBase, ProjectGameEvent } from '@/cloud/gameCodec'
 import { streakLossAfter } from '@/cloud/gameCodec'
-import { accountDelta, mergeGame, type AccountDelta } from '@/cloud/gameMerge'
+import { accountDelta, mergeGame, type AccountMerge } from '@/cloud/gameMerge'
 import { gameActionId, transitionGame } from '@/cloud/gameProjectTransition'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { OnlineGameHistory } from './onlineGameHistory'
@@ -81,15 +81,15 @@ export function applyOnlineGame(previous: OnlineGame | undefined, event: Account
 
 export function appendOnlineGame(history: OnlineGameHistory<OnlineGame>, event: AccountGameEvent,
   descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent) {
-  return history.append(event, descriptor.server_sequence, (previous, changes) =>
+  return history.append(event, descriptor.server_sequence, (previous, merge) =>
     event.action.kind === 'resolution' || event.action.kind === 'merge' || event.action.kind === 'adopt_local'
-      ? accountProjection(previous, event, descriptor, user, source, changes)
+      ? accountProjection(previous, event, descriptor, user, source, merge)
       : applyOnlineGame(previous, event, descriptor, user, source),
     (before, after) => accountDelta(event, before.state, after.state, source))
 }
 
 function accountProjection(previous: OnlineGame | undefined, event: AccountGameEvent,
-  descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent, changes?: AccountDelta[]): OnlineGame {
+  descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent, merge?: AccountMerge): OnlineGame {
   const h = event.header
   if (descriptor.canonical_user_id !== user || h.account_id !== user || descriptor.entity_type !== 'account_game'
     || descriptor.operation !== 'upsert' || descriptor.deleted_at !== null || descriptor.scope !== 'account' || h.scope !== 'account'
@@ -98,8 +98,8 @@ function accountProjection(previous: OnlineGame | undefined, event: AccountGameE
     throw new Error('unsupported_game_history')
   if (event.action.kind === 'resolution' && h.parents.length > 1 && previous)
     return { head: h, state: structuredClone(previous.state) }
-  if (event.action.kind === 'merge' && previous && changes)
-    return { head: h, state: mergeGame(previous.state, changes) }
+  if (event.action.kind === 'merge' && previous && merge)
+    return { head: h, state: mergeGame(previous.state, merge, event.version === 21) }
   if (event.action.kind === 'adopt_local' && !previous)
     return { head: h, state: structuredClone(event.action.base) }
   if (previous && !['resolution','creative','challenge_focus','daily','specialization','session_start','session_cancel','session_finish','session_spark','weekly','bank','quest', 'award', 'creative_surge', 'skill', 'inventory', 'reward', 'global_streak', 'freeze'].includes(event.action.kind)) throw new Error('unsupported_game_history')

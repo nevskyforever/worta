@@ -12,7 +12,7 @@ export interface DiagnosticEvent {
   subsystem: Subsystem; operation: Operation; code: EventCode; correlation_id: string
   context: Record<string, number | boolean | SafeCode>
 }
-const numeric = new Set(['project_index', 'step', 'cycle', 'count', 'applied', 'conflicts', 'orphans', 'pending', 'duration_ms', 'http_status'])
+const numeric = new Set(['project_index', 'step', 'cycle', 'count', 'applied', 'conflicts', 'orphans', 'pending', 'archived', 'duration_ms', 'http_status'])
 const codes = new Set<string>(safeCodes)
 export function sanitizeContext(value: unknown): DiagnosticEvent['context'] {
   const result: DiagnosticEvent['context'] = {}

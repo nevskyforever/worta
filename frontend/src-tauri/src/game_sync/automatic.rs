@@ -14,20 +14,24 @@ fn action_order(
     let a = &scope.account_id;
     let mut id = tip.to_owned();
     for _ in 0..MAX_ANCESTRY {
-        let e = event(db, a, &id)?;
+        // Rank the acknowledged envelope. Two devices can observe the
+        // same streak loss at different local times under one event ID.
+        let (frame, sequence): (Vec<u8>, i64) = db
+            .query_row(
+                "SELECT l.canonical_frame, l.server_sequence FROM cloud_game_apply_ledger l
+                 JOIN cloud_game_events e USING(account_id,event_id,server_sequence)
+                 WHERE l.account_id=?1 AND e.owner_key=?2 AND l.event_id=?3",
+                params![a, key, id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(sql)?
+            .ok_or("game_parent_unknown")?;
+        let e = codec::unframe(&frame, key != "account")?;
         let h = &e["header"];
         if owner(&e) != key || h["account_id"] != scope.canonical_user_id || h["event_id"] != id {
             return Err("game_scope_mismatch".into());
         }
-        let sequence: Option<i64> = db
-            .query_row(
-                "SELECT server_sequence FROM cloud_game_events
-             WHERE account_id=?1 AND owner_key=?2 AND event_id=?3",
-                params![a, key, id],
-                |r| r.get(0),
-            )
-            .map_err(sql)?;
-        let sequence = sequence.ok_or("game_parent_unknown")?;
         if !ack_proven(db, a, sequence).map_err(sql)? {
             return Err("game_exact_replay_mismatch".into());
         }
@@ -46,11 +50,11 @@ fn queue_latest(
     local_marker: bool,
     now: &str,
     current: &Value,
-) -> Result<bool> {
+) -> Result<Option<usize>> {
     let a = &scope.account_id;
     let heads = tips(db, a, key)?;
     if heads.is_empty() || heads.len() > 64 {
-        return Ok(false);
+        return Ok(None);
     }
     let merge = key == "account" && heads.len() > 1;
     let mut ranked = Vec::new();
@@ -69,14 +73,16 @@ fn queue_latest(
     let (_, selected) = ranked.into_iter().max().ok_or("game_parent_unknown")?;
     let prior = event(db, a, selected)?;
     let matches = local_matches(db, a, &prior, current)?;
-    let local_time = if local_marker && !matches {
-        let Some(at) = verified_local_change(db, a, current)? else {
-            return Ok(false);
+    let local_edits = if local_marker && !matches {
+        let Some(LocalEvidence::PortableAction(at, changes)) =
+            verified_local_evidence(db, a, current)?
+        else {
+            return Ok(None);
         };
-        Some(at)
+        Some((at, changes))
     } else {
         if !matches || (local_marker && !verified_local_equivalent(db, a, current)?) {
-            return Ok(false);
+            return Ok(None);
         }
         None
     };
@@ -85,12 +91,13 @@ fn queue_latest(
     // A verified local suffix is new work even if another device synced
     // later. Consolidate concurrent remote tips first, retaining that suffix
     // until we can attach it to a single authenticated parent.
-    if let Some(at) = local_time.filter(|_| !merge) {
-        let base = merge::rebase_local(db, a, current, selected)?;
+    let archived = if let Some((at, changes)) = local_edits.filter(|_| !merge) {
+        let (base, count) = merge::rebase_local(db, a, current, selected, &changes)?;
         let h = game_migration::header(db, scope, None, None, &id, &heads, "legacy-game-v1", &at)?;
         let e = json!({"version":codec::account_version(&base),"header":h,
             "action":{"kind":"adopt_local","base":base}});
         retain_decision(db, a, &e, &heads, &local)?;
+        count
     } else {
         let h = game_migration::header(
             db,
@@ -103,24 +110,31 @@ fn queue_latest(
             now,
         )?;
         let (version, kind) = if merge {
-            (20, "merge")
+            (21, "merge")
         } else {
             (1, "resolution")
         };
         let e = json!({"version":version,"header":h,"action":{"kind":kind,"selected_event_id":selected}});
-        queue_resolution(db, a, &e, &heads, &local)?;
+        let count = queue_resolution(db, a, &e, &heads, &local)?;
         if h["scope"] == "project" {
             game_migration::queue_project(db, a, &e)?;
         }
-    }
-    Ok(true)
+        count
+    };
+    Ok(Some(archived))
+}
+
+#[derive(Default)]
+pub struct Reconciliation {
+    pub queued: usize,
+    pub archived: usize,
 }
 
 pub fn reconcile_latest(
     db: &mut Connection,
     scope: &metadata::MetadataScope,
     now: &str,
-) -> Result<usize> {
+) -> Result<Reconciliation> {
     if !metadata::timestamp(now) {
         return Err("invalid_game_payload".into());
     }
@@ -143,7 +157,7 @@ pub fn reconcile_latest(
               WHERE b.account_id=?1 AND b.project_id=i.project_id AND b.phase='paused'))",
         [a],|r|r.get(0)).map_err(sql)?;
     if pending {
-        return Ok(0);
+        return Ok(Reconciliation::default());
     }
     retry_local_recheck(&tx, scope)?;
     let mut q = tx.prepare(
@@ -175,25 +189,28 @@ pub fn reconcile_latest(
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(sql)?;
     drop(q);
-    let mut queued = 0;
+    let mut result = Reconciliation::default();
     if !owners.is_empty() {
         let (_, current) = local_source(&tx)?;
         for (key, marker) in owners {
             match queue_latest(&tx, scope, &key, marker, now, &current) {
-                Ok(true) => {
+                Ok(Some(archived)) => {
                     // A decision freezes the complete local save. Applying its echo
                     // can change the local evidence needed by another owner.
-                    queued += 1;
+                    result = Reconciliation {
+                        queued: 1,
+                        archived,
+                    };
                     break;
                 }
                 // The original tips and diagnostic blocker remain durable.
                 // Keep processing independent owners in this same cycle.
-                Ok(false) => continue,
+                Ok(None) => continue,
                 Err(code) if code == "game_noncommutative_conflict" => continue,
                 Err(code) => return Err(code),
             }
         }
     }
     tx.commit().map_err(sql)?;
-    Ok(queued)
+    Ok(result)
 }

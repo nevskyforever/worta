@@ -374,7 +374,7 @@ fn sanitize(db: &Connection, raw: &Value) -> Option<Value> {
         for (k, v) in input {
             let keep = match k.as_str() {
                 "project_index" | "step" | "cycle" | "count" | "applied" | "conflicts"
-                | "orphans" | "pending" | "duration_ms" | "http_status" => {
+                | "orphans" | "pending" | "archived" | "duration_ms" | "http_status" => {
                     v.as_u64().is_some_and(|n| n <= 1_000_000_000)
                 }
                 "retry" | "supported" => v.is_boolean(),

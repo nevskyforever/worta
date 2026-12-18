@@ -1,10 +1,10 @@
 import { validateGameEvent, type GameEvent } from '@/cloud/gameCodec'
-import type { AccountDelta } from '@/cloud/gameMerge'
+import type { AccountDelta, AccountMerge } from '@/cloud/gameMerge'
 
 const MAX_MERGE_BYTES = 64 * 1024 * 1024 // game_sync::MAX_HISTORY_BYTES
 interface Rank { time: string; sequence: number; id: string }
 interface Node<T> { value: T; rank: Rank; revision: number }
-interface Link { revision: number; parents: string[] }
+interface Link { revision: number; parents: string[]; archived?: Set<string> }
 
 function effectiveLink({header, action}: GameEvent): Link {
   const {revision, parents} = header
@@ -15,7 +15,7 @@ function effectiveLink({header, action}: GameEvent): Link {
 
 // Walk both sides in descending revision order. A selected path takes
 // precedence when the two meet, so large common prefixes are never rescanned.
-function missing(links: Map<string, Link>, head: Link, selected: string) {
+function missing(links: Map<string, Link>, head: Link, selected: string, version: number) {
   if (!Number.isSafeInteger(head.revision) || head.revision > links.size + 1) throw new Error('unsupported_game_history')
   const frontier = new Map<number, Map<string, boolean>>()
   let outstanding = 0
@@ -38,9 +38,11 @@ function missing(links: Map<string, Link>, head: Link, selected: string) {
     for (const [id, covered] of row) {
       const {parents} = links.get(id)!
       if (!covered) {
-        if (!parents.length) throw new Error('unsupported_game_history') // No common root.
         outstanding--
-        result.push(id)
+        // A v21 merge uses only the selected snapshot as its baseline. Other
+        // roots contribute no balances, only their verified descendants do.
+        if (parents.length) result.push(id)
+        else if (version !== 21) throw new Error('unsupported_game_history')
       }
       for (const parent of parents) visit(parent, covered, revision)
     }
@@ -79,14 +81,14 @@ export class OnlineGameHistory<T> {
       this.needed = new Set()
       if (events.some(e => e.action.kind === 'merge')) {
         const links = new Map(events.map(e => [e.header.event_id, effectiveLink(e)]))
-        for (const {header, action} of events) if (action.kind === 'merge') {
-          for (const id of missing(links, header, action.selected_event_id)) this.needed.add(id)
+        for (const {header, action, version} of events) if (action.kind === 'merge') {
+          for (const id of missing(links, header, action.selected_event_id, version)) this.needed.add(id)
         }
       }
     }
   }
 
-  append(event: GameEvent, sequence: number, project: (parent: T | undefined, changes?: AccountDelta[]) => T,
+  append(event: GameEvent, sequence: number, project: (parent: T | undefined, merge?: AccountMerge) => T,
     difference?: (before: T, after: T) => AccountDelta) {
     validateGameEvent(event)
     const {header: h, action} = event
@@ -105,18 +107,27 @@ export class OnlineGameHistory<T> {
     const decision = action.kind === 'resolution' || action.kind === 'merge'
     const parentId = decision ? action.selected_event_id : link.parents[0]
     const parent = parentId ? this.nodes.get(parentId) : undefined
-    let changes: AccountDelta[] | undefined
+    let merge: AccountMerge | undefined
     if (action.kind === 'merge') {
       if (!difference) throw new Error('unsupported_game_history')
-      changes = []
-      for (const id of missing(this.links, link, action.selected_event_id)) {
+      merge = { changes: [], archived: new Set() }
+      const ids = missing(this.links, link, action.selected_event_id, event.version)
+      // Only omit actions archived on the incoming paths. The selected
+      // projection may already contain that same action legitimately.
+      const archived = new Set<string>()
+      for (const id of ids) {
+        const excluded = this.links.get(id)!.archived
+        if (excluded) for (const skipped of excluded) archived.add(skipped)
+      }
+      for (const id of ids) {
         const delta = this.deltas.get(id)
         // A prior merge or resolution only records ancestry and has no delta.
         if (delta === undefined) throw new Error('unsupported_game_history')
-        if (delta) changes.push(delta)
+        if (delta && !archived.has(id)) merge.changes.push(delta)
       }
     }
-    const value = project(action.kind === 'adopt_local' ? undefined : parent?.value, changes)
+    const value = project(action.kind === 'adopt_local' ? undefined : parent?.value, merge)
+    if (merge?.archived.size) link.archived = merge.archived
     if (parent && difference && (!this.needed || this.needed.has(h.event_id))) {
       const delta = decision ? null : difference(parent.value, value)
       const bytes = delta ? delta.bytes + h.event_id.length : 0

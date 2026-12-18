@@ -176,21 +176,23 @@ export const encryptedSyncV3Api = {
       specialization_events: true, daily_events: true, creative_events: true, equipment_events: true,
       item_effect_events: true, route_token_events: true, legacy_buff_events: true, savings_events: true,
     }
-    const declare = (support: typeof account & { merge_events?: true }) =>
+    const declare = (support: typeof account & { merge_events?: true; reconcile_events?: true }) =>
       apiRequest<void>('/api/v3/sync/encrypted/game-reader-capabilities', {
         method: 'PUT', headers: headers(token), body: { device_id: deviceId, project, account: support },
       })
-    return declare({ ...account, merge_events: true }).catch((error: unknown) => {
-      // Older servers reject unknown reader fields. Only retry this declaration.
-      // A merge still requires the separate version-20 gate and versioned push.
+    return declare({ ...account, merge_events: true, reconcile_events: true }).catch((error: unknown) => {
+      // Only a declaration can fall back. The gate and push keep the exact version.
       if (!(error instanceof ApiError) || error.status !== 422 || error.code !== 'invalid_request') throw error
       const fields = (error.details as { detail?: { fields?: unknown } } | undefined)?.detail?.fields
-      if (!Array.isArray(fields) || fields.length !== 1 || fields[0]?.type !== 'extra_forbidden'
-        || fields[0]?.field !== 'body.account.merge_events') throw error
+      if (!Array.isArray(fields) || fields.length > 2 || !fields.every(field => field?.type === 'extra_forbidden')) throw error
+      const unknownFields = new Set(fields.map(field => field.field))
+      if (unknownFields.size !== fields.length || !unknownFields.has('body.account.reconcile_events')) throw error
+      if (unknownFields.size === 1) return declare({ ...account, merge_events: true })
+      if (!unknownFields.has('body.account.merge_events')) throw error
       return declare(account)
     })
   },
-  gameReaderGate:(token:string,version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20):Promise<{ready:boolean;missing_devices:number}>=>apiRequest<unknown>('/api/v3/sync/encrypted/game-reader-capabilities'+(version?'?web_game_version='+version:''),{headers:headers(token)}).then(value=>{
+  gameReaderGate:(token:string,version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21):Promise<{ready:boolean;missing_devices:number}>=>apiRequest<unknown>('/api/v3/sync/encrypted/game-reader-capabilities'+(version?'?web_game_version='+version:''),{headers:headers(token)}).then(value=>{
     if(!exact(value,['ready','missing_devices']))fail()
     const result=value as {ready:boolean;missing_devices:number}
     if(typeof result.ready!=='boolean'||!safe(result.missing_devices,0))fail()
@@ -409,7 +411,7 @@ export const encryptedSyncV3Api = {
     const response = parsePush(raw, [item.event.event_id])
     if (response.results[0]?.server_sequence !== cursor + 1) fail()
   },
-  pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[],version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20):Promise<V3PushResponse> => apiRequest<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[],version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21):Promise<V3PushResponse> => apiRequest<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   readerReady: (token: string, deviceId: string, initialWebSetup?: boolean, signal?: AbortSignal): Promise<void> => {
     if (!UUID.test(deviceId)) fail()
     return apiRequest<void>('/api/v3/sync/encrypted/reader-ready', { method: 'POST', headers: headers(token), body: { device_id: deviceId, reader_transport_version: 3, initial_web_setup: initialWebSetup }, signal })

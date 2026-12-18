@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
 import { ApiError } from '@/api/client'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
+import { diagnostics } from '@/diagnostics/service'
 import { NoteSyncV3Cycle, type SyncWorkReader } from './noteSyncV3Cycle'
 
 const USER = '123e4567-e89b-42d3-a456-426614174099'
@@ -208,6 +209,17 @@ describe('mode-3 Note and metadata cycle', () => {
     const h = await setup(false, false, false, false, false, false, false, scan)
     h.metadata.pullOnce.mockResolvedValueOnce({...PAGE,new_events:0})
     expect(await h.cycle.runOnce('local', DEVICE)).toMatchObject({deferredUpload:true,hasRemainingWork:true})
+  })
+
+  it('logs only counts when a competing game action stays in history', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(['game_conflict'])
+    const h = await setup(false, false, false, false, false, true, false, scan)
+    const record = vi.spyOn(diagnostics, 'record')
+    h.game.reconcileGame.mockResolvedValueOnce({queued:1, pending:true, archived:1, event_id:'private'})
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result).toMatchObject({queuedResolutions:1, hasRemainingWork:true, errors:[], blocked:[]})
+    expect(record).toHaveBeenCalledWith('sync', 'conflict_resolution', 'apply_result', undefined,
+      {target_type:'v3_apply_game', conflicts:0, count:1, pending:1, archived:1}, 'info')
   })
 
   it('detects a new conflict during apply and keeps unproven local changes pending', async () => {

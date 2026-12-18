@@ -66,7 +66,7 @@ def _game_requests(tmp, path, identity, user, amk):
             endpoint += '?native_game_version=3'
         elif item['event']['version'] == 4:
             endpoint += '?native_game_version=4'
-        elif item['event']['version'] in range(5, 21):
+        elif item['event']['version'] in range(5, 22):
             endpoint += f"?native_game_version={item['event']['version']}"
         yield item, endpoint, body
 
@@ -202,9 +202,11 @@ def _game_pair(cloud_client, tmp_path):
     return client, engine, user, token, headers, a, ia, b, ib, amk, boot
 
 
-def _declare_merge_reader(client, headers, identity):
+def _declare_merge_reader(client, headers, identity, *, reconcile=True):
     caps = declaration(identity['device_id'])
     caps['account']['merge_events'] = True
+    if reconcile:
+        caps['account']['reconcile_events'] = True
     assert client.put(GAME_READERS, headers=headers, json=caps).status_code == 204
 
 
@@ -240,15 +242,16 @@ def test_both_game_actions_survive_late_upload_and_lost_merge_receipt(cloud_clie
         assert 'conflict_preserved' in receive_mixed(client, tmp_path, token, path, identity, user, amk)
     assert command(tmp_path, a, ia, user, 'reconcile', now=NOW) == {'queued': 1, 'pending': True}
     decision, = command(tmp_path, a, ia, user, 'pending', sealed=False)
-    assert decision['event']['version'] == 20
+    assert decision['event']['version'] == 21
     assert decision['event']['action'] == {'kind': 'merge', 'selected_event_id': early['event_id']}
     assert set(decision['event']['header']['parents']) == {early['event_id'], late['event_id']}
     if simultaneous:
         # Neither device knows the other one is also reconciling this fork.
         assert command(tmp_path, b, ib, user, 'reconcile', now=NOW) == {'queued': 1, 'pending': True}
     _declare_merge_reader(client, headers, ia)
+    _declare_merge_reader(client, headers, ib, reconcile=False)
     blocked = emit_game(client, tmp_path, token, a, ia, user, amk, expected_status=409)
-    assert len(blocked) == 1 and blocked[0][0].endswith('?native_game_version=20')
+    assert len(blocked) == 1 and blocked[0][0].endswith('?native_game_version=21')
     _declare_merge_reader(client, headers, ib)
     frozen = emit_game(client, tmp_path, token, a, ia, user, amk, lose=True)
     assert frozen == blocked
@@ -289,6 +292,97 @@ def test_both_game_actions_survive_late_upload_and_lost_merge_receipt(cloud_clie
         for path, identity in devices:
             assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
             assert dict(projections(path)) == expected
+
+
+def test_game_merge_double_sale_keeps_independent_purchase_and_one_credit(cloud_client, tmp_path):
+    client, _, user, token, headers, a, ia, b, ib, amk, _ = _game_pair(cloud_client, tmp_path)
+    devices = [(a, ia), (b, ib)]
+    gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+    gamer.update(level=3, coins=100, items={'Парфюм': {'Paper Dove': 1}})
+    assert game(tmp_path, a, ia, user, 'init', source={'gamer': gamer}) is True
+    command(tmp_path, a, ia, user, 'begin', now=NOW)
+    emit_game(client, tmp_path, token, a, ia, user, amk)
+    for path, identity in devices:
+        _declare_merge_reader(client, headers, identity)
+        receive_mixed(client, tmp_path, token, path, identity, user, amk)
+    expected = dict(projections(a))
+    expected['account']['coins'] = '1571.000000'  # 100 + one sale (1500) - one purchase (29)
+    expected['account']['inventory'] = [dict(category='Зелья', item_id='Микро зелье здоровья', count=1)]
+
+    # B sells the same last bottle without pulling A's changes. A's purchase
+    # descends from the superseded sale and must still be counted exactly once.
+    actions = []
+    for path, identity in devices:
+        assert game(tmp_path, path, identity, user, 'inventory', category='Парфюм',
+                    item_id='Paper Dove', count=1, operation='sell')['ok']
+        actions.extend(emit_game(client, tmp_path, token, path, identity, user, amk))
+        if path == a:
+            assert game(tmp_path, a, ia, user, 'inventory', category='Зелья',
+                        item_id='Микро зелье здоровья', count=1, operation='buy')['ok']
+            actions.extend(emit_game(client, tmp_path, token, a, ia, user, amk))
+    first_sale, purchase, second_sale = [body['items'][0]['event']['event_id'] for _, body in actions]
+    for path, identity in devices:
+        assert 'conflict_preserved' in receive_mixed(client, tmp_path, token, path, identity, user, amk)
+    assert command(tmp_path, a, ia, user, 'reconcile', now=NOW) == {'queued': 1, 'pending': True, 'archived': 1}
+    (decision, url, body), = _game_requests(tmp_path, a, ia, user, amk)
+    assert decision['event']['version'] == 21 and url.endswith('?native_game_version=21')
+    assert decision['event']['action'] == dict(kind='merge', selected_event_id=second_sale)
+    assert set(decision['event']['header']['parents']) == {purchase, second_sale}
+    assert emit_game(client, tmp_path, token, a, ia, user, amk) == [(url, body)]
+    for path, identity in devices:
+        assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
+        assert command(tmp_path, path, identity, user, 'reconcile', now=NOW) == {'queued': 0, 'pending': False}
+        assert dict(projections(path)) == expected
+        command(tmp_path, path, identity, user, 'rebuild', owner_key='account')
+        assert dict(projections(path)) == expected
+        state = game(tmp_path, path, identity, user, 'state')['gamer']
+        assert state['coins'] == 1571 and not state['items'].get('Парфюм')
+        assert state['items']['Зелья'] == {'Микро зелье здоровья': 1}
+        with sqlite3.connect(path) as db:
+            assert db.execute('SELECT count(*) FROM cloud_game_snapshots WHERE event_id IN (?, ?, ?)',
+                              (first_sale, purchase, second_sale)).fetchone()[0] == 3
+            proof = db.execute('SELECT canonical_frame,nonce,ciphertext FROM cloud_game_apply_ledger WHERE event_id=?',
+                               (decision['event']['header']['event_id'],)).fetchall()
+            assert proof == [(bytes(decision['frame']), bytes(decision['nonce']), bytes(decision['ciphertext']))]
+
+
+def test_game_merge_independent_genesis_counts_starting_balance_once(cloud_client, tmp_path):
+    client, _, user, token, headers, a, ia, b, ib, amk, _ = _game_pair(cloud_client, tmp_path)
+    devices = [(a, ia), (b, ib)]
+    gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+    gamer.update(coins=1_000_000)
+    # Each device imported the same legacy save before learning about its peer.
+    roots = set()
+    for path, identity in devices:
+        _declare_merge_reader(client, headers, identity)
+        assert game(tmp_path, path, identity, user, 'init', source={'gamer': gamer}) is True
+        command(tmp_path, path, identity, user, 'begin', now=NOW)
+        for _, body in emit_game(client, tmp_path, token, path, identity, user, amk):
+            event = body['items'][0]['event']
+            if event['entity_type'] == 'account_game':
+                roots.add(event['event_id'])
+    assert len(roots) == 2
+    for path, identity in devices:
+        assert 'conflict_preserved' in receive_mixed(client, tmp_path, token, path, identity, user, amk)
+    # The project has its own independent genesis pair. Its decision stays v1.
+    decisions = set()
+    for _ in range(2):
+        assert command(tmp_path, a, ia, user, 'reconcile', now=NOW) == {'queued': 1, 'pending': True}
+        pending, = command(tmp_path, a, ia, user, 'pending', sealed=False)
+        event = pending['event']
+        decisions.add((event['header']['scope'], event['version'], event['action']['kind']))
+        if event['header']['scope'] == 'account':
+            assert set(event['header']['parents']) == roots
+        assert len(emit_game(client, tmp_path, token, a, ia, user, amk)) == 1
+        for path, identity in devices:
+            assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
+    assert decisions == {('project', 1, 'resolution'), ('account', 21, 'merge')}
+    for path, identity in devices:
+        assert command(tmp_path, path, identity, user, 'reconcile', now=NOW) == {'queued': 0, 'pending': False}
+        command(tmp_path, path, identity, user, 'rebuild', owner_key='account')
+        assert dict(projections(path))['account']['coins'] == '1000000.000000'
+        assert game(tmp_path, path, identity, user, 'state')['gamer']['coins'] == 1_000_000
+    assert projections(a) == projections(b)
 
 
 def test_game_merge_retains_global_loss_and_concurrent_purchase(cloud_client, tmp_path):

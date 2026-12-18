@@ -516,6 +516,15 @@ fn transition_with_source(
     transition_checked(e, parents, source, false)
 }
 
+fn completion_claim(source: &Value) -> Result<Value> {
+    let h = &source["header"];
+    let project = text(h, "project_id")?;
+    Ok(json!(match h["stage_id"].as_str() {
+        Some(stage) => format!("stage:{project}:{stage}"),
+        None => format!("project:{project}"),
+    }))
+}
+
 fn transition_checked(
     e: &Value,
     parents: &BTreeMap<String, Value>,
@@ -616,14 +625,7 @@ fn transition_checked(
                 } else {
                     // Keep the established compatibility marker. Canonical
                     // action identity is independently scoped by the tuple ID.
-                    let sh = &source["header"];
-                    let claim = json!(sh["stage_id"]
-                        .as_str()
-                        .map(|s| format!("stage:{}:{s}", sh["project_id"].as_str().unwrap()))
-                        .unwrap_or_else(|| format!(
-                            "project:{}",
-                            sh["project_id"].as_str().unwrap()
-                        )));
+                    let claim = completion_claim(source)?;
                     let claims = state["completion_claims"]
                         .as_array_mut()
                         .ok_or("invalid_game_payload")?;
@@ -985,10 +987,13 @@ fn verify_snapshot(db: &Connection, account: &str, tip: &str, value: &Value) -> 
 /// Iterative reconstruction verifies every parent owner and max-parent revision.
 /// Cached snapshots are evidence/read optimization only, never reconstruction authority.
 pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Result<Value> {
-    rebuild_verified(db, account, key, id, false)
+    rebuild_verified(db, account, key, id, None).map(|(value, _)| value)
 }
 
-fn rebuild_verified(db: &Connection, account: &str, key: &str, id: &str, verify_tips: bool) -> Result<Value> {
+fn rebuild_verified(
+    db: &Connection, account: &str, key: &str, id: &str, candidate: Option<&mut Value>,
+) -> Result<(Value, usize)> {
+    let verify_tips = candidate.is_some();
     let mut events = HashMap::new();
     let mut pending = vec![id.to_string()];
     let mut bytes = 0usize;
@@ -1000,7 +1005,10 @@ fn rebuild_verified(db: &Connection, account: &str, key: &str, id: &str, verify_
         if events.len() >= MAX_ANCESTRY {
             return Err("game_resource_limit".into());
         }
-        let e = event(db, account, &id)?;
+        let e = match candidate.as_deref() {
+            Some(proposal) if events.is_empty() => proposal.clone(),
+            _ => event(db, account, &id)?,
+        };
         let expected = root_account.get_or_insert_with(|| e["header"]["account_id"].clone());
         if owner(&e) != key || &e["header"]["account_id"] != expected || e["header"]["event_id"] != id {
             return Err("game_scope_mismatch".into());
@@ -1013,6 +1021,14 @@ fn rebuild_verified(db: &Connection, account: &str, key: &str, id: &str, verify_
         }
         pending.extend(ids(&e)?);
         events.insert(id, e);
+    }
+    if let Some(proposal) = candidate {
+        // Only a new, unsigned proposal may choose a different baseline.
+        // Received events always replay the exact recorded selection.
+        if proposal["version"] == 21 {
+            merge::prefer_existing_profile(proposal, &events)?;
+            events.insert(id.to_owned(), proposal.clone());
+        }
     }
     let mut order: Vec<_> = events.values().collect();
     order.sort_by_key(|e| e["header"]["revision"].as_u64());
@@ -1094,7 +1110,7 @@ fn rebuild_verified(db: &Connection, account: &str, key: &str, id: &str, verify_
         }
         states.insert(event_id.to_owned(), (state, size));
     }
-    states.remove(id).map(|(value, _)| value).ok_or("game_parent_unknown".into())
+    states.remove(id).map(|(value, _)| (value, plan.archived_count(id))).ok_or("game_parent_unknown".into())
 }
 /// Parent reachability prevents an old self echo from rewinding a local descendant.
 pub fn covers(
@@ -1481,7 +1497,7 @@ fn local_matches(db: &Connection, a: &str, e: &Value, current: &Value) -> Result
 // authenticated account projection can supply an automatic local candidate.
 enum LocalEvidence {
     Equivalent,
-    PortableAction(String),
+    PortableAction(String, merge::LocalChanges),
 }
 
 fn verified_local_action(
@@ -1582,6 +1598,7 @@ fn verified_local_evidence(
         .map_err(sql)?;
     let mut rows = statement.query([a]).map_err(sql)?;
     let mut latest = None;
+    let mut changes = merge::LocalChanges::default();
     let mut events = HashSet::new();
     let mut bytes = 0usize;
     while let Some(row) = rows.next().map_err(sql)? {
@@ -1616,24 +1633,18 @@ fn verified_local_evidence(
             if !verified_local_action(db, a, before, &after, &raw_at, &mut events)? {
                 return Ok(None);
             }
+            changes.record(&previous, &next)?;
             latest.get_or_insert(at);
         }
         if previous == base {
             return Ok(Some(match latest {
-                Some(at) => LocalEvidence::PortableAction(at),
+                Some(at) => LocalEvidence::PortableAction(at, changes),
                 None => LocalEvidence::Equivalent,
             }));
         }
         expected = previous;
     }
     Ok(None)
-}
-
-fn verified_local_change(db: &Connection, a: &str, current: &Value) -> Result<Option<String>> {
-    Ok(match verified_local_evidence(db, a, current)? {
-        Some(LocalEvidence::PortableAction(at)) => Some(at),
-        _ => None,
-    })
 }
 
 fn verified_local_equivalent(db: &Connection, a: &str, current: &Value) -> Result<bool> {
@@ -1674,10 +1685,13 @@ fn local_reward_decision(
         return Ok(false);
     };
     if e["action"]["kind"] == "adopt_local" {
+        let LocalEvidence::PortableAction(at, changes) = evidence else {
+            return Ok(false);
+        };
         return Ok(
-            matches!(evidence, LocalEvidence::PortableAction(at) if e["header"]["updated_at"] == at)
+            e["header"]["updated_at"] == at
                 && parents.len() == 1
-                && merge::rebase_local(db, a, current, &parents[0])? == e["action"]["base"],
+                && merge::rebase_local(db, a, current, &parents[0], &changes)?.0 == e["action"]["base"],
         );
     }
     // Older explicit v1 decisions keep their original meaning. An automatic
@@ -2102,7 +2116,7 @@ pub fn queue_resolution(
     e: &Value,
     expected_tips: &[String],
     expected_local: &Value,
-) -> Result<()> {
+) -> Result<usize> {
     codec::validate(e)?;
     let key = owner(e);
     let h = &e["header"];
@@ -2154,15 +2168,20 @@ pub fn queue_resolution(
     retain_decision(db, account, e, expected_tips, expected_local)
 }
 
-fn retain_decision(db: &Connection, account: &str, e: &Value, expected_tips: &[String], expected_local: &Value) -> Result<()> {
+fn retain_decision(db: &Connection, account: &str, e: &Value, expected_tips: &[String], expected_local: &Value) -> Result<usize> {
     let h = &e["header"];
     db.execute_batch("SAVEPOINT game_resolution").map_err(sql)?;
     let result = (|| {
-        preserve(db, account, e, "unsealed")?;
-        if e["action"]["kind"] == "merge" {
+        let archived = if e["action"]["kind"] == "merge" {
             // Validate the combined result before anything can leave the outbox.
-            rebuild_verified(db, account, "account", text(h, "event_id")?, true)?;
-        }
+            let mut proposal = e.clone();
+            let (_, count) = rebuild_verified(db, account, "account", text(h, "event_id")?, Some(&mut proposal))?;
+            preserve(db, account, &proposal, "unsealed")?;
+            count
+        } else {
+            preserve(db, account, e, "unsealed")?;
+            0
+        };
         db.execute(
             "INSERT INTO cloud_game_decisions VALUES(?1,?2,?3,?4,?5)",
             params![
@@ -2174,7 +2193,7 @@ fn retain_decision(db: &Connection, account: &str, e: &Value, expected_tips: &[S
             ],
         )
         .map_err(sql)?;
-        Ok(())
+        Ok(archived)
     })();
     if result.is_err() {
         db.execute_batch("ROLLBACK TO game_resolution")
@@ -2986,6 +3005,90 @@ mod tests {
         peer["header"]["parents"] = json!([metadata::new_event_id().unwrap()]);
         assert!(!same_observed_loss(&frame, &peer, Some(device)));
     }
+    #[test]
+    fn game_merge_new_device_reward_keeps_the_existing_profile() {
+        let (db, path) = setup();
+        let (mut original, _, original_id) = loss_fixture();
+        original["action"]["base"]["coins"] = json!("1000000.000000");
+        let mut blank = original.clone();
+        let blank_id = metadata::new_event_id().unwrap();
+        blank["header"]["event_id"] = json!(blank_id);
+        blank["header"]["entity_id"] = json!(format!("game:{blank_id}"));
+        let defaults = json!({"gamer":crate::game_projection::defaults()});
+        blank["action"]["base"] = crate::game_projection::account_base(&defaults).unwrap();
+        let (writing, mut credit) = pair();
+        credit["header"]["parents"] = json!([blank_id]);
+        let credited = text(&credit["header"], "event_id").unwrap();
+        let mut tips = vec![original_id.clone(), credited.to_owned()];
+        tips.sort();
+        let mut join = branch(
+            &original, &tips, 3,
+            json!({"kind":"merge","selected_event_id":credited}),
+        );
+        join["version"] = json!(21);
+        let mut events = HashMap::new();
+        for event in [&original, &blank, &writing, &credit] {
+            preserve(&db, ACCOUNT, event, "waiting").unwrap();
+            events.insert(text(&event["header"], "event_id").unwrap().into(), event.clone());
+        }
+        merge::prefer_existing_profile(&mut join, &events).unwrap();
+        assert_eq!(join["action"]["selected_event_id"], original_id);
+        preserve(&db, ACCOUNT, &join, "waiting").unwrap();
+        let id = text(&join["header"], "event_id").unwrap();
+        let account = rebuild_chain(&db, ACCOUNT, "account", id).unwrap();
+        let earned = amount(&credit["action"]["reward"]["coins"]).unwrap();
+        assert!(earned > 0);
+        assert_eq!(amount(&account["coins"]).unwrap(), 1_000_000_000_000 + earned);
+        assert_eq!(account["global_streak"], original["action"]["base"]["global_streak"]);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_merge_restock_cannot_revive_an_archived_sale() {
+        let (db, path) = setup();
+        let (mut g, _, gid) = loss_fixture();
+        g["action"]["base"]["coins"] = json!("100.000000");
+        g["action"]["base"]["inventory"] =
+            json!([{"category":"Предметы","item_id":"Заморозка","count":1}]);
+        let trade = |coins: &str, count: u64| {
+            let mut base = g["action"]["base"].clone();
+            base["coins"] = json!(coins);
+            if count == 0 {
+                base["inventory"] = json!([]);
+            } else {
+                base["inventory"][0]["count"] = json!(count);
+            }
+            branch(&g, std::slice::from_ref(&gid), 2, json!({"kind":"adopt_local","base":base}))
+        };
+        let join = |selected: &Value, other: &Value, revision| {
+            let chosen = text(&selected["header"], "event_id").unwrap();
+            let mut ids = vec![chosen.to_owned(), text(&other["header"], "event_id").unwrap().to_owned()];
+            ids.sort();
+            let mut event = branch(&g, &ids, revision, json!({"kind":"merge","selected_event_id":chosen}));
+            event["version"] = json!(21);
+            event
+        };
+        let first = trade("120.000000", 0);
+        let second = trade("130.000000", 0);
+        let restock = trade("80.000000", 2);
+        let combined = join(&first, &second, 3);
+        let later = join(&restock, &combined, 4);
+        for e in [&g, &first, &second, &restock, &combined, &later] {
+            preserve(&db, ACCOUNT, e, "waiting").unwrap();
+        }
+        let replay = |e: &Value| {
+            rebuild_chain(&db, ACCOUNT, "account", text(&e["header"], "event_id").unwrap()).unwrap()
+        };
+        assert_eq!(replay(&combined)["coins"], "120.000000");
+        assert_eq!(replay(&later), g["action"]["base"]);
+        let mut invalid = later;
+        invalid["action"]["selected_event_id"] = json!(gid);
+        assert!(codec::validate(&invalid).is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn game_merge_unrelated_roots_leave_both_tips_and_no_outgoing_decision() {
         let (db, path) = setup();

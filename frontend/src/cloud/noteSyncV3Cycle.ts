@@ -295,7 +295,7 @@ export class NoteSyncV3Cycle {
     const reconcile = async (
       family: string, name: string,
       applied: { conflicts: number; hasRemainingWork: boolean; blocked: readonly string[] } | undefined,
-      decide: () => Promise<{ queued: number; pending: boolean }>,
+      decide: () => Promise<{ queued: number; pending: boolean; archived?: number }>,
     ) => {
       if (!applied?.conflicts && !(this.workFamilies && receive(family + '_conflict'))) return
       if (pulled.at(-1)?.has_more !== false || errors.length || applied?.hasRemainingWork || applied?.blocked.length) {
@@ -308,6 +308,7 @@ export class NoteSyncV3Cycle {
         diagnostics.record('sync', 'conflict_resolution', 'apply_result', undefined, {
           target_type: 'v3_' + name, conflicts: applied?.conflicts ?? 0, count: decision.queued,
           pending: Number(decision.pending),
+          ...(decision.archived ? { archived: decision.archived } : {}),
         }, decision.pending && !decision.queued ? 'warning' : 'info')
         queuedResolutions += decision.queued
         hasRemainingWork ||= decision.pending || decision.queued > 0

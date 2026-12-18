@@ -489,7 +489,7 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
-        || (e["version"] == 20 && !project && e["action"]["kind"] == "merge" && h["rule"] == "native-game-v1")
+        || (matches!(e["version"].as_u64(), Some(20 | 21)) && !project && e["action"]["kind"] == "merge" && h["rule"] == "native-game-v1")
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
         || ((e["version"] == 15 || e["version"] == 16 || e["version"] == 18) && !project && matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local")))
         || (e["version"] == 14 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
@@ -569,7 +569,7 @@ pub fn validate(e: &Value) -> Result<()> {
     let genesis = kind == "genesis";
     let adoption = kind == "adopt_local";
     let merge = kind == "merge";
-    if merge && (e["version"] != 20 || parents.len() < 2) {
+    if merge && (!matches!(e["version"].as_u64(), Some(20 | 21)) || parents.len() < 2) {
         return bad();
     }
     let resolution = kind == "resolution" || merge;

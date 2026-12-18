@@ -1,6 +1,7 @@
-//! Account merge v20. Replay each event against its own parents first. Only
+//! Replay each event against its own parents first. Only
 //! effects outside the selected history participate in the second pass.
-//! This module never queries SQLite or trusts a cached balance.
+//! V20 rejects ambiguous effects. V21 keeps them in the authenticated history
+//! but excludes them from the projection, including during later merges.
 use super::*;
 
 const CONFLICT: &str = "game_noncommutative_conflict";
@@ -12,12 +13,87 @@ pub(super) struct Plan {
     missing: HashMap<String, Vec<String>>,
     needed: HashSet<String>,
     effects: HashMap<String, Effect>,
+    // Only the decisions made at each individual join are retained. The
+    // normal linear path never builds any of these maps.
+    archived: HashMap<String, HashSet<String>>,
     bytes: usize,
 }
 
 enum Effect {
     Reward(Value),
     Change(Delta),
+    Incompatible,
+}
+
+// Web and Desktop use slightly different default representations. Compare
+// all portable fields, so a zero balance with real progress is not "empty".
+fn empty_profile(base: &Value) -> Result<bool> {
+    let mut defaults =
+        crate::game_projection::account_base(&json!({"gamer":crate::game_projection::defaults()}))?;
+    if *base == defaults {
+        return Ok(true);
+    }
+    defaults["creative_event_pending"] = json!("none");
+    defaults["global_streak"]["enabled"] = json!(true);
+    Ok(*base == defaults)
+}
+
+// A new device can earn its first reward before it learns about the
+// imported save. Keep the import as the baseline and add the reward to it.
+// The full graph is already in memory for verification. A common origin
+// needs no extra traversal, and no path issues additional database reads.
+pub(super) fn prefer_existing_profile(
+    proposal: &mut Value,
+    events: &HashMap<String, Value>,
+) -> Result<()> {
+    let roots = events.values().filter(|e| e["action"]["kind"] == "genesis");
+    if roots.take(2).count() < 2 {
+        return Ok(());
+    }
+    let selected = text(&proposal["action"], "selected_event_id")?;
+    let mut populated = HashMap::new();
+    let mut best = None;
+    for tip in ids(proposal)? {
+        let mut path = vec![];
+        let mut id = tip.as_str();
+        let mut last_action = None;
+        let imported = loop {
+            let node = events.get(id).ok_or("game_parent_unknown")?;
+            let kind = text(&node["action"], "kind")?;
+            let wrapped = matches!(kind, "merge" | "resolution");
+            if !wrapped {
+                last_action.get_or_insert(text(&node["header"], "updated_at")?);
+            }
+            if let Some(&known) = populated.get(id) {
+                break known;
+            }
+            if path.len() >= events.len() {
+                return Err("game_parent_unknown".into());
+            }
+            path.push(id.to_owned());
+            let parents = node["header"]["parents"].as_array().ok_or(INVALID)?;
+            if wrapped {
+                id = text(&node["action"], "selected_event_id")?;
+            } else if parents.len() == 1 {
+                id = parents[0].as_str().ok_or(INVALID)?;
+            } else {
+                break !empty_profile(&node["action"]["base"])?;
+            }
+        };
+        for id in path {
+            populated.insert(id, imported);
+        }
+        if imported {
+            if tip == selected {
+                return Ok(());
+            }
+            best = best.max(Some((last_action, tip)));
+        }
+    }
+    if let Some((_, tip)) = best {
+        proposal["action"]["selected_event_id"] = json!(tip);
+    }
+    Ok(())
 }
 
 // A legacy resolution continues only the selected branch. A multi-tip
@@ -77,14 +153,22 @@ impl Plan {
             if flags == OTHER {
                 outstanding -= 1;
                 if parents.is_empty() {
-                    return Err(CONFLICT.into());
+                    // Independent starting balances may overlap. Only count
+                    // the selected baseline and replay attributable actions.
+                    if e["version"] != 21 {
+                        return Err(CONFLICT.into());
+                    }
+                    continue;
                 }
-                if !matches!(kind, "merge" | "resolution") {
+                let marker = kind == "merge" && node["version"] == 21;
+                if marker || !matches!(kind, "merge" | "resolution") {
                     self.bytes += id.len();
                     if self.bytes > MAX_HISTORY_BYTES {
                         return Err(LIMIT.into());
                     }
-                    self.needed.insert(id.clone());
+                    if !marker {
+                        self.needed.insert(id.clone());
+                    }
                     missing.push(id);
                 }
             }
@@ -110,6 +194,10 @@ impl Plan {
         Ok(())
     }
 
+    pub(super) fn archived_count(&self, id: &str) -> usize {
+        self.archived.get(id).map_or(0, HashSet::len)
+    }
+
     pub(super) fn needed(&self, id: &str) -> bool {
         self.needed.contains(id)
     }
@@ -126,7 +214,11 @@ impl Plan {
             Effect::Reward(source)
         } else {
             let before = parents.values().next().ok_or("game_parent_unknown")?;
-            Effect::Change(Delta::between(before, state, &mut self.bytes)?)
+            match Delta::between(before, state, &mut self.bytes) {
+                Ok(delta) => Effect::Change(delta),
+                Err(code) if code == CONFLICT => Effect::Incompatible,
+                Err(code) => return Err(code),
+            }
         };
         if self.bytes > MAX_HISTORY_BYTES {
             return Err(LIMIT.into());
@@ -136,31 +228,69 @@ impl Plan {
     }
 
     pub(super) fn combine(
-        &self,
+        &mut self,
         e: &Value,
         parents: &BTreeMap<String, Value>,
         events: &HashMap<String, Value>,
     ) -> Result<Value> {
         let selected = text(&e["action"], "selected_event_id")?;
         let mut state = parents.get(selected).ok_or("game_parent_unknown")?.clone();
-        for id in &self.missing[text(&e["header"], "event_id")?] {
+        let decision = text(&e["header"], "event_id")?;
+        let reconcile = e["version"] == 21;
+        let missing = &self.missing[decision];
+        let mut archived = HashSet::new();
+        // An item acquired later cannot make an earlier duplicate sale valid.
+        // Only consult the joins on paths outside the selected history.
+        let excluded: HashSet<_> = missing
+            .iter()
+            .filter_map(|id| self.archived.get(id))
+            .flatten()
+            .collect();
+        for id in missing {
             let node = &events[id];
-            match self.effects.get(id).ok_or("game_parent_unknown")? {
+            if node["action"]["kind"] == "merge" || excluded.contains(id) {
+                continue;
+            }
+            let result = match self.effects.get(id).ok_or("game_parent_unknown")? {
                 Effect::Reward(source) => {
-                    // Apply the original reward once. Level, challenge and
-                    // session thresholds depend on the *combined* state.
-                    let parent = node["header"]["parents"][0].as_str().ok_or(INVALID)?;
-                    state = transition_checked(
-                        node,
-                        &BTreeMap::from([(parent.into(), state)]),
-                        Some(source),
-                        true,
-                    )?;
+                    let duplicate = source["action"]["kind"] == "completion"
+                        && state["completion_claims"]
+                            .as_array()
+                            .ok_or(INVALID)?
+                            .contains(&completion_claim(source)?);
+                    if duplicate && reconcile {
+                        Err(CONFLICT.to_owned())
+                    } else {
+                        // Apply the original reward once. Level, challenge and
+                        // session thresholds depend on the *combined* state.
+                        let parent = node["header"]["parents"][0].as_str().ok_or(INVALID)?;
+                        state = transition_checked(
+                            node,
+                            &BTreeMap::from([(parent.into(), state)]),
+                            Some(source),
+                            true,
+                        )?;
+                        Ok(())
+                    }
                 }
-                Effect::Change(delta) => delta.apply(&mut state, text(&node["action"], "kind")?)?,
+                Effect::Incompatible => Err(CONFLICT.to_owned()),
+                Effect::Change(delta) => {
+                    delta.apply(&mut state, text(&node["action"], "kind")?, reconcile)
+                }
+            };
+            if let Err(code) = result {
+                // Invalid input, missing proof and resource limits always
+                // abort. Only a verified, competing effect can be excluded.
+                if !reconcile || code != CONFLICT {
+                    return Err(code);
+                }
+                archived.insert(id.clone());
             }
         }
         codec::validate_projection(&state)?;
+        if !archived.is_empty() {
+            self.archived.insert(decision.to_owned(), archived);
+        }
         Ok(state)
     }
 }
@@ -190,6 +320,62 @@ fn items(v: &Value, out: &mut BTreeMap<Item, i64>, sign: i64) -> Result<()> {
         *out.entry(item).or_default() += sign * count(&row["count"])?;
     }
     Ok(())
+}
+
+// Loan payments and deposit transactions are independent. Settlement and
+// its receipt, on the other hand, must always move together.
+fn combine_bank(
+    current: Option<&Value>,
+    before: Option<&Value>,
+    after: Option<&Value>,
+) -> Result<Value> {
+    let empty = json!({"credit":null,"deposit":null,"history":[]});
+    let (current, before, after) = (
+        current.unwrap_or(&empty),
+        before.unwrap_or(&empty),
+        after.unwrap_or(&empty),
+    );
+    let mut result = current.clone();
+    for fields in [&["credit"][..], &["deposit", "history"][..]] {
+        if fields.iter().all(|key| before[*key] == after[*key]) {
+            continue;
+        }
+        if fields.iter().any(|key| current[*key] != before[*key]) {
+            return Err(CONFLICT.into());
+        }
+        for key in fields {
+            result[*key] = after[*key].clone();
+        }
+    }
+    Ok(if result == empty { Value::Null } else { result })
+}
+
+#[test]
+fn game_merge_bank_keeps_a_loan_and_a_deposit_but_never_pays_twice() {
+    let loan = json!({"credit":{"opened":"2026-12-01T10:00:00Z","principal":500,"days":3,"paid":0},
+        "deposit":null,"history":[]});
+    let deposit = json!({"credit":null,"deposit":{"opened":"2026-12-02T10:00:00Z",
+        "principal":700,"days":3,"withdraw":false},"history":[]});
+    let both = combine_bank(Some(&loan), None, Some(&deposit)).unwrap();
+    crate::game_bank::validate(&both).unwrap();
+    assert_eq!(both["credit"], loan["credit"]);
+    assert_eq!(both["deposit"], deposit["deposit"]);
+    assert_eq!(
+        combine_bank(Some(&deposit), None, Some(&loan)).unwrap(),
+        both
+    );
+    assert_eq!(
+        combine_bank(Some(&both), Some(&deposit), None).unwrap(),
+        loan
+    );
+    assert_eq!(
+        combine_bank(Some(&loan), Some(&deposit), None).unwrap_err(),
+        CONFLICT
+    );
+    assert_eq!(
+        combine_bank(Some(&loan), None, Some(&loan)).unwrap_err(),
+        CONFLICT
+    );
 }
 
 impl Delta {
@@ -270,15 +456,116 @@ impl Delta {
         Ok(delta)
     }
 
-    fn apply(&self, state: &mut Value, kind: &str) -> Result<()> {
-        if !self.claims.is_empty() {
-            let claims = state["completion_claims"].as_array_mut().ok_or(INVALID)?;
-            if self.claims.iter().any(|id| claims.iter().any(|c| c == id)) {
-                if self.claims.len() == 1 {
-                    return Ok(());
-                }
+    fn apply(&self, state: &mut Value, kind: &str, reconcile: bool) -> Result<()> {
+        // Preflight every competing effect before mutating anything. A second
+        // sale cannot credit money, lose an item or partially change a claim.
+        let claims = state["completion_claims"].as_array().ok_or(INVALID)?;
+        if self.claims.iter().any(|id| claims.iter().any(|c| c == id)) {
+            if !reconcile && self.claims.len() == 1 {
+                return Ok(());
+            }
+            return Err(CONFLICT.into());
+        }
+        let mut bank = None;
+        for (key, before, after) in &self.fields {
+            if state.get(key) == before.as_ref() {
+                continue;
+            }
+            if reconcile && kind == "bank" && key == "bank" {
+                bank = Some(combine_bank(
+                    state.get(key),
+                    before.as_ref(),
+                    after.as_ref(),
+                )?);
+                continue;
+            }
+            let prefer_selected = matches!(
+                key.as_str(),
+                "productive_actions" | "creative_event_pending" | "global_streak" | "writing_bonus"
+            );
+            let streak = key == "global_streak" && matches!(kind, "global_streak" | "freeze");
+            if reconcile && streak
+                || !prefer_selected && (reconcile || state.get(key) != after.as_ref())
+            {
                 return Err(CONFLICT.into());
             }
+        }
+        if reconcile {
+            // Each branch was valid in isolation, but a patch can cross a
+            // constraint between two independently changed profile fields.
+            let projected = |key: &str| {
+                self.fields
+                    .iter()
+                    .find(|(k, _, _)| k == key)
+                    .map_or_else(|| state.get(key), |(_, _, after)| after.as_ref())
+                    .unwrap_or(&Value::Null)
+            };
+            let legacy = projected("legacy");
+            let savings = &legacy["savings"];
+            if !bank.as_ref().unwrap_or_else(|| projected("bank")).is_null()
+                && !savings.is_null()
+                && savings.get("closed").is_none()
+                || projected("active_quests")
+                    .as_object()
+                    .is_some_and(|quests| {
+                        quests
+                            .keys()
+                            .any(|key| legacy["completed"].get(key).is_some())
+                    })
+                || projected("equipment")["ink"].as_u64().unwrap_or(0) > 0
+                    && projected("sessions")["spark"] != true
+            {
+                return Err(CONFLICT.into());
+            }
+            if count(&state["available_skill_points"])? + self.points < 0
+                || amount(&state["experience"])? + self.amounts[1] < 0
+            {
+                return Err(CONFLICT.into());
+            }
+            for (i, key) in SKILLS.iter().enumerate() {
+                if count(&state["skills"][key])? + self.skills[i] < 0 {
+                    return Err(CONFLICT.into());
+                }
+            }
+        }
+        let stock = if !self.inventory.is_empty() {
+            let mut stock = self.inventory.clone();
+            items(state, &mut stock, 1)?;
+            if stock.values().any(|n| *n < 0) {
+                return Err(CONFLICT.into());
+            }
+            Some(stock)
+        } else {
+            None
+        };
+
+        if let Some(value) = bank {
+            if value.is_null() {
+                state.as_object_mut().ok_or(INVALID)?.remove("bank");
+            } else {
+                state["bank"] = value;
+            }
+        }
+        if let Some(stock) = stock {
+            let mut inventory = Vec::new();
+            for ((category, item), n) in stock {
+                if n > 0 {
+                    inventory.push(json!({"category":category,"item_id":item,"count":n}));
+                }
+            }
+            inventory.sort_by_cached_key(|row| {
+                format!(
+                    "{}\0{}",
+                    row["category"].as_str().unwrap(),
+                    row["item_id"].as_str().unwrap()
+                )
+                .encode_utf16()
+                .collect::<Vec<_>>()
+            });
+            state["inventory"] = Value::Array(inventory);
+        }
+        if !self.claims.is_empty() {
+            let claims = state["completion_claims"].as_array_mut().ok_or(INVALID)?;
             claims.extend(self.claims.iter().map(|s| json!(s)));
             claims.sort_by(|a, b| {
                 a.as_str()
@@ -294,40 +581,7 @@ impl Delta {
                 } else {
                     state.as_object_mut().ok_or(INVALID)?.remove(key);
                 }
-            } else if state.get(key) != after.as_ref()
-                && !matches!(
-                    key.as_str(),
-                    "productive_actions"
-                        | "creative_event_pending"
-                        | "global_streak"
-                        | "writing_bonus"
-                )
-            {
-                return Err(CONFLICT.into());
             }
-        }
-        if !self.inventory.is_empty() {
-            let mut stock = self.inventory.clone();
-            items(state, &mut stock, 1)?;
-            let mut inventory = Vec::new();
-            for ((category, item), n) in stock {
-                if n < 0 {
-                    return Err(CONFLICT.into());
-                }
-                if n > 0 {
-                    inventory.push(json!({"category":category,"item_id":item,"count":n}));
-                }
-            }
-            inventory.sort_by_cached_key(|row| {
-                format!(
-                    "{}\0{}",
-                    row["category"].as_str().unwrap(),
-                    row["item_id"].as_str().unwrap()
-                )
-                .encode_utf16()
-                .collect::<Vec<_>>()
-            });
-            state["inventory"] = Value::Array(inventory);
         }
         for (i, key) in SKILLS.iter().enumerate() {
             state["skills"][key] = json!(count(&state["skills"][key])? + self.skills[i]);
@@ -350,6 +604,53 @@ impl Delta {
     }
 }
 
+// Retain sparse changes while the evidence cursor is already open. Never
+// store a second copy of the local snapshots or query the ledger per edit.
+#[derive(Default)]
+pub(super) struct LocalChanges {
+    steps: Vec<([u8; 32], Delta)>,
+    bytes: usize,
+}
+
+impl LocalChanges {
+    pub(super) fn record(&mut self, before: &Value, after: &Value) -> Result<()> {
+        let delta = Delta::between(before, after, &mut self.bytes)?;
+        if self.bytes > MAX_HISTORY_BYTES {
+            return Err(LIMIT.into());
+        }
+        self.steps
+            .push((Sha256::digest(canonical(after)).into(), delta));
+        Ok(())
+    }
+
+    fn replay(&self, remote: &mut Value, frozen: Option<&Value>) -> Result<usize> {
+        let mut archived = 0;
+        let mut steps = self.steps.as_slice();
+        if let Some(base) = frozen {
+            let digest: [u8; 32] = Sha256::digest(canonical(base)).into();
+            let end = steps
+                .iter()
+                .position(|(hash, _)| hash == &digest)
+                .ok_or("game_exact_replay_mismatch")?;
+            steps = &steps[..end];
+        }
+        for (_, delta) in steps.iter().rev() {
+            // The evidence verifier admits only trades and writing rewards.
+            // Discard the whole sale if its stock was already consumed.
+            if delta.inventory.values().any(|n| *n < 0) {
+                let mut stock = delta.inventory.clone();
+                items(remote, &mut stock, 1)?;
+                if stock.values().any(|n| *n < 0) {
+                    archived += 1;
+                    continue;
+                }
+            }
+            delta.apply(remote, "adopt_local", true)?;
+        }
+        Ok(archived)
+    }
+}
+
 // Called only after verified_local_evidence reproduced all outstanding edits.
 // The echo must reproduce exactly the same base against the same parent.
 pub(super) fn rebase_local(
@@ -357,14 +658,15 @@ pub(super) fn rebase_local(
     account: &str,
     current: &Value,
     parent: &str,
-) -> Result<Value> {
+    changes: &LocalChanges,
+) -> Result<(Value, usize)> {
     let portable = crate::game_projection::account_base(current)?;
     let (head, raw): (String, String) = db.query_row(
         "SELECT head_event_id,snapshot_json FROM cloud_game_projection WHERE account_id=?1 AND owner_key='account'",
         [account], |r| Ok((r.get(0)?, r.get(1)?))
     ).map_err(sql)?;
     if head == parent {
-        return Ok(portable);
+        return Ok((portable, 0));
     }
     // A previous upload can be in the confirmed history even though its
     // echo lost the local compare-and-swap to the next edit. Subtract the
@@ -379,6 +681,7 @@ pub(super) fn rebase_local(
          ORDER BY e.server_sequence DESC LIMIT 1",
         params![account, head, raw], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
     ).optional().map_err(sql)?;
+    let has_echo = echoed.is_some();
     let (anchor, base) = if let Some((id, payload, sequence)) = echoed {
         if !ack_proven(db, account, sequence).map_err(sql)? {
             return Err("game_exact_replay_mismatch".into());
@@ -396,15 +699,10 @@ pub(super) fn rebase_local(
     }
     let mut remote = rebuild_chain(db, account, "account", parent)?;
     if remote == base {
-        return Ok(portable);
+        return Ok((portable, 0));
     }
-    let mut bytes = 0;
-    let delta = Delta::between(&base, &portable, &mut bytes)?;
-    if bytes > MAX_HISTORY_BYTES {
-        return Err(LIMIT.into());
-    }
-    delta.apply(&mut remote, "adopt_local")?;
-    Ok(remote)
+    let archived = changes.replay(&mut remote, has_echo.then_some(&base))?;
+    Ok((remote, archived))
 }
 
 // A loss received on a fork did not materialize until this merge. Build the

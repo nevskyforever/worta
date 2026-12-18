@@ -84,7 +84,7 @@ export type AccountGameAction =
   | { kind: 'resolution'; selected_event_id: string }
   | { kind: 'merge'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -325,7 +325,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14 || e.version === 15 || e.version === 16 || e.version === 18 || e.version === 19) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
-    e.version === 20 && (e.action as Record<string, unknown>)?.kind === 'merge'
+    (e.version === 20 || e.version === 21) && (e.action as Record<string, unknown>)?.kind === 'merge'
     || e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
     || (e.version === 4 || e.version === 15 || e.version === 16 || e.version === 17) && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
@@ -352,7 +352,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   if (genesis ? h.parents.length !== 0 || h.revision !== 1 : !h.parents.length || Number(h.revision) < 2) fail()
   if ((genesis || adoption) !== (h.rule === 'legacy-game-v1')) fail()
   if (resolution || a.kind === 'merge') {
-    if (a.kind === 'merge' && (e.version !== 20 || h.parents.length < 2)) fail()
+    if (a.kind === 'merge' && ((e.version !== 20 && e.version !== 21) || h.parents.length < 2)) fail()
     exact(a, ['kind', 'selected_event_id'])
     if (!uuid(a.selected_event_id) || !h.parents.includes(a.selected_event_id)) fail()
     return
