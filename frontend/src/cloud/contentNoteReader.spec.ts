@@ -42,7 +42,7 @@ describe('production C18 Note reader with unchanged C11 crypto',()=>{
   for(const change of ['project','entity','cipher']){
    const {reader,repo}=await setup(),row=await received()
    if(change==='project')row.project_id='foreign';if(change==='entity')row.entity_id='foreign'
-   if(change==='cipher')row.envelope.ciphertext=row.envelope.ciphertext.slice(0,-2)+'AA'
+   if(change==='cipher')row.envelope.ciphertext=(row.envelope.ciphertext[0]==='A'?'B':'A')+row.envelope.ciphertext.slice(1)
    repo.received.mockResolvedValueOnce([row]);expect((await reader.readOnce('a',DEVICE)).blocked).toEqual(['decrypt_failed'])
    expect(repo.apply).not.toHaveBeenCalled();expect(repo.block).toHaveBeenCalledTimes(1)
   }

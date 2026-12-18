@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -10,11 +11,25 @@ import game
 import game_data
 from nfprogress.core.errors import ConflictError, NotFoundError, ValidationError
 from nfprogress.core.services.game import GameService
+from nfprogress.core.sqlite import ownership
 from nfprogress.core.storage import PickleRepository
 
 
 @pytest.fixture
-def game_context(tmp_path):
+def game_context(tmp_path, monkeypatch):
+    # Serializing the shop and bank reads settings hundreds of times. Reuse
+    # only this profile's ownership connection, keeping every SQL lookup live.
+    open_database = ownership.open_database
+    root = tmp_path.resolve()
+    with closing(open_database(root)) as connection:
+        def open_ownership_database(data_root):
+            return connection if data_root == root else open_database(data_root)
+
+        monkeypatch.setattr(ownership, 'open_database', open_ownership_database)
+        yield _game_context(tmp_path)
+
+
+def _game_context(tmp_path):
     repository = PickleRepository(tmp_path)
     project = engine.Project(name='Роман', goal=1000, total_symbols=250)
     stage = engine.Stage(

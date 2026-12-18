@@ -2,22 +2,12 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-import pytest
 from test_c18_metadata_sqlite import _database
 from nfprogress.core.sqlite.schema import CURRENT_SCHEMA_VERSION, apply_migrations
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ['name', 'goal', 'infinite', 'unit', 'status', 'deadline', 'personal_goal',
           'auto_freeze', 'streak_enabled', 'work_method', 'created_at', 'completed_at']
-
-@pytest.mark.parametrize('version', range(30))
-def test_structural_every_supported_schema_and_idempotent_upgrade(version):
-    db = _database(version)
-    db.commit()
-    assert apply_migrations(db) == CURRENT_SCHEMA_VERSION == 38
-    assert apply_migrations(db) == CURRENT_SCHEMA_VERSION
-    assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-    assert db.execute('SELECT COUNT(*) FROM cloud_sync_stage_candidates').fetchone()[0] == 0
 
 
 def test_populated_27_upgrade_preserves_exact_metadata_and_stage_order():

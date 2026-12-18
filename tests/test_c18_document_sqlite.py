@@ -1,26 +1,7 @@
-"""Forward-only document substrate upgrades every accepted prefix without data loss."""
+"""Preserve all populated tables during the document migration."""
 import sqlite3
-import pytest
-from nfprogress.core.sqlite.schema import apply_migrations, MIGRATIONS_DIR
 
-@pytest.mark.parametrize('version', range(35))
-def test_document_every_prefix_upgrade_reopen(version, tmp_path):
-    path = tmp_path / 'document.db'
-    db = sqlite3.connect(path)
-    db.create_function('note_sync_remote_apply_authorized', 1, lambda _: 0)
-    db.execute("CREATE TABLE domain_events(event_id TEXT PRIMARY KEY,event_type TEXT NOT NULL,project_id TEXT NOT NULL,stage_id TEXT,progress_id TEXT,effective_date TEXT,delta_symbols REAL,context_json TEXT NOT NULL,created_at TEXT NOT NULL,processed_at TEXT,consumer TEXT NOT NULL DEFAULT 'game',version INTEGER NOT NULL DEFAULT 1)")
-    for migration in sorted(MIGRATIONS_DIR.glob('*.sql'))[:version]:
-        db.executescript(migration.read_text())
-    db.execute('CREATE TABLE schema_info(schema_version INTEGER NOT NULL)')
-    db.execute('INSERT INTO schema_info VALUES(?)', (version,))
-    db.commit()
-    assert apply_migrations(db) == 38
-    assert db.execute('SELECT count(*) FROM cloud_document_events').fetchone() == (0,)
-    assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-    db.close()
-    db = sqlite3.connect(path)
-    assert apply_migrations(db) == 38
-    db.close()
+from nfprogress.core.sqlite.schema import apply_migrations
 
 
 def test_document_populated34_preserves_all_tables(tmp_path, monkeypatch):

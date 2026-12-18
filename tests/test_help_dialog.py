@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import QApplication, QMainWindow, QMenu
+from PySide6.QtWidgets import QMainWindow, QMenu
 
 from UI_fiiles.main_window import Ui_main_window
 from help_content import HELP_SECTIONS, render_help_content
@@ -18,9 +18,6 @@ from macos_help_search import (
     ranked_help_search_items,
 )
 from main_UI import HelpDialog, MainWindow
-
-
-APP = QApplication.instance() or QApplication([])
 
 
 def flatten_sections(sections):
@@ -76,7 +73,7 @@ def test_project_notes_help_preserves_the_canonical_system_tag():
         assert rendered.count('#карта') == 4
 
 
-def test_help_action_is_in_menu_bar_with_required_shortcut():
+def test_help_action_is_in_menu_bar_with_required_shortcut(qt_application):
     window = QMainWindow()
     ui = Ui_main_window()
     ui.setupUi(window)
@@ -91,7 +88,7 @@ def test_help_action_is_in_menu_bar_with_required_shortcut():
     assert ui.help_action.shortcutContext() == Qt.ShortcutContext.ApplicationShortcut
 
 
-def test_help_dialog_builds_navigation_and_initial_content():
+def test_help_dialog_builds_navigation_and_initial_content(qt_application):
     dialog = HelpDialog()
 
     assert dialog.help_tree.topLevelItemCount() == len(HELP_SECTIONS)
@@ -102,8 +99,8 @@ def test_help_dialog_builds_navigation_and_initial_content():
     assert "nfprogress" in dialog.help_content.toPlainText()
 
 
-def test_help_dialog_searches_titles_and_article_text():
-    set_language(APP, "ru")
+def test_help_dialog_searches_titles_and_article_text(qt_application):
+    set_language(qt_application, "ru")
     dialog = HelpDialog()
 
     dialog.help_search.setText("банк")
@@ -131,8 +128,8 @@ def test_help_dialog_searches_titles_and_article_text():
     ) == "bank"
 
 
-def test_help_topic_menu_and_system_index_include_every_section():
-    set_language(APP, "ru")
+def test_help_topic_menu_and_system_index_include_every_section(qt_application):
+    set_language(qt_application, "ru")
     opened_sections = []
     owner = SimpleNamespace(
         help_topics_menu=QMenu(),
@@ -163,7 +160,7 @@ def test_help_topic_menu_and_system_index_include_every_section():
     assert opened_sections == ["bank"]
 
 
-def test_macos_help_search_handler_registers_when_available():
+def test_macos_help_search_handler_registers_when_available(qt_application):
     item = HelpSearchItem.create(
         key="bank",
         display_path=("Игровой режим", "Банк"),
@@ -189,7 +186,7 @@ def test_macos_help_search_handler_registers_when_available():
     assert not bridge.is_registered
 
 
-def test_system_help_index_uses_selected_language():
+def test_system_help_index_uses_selected_language(qt_application):
     updated_indexes = []
     owner = SimpleNamespace(
         help_topics_menu=QMenu(),
@@ -200,7 +197,7 @@ def test_system_help_index_uses_selected_language():
         ),
         show_help=lambda _section_key: None,
     )
-    set_language(APP, "en")
+    set_language(qt_application, "en")
     try:
         MainWindow._rebuild_help_topics_menu(owner)
         matches = ranked_help_search_items(updated_indexes[-1], "bank", 10)
@@ -208,10 +205,10 @@ def test_system_help_index_uses_selected_language():
         assert matches[0].key == "bank"
         assert matches[0].display_path == ("Game mode", "Bank")
     finally:
-        set_language(APP, "ru")
+        set_language(qt_application, "ru")
 
 
-def test_help_search_messages_are_localized():
+def test_help_search_messages_are_localized(qt_application):
     expected_messages = {
         "en": ("Search Help…", "No search results"),
         "es": ("Buscar en la ayuda…", "La búsqueda no produjo resultados"),
@@ -227,7 +224,7 @@ def test_help_search_messages_are_localized():
     }
     try:
         for language, (placeholder, no_results) in expected_messages.items():
-            set_language(APP, language)
+            set_language(qt_application, language)
             dialog = HelpDialog()
 
             assert dialog.help_search.placeholderText() == placeholder
@@ -236,11 +233,11 @@ def test_help_search_messages_are_localized():
 
             assert dialog.help_content.toPlainText() == no_results
     finally:
-        set_language(APP, "ru")
+        set_language(qt_application, "ru")
 
 
-def test_help_dialog_uses_reviewed_translation_for_article_heading():
-    set_language(APP, "en")
+def test_help_dialog_uses_reviewed_translation_for_article_heading(qt_application):
+    set_language(qt_application, "en")
     try:
         dialog = HelpDialog()
         cabinet_item = None
@@ -262,4 +259,4 @@ def test_help_dialog_uses_reviewed_translation_for_article_heading():
             "Cabinet, Relics, and Sets"
         )
     finally:
-        set_language(APP, "ru")
+        set_language(qt_application, "ru")

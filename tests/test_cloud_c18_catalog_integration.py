@@ -268,11 +268,14 @@ def test_account_catalog_explicit_migration_two_native_devices_v2_postgresql(clo
     local('content_note','create',note_id='private-local-note',content_format='plain')
     local('content_note','edit',note_id='private-local-note',patch=dict(content='Private local content'))
     assert 'document_id' in local('document','save',content=document_text('Private local manuscript'))
-    assert local('progress','document_progress')['changed'] is True
     local('game','init')
+    assert local('progress','document_progress')['changed'] is True
+    # settle_local_progress claims the local event inside the document transaction.
+    with sqlite3.connect(a) as db:
+        assert db.execute("SELECT status, processed_at IS NOT NULL FROM domain_events WHERE project_id='L1' AND event_type='ProgressAdded' AND consumer='game'").fetchall() == [('processed', 1)]
     # Account Game migration examines the same registry, never inventing a
     # Project Game owner for local-only content.
-    assert local('game','process')['processed'] == 1
+    assert local('game','process')['processed'] == 0
     result=local('game','command',request=dict(action='begin',now=NOW))
     assert 'error' not in result,result
     for action in ('content_note','map','document','progress'):

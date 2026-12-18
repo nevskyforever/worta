@@ -1,3 +1,4 @@
+import base64
 from uuid import uuid4
 import pytest
 from sqlalchemy.orm import Session
@@ -45,11 +46,19 @@ def test_account_opaque_shared_stream_ownership_replay_and_fairness(cloud_client
     first=client.post(path,headers=h,json=request);assert first.status_code==200,first.text
     assert first.json()['results'][0]['server_sequence']==1
     assert client.post(path,headers=h,json=request).json()['results'][0]['duplicate'] is True
-    for field,value in [('entity_id','changed'),('entity_type','folder_order')]:
-        bad={**request,'items':[{'event':{**request['items'][0]['event'],field:value},'object':request['items'][0]['object']}]}
-        assert client.post(path,headers=h,json=bad).status_code==409
-    bad={**request,'items':[{'event':request['items'][0]['event'],'object':{**request['items'][0]['object'],'ciphertext':'eA'*16}}]}
-    assert client.post(path,headers=h,json=bad).status_code in (409,422)
+    original = request['items'][0]
+    changed_ciphertext = base64.urlsafe_b64encode(b'x' * 24).decode('ascii')
+    for section, field, value in (
+        ('event', 'entity_id', 'changed'),
+        ('event', 'entity_type', 'folder_order'),
+        ('object', 'ciphertext', changed_ciphertext),
+    ):
+        changed = {**original, section: {**original[section], field: value}}
+        conflict = client.post(path, headers=h, json={**request, 'items': [changed]})
+        assert conflict.status_code == 409
+        assert conflict.json()['detail']['code'] == 'sync_event_id_conflict'
+    malformed = {**original, 'object': {**original['object'], 'ciphertext': 'invalid!'}}
+    assert client.post(path, headers=h, json={**request, 'items': [malformed]}).status_code == 422
     # Catalog bytes never register any project, including a local-only reference.
     with Session(engine) as session:
         assert session.query(CloudProject).count()==0

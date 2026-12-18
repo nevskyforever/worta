@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { writingPerfumes } from '@/cloud/perfumes'
 import type { HelpSection } from '@/types/content'
 import { bundledHelp, bundledLanguages, bundledLocale } from './bundledContent'
 
@@ -32,6 +33,10 @@ describe('Desktop game help', () => {
     expect(shop.textContent).toContain('Shift')
     expect(shop.textContent?.toLowerCase()).toContain(code === 'ru' ? 'кубка' : labels['Кубок']!.toLowerCase())
     expect(shop.querySelectorAll('li')).toHaveLength(6)
+    const paragraphs = Array.from(shop.querySelectorAll('p'), p => p.textContent ?? '')
+    const perfume = paragraphs[2]
+    expect(perfume).toMatch(new RegExp(`\\b${writingPerfumes.size}\\b`))
+    expect(perfume?.replaceAll(',', '.').match(/\+\d+\.\d+/g)).toEqual(['+0.20', '+0.50', '+1.00', '+1.70'])
 
     const skills = article(result, 'character_skills')
     expect(skills.textContent).toContain(labels['Обзор'])

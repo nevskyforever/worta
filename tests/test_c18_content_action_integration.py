@@ -59,7 +59,7 @@ def test_game_mutation_routes_reach_the_classified_sqlite_boundary():
     sinks={name for name,(_,_,raw) in service.items() if re.search(r'(?:UPDATE|INSERT INTO) game_state',raw)}
     assert sinks == {
         'process_pending_events', 'mutate_portable_sqlite', 'refresh_global_loss',
-        'settle_local_progress', 'freeze_global_sqlite', 'mark_notification',
+        'settle_local_progress', 'mark_notification',
     }
     # A local writing reward must claim the pending event in the caller's
     # transaction. Portable accounts settle through the paired writer instead.
@@ -69,9 +69,14 @@ def test_game_mutation_routes_reach_the_classified_sqlite_boundary():
             < local.index('UPDATE domain_events') < local.index('processed_at IS NULL')
             < local.index('if claimed == 0') < local.index('apply_event(')
             < local.index('UPDATE game_state') < local.rindex('savepoint.commit()'))
-    freeze = service['freeze_global_sqlite'][2]
-    assert (freeze.index('connection.transaction()') < freeze.index('capture_global_freeze(&tx')
-            < freeze.index('UPDATE game_state') < freeze.index('tx.commit()'))
+    # Standalone Desktop spends freezes through the shared game transaction.
+    assert 'game_apply_streak_freeze' in routes
+    assert 'GameApplicationService::freeze(' in lib['game_apply_streak_freeze'][1]
+    assert 'Self::mutate(' in service['freeze'][1] and guarded('freeze')
+    mutation = service['mutate_portable_sqlite'][2]
+    assert (mutation.index('.transaction()') < mutation.index('Self::load(&tx)')
+            < mutation.index('mutator(&mut state') < mutation.index('UPDATE game_state')
+            < mutation.index('tx.commit()'))
     notifications = service['mark_notification'][2]
     assert (notifications.index('TransactionBehavior::Immediate') < notifications.index('Self::load(&tx)')
             < notifications.index('object_map(root, "notifications")')

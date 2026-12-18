@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,9 +10,10 @@ const origin = new URL(process.argv[2] || 'http://127.0.0.1:5173').origin
 assert.equal(new URL(origin).hostname, '127.0.0.1')
 const baseline = '508a1a98a3da8686e0b4168ba6d6d5b4dfd931a5'
 const repoRoot = resolve(process.cwd(), '..')
-const historicalFile = resolve('src/platform/web/pinnedV11DocumentAcceptance.ts')
+// The old module imports its siblings relatively. Keep each run's file beside them.
+const historicalPath = `src/platform/web/pinnedV11DocumentAcceptance-${randomUUID()}.ts`
 const historical = execFileSync('git', ['show', `${baseline}:frontend/src/platform/web/persistence.ts`], { cwd: repoRoot })
-await writeFile(historicalFile, historical)
+let ownsHistoricalFile = false
 const directory = await mkdtemp(join(tmpdir(), 'worta-v11-v12-documents-'))
 const corruptDirectory = await mkdtemp(join(tmpdir(), 'worta-v11-v12-documents-bad-'))
 let context
@@ -44,6 +46,8 @@ async function snapshot(tab) {
 }
 
 try {
+  await writeFile(historicalPath, historical, { flag: 'wx' })
+  ownsHistoricalFile = true
   context = await chromium.launchPersistentContext(directory, { headless: true })
   let tab = await page()
   const records = await tab.evaluate(() => harness.createRecords(true, true))
@@ -83,12 +87,12 @@ try {
   assert.equal(after.rows.localDocuments.length, 1)
   assert.equal(JSON.stringify(after).includes('PRIVATE_MIGRATED_STAGE_TEXT'), false)
 
-  const oldRefusal = await tab.evaluate(async () => {
-    const old = await import('/src/platform/web/pinnedV11DocumentAcceptance.ts')
+  const oldRefusal = await tab.evaluate(async path => {
+    const old = await import(path)
     if (old.WEB_DATABASE_VERSION !== 11) throw Error('Pinned baseline is not IndexedDB v11')
     try { const storage = await old.openBrowserPersistence('11111111-1111-4111-8111-111111111111'); await storage.close(); return 'unsafe_open' }
     catch (error) { return error.code ?? 'unknown' }
-  })
+  }, `/${historicalPath}`)
   assert.equal(oldRefusal, 'unsupported_version')
   assert.deepEqual(await snapshot(tab), after)
 
@@ -137,8 +141,12 @@ try {
   assert.equal(corruptBefore.version, 11)
   console.log('Chromium v11→v12 documents migration PASS: exact legacy project, Stage, Note and C21 cursor bytes; atomic corrupt refusal; pinned v11 client refusal; v12 restart/recovery and encrypted manuscript')
 } finally {
-  await context?.close()
-  await rm(directory, { recursive: true, force: true })
-  await rm(corruptDirectory, { recursive: true, force: true })
-  await rm(historicalFile, { force: true })
+  try { await context?.close() }
+  finally {
+    await Promise.all([
+      rm(directory, { recursive: true, force: true }),
+      rm(corruptDirectory, { recursive: true, force: true }),
+      ownsHistoricalFile && rm(historicalPath, { force: true }),
+    ])
+  }
 }

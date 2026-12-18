@@ -3074,9 +3074,15 @@ fn count_rtf_symbols(bytes: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
-    static DATA_DIR_ENV_LOCK: Mutex<()> = Mutex::new(());
+    fn new_document_root() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "worta-documents-{}",
+            crate::project_metadata_sync::new_event_id().unwrap()
+        ));
+        fs::create_dir(&path).unwrap();
+        path
+    }
 
     fn rich_tiptap_document() -> Value {
         serde_json::json!({
@@ -3179,19 +3185,8 @@ mod tests {
 
     #[test]
     fn sqlite_round_trip_preserves_complete_tiptap_json_and_metadata() {
-        let _env_guard = DATA_DIR_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let root = std::env::temp_dir().join(format!(
-            "nfprogress-rich-document-round-trip-{}",
-            std::process::id()
-        ));
-        let previous_root = std::env::var_os("NFPROGRESS_DATA_DIR");
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        std::env::set_var("NFPROGRESS_DATA_DIR", &root);
-
-        let result = (|| -> Result<(), String> {
+        let root = new_document_root();
+        let result = crate::with_test_sqlite_root(&root, || -> Result<(), String> {
             let connection = crate::sqlite::open_database(&root.join("nfprogress.db"))
                 .map_err(|error| error.to_string())?;
             insert_app_project(&connection, "rich-project");
@@ -3234,29 +3229,14 @@ mod tests {
             assert_eq!(loaded["document_id"], document_id);
             assert_eq!(loaded["content_format"], "tiptap-json/v1");
             Ok(())
-        })();
-
-        if let Some(previous_root) = previous_root {
-            std::env::set_var("NFPROGRESS_DATA_DIR", previous_root);
-        } else {
-            std::env::remove_var("NFPROGRESS_DATA_DIR");
-        }
+        });
         let _ = fs::remove_dir_all(&root);
         result.unwrap();
     }
 
     #[test]
     fn legacy_documents_json_rich_content_reaches_native_get_unchanged() {
-        let _env_guard = DATA_DIR_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let root = std::env::temp_dir().join(format!(
-            "nfprogress-rich-document-migration-{}",
-            std::process::id()
-        ));
-        let previous_root = std::env::var_os("NFPROGRESS_DATA_DIR");
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = new_document_root();
         let content = rich_tiptap_document();
         fs::write(
             root.join("documents.json"),
@@ -3274,20 +3254,15 @@ mod tests {
         let connection = crate::sqlite::open_database(&root.join("nfprogress.db")).unwrap();
         insert_app_project(&connection, "legacy");
         drop(connection);
-        std::env::set_var("NFPROGRESS_DATA_DIR", &root);
 
-        let result = get_document(DocumentScope {
-            project_id: "legacy".into(),
-            stage_id: None,
-            expected_heads: None,
-        });
-
-        if let Some(previous_root) = previous_root {
-            std::env::set_var("NFPROGRESS_DATA_DIR", previous_root);
-        } else {
-            std::env::remove_var("NFPROGRESS_DATA_DIR");
-        }
-        let loaded = result.unwrap();
+        let loaded = crate::with_test_sqlite_root(&root, || {
+            get_document(DocumentScope {
+                project_id: "legacy".into(),
+                stage_id: None,
+                expected_heads: None,
+            })
+        })
+        .unwrap();
         assert_eq!(loaded["document_id"], "legacy-rich-document");
         assert_eq!(loaded["content_format"], "tiptap-json/v1");
         assert_eq!(loaded["content"], rich_tiptap_document());
@@ -3308,7 +3283,15 @@ mod tests {
 
     #[test]
     fn migration_ids_are_stable_for_a_scope() {
-        assert_eq!(stable_id("project:stage"), stable_id("project:stage"));
+        // The Python migration helper derives these IDs when legacy rows have no ID.
+        assert_eq!(
+            stable_id(&scope_key("project", None)),
+            "document-13ca2a31bc0b0321a77db4ef009be3a0be44c0b2"
+        );
+        assert_eq!(
+            stable_id(&scope_key("project", Some("stage"))),
+            "document-8aeec9237433c7d8e93591df9753072a097569ca"
+        );
         assert_ne!(stable_id("project:stage"), stable_id("project:other"));
     }
 
@@ -3377,13 +3360,8 @@ mod tests {
     fn stage_document_daily_goal_keeps_legacy_history_and_records_each_writing_day_once() {
         use serde_json::json;
 
-        let _guard = DATA_DIR_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let root =
-            std::env::temp_dir().join(format!("worta-stage-writing-day-{}", std::process::id()));
-        let previous = std::env::var_os("NFPROGRESS_DATA_DIR");
-        fs::create_dir_all(&root).unwrap();
-        std::env::set_var("NFPROGRESS_DATA_DIR", &root);
-        let result = (|| -> Result<(), String> {
+        let root = new_document_root();
+        let result = crate::with_test_sqlite_root(&root, || -> Result<(), String> {
             let (db, _) = open()?;
             crate::initialize_fresh_desktop_database(&db, &root)?;
             let history = json!([{"__type__":"date","value":"2026-09-17"},"freeze"]);
@@ -3564,25 +3542,15 @@ mod tests {
             assert_eq!(restarted["gamer"]["health"], 85.0);
             assert_eq!(restarted["gamer"]["coins"], 127.0);
             Ok(())
-        })();
-        if let Some(previous) = previous {
-            std::env::set_var("NFPROGRESS_DATA_DIR", previous);
-        } else {
-            std::env::remove_var("NFPROGRESS_DATA_DIR");
-        }
+        });
         fs::remove_dir_all(root).unwrap();
         result.unwrap();
     }
 
     #[test]
     fn migrated_scrivener_binding_opens_its_tree_and_synchronizes_once() {
-        let _guard = DATA_DIR_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let root =
-            std::env::temp_dir().join(format!("worta-scrivener-legacy-{}", std::process::id()));
-        let previous = std::env::var_os("NFPROGRESS_DATA_DIR");
-        fs::create_dir(&root).unwrap();
-        std::env::set_var("NFPROGRESS_DATA_DIR", &root);
-        let result = (|| -> Result<(), String> {
+        let root = new_document_root();
+        let result = crate::with_test_sqlite_root(&root, || -> Result<(), String> {
             let source = root.join("Book.scriv");
             let item = source.join("Files/Data/CHAPTER");
             fs::create_dir_all(&item).map_err(|e| e.to_string())?;
@@ -3683,25 +3651,15 @@ mod tests {
                 1
             );
             Ok(())
-        })();
-        if let Some(previous) = previous {
-            std::env::set_var("NFPROGRESS_DATA_DIR", previous);
-        } else {
-            std::env::remove_var("NFPROGRESS_DATA_DIR");
-        }
+        });
         fs::remove_dir_all(root).unwrap();
         result.unwrap();
     }
 
     #[test]
     fn linked_word_record_progress_survives_restart_and_repeat() {
-        let _guard = DATA_DIR_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let root = std::env::temp_dir().join(format!("worta-record-word-{}", std::process::id()));
-        let previous = std::env::var_os("NFPROGRESS_DATA_DIR");
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        std::env::set_var("NFPROGRESS_DATA_DIR", &root);
-        let result = (|| -> Result<(), String> {
+        let root = new_document_root();
+        let result = crate::with_test_sqlite_root(&root, || -> Result<(), String> {
             let (db, _) = open()?;
             db.execute("INSERT INTO projects(id,name,goal,infinite,unit,status,payload_json) VALUES('p','Book',100,0,'symbols','активен',?)", [serde_json::json!({"name":"Book","status":"активен","work_method":"app","unit":"symbols","goal":100,"total":0,"stages":[]}).to_string()]).map_err(|e| e.to_string())?;
             db.execute(
@@ -3797,31 +3755,15 @@ mod tests {
                 edited
             );
             Ok(())
-        })();
-        if let Some(value) = previous {
-            std::env::set_var("NFPROGRESS_DATA_DIR", value);
-        } else {
-            std::env::remove_var("NFPROGRESS_DATA_DIR");
-        }
+        });
         let _ = fs::remove_dir_all(&root);
         result.unwrap();
     }
 
     #[test]
     fn linked_word_self_write_is_immediately_reported_as_synced() {
-        let _env_guard = DATA_DIR_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let root = std::env::temp_dir().join(format!(
-            "nfprogress-linked-word-self-write-{}",
-            std::process::id()
-        ));
-        let previous_root = std::env::var_os("NFPROGRESS_DATA_DIR");
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        std::env::set_var("NFPROGRESS_DATA_DIR", &root);
-
-        let result = (|| -> Result<(), String> {
+        let root = new_document_root();
+        let result = crate::with_test_sqlite_root(&root, || -> Result<(), String> {
             let (connection, _) = open()?;
             connection
                 .execute(
@@ -3921,29 +3863,15 @@ mod tests {
             assert_eq!(repeated.state, "external_changed");
             assert!(repeated.content_base64.is_some());
             Ok(())
-        })();
-
-        if let Some(previous_root) = previous_root {
-            std::env::set_var("NFPROGRESS_DATA_DIR", previous_root);
-        } else {
-            std::env::remove_var("NFPROGRESS_DATA_DIR");
-        }
+        });
         let _ = fs::remove_dir_all(&root);
         result.unwrap();
     }
 
     #[test]
     fn accepted_word_conflict_does_not_reappear_after_test_profile_restart() {
-        let _env_guard = DATA_DIR_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let real_root = std::env::temp_dir().join(format!(
-            "nfprogress-word-conflict-restart-{}",
-            std::process::id()
-        ));
+        let real_root = new_document_root();
         let test_root = real_root.join("test_data");
-        let previous_root = std::env::var_os("NFPROGRESS_DATA_DIR");
-        let _ = fs::remove_dir_all(&real_root);
         fs::create_dir_all(&test_root).unwrap();
 
         let real_connection =
@@ -3959,9 +3887,7 @@ mod tests {
             crate::sqlite::open_database(&test_root.join("nfprogress.db")).unwrap();
         insert_app_project(&test_connection, "p1");
         drop(test_connection);
-        std::env::set_var("NFPROGRESS_DATA_DIR", &test_root);
-
-        let result = (|| -> Result<(), String> {
+        let result = crate::with_test_sqlite_root(&test_root, || -> Result<(), String> {
             let initial = serde_json::json!({
                 "type":"doc",
                 "content":[{"type":"paragraph","content":[{"type":"text","text":"initial test"}]}]
@@ -4049,13 +3975,7 @@ mod tests {
                 .map_err(|error| error.to_string())?;
             assert!(real_content.contains("real profile"));
             Ok(())
-        })();
-
-        if let Some(previous_root) = previous_root {
-            std::env::set_var("NFPROGRESS_DATA_DIR", previous_root);
-        } else {
-            std::env::remove_var("NFPROGRESS_DATA_DIR");
-        }
+        });
         let _ = fs::remove_dir_all(&real_root);
         result.unwrap();
     }
@@ -4154,12 +4074,7 @@ mod tests {
 
     #[test]
     fn legacy_documents_migration_is_idempotent_and_sqlite_wins() {
-        let root = std::env::temp_dir().join(format!(
-            "nfprogress-document-migration-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = new_document_root();
         fs::write(
             root.join("documents.json"),
             serde_json::json!({

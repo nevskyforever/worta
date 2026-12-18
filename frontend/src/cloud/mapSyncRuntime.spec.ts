@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {describe,it,expect,vi,beforeEach} from 'vitest'
 import {invoke} from '@tauri-apps/api/core'
+import {expectBlockedPageRecovery} from '@/test/blockedSyncPage'
 import {MapSyncRuntime,MAP_READER_SUPPORT} from './mapSyncRuntime'
 import {NormalUserAuthRuntime} from '@/auth/userAuth'
 import {encryptedSyncV2Api} from '@/api/encryptedSyncV2'
@@ -45,9 +46,9 @@ describe('map authority production orchestration',()=>{
   await expect(runtime.uploadMaps('a',DEVICE)).rejects.toThrow('lost_response');expect(await runtime.uploadMaps('a',DEVICE)).toBe(1)
   expect(push.mock.calls[0]).toEqual(push.mock.calls[1]);expect(push.mock.calls[0]![2][0]!.object.crypto_version).toBe(1)
  })
- it('blocked first page does not starve later map owners',async()=>{
-  const {runtime}=await setup();const after:number[]=[]
-  vi.mocked(invoke).mockImplementation(async(_command,args)=>{const r=(args as {request:{action:string;after:number}}).request;if(r.action==='received'){after.push(r.after);return r.after===0?[{event_id:'bad',server_sequence:9,project_id:'P',entity_id:'project-map',nonce:Array(24).fill(0),ciphertext:Array(32).fill(0)}]:[]}})
-  const result=await runtime.readOnce('a',DEVICE,1,2);expect(result.blocked).toEqual(['decrypt_failed']);expect(after).toEqual([0,9])
+ it('applies the next map owner after a blocked first page',async()=>{
+  const {runtime}=await setup()
+  const event=fixture.examples[0]!.event as MapEvent
+  await expectBlockedPageRecovery(runtime,'map',event.header,await frameMapEvent(event))
  })
 })

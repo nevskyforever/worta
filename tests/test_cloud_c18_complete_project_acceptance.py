@@ -481,8 +481,13 @@ def test_complete_project_three_devices_all_authorities_and_causal_convergence(c
     page=client.get('/api/v3/sync/encrypted/pull',headers=h.headers,params=dict(device_id=ia['device_id'],since=0,limit=100,protocol_version=3,encrypted_sync_version=3)).json()
     account=next(i for i in page['items'] if i['event']['entity_type']=='folder')
     wrong=deepcopy(account);wrong['event'].update(project_id=PROJECT_ID,entity_id=PROJECT_ID)
-    with pytest.raises(AssertionError,match='crypto bridge failed'):
-        h.crypto(action='metadata_open',canonical_user_id=h.user,item=wrong)
+    with pytest.raises(AssertionError, match='TypeError: Invalid encrypted sync envelope'):
+        h.crypto(action='metadata_open', canonical_user_id=h.user, item=wrong)
+    # Even relabelling the account envelope as a project envelope must fail
+    # authentication, independently of the wire version check above.
+    wrong['object'].update(crypto_version=1, aad_version=1)
+    with pytest.raises(AssertionError, match='CryptoError: Decryption or authentication failed'):
+        h.crypto(action='metadata_open', canonical_user_id=h.user, item=wrong)
     assert all(SENTINEL.encode() not in body for _,body in h.requests)
 
 

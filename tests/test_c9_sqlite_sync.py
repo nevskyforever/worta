@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import sqlite3
 import json
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -58,6 +59,50 @@ def _insert_inbox(connection: sqlite3.Connection, *, account: str = 'account',
         account, event_id, sequence, UUID_2, 'project', 'entity', 'note', operation,
         1, '2026-09-21T00:00:00Z', deleted_at, state, '2026-09-21T00:00:00Z',
     ))
+
+
+@pytest.mark.parametrize('version', range(CURRENT_SCHEMA_VERSION))
+def test_c18_every_prefix_upgrade_and_reopen(version, tmp_path):
+    """Upgrade each file-backed prefix once across C18, then repeat and reopen."""
+    path = tmp_path / 'upgrade.db'
+    empty_tables = (
+        'projects', 'cloud_sync_stage_candidates', 'cloud_sync_account_inbox', 'cloud_catalog_events',
+        'cloud_content_note_receipts', 'cloud_map_events', 'cloud_document_events',
+        'cloud_progress_events', 'cloud_game_rewards', 'cloud_cover_intents',
+    )
+
+    def check_upgrade(connection):
+        assert apply_migrations(connection) == CURRENT_SCHEMA_VERSION
+        assert connection.execute('SELECT schema_version FROM schema_info').fetchall() == [(CURRENT_SCHEMA_VERSION,)]
+        assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
+        account_columns = {row[1] for row in connection.execute('PRAGMA table_info(cloud_sync_account_inbox)')}
+        assert 'canonical_user_id' in account_columns and 'project_id' not in account_columns
+        for table, rows in before.items():
+            assert connection.execute(f'SELECT * FROM "{table}"').fetchall() == rows, table
+        for table in empty_tables:
+            assert connection.execute(f'SELECT count(*) FROM "{table}"').fetchone() == (0,), table
+
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('PRAGMA foreign_keys=ON')
+        db.create_function('note_sync_remote_apply_authorized', 1, lambda _: 0)
+        db.execute("""CREATE TABLE domain_events(
+            event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, project_id TEXT NOT NULL,
+            stage_id TEXT, progress_id TEXT, effective_date TEXT, delta_symbols REAL,
+            context_json TEXT NOT NULL, created_at TEXT NOT NULL, processed_at TEXT,
+            consumer TEXT NOT NULL DEFAULT 'game', version INTEGER NOT NULL DEFAULT 1
+        )""")
+        for migration in sorted(MIGRATIONS_DIR.glob('*.sql'))[:version]:
+            db.executescript(migration.read_text(encoding='utf-8'))
+        db.execute('CREATE TABLE schema_info(schema_version INTEGER NOT NULL)')
+        db.execute('INSERT INTO schema_info VALUES(?)', (version,))
+        db.commit()
+        existing = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_info'")
+        before = {name: db.execute(f'SELECT * FROM "{name}"').fetchall() for (name,) in existing}
+        check_upgrade(db)
+        # Re-running on the same connection also covers connection-local state.
+        check_upgrade(db)
+    with closing(sqlite3.connect(path)) as reopened:
+        check_upgrade(reopened)
 
 
 def test_c17_upgrade_from_v16_preserves_existing_inbox_rows():
@@ -570,6 +615,13 @@ def test_c17_schema23_sequence_guards_are_account_scoped():
     ))
 
     _insert_applying_resolution_ledger(connection)
+    assert connection.execute("""
+        SELECT account_id, resolution_event_id, server_sequence
+        FROM cloud_sync_note_applied_resolutions
+    """).fetchall() == [('account', UUID_3, 3)]
+    assert connection.execute("""
+        SELECT account_id, server_sequence FROM cloud_sync_upload_receipts WHERE event_id = ?
+    """, (UUID_6,)).fetchall() == [('other-account', 3)]
 
 
 def _create_populated_v22_resolution_database() -> sqlite3.Connection:
@@ -1006,19 +1058,16 @@ def test_c15_event_object_requires_binary_xchacha_shape():
     apply_migrations(connection)
     insert = "INSERT INTO cloud_sync_event_objects VALUES(?,?,?,?,?,?,?)"
     connection.execute(insert, ('account', UUID_1, 1, 1, b'n' * 24, b'c' * 16, 'now'))
-    for event_id, nonce, ciphertext in [
-        (UUID_2, b'n' * 23, b'c' * 16),
-        ('123e4567-e89b-42d3-a456-426614174002', b'n' * 25, b'c' * 16),
-        ('123e4567-e89b-42d3-a456-426614174003', 'not-a-blob', b'c' * 16),
-        ('123e4567-e89b-42d3-a456-426614174004', b'n' * 24, b'c' * 15),
-        ('123e4567-e89b-42d3-a456-426614174005', b'n' * 24, 'not-a-blob'),
+    # Keep text values the right length to test storage type independently.
+    for nonce, ciphertext in [
+        (b'n' * 23, b'c' * 16),
+        (b'n' * 25, b'c' * 16),
+        ('n' * 24, b'c' * 16),
+        (b'n' * 24, b'c' * 15),
+        (b'n' * 24, 'c' * 16),
     ]:
-        try:
-            connection.execute(insert, ('account', event_id, 1, 1, nonce, ciphertext, 'now'))
-        except sqlite3.IntegrityError:
-            pass
-        else:
-            raise AssertionError('invalid encrypted object was accepted')
+        with pytest.raises(sqlite3.IntegrityError, match='CHECK constraint failed'):
+            connection.execute(insert, ('account', UUID_2, 1, 1, nonce, ciphertext, 'now'))
 
 
 def test_c15_inbox_and_entity_head_constraints_allow_opaque_metadata():
@@ -1032,12 +1081,8 @@ def test_c15_inbox_and_entity_head_constraints_allow_opaque_metadata():
         {'event_id': UUID_2, 'sequence': 3, 'operation': 'upsert', 'deleted_at': 'deleted'},
         {'event_id': UUID_2, 'sequence': 4, 'state': 'invalid'},
     ]:
-        try:
+        with pytest.raises(sqlite3.IntegrityError):
             _insert_inbox(connection, **kwargs)
-        except sqlite3.IntegrityError:
-            pass
-        else:
-            raise AssertionError('invalid inbox row was accepted')
     _insert_inbox(connection, account='other', event_id=UUID_1, sequence=1, state='applied')
     for index, state in enumerate(('received', 'unknown_entity', 'orphan', 'conflict', 'rejected'), start=10):
         _insert_inbox(connection, event_id=f'123e4567-e89b-42d3-a456-426614174{index:03d}', sequence=index, state=state)
@@ -1052,12 +1097,8 @@ def test_c15_inbox_and_entity_head_constraints_allow_opaque_metadata():
         ('account', 'project', 'other', 'note', UUID_1, 1, UUID_2, None, 'now'),
         ('account', 'project', 'other', 'note', UUID_1, 1, None, 'conflict', 'now'),
     ]:
-        try:
+        with pytest.raises(sqlite3.IntegrityError):
             connection.execute(entity, values)
-        except sqlite3.IntegrityError:
-            pass
-        else:
-            raise AssertionError('invalid entity head was accepted')
 
 
 def test_c15_durable_table_writes_track_application_version(tmp_path):

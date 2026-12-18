@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import subprocess
+from functools import cache
 from pathlib import Path
 from uuid import uuid4
 
@@ -62,25 +63,33 @@ def _native_bridge(tmp_path: Path, request: dict[str, object]) -> dict[str, obje
     return response
 
 
+@cache
+def _crypto_bridge_module() -> bytes:
+    # Cache only the test code. Every request still runs in a fresh Node process
+    # with its own keys and files, without starting Vitest for every event.
+    return subprocess.run(
+        ['node', 'scripts/build-test-crypto-bridge.mjs'], cwd=FRONTEND,
+        stdout=subprocess.PIPE, timeout=120, check=True,
+    ).stdout
+
+
 def _crypto_bridge(tmp_path: Path, request: dict[str, object]) -> dict[str, object]:
     request_path, response_path = _exchange_path(tmp_path, 'crypto')
-    request_path.write_text(json.dumps(request), encoding='utf-8')
-    request_path.chmod(0o600)
-    environment = os.environ.copy()
-    environment.update({
-        'NFPROGRESS_C15_CRYPTO_BRIDGE_REQUEST': str(request_path),
-        'NFPROGRESS_C15_CRYPTO_BRIDGE_RESPONSE': str(response_path),
-    })
-    completed = subprocess.run([
-        'npm', 'test', '--', '--run', 'src/cloud/noteSyncHeadlessCryptoBridge.spec.ts',
-    ], cwd=FRONTEND, env=environment, text=True, capture_output=True, timeout=120, check=False)
-    if completed.returncode != 0:
-        raise AssertionError(f'crypto bridge failed\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}')
-    assert response_path.is_file(), 'crypto bridge did not produce a response'
-    response = json.loads(response_path.read_text(encoding='utf-8'))
-    request_path.unlink()
-    response_path.unlink()
-    return response
+    try:
+        with request_path.open('xb') as stream:
+            request_path.chmod(0o600)
+            stream.write(json.dumps(request).encode('utf-8'))
+        completed = subprocess.run(
+            ['node', '--input-type=module', '-', str(request_path), str(response_path)],
+            cwd=FRONTEND, input=_crypto_bridge_module(), timeout=120, capture_output=True,
+        )
+        if completed.returncode:
+            raise AssertionError(f"crypto bridge failed: {completed.stderr.decode('utf-8', errors='replace')}")
+        assert response_path.is_file(), 'crypto bridge did not produce a response'
+        return json.loads(response_path.read_text(encoding='utf-8'))
+    finally:
+        request_path.unlink(missing_ok=True)
+        response_path.unlink(missing_ok=True)
 
 
 def _provision_device(tmp_path: Path, name: str, canonical_user_id: str) -> tuple[Path, dict[str, object]]:

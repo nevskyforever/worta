@@ -93,3 +93,11 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
             reporter.write_line(f'Test isolation rejected {_violations} outside-profile database access attempt(s).')
         if exitstatus == 0:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.fixture(scope='session')
+def qt_application():
+    # Collecting tests and exercising non-visual services must not start Qt.
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
