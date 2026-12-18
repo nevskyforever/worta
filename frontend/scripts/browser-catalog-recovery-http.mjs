@@ -8,6 +8,7 @@ const fixture = JSON.parse(await readFile(process.argv[2], 'utf8'))
 const backend = process.argv[3]
 const profile = process.argv[4]
 const pageErrors = []
+const reportPageError = error => pageErrors.push(error.name)
 let vite, context
 try {
   // Fixtures with a native AMK import the provisioning helpers from source.
@@ -18,20 +19,25 @@ try {
     options.https = { key: await readFile(profile + '.key'), cert: await readFile(profile + '.crt') }
   }
   if (process.env.WORTA_TEST_DIST === '1' && !fixture.amk) {
-    vite = await preview({ logLevel: 'error', preview: options })
+    const outDir = process.env.WORTA_TEST_DIST_DIR || 'dist'
+    vite = await preview({ logLevel: 'error', build: { outDir }, preview: options })
   } else {
-    vite = await createServer({ logLevel: 'error', server: options })
+    // Other test workers may refresh generated assets during a long scenario.
+    // Only explicit navigations should restart the browser's in-memory session.
+    vite = await createServer({ logLevel: 'error', server: { ...options, hmr: false, watch: null } })
     await vite.listen()
   }
   const origin = `http${options.https ? "s" : ""}://127.0.0.1:${vite.httpServer.address().port}`
+  const browser = process.env.WORTA_TEST_BROWSER === 'webkit' ? webkit : chromium
   const launch = async (profilePath, viewport = { width: 1920, height: 980 }) => {
-    const browser = process.env.WORTA_TEST_BROWSER === 'webkit' ? webkit : chromium
     context = await browser.launchPersistentContext(profilePath, { headless: true, viewport, ignoreHTTPSErrors: !!options.https })
-    const page = await context.newPage()
-    page.on('pageerror', error => pageErrors.push(error.name))
-    page.setDefaultTimeout(10000)
+    const page = context.pages()[0] ?? await context.newPage()
+    page.on('pageerror', reportPageError)
+    // Let Vite finish compiling the first page before applying the shorter
+    // interaction timeout, especially when starting from a native fixture.
     await page.goto(origin)
     await page.waitForURL('**/login')
+    page.setDefaultTimeout(10000)
     return page
   }
 
@@ -104,31 +110,53 @@ try {
     await card.getByTestId('server-cloud-project-catalog').waitFor()
   }
 
-  async function retryAfterLostNoteResponse(button, error, done) {
+  // The server commits the encrypted events, but the client loses the reply.
+  // Recovery must verify those same events in the server history, once each.
+  async function recoverLostWrite(action, error, done) {
     await page.evaluate(() => {
       const original = window.fetch
+      const history = []
+      window.lostWorkspaceReceipt = false
       window.fetch = async (...args) => {
         const response = await original(...args)
-        if (response.ok && response.url.includes('/workspace/push?')) {
-          window.fetch = original
-          throw new TypeError('Note response lost')
+        if (!window.lostWorkspaceReceipt && response.ok && response.url.includes('/workspace/push?')) {
+          window.lostWorkspaceReceipt = true
+          throw new TypeError('Workspace response lost')
+        }
+        // Capture the body at receipt. Chromium can discard a no-store
+        // response before Playwright has inspected the resulting UI.
+        if (window.lostWorkspaceReceipt && response.ok && (args[1]?.method ?? 'GET') === 'GET'
+          && response.url.includes('/recovery/encrypted/history?')) {
+          history.push(response.clone().json())
         }
         return response
+      }
+      window.verifyReceipt = async sent => {
+        window.fetch = original
+        delete window.verifyReceipt
+        delete window.lostWorkspaceReceipt
+        const received = (await Promise.all(history)).flatMap(batch => batch.items)
+        return sent.length > 0 && sent.every(({event, object}) => received.some(item =>
+          item.event.event_id === event.event_id && item.event.revision === event.revision
+          && item.object.nonce === object.nonce && item.object.ciphertext === object.ciphertext))
       }
     })
     let writes = 0
     const count = request => { if (request.url().includes('/workspace/push?')) writes++ }
     page.on('request', count)
     try {
-      const response = page.waitForResponse(r => r.url().includes('/workspace/push?'))
-      await button.click()
-      assert.ok((await response).ok())
-      await error.waitFor()
-      await button.click()
+      const [push] = await Promise.all([page.waitForResponse('**/workspace/push?*'), action()])
+      assert.equal(push.status(), 200)
+      await page.waitForFunction(() => window.lostWorkspaceReceipt)
       await done.waitFor()
+      assert.equal(await error.isVisible(), false)
+      assert.ok(await page.evaluate(sent => window.verifyReceipt(sent), push.request().postDataJSON().items),
+        'Missing committed event in the recovery response')
       assert.equal(writes, 1)
+      return push
     } finally { page.off('request', count) }
   }
+
   async function createProject() {
     const card = await unlock(page, true)
     await card.getByTestId('cloud-sync-setup').click()
@@ -230,17 +258,104 @@ try {
     return panel
   }
 
+  const phoneActions = async panel => {
+    await panel.locator('.phone-actions [aria-haspopup="dialog"]').click()
+    const sheet = panel.locator('dialog[open]:has(.project-actions)')
+    await sheet.waitFor()
+    return sheet
+  }
+
+  function checkMergedEvent(response, value, previous) {
+    assert.equal(response.status(), 200)
+    const request = response.request()
+    const payload = request.postDataJSON()
+    assert.equal(payload.items.length, 1)
+    const [item] = payload.items
+    const { event } = item
+    if (/^\d+$/.test(value)) {
+      // Only compare full values, as ciphertext can contain a run of digits.
+      const fields = [payload, item, event, item.object].flatMap(Object.values)
+      assert.ok(!fields.includes(Number(value)) && !fields.includes(value))
+    } else assert.ok(!request.postData().includes(value))
+    if (previous) {
+      assert.equal(new URL(response.url()).searchParams.get('workspace_parent'), previous.event_id)
+      assert.equal(event.project_id, previous.project_id)
+      assert.equal(event.entity_type, previous.entity_type)
+      assert.equal(event.entity_id, previous.entity_id)
+      assert.equal(event.revision, previous.revision + 1)
+    }
+    return event
+  }
+
+  async function saveMerged(button, value, previous) {
+    const [response] = await Promise.all([
+      button.page().waitForResponse(r => r.url().includes('/workspace/push?') && r.request().method() === 'POST'),
+      button.click(),
+    ])
+    await button.waitFor({ state: 'hidden' })
+    return checkMergedEvent(response, value, previous)
+  }
+
+  async function reloadEditor(page) {
+    // pagehide logs out a non-remembered session. The outgoing login form
+    // starts a registration GET that WebKit can reject before it reaches
+    // the network. Playwright reports that console message as a pageerror.
+    const registration = new URL('/api/v1/auth/registration', origin)
+    let unloadingGet = false
+    const observe = message => {
+      if (message.text() === 'editor:pagehide-get') unloadingGet = true
+      if (message.text() === 'editor:uncaught') pageErrors.push('Uncaught error during reload')
+    }
+    const checkError = error => {
+      // Playwright splits the message after "https:" and the first slash.
+      if (unloadingGet && error.name === 'Fetch API cannot load https'
+        && error.message === `/${registration.host}${registration.pathname} due to access control checks.`) {
+        unloadingGet = false
+      } else reportPageError(error)
+    }
+    if (browser === webkit) {
+      page.on('console', observe)
+      page.off('pageerror', reportPageError).on('pageerror', checkError)
+      await page.evaluate(url => {
+        for (const event of ['error', 'unhandledrejection']) {
+          window.addEventListener(event, () => console.debug('editor:uncaught'))
+        }
+        window.addEventListener('pagehide', () => {
+          const fetch = window.fetch
+          window.fetch = (input, options) => {
+            if (new URL(input, location.href).href === url && (options?.method ?? 'GET') === 'GET') {
+              console.debug('editor:pagehide-get')
+            }
+            return fetch(input, options)
+          }
+        }, { capture: true, once: true })
+      }, registration.href)
+    }
+    // Restore the strict listener as soon as the new document is committed.
+    await page.reload({ waitUntil: 'commit' })
+    if (browser === webkit) {
+      page.off('pageerror', checkError).on('pageerror', reportPageError)
+      page.off('console', observe)
+    }
+    const [policy] = await Promise.all([
+      page.waitForResponse(r => r.url() === registration.href && r.request().method() === 'GET'),
+      page.waitForURL('**/login'),
+    ])
+    assert.equal(policy.status(), 200)
+  }
+
   const mapFrame = panel => panel.frameLocator('.mindmap-editor__frame')
-  const renameRoot = async (panel, title) => {
+  const renameRoot = async (panel, title, previous) => {
     const frame = mapFrame(panel)
     await frame.locator('me-root me-tpc').first().click()
     await panel.page().keyboard.press('Space')
     await frame.locator('#input-box').fill(title)
     const published = panel.page().waitForResponse(r => r.url().includes('/workspace/push?') && r.ok())
     await frame.locator('#input-box').press('Enter')
-    await published
+    const response = await published
     await panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }).waitFor()
     await frame.locator('me-tpc').filter({hasText:title}).first().waitFor()
+    if (fixture.progressRoundtrip) return checkMergedEvent(response, title, previous)
   }
   async function checkFloatingNote(panel) {
     const note = panel.locator('.note-card')
@@ -325,23 +440,14 @@ try {
         const other = await open(await unlock(peer), id)
         await other.locator('[data-panel="notes"]').click()
         await other.locator('#mindmap-tab').click()
-        const conflict = panel.locator('.map-revision')
-        for (const local of [false,true]) {
-          const title = local ? 'Вторая карта' : 'Первая карта'
-          await renameRoot(other, title)
+        // Each newer edit must be verified against the other device's head.
+        let head
+        for (const [remote, local] of [['Первая карта', 'Черновик карты'], ['Вторая карта', 'Моя карта']]) {
+          await peer.bringToFront()
+          head = await renameRoot(other, remote, head)
           await page.bringToFront()
-          await frame.locator('me-root me-tpc').first().click()
-          await page.keyboard.press('Space')
-          await edit.fill('Моя карта')
-          await edit.press('Enter')
-          await conflict.locator('summary').click()
-          await conflict.locator('article').filter({hasText:'Метка сюжета'}).waitFor()
-          await mapFrame(conflict).locator('me-root me-tpc').filter({hasText:title}).waitFor()
-          const saved = local && page.waitForResponse(r => r.url().includes('/workspace/push?') && r.ok())
-          await conflict.locator(':scope > button').nth(local ? 1 : 0).click()
-          if (saved) await saved
-          await conflict.waitFor({state:'detached'})
-          await frame.locator('me-root me-tpc').filter({hasText:local ? 'Моя карта' : title}).waitFor()
+          head = await renameRoot(panel, local, head)
+          await frame.locator('me-root me-tpc').filter({hasText:local}).waitFor()
           await topic.waitFor()
         }
       } finally { await secondContext.close() }
@@ -352,7 +458,7 @@ try {
     await page.locator('#note-title').fill('Герой на карте')
     await page.locator('.note-content-editor[contenteditable=true]').fill('Изменено в списке')
     if (fixture.progressRoundtrip) {
-      await retryAfterLostNoteResponse(page.locator('.note-form button[type=submit]'),
+      await recoverLostWrite(() => page.locator('.note-form button[type=submit]').click(),
         page.locator('.note-form__error'), note.filter({hasText:'Герой на карте'}))
     } else await page.locator('.note-form button[type=submit]').click()
     await note.filter({hasText:'Герой на карте'}).waitFor()
@@ -525,9 +631,17 @@ try {
     await panel.getByTestId('cloud-game-inventory').waitFor()
     await panel.locator('[data-game-tab="shop"]').click()
     const shop = panel.getByTestId('game-shop')
-    for (const [value, count] of [['Предметы', 12], ['Парфюм', 3], ['Зелья', 21]]) {
+    // The full shop includes the original three perfumes and 26 writing bonuses.
+    for (const [value, count] of [['Предметы', 12], ['Парфюм', 29], ['Зелья', 21]]) {
       await shop.locator(`.item-category[value="${value}"]`).click({timeout:8000})
       assert.equal(await shop.locator('.item-card').count(), count)
+      if (value === 'Парфюм') {
+        const bottles = await shop.locator('.item-details').evaluateAll(buttons => buttons.map(button => button.value))
+        assert.equal(new Set(bottles).size, count)
+        for (const name of ['First Cherry', 'My Dance', 'Marocco&Bejuin', 'Lavender Margins', 'Poppies in the Epilogue']) {
+          assert.ok(bottles.includes(name), name)
+        }
+      }
     }
     await shop.locator('.item-details').first().click({timeout:8000})
     await page.locator('.purchase-confirm__actions button').last().click()
@@ -570,7 +684,7 @@ try {
     await context.close()
     page = await launch(profile + '-return', {width:390,height:844})
     const reopened = await open(await unlock(page), fixture.nativePlan)
-    await reopened.getByTestId('edit-project').click()
+    await (await phoneActions(reopened)).getByTestId('edit-project').click()
     assert.equal(await page.locator('#edit-project-name').inputValue(), 'Из браузера')
     await page.locator('#project-edit-form [role=switch]:checked:enabled').waitFor()
     await capture(engine + '-edit-narrow')
@@ -1086,11 +1200,17 @@ try {
     await page.locator('#settings-written-today').uncheck()
     await page.locator('#settings-game-mode').uncheck()
     await page.locator('#settings-global-streak').uncheck()
-    const stale = page.waitForResponse(r=>r.url().endsWith('/preferences') && r.request().method()==='PUT')
-    await page.locator('.settings-actions button').click()
-    assert.equal((await stale).status(),409)
-    await page.locator('.settings-conflict button').last().click()
-    await page.locator('.settings-conflict').waitFor({state:'detached'})
+    const checkStalePreferences = async target => {
+      const [rejected] = await Promise.all([
+        target.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT'),
+        target.locator('.settings-actions button').click(),
+      ])
+      assert.equal(rejected.status(), 409)
+      await target.locator('.settings-message[role=alert]').waitFor()
+      await target.locator('.settings-actions button:enabled').waitFor()
+      assert.equal(await target.locator('.settings-message[role=status]').count(), 0)
+    }
+    await checkStalePreferences(page)
     assert.equal(await page.locator('#settings-infinite-project').isChecked(),true)
     assert.equal(await page.locator('#settings-day-start').inputValue(),'04:30')
     const saved = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT')
@@ -1101,10 +1221,11 @@ try {
     await page.locator('.settings-message[role=status]').waitFor()
     await peer.bringToFront()
     await peer.locator('#settings-notification-time').fill('31')
-    await peer.locator('.settings-actions button').click()
-    await peer.locator('.settings-conflict button').first().click()
-    await peer.locator('.settings-conflict').waitFor({state:'detached'})
-    assert.equal(await peer.locator('#settings-notification-time').inputValue(),'29')
+    // The failed edit stays in the form until explicitly resubmitted.
+    // The fresh profile below must still receive the confirmed value of 29.
+    await checkStalePreferences(peer)
+    assert.equal(await peer.locator('#settings-notification-time').inputValue(), '31')
+    assert.equal(await peer.locator('#settings-day-start').inputValue(), '04:30')
     await peerContext.close()
     await page.bringToFront()
     for (const [language, title] of Object.entries({en:'Settings', es:'Configuración', de:'Einstellungen',
@@ -1313,22 +1434,18 @@ try {
       // The second profile still sees the previous name of this same folder.
       await parallel.bringToFront()
       await renameFolder(shared, 'Личная')
-      await parallel.locator('#folder-name').fill('Старое название')
+      // Later renames of the same live folder replace the earlier name.
+      // Each profile starts from a different, stale revision.
+      await parallel.locator('#folder-name').fill('Правка издателя')
       await parallel.locator('.folder-dialog-form button[type=submit]').click()
-      const conflict = parallel.locator('.folder-revision')
-      await conflict.filter({hasText:'Дневник'}).waitFor()
-      assert.equal(await parallel.locator('#folder-name').inputValue(), 'Старое название')
-      await conflict.locator('button').last().click()
-      await parallel.locator('#folder-name').fill('Личный дневник')
-      await parallel.locator('.folder-dialog-form button[type=submit]').click()
-      await shared.locator('.project-folder__title').filter({hasText:'Личный дневник'}).waitFor()
+      await shared.locator('.project-folder__title').filter({hasText:'Правка издателя'}).waitFor()
+      await parallel.locator('#folder-name').waitFor({state:'hidden'})
       await page.bringToFront()
       await renameFolder(card, 'Дневник')
-      await page.locator('#folder-name').fill('Мой черновик')
-      await page.locator('.folder-dialog-form button[type=submit]').click()
-      await page.locator('.folder-revision').filter({hasText:'Личный дневник'}).locator('button').first().click()
-      await card.locator('.project-folder__title').filter({hasText:'Личный дневник'}).waitFor()
+      await submitFolder('Личный дневник')
       await page.locator('#folder-name').waitFor({state:'hidden'})
+      const namedFolders = card.locator('.project-folder:not([data-folder-id=""]) .project-folder__title')
+      assert.deepEqual(await namedFolders.allInnerTexts(), ['Издательство', 'Личный дневник'])
       // An unrelated rename must survive a move. A simultaneous move of
       // the same card must refresh its position without another write.
       await parallel.bringToFront()
@@ -1525,8 +1642,8 @@ try {
     }, { times: 1 })
     await record('2000', 1, 2)
     const metrics = panel.locator('.metric-grid dd')
-    // Project series start at zero even when the account earned its first global day.
-    assert.deepEqual((await metrics.allInnerTexts()).slice(7, 9), ['0', '0'])
+    // Completing today's personal goal earns the project's first day as well.
+    assert.deepEqual((await metrics.allInnerTexts()).slice(7, 9), ['1', '1'])
     assert.equal(await metrics.nth(11).innerText(), '0')
     assert.ok(Number(await metrics.nth(12).innerText()) >= 1)
     assert.equal(rejected, 409)
@@ -1570,8 +1687,7 @@ try {
     await page.locator('#project-streak-enabled').check()
     assert.equal(await freeze.isChecked(), false)
     await page.locator('.project-create-modal button[type=submit]').click()
-    await fresh.locator('.phone-actions [aria-haspopup="dialog"]').click()
-    await fresh.getByTestId('edit-project').click()
+    await (await phoneActions(fresh)).getByTestId('edit-project').click()
     assert.equal(await page.locator('#edit-project-auto-freeze').isChecked(), false)
     assert.equal(await page.locator('#edit-project-streak-enabled').isChecked(), true)
   } else if (fixture.stageConflict) {
@@ -1587,7 +1703,7 @@ try {
     await first.getByTestId('cloud-project-notes-select').waitFor()
     assert.equal(await first.evaluate(el => el.closest('.app-main').scrollTop), 0)
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid), 'cloud-project-notes-select')
-    await first.getByTestId('edit-stage').first().click()
+    await (await phoneActions(first)).getByTestId('edit-stage').click()
     await page.locator('#stage-name').fill('Первая глава')
     const original = context
     const peer = await launch(profile + '-stage-peer')
@@ -1596,32 +1712,39 @@ try {
     try {
       const second = await open(await unlock(peer), id)
       await second.locator('.stage-open-button').first().click()
-      for (const [goal, keep] of [['12300', true], ['14500', false]]) {
+      // The first browser edits the name, the other browser edits the goal.
+      // Reverse the order on the second save, preserving both fields.
+      let head
+      const savePeerGoal = async goal => {
         await peer.bringToFront()
         await second.getByTestId('edit-stage').first().click()
         await peer.locator('#stage-goal').fill(goal)
-        await save(peer).click()
-        await save(peer).waitFor({state:'hidden'})
-        await page.bringToFront()
-        await save(page).click()
-        const conflict = page.locator('#stage-form .project-revision')
-        await conflict.locator('summary').click()
-        await conflict.locator('dd').filter({hasText:goal}).waitFor()
-        assert.equal(await save(page).isDisabled(), true)
-        await conflict.locator('button').nth(keep ? 1 : 0).click()
-        await conflict.waitFor({state:'hidden'})
-        assert.equal(await page.locator('#stage-goal').inputValue(), goal)
-        assert.equal(await page.locator('#stage-name').inputValue(), keep ? 'Первая глава' : 'Глава')
+        head = await saveMerged(save(peer), goal, head)
       }
-      await peer.bringToFront()
+      await savePeerGoal('12300')
+      await page.bringToFront()
+      head = await saveMerged(save(page), 'Первая глава', head)
+      await (await phoneActions(first)).getByTestId('edit-stage').click()
+      assert.equal(await page.locator('#stage-goal').inputValue(), '12300')
+      assert.equal(await page.locator('#stage-name').inputValue(), 'Первая глава')
+      await savePeerGoal('14500')
+      await second.getByTestId('edit-stage').first().click()
+      assert.equal(await peer.locator('#stage-goal').inputValue(), '14500')
+      assert.equal(await peer.locator('#stage-name').inputValue(), 'Первая глава')
+      const modal = peer.locator('.workspace-stage-modal.show-modal')
+      await modal.locator('.workspace-dialog-close').click()
+      await modal.waitFor({state:'hidden'})
+      // Competing progress changes still prohibit a stale stage write.
       await second.locator('#progress-new-total').fill('42')
       await second.locator('.progress-entry-form button[type=submit]').click()
       await second.locator('.history-table tbody tr').waitFor()
       await page.bringToFront()
       await page.locator('#stage-name').fill('Несохранённое')
+      let staleWrites = 0
+      page.on('request', request => { if (request.url().includes('/workspace/push?')) staleWrites++ })
       await save(page).click()
-      await page.locator('#stage-form .workspace-form-error').waitFor()
-      assert.equal(await page.locator('#stage-form .project-revision').count(), 0)
+      await page.locator('#stage-form .workspace-form-error[role=alert] p').waitFor()
+      assert.equal(staleWrites, 0)
       assert.equal(await page.locator('#stage-name').inputValue(), 'Несохранённое')
     } finally { await peerContext.close() }
   } else if (fixture.planConflict) {
@@ -1637,30 +1760,19 @@ try {
     try {
       const second = await open(await unlock(peer), id)
       const save = window => window.locator('button[form="project-edit-form"]')
-      for (const [goal, keep] of [['62000', true], ['64000', false]]) {
+      let head
+      for (const [goal, name] of [['62000', 'Версия автора'], ['64000', 'После проверки']]) {
         await peer.bringToFront()
         await second.getByTestId('edit-project').click()
         await peer.locator('#edit-project-goal').fill(goal)
-        await save(peer).click()
-        await peer.locator('#project-edit-form').waitFor({state:'hidden'})
+        head = await saveMerged(save(peer), goal, head)
         await page.bringToFront()
-        await save(page).click()
-        const conflict = form.locator('.project-revision')
-        await conflict.waitFor()
-        assert.equal(await save(page).isDisabled(), true)
-        await conflict.locator('summary').click()
-        await conflict.locator('dd').filter({ hasText: goal }).waitFor()
-        await conflict.locator('button').nth(keep ? 1 : 0).click()
-        await conflict.waitFor({state:'hidden'})
+        await form.locator('#edit-project-name').fill(name)
+        head = await saveMerged(save(page), name, head)
+        await first.getByTestId('edit-project').click()
         assert.equal(await form.locator('#edit-project-goal').inputValue(), goal)
-        assert.equal(await form.locator('#edit-project-name').inputValue(), keep ? 'Версия автора' : fixture.expectedProjectName)
+        assert.equal(await form.locator('#edit-project-name').inputValue(), name)
       }
-      await form.locator('#edit-project-name').fill('После проверки')
-      await save(page).click()
-      await form.waitFor({state:'hidden'})
-      await first.getByTestId('edit-project').click()
-      assert.equal(await form.locator('#edit-project-name').inputValue(), 'После проверки')
-      assert.equal(await form.locator('#edit-project-goal').inputValue(), '64000')
     } finally { await peerContext.close() }
   } else if (fixture.shopRoundtrip) {
     const { card, id } = await createProject()
@@ -1950,31 +2062,47 @@ try {
     try {
       const other = await open(await unlock(writer), id)
       await other.locator('[data-panel="texts"]').click()
-      const savePeer = async text => {
-        await other.locator('.tiptap').fill(text)
-        await other.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
+      let previous
+      const saveDocument = async (target, text) => {
+        const [response] = await Promise.all([
+          target.page().waitForResponse(r => r.url().includes('/workspace/push?') && r.request().method() === 'POST'),
+          target.locator('.tiptap').fill(text),
+        ])
+        previous = checkMergedEvent(response, text, previous)
+        assert.equal(previous.entity_type, 'document')
+        await target.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
+        assert.equal(await target.locator('.tiptap').innerText(), text)
       }
-      const conflict = panel.locator('.document-conflict')
-      await savePeer('Первая версия')
-      await editor.fill('Мой черновик')
-      await conflict.locator('summary').click()
-      await conflict.locator('.tiptap').filter({hasText:'Первая версия'}).waitFor()
-      await conflict.locator('button').first().click()
-      await editor.filter({hasText:'Первая версия'}).waitFor()
-      await savePeer('Вторая версия')
-      await editor.fill('Моя рукопись')
-      await conflict.locator('summary').click()
-      await conflict.locator('.tiptap').filter({hasText:'Вторая версия'}).waitFor()
-      await savePeer('Новая правка')
-      await conflict.locator('button').last().click()
-      if (!await conflict.locator('details[open]').count()) await conflict.locator('summary').click()
-      await conflict.locator('.tiptap').filter({hasText:'Новая правка'}).waitFor()
-      const local = panel.locator('.document-editor-view__workspace .tiptap')
-      assert.equal(await local.innerText(),'Моя рукопись')
-      await local.fill('Моя исправленная рукопись')
-      await conflict.locator('button').last().click()
-      await panel.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
-      assert.equal(await editor.innerText(),'Моя исправленная рукопись')
+      // A newer change to the same manuscript advances its authenticated head.
+      await saveDocument(other, 'Первая версия')
+      await saveDocument(panel, 'Мой черновик')
+      await saveDocument(other, 'Вторая версия')
+
+      // Hold the first preflight until a later remote edit is confirmed. An
+      // older draft stays in the editor and cannot overwrite the remote head.
+      const resume = Promise.withResolvers()
+      const writes = []
+      const track = request => { if (request.url().includes('/workspace/push?')) writes.push(request.method()) }
+      page.on('request', track)
+      await page.route('**/api/**', async route => {
+        await resume.promise
+        await route.continue()
+      }, { times: 1 })
+      try {
+        const [request] = await Promise.all([
+          page.waitForRequest('**/api/**'),
+          editor.fill('Моя рукопись'),
+        ])
+        assert.equal(request.method(), 'GET')
+        await saveDocument(other, 'Новая правка')
+      } finally {
+        resume.resolve()
+      }
+      await panel.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Не удалось|Failed|Could not/i}).waitFor()
+      page.off('request', track)
+      assert.deepEqual(writes, [])
+      assert.equal(await editor.innerText(), 'Моя рукопись')
+      await saveDocument(panel, 'Моя исправленная рукопись')
     } finally { await peerContext.close() }
     await page.bringToFront()
     const help = page.locator('a[href="/cloud?section=help"]:visible').first()
@@ -2021,21 +2149,18 @@ try {
     await page.keyboard.press('Escape')
     await fresh.locator('[data-panel="texts"]').click()
     await reopened.waitFor()
-    await page.waitForFunction(({scroll, caret}) => {
+    const waitForView = timeout => page.waitForFunction(({scroll, caret}) => {
       const current = document.querySelector('.nf-document-editor__viewport')
       return current && Math.abs(current.scrollTop - scroll) < 2 && window.getSelection()?.anchorOffset === caret
-    }, {scroll, caret}, { timeout: 4000 }).catch(async cause => {
+    }, {scroll, caret}, { timeout }).catch(async cause => {
       throw new Error(JSON.stringify({scroll, caret, actualScroll: await viewport.evaluate(el => el.scrollTop),
         actualCaret:await page.evaluate(() => window.getSelection()?.anchorOffset)}), {cause})
     })
-    await page.reload()
-    await page.waitForURL('**/login')
+    await waitForView(4000)
+    await reloadEditor(page)
     await open(await unlock(page), id)
     await fresh.locator('[data-panel="texts"]').click()
-    await page.waitForFunction(({scroll, caret}) => {
-      const current = document.querySelector('.nf-document-editor__viewport')
-      return current && Math.abs(current.scrollTop - scroll) < 2 && window.getSelection()?.anchorOffset === caret
-    }, {scroll, caret})
+    await waitForView()
     await fresh.locator('.document-editor-view__zoom button').last().click()
     await fresh.locator('.document-editor-view__typewriter-toggle').click()
     await page.keyboard.press('Escape')
@@ -2143,7 +2268,7 @@ try {
     }, png.toString('base64'))
     assert.ok([238, 34, 136, 255].every((v,i) => Math.abs(pixel[i] - v) < 6), JSON.stringify(pixel))
     await panel.locator('[data-panel="notes"]').click()
-    await retryAfterLostNoteResponse(panel.locator('.new-note-button'), panel.locator('.workspace-error'), page.locator('#note-title'))
+    await recoverLostWrite(() => panel.locator('.new-note-button').click(), panel.locator('.workspace-error'), page.locator('#note-title'))
     await page.locator('#note-title').fill('Линия героя')
     await capture('notes-editor')
     await page.locator('.note-content-editor[contenteditable=true]').fill('Письмо')
@@ -2156,7 +2281,7 @@ try {
     await page.locator('.note-form__error').waitFor()
     assert.equal(await page.locator('#note-title').inputValue(), 'Линия героя')
     await context.setOffline(false)
-    await retryAfterLostNoteResponse(page.locator('.note-form button[type=submit]'),
+    await recoverLostWrite(() => page.locator('.note-form button[type=submit]').click(),
       page.locator('.note-form__error'), panel.locator('.notes-grid').getByText('Письмо'))
     await capture('notes-project')
     const note = panel.locator('.note-card')
@@ -2167,22 +2292,23 @@ try {
     try {
       const other = await open(await unlock(writer), id)
       await other.locator('[data-panel="notes"]').click()
-      for (const keepMine of [false, true]) {
+      // Preserve the peer's title on a body-only change, then make an
+      // explicit later edit of both fields using the same two profiles.
+      let head
+      for (const [remote, local, body] of [
+        ['Черновик 1', null, 'Письмо автора'],
+        ['Черновик 2', 'Линия героя', 'Письмо'],
+      ]) {
         await note.locator('.note-card__header button').click()
-        await page.locator('#note-title').fill('Линия героя')
         await other.locator('.note-card__header button').click()
-        const remote = keepMine ? 'Черновик 2' : 'Черновик 1'
         await writer.locator('#note-title').fill(remote)
-        await writer.locator('.note-form button[type=submit]').click()
+        head = await saveMerged(writer.locator('.note-form button[type=submit]'), remote, head)
         await other.locator('.note-card').filter({hasText:remote}).waitFor()
-        await page.locator('.note-form button[type=submit]').click()
-        const conflict = page.locator('.note-form__conflict')
-        await conflict.filter({hasText:remote}).waitFor()
-        assert.equal(await page.locator('#note-title').inputValue(), 'Линия героя')
-        if (keepMine) await page.locator('.note-form__actions button').last().click()
-        else await conflict.locator('button').click()
-        await note.filter({hasText: keepMine ? 'Линия героя' : remote}).waitFor()
-        await page.locator('.note-form').waitFor({state:'hidden'})
+        if (local) await page.locator('#note-title').fill(local)
+        await page.locator('.note-content-editor[contenteditable=true]').fill(body)
+        head = await saveMerged(page.locator('.note-form button[type=submit]'), body, head)
+        await note.filter({hasText:local ?? remote}).getByText(body, {exact:true}).waitFor()
+        await note.locator('.note-card__checklist').getByText('Проверить').waitFor()
       }
     } finally { await writerContext.close() }
     await page.bringToFront()
@@ -2202,33 +2328,12 @@ try {
     const temporary = note.filter({hasText: 'Удалить'})
     await temporary.waitFor()
     const moveUp = temporary.locator('.note-card__actions > button').nth(1)
-    await page.evaluate(() => {
-      const original = window.fetch
-      window.fetch = async (...args) => {
-        const response = await original(...args)
-        if (response.ok && response.url.includes('note_parent=')) {
-          window.fetch = original
-          throw new TypeError('Order response lost')
-        }
-        return response
-      }
-    })
-    let orderWrites = 0
-    const countOrder = request => { if (request.url().includes('/workspace/push?')) orderWrites++ }
-    page.on('request', countOrder)
-    const noteOrderPush = page.waitForResponse(r => r.url().includes('/workspace/push?'))
-    await moveUp.click()
-    const reordered = await noteOrderPush
-    assert.ok(reordered.ok(), String(reordered.status()))
+    await note.last().filter({hasText:'Удалить'}).waitFor()
+    const reordered = await recoverLostWrite(() => moveUp.click(), panel.locator('.workspace-error'),
+      note.first().filter({hasText:'Удалить'}))
     assert.equal(new URL(reordered.url()).searchParams.getAll('note_parent').length, 2)
     assert.deepEqual(reordered.request().postDataJSON().items.map(item => item.event.entity_type), ['note', 'note'])
     assert.ok(!reordered.request().postData().includes('Удалить'))
-    await panel.locator('.workspace-error').waitFor()
-    await note.last().filter({hasText: 'Удалить'}).waitFor()
-    await moveUp.click()
-    await note.first().filter({hasText: 'Удалить'}).waitFor()
-    page.off('request', countOrder)
-    assert.equal(orderWrites, 1)
     page.once('dialog', dialog => dialog.accept())
     await temporary.locator('.icon-button--danger').click()
     await temporary.waitFor({state: 'detached'})
@@ -2377,7 +2482,7 @@ try {
     await card.locator('.notes-grid').getByText('Письмо').waitFor()
     await card.locator('.notes-back-link').click()
     await page.setViewportSize({width:390, height:844})
-    await page.locator('a[href="/cloud"]:visible').first().click()
+    await page.locator('.mobile-navigation a[href="/cloud"]').click()
     await card.locator('[data-cloud-project-id]').getByText(fixture.expectedProjectName, {exact:true}).waitFor()
     assert.match(await page.title(), /^(Проекты|Projects) · worta$/)
     await card.locator('#project-search').fill('черновик')
@@ -2385,28 +2490,35 @@ try {
     await card.locator('.clear-search').click()
     assert.equal(await card.locator('#project-search').inputValue(), '')
     panel = await open(card, id)
-    const checkProjectLayout = async (width, columns) => {
+    const checkProjectLayout = async (width, phone) => {
       await page.setViewportSize({width, height:844})
-      const actions = panel.locator('.project-actions')
+      const actions = panel.locator(phone ? '.phone-actions' : '.project-actions--wide')
       await actions.waitFor()
       const layout = await actions.evaluate(nav => {
         const style = getComputedStyle(nav)
         return {
+          display: style.display,
           columns: style.display === 'grid' ? style.gridTemplateColumns.split(' ').length : 0,
           fits: nav.scrollWidth <= nav.clientWidth + 1,
           width: nav.closest('.detail-workspace').clientWidth,
         }
       })
-      assert.equal(layout.columns, columns)
+      assert.equal(layout.display, phone ? 'grid' : 'flex')
+      if (phone) {
+        assert.equal(layout.columns, 4)
+        assert.deepEqual(await actions.locator('button').evaluateAll(buttons =>
+          buttons.map(button => button.dataset.panel ?? button.getAttribute('aria-haspopup'))),
+        ['texts', 'notes', 'maps', 'dialog'])
+      }
       assert.ok(layout.fits, JSON.stringify(layout))
       assert.ok(layout.width <= Math.min(width, 1216))
     }
-    await checkProjectLayout(390, 1)
+    await checkProjectLayout(390, true)
     await page.goBack()
     await card.locator('#project-search').waitFor()
     await page.goForward()
-    await panel.locator('.project-actions').waitFor()
-    const mobileShare = panel.locator('.project-actions .progress-share-menu')
+    const sheet = await phoneActions(panel)
+    const mobileShare = sheet.locator('.project-actions .progress-share-menu')
     await mobileShare.locator('button').first().click()
     const menuBox = await mobileShare.locator('[role="menu"]').boundingBox()
     const buttonBox = await mobileShare.locator('button').first().boundingBox()
@@ -2414,9 +2526,11 @@ try {
     assert.ok(chevron.x >= buttonBox.x && chevron.x + chevron.width <= buttonBox.x + buttonBox.width)
     assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= 390)
     await mobileShare.locator('button').first().click()
-    await checkProjectLayout(600, 2)
-    await checkProjectLayout(1440, 0)
-    await checkProjectLayout(390, 1)
+    await sheet.locator('header button').click()
+    await sheet.waitFor({state:'hidden'})
+    await checkProjectLayout(600, false)
+    await checkProjectLayout(1440, false)
+    await checkProjectLayout(390, true)
     await panel.getByText('Черновик', {exact:true}).first().click()
     await panel.locator('.history-table tbody tr').filter({hasText:'150'}).waitFor()
     assert.equal(await panel.locator('.history-table tbody tr').count(), 2)
@@ -2494,42 +2608,21 @@ try {
     await frame.locator('me-tpc').filter({hasText:'Второй этап'}).first().click()
     await page.keyboard.press('Tab')
     await frame.locator('#input-box').fill('Ветка этапа')
-    let mapWrites = 0
-    const countMapWrites = request => {
-      if (request.url().includes('/workspace/push?')) mapWrites++
-    }
-    page.on('request', countMapWrites)
-    await page.evaluate(() => {
-      const original = window.fetch
-      window.fetch = async (...args) => {
-        const response = await original(...args)
-        if (response.ok && response.url.includes('map_parent=')) {
-          window.fetch = original
-          throw new TypeError('Combined map response lost')
-        }
-        return response
-      }
-    })
-    const stagePush = page.waitForResponse(r => r.url().includes('/workspace/push?'))
-    await frame.locator('#input-box').press('Enter')
-    // Edit both owners within the same autosave debounce.
-    await frame.locator('me-root me-tpc').first().click()
-    await page.keyboard.press('Tab')
-    await frame.locator('#input-box').fill('Ветка проекта')
-    await frame.locator('#input-box').press('Enter')
-    const response = await stagePush
-    assert.ok(response.ok(), String(response.status()))
+    const response = await recoverLostWrite(async () => {
+      await frame.locator('#input-box').press('Enter')
+      // Edit both owners within the same autosave debounce.
+      await frame.locator('me-root me-tpc').first().click()
+      await page.keyboard.press('Tab')
+      await frame.locator('#input-box').fill('Ветка проекта')
+      await frame.locator('#input-box').press('Enter')
+    }, panel.locator('.mindmap-editor__error'),
+    panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }))
     assert.equal(new URL(response.url()).searchParams.getAll('map_parent').length, 2)
     const batch = response.request().postDataJSON().items
     assert.deepEqual(batch.map(item => item.event.entity_type), ['map', 'map'])
     assert.equal(batch[0].event.entity_id, 'project-map')
     assert.match(batch[1].event.entity_id, /^stage-map-/)
     assert.ok(!JSON.stringify(batch).includes('Ветка'))
-    await panel.locator('.mindmap-editor__error').waitFor()
-    await panel.locator('.mindmap-editor__actions button').last().click()
-    await panel.locator('.mindmap-editor__status').filter({ hasText: /Все изменения сохранены|All changes (are )?saved/ }).waitFor()
-    page.off('request', countMapWrites)
-    assert.equal(mapWrites, 1)
     await panel.locator('.stage-picker select').selectOption({label:'Второй этап'})
     await frame.locator('me-tpc').filter({hasText:'Ветка этапа'}).first().waitFor()
     assert.equal(await frame.locator('me-tpc').filter({hasText:'✅ Черновик'}).count(), 0)
@@ -2550,6 +2643,7 @@ try {
         }
       }
       const primary = context
+      let remoteMaps
       const peer = await launch(profile + '-combined-peer')
       const peerContext = context
       context = primary
@@ -2570,22 +2664,22 @@ try {
           }), {cause})
         })
         assert.ok(pushed.ok(),String(pushed.status()))
-        assert.equal(pushed.request().postDataJSON().items.length, 2)
+        remoteMaps = pushed.request().postDataJSON().items.map(item => item.event)
+        assert.equal(remoteMaps.length, 2)
+        await other.locator('.mindmap-editor__status').filter({hasText:/Все изменения сохранены|All changes (are )?saved/}).waitFor()
+        for (const title of ['Облако этап', 'Облако проект'])
+          await mapFrame(other).locator('me-tpc').filter({hasText:title}).first().waitFor()
       } finally { await peerContext.close() }
       await page.bringToFront()
-      await addPair(panel, 'Локальная')
-      const choice = panel.locator('.map-revision')
-      await choice.locator('details').nth(1).waitFor()
-      for (const item of await choice.locator('details').all()) {
-        const summary = item.locator('summary')
-        const stage = (await summary.innerText()).includes('Второй этап')
-        await summary.click()
-        await mapFrame(item).locator('me-tpc').filter({hasText:stage ? 'Облако этап' : 'Облако проект'}).first().waitFor()
-      }
-      const resubmitted = page.waitForResponse(r => r.url().includes('map_parent=') && r.ok())
-      await choice.locator(':scope > button').last().click()
-      assert.equal((await resubmitted).request().postDataJSON().items.length, 2)
-      await choice.waitFor({state:'detached'})
+      const [merged] = await Promise.all([
+        page.waitForResponse(r => r.url().includes('map_parent=')),
+        addPair(panel, 'Локальная'),
+      ])
+      assert.equal(merged.status(), 200)
+      assert.deepEqual(new URL(merged.url()).searchParams.getAll('map_parent'), remoteMaps.map(event => event.event_id))
+      assert.deepEqual(merged.request().postDataJSON().items.map(({event}) => [event.entity_id, event.revision]),
+        remoteMaps.map(event => [event.entity_id, event.revision + 1]))
+      await panel.locator('.mindmap-editor__status').filter({hasText:/Все изменения сохранены|All changes (are )?saved/}).waitFor()
       await panel.locator('.stage-picker select').selectOption({label:'Второй этап'})
       await frame.locator('me-tpc').filter({hasText:'Локальная этап'}).first().waitFor()
       await panel.locator('.stage-picker select').selectOption({index:0})

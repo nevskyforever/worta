@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createServer } from 'vite'
 import { createInterface } from 'node:readline'
 import { chromium } from '@playwright/test'
 
 const fixture = JSON.parse(await readFile(process.argv[2], 'utf8'))
 const backend = process.argv[3], profile = process.argv[4]
-let vite, context
+const origin = new URL(process.argv[5]).origin
+assert.equal(new URL(origin).hostname, '127.0.0.1')
+assert.equal(new URL(backend).hostname, '127.0.0.1')
+let context
 const forbidden = [], recovery = []
 let fault = false, visitedStage = false
 const initialCursor = fixture.items.length, documentIndex = fixture.items.findIndex(item => item.event.entity_type === 'document' && item.event.entity_id === fixture.expected.id)
 const documentCount = fixture.projectDocument ? 2 : 1
 try {
-  vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } }); await vite.listen()
-  const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   const launch = async (profilePath = profile) => {
     context = await chromium.launchPersistentContext(profilePath, { headless: true })
     await context.route(url => url.pathname.startsWith('/api/'), async route => {
@@ -214,4 +214,4 @@ try {
   assert.equal(await page.locator('[data-testid="cloud-document-text"]').count(), 0)
   assert.deepEqual(forbidden, []); assert.ok(recovery.some(query=>new URLSearchParams(query).get('since')==='100'))
   console.log(JSON.stringify({ pass: true, nativeDocumentHttp: true, reopen: true, reimport: true, corruptProofRefused: true, recoveryPages: 2, events: fixture.items.length, restartResume: true, snapshotAdvance: true, recoveryRequests: recovery.length }))
-} finally { await context?.close(); await vite?.close() }
+} finally { await context?.close() }

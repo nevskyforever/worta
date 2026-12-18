@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createServer } from 'vite'
 import { createInterface } from 'node:readline'
-import { chromium } from '@playwright/test'
+import { chromium, expect } from '@playwright/test'
 
 const fixture = JSON.parse(await readFile(process.argv[2], 'utf8'))
 const backend = process.argv[3], profile = process.argv[4]
-let vite, context
+const origin = new URL(process.argv[5]).origin
+assert.equal(new URL(origin).hostname, '127.0.0.1')
+assert.equal(new URL(backend).hostname, '127.0.0.1')
+let context
 const forbidden = [], recovery = [], progressPushes = []
 let fault = false
 const initialCursor=fixture.items.length
 try {
-  vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } }); await vite.listen()
-  const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   const launch = async (profilePath = profile, locale = 'en-US') => {
     context = await chromium.launchPersistentContext(profilePath, { headless: true, locale })
     await context.route(url => url.pathname.startsWith('/api/'), async route => {
@@ -197,7 +197,7 @@ try {
   await read(panel,update.expected);assert.deepEqual(await snapshot(page),accepted)
   await context.close();page=await launch();panel=await loginAndOpen(page);await read(panel,update.expected)
   assert.deepEqual(await snapshot(page),accepted)
-  async function openWriter() {
+  async function reopenWorkspace() {
     await context.close()
     page = await launch(profile, 'ru-RU')
     page.on('console', message => { if (message.text().startsWith('Progress save rejected:')) console.error(message.text()) })
@@ -212,9 +212,12 @@ try {
       })
       harness.mountProgressWorkspace(session, project)
     }, fixture.project)
+  }
+  async function openWriter() {
+    await reopenWorkspace()
     if (fixture.stageId) await page.locator(`[data-stage-id="${fixture.stageId}"] .stage-open-button`).click()
     const view = page.getByTestId('cloud-progress-read')
-    await view.locator('form input').waitFor()
+    await view.locator('#progress-new-total').waitFor()
     return view
   }
   let writer = await openWriter()
@@ -238,26 +241,29 @@ try {
       await page.locator(section).screenshot({path: `${process.env.WORTA_TEST_SCREENSHOTS}/${name}.png`, animations: 'disabled'})
     }
   }
-  await writer.locator('form input').fill('550')
-  await writer.locator('form button').click()
+  await writer.locator('#progress-new-total').fill('550')
+  await writer.locator('.progress-entry-form button[type="submit"]').click()
   await Promise.race([
     page.waitForFunction(() => document.querySelector('[data-testid="cloud-progress-total"]')?.textContent === '550'),
     page.getByRole('alert').waitFor().then(() => { throw Error('Web Progress append was refused') }),
   ])
   writer = await openWriter()
-  assert.equal(await writer.getByTestId('cloud-progress-total').textContent(), '550')
+  await expect(writer.getByTestId('cloud-progress-total')).toHaveText('550')
   page.once('dialog', dialog => dialog.accept())
-  await writer.locator('tbody tr').first().getByRole('button').click()
+  await writer.locator('.history-table .history-delete').first().click()
   await page.waitForFunction(() => document.querySelector('[data-testid="cloud-progress-total"]')?.textContent === '475')
   writer = await openWriter()
-  assert.equal(await writer.getByTestId('cloud-progress-total').textContent(), '475')
+  await expect(writer.getByTestId('cloud-progress-total')).toHaveText('475')
   assert.equal(progressPushes.length, 2)
   await page.evaluate(async()=>{
     const q=indexedDB.open('worta-web-replay'),db=await new Promise((ok,no)=>{q.onsuccess=()=>ok(q.result);q.onerror=no})
     await new Promise((ok,no)=>{const tx=db.transaction('inbox','readwrite'),s=tx.objectStore('inbox'),r=s.getAll();r.onsuccess=()=>{const row=r.result.find(r=>r.state==='progress_proven');row.progress_proof.ledger_digest='0'.repeat(64);s.put(row)};tx.oncomplete=ok;tx.onabort=no});db.close()
   })
-  await page.getByTestId('cloud-project-refresh').click();await page.locator('[role="alert"]').waitFor()
+  // The workspace reads recovery on open. Reopen the same profile to prove
+  // a damaged durable record cannot be shown on a fresh authenticated read.
+  await reopenWorkspace()
+  await page.getByTestId('cloud-project-read').locator('[role="alert"][data-read-code]').waitFor()
   assert.equal(await page.getByTestId('cloud-progress-read').count(),0)
   assert.deepEqual(forbidden,[]);assert.ok(recovery.length>0)
   console.log(JSON.stringify({pass:true,progressRead:true,progressUpdate:true,reopen:true,rollback:true,corruption:true,nativeProjectionEqual:true,progressPushes}))
-} finally { await context?.close();await vite?.close() }
+} finally { await context?.close() }

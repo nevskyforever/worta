@@ -2,15 +2,13 @@
 from datetime import datetime, timedelta, timezone
 import json
 import os
-import socket
 import sqlite3
 import subprocess
-import threading
 from pathlib import Path
 
-import uvicorn
 import pytest
 
+from web_browser import api_server
 from test_cloud_auth import ROOT, cloud_client, create_user, login, migrated_database
 from test_cloud_c15_headless_cross_runtime import PROJECT_ID, _crypto_bridge, _headers
 from test_cloud_c18_authority_cross_runtime import provision, bootstrap, native, publish, sync
@@ -202,94 +200,69 @@ def test_web_created_empty_project_reopens_in_fresh_browser(cloud_client, tmp_pa
     run_browser(client, tmp_path, {"webCreate": True, "expectedProjectName": "Облачный черновик"})
 
 
-@pytest.mark.parametrize("browser", ["chromium", "webkit"])
-def test_web_streak_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
+@pytest.fixture(params=["chromium", "webkit"])
+def create_in_browser(request, cloud_client, tmp_path, monkeypatch):
     client, engine = cloud_client
     create_user(engine)
-    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
-    run_browser(client, tmp_path, {"webCreate": True, "streakRoundtrip": True, "expectedProjectName": "Серия"})
+    monkeypatch.setenv("WORTA_TEST_BROWSER", request.param)
+
+    def run(**scenario):
+        run_browser(client, tmp_path, {"webCreate": True, **scenario})
+
+    return run
 
 
-@pytest.mark.parametrize("browser", ["chromium", "webkit"])
-def test_web_stage_settings_conflict(cloud_client, tmp_path, monkeypatch, browser):
-    client, engine = cloud_client
-    create_user(engine)
-    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
-    run_browser(client, tmp_path, {"webCreate": True, "stageConflict": True, "expectedProjectName": "Роман"})
+def test_web_streak_roundtrip(create_in_browser):
+    create_in_browser(streakRoundtrip=True, expectedProjectName="Серия")
 
 
-@pytest.mark.parametrize("browser", ["chromium", "webkit"])
-def test_web_project_settings_conflict(cloud_client, tmp_path, monkeypatch, browser):
-    client, engine = cloud_client
-    create_user(engine)
-    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
-    run_browser(client, tmp_path, {"webCreate": True, "planConflict": True, "expectedProjectName": "Черновик"})
+def test_web_stage_settings_conflict(create_in_browser):
+    create_in_browser(stageConflict=True, expectedProjectName="Роман")
 
 
-@pytest.mark.parametrize("browser", ["chromium", "webkit"])
-def test_web_shop_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
-    client, engine = cloud_client
-    create_user(engine)
-    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
-    run_browser(client, tmp_path, {"webCreate": True, "shopRoundtrip": True, "expectedProjectName": "Магазин"})
+def test_web_project_settings_conflict(create_in_browser):
+    create_in_browser(planConflict=True, expectedProjectName="Черновик")
 
 
-@pytest.mark.parametrize("browser", ["chromium", "webkit"])
-def test_web_cleared_document_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
-    client, engine = cloud_client
-    create_user(engine)
-    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
-    run_browser(client, tmp_path, {"webCreate": True, "clearDocument": True, "expectedProjectName": "Черновик"})
+def test_web_shop_roundtrip(create_in_browser):
+    create_in_browser(shopRoundtrip=True, expectedProjectName="Магазин")
 
 
-@pytest.mark.parametrize("browser", ["chromium", "webkit"])
-def test_web_progress_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
+def test_web_cleared_document_roundtrip(create_in_browser):
+    create_in_browser(clearDocument=True, expectedProjectName="Черновик")
+
+
+def test_web_progress_roundtrip(create_in_browser, cloud_client, tmp_path):
     from dataclasses import replace
-    client, engine = cloud_client
+    client, _ = cloud_client
     client.app.state.runtime_config = replace(client.app.state.runtime_config, cloud_blob_dir=tmp_path / 'encrypted-blobs')
-    create_user(engine)
-    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
-    run_browser(client, tmp_path, {"webCreate": True, "progressRoundtrip": True, "expectedProjectName": "Прогресс"})
+    create_in_browser(progressRoundtrip=True, expectedProjectName="Прогресс")
 
 
-@pytest.mark.parametrize("browser", ["chromium", "webkit"])
-def test_web_preferences_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
-    client, engine = cloud_client
-    create_user(engine)
-    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
-    run_browser(client, tmp_path, {"webCreate": True, "preferences": True})
+def test_web_preferences_roundtrip(create_in_browser):
+    create_in_browser(preferences=True)
 
 
-@pytest.mark.parametrize("browser", ["chromium", "webkit"])
-def test_web_folder_roundtrip(cloud_client, tmp_path, monkeypatch, browser):
-    client, engine = cloud_client
-    create_user(engine)
-    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
-    run_browser(client, tmp_path, {"webCreate": True, "folderRoundtrip": True, "expectedProjectName": "Роман"})
+def test_web_folder_roundtrip(create_in_browser):
+    create_in_browser(folderRoundtrip=True, expectedProjectName="Роман")
 
 
-def run_browser(client, tmp_path, fixture):
+def test_web_completion_reward(create_in_browser):
+    create_in_browser(completion=True, expectedProjectName="Финал")
+
+
+def run_browser(client, tmp_path: Path, fixture: dict) -> None:
     fixture_path = tmp_path / "catalog-recovery-browser.json"
     fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
     fixture_path.chmod(0o600)
 
-    api_socket = socket.socket()
-    api_socket.bind(("127.0.0.1", 0))
-    port = api_socket.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(client.app, lifespan="off", access_log=False, log_level="warning"))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [api_socket]}, daemon=True)
-    thread.start()
-    try:
+    with api_server(client) as backend:
         profile_path = tmp_path / "persistent-browser"
         result = subprocess.run(
-            ["node", "scripts/browser-catalog-recovery-http.mjs", str(fixture_path), f"http://127.0.0.1:{port}", str(profile_path)],
+            ["node", "scripts/browser-catalog-recovery-http.mjs", str(fixture_path), backend, str(profile_path)],
             cwd=ROOT / "frontend", capture_output=True, text=True, timeout=180)
         assert result.returncode == 0, result.stdout + result.stderr
-        assert json.loads(result.stdout.strip().splitlines()[-1])["pass"]
-    finally:
-        server.should_exit = True
-        thread.join(timeout=15)
-        api_socket.close()
+        assert json.loads(result.stdout.strip().splitlines()[-1])["pass"] is True
 
 
 @pytest.mark.parametrize('start_in_web', [True, False, 'map', 'catalog', 'growth', 'completion', 'opening'])
@@ -663,11 +636,3 @@ def test_web_project_to_desktop(cloud_client, tmp_path, monkeypatch, start_in_we
     reward = tmp_path / 'writing-reward'
     reward.mkdir()
     run_browser(client, reward, {'writingReward': project, 'balance': balance})
-
-
-@pytest.mark.parametrize("browser", ["chromium", "webkit"])
-def test_web_completion_reward(cloud_client, tmp_path, monkeypatch, browser):
-    client, engine = cloud_client
-    create_user(engine)
-    monkeypatch.setenv("WORTA_TEST_BROWSER", browser)
-    run_browser(client, tmp_path, {"webCreate": True, "completion": True, "expectedProjectName": "Финал"})

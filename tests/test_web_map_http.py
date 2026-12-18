@@ -1,18 +1,17 @@
 """Native Map owner → production HTTP → authenticated Vue reader."""
 import json
 import os
-import socket
 import sqlite3
 import subprocess
 import threading
 from queue import Queue
 from uuid import uuid4
 
-import uvicorn
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from web_browser import api_server
 from test_cloud_auth import ROOT, cloud_client, create_user, login, migrated_database
 from test_cloud_c15_headless_cross_runtime import PROJECT_ID, _headers
 from test_cloud_c18_authority_cross_runtime import provision, bootstrap, native, publish, sync
@@ -27,7 +26,7 @@ from test_cloud_c18_map_acceptance import maps, change, emit as emit_map, receiv
 from test_cloud_c18_map_gate import map_capabilities
 
 @pytest.mark.parametrize("stage_scoped", [False, True], ids=["project", "stage"])
-def test_native_project_map_http_read_update_restart(cloud_client, tmp_path, stage_scoped):
+def test_native_project_map_http_read_update_restart(cloud_client, tmp_path, browser_origin, stage_scoped):
     client, engine = cloud_client
     user = str(create_user(engine))
     token = login(client).json()['access_token']
@@ -105,11 +104,8 @@ def test_native_project_map_http_read_update_restart(cloud_client, tmp_path, sta
     fixture = tmp_path / 'map-http.json'
     fixture.write_text(json.dumps({'key': key, 'project': PROJECT_ID, 'map': expected, 'items': items, 'stageId': stage_id}))
     fixture.chmod(0o600)
-    api_socket = socket.socket(); api_socket.bind(('127.0.0.1', 0)); port = api_socket.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(client.app, lifespan='off', access_log=False, log_level='warning'))
-    thread = threading.Thread(target=server.run, kwargs={'sockets': [api_socket]}, daemon=True); thread.start()
-    try:
-        process = subprocess.Popen(['node', 'scripts/browser-map-http.mjs', str(fixture), f'http://127.0.0.1:{port}', str(tmp_path / 'browser-profile')],
+    with api_server(client) as backend:
+        process = subprocess.Popen(['node', 'scripts/browser-map-http.mjs', str(fixture), backend, str(tmp_path / 'browser-profile'), browser_origin],
             cwd=ROOT / 'frontend', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             ready = Queue(); threading.Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True).start()
@@ -139,5 +135,3 @@ def test_native_project_map_http_read_update_restart(cloud_client, tmp_path, sta
             devices = session.scalars(select(SyncDevice).where(SyncDevice.user_id == user)).all()
             assert [str(value.device_id) for value in devices] == [device]
             assert devices[0].last_ack_sequence == 0
-    finally:
-        server.should_exit = True; thread.join(timeout=10); api_socket.close()

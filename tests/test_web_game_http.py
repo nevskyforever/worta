@@ -1,18 +1,17 @@
 """Native Progress owner → production HTTP → authenticated Vue reader."""
 import json
 import os
-import socket
 import sqlite3
 import subprocess
 import threading
 from datetime import date, timedelta
 from queue import Queue
 
-import uvicorn
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from web_browser import api_server
 from test_cloud_auth import ROOT, cloud_client, create_user, login, migrated_database
 from test_cloud_c15_headless_cross_runtime import PROJECT_ID, _headers
 from test_cloud_c18_authority_cross_runtime import provision, bootstrap, native, publish, sync
@@ -31,7 +30,7 @@ from base64 import urlsafe_b64encode
 
 @pytest.mark.parametrize("account_first", [False, True], ids=["project-before-reward", "reward-before-project"])
 @pytest.mark.parametrize("growth", [False, True], ids=["freeze", "growth"])
-def test_native_project_game_http_read_update_restart(cloud_client, tmp_path, account_first, growth):
+def test_native_project_game_http_read_update_restart(cloud_client, tmp_path, browser_origin, account_first, growth):
     client, engine = cloud_client
     user = str(create_user(engine))
     token = login(client).json()['access_token']
@@ -122,11 +121,8 @@ def test_native_project_game_http_read_update_restart(cloud_client, tmp_path, ac
     reward_seq=next(i['event']['server_sequence'] for i in items if i['event']['entity_type']=='account_game' and i['event']['revision']==2)
     assert (reward_seq < source_seq) == account_first
     fixture=tmp_path/'game-http.json';fixture.write_text(json.dumps({'key':key,'project':PROJECT_ID,'expected':expected(),'items':items,'accountFirst':account_first}));fixture.chmod(0o600)
-    api_socket=socket.socket();api_socket.bind(('127.0.0.1',0));port=api_socket.getsockname()[1]
-    server=uvicorn.Server(uvicorn.Config(client.app,lifespan='off',access_log=False,log_level='warning'))
-    thread=threading.Thread(target=server.run,kwargs={'sockets':[api_socket]},daemon=True);thread.start()
-    try:
-        process=subprocess.Popen(['node','scripts/browser-game-http.mjs',str(fixture),f'http://127.0.0.1:{port}',str(tmp_path/'browser-profile')],cwd=ROOT/'frontend',stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    with api_server(client) as backend:
+        process=subprocess.Popen(['node','scripts/browser-game-http.mjs',str(fixture),backend,str(tmp_path/'browser-profile'), browser_origin],cwd=ROOT/'frontend',stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:
             ready=Queue();threading.Thread(target=lambda:ready.put(process.stdout.readline()),daemon=True).start()
             line=ready.get(timeout=120)
@@ -156,5 +152,3 @@ def test_native_project_game_http_read_update_restart(cloud_client, tmp_path, ac
             devices=session.scalars(select(SyncDevice).where(SyncDevice.user_id==user)).all()
             assert [str(value.device_id) for value in devices]==[device]
             assert devices[0].last_ack_sequence==0
-    finally:
-        server.should_exit=True;thread.join(timeout=10);api_socket.close()

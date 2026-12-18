@@ -1,7 +1,7 @@
 /** C21.1.13: actual account-wide IDB transactions, intercepted existing GET only. */
 import assert from 'node:assert/strict'
-export async function acceptAccountRegistry({page,scope,users,cases,expectCode,tab,reopenProfile}) {
-  let mode='ok',cursor=5000,release
+export async function acceptAccountRegistry({page,scope,users,cases,expectCode,expectWriterBusyDuringRequest,reopenProfile}) {
+  let mode='ok',cursor=5000,holdResponse
   const bind=()=>page.evaluate(()=>{globalThis.registry=session.registry.bind(meta.auth,meta.bindings,meta.keys)})
   const snapshot=()=>page.evaluate(async()=>Object.fromEntries(await Promise.all(['projectBindings','outbox','receipts','cursors','inbox','ownerHeads','localProjects','localNotes'].map(async s=>[s,await nativeRows(s)]))))
   const install=()=>page.route('**/api/**',async route=>{
@@ -14,7 +14,7 @@ export async function acceptAccountRegistry({page,scope,users,cases,expectCode,t
     if(mode==='bootstrap')projects.find(p=>p.project_id==='completion-project').bootstrap_id=crypto.randomUUID()
     if(mode==='unknown')projects.push({project_id:'unknown-registry-peer',bootstrap_id:crypto.randomUUID(),origin_device_id:users[3],state:'active',initial_event_count:0,initial_max_server_sequence:0})
     if(mode==='race')await page.evaluate(scope=>session.projects.prepare(scope,{project_id:'registry-raced',mode:'upload_existing'}),scope)
-    if(mode==='hold')await new Promise(r=>{release=r})
+    if(mode==='hold') await holdResponse()
     if(mode==='keylock')await page.evaluate(()=>meta.keys.lock())
     if(mode==='logout'){await page.evaluate(()=>meta.auth.logout());try{await route.abort('failed')}catch{/* Auth invalidation may already abort this intercepted request. */}return}
     if(mode==='close')await page.evaluate(()=>session.close())
@@ -50,7 +50,12 @@ export async function acceptAccountRegistry({page,scope,users,cases,expectCode,t
     await page.evaluate(async scope=>{await meta.keys.dispose();globalThis.meta=await c21.metadataFixture(session,scope)},scope);await bind()
   }
   cases.push('key lock/logout/session close during GET forbid response commit and proof creation')
-  mode='hold';const pending=reconcile();while(!release)await new Promise(r=>setTimeout(r,10));const second=await tab();await expectCode(second,'c21.openBrowserPersistence(users[0])','writer_busy');await second.close();release();await pending;mode='ok'
+  mode='hold'
+  await expectWriterBusyDuringRequest(hold => {
+    holdResponse = hold
+    return reconcile()
+  })
+  mode='ok'
   cases.push('second Chromium tab cannot acquire writer while registry HTTP waits outside IDB')
   const durable=await snapshot();page=await reopenProfile();await page.evaluate(async({scope,users})=>{globalThis.scopeA=scope;globalThis.users=users;globalThis.session=await c21.openBrowserPersistence(users[0]);globalThis.meta=await c21.metadataFixture(session,scope)},{scope,users});await bind();await install();assert.deepEqual(await snapshot(),durable)
   assert.equal((await page.evaluate(scope=>registry.ackPrerequisites(scope,'completion-project'),scope)).code,'registry_reconciliation_required');await reconcile();assert.deepEqual(await snapshot(),durable);assert.equal((await diagnose()).proven_prefix,0)

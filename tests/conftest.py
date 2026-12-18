@@ -101,3 +101,27 @@ def qt_application():
     from PySide6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(scope='session')
+def _browser_origin(tmp_path_factory):
+    from web_browser import vite_server
+
+    with vite_server(tmp_path_factory.mktemp('browser-vite')) as origin:
+        yield origin
+
+
+@pytest.fixture
+def browser_origin(request):
+    # Resolve the shared server after function-scoped database prerequisites.
+    # A PostgreSQL skip must not require Node or installed frontend packages.
+    return request.getfixturevalue('_browser_origin')
+
+
+@pytest.fixture
+def browser_scenario(browser_origin):
+    from functools import partial
+
+    from web_browser import run_scenario
+
+    return partial(run_scenario, browser_origin)

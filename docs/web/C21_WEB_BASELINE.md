@@ -119,6 +119,15 @@ plaintext authority. Stop that persistence work here. Do not claim C21 acceptanc
 from the local API smoke. Popup/clipboard permissions and large existing bundle
 warnings also remain; no broad bundle refactor belongs in this slice.
 
+## Current smoke coverage on 6.0
+
+The reproduction and results below describe the October baseline. The same
+`web-baseline-smoke.mjs` command now checks signed-out routing, the locked
+account screen, an interrupted login, the admin gate and the absence of
+legacy API calls. For authenticated project workflows, run
+`tests/test_web_catalog_recovery_http.py` with isolated PostgreSQL 16.
+The standalone branch keeps the original synthetic project check.
+
 ## Reproduction and verification
 
 Use installed frontend dependencies and Chromium; no install was required.

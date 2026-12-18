@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createServer } from 'vite'
 import { createInterface } from 'node:readline'
 import { chromium } from '@playwright/test'
 
 const fixture = JSON.parse(await readFile(process.argv[2], 'utf8'))
 const backend = process.argv[3], profile = process.argv[4]
-let vite, context
+const origin = new URL(process.argv[5]).origin
+assert.equal(new URL(origin).hostname, '127.0.0.1')
+assert.equal(new URL(backend).hostname, '127.0.0.1')
+let context
 const forbidden = [], recovery = []
 let fault = false, selectedStage = false
 const initialCursor=fixture.items.length
 try {
-  vite = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true } }); await vite.listen()
-  const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   const launch = async (profilePath = profile) => {
     context = await chromium.launchPersistentContext(profilePath, { headless: true })
     await context.route(url => url.pathname.startsWith('/api/'), async route => {
@@ -183,4 +183,4 @@ try {
   assert.equal(await panel.locator('[data-testid="cloud-map-read"]').count(),0)
   assert.deepEqual(forbidden,[]);assert.ok(recovery.length>0)
   console.log(JSON.stringify({pass:true,mapRead:true,mapUpdate:true,reopen:true,rollback:true,corruption:true,nativeProjectionEqual:true}))
-} finally { await context?.close();await vite?.close() }
+} finally { await context?.close() }

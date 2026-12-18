@@ -1,19 +1,54 @@
 """Authenticated read-only recovery delivery on isolated PostgreSQL."""
 import json
-import socket
+import os
 import subprocess
-import threading
 
-import uvicorn
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import event as sqlalchemy_event, select
 from sqlalchemy.orm import Session
 
 from backend.app.cloud.models import EncryptedObject, SyncDevice, SyncUserState
+from web_browser import api_server
 from test_cloud_auth import ROOT, cloud_client, create_user, login, migrated_database
 from test_cloud_encrypted_sync import _device, _enable, _encrypted_request, _event, _headers, _object
 from backend.app.cloud.sync_v3_router import _recovery_budget
+
+
+def _chromium_history(client, token: str, *, since: list[int], limit: int, cursor: int) -> list[dict]:
+    # Establish a same-origin page without loading the Swagger UI and its CDN assets.
+    script = '''
+import { chromium } from '@playwright/test'
+const browser = await chromium.launch({ headless: true })
+try {
+  const page = await browser.newPage()
+  await page.goto(process.env.RECOVERY_URL + '/health')
+  const pages = await page.evaluate(async ({ token, since, limit, cursor }) => {
+    const results = []
+    for (const offset of since) {
+      const query = new URLSearchParams({ since: offset, limit, expected_cursor: cursor, expected_epoch: 2 })
+      const response = await fetch('/api/v3/recovery/encrypted/history?' + query, {
+        headers: { Authorization: 'Bearer ' + token },
+      })
+      if (response.status !== 200) throw Error('Recovery HTTP ' + response.status)
+      results.push(await response.json())
+    }
+    return results
+  }, JSON.parse(process.env.RECOVERY_REQUEST))
+  console.log(JSON.stringify(pages))
+} finally {
+  await browser.close()
+}
+'''
+    request = json.dumps(dict(token=token, since=since, limit=limit, cursor=cursor))
+    with api_server(client) as backend:
+        result = subprocess.run(
+            ['node', '--input-type=module', '-e', script], cwd=ROOT / 'frontend',
+            env={**os.environ, 'RECOVERY_URL': backend, 'RECOVERY_REQUEST': request},
+            capture_output=True, text=True, timeout=90,
+        )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])
 
 
 def test_recovery_budget_bounds_rate_and_account_concurrency():
@@ -77,29 +112,7 @@ def test_recovery_http_account_snapshot_and_unchanged_sync_state(cloud_client):
     assert page['items'][0]['object'] == _object()
     assert page['next_cursor'] == 1 and page['has_more'] is True
     # Real loopback HTTP and a real Chromium request, not a mocked fetch.
-    api_socket = socket.socket()
-    api_socket.bind(('127.0.0.1', 0))
-    port = api_socket.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(client.app, lifespan='off', access_log=False, log_level='warning'))
-    thread = threading.Thread(target=server.run, kwargs={'sockets': [api_socket]}, daemon=True)
-    thread.start()
-    try:
-        script = '''import {chromium} from '@playwright/test';
-const b=await chromium.launch({headless:true});try{const p=await b.newPage();
-await p.goto(process.env.RECOVERY_URL + '/docs');
-const result=await p.evaluate(async token=>{const r=await fetch('/api/v3/recovery/encrypted/history?since=0&limit=1&expected_cursor=2&expected_epoch=2',{headers:{Authorization:`Bearer ${token}`}});return {status:r.status,body:await r.json()}},process.env.RECOVERY_TOKEN);
-console.log(JSON.stringify(result));}finally{await b.close()}'''
-        import os
-        result = subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT / 'frontend',
-            env={**os.environ, 'RECOVERY_URL': f'http://127.0.0.1:{port}', 'RECOVERY_TOKEN': token},
-            capture_output=True, text=True, timeout=90)
-        assert result.returncode == 0, result.stderr
-        chromium_page = json.loads(result.stdout.strip().splitlines()[-1])
-        assert chromium_page['status'] == 200 and chromium_page['body'] == page
-    finally:
-        server.should_exit = True
-        thread.join(timeout=15)
-        api_socket.close()
+    assert _chromium_history(client, token, since=[0], limit=1, cursor=2) == [page]
     second_page = client.get(path, headers=headers, params={**params, 'since': 1}).json()
     assert second_page['items'][0]['event']['event_id'] == second['event_id']
     assert second_page['has_more'] is False
@@ -154,26 +167,13 @@ def test_recovery_http_network_natural_pagination(cloud_client):
     assert client.post('/api/v3/sync/encrypted/reader-ready', headers=headers,
         json={'device_id': device, 'reader_transport_version': 3}).status_code == 204
     assert client.post('/api/v3/sync/encrypted/cutover', headers=headers, json={'expected_cutover_epoch': 1}).status_code == 200
-    api_socket = socket.socket(); api_socket.bind(('127.0.0.1', 0))
-    port = api_socket.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(client.app, lifespan='off', access_log=False, log_level='warning'))
-    thread = threading.Thread(target=server.run, kwargs={'sockets': [api_socket]}, daemon=True); thread.start()
-    try:
-        script = '''import {chromium} from '@playwright/test';
-const b=await chromium.launch({headless:true});try{const p=await b.newPage();await p.goto(process.env.RECOVERY_URL+'/docs');
-const result=await p.evaluate(async token=>{const get=async since=>{const r=await fetch(`/api/v3/recovery/encrypted/history?since=${since}&limit=100&expected_cursor=102&expected_epoch=2`,{headers:{Authorization:`Bearer ${token}`}});if(!r.ok)throw Error(`status:${r.status}`);return r.json()};return [await get(0),await get(100),await get(0),await get(102)]},process.env.RECOVERY_TOKEN);console.log(JSON.stringify(result));}finally{await b.close()}'''
-        import os
-        result = subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT / 'frontend',
-            env={**os.environ, 'RECOVERY_URL': f'http://127.0.0.1:{port}', 'RECOVERY_TOKEN': token},
-            capture_output=True, text=True, timeout=90)
-        assert result.returncode == 0, result.stderr
-        first, second, duplicate, tail = json.loads(result.stdout.strip().splitlines()[-1])
-        assert first == duplicate and len(first['items']) == 100 and first['next_cursor'] == 100 and first['has_more']
-        assert len(second['items']) == 2 and second['next_cursor'] == 102 and not second['has_more']
-        assert tail['items'] == [] and tail['next_cursor'] == 102 and not tail['has_more']
-        rows = first['items'] + second['items']
-        assert [row['event']['server_sequence'] for row in rows] == list(range(1, 103))
-        assert [row['event']['event_id'] for row in rows] == [event['event_id'] for event in events]
-        assert [row['object']['ciphertext'] for row in rows] == [_object(ciphertext=f'encrypted-page-{i:03}'.encode())['ciphertext'] for i in range(102)]
-    finally:
-        server.should_exit = True; thread.join(timeout=15); api_socket.close()
+    first, second, duplicate, tail = _chromium_history(
+        client, token, since=[0, 100, 0, 102], limit=100, cursor=102,
+    )
+    assert first == duplicate and len(first['items']) == 100 and first['next_cursor'] == 100 and first['has_more']
+    assert len(second['items']) == 2 and second['next_cursor'] == 102 and not second['has_more']
+    assert tail['items'] == [] and tail['next_cursor'] == 102 and not tail['has_more']
+    rows = first['items'] + second['items']
+    assert [row['event']['server_sequence'] for row in rows] == list(range(1, 103))
+    assert [row['event']['event_id'] for row in rows] == [event['event_id'] for event in events]
+    assert [row['object']['ciphertext'] for row in rows] == [_object(ciphertext=f'encrypted-page-{i:03}'.encode())['ciphertext'] for i in range(102)]

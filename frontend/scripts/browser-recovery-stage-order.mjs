@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createServer } from 'vite'
 import { chromium } from '@playwright/test'
 
+const origin = new URL(process.argv[5]).origin
+assert.equal(new URL(origin).hostname, '127.0.0.1')
+assert.equal(new URL(process.argv[3]).hostname, '127.0.0.1')
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8')), backend=process.argv[3], profile=process.argv[4]
-let context, vite, corruptionChecked=false
+let context, corruptionChecked=false
 try {
- vite=await createServer({logLevel:'error',server:{host:'127.0.0.1',port:Number(process.argv[5]),strictPort:true}});await vite.listen()
- const origin=`http://127.0.0.1:${vite.httpServer.address().port}`
  async function check(){
   context=await chromium.launchPersistentContext(profile,{headless:true})
   const forbidden=[]
@@ -43,4 +43,4 @@ try {
   assert.deepEqual(forbidden,[]);await context.close();context=undefined
  }
  await check();await check();console.log(JSON.stringify({pass:true}))
-} finally {await context?.close();await vite?.close()}
+} finally {await context?.close()}

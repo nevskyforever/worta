@@ -70,6 +70,29 @@ async function expectCode(page, operation, code) {
   }, operation)
   assert.equal(result, code)
 }
+async function expectWriterBusyDuringRequest(startRequest) {
+  const intercepted = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const pending = startRequest(() => {
+    intercepted.resolve(true)
+    return resume.promise
+  })
+  const timer = setTimeout(() => intercepted.reject(new Error('Request was not intercepted')), 30_000)
+  try {
+    const held = await Promise.race([intercepted.promise, pending.then(() => false)])
+    assert.ok(held, 'Request completed before the response was held')
+    const competing = await tab()
+    try {
+      await expectCode(competing, 'c21.openBrowserPersistence(users[0])', 'writer_busy')
+    } finally {
+      await competing.close()
+    }
+  } finally {
+    clearTimeout(timer)
+    resume.resolve()
+  }
+  await pending
+}
 try {
   await start()
   let page = await tab()
@@ -383,6 +406,13 @@ try {
     }) } finally { db.close() }
   }, seed)
   await expectCode(page, 'c21.openBrowserPersistence(users[0])', 'corrupt_record')
+  const expectedSchema = {
+    version: 12,
+    stores: [
+      'accountBindings', 'cursors', 'identities', 'inbox', 'legacyNoteHistory', 'legacyNoteIntents',
+      'localDocuments', 'localNotes', 'localProjects', 'localStages', 'outbox', 'ownerHeads', 'projectBindings', 'receipts',
+    ],
+  }
   const nativeSchema = () => page.evaluate(async () => {
     const db = await new Promise(resolve => { const r = indexedDB.open(c21.WEB_DATABASE_NAME); r.onsuccess = () => resolve(r.result) })
     const result = { version: db.version, stores: Array.from(db.objectStoreNames) }; db.close(); return result
@@ -403,13 +433,14 @@ try {
   assert.deepEqual(await nativeSchema(), { version: 1, stores: ['accountBindings', 'identities'] })
   assert.deepEqual((await page.evaluate(() => nativeRows('identities')))[0], { ...seed, canonical_user_id: users[0], record_version: 1 })
   assert.deepEqual(await page.evaluate(async () => { globalThis.session = await c21.openBrowserPersistence(users[0]); return session.read(users[0]) }), seed)
+  assert.deepEqual(await nativeSchema(), expectedSchema)
   await page.evaluate(() => session.close())
   cases.push('corrupt v1 record and quota upgrade failure abort migration without clearing data; safe retry upgrades')
   await page.evaluate(async () => {
     await new Promise((resolve, reject) => { const r = indexedDB.deleteDatabase(c21.WEB_DATABASE_NAME); r.onsuccess = resolve; r.onerror = reject; r.onblocked = reject })
     globalThis.session = await c21.openBrowserPersistence(users[0])
   })
-  assert.deepEqual(await nativeSchema(), { version: 12, stores: ['accountBindings', 'cursors', 'identities', 'inbox', 'legacyNoteHistory', 'legacyNoteIntents', 'localDocuments', 'localNotes', 'localProjects', 'localStages', 'outbox', 'ownerHeads', 'projectBindings', 'receipts'] })
+  assert.deepEqual(await nativeSchema(), expectedSchema)
   assert.equal((await page.evaluate(() => nativeRows('identities'))).length, 1)
   assert.equal((await page.evaluate(() => nativeRows('accountBindings'))).length, 1)
   assert.deepEqual(await page.evaluate(async () => [await nativeRows('outbox'), await nativeRows('inbox'), await nativeRows('cursors')]), [[], [], []])
@@ -463,6 +494,7 @@ try {
   assert.deepEqual(await nativeSchema(), { version: 2, stores: ['accountBindings', 'cursors', 'identities', 'inbox', 'outbox'] })
   for (const [store, rows] of Object.entries(v2)) assert.deepEqual(await page.evaluate(store => nativeRows(store), store), rows)
   await page.evaluate(async () => { globalThis.session = await c21.openBrowserPersistence(users[0]) })
+  assert.deepEqual(await nativeSchema(), expectedSchema)
   for (const [store, rows] of Object.entries(v2)) assert.deepEqual(await page.evaluate(store => nativeRows(store), store), rows)
   assert.deepEqual(await page.evaluate(() => nativeRows('receipts')), [])
   cases.push('v2 to current schema preserves all five stores byte-for-byte; corrupt/quota upgrade failures leave v2 intact')
@@ -640,7 +672,7 @@ try {
   assert.deepEqual(await historyRead(page), historySaved)
   assert.deepEqual(await durableSnapshot(), historyBefore)
   assert.deepEqual(await page.evaluate(scope => session.sync.readCheckpoint(scope), scopeA), saved.cursor)
-  assert.deepEqual(await nativeSchema(), { version: 12, stores: [...allStores, 'projectBindings', 'ownerHeads', 'localProjects', 'localNotes','legacyNoteHistory','legacyNoteIntents','localStages','localDocuments'].sort() })
+  assert.deepEqual(await nativeSchema(), expectedSchema)
   cases.push('unknown retained record and broken acceptance half fail after reopen; no automatic repair, schema/head writes, apply proof or ACK advancement')
   // Accepted C21 v3 fixture: all six old stores, including immutable accepted bodies/receipts.
   const v3 = await durableSnapshot()
@@ -703,10 +735,10 @@ try {
   assert.deepEqual(await nativeSchema(), { version: 3, stores: [...allStores].sort() })
   assert.deepEqual(await durableSnapshot(), v3)
   await page.evaluate(async () => { globalThis.session = await c21.openBrowserPersistence(users[0]) })
-  assert.deepEqual(await nativeSchema(), { version: 12, stores: [...allStores, 'projectBindings', 'ownerHeads', 'localProjects', 'localNotes','legacyNoteHistory','legacyNoteIntents','localStages','localDocuments'].sort() })
+  assert.deepEqual(await nativeSchema(), expectedSchema)
   assert.deepEqual(await durableSnapshot(), v3)
   assert.deepEqual(await page.evaluate(() => nativeRows('projectBindings')), [])
-  cases.push('real v3 to current v6 preserves all six legacy stores including accepted ciphertext/receipts; corrupt/quota/request-abort/blocked-upgrade failures preserve intact v3, projectBindings starts empty')
+  cases.push('real v3 to current schema preserves all six legacy stores including accepted ciphertext/receipts; corrupt/quota/request-abort/blocked-upgrade failures preserve intact v3, projectBindings starts empty')
   const projectId = note.event.project_id
   const projectRead = () => page.evaluate(({ scope, id }) => session.projects.read(scope, id), { scope: scopeA, id: projectId })
   assert.equal(await projectRead(), null)
@@ -845,9 +877,10 @@ try {
   assert.deepEqual(await nativeSchema(), { version: 4, stores: seven.sort() })
   for (const store of seven) assert.deepEqual(await page.evaluate(store => nativeRows(store), store), oldV4[store])
   await page.evaluate(async () => { globalThis.session = await c21.openBrowserPersistence(users[0]) })
+  assert.deepEqual(await nativeSchema(), expectedSchema)
   assert.deepEqual(await page.evaluate(() => nativeRows('ownerHeads')), [])
   for (const store of seven) assert.deepEqual(await page.evaluate(store => nativeRows(store), store), oldV4[store])
-  cases.push('real v4→v6 validates all seven stores; corrupt lineage/quota/request-abort/blocked upgrade preserve v4 exactly; ownerHeads starts empty without fabricated proof')
+  cases.push('real v4 to current schema validates all seven stores; corrupt lineage/quota/request-abort/blocked upgrade preserve v4 exactly; ownerHeads starts empty without fabricated proof')
   await page.evaluate(async scope => {
     globalThis.scopeA = scope
     globalThis.meta = await c21.metadataFixture(session, scope)
@@ -1041,11 +1074,11 @@ try {
   cases.push('Metadata account/device isolation and stale logout handles fail closed without erasing another account history')
   page = await acceptLocalAuthority({ page, scope: scopeA, otherScope: newScopeB, users, cases, expectCode, tab, reopenProfile: async () => { await context.close(); await start(); return tab() } })
   page = await acceptInitialNotes({ page, scope: scopeA, users, cases, expectCode, tab, reopenProfile: async () => { await context.close(); await start(); return tab() } })
-  page = await acceptBootstrapCompletion({ page, scope: scopeA, users, cases, expectCode, tab, reopenProfile: async () => { await context.close(); await start(); return tab() } })
+  page = await acceptBootstrapCompletion({ page, scope: scopeA, users, cases, expectCode, expectWriterBusyDuringRequest, reopenProfile: async () => { await context.close(); await start(); return tab() } })
   assert.equal(completionRequests.length, 15)
   const retryBodies = completionRequests.filter(r => r.path.includes('/failure-completion/')).map(r => r.body)
   assert.equal(retryBodies.length, 7); retryBodies.forEach(body => assert.deepEqual(body, retryBodies[0]))
-  page = await acceptAccountRegistry({ page, scope: scopeA, users, cases, expectCode, tab, reopenProfile: async () => { await context.close(); await start(); return tab() } })
+  page = await acceptAccountRegistry({ page, scope: scopeA, users, cases, expectCode, expectWriterBusyDuringRequest, reopenProfile: async () => { await context.close(); await start(); return tab() } })
   assert.equal(registryRequests.length,16)
   assert.equal(ackRequests.length,0)
   const beforeApplyNetwork = completionRequests.length+registryRequests.length+ackRequests.length

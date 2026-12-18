@@ -2,15 +2,15 @@ import assert from 'node:assert/strict'
 import {readFile,mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {createServer} from 'vite'
 import {chromium} from '@playwright/test'
+const origin = new URL(process.argv[5]).origin
+assert.equal(new URL(origin).hostname, '127.0.0.1')
+assert.equal(new URL(process.argv[3]).hostname, '127.0.0.1')
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8')),backend=process.argv[3],profile=await mkdtemp(join(tmpdir(),'worta-http-native-')),realProfile=process.argv[4]??await mkdtemp(join(tmpdir(),'worta-http-real-'))
-let vite,context,fault=null
+let context,fault=null
 const recoveryRequests=[]
 const forbiddenRequests=[]
 try{
- vite=await createServer({logLevel:'error',server:{host:'127.0.0.1',port:Number(process.argv[5]??0),strictPort:true}});await vite.listen()
- const origin=`http://127.0.0.1:${vite.httpServer.address().port}`
  const launch=async(directory=profile)=>{
   context=await chromium.launchPersistentContext(directory,{headless:true})
   await context.route(url=>url.pathname.startsWith('/api/'),async route=>{
@@ -155,4 +155,4 @@ try{
  }
  assert.deepEqual(forbiddenRequests,[])
  console.log(JSON.stringify({pass:true,applied:fixture.sequence}))
-}finally{await context?.close();await vite?.close();await rm(profile,{recursive:true,force:true});if(!process.argv[4])await rm(realProfile,{recursive:true,force:true})}
+}finally{await context?.close();await rm(profile,{recursive:true,force:true});if(!process.argv[4])await rm(realProfile,{recursive:true,force:true})}

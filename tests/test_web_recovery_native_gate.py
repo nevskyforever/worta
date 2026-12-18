@@ -1,13 +1,10 @@
 """Real native Content publication respects the server gate without capability PUT."""
 import json
 import os
-import socket
 import sqlite3
 import subprocess
-import threading
 from uuid import uuid4
 
-import uvicorn
 import pytest
 
 from test_cloud_auth import cloud_client, create_user, login, migrated_database
@@ -17,12 +14,13 @@ from test_cloud_c18_content_note_acceptance import content, emit, receive
 from test_cloud_c18_content_note_gate import capabilities
 from test_cloud_c18_structural_cross_runtime import structural
 from test_cloud_c18_structural_integration import publish_pending, pull_structure
+from web_browser import api_server
 from test_cloud_auth import ROOT
 from nfprogress.core.sqlite.connection import register_remote_apply_authorization_guard
 
 
 @pytest.mark.parametrize("stage_format", [None, "plain", "html"], ids=["project-plain", "stage-plain", "stage-html"])
-def test_native_content_publication_fails_closed_without_reader_capability(cloud_client, tmp_path, stage_format):
+def test_native_content_publication_fails_closed_without_reader_capability(cloud_client, tmp_path, browser_origin, stage_format):
     client, engine = cloud_client
     user = str(create_user(engine))
     token = login(client).json()['access_token']
@@ -112,21 +110,19 @@ def test_native_content_publication_fails_closed_without_reader_capability(cloud
     fixture_path.write_text(json.dumps({'amk': amk, 'accountId': str(uuid4()), 'deviceId': str(uuid4()),
         'projectId': PROJECT_ID, 'sequence': sequence, 'item': page.json()['items'][-1], 'expectedContent': expected_content, 'contentFormat': stage_format or 'plain', 'stageId': 'S1' if stage_format else None, 'stages': ['S1', 'S2'] if stage_format else []}), encoding='utf-8')
     fixture_path.chmod(0o600)
-    api_socket = socket.socket()
-    api_socket.bind(('127.0.0.1', 0))
-    port = api_socket.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(client.app, lifespan='off', access_log=False, log_level='warning'))
-    thread = threading.Thread(target=server.run, kwargs={'sockets': [api_socket]}, daemon=True)
-    thread.start()
-    try:
-        with socket.socket() as vite_socket:
-            vite_socket.bind(('127.0.0.1', 0))
-            vite_port = vite_socket.getsockname()[1]
-        profile_path = tmp_path / 'persistent-browser'
-        result = subprocess.run(['node', 'scripts/browser-recovery-native-http.mjs', str(fixture_path), f'http://127.0.0.1:{port}', str(profile_path), str(vite_port)],
-            cwd=ROOT / 'frontend', capture_output=True, text=True, timeout=120)
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert json.loads(result.stdout.strip().splitlines()[-1])['pass']
+    with api_server(client) as backend:
+        # Keep the origin stable across fresh Chromium processes so each
+        # invocation actually reopens the same IndexedDB in this profile.
+        def verify(script='browser-recovery-native-http.mjs'):
+            result = subprocess.run(
+                ['node', f'scripts/{script}', str(fixture_path), backend,
+                 str(tmp_path / 'persistent-browser'), browser_origin],
+                cwd=ROOT / 'frontend', capture_output=True, text=True, timeout=120,
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert json.loads(result.stdout.strip().splitlines()[-1])['pass'] is True
+
+        verify()
         from sqlalchemy import select
         from sqlalchemy.orm import Session
         from backend.app.cloud.models import SyncDevice
@@ -142,10 +138,7 @@ def test_native_content_publication_fails_closed_without_reader_capability(cloud
         fixture_path.write_text(json.dumps({'amk': amk, 'accountId': str(uuid4()), 'deviceId': str(uuid4()),
             'projectId': PROJECT_ID, 'sequence': sequence + 1, 'item': latest.json()['items'][-1],
             'expectedContent': updated_content, 'contentFormat': stage_format or 'plain', 'stageId': 'S1' if stage_format else None, 'stages': ['S1', 'S2'] if stage_format else [], 'provisioned': True}), encoding='utf-8')
-        result = subprocess.run(['node', 'scripts/browser-recovery-native-http.mjs', str(fixture_path), f'http://127.0.0.1:{port}', str(profile_path), str(vite_port)],
-            cwd=ROOT / 'frontend', capture_output=True, text=True, timeout=120)
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert json.loads(result.stdout.strip().splitlines()[-1])['pass']
+        verify()
         # The Stage cohort needs one real update and same-profile reopen.
         # Leave the longer project/plain pagination regression unchanged.
         if stage_format:
@@ -153,10 +146,7 @@ def test_native_content_publication_fails_closed_without_reader_capability(cloud
             def check_stage_order(order, names=None):
                 fixture_path.write_text(json.dumps({'projectId': PROJECT_ID, 'stages': order,
                     'firstText': 'Native edit after browser recovery' if stage_format == 'plain' else 'Native HTML update after browser recovery', 'firstHtml': stage_format == 'html', 'secondText': second_text, 'names': names}), encoding='utf-8')
-                checked = subprocess.run(['node', 'scripts/browser-recovery-stage-order.mjs', str(fixture_path), f'http://127.0.0.1:{port}', str(profile_path), str(vite_port)],
-                    cwd=ROOT / 'frontend', capture_output=True, text=True, timeout=120)
-                assert checked.returncode == 0, checked.stdout + checked.stderr
-                assert json.loads(checked.stdout.strip().splitlines()[-1])['pass']
+                verify('browser-recovery-stage-order.mjs')
             check_stage_order(['S1', 'S2'])
             structural(tmp_path, db, identity, user, 'order', stage_ids=['S2', 'S1'])
             assert len(publish_pending(client, tmp_path, token, db, identity, user, amk)) == 1
@@ -196,11 +186,4 @@ def test_native_content_publication_fails_closed_without_reader_capability(cloud
         fixture_path.write_text(json.dumps({'amk': amk, 'accountId': str(uuid4()), 'deviceId': str(uuid4()),
             'projectId': PROJECT_ID, 'sequence': last_cursor, 'item': items[-1], 'items': items,
             'expectedContent': 'Second native edit after browser recovery', 'provisioned': True, 'pagination': True}), encoding='utf-8')
-        result = subprocess.run(['node', 'scripts/browser-recovery-native-http.mjs', str(fixture_path), f'http://127.0.0.1:{port}', str(profile_path), str(vite_port)],
-            cwd=ROOT / 'frontend', capture_output=True, text=True, timeout=120)
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert json.loads(result.stdout.strip().splitlines()[-1])['pass']
-    finally:
-        server.should_exit = True
-        thread.join(timeout=15)
-        api_socket.close()
+        verify()
