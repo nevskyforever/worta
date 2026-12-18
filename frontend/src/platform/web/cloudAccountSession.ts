@@ -420,6 +420,7 @@ export class BrowserCloudAccountSession {
   }
 
   private async commitAccountGame(current: BrowserCloudProjectRead | EmptyCatalogRead, event: AccountGameEvent, signal: AbortSignal) {
+    if (current.game?.resolutionPending) throw new BrowserCloudReadError('server_changed')
     const { request, scope, lease, signal: active, check } = this.unlockedSync(signal)
     const { projectId, cursor } = current
     const expected = transitionGame(event, current.game?.state)

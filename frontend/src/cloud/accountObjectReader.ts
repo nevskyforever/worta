@@ -42,12 +42,12 @@ export class AccountObjectReader extends ProjectMetadataMigrationRuntime {
   private retryPage: { scope: string; after: number } | undefined
   constructor(auth: NormalUserAuthRuntime, bindings: AuthoritativeAccountBinding, identity: CloudIdentityRepository,
     keys: RuntimeKeyContext, private readonly accountInbox: AccountInboxRepository = native) { super(auth, bindings, identity, keys) }
-  async readOnce(accountId: string, deviceId: string, limit = 8, maxPasses = 4): Promise<{ blocked: AccountReaderBlocker[]; listed: number; hasRemainingWork: boolean }> {
+  async readOnce(accountId: string, deviceId: string, limit = 8, maxPasses = 4): Promise<{ blocked: AccountReaderBlocker[]; listed: number; hasRemainingWork: boolean; conflicts?: number; hasMorePages?: boolean }> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32 || !Number.isSafeInteger(maxPasses) || maxPasses < 1 || maxPasses > 8) throw new RangeError('invalid_account_reader_limits')
     const { scope, context } = await this.scope(accountId, deviceId)
     const blocked: AccountReaderBlocker[] = []
     const retryScope = JSON.stringify([scope.account_id, scope.device_id, context.userId, context.authEpoch])
-    let after = this.retryPage?.scope === retryScope ? this.retryPage.after : 0, listed = 0, remaining = false, changed=false
+    let after = this.retryPage?.scope === retryScope ? this.retryPage.after : 0, listed = 0, remaining = false, changed=false, conflicts=0
     for (let pass = 0; pass < maxPasses; pass++) {
       const rows = await this.accountInbox.received(scope, limit, after)
       this.assertCurrent(context)
@@ -66,7 +66,10 @@ export class AccountObjectReader extends ProjectMetadataMigrationRuntime {
             if(h.event_id!==row.event_id || h.device_id!==row.source_device_id || h.revision!==row.revision || h.updated_at!==canonicalizeSyncTimestamp(row.updated_at!) || event.deleted_at!==(row.deleted_at===null?null:canonicalizeSyncTimestamp(row.deleted_at!)) || (event.deleted_at===null?'upsert':'delete')!==row.operation) throw new TypeError('account_scope_rejected')
             const frame=frameCatalogEvent(event)
             let outcome:string;try {this.assertCurrent(context);outcome=await this.accountInbox.apply(scope,row,frame)}finally{frame.fill(0)}
-            if(outcome==='applied'||outcome==='conflict_preserved'){this.assertCurrent(context);diagnostics.record('sync','sync_cycle','apply_result',undefined,{status:outcome,target_type:row.entity_type},outcome==='conflict_preserved'?'warning':'info');after=row.server_sequence;listed+=1;changed=true;continue}
+            if(outcome==='applied'||outcome==='conflict_preserved'){
+              this.assertCurrent(context)
+              if (outcome === 'conflict_preserved') conflicts++
+              diagnostics.record('sync','sync_cycle','apply_result',undefined,{status:outcome,target_type:row.entity_type},outcome==='conflict_preserved'?'warning':'info');after=row.server_sequence;listed+=1;changed=true;continue}
             code=outcome as AccountReaderBlocker
           } else code = await lease.use(amk => authenticateAccountObject(amk, context.userId, row))
         }
@@ -87,6 +90,7 @@ export class AccountObjectReader extends ProjectMetadataMigrationRuntime {
     // cannot starve the successor that makes it recoverable. End-of-list resets
     // the next cycle to retry retained blockers; this is never an ACK cursor.
     this.retryPage = { scope: retryScope, after: remaining ? after : 0 }
-    return { blocked: [...new Set(blocked)], listed, hasRemainingWork: remaining||changed }
+    return { blocked: [...new Set(blocked)], listed, hasRemainingWork: remaining||changed,
+      ...(conflicts || blocked.includes('catalog_dependency_conflict') ? { conflicts, hasMorePages: remaining } : {}) }
   }
 }

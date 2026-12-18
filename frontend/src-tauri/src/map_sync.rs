@@ -675,20 +675,21 @@ pub(crate) fn local_edit(
     write_projection(tx, p, s, &plan, now)?;
     Ok(true)
 }
-pub(crate) fn advance(db: &mut Connection, a: &str, now: &str) -> Result<()> {
+pub(crate) fn advance(db: &mut Connection, a: &str, _now: &str) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut q=tx.prepare("SELECT d.project_id,m.stage_id,d.snapshot_json FROM cloud_map_local_drafts d JOIN cloud_map_migrations m ON m.account_id=d.account_id AND m.project_id=d.project_id AND m.entity_id=d.entity_id WHERE d.account_id=?1 AND d.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND m.lifecycle='active' ORDER BY d.updated_at LIMIT 8")?;
+    let mut q=tx.prepare("SELECT d.project_id,m.stage_id,d.snapshot_json,d.updated_at FROM cloud_map_local_drafts d JOIN cloud_map_migrations m ON m.account_id=d.account_id AND m.project_id=d.project_id AND m.entity_id=d.entity_id WHERE d.account_id=?1 AND d.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND m.lifecycle='active' ORDER BY d.updated_at LIMIT 8")?;
     let drafts = q
         .query_map([a], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, Option<String>>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     drop(q);
-    for (p, s, raw) in drafts {
+    for (p, s, raw, updated) in drafts {
         let id = codec::entity_id(s.as_deref());
         if pending_owner(&tx, a, &p, &id)? {
             continue;
@@ -706,7 +707,7 @@ pub(crate) fn advance(db: &mut Connection, a: &str, now: &str) -> Result<()> {
         if parents.len() != 1 {
             continue;
         }
-        let h = match header(&tx, a, &p, s.as_deref(), parents, now) {
+        let h = match header(&tx, a, &p, s.as_deref(), parents, &timestamp(&updated)?) {
             Ok(h) => h,
             Err(_) => continue,
         };
@@ -901,6 +902,12 @@ pub(crate) fn apply(
   if h.operation=="resolution" && !unchanged && !pending_owner(tx,a,&h.project_id,&h.entity_id)? {
    if let Ok(local)=&local {for parent in &h.parents {let raw:Vec<u8>=tx.query_row("SELECT canonical_frame FROM cloud_map_events WHERE account_id=?1 AND event_id=?2",params![a,parent],|r|r.get(0))?;if codec::decode(&raw)?.map==*local {unchanged=true;break}}}
   }
+  // An unpublished edit can return to a parent's content. It still has its
+  // own write time, so compare it before allowing a different remote value.
+  if !own && unchanged && !decision_matches && local.as_ref().is_ok_and(|value|value!=&e.map)
+      && tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_map_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3)",params![a,h.project_id,h.entity_id],|r|r.get::<_,bool>(0))? {
+   unchanged=false;
+  }
   let conflict=old!=h.parents || (!own&&!unchanged&&!decision_matches) || (decision.is_some()&&!decision_matches);
   if !unchanged && (!own||conflict) {tx.execute("INSERT OR IGNORE INTO cloud_map_local_candidates VALUES(?1,?2,?3,?4,?5)",params![a,h.event_id,h.project_id,h.entity_id,src.to_string()])?;}
   let mut new_tips=Vec::new();for tip in old{if !covered(tx,a,&h.event_id,&tip)?{new_tips.push(tip)}}new_tips.push(h.event_id.clone());new_tips.sort();new_tips.dedup();
@@ -910,9 +917,24 @@ pub(crate) fn apply(
  },|tx,plan|->Result<String>{let a=&scope.account_id;let Some(plan)=plan else{let outcome:Option<String>=tx.query_row("SELECT outcome FROM cloud_map_apply_ledger WHERE account_id=?1 AND event_id=?2",params![a,e.header.event_id],|r|r.get(0)).optional()?;return Ok(outcome.unwrap_or("waiting".into()))};let h=&plan.event.header;
   if let Some(projection)=&plan.projection{write_projection(tx,&h.project_id,h.stage_id.as_deref(),projection,&h.updated_at)?;tx.execute("DELETE FROM cloud_sync_remote_apply_authorizations WHERE event_id=?1",[&h.event_id])?;}
   tx.execute("DELETE FROM cloud_map_tips WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",params![a,h.project_id,h.entity_id])?;for tip in &plan.new_tips{tx.execute("INSERT INTO cloud_map_tips VALUES(?1,?2,?3,?4)",params![a,h.project_id,h.entity_id,tip])?;}
-  if plan.outcome=="applied" {
-   let draft:Option<String>=tx.query_row("SELECT snapshot_json FROM cloud_map_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",params![a,h.project_id,h.entity_id],|r|r.get(0)).optional()?;
-   if draft.as_ref().is_some_and(|raw|parse(raw).ok()==Some(plan.event.map.clone())) || plan.projection.is_some()&&h.operation=="resolution" {tx.execute("DELETE FROM cloud_map_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",params![a,h.project_id,h.entity_id])?;}
+  // A concurrent self echo can be preserved as a branch. Its exact draft
+  // has still been delivered. Keeping it would block the peer's full-tip
+  // resolution, while clearing a subsequent edit could lose user work.
+  if plan.own || plan.outcome=="applied" {
+   let draft:Option<(String,String)>=tx.query_row(
+    "SELECT snapshot_json,updated_at FROM cloud_map_local_drafts
+     WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",
+    params![a,h.project_id,h.entity_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+   if let Some((raw,at))=draft {
+    let confirmed=plan.own && parse(&raw)?==plan.event.map && timestamp(&at)?==h.updated_at;
+    let resolved=plan.projection.is_some() && tx.query_row(
+     "SELECT EXISTS(SELECT 1 FROM cloud_map_decisions WHERE account_id=?1 AND event_id=?2)",
+     params![a,h.event_id], |r|r.get::<_,bool>(0))?;
+    if confirmed || resolved {
+     tx.execute("DELETE FROM cloud_map_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",
+      params![a,h.project_id,h.entity_id])?;
+    }
+   }
   }
   if plan.outcome=="applied"{tx.execute("INSERT INTO cloud_map_projection VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,project_id,entity_id) DO UPDATE SET head_event_id=excluded.head_event_id,snapshot_json=excluded.snapshot_json",params![a,h.project_id,h.entity_id,h.event_id,plan.event.map.to_string()])?;}
   tx.execute("UPDATE cloud_map_events SET state=?1,blocker=NULL WHERE account_id=?2 AND event_id=?3",params![plan.outcome,a,h.event_id])?;
@@ -960,15 +982,59 @@ pub(crate) fn decide(
     now: &str,
 ) -> Result<String> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let queued = queue_decision(&tx, scope, d, now, 2)?;
+    tx.commit()?;
+    queued.ok_or_else(|| Error::Code("map_resolution_stale".into()))
+}
+
+pub(crate) fn reconcile(db: &mut Connection, scope: &metadata::MetadataScope) -> Result<Value> {
+    crate::content_resolution::Family::Map.reconcile(db, scope, |tx, mut choice| {
+        let stage = choice.stage.as_deref();
+        if codec::entity_id(stage) != choice.entity {
+            return fail("map_scope_mismatch");
+        }
+        if let Some((raw, at)) = choice.draft {
+            let at = timestamp(&at)?;
+            if parse(&raw)? != current(tx, &choice.project, stage, &at)? {
+                return fail("map_resolution_stale");
+            }
+            if at > choice.updated_at {
+                choice.updated_at = at;
+                choice.selected = "local".into();
+            }
+        }
+        let decision = Decision {
+            expected_local: source(tx, &choice.project, stage)?,
+            project_id: choice.project,
+            stage_id: choice.stage,
+            expected_tips: choice.tips,
+            selected_event_id: choice.selected,
+        };
+        // A single authenticated tip with a local draft gets a normal child,
+        // never a fabricated second parent or an unconfirmed projection.
+        if queue_decision(tx, scope, &decision, &choice.updated_at, 1)?.is_none() {
+            return fail("map_resolution_stale");
+        }
+        Ok(())
+    })
+}
+
+fn queue_decision(
+    tx: &Transaction<'_>,
+    scope: &metadata::MetadataScope,
+    d: &Decision,
+    now: &str,
+    min_tips: usize,
+) -> Result<Option<String>> {
     metadata::assert_runtime_scope(
-        &tx,
+        tx,
         &scope.account_id,
         &scope.canonical_user_id,
         &scope.device_id,
     )?;
     let a = &scope.account_id;
     let id = codec::entity_id(d.stage_id.as_deref());
-    let parents = tips(&tx, a, &d.project_id, &id)?;
+    let parents = tips(tx, a, &d.project_id, &id)?;
     let eid = metadata::new_event_id()?;
     tx.execute(
         "INSERT INTO cloud_map_decisions VALUES(?1,?2,?3,?4)",
@@ -980,14 +1046,13 @@ pub(crate) fn decide(
         ],
     )?;
     if parents != d.expected_tips
-        || parents.len() < 2
-        || source(&tx, &d.project_id, d.stage_id.as_deref())? != d.expected_local
+        || parents.len() < min_tips
+        || source(tx, &d.project_id, d.stage_id.as_deref())? != d.expected_local
     {
-        tx.commit()?;
-        return fail("map_resolution_stale");
+        return Ok(None);
     }
     let selected = if d.selected_event_id == "local" {
-        current(&tx, &d.project_id, d.stage_id.as_deref(), now)?
+        current(tx, &d.project_id, d.stage_id.as_deref(), now)?
     } else {
         if !parents.contains(&d.selected_event_id) {
             return fail("map_resolution_invalid");
@@ -995,12 +1060,12 @@ pub(crate) fn decide(
         let frame:Vec<u8>=tx.query_row("SELECT canonical_frame FROM cloud_map_events WHERE account_id=?1 AND event_id=?2 AND project_id=?3 AND entity_id=?4",params![a,d.selected_event_id,d.project_id,id],|r|r.get(0))?;
         codec::decode(&frame)?.map
     };
-    let mut h = header(&tx, a, &d.project_id, d.stage_id.as_deref(), parents, now)?;
+    projection(tx, &d.project_id, d.stage_id.as_deref(), &selected, now)?;
+    let mut h = header(tx, a, &d.project_id, d.stage_id.as_deref(), parents, now)?;
     h.event_id = eid.clone();
     let e = event(h, selected);
-    queue(&tx, a, &e)?;
-    tx.commit()?;
-    Ok(eid)
+    queue(tx, a, &e)?;
+    Ok(Some(eid))
 }
 /// Explicit local/cloud reconciliation; never invents a synthetic cloud parent.
 pub(crate) fn import_choice(
@@ -1086,6 +1151,7 @@ pub(crate) fn check_expected(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Request {
+    Reconcile,
     View {
         project_id: String,
     },
@@ -1223,7 +1289,7 @@ mod tests {
     }
     fn inbox(db: &Connection, e: &codec::Event, seq: i64) {
         let h = &e.header;
-        db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES(?1,?2,?3,?4,?5,?6,'map','event',?7,?8,'received',?8)",params![A,h.event_id,seq,h.device_id,h.project_id,h.entity_id,h.revision,NOW]).unwrap();
+        db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES(?1,?2,?3,?4,?5,?6,'map','event',?7,?8,'received',?8)",params![A,h.event_id,seq,h.device_id,h.project_id,h.entity_id,h.revision,h.updated_at]).unwrap();
         let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_sync_event_objects WHERE account_id=?1 AND event_id=?2)",params![A,h.event_id],|r|r.get(0)).unwrap();
         if !exists {
             db.execute(
@@ -1639,6 +1705,109 @@ mod tests {
         db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES('local','Local',1,'symbols','active','{}')",[]).unwrap();
         assert!(begin(&mut db, &scope(), "local", NOW).is_err());
     }
+    #[test]
+    fn automatic_map_newer_local_draft_survives_upload_and_remote_conflict() {
+        let (mut db, path, root) = activated();
+        let mut data = root.map["data"].clone();
+        let edited_at = "2026-10-03T00:01:00.012345Z";
+        for (text, at) in [("First", NOW), ("Latest", edited_at)] {
+            data["nodeData"]["topic"] = json!(text);
+            let tx = db.transaction().unwrap();
+            local_edit(&tx, "P1", None, &data, None, at).unwrap();
+            tx.commit().unwrap();
+        }
+        let items = pending(&db, A, &scope().device_id, false).unwrap();
+        assert_eq!(items.len(), 1);
+        let first: codec::Event = serde_json::from_value(items[0]["event"].clone()).unwrap();
+        assert_eq!(first.map["data"]["nodeData"]["topic"], "First");
+        seal(
+            &mut db,
+            A,
+            &first.header.event_id,
+            &codec::encode(&first).unwrap(),
+            &[1; 24],
+            &[2; 32],
+        )
+        .unwrap();
+        let mut remote = first.clone();
+        remote.header.event_id = metadata::new_event_id().unwrap();
+        remote.map["data"]["nodeData"]["topic"] = json!("Remote");
+        drop(db);
+        assert_eq!(receive(&path, &remote, 3), "conflict_preserved");
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 0);
+        drop(db);
+        assert_eq!(receive(&path, &first, 4), "conflict_preserved");
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 1);
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 0);
+        let items = pending(&db, A, &scope().device_id, false).unwrap();
+        let e: codec::Event = serde_json::from_value(items[0]["event"].clone()).unwrap();
+        assert_eq!(e.header.updated_at, edited_at);
+        assert_eq!(e.header.parents.len(), 2);
+        assert_eq!(e.map["data"], data);
+        seal(
+            &mut db,
+            A,
+            &e.header.event_id,
+            &codec::encode(&e).unwrap(),
+            &[1; 24],
+            &[2; 32],
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(receive(&path, &e, 5), "applied");
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(current(&db, "P1", None, NOW).unwrap()["data"], data);
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["pending"], false);
+        for seq in 2..=5 {
+            assert!(ack_proven(&db, A, seq).unwrap());
+        }
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn automatic_map_single_tip_keeps_local_evidence_until_confirmed() {
+        let (db, path) = seed(true);
+        let local = source(&db, "P1", None).unwrap();
+        let mut remote = fixture();
+        remote.map["data"]["nodeData"]["topic"] = json!("Cloud");
+        drop(db);
+        assert_eq!(receive(&path, &remote, 2), "conflict_preserved");
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 1);
+        let items = pending(&db, A, &scope().device_id, false).unwrap();
+        let e: codec::Event = serde_json::from_value(items[0]["event"].clone()).unwrap();
+        assert_eq!(e.header.operation, "update");
+        assert_eq!(e.header.parents, vec![remote.header.event_id]);
+        assert_eq!(e.map, remote.map);
+        assert_eq!(source(&db, "P1", None).unwrap(), local);
+        seal(
+            &mut db,
+            A,
+            &e.header.event_id,
+            &codec::encode(&e).unwrap(),
+            &[1; 24],
+            &[2; 32],
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(receive(&path, &e, 3), "applied");
+        let db = sqlite::open_database(&path).unwrap();
+        assert_eq!(current(&db, "P1", None, NOW).unwrap(), remote.map);
+        let saved: String = db
+            .query_row(
+                "SELECT source_json FROM cloud_map_local_candidates",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(parse(&saved).unwrap(), local);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn map_full_tip_resolution_stale_decision_late_branch_and_delete_edit() {
         let (mut db, path, root) = activated();

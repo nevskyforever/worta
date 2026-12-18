@@ -1,4 +1,4 @@
-import { afterProjectWrite } from '@/services/localNoteWrites'
+import { afterProjectWrite, announceLocalNoteWrite } from '@/services/localNoteWrites'
 import { diagnostics } from '@/diagnostics/service'
 import { apiRequest } from './client'
 import { currentPlatform } from '@/platform/runtime'
@@ -30,7 +30,10 @@ export const documentsApi: DocumentRepository = {
     ? nativeInvoke<ProjectDocument>('save_document', { command: { ...nativeScope(scope), content, ...(expectedHeads===undefined?{}:{expectedHeads}) } }).then(afterProjectWrite(scope.projectId))
     : apiRequest<ProjectDocument>(path(scope), { method: 'PUT', body: { content } }),
   resolveExternal: (scope, choice) => currentPlatform() === 'tauri'
-    ? nativeInvoke<ProjectDocument>('resolve_external_binding', { command: { ...nativeScope(scope), choice } })
+    ? nativeInvoke<ProjectDocument>('resolve_external_binding', { command: { ...nativeScope(scope), choice } }).then(document => {
+      if (choice === 'import') announceLocalNoteWrite(scope.projectId)
+      return document
+    })
     : Promise.reject(new Error('Связь с локальным Word-файлом доступна только в desktop-приложении.')),
   pollBinding: (scope) => currentPlatform() === 'tauri'
     ? nativeInvoke<ProjectDocument>('poll_external_binding', { scope: nativeScope(scope) })
@@ -51,10 +54,14 @@ export const documentsApi: DocumentRepository = {
     ? nativeInvoke<{ state: string; content_base64?: string; hash?: string }>('read_document_external', { scope: nativeScope(scope) })
     : apiRequest<{ state: string; content_base64?: string; hash?: string }>(path(scope, '/external')),
   acceptWord: (scope: DocumentScope, content: TiptapDocument, sourceHash: string, expectedHeads?: unknown) => currentPlatform() === 'tauri'
-    ? nativeInvoke<ProjectDocument>('accept_document_external', { command: { ...nativeScope(scope), content, sourceHash, ...(expectedHeads===undefined?{}:{expectedHeads}) } })
+    ? nativeInvoke<ProjectDocument>('accept_document_external', { command: { ...nativeScope(scope), content, sourceHash, ...(expectedHeads===undefined?{}:{expectedHeads}) } }).then(afterProjectWrite(scope.projectId))
     : apiRequest<ProjectDocument>(path(scope, '/accept-word'), { method: 'PUT', body: { content, source_hash: sourceHash } }),
   recordProgress: (scope: DocumentScope, content?: TiptapDocument, expectedHeads?: unknown) => currentPlatform() === 'tauri'
-    ? nativeInvoke<DocumentProgressResult>('record_document_progress', { command: { ...nativeScope(scope), ...(content ? { content } : {}), ...(expectedHeads===undefined?{}:{expectedHeads}) } })
+    ? nativeInvoke<DocumentProgressResult>('record_document_progress', { command: { ...nativeScope(scope), ...(content ? { content } : {}), ...(expectedHeads===undefined?{}:{expectedHeads}) } }).then(result => {
+      // Saving a new document can leave the symbol count unchanged.
+      if (content || result.changed) announceLocalNoteWrite(scope.projectId)
+      return result
+    })
     : apiRequest<DocumentProgressResult>(path(scope, '/progress'), {
       method: 'POST',
       ...(content ? { body: { content } } : {}),

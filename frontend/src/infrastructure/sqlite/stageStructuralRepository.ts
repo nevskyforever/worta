@@ -16,6 +16,9 @@ export interface StructuralDecision {
 export interface StructuralPending { event: StructuralEvent; nonce: number[] | null; ciphertext: number[] | null }
 export interface StructuralReceived extends ReceivedMetadataEvent { entity_type: 'stage' | 'stage_order' }
 export class SQLiteStageStructuralRepository {
+  reconcile(scope: MetadataScope): Promise<{ queued: number; pending: boolean }> {
+    return invoke('reconcile_stage_structure', { scope })
+  }
   authority(scope: MetadataScope, projectId: string): Promise<StructuralView> { return invoke('read_stage_structural_authority', { scope, projectId }) }
   begin(scope: MetadataScope, projectId: string, now: string): Promise<StructuralView> { return invoke('begin_stage_structural_migration', { scope, projectId, now }) }
   decide(scope: MetadataScope, projectId: string, decision: StructuralDecision, now: string): Promise<string> { return invoke('prepare_stage_structural_decision', { scope, projectId, decision, now }) }

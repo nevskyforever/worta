@@ -13,6 +13,11 @@ export function announceAccountWrite(): void {
   void Promise.resolve().then(() => emit(EVENT, { accountWrite: true })).catch(() => undefined)
 }
 
+export function afterAccountWrite<T>(result: T): T {
+  announceAccountWrite()
+  return result
+}
+
 export function onLocalNoteWrite(listener: (projectId: string) => void, accountWrite?: () => void): Promise<UnlistenFn> {
   return listen<unknown>(EVENT, event => {
     if (event.payload && typeof event.payload === 'object' && 'accountWrite' in event.payload

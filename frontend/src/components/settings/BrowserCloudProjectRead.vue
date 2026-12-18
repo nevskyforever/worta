@@ -31,6 +31,7 @@ import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
 import { streakLossAfter } from '@/cloud/gameCodec'
 import BrowserGameShop from './BrowserGameShop.vue'
+import FriendlyStatus from './FriendlyStatus.vue'
 import { gameProfile } from '@/platform/web/gameProfile'
 import GameTabPanel from '@/components/game/GameTabPanel.vue'
 import { initialGameTab, saveGameTab } from '@/components/game/gameTab'
@@ -307,7 +308,8 @@ function displayGame(read: EmptyCatalogRead | BrowserCloudProjectRead) {
     emit('updated', read)
   }
 }
-const gameWritable = ref(false)
+const gameWriteReady = ref(false)
+const gameWritable = computed(() => gameWriteReady.value && !gameSource.value?.game?.resolutionPending)
 const gameWriteFailed = ref(false)
 const lotteryDraws = ref<LotteryDraw[]>([])
 const tokenWritable = ref(false)
@@ -1025,7 +1027,7 @@ watch(() => pendingDayChange.value && !busy.value && !publishing.value && !progr
 
 function reportRecoveryFailure(cause: unknown) {
   // A lost response can leave the local game and progress cursors behind the server.
-  gameWritable.value = false
+  gameWriteReady.value = false
   progressGate.value = false
   if (props.session.status !== 'unlocked') { emit('invalidated'); return }
   error.value = cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError || cause instanceof BrowserReplayError ? cause.code : 'unsafe_history'
@@ -1041,7 +1043,7 @@ async function openRecovery(): Promise<void> {
   controller?.abort(); const active = new AbortController(); controller = active
   result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = true; busy.value = true
   planDraft.value = null; stageDraft.value = null; editing.value = null; materialGate.value = { stage: false, document: false, map: false, note: false }
-  gameWritable.value = false
+  gameWriteReady.value = false
   awardsWritable.value = false
   questsWritable.value = false
   bankWritable.value = false
@@ -1064,7 +1066,7 @@ async function openRecovery(): Promise<void> {
       const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
       if (!active.signal.aborted && props.session.status === 'unlocked') {
         displayGame(read)
-        gameWritable.value = ready
+        gameWriteReady.value = ready
         await settleWritingDay(read, active.signal)
       }
       return
@@ -1091,7 +1093,7 @@ async function openRecovery(): Promise<void> {
           if (gate && !active.signal.aborted) materialGate.value = gate
           if (!active.signal.aborted && props.session.gameWriteReady) {
             const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
-            if (!active.signal.aborted && props.session.status === 'unlocked') gameWritable.value = ready
+            if (!active.signal.aborted && props.session.status === 'unlocked') gameWriteReady.value = ready
             await settleWritingDay(opened.metadata, active.signal)
           }
         }
@@ -1318,6 +1320,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </div>
       </template>
       <template v-if="(!workspace && showProject) || panel === 'game'" >
+        <FriendlyStatus v-if="gameSource?.game?.resolutionPending || recovery?.games?.some(value => value.resolutionPending)"
+          simple code="game_noncommutative_conflict" subsystem="sync" />
         <section v-if="panel === 'game' && gameWritable && gameSource && !accountGame" class="cloud-reader__panel" data-testid="game-empty">
           <button class="nf-button" type="button" data-testid="start-game" :disabled="publishing || gameWriteFailed" @click="tradeItem(0, 'start')">{{ t('Игровой режим') }} · {{ t('Начать') }}</button>
           <p v-if="gameWriteFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}

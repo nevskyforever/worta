@@ -122,18 +122,33 @@ describe('CloudSyncSettingsCard', () => {
     expect(wrapper.findAll('button').filter(b => b.text() === 'Синхронизировать')).toHaveLength(1)
     expect(wrapper.find('details').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/Проверить|Опубликовать|Восстановить|Повторить/)
-    cloud.preferenceState = 'conflict'
     cloud.gameAuthority = { blockers: [], rewards: [], owners: [
-      { owner_key: 'account', state: 'conflict', tips: ['one'], versions: [{event_id:'one', coins:1, experience:1}] },
-    ] } as never
+      { owner_key: 'account', state: 'conflict', tips: ['one','two'], versions: [], blocker: null, blockers: [], local: null },
+    ] }
+    cloud.blockedEventCodes = ['game_noncommutative_conflict', 'document_unsupported_extension', 'document_unsupported_extension']
+    cloud.blockedEvents = ['game', 'doc1', 'doc2']
     await flushPromises()
-    expect(wrapper.text()).toContain('Оставить выбранную историю')
-    expect(wrapper.text()).toContain('Загрузить настройки сервера')
+    expect(wrapper.text().match(/Игровой прогресс ожидает синхронизации/g)).toHaveLength(1)
+    expect(wrapper.findAll('.cloud-sync-card__blockers li')).toHaveLength(1)
+    cloud.blockedEventCodes = []
+    cloud.blockedEvents = []
+    expect(wrapper.text()).not.toMatch(/Оставить выбранную историю|Выберите историю/)
+    expect(wrapper.find('.game-authority select, .game-authority button').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/Загрузить настройки сервера|Использовать настройки этого устройства/)
+    expect(wrapper.text()).toContain('Локальные изменения сохранены.')
     expect(wrapper.text()).not.toMatch(/Проверить|Опубликовать|Восстановить|Технические сведения/)
+    cloud.gameAuthority!.owners[0]!.state = 'blocked'
+    cloud.gameAuthority!.owners[0]!.blocker = 'game_unsupported_local_mutation'
+    await flushPromises()
+    expect(wrapper.text()).toContain('Не удалось подтвердить отправку в облако.')
+    cloud.gameAuthority!.owners[0]!.state = 'active'
+    cloud.gameAuthority!.owners[0]!.blocker = null
+    await flushPromises()
+    expect(wrapper.find('.game-authority').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('leaves sync available without asking the writer to resolve note versions', async () => {
+  it('keeps sync available and shows pending progress, map and document checks without version selectors', async () => {
     const pinia = createPinia(); setActivePinia(pinia)
     configureCloudSessionRuntimeFactoryForTests(runtime)
     const cloud = useCloudSessionStore(); cloud.initialize()
@@ -143,6 +158,10 @@ describe('CloudSyncSettingsCard', () => {
     cloud.projects = [{ projectId: PROJECT, name: 'Роман', origin: 'local', status: 'initial_sync_completed',
       connectionAvailable: false, mode: 'upload_existing', reason: null }]
     cloud.noteAuthority[PROJECT] = {state:'conflict',activated:true,candidates:[]}
+    const owner = {entity_id:'project', stage_id:null, state:'conflict', blocker:null, tips:['one','two'], versions:[], local:null}
+    cloud.progressAuthority[PROJECT] = {owners:[{...owner}]}
+    cloud.mapAuthority[PROJECT] = {owners:[{...owner}, {...owner,entity_id:'stage'}]}
+    cloud.documentAuthority[PROJECT] = {owners:[{...owner}]}
     const wrapper = mount(CloudSyncSettingsCard, {
       global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
     })
@@ -150,6 +169,14 @@ describe('CloudSyncSettingsCard', () => {
     await wrapper.get('[data-testid=choose-sync-projects]').trigger('click')
     expect(wrapper.get('details').text()).not.toContain('Использовать эту версию')
     expect(wrapper.text()).not.toContain('Сохранены разные версии заметки')
+    for (const title of ['Синхронизация истории прогресса','Синхронизация карт','Синхронизация документов'])
+      expect(wrapper.get('details').text()).toContain(title)
+    expect(wrapper.get('details').text().match(/автоматически применит самую свежую версию/g)).toHaveLength(3)
+    expect(wrapper.get('details').find('select').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/Выберите историю|выберите версию|выберите результат/i)
+    cloud.documentAuthority[PROJECT] = {owners:[{...owner, state:'blocked', blocker:'document_unsupported_extension'}]}
+    await flushPromises()
+    expect(wrapper.get('details').text()).toContain('Документ пока нельзя безопасно синхронизировать')
     wrapper.unmount()
   })
 

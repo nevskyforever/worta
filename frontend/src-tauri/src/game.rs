@@ -3503,75 +3503,127 @@ impl GameApplicationService {
             let gamer = gamer_object(state)?;
             let item = catalog_item(&category, &item_id)
                 .ok_or_else(|| GameError::NotFound("Предмет не найден.".into()))?;
-            let current = item_count(gamer, &category, &item_id);
-            match operation {
-                "buy" => {
-                    if !item.buyable {
-                        return Err(GameError::PrerequisiteMissing(
-                            "Этот предмет нельзя купить.".into(),
-                        ));
-                    }
-                    if integer_field(gamer, "level", 1) < item.level {
-                        return Err(GameError::PrerequisiteMissing(format!(
-                            "Предмет доступен с {} уровня.",
-                            item.level
-                        )));
-                    }
-                    let new_count = checked_inventory_total(current, count, item.maximum)?;
-                    let item_price = if item.apply_inflation {
-                        shop_price(item.price, integer_field(gamer, "level", 1))
-                    } else {
-                        item.price
-                    };
-                    let total = rounded_money(item_price * count as f64);
-                    let coins = number_field(gamer, "coins", 0.0);
-                    if coins < total {
-                        return Err(GameError::InsufficientFunds("Недостаточно монет!".into()));
-                    }
-                    gamer.insert("coins".into(), json!(rounded_money(coins - total)));
-                    item_map(gamer, &category).insert(item_id.clone(), json!(new_count));
-                    Ok((
-                        Some(format!("Куплено: {} x{}.", item.key, count)),
-                        Some(
-                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":item_price,"total_price":total}),
-                        ),
-                    ))
-                }
-                "sell" => {
-                    if !item.sellable {
-                        return Err(GameError::PrerequisiteMissing(
-                            "Этот предмет нельзя продать.".into(),
-                        ));
-                    }
-                    if current < count {
-                        return Err(GameError::InvalidQuantity(format!(
-                            "В инвентаре только {current} шт."
-                        )));
-                    }
-                    // Replay verifies coins_delta against the exact per-item price.
-                    let unit_price = rounded_money(item.price * 0.75);
-                    let total = rounded_money(unit_price * count as f64);
-                    gamer.insert(
-                        "coins".into(),
-                        json!(rounded_money(number_field(gamer, "coins", 0.0) + total)),
-                    );
-                    let items = item_map(gamer, &category);
-                    if current == count {
-                        items.remove(&item_id);
-                    } else {
-                        items.insert(item_id.clone(), json!(current - count));
-                    }
-                    Ok((
-                        Some(format!("Продано: {} x{}.", item.key, count)),
-                        Some(
-                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":unit_price,"total_price":total}),
-                        ),
-                    ))
-                }
-                "use" => Self::use_item_mutation(gamer, item, count, rng, now),
-                _ => Err(GameError::Validation("Unknown inventory operation".into())),
+            if operation == "use" {
+                Self::use_item_mutation(gamer, item, count, rng, now)
+            } else {
+                Self::trade_item(gamer, item, count, operation)
             }
         })
+    }
+
+    fn trade_item(
+        gamer: &mut Map<String, Value>,
+        item: CatalogItem,
+        count: i64,
+        operation: &str,
+    ) -> GameResult<(Option<String>, Option<Value>)> {
+        let (category, item_id) = (item.category, item.key);
+        let current = item_count(gamer, category, item_id);
+        match operation {
+            "buy" => {
+                if !item.buyable {
+                    return Err(GameError::PrerequisiteMissing(
+                        "Этот предмет нельзя купить.".into(),
+                    ));
+                }
+                if integer_field(gamer, "level", 1) < item.level {
+                    return Err(GameError::PrerequisiteMissing(format!(
+                        "Предмет доступен с {} уровня.",
+                        item.level
+                    )));
+                }
+                let new_count = checked_inventory_total(current, count, item.maximum)?;
+                let item_price = if item.apply_inflation {
+                    shop_price(item.price, integer_field(gamer, "level", 1))
+                } else {
+                    item.price
+                };
+                let total = rounded_money(item_price * count as f64);
+                let coins = number_field(gamer, "coins", 0.0);
+                if coins < total {
+                    return Err(GameError::InsufficientFunds("Недостаточно монет!".into()));
+                }
+                gamer.insert("coins".into(), json!(rounded_money(coins - total)));
+                item_map(gamer, category).insert(item_id.to_owned(), json!(new_count));
+                Ok((
+                    Some(format!("Куплено: {} x{}.", item.key, count)),
+                    Some(
+                        json!({"category":category,"item_key":item.key,"count":count,"unit_price":item_price,"total_price":total}),
+                    ),
+                ))
+            }
+            "sell" => {
+                if !item.sellable {
+                    return Err(GameError::PrerequisiteMissing(
+                        "Этот предмет нельзя продать.".into(),
+                    ));
+                }
+                if current < count {
+                    return Err(GameError::InvalidQuantity(format!(
+                        "В инвентаре только {current} шт."
+                    )));
+                }
+                // Replay verifies coins_delta against the exact per-item price.
+                let unit_price = rounded_money(item.price * 0.75);
+                let total = rounded_money(unit_price * count as f64);
+                gamer.insert(
+                    "coins".into(),
+                    json!(rounded_money(number_field(gamer, "coins", 0.0) + total)),
+                );
+                let items = item_map(gamer, category);
+                if current == count {
+                    items.remove(item_id);
+                } else {
+                    items.insert(item_id.to_owned(), json!(current - count));
+                }
+                Ok((
+                    Some(format!("Продано: {} x{}.", item.key, count)),
+                    Some(
+                        json!({"category":category,"item_key":item.key,"count":count,"unit_price":unit_price,"total_price":total}),
+                    ),
+                ))
+            }
+            _ => Err(GameError::Validation("Unknown inventory operation".into())),
+        }
+    }
+
+    /// Recover a trade from its actual inventory delta, never from display text.
+    /// Replay the same validation, price and message without writing anything.
+    pub(crate) fn matches_local_trade(
+        mut before: Value,
+        after: &Value,
+        notice: &str,
+        at: &str,
+    ) -> bool {
+        let Some(id) = notice.strip_prefix("game-notice:") else {
+            return false;
+        };
+        if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return false;
+        }
+        let (Some(old), Some(new)) = (before["gamer"].as_object(), after["gamer"].as_object())
+        else {
+            return false;
+        };
+        let Some((item, delta)) = catalog().find_map(|item| {
+            let delta =
+                item_count(new, item.category, item.key) - item_count(old, item.category, item.key);
+            (delta != 0).then_some((item, delta))
+        }) else {
+            return false;
+        };
+        let Ok(count) = checked_count(delta.abs()) else {
+            return false;
+        };
+        let Ok(gamer) = gamer_object(&mut before) else {
+            return false;
+        };
+        let operation = if delta > 0 { "buy" } else { "sell" };
+        let Ok((Some(message), _)) = Self::trade_item(gamer, item, count, operation) else {
+            return false;
+        };
+        append_game_notification(&mut before, notice, &message, at, None).is_ok()
+            && before == *after
     }
 
     fn use_item_mutation<R: GameRng>(

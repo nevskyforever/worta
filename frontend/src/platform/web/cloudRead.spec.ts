@@ -15,6 +15,10 @@ import { ApiError } from '@/api/client'
 import { generateAccountMasterKey, type AccountMasterKey } from '@/crypto'
 import { sealProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
+import games from '@/cloud/__fixtures__/gameCodecV1.json'
+import type { AccountGameEvent } from '@/cloud/gameCodec'
+import { sealCredit } from './writingReward'
+import { inventoryTrade } from './onlineGame'
 import { readBrowserCatalog, readBrowserCloudProject, readDesktopNotificationFeed } from './cloudRead'
 const base = vectors[0]!.event as ProjectMetadataEvent
 let amk: AccountMasterKey, active: boolean
@@ -44,6 +48,47 @@ beforeEach(async () => {
     origin_device_id: base.header.device_id, state: 'active', initial_event_count: 0, initial_max_server_sequence: 0 }] }))
   vi.spyOn(encryptedSyncV3Api, 'pull').mockImplementation(async () => ({ protocol_version: 3, encrypted_sync_version: 3, items: structuredClone(rows), next_cursor: high, has_more: false }))
 })
+it('authenticates all game branches, previews the newest offline action and waits for a verified merged head before writing', async () => {
+  const genesis = structuredClone(games.examples.find(row => row.name === 'account-genesis')!.event) as AccountGameEvent
+  const {account_id, device_id} = base.header
+  Object.assign(genesis.header, {account_id, device_id})
+  if (genesis.action.kind !== 'genesis') throw Error('fixture')
+  const game = {head:genesis.header, state:genesis.action.base}
+  const recent = inventoryTrade(game, device_id, 0, 'buy')
+  const stale = inventoryTrade(game, crypto.randomUUID(), 0, 'buy', 2)
+  recent.header.updated_at = '2026-01-03T12:00:00.000000Z'
+  stale.header.updated_at = '2026-01-03T11:00:00.000000Z'
+  async function push(value: AccountGameEvent) {
+    const {event, object} = await sealCredit(amk, value)
+    rows.push({event:{...event, device_id:value.header.device_id, server_sequence:++high}, object})
+  }
+  await push(genesis)
+  await push(recent)
+  await push(stale)
+  vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({current_cursor: high, projects: [{
+    project_id: 'project', bootstrap_id: base.header.bootstrap_id, origin_device_id: device_id,
+    state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
+  }]}))
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: high, has_more: false,
+    items: rows.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  const preview = (await read('recovery')).game!
+  expect(preview).toMatchObject({head:recent.header, state:{coins:'221.000000'}, resolutionPending:true})
+  expect(() => inventoryTrade(preview, device_id, 0, 'buy')).toThrow('unsupported_game_history')
+  const event_id = crypto.randomUUID()
+  await push({version:1, header:{...recent.header, event_id, entity_id:'game:' + event_id,
+    parents:[recent.header.event_id, stale.header.event_id].sort(), revision:3},
+    action:{kind:'resolution', selected_event_id:recent.header.event_id}})
+  const merged = (await read('recovery')).game!
+  expect(merged.resolutionPending).toBeUndefined()
+  expect(merged.state).toEqual(preview.state)
+  expect(inventoryTrade(merged, device_id, 0, 'buy').header.parents).toEqual([event_id])
+  rows[3]!.object.ciphertext[0]! ^= 1
+  await expect(read('recovery')).rejects.toThrow()
+})
+
 describe('read-only server Metadata preview', () => {
   it('starts both checks together and waits for a new pair after replay', async () => {
     const order: string[] = []

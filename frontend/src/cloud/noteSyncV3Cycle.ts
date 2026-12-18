@@ -30,6 +30,9 @@ export interface NoteSyncV3CycleResult {
   readonly metadataUploaded: number
   readonly progressApply?: import("./progressSyncRuntime").ProgressApplyResult
   readonly gameApply?: import("./gameSyncRuntime").GameApplyResult
+  readonly queuedResolutions?: number
+  readonly accountListed?: number
+  readonly deferredUpload?: boolean
   readonly documentApply?: import("./documentSyncRuntime").DocumentApplyResult
   readonly mapApply?: import("./mapSyncRuntime").MapApplyResult
   readonly structuralApply?: MetadataApplyResult
@@ -56,7 +59,7 @@ export class NoteSyncV3Cycle {
     private readonly noteApplier: NoteSyncOrchestrator,
     private readonly metadata: ProjectMetadataMigrationRuntime,
     private readonly structural?: StageStructuralRuntime,
-    private readonly accountReader?: AccountObjectReader & Partial<Pick<import("./accountCatalogRuntime").AccountCatalogRuntime,"sealCatalog"|"uploadCatalog">>,
+    private readonly accountReader?: AccountObjectReader & Partial<Pick<import("./accountCatalogRuntime").AccountCatalogRuntime,"sealCatalog"|"uploadCatalog"|"reconcileCatalog">>,
     private readonly contentNotes?: ContentNoteReader & Partial<Pick<import("./contentNoteRuntime").ContentNoteRuntime,"declareSupport"|"sealNotes"|"uploadNotes">>,
     private readonly maps?: import("./mapSyncRuntime").MapSyncRuntime,
     private readonly documents?: import("./documentSyncRuntime").DocumentSyncRuntime,
@@ -81,13 +84,16 @@ export class NoteSyncV3Cycle {
     let progressApply: import("./progressSyncRuntime").ProgressApplyResult | undefined
     let gameApply: import("./gameSyncRuntime").GameApplyResult | undefined
     let gameAvailable=false
+    let deferredUpload = false
+    let queuedResolutions = 0
+    let account: Awaited<ReturnType<AccountObjectReader['readOnce']>> | undefined
     let documentApply: import("./documentSyncRuntime").DocumentApplyResult | undefined
     let mapApply: import("./mapSyncRuntime").MapApplyResult | undefined
     let structuralApply: MetadataApplyResult | undefined
     let abort = false
     let noteApply: NoteSyncMixedInboxResult | undefined, metadataApply: MetadataApplyResult | undefined, ack: MetadataAckResult | undefined
     const result = (): NoteSyncV3CycleResult => ({ stages, noteUploaded, resolutionUploaded, metadataUploaded,
-      pulled, noteApply, metadataApply, structuralApply, mapApply, documentApply, progressApply, gameApply, ack, blocked, errors, hasRemainingWork })
+      pulled, noteApply, metadataApply, structuralApply, mapApply, documentApply, progressApply, gameApply, queuedResolutions, accountListed: account?.listed, deferredUpload, ack, blocked, errors, hasRemainingWork })
     const stage = async (name: string, action: () => Promise<void>): Promise<boolean> => {
       if (abort) return false
       stages.push(name)
@@ -123,11 +129,21 @@ export class NoteSyncV3Cycle {
       await mode()
     })) return result()
     if (!await stage('register_device', async () => { await this.device.registerOnce(accountId, deviceId) })) return result()
-    if(this.contentNotes?.declareSupport) await stage('declare_note_readers',async()=>{await this.contentNotes!.declareSupport!(accountId,deviceId)})
-    if(this.progress) await stage('declare_progress_readers',async()=>{await this.progress!.declareSupport(accountId,deviceId)})
-    if(this.game)await stage('declare_game_readers',async()=>{gameAvailable=await this.game!.gameReaderAvailable(accountId,deviceId);if(gameAvailable)await this.game!.declareGameSupport(accountId,deviceId)})
-    if(this.documents) await stage('declare_document_readers',async()=>{await this.documents!.declareSupport(accountId,deviceId)})
-    if(this.maps) await stage('declare_map_readers',async()=>{await this.maps!.declareSupport(accountId,deviceId)})
+    // The game declaration includes progress, which in turn registers the
+    // note, map and document readers. Fall back to the individual handshakes
+    // on legacy installations or failure. Never cache readiness across cycles.
+    if (this.game) await stage('declare_game_readers', async () => {
+      gameAvailable = await this.game!.tryDeclareGameSupport(accountId, deviceId)
+    })
+    let declared = gameAvailable
+    if (!declared && this.progress) declared = await stage('declare_progress_readers', async () => {
+      await this.progress!.declareSupport(accountId, deviceId)
+    })
+    if (!declared) {
+      if (this.contentNotes?.declareSupport) await stage('declare_note_readers', () => this.contentNotes!.declareSupport!(accountId, deviceId))
+      if (this.documents) await stage('declare_document_readers', async () => { await this.documents!.declareSupport(accountId, deviceId) })
+      if (this.maps) await stage('declare_map_readers', async () => { await this.maps!.declareSupport(accountId, deviceId) })
+    }
     // Each snapshot belongs to this cycle only. An absent adapter uses the
     // original full scan. Never use an empty pull as proof of an empty inbox.
     const scope = { account_id: accountId, device_id: deviceId, canonical_user_id: context.userId }
@@ -196,6 +212,8 @@ export class NoteSyncV3Cycle {
     if (pulled.length === limits.maxPullPages && pulled.at(-1)?.has_more) hasRemainingWork = true
     let receive: (type: string) => boolean = () => true
     if (this.workFamilies && !await stage('scan_inbox', async () => { receive = await work(true) })) return result()
+    deferredUpload = !!this.workFamilies && receive('deferred_upload')
+    hasRemainingWork ||= deferredUpload
     if (receive('note') && !await stage('apply_notes', async () => {
       await mode()
       noteApply = await this.noteApplier.runMixedInboxOnce(accountId, deviceId, { applyLimit: limits.applyLimit, maxApplyPasses: limits.maxApplyPasses })
@@ -218,7 +236,7 @@ export class NoteSyncV3Cycle {
     })) return result()
     if (receive('note') && this.contentNotes && !await stage('apply_content_notes', async()=>{await mode();const pass=await this.contentNotes!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...pass.blocked);hasRemainingWork ||= pass.hasRemainingWork})) return result()
     if (this.accountReader && !await stage('apply_account', async () => {
-      const account = await this.accountReader!.readOnce(accountId, deviceId, limits.applyLimit, limits.maxApplyPasses)
+      account = await this.accountReader!.readOnce(accountId, deviceId, limits.applyLimit, limits.maxApplyPasses)
       blocked.push(...account.blocked)
       hasRemainingWork ||= account.hasRemainingWork || account.blocked.length > 0
     })) return result()
@@ -226,6 +244,49 @@ export class NoteSyncV3Cycle {
     if (receive('document') && this.documents && !await stage('apply_documents',async()=>{await mode();documentApply=await this.documents!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...documentApply.blocked);hasRemainingWork ||= documentApply.hasRemainingWork}))return result()
     if (receive('progress') && this.progress && !await stage('apply_progress',async()=>{await mode();progressApply=await this.progress!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...progressApply.blocked);hasRemainingWork ||= progressApply.hasRemainingWork}))return result()
     if (receive('project_game') && gameAvailable&&!await stage('apply_game',async()=>{await mode();gameApply=await this.game!.readGameOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...gameApply.blocked);hasRemainingWork ||= gameApply.hasRemainingWork}))return result()
+    // Include old conflicts even on an empty pull. Never pick a winner from a
+    // partial history or treat a locally queued decision as a confirmed sync.
+    const reconcile = async (
+      family: string, name: string,
+      applied: { conflicts: number; hasRemainingWork: boolean; blocked: readonly string[] } | undefined,
+      decide: () => Promise<{ queued: number; pending: boolean }>,
+    ) => {
+      if (!applied?.conflicts && !(this.workFamilies && receive(family + '_conflict'))) return
+      if (pulled.at(-1)?.has_more !== false || errors.length || applied?.hasRemainingWork || applied?.blocked.length) {
+        hasRemainingWork = true
+        return
+      }
+      await stage(name, async () => {
+        await mode()
+        const decision = await decide()
+        queuedResolutions += decision.queued
+        hasRemainingWork ||= decision.pending || decision.queued > 0
+        if (decision.pending && !decision.queued) {
+          blocked.push(family === 'game' ? 'game_noncommutative_conflict' : 'conflict')
+        }
+      })
+    }
+    const metadataStatus = (pass: MetadataApplyResult | undefined) => pass && ({
+      ...pass, hasRemainingWork: pass.orphans > 0 || pass.listed === 8 * limits.maxApplyPasses,
+    })
+    await reconcile('metadata', 'apply_metadata', metadataStatus(metadataApply),
+      () => this.metadata.reconcileMetadata(accountId, deviceId))
+    // A dependent order can wait for the folder or stage being reconciled.
+    // Keep diagnostics and ACK holes intact. The native transaction excludes
+    // every owner with unprocessed dependencies or an incomplete inbox.
+    if (this.structural) await reconcile('stage', 'apply_structure', structuralApply && {
+      conflicts: structuralApply.conflicts,
+      hasRemainingWork: structuralApply.listed === 8 * limits.maxApplyPasses,
+      blocked: structuralApply.blocked.filter(code => code !== 'stage_dependency_missing'),
+    }, () => this.structural!.reconcileStructure(accountId, deviceId))
+    if (this.accountReader?.reconcileCatalog) await reconcile('catalog', 'apply_account', account && {
+      conflicts: account.conflicts ?? 0, hasRemainingWork: account.hasMorePages ?? account.hasRemainingWork,
+      blocked: account.blocked.filter(code => code !== 'catalog_dependency_conflict'),
+    }, () => this.accountReader!.reconcileCatalog!(accountId, deviceId))
+    if (this.maps) await reconcile('map', 'apply_maps', mapApply, () => this.maps!.reconcileMaps(accountId, deviceId))
+    if (this.documents) await reconcile('document', 'apply_documents', documentApply, () => this.documents!.reconcileDocuments(accountId, deviceId))
+    if (this.progress) await reconcile('progress', 'apply_progress', progressApply, () => this.progress!.reconcileProgress(accountId, deviceId))
+    if (gameAvailable) await reconcile('game', 'apply_game', gameApply, () => this.game!.reconcileGame(accountId, deviceId))
     await stage('ack_v3', async () => { await mode(); ack = await this.metadata.ackOnce(accountId, deviceId); hasRemainingWork ||= ack.status === 'stale'; diagnostics.record('sync','sync_cycle','ack_result',undefined,{status:ack.status,pending:blocked.length}) })
     return result()
   }

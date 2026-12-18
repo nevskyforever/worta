@@ -1,9 +1,13 @@
 import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, h, provide, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { settingsApi } from '@/api/settings'
+import { ApiError } from '@/api/client'
 import { supportsNativeUpdates, supportsUpdateChecks } from '@/platform/runtime'
+import { webSettingsAdapter, webSettingsKey } from '@/platform/web/webSettingsAdapter'
+import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import { useUpdaterStore } from '@/stores/updater'
 import type { SettingsResponse } from '@/types/content'
 
@@ -68,6 +72,21 @@ const desktopSettings: SettingsResponse = {
   editable_keys: [...webSettings.editable_keys, 'background_synch'],
 }
 
+function mountCloudSettings() {
+  const session = {
+    currentIdentity: { local_account_id: 'account-a' },
+    preferences: vi.fn().mockResolvedValue({ revision: 1, values: webSettings.values }),
+    savePreferences: vi.fn(),
+  }
+  const wrapper = mount(defineComponent({
+    setup() {
+      provide(webSettingsKey, webSettingsAdapter(session as unknown as BrowserCloudAccountSession, ref(true)))
+      return () => h(SettingsPage)
+    },
+  }), { global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } } })
+  return { wrapper, session }
+}
+
 describe('SettingsPage', () => {
   afterEach(() => { vi.unstubAllEnvs() })
 
@@ -99,20 +118,128 @@ describe('SettingsPage', () => {
     })
     await flushPromises()
     await wrapper.get('#settings-notification-time').setValue(20)
-    vi.mocked(settingsApi.get).mockResolvedValue({
+    let finishRead!: (value: SettingsResponse) => void
+    vi.mocked(settingsApi.get).mockReturnValueOnce(new Promise(resolve => { finishRead = resolve }))
+    window.dispatchEvent(new Event('worta-settings-received'))
+    await wrapper.get('#settings-notification-time').setValue(21)
+    finishRead({
       ...desktopSettings, values: { ...desktopSettings.values, notification_display_time: 30, game_mode: true },
     })
-    window.dispatchEvent(new Event('worta-settings-received'))
     await flushPromises()
-    await wrapper.get('form').trigger('submit')
     expect(settingsApi.update).not.toHaveBeenCalled()
-    await wrapper.get('.settings-conflict button:last-child').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('.settings-conflict').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/Загрузить настройки сервера|Перенести мои правки/)
+    expect(wrapper.get<HTMLInputElement>('#settings-notification-time').element.value).toBe('21')
     expect(wrapper.get<HTMLInputElement>('#settings-game-mode').element.checked).toBe(true)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(settingsApi.update).toHaveBeenCalledWith({ notification_display_time: 20 })
+    expect(settingsApi.update).toHaveBeenCalledWith({ notification_display_time: 21 })
+    wrapper.unmount()
+  })
+
+  it('refreshes after a desktop save without dropping later edits or resubmitting them', async () => {
+    vi.mocked(settingsApi.get).mockResolvedValue(desktopSettings)
+    const wrapper = mount(SettingsPage, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          IonContent: { template: '<div><slot /></div>' },
+          IonPage: { template: '<div><slot /></div>' },
+          IonIcon: true, IonSpinner: true, CloudSyncSettingsCard: true,
+        },
+      },
+    })
+    await flushPromises()
+    let finishSave!: (value: SettingsResponse) => void
+    vi.mocked(settingsApi.update).mockReturnValueOnce(new Promise(resolve => { finishSave = resolve }))
+    await wrapper.get('#settings-notification-time').setValue(20)
+    await wrapper.get('form').trigger('submit')
+    window.dispatchEvent(new Event('worta-settings-received'))
+    window.dispatchEvent(new Event('worta-settings-received'))
+    await wrapper.get('#settings-notification-time').setValue(22)
+    expect(settingsApi.get).toHaveBeenCalledOnce()
+    const saved = { ...desktopSettings, values: { ...desktopSettings.values, notification_display_time: 20 } }
+    vi.mocked(settingsApi.get).mockResolvedValueOnce({ ...saved, values: { ...saved.values, game_mode: true } })
+    finishSave(saved)
+    await flushPromises()
+    expect(settingsApi.get).toHaveBeenCalledTimes(2)
+    expect(settingsApi.update).toHaveBeenCalledOnce()
+    expect(wrapper.get<HTMLInputElement>('#settings-notification-time').element.value).toBe('22')
+    expect(wrapper.get<HTMLInputElement>('#settings-game-mode').element.checked).toBe(true)
+    expect(wrapper.text()).toContain('Есть несохранённые изменения.')
+    expect(wrapper.text()).not.toContain('Настройки сохранены.')
+    wrapper.unmount()
+  })
+
+  it.each(['preferences_changed', 'server_changed'])('keeps Web edits after %s and waits for another explicit submit', async code => {
+    const { wrapper, session } = mountCloudSettings()
+    await flushPromises()
+    await wrapper.get('#settings-notification-time').setValue(22)
+    await wrapper.get('#settings-day-start').setValue('03:00')
+    const remote = { revision: 2, values: { ...webSettings.values, notification_display_time: 30, game_mode: true } }
+    session.preferences.mockResolvedValue(remote)
+    session.savePreferences.mockRejectedValueOnce(new ApiError(409, code, ''))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(session.savePreferences).toHaveBeenCalledOnce()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось сохранить изменения.')
+    expect(wrapper.text()).not.toMatch(/Загрузить настройки сервера|Перенести мои правки|Настройки сохранены|Все изменения сохранены/)
+    expect(wrapper.get<HTMLInputElement>('#settings-notification-time').element.value).toBe('22')
+    expect(wrapper.get<HTMLInputElement>('#settings-game-mode').element.checked).toBe(true)
+    const patch = { notification_display_time: 22, start_day_time: '03:00:00' }
+    session.savePreferences.mockResolvedValueOnce({ revision: 3, values: { ...remote.values, ...patch } })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(session.savePreferences).toHaveBeenCalledTimes(2)
+    expect(session.savePreferences).toHaveBeenLastCalledWith(remote, patch, expect.any(AbortSignal))
+    expect(wrapper.get('[role="status"]').text()).toContain('Настройки сохранены.')
+    expect(settingsApi.update).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('never applies an old Web draft to a new account during a failed save', async () => {
+    const { wrapper, session } = mountCloudSettings()
+    await flushPromises()
+    await wrapper.get('#settings-notification-time').setValue(22)
+    session.preferences.mockClear()
+    session.savePreferences.mockImplementationOnce(async () => {
+      session.currentIdentity.local_account_id = 'account-b'
+      throw new ApiError(409, 'preferences_changed', '')
+    })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(session.savePreferences).toHaveBeenCalledOnce()
+    expect(session.preferences).not.toHaveBeenCalled()
+    expect(wrapper.find('#settings-notification-time').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Сеанс аккаунта изменился. Войдите снова.')
+    wrapper.unmount()
+  })
+
+  it('does not claim Web save success when a later read matches the rejected edit', async () => {
+    const { wrapper, session } = mountCloudSettings()
+    await flushPromises()
+    await wrapper.get('#settings-notification-time').setValue(22)
+    session.preferences.mockResolvedValue({ revision: 2, values: { ...webSettings.values, notification_display_time: 22 } })
+    session.savePreferences.mockRejectedValueOnce(new ApiError(409, 'server_changed', ''))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(session.savePreferences).toHaveBeenCalledOnce()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось сохранить изменения.')
+    expect(wrapper.text()).not.toMatch(/Настройки сохранены|Все изменения сохранены/)
+    wrapper.unmount()
+  })
+
+  it('keeps unsaved Web inputs in the form if refreshing after a rejected save fails', async () => {
+    const { wrapper, session } = mountCloudSettings()
+    await flushPromises()
+    await wrapper.get('#settings-notification-time').setValue(22)
+    session.preferences.mockRejectedValueOnce(new ApiError(0, 'network_error', ''))
+    session.savePreferences.mockRejectedValueOnce(new ApiError(409, 'preferences_changed', ''))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось сохранить изменения.')
+    expect(wrapper.get<HTMLInputElement>('#settings-notification-time').element.value).toBe('22')
+    expect(wrapper.get<HTMLButtonElement>('.settings-actions button').element.disabled).toBe(false)
+    expect(session.savePreferences).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
 

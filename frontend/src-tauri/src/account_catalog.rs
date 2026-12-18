@@ -1142,6 +1142,10 @@ fn preserve_block(db: &Connection, a: &str, id: &str, code: &str) -> Result<Stri
     refresh(db, a)?;
     Ok(code.into())
 }
+fn folder_has_members(db: &Connection, a: &str, folder: &str) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM project_folder_members WHERE folder_id=?1) OR EXISTS(SELECT 1 FROM cloud_catalog_tips t JOIN cloud_catalog_events ev ON ev.account_id=t.account_id AND ev.event_id=t.event_id WHERE t.account_id=?2 AND t.entity_type='folder_membership' AND json_extract(CAST(substr(ev.canonical_frame,21) AS TEXT),'$.payload.folder_id')=?1)",params![folder,a],|r|r.get(0))?)
+}
+
 pub(crate) fn apply(
     db: &mut Connection,
     s: &MetadataScope,
@@ -1246,8 +1250,7 @@ pub(crate) fn apply(
         return Ok(out);
     }
     if h.entity_type == "folder" && e.payload.is_null() {
-        let referenced:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM project_folder_members WHERE folder_id=?1) OR EXISTS(SELECT 1 FROM cloud_catalog_tips t JOIN cloud_catalog_events ev ON ev.account_id=t.account_id AND ev.event_id=t.event_id WHERE t.account_id=?2 AND t.entity_type='folder_membership' AND json_extract(CAST(substr(ev.canonical_frame,21) AS TEXT),'$.payload.folder_id')=?1)",params![h.entity_id,a],|r|r.get(0))?;
-        if referenced {
+        if folder_has_members(&tx,a,&h.entity_id)? {
             let out = preserve_block(&tx, a, id, "catalog_folder_has_members")?;
             tx.commit()?;
             return Ok(out);
@@ -1272,9 +1275,10 @@ pub(crate) fn apply(
             .is_some_and(|p| serde_json::from_str::<Value>(p).ok().as_ref() == Some(&visible))
         || previous.is_none() && empty_local;
     let local_conflict:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_catalog_local_conflicts WHERE account_id=?1 AND entity_type=?2 AND entity_id=?3)",params![a,h.entity_type,h.entity_id],|r|r.get(0))?;
+    let stale = decision.is_some() && !decided;
     let conflict =
-        dependency_conflict || current.len() != 1 || !compatible || local_conflict && !decided;
-    if !compatible || dependency_conflict {
+        dependency_conflict || current.len() != 1 || !compatible || local_conflict && !decided || stale;
+    if !compatible || dependency_conflict || stale {
         tx.execute(
             "INSERT OR IGNORE INTO cloud_catalog_local_conflicts VALUES(?1,?2,?3,?4)",
             params![a, h.entity_type, h.entity_id, visible.to_string()],
@@ -1335,10 +1339,22 @@ pub(crate) fn decide(
 ) -> Result<String> {
     scope(db, s)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let id = queue_decision(&tx, s, d, now, false)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+fn queue_decision(
+    tx: &rusqlite::Transaction<'_>,
+    s: &MetadataScope,
+    d: &Decision,
+    now: &str,
+    automatic: bool,
+) -> Result<String> {
     if !TYPES.contains(&d.entity_type.as_str())
         || !heads(&d.expected_tips, true)
-        || tips(&tx, &s.account_id, &d.entity_type, &d.entity_id)? != d.expected_tips
-        || local(&tx, &s.account_id, &d.entity_type, &d.entity_id)? != d.expected_local
+        || tips(tx, &s.account_id, &d.entity_type, &d.entity_id)? != d.expected_tips
+        || local(tx, &s.account_id, &d.entity_type, &d.entity_id)? != d.expected_local
     {
         return Err(Error::Code("stale_catalog_resolution"));
     }
@@ -1346,18 +1362,18 @@ pub(crate) fn decide(
         if !d.expected_tips.contains(id) {
             return Err(Error::Code("stale_catalog_resolution"));
         }
-        event(&tx, &s.account_id, id)?.ok_or_else(invalid)?.payload
+        event(tx, &s.account_id, id)?.ok_or_else(invalid)?.payload
     } else {
         d.proposed.clone()
     };
     let mut revision = 0;
     let mut generation = 0;
     for id in &d.expected_tips {
-        let e = event(&tx, &s.account_id, id)?.ok_or_else(invalid)?;
+        let e = event(tx, &s.account_id, id)?.ok_or_else(invalid)?;
         revision = revision.max(e.header.revision);
         generation = generation.max(e.header.generation);
     }
-    let dep = dependencies(&tx, &s.account_id, &d.entity_type, &d.entity_id, &payload)?;
+    let dep = dependencies(tx, &s.account_id, &d.entity_type, &d.entity_id, &payload)?;
     let e = make(
         s,
         &d.entity_type,
@@ -1370,6 +1386,9 @@ pub(crate) fn decide(
         now,
         true,
     )?;
+    if automatic && dependencies_ready(tx, &s.account_id, &e)? {
+        return Err(Error::Code("catalog_membership_changed"));
+    }
     // Repeating the same explicit decision uses the durable identity, including after seal.
     let mut q=tx.prepare("SELECT canonical_frame FROM cloud_catalog_events WHERE account_id=?1 AND entity_type=?2 AND entity_id=?3 AND state IN ('unsealed','sealed','accepted') ORDER BY rowid DESC")?;
     let rows = q
@@ -1385,7 +1404,7 @@ pub(crate) fn decide(
             return Ok(prior.header.event_id);
         }
     }
-    insert(&tx, &s.account_id, &e, "unsealed")?;
+    insert(tx, &s.account_id, &e, "unsealed")?;
     tx.execute(
         "INSERT INTO cloud_catalog_decisions VALUES(?1,?2,?3,?4)",
         params![
@@ -1395,10 +1414,141 @@ pub(crate) fn decide(
             d.expected_local.to_string()
         ],
     )?;
-    refresh(&tx, &s.account_id)?;
-    tx.commit()?;
+    refresh(tx, &s.account_id)?;
     Ok(e.header.event_id)
 }
+const CATALOG_CONFLICTS: &str = "SELECT entity_type,entity_id FROM cloud_catalog_tips
+     WHERE account_id=?1 GROUP BY entity_type,entity_id HAVING count(*)>1
+     UNION SELECT entity_type,entity_id FROM cloud_catalog_local_conflicts WHERE account_id=?1";
+
+pub(crate) fn has_conflicts(db: &Connection, a: &str) -> rusqlite::Result<bool> {
+    db.query_row(&format!("SELECT EXISTS({CATALOG_CONFLICTS})"), [a], |r| {
+        r.get(0)
+    })
+}
+
+fn proven_catalog(
+    db: &Connection,
+    s: &MetadataScope,
+    t: &str,
+    id: &str,
+    event_id: &str,
+) -> Result<Option<(Event, i64)>> {
+    let seq:Option<i64>=db.query_row(
+        "SELECT server_sequence FROM cloud_catalog_events WHERE account_id=?1 AND entity_type=?2
+           AND entity_id=?3 AND event_id=?4 AND state IN ('applied','conflict_preserved')
+           AND server_sequence IS NOT NULL AND blocker IS NULL",
+        params![s.account_id,t,id,event_id],|r|r.get(0)
+    ).optional()?;
+    let Some(seq) = seq else { return Ok(None) };
+    if !ack_proven(db, &s.account_id, seq)? {
+        return Ok(None);
+    }
+    let e = event(db, &s.account_id, event_id)?.ok_or_else(invalid)?;
+    let h = &e.header;
+    if h.event_id != event_id
+        || h.entity_type != t
+        || h.entity_id != id
+        || h.account_id != s.canonical_user_id
+    {
+        return Ok(None);
+    }
+    Ok(Some((e, seq)))
+}
+
+pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result<Value> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    scope(&tx, s)?;
+    let a = &s.account_id;
+    let pending = has_conflicts(&tx, a)?;
+    let owners = rows(
+        &tx,
+        &format!(
+            "SELECT c.entity_type,c.entity_id FROM ({CATALOG_CONFLICTS}) c
+         WHERE NOT EXISTS(SELECT 1 FROM cloud_catalog_events e WHERE e.account_id=?1
+           AND e.entity_type=c.entity_type AND e.entity_id=c.entity_id
+           AND e.state IN ('unsealed','sealed','accepted','orphan','blocked'))
+         AND NOT EXISTS(SELECT 1 FROM cloud_sync_account_inbox i WHERE i.account_id=?1
+           AND i.entity_type=c.entity_type AND i.entity_id=c.entity_id
+           AND NOT EXISTS(SELECT 1 FROM cloud_catalog_apply_ledger l
+             WHERE l.account_id=?1 AND l.event_id=i.event_id))
+         ORDER BY c.entity_type,c.entity_id LIMIT 128"
+        ),
+        a,
+    )?;
+    let mut queued = 0;
+    'owner: for (t, id) in owners {
+        let current = tips(&tx, a, &t, &id)?;
+        if current.is_empty() || current.len() > 64 {
+            continue;
+        }
+        let mut latest = None;
+        for tip in &current {
+            let Some((e, seq)) = proven_catalog(&tx, s, &t, &id, tip)? else {
+                continue 'owner;
+            };
+            latest = latest.max(Some((e.header.updated_at, seq, tip.clone())));
+        }
+        let Some((at, _, selected)) = latest else {
+            continue;
+        };
+        let visible = local(&tx, a, &t, &id)?;
+        // No date can safely be inferred for a legacy edit. Only replace the
+        // last applied value, never a later untracked edit on this device.
+        let last: Option<String> = tx
+            .query_row(
+                "SELECT event_id FROM cloud_catalog_events WHERE account_id=?1 AND entity_type=?2
+             AND entity_id=?3 AND state='applied' ORDER BY server_sequence DESC LIMIT 1",
+                params![a, t, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some((previous, _)) =
+            proven_catalog(&tx, s, &t, &id, last.as_ref().unwrap_or(&selected))?
+        else {
+            continue;
+        };
+        if visible != previous.payload {
+            continue;
+        }
+        if t == "folder"
+            && event(&tx, a, &selected)?
+                .ok_or_else(invalid)?
+                .payload
+                .is_null()
+            && folder_has_members(&tx, a, &id)?
+        {
+            continue;
+        }
+        let d = Decision {
+            entity_type: t,
+            entity_id: id,
+            expected_tips: current,
+            expected_local: visible,
+            proposed: Value::Null,
+            selected_event_id: Some(selected),
+        };
+        // Rebuild dependencies against current authenticated membership.
+        // A structural change that is still in flight keeps the order pending.
+        match queue_decision(&tx, s, &d, &at, true) {
+            Ok(_) => queued += 1,
+            Err(Error::Code(
+                "catalog_membership_changed"
+                | "catalog_dependency_conflict"
+                | "catalog_dependency_missing"
+                | "catalog_project_unproven"
+                | "catalog_local_only_project",
+            )) => continue,
+            Err(err) => return Err(err),
+        }
+        if queued >= 8 {
+            break;
+        }
+    }
+    tx.commit()?;
+    Ok(json!({"queued":queued,"pending":pending}))
+}
+
 pub(crate) fn authority(db: &Connection, s: &MetadataScope) -> Result<Value> {
     scope(db, s)?;
     let state: Option<(String, Option<String>)> = db
@@ -1480,6 +1630,16 @@ pub(crate) fn normal(
     payload: Value,
     now: &str,
 ) -> Result<bool> {
+    queue_change(db, t, id, Some(payload), now)
+}
+
+fn queue_change(
+    db: &mut Connection,
+    t: &str,
+    id: &str,
+    edit: Option<Value>,
+    now: &str,
+) -> Result<bool> {
     let Some(s) = owning_scope(db)? else {
         return Ok(false);
     };
@@ -1512,6 +1672,27 @@ pub(crate) fn normal(
         generation = e.header.generation;
     }
     let pending:Option<Vec<u8>>=tx.query_row("SELECT canonical_frame FROM cloud_catalog_events WHERE account_id=?1 AND entity_type=?2 AND entity_id=?3 AND state IN ('unsealed','sealed','accepted') ORDER BY rowid DESC LIMIT 1",params![s.account_id,t,id],|r|r.get(0)).optional()?;
+    // The projected order intentionally lags until the server echoes a reorder.
+    // Only another explicit edit may supersede that pending intent. Read the
+    // projection under the same lock so an intervening echo cannot stale it.
+    let payload = if let Some(payload) = edit {
+        payload
+    } else {
+        if pending.is_some() {
+            return Ok(true);
+        }
+        let order = local(&tx, &s.account_id, t, id)?;
+        if t == "folder_order" {
+            let live = folder_heads(&tx, &s.account_id)?;
+            if strings(&order["ids"])?
+                .iter()
+                .any(|id| !live.contains_key(id))
+            {
+                return Ok(false);
+            }
+        }
+        order
+    };
     if let Some(raw) = pending {
         let e = unframe(&raw)?;
         if e.payload == payload {
@@ -1561,14 +1742,7 @@ pub(crate) fn reconcile_connections(
         return Ok(());
     }
     let projects = eligible(db, &s.account_id)?;
-    let live = folder_heads(db, &s.account_id)?;
-    let folder_order = local(db, &s.account_id, "folder_order", "folder_order")?;
-    if strings(&folder_order["ids"])?
-        .iter()
-        .all(|id| live.contains_key(id))
-    {
-        normal(db, "folder_order", "folder_order", folder_order, now)?;
-    }
+    queue_change(db, "folder_order", "folder_order", None, now)?;
     for id in projects.keys() {
         let hs = tips(db, &s.account_id, "folder_membership", id)?;
         let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_catalog_events WHERE account_id=?1 AND entity_type='folder_membership' AND entity_id=?2)",params![s.account_id,id],|r|r.get(0))?;
@@ -1584,8 +1758,7 @@ pub(crate) fn reconcile_connections(
     {
         return Ok(());
     }
-    let p = local(db, &s.account_id, "project_order", "project_order")?;
-    normal(db, "project_order", "project_order", p, now)?;
+    queue_change(db, "project_order", "project_order", None, now)?;
     Ok(())
 }
 pub(crate) fn ack_proven(db: &Connection, a: &str, seq: i64) -> Result<bool> {
@@ -1675,7 +1848,7 @@ pub(crate) mod tests {
     fn persist_arrival(db: &mut Connection, e: &Event, seq: i64) {
         let raw = frame(e).unwrap();
         let cipher = vec![17u8; raw.len() + 16];
-        db.execute("INSERT OR IGNORE INTO cloud_sync_account_inbox(account_id,event_id,canonical_user_id,scope,server_sequence,device_id,entity_id,entity_type,operation,sync_revision,updated_at,deleted_at,crypto_version,aad_version,nonce,ciphertext,received_at) VALUES('a',?1,?2,'account',?3,?4,?5,?6,?7,?8,?9,?10,2,2,?11,?12,?9)",params![e.header.event_id,USER,seq,e.header.device_id,e.header.entity_id,e.header.entity_type,if e.deleted_at.is_some(){"delete"}else{"upsert"},e.header.revision,NOW,e.deleted_at,vec![0u8;24],cipher]).unwrap();
+        db.execute("INSERT OR IGNORE INTO cloud_sync_account_inbox(account_id,event_id,canonical_user_id,scope,server_sequence,device_id,entity_id,entity_type,operation,sync_revision,updated_at,deleted_at,crypto_version,aad_version,nonce,ciphertext,received_at) VALUES('a',?1,?2,'account',?3,?4,?5,?6,?7,?8,?9,?10,2,2,?11,?12,?9)",params![e.header.event_id,USER,seq,e.header.device_id,e.header.entity_id,e.header.entity_type,if e.deleted_at.is_some(){"delete"}else{"upsert"},e.header.revision,e.header.updated_at,e.deleted_at,vec![0u8;24],cipher]).unwrap();
         db.execute(
             "UPDATE cloud_sync_state SET pull_cursor=MAX(pull_cursor,?1)",
             [seq],
@@ -1768,6 +1941,139 @@ pub(crate) mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn account_catalog_automatic_catalog_uses_verified_latest_and_preserves_late_branches() {
+        let (mut db, path) = setup();
+        seed(&mut db);
+        let bases = migrate(&mut db);
+        let mut seq = 9;
+        for t in TYPES {
+            let base = bases.iter().find(|e| e.header.entity_type == t).unwrap();
+            let id = &base.header.entity_id;
+            let newer = match t {
+                "folder" => json!({"name":"Newer"}),
+                "folder_order" => json!({"ids":["F2","F1"]}),
+                "project_order" => json!({"ids":["C2","C1"]}),
+                _ => json!({"folder_id":if base.payload["folder_id"]=="F1" {"F2"}else{"F1"}}),
+            };
+            let mut first = update(base, 501 + seq as u32, newer.clone());
+            first.header.updated_at = "2026-10-04T00:00:00.000000Z".into();
+            let mut last = update(base, 551 + seq as u32, base.payload.clone());
+            for e in [&mut first, &mut last] {
+                e.dependencies = dependencies(&db, "a", t, id, &e.payload).unwrap();
+            }
+            assert_eq!(arrival(&mut db, &first, seq), "applied");
+            seq += 1;
+            assert_eq!(arrival(&mut db, &last, seq), "conflict_preserved");
+            seq += 1;
+            assert_eq!(
+                reconcile_latest(&mut db, &scope()).unwrap()["queued"],
+                1,
+                "{t}"
+            );
+            drop(db);
+            db = crate::sqlite::open_database(&path).unwrap();
+            assert_eq!(reconcile_latest(&mut db, &scope()).unwrap()["queued"], 0);
+            let mut r: Event =
+                serde_json::from_value(pending(&db, &scope(), false).unwrap()[0]["event"].clone())
+                    .unwrap();
+            assert_eq!(r.header.updated_at, first.header.updated_at);
+            assert_eq!(r.header.parent_event_ids.len(), 2);
+            assert_eq!(r.payload, newer);
+            if t == "folder" {
+                let mut later = update(base, 611, json!({"name":"Later"}));
+                later.header.updated_at = "2026-10-06T00:00:00.000000Z".into();
+                assert_eq!(arrival(&mut db, &later, seq), "conflict_preserved");
+                seq += 1;
+                assert_eq!(arrival(&mut db, &r, seq), "conflict_preserved");
+                seq += 1;
+                assert_eq!(reconcile_latest(&mut db, &scope()).unwrap()["queued"], 1);
+                r = serde_json::from_value(
+                    pending(&db, &scope(), false).unwrap()[0]["event"].clone(),
+                )
+                .unwrap();
+                assert_eq!(r.payload, later.payload);
+                assert_eq!(local(&db, "a", t, id).unwrap(), newer);
+            }
+            assert_eq!(arrival(&mut db, &r, seq), "applied");
+            assert!(ack_proven(&db, "a", seq).unwrap());
+            seq += 1;
+            assert_eq!(local(&db, "a", t, id).unwrap(), r.payload);
+            assert!(!has_conflicts(&db, "a").unwrap());
+        }
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn account_catalog_automatic_catalog_recovers_a_folder_before_its_dependent_order() {
+        let (mut db, path) = setup();
+        seed(&mut db);
+        migrate(&mut db);
+        let order = next_event(
+            &db,
+            "folder_order",
+            "folder_order",
+            json!({"ids":["F2","F1"]}),
+        );
+        let first = next_event(&db, "folder", "F1", json!({"name":"First"}));
+        let later = next_event(&db, "folder", "F1", json!({"name":"Later"}));
+        assert_eq!(arrival(&mut db, &first, 9), "applied");
+        assert_eq!(arrival(&mut db, &later, 10), "conflict_preserved");
+        assert_eq!(arrival(&mut db, &order, 11), "catalog_dependency_conflict");
+        assert_eq!(reconcile_latest(&mut db, &scope()).unwrap()["queued"], 1);
+        let row = pending(&db, &scope(), false).unwrap().pop().unwrap();
+        let resolved: Event = serde_json::from_value(row["event"].clone()).unwrap();
+        assert_eq!(resolved.payload, later.payload);
+        assert_eq!(arrival(&mut db, &resolved, 12), "applied");
+        assert_eq!(arrival(&mut db, &order, 11), "applied");
+        assert!(ack_proven(&db, "a", 11).unwrap());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn account_catalog_automatic_catalog_keeps_local_edits_and_referenced_folders() {
+        for scenario in ["edit", "delete"] {
+            let (mut db, path) = setup();
+            seed(&mut db);
+            let bases = migrate(&mut db);
+            let base = bases
+                .iter()
+                .find(|e| e.header.entity_type == "folder" && e.header.entity_id == "F1")
+                .unwrap();
+            let a = update(base, 721, json!({"name":"A"}));
+            let mut b = update(base, 722, json!({"name":"B"}));
+            assert_eq!(arrival(&mut db, &a, 9), "applied");
+            if scenario == "delete" {
+                b.header.operation = "delete".into();
+                b.payload = Value::Null;
+                b.deleted_at = Some(NOW.into());
+                assert_eq!(arrival(&mut db, &b, 10), "catalog_folder_has_members");
+                assert_eq!(local(&db, "a", "folder", "F1").unwrap(), a.payload);
+            } else {
+                assert_eq!(arrival(&mut db, &b, 10), "conflict_preserved");
+                assert_eq!(reconcile_latest(&mut db, &scope()).unwrap()["queued"], 1);
+                let r: Event = serde_json::from_value(
+                    pending(&db, &scope(), false).unwrap()[0]["event"].clone(),
+                )
+                .unwrap();
+                assert_eq!(r.payload, b.payload);
+                db.execute(
+                    "UPDATE project_folders SET name='Private' WHERE id='F1'",
+                    [],
+                )
+                .unwrap();
+                assert_eq!(arrival(&mut db, &r, 11), "conflict_preserved");
+                assert_eq!(local(&db, "a", "folder", "F1").unwrap()["name"], "Private");
+            }
+            assert_eq!(reconcile_latest(&mut db, &scope()).unwrap()["queued"], 0);
+            assert!(pending(&db, &scope(), false).unwrap().is_empty());
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     #[test]
     fn account_catalog_conflicts_stale_resolution_all_types_and_tombstone() {
         let (mut db, path) = setup();
@@ -1929,6 +2235,56 @@ pub(crate) mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn account_catalog_reconciliation_never_undoes_pending_orders() {
+        let (mut db, path) = setup();
+        seed(&mut db);
+        migrate(&mut db);
+        let orders = [
+            ("project_order", json!({"ids":["C2","C1"]})),
+            ("folder_order", json!({"ids":["F2","F1"]})),
+        ];
+        for (kind, order) in &orders {
+            assert!(normal(&mut db, kind, kind, order.clone(), NOW).unwrap());
+            assert_ne!(local(&db, "a", kind, kind).unwrap(), *order);
+        }
+        reconcile_connections(&mut db, &scope(), NOW).unwrap();
+        let ready = pending(&db, &scope(), false).unwrap();
+        assert_eq!(ready.len(), orders.len());
+        let mut events = Vec::new();
+        for row in ready {
+            let change: Event = serde_json::from_value(row["event"].clone()).unwrap();
+            let raw = frame(&change).unwrap();
+            seal(
+                &mut db,
+                &scope(),
+                &change.header.event_id,
+                &raw,
+                &[0; 24],
+                &vec![17; raw.len() + 16],
+            )
+            .unwrap();
+            events.push(change);
+        }
+        reconcile_connections(&mut db, &scope(), NOW).unwrap();
+        for (i, event) in events.iter().enumerate() {
+            receipt(&mut db, &scope(), &event.header.event_id, i as i64 + 9).unwrap();
+        }
+        drop(db);
+        let mut db = crate::sqlite::open_database(&path).unwrap();
+        reconcile_connections(&mut db, &scope(), NOW).unwrap();
+        for (i, event) in events.iter().enumerate() {
+            assert_eq!(arrival(&mut db, event, i as i64 + 9), "applied");
+        }
+        reconcile_connections(&mut db, &scope(), NOW).unwrap();
+        assert!(pending(&db, &scope(), false).unwrap().is_empty());
+        for (kind, order) in &orders {
+            assert_eq!(local(&db, "a", kind, kind).unwrap(), *order);
+        }
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn account_catalog_interleaved_local_projects_and_mixed_membership_are_device_owned() {
         let (mut db, path) = setup();

@@ -234,7 +234,7 @@ fn stored_event(db: &Connection, account: &str, id: &str) -> Result<Value, Strin
         .map_err(sql)?;
     crate::game_codec::unframe(&frame, frame.get(9) == Some(&12))
 }
-fn current_local(db: &Connection, account: &str, key: &str) -> Result<Value, String> {
+pub(crate) fn current_local(db: &Connection, account: &str, key: &str) -> Result<Value, String> {
     let raw: Option<String> = db
         .query_row(
             "SELECT snapshot_json FROM cloud_game_projection WHERE account_id=?1 AND owner_key=?2",
@@ -351,8 +351,9 @@ pub fn ordinary(
             view(db, scope)
         }
         Request::Reconcile { now } => {
-            game_sync::reconcile_genesis(db,scope,&now)?;
-            Ok(Value::Null)
+            let queued = game_sync::reconcile_latest(db, scope, &now)?;
+            let pending = crate::sync_work::game_conflicts(db, &scope.account_id).map_err(sql)?;
+            Ok(json!({"queued":queued,"pending":pending}))
         }
         Request::Pending { sealed } => Ok(json!(game_transport::pending(db, scope, sealed)?)),
         Request::Seal {

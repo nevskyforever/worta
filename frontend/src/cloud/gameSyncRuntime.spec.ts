@@ -30,16 +30,31 @@ beforeEach(()=>{vi.restoreAllMocks();vi.mocked(invoke).mockReset()})
 describe('paired Game production runtime',()=>{
   it('declares both readers without capture and blocks publication for a third device',async()=>{
     const {runtime,gate}=await setup();vi.mocked(invoke).mockResolvedValue({owners:[]})
-    await runtime.declareGameSupport('a',DEVICE)
+    expect(await runtime.tryDeclareGameSupport('a',DEVICE)).toBe(true)
+    for (const register of [syncApi.registerDevice, encryptedSyncV3Api.noteReaderCapabilities,
+      encryptedSyncV3Api.mapReaderCapabilities, encryptedSyncV3Api.documentReaderCapabilities,
+      encryptedSyncV3Api.progressReaderCapabilities, encryptedSyncV3Api.gameReaderCapabilities]) {
+      expect(register).toHaveBeenCalledOnce()
+    }
     expect(encryptedSyncV3Api.gameReaderCapabilities).toHaveBeenCalledWith('token',DEVICE)
     expect(vi.mocked(invoke).mock.calls.every(c=>(c[1] as {request:{action:string}}).request.action==='view')).toBe(true)
     gate.mockResolvedValue({ready:false,missing_devices:1})
     await expect(runtime.beginGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
+    await expect(runtime.reconcileGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
+    expect(invoke).toHaveBeenCalledTimes(2)
     await expect(runtime.sealGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
     await expect(runtime.uploadGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
     expect(vi.mocked(invoke).mock.calls.some(c=>(c[1] as {request:{action:string}}).request.action==='begin')).toBe(false)
     gate.mockResolvedValue({ready:true,missing_devices:0});await runtime.beginGame('a',DEVICE)
     expect(invoke).toHaveBeenCalledWith('game_sync_command',expect.objectContaining({request:expect.objectContaining({action:'begin'})}))
+  })
+  it('only queues a decision through the gated native reconciler', async () => {
+    const {runtime}=await setup()
+    vi.mocked(invoke).mockResolvedValue({queued:1,pending:true})
+    expect(await runtime.reconcileGame('a',DEVICE)).toEqual({queued:1,pending:true})
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('game_sync_command',expect.objectContaining({
+      request: {action:'reconcile',now:expect.any(String)},
+    }))
   })
   it.each(['project','account'] as const)('seals %s with its production crypto domain and retries exact bytes',async scope=>{
     const {runtime}=await setup();const event=genesis(scope),frame=[...frameGameEvent(event)],h=event.header
@@ -105,7 +120,7 @@ describe('paired Game production runtime',()=>{
   })
   it('does not advertise a reader when Game is still owned by the legacy store',async()=>{
     const {runtime}=await setup();vi.mocked(invoke).mockRejectedValue('game_codec_not_activated')
-    expect(await runtime.gameReaderAvailable('a',DEVICE)).toBe(false)
+    expect(await runtime.tryDeclareGameSupport('a',DEVICE)).toBe(false)
     await expect(runtime.declareGameSupport('a',DEVICE)).rejects.toBe('game_codec_not_activated')
     expect(encryptedSyncV3Api.gameReaderCapabilities).not.toHaveBeenCalled()
   })

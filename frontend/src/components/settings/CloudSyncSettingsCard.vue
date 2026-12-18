@@ -10,13 +10,7 @@ import { cloudOutline, lockClosedOutline, syncOutline, warningOutline } from 'io
 
 import { MetadataImportContinuationError } from '@/cloud/projectMetadataMigrationRuntime'
 import FriendlyStatus from './FriendlyStatus.vue'
-import AccountCatalogAuthorityPanel from './AccountCatalogAuthorityPanel.vue'
-import MapAuthorityPanel from './MapAuthorityPanel.vue'
-import DocumentAuthorityPanel from './DocumentAuthorityPanel.vue'
-import ProgressAuthorityPanel from './ProgressAuthorityPanel.vue'
 import GameAuthorityPanel from './GameAuthorityPanel.vue'
-import StageStructuralAuthorityPanel from './StageStructuralAuthorityPanel.vue'
-import ProjectMetadataAuthorityPanel from './ProjectMetadataAuthorityPanel.vue'
 
 import { encodeBase64Url } from '@/api/base64url'
 import {
@@ -31,6 +25,16 @@ const t = locale.translate
 const remember = ref(true)
 const trustDevice = ref(false)
 const running = computed(() => cloud.syncingAll || cloud.status === 'syncing')
+const visibleBlockers = computed(() => {
+  const codes = new Set(cloud.blockedEventCodes)
+  if (!running.value && !cloud.busy && cloud.authenticated && cloud.hasProvisionedKey) {
+    for (const owner of cloud.gameAuthority?.owners ?? []) {
+      if (owner.state === 'conflict') codes.delete(owner.blocker || 'game_noncommutative_conflict')
+      if (owner.state === 'blocked' && owner.blocker) codes.delete(owner.blocker)
+    }
+  }
+  return [...codes]
+})
 const accountUsername = ref('')
 const accountPassword = ref('')
 const encryptionPassword = ref('')
@@ -44,6 +48,26 @@ const importProjectName = ref('')
 const recoveryKeyText = computed(() => recoveryKey.value === null ? '' : encodeBase64Url(recoveryKey.value))
 const hasPendingOnboarding = computed(() => recoveryKey.value !== null)
 
+function projectStatuses(id: string, remote: boolean) {
+  const statuses = new Set<string>()
+  function collect(view: { owners: {state: string; blocker: string | null}[]; blocker?: string | null } | undefined, code: string) {
+    if (view?.blocker) statuses.add(view.blocker)
+    for (const owner of view?.owners ?? []) {
+      if (owner.state === 'conflict') statuses.add(owner.blocker || code)
+      else if (owner.state === 'blocked') statuses.add(owner.blocker || 'blocked')
+    }
+  }
+  collect(cloud.progressAuthority[id], 'progress_histories_diverged')
+  if (!remote) {
+    if (cloud.structuralAuthority[id]?.entities?.some(e => e.conflict && e.tips.length)) statuses.add('structural_conflict')
+    const state = cloud.metadataAuthority[id]?.state
+    if (state === 'genesis_conflict' || state === 'metadata_conflict') statuses.add('metadata_conflict')
+    if (state === 'local_differs_from_authenticated') statuses.add(state)
+    collect(cloud.mapAuthority[id], 'map_conflict_requires_resolution')
+    collect(cloud.documentAuthority[id], 'document_conflict')
+  }
+  return [...statuses]
+}
 
 function clearRecoveryKey(): void {
   recoveryKey.value?.fill(0)
@@ -288,12 +312,7 @@ onBeforeUnmount(() => {
     </form>
 
     <template v-else-if="cloud.authenticated && cloud.hasProvisionedKey">
-      <div v-if="cloud.preferenceState === 'conflict'" class="cloud-sync-card__actions" role="alert">
-        <p>{{ t('Настройки различаются. Выберите, какие значения использовать для совпадающих полей.') }}</p>
-        <button type="button" class="nf-button nf-button--secondary" @click="cloud.syncPreferences('server')">{{ t('Загрузить настройки сервера') }}</button>
-        <button type="button" class="nf-button" @click="cloud.syncPreferences('local')">{{ t('Использовать настройки этого устройства') }}</button>
-      </div>
-      <div v-else-if="cloud.preferenceState === 'error'" class="cloud-sync-card__actions" role="alert">
+      <div v-if="cloud.preferenceState === 'error'" class="cloud-sync-card__actions" role="alert">
         <p>{{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}</p>
       </div>
       <CloudAccountActions hide-refresh :busy="cloud.busy || cloud.syncingAll" @refresh="refreshProjects" @lock="lock" @logout="logout">
@@ -332,28 +351,24 @@ onBeforeUnmount(() => {
             <button class="nf-button" type="button" :disabled="cloud.busy" @click="resumeProject(project.projectId)">{{ t('Безопасно продолжить') }}</button>
           </div>
           <template v-if="!running && project.status !== 'paused' && project.status !== 'local_only'">
-            <ProgressAuthorityPanel v-if="cloud.progressAuthority[project.projectId]?.owners.some(o => o.state === 'conflict')" decisions-only :project-id="project.projectId" />
-            <template v-if="project.origin !== 'remote'">
-              <MapAuthorityPanel v-if="cloud.mapAuthority[project.projectId]?.owners.some(o => o.state === 'conflict')" decisions-only :project-id="project.projectId" />
-              <DocumentAuthorityPanel v-if="cloud.documentAuthority[project.projectId]?.owners.some(o => o.state === 'conflict')" decisions-only :project-id="project.projectId" />
-              <StageStructuralAuthorityPanel v-if="cloud.structuralAuthority[project.projectId]?.entities?.some(e => e.conflict && e.tips.length)" decisions-only :project-id="project.projectId" />
-              <ProjectMetadataAuthorityPanel v-if="['genesis_conflict', 'metadata_conflict', 'local_differs_from_authenticated'].includes(cloud.metadataAuthority[project.projectId]?.state ?? '')" decisions-only :project-id="project.projectId" />
-            </template>
+            <FriendlyStatus v-for="code in projectStatuses(project.projectId, project.origin === 'remote')"
+              :key="code" simple :code="code" subsystem="sync" />
           </template>
       </CloudProjectList>
       <template v-if="!running && !cloud.busy">
-        <AccountCatalogAuthorityPanel v-if="cloud.catalogAuthority?.entities?.some(e => e.conflict && e.tips.length)" decisions-only />
-        <GameAuthorityPanel v-if="cloud.gameAuthority?.owners.some(o => o.state === 'conflict' && o.versions.length)" decisions-only />
+        <FriendlyStatus v-if="cloud.catalogAuthority?.entities?.some(e => e.conflict && e.tips.length)"
+          simple code="catalog_conflict" subsystem="sync" />
+        <GameAuthorityPanel v-if="cloud.gameAuthority?.owners.some(o => o.state === 'conflict' || o.state === 'blocked')" status-only />
       </template>
     </template>
     <div v-else-if="cloud.authenticated" class="cloud-sync-card__actions">
       <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
     </div>
 
-    <ul v-if="cloud.blockedEvents.length" class="cloud-sync-card__blockers" aria-live="polite">
-      <li v-for="blocker in cloud.blockedEventCodes" :key="blocker"><FriendlyStatus simple :code="blocker" subsystem="sync" /></li>
+    <ul v-if="visibleBlockers.length" class="cloud-sync-card__blockers" aria-live="polite">
+      <li v-for="blocker in visibleBlockers" :key="blocker"><FriendlyStatus simple :code="blocker" subsystem="sync" /></li>
     </ul>
-    <p v-if="cloud.blockedEvents.length" class="cloud-sync-card__warning">{{ t('Обмен изменениями приостановлен до устранения этих причин. Варианты не выбираются автоматически.') }}</p>
+    <p v-if="cloud.blockedEvents.length" class="cloud-sync-card__warning">{{ t('Часть изменений ещё не синхронизирована.') }}</p>
   </section>
 </template>
 

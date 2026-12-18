@@ -65,6 +65,7 @@ const DESKTOP_KEYS: ReadonlyArray<keyof SettingsForm> = ['background_synch']
 
 const cloudSettings = inject(webSettingsKey,null)
 const adapter = cloudSettings ?? settingsApi
+const webAccount = cloudSettings?.appearanceScope
 const locale = useLocaleStore()
 const theme = useThemeStore()
 const motion = useMotionStore()
@@ -74,7 +75,8 @@ const t = locale.translate
 const response = ref<SettingsResponse | null>(null)
 const loading = ref(true)
 const saving = ref(false)
-const settingsConflict = ref(false)
+const refreshing = ref(false)
+let refreshPending = false
 const error = ref<string | null>(null)
 const savedMessage = ref('')
 const developerDialogOpen = ref(false)
@@ -161,23 +163,48 @@ function applySettings(settings: SettingsResponse): void {
   )
 }
 
-async function synchronizeFrontendPreferences(): Promise<void> {
-  theme.setPreference(form.frontend_theme as ThemePreference)
-  motion.setPreference(form.frontend_motion as MotionPreference)
-  if (locale.language !== form.language) await locale.setLanguage(form.language)
+function currentSession(): boolean {
+  if (controller.signal.aborted) return false
+  if (cloudSettings?.appearanceScope === webAccount) return true
+  // Never transfer a draft or an old request's result to another account.
+  response.value = null
+  error.value = t('Сеанс аккаунта изменился. Войдите снова.')
+  return false
 }
 
-async function loadSettings(): Promise<void> {
-  loading.value = true
-  error.value = null
+async function applyWithDraft(settings: SettingsResponse, baseline = originalValues.value): Promise<void> {
+  // Read the draft after the request so edits made while waiting also survive.
+  const draft = Object.fromEntries(visibleKeys.value
+    .filter(key => form[key] !== baseline[key]).map(key => [key, form[key]]))
+  applySettings(settings)
+  const confirmed = { ...form }
+  Object.assign(form, draft)
+  theme.setPreference(confirmed.frontend_theme as ThemePreference)
+  motion.setPreference(confirmed.frontend_motion as MotionPreference)
+  if (locale.language !== confirmed.language) await locale.setLanguage(confirmed.language)
+}
+
+async function loadSettings(keepError = false): Promise<void> {
+  if (refreshing.value || saving.value) {
+    refreshPending = true
+    return
+  }
+  refreshPending = false
+  refreshing.value = true
+  loading.value = !response.value
+  savedMessage.value = ''
+  if (!keepError) error.value = null
   try {
-    applySettings(await adapter.get(controller.signal))
-    await synchronizeFrontendPreferences()
+    if (!currentSession()) return
+    const settings = await adapter.get(controller.signal)
+    if (currentSession()) await applyWithDraft(settings)
   } catch (loadError) {
-    if (loadError instanceof DOMException && loadError.name === 'AbortError') return
-    error.value = t(apiErrorMessage(loadError))
+    if (!currentSession() || loadError instanceof DOMException && loadError.name === 'AbortError') return
+    error.value ??= t(apiErrorMessage(loadError))
   } finally {
     loading.value = false
+    refreshing.value = false
+    if (refreshPending && currentSession()) void loadSettings(keepError)
   }
 }
 
@@ -192,41 +219,31 @@ function changedValues(): SettingsValues {
 }
 
 async function saveSettings(): Promise<void> {
-  if (!dirty.value || saving.value || settingsConflict.value) return
+  if (!dirty.value || saving.value || refreshing.value || !currentSession()) return
   saving.value = true
   error.value = null
   savedMessage.value = ''
   try {
-    applySettings(await adapter.update(changedValues()))
-    await synchronizeFrontendPreferences()
+    const submitted = { ...form }
+    const settings = await adapter.update(changedValues())
+    if (!currentSession()) return
+    await applyWithDraft(settings, submitted)
+    if (!currentSession()) return
+    notifications.setDurationSeconds(notificationDuration(settings.values))
+    if (dirty.value) return
     savedMessage.value = t('Настройки сохранены.')
-    notifications.setDurationSeconds(form.notification_display_time)
     notifications.success(savedMessage.value)
   } catch (saveError) {
+    if (!currentSession()) return
     if (cloudSettings && saveError instanceof Error && 'code' in saveError &&
         (saveError.code === 'preferences_changed' || saveError.code === 'server_changed')) {
-      settingsConflict.value = true
+      error.value = t('Не удалось сохранить изменения.')
+      refreshPending = true
     } else error.value = t(apiErrorMessage(saveError))
   } finally {
     saving.value = false
+    if (refreshPending && currentSession()) void loadSettings(!!error.value)
   }
-}
-
-async function reconcileSettings(keepDraft: boolean) {
-  if (saving.value || !settingsConflict.value) return
-  const draft = keepDraft ? Object.fromEntries(visibleKeys.value
-    .filter(key => form[key] !== originalValues.value[key]).map(key => [key,form[key]])) : {}
-  saving.value = true
-  error.value = null
-  try {
-    const current = await adapter.get(controller.signal)
-    if (controller.signal.aborted) return
-    applySettings(current)
-    Object.assign(form,draft)
-    settingsConflict.value = false
-  } catch (reason) {
-    error.value = t(apiErrorMessage(reason))
-  } finally { saving.value = false }
 }
 
 async function checkForUpdates(): Promise<void> {
@@ -234,14 +251,7 @@ async function checkForUpdates(): Promise<void> {
 }
 
 function receiveDesktopSettings() {
-  if (cloudSettings || saving.value) return
-  if (dirty.value) {
-    savedMessage.value = ''
-    settingsConflict.value = true
-  } else {
-    settingsConflict.value = false
-    void loadSettings()
-  }
+  if (!cloudSettings) void loadSettings()
 }
 onMounted(() => {
   window.addEventListener('worta-settings-received', receiveDesktopSettings)
@@ -279,7 +289,7 @@ onBeforeUnmount(() => {
           :message="error ?? t('Не удалось подключиться к приложению.')"
           :icon="alertCircleOutline"
         >
-          <button class="nf-button" type="button" @click="loadSettings">{{ t('Повторить') }}</button>
+          <button class="nf-button" type="button" @click="loadSettings()">{{ t('Повторить') }}</button>
         </StatePanel>
 
         <form v-else class="settings-layout" @submit.prevent="saveSettings">
@@ -465,27 +475,18 @@ onBeforeUnmount(() => {
               </button>
             </section>
 
-            <div v-if="settingsConflict" class="settings-conflict" role="alert">
-              <p>{{ t('Настройки изменились на сервере. Можно загрузить их или перенести свои правки и проверить перед сохранением.') }}</p>
-              <button type="button" class="nf-button nf-button--secondary" :disabled="saving" @click="reconcileSettings(false)">
-                {{ t('Загрузить настройки сервера') }}
-              </button>
-              <button type="button" class="nf-button" :disabled="saving" @click="reconcileSettings(true)">
-                {{ t('Перенести мои правки') }}
-              </button>
-            </div>
             <div v-if="error" class="settings-message settings-message--error" role="alert">
               <IonIcon :icon="alertCircleOutline" aria-hidden="true" />
               {{ error }}
             </div>
-            <div v-if="savedMessage" class="settings-message" role="status">
+            <div v-if="savedMessage && !dirty" class="settings-message" role="status">
               <IonIcon :icon="checkmarkCircleOutline" aria-hidden="true" />
               {{ savedMessage }}
             </div>
 
             <footer class="settings-actions">
-              <p>{{ dirty ? t('Есть несохранённые изменения.') : t('Все изменения сохранены.') }}</p>
-              <button class="nf-button" type="submit" :disabled="!dirty || saving || settingsConflict">
+              <p v-if="dirty || !error">{{ dirty ? t('Есть несохранённые изменения.') : t('Все изменения сохранены.') }}</p>
+              <button class="nf-button" type="submit" :disabled="!dirty || saving || refreshing">
                 <IonSpinner v-if="saving" name="crescent" aria-hidden="true" />
                 {{ saving ? t('Сохраняем…') : t('Сохранить настройки') }}
               </button>
@@ -714,12 +715,6 @@ onBeforeUnmount(() => {
   color: var(--nf-color-text);
 }
 
-.settings-conflict {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--nf-space-3);
-}
-.settings-conflict p { width: 100%; }
 .settings-message {
   display: flex;
   gap: var(--nf-space-2);

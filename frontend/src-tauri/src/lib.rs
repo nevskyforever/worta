@@ -19,6 +19,7 @@ mod account_sync;
 mod c15_headless_test_bridge;
 mod content_note_sync;
 mod content_note_writer;
+mod content_resolution;
 mod daily_goals;
 mod diagnostics;
 mod document_codec;
@@ -2789,6 +2790,7 @@ fn map_sync_command(
     let result = (|| -> Result<serde_json::Value, map_sync::Error> {
         match request {
             View { project_id } => map_sync::view(&db, &scope, &project_id),
+            Reconcile => map_sync::reconcile(&mut db, &scope),
             Begin { project_id, now } => map_sync::begin(&mut db, &scope, &project_id, &now),
             Pending { sealed, now } => {
                 map_sync::advance(&mut db, &scope.account_id, &now)?;
@@ -2990,6 +2992,7 @@ fn progress_sync_command(
     .map_err(|_| "progress_scope_mismatch")?;
     use progress_sync::Request::*;
     match request {
+        Reconcile { now } => progress_sync::reconcile(&mut db, &scope, &now),
         View { project_id } => progress_sync::view(&db, &scope, &project_id),
         Begin { project_id, now } => {
             progress_sync::capture(&mut db, &scope, &project_id, &now)?;
@@ -3111,6 +3114,7 @@ fn document_sync_command(
     let result = (|| -> Result<serde_json::Value, document_sync::Error> {
         match request {
             View { project_id } => document_sync::view(&db, &scope, &project_id),
+            Reconcile => document_sync::reconcile(&mut db, &scope),
             Begin { project_id, now } => document_sync::begin(&mut db, &scope, &project_id, &now),
             Pending { sealed, now } => {
                 document_sync::advance(&mut db, &scope.account_id, &now)?;
@@ -3267,6 +3271,13 @@ fn begin_account_catalog(
 ) -> Result<serde_json::Value, String> {
     let mut db = metadata_connection(&scope)?;
     account_catalog::begin(&mut db, &scope, &now).map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn reconcile_account_catalog(
+    scope: project_metadata_sync::MetadataScope,
+) -> Result<serde_json::Value, String> {
+    let mut db = metadata_connection(&scope)?;
+    account_catalog::reconcile_latest(&mut db, &scope).map_err(|e| e.to_string())
 }
 #[tauri::command]
 fn decide_account_catalog(
@@ -3503,6 +3514,13 @@ fn begin_stage_structural_migration(
 ) -> Result<stage_sync::StructuralView, String> {
     let mut db = metadata_connection(&scope)?;
     stage_sync::begin(&mut db, &scope.account_id, &project_id, &now).map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn reconcile_stage_structure(
+    scope: project_metadata_sync::MetadataScope,
+) -> Result<serde_json::Value, String> {
+    let mut db = metadata_connection(&scope)?;
+    stage_sync::reconcile_latest(&mut db, &scope).map_err(|e| e.to_string())
 }
 #[tauri::command]
 fn prepare_stage_structural_decision(
@@ -3876,6 +3894,14 @@ fn adopt_authenticated_project_metadata(
         &now,
     )
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reconcile_project_metadata(
+    scope: project_metadata_sync::MetadataScope,
+) -> Result<serde_json::Value, String> {
+    let mut connection = metadata_connection(&scope)?;
+    project_metadata_sync::reconcile_branches(&mut connection, &scope).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -7958,6 +7984,7 @@ pub fn run() {
             read_account_catalog,
             begin_account_catalog,
             decide_account_catalog,
+            reconcile_account_catalog,
             pending_account_catalog,
             seal_account_catalog,
             receipt_account_catalog,
@@ -7975,6 +8002,7 @@ pub fn run() {
             seal_content_note,
             receipt_content_note,
             prepare_stage_structural_decision,
+            reconcile_stage_structure,
             list_pending_stage_structural,
             commit_sealed_stage_structural,
             commit_stage_structural_receipt,
@@ -7998,6 +8026,7 @@ pub fn run() {
             read_project_metadata_import,
             commit_project_metadata_import_page,
             adopt_authenticated_project_metadata,
+            reconcile_project_metadata,
             prepare_project_metadata_change,
             create_note,
             update_note,

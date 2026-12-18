@@ -256,7 +256,7 @@ export const gameApi = {
   },
 
   previewBankProduct(payload: BankProductRequest): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_preview_bank_product', {
+    if (isDesktopGame()) return nativeGame<GameCommandResponse>('game_preview_bank_product', {
       payload: {
         productType: payload.product_type,
         amount: payload.amount,
@@ -288,7 +288,10 @@ export const gameApi = {
   },
 
   processBankEvents(autoPay = true): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeGame<GameCommandResponse>('game_process_bank_events', { payload: { autoPay } })
+    if (isDesktopGame()) return nativeGame<GameCommandResponse>('game_process_bank_events', { payload: { autoPay } }).then(result => {
+      if (result.ok && result.result) announceAccountWrite()
+      return result
+    })
     return command('/bank/process', { auto_pay: autoPay })
   },
 
@@ -328,7 +331,7 @@ function nativeCommand(
   payload?: Record<string, unknown>,
 ): Promise<GameCommandResponse> {
   return nativeGame<GameCommandResponse>(commandName, payload).then(result => {
-    announceAccountWrite()
+    if (result.ok) announceAccountWrite()
     return result
   })
 }

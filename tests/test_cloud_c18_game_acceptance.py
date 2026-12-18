@@ -6,9 +6,11 @@ calls the ordinary native Progress/completion/inventory writers and Game command
 import json
 import os
 import sqlite3
+import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import text
 from nfprogress.core.sqlite.connection import register_remote_apply_authorization_guard
 from test_cloud_auth import cloud_client, migrated_database, create_user, login
@@ -192,6 +194,55 @@ def _game_pair(cloud_client, tmp_path):
     for path, identity in ((a, ia), (b, ib)):
         assert receive_progress(client, tmp_path, token, path, identity, user, amk) == ['applied']
     return client, engine, user, token, headers, a, ia, b, ib, amk, boot
+
+
+@pytest.mark.parametrize('simultaneous', [False, True])
+def test_newest_game_action_survives_late_upload_and_lost_resolution_receipt(cloud_client, tmp_path, simultaneous):
+    client, _, user, token, _, a, ia, b, ib, amk, _ = _game_pair(cloud_client, tmp_path)
+    gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+    gamer.update(level=3, coins=10000)
+    assert game(tmp_path, a, ia, user, 'init', source={'gamer': gamer}) is True
+    command(tmp_path, a, ia, user, 'begin', now=NOW)
+    emit_game(client, tmp_path, token, a, ia, user, amk)
+    devices = [(a, ia), (b, ib)]
+    for path, identity in devices:
+        receive_mixed(client, tmp_path, token, path, identity, user, amk)
+    # A buys offline. B buys later and reaches the server first.
+    for path, identity, item in [(a, ia, 'Lavender Margins'), (b, ib, 'Paper Dove')]:
+        assert game(tmp_path, path, identity, user, 'inventory', category='Парфюм',
+                    item_id=item, count=1, operation='buy')['ok']
+        if path == a:
+            # Native game time has one-second precision.
+            time.sleep(1.05)
+    newest = projections(b)
+    early = emit_game(client, tmp_path, token, b, ib, user, amk)[0][1]['items'][0]['event']
+    late = emit_game(client, tmp_path, token, a, ia, user, amk)[0][1]['items'][0]['event']
+    assert early['updated_at'] > late['updated_at']
+    for path, identity in devices:
+        assert 'conflict_preserved' in receive_mixed(client, tmp_path, token, path, identity, user, amk)
+    assert command(tmp_path, a, ia, user, 'reconcile', now=NOW) == {'queued': 1, 'pending': True}
+    decision, = command(tmp_path, a, ia, user, 'pending', sealed=False)
+    assert decision['event']['action'] == {'kind': 'resolution', 'selected_event_id': early['event_id']}
+    assert set(decision['event']['header']['parents']) == {early['event_id'], late['event_id']}
+    if simultaneous:
+        # Neither device knows the other one is also reconciling this fork.
+        assert command(tmp_path, b, ib, user, 'reconcile', now=NOW) == {'queued': 1, 'pending': True}
+    frozen = emit_game(client, tmp_path, token, a, ia, user, amk, lose=True)
+    assert command(tmp_path, a, ia, user, 'reconcile', now=NOW) == {'queued': 0, 'pending': True}
+    assert emit_game(client, tmp_path, token, a, ia, user, amk) == frozen
+    if simultaneous:
+        emit_game(client, tmp_path, token, b, ib, user, amk)
+        for path, identity in devices:
+            assert 'conflict_preserved' in receive_mixed(client, tmp_path, token, path, identity, user, amk)
+        assert command(tmp_path, b, ib, user, 'reconcile', now=NOW) == {'queued': 1, 'pending': True}
+        assert len(emit_game(client, tmp_path, token, b, ib, user, amk)) == 1
+    for path, identity in devices:
+        assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
+        assert command(tmp_path, path, identity, user, 'reconcile', now=NOW) == {'queued': 0, 'pending': False}
+        assert projections(path) == newest
+        with sqlite3.connect(path) as db:
+            assert db.execute('SELECT count(*) FROM cloud_game_snapshots WHERE event_id IN (?, ?)',
+                              (early['event_id'], late['event_id'])).fetchone()[0] == 2
 
 
 def test_writing_perfume_follows_purchase_and_sale_across_devices(cloud_client, tmp_path):

@@ -6,10 +6,16 @@ import type { AccountGameEvent, AccountGameBase, ProjectGameEvent } from '@/clou
 import { streakLossAfter } from '@/cloud/gameCodec'
 import { gameActionId, transitionGame } from '@/cloud/gameProjectTransition'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
+import type { OnlineGameHistory } from './onlineGameHistory'
 
 export interface OnlineGame {
   head: AccountGameEvent['header']
   state: AccountGameBase
+  resolutionPending?: true
+}
+
+function requireResolved(game: OnlineGame) {
+  if (game.resolutionPending) throw new Error('unsupported_game_history')
 }
 
 // Canonical item keys are part of the encrypted Desktop inventory.
@@ -66,12 +72,33 @@ export function shopOffer(state: AccountGameBase, index: number) {
 export function applyOnlineGame(previous: OnlineGame | undefined, event: AccountGameEvent,
   descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent): OnlineGame {
   const h = event.header
+  if (previous?.resolutionPending || h.parents.length > 1 || h.revision !== (previous?.head.revision ?? 0) + 1
+    || h.parents[0] !== previous?.head.event_id || (previous ? event.action.kind === 'genesis' : event.action.kind !== 'genesis'))
+    throw new Error('unsupported_game_history')
+  return accountProjection(previous, event, descriptor, user, source)
+}
+
+export function appendOnlineGame(history: OnlineGameHistory<OnlineGame>, event: AccountGameEvent,
+  descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent) {
+  return history.append(event, descriptor.server_sequence, previous =>
+    event.action.kind === 'resolution' || event.action.kind === 'adopt_local'
+      ? accountProjection(previous, event, descriptor, user, source)
+      : applyOnlineGame(previous, event, descriptor, user, source))
+}
+
+function accountProjection(previous: OnlineGame | undefined, event: AccountGameEvent,
+  descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent): OnlineGame {
+  const h = event.header
   if (descriptor.canonical_user_id !== user || h.account_id !== user || descriptor.entity_type !== 'account_game'
-    || descriptor.operation !== 'upsert' || descriptor.deleted_at !== null || h.scope !== 'account'
+    || descriptor.operation !== 'upsert' || descriptor.deleted_at !== null || descriptor.scope !== 'account' || h.scope !== 'account'
     || h.entity_id !== descriptor.entity_id || h.event_id !== descriptor.event_id || h.device_id !== descriptor.device_id
-    || h.updated_at !== canonicalizeSyncTimestamp(descriptor.updated_at) || h.revision !== descriptor.revision
-    || h.revision !== (previous?.head.revision ?? 0) + 1 || h.parents[0] !== previous?.head.event_id
-    || (previous ? !['resolution','creative','challenge_focus','daily','specialization','session_start','session_cancel','session_finish','session_spark','weekly','bank','quest', 'award', 'creative_surge', 'skill', 'inventory', 'reward', 'global_streak', 'freeze'].includes(event.action.kind) : event.action.kind !== 'genesis')) throw new Error('unsupported_game_history')
+    || h.updated_at !== canonicalizeSyncTimestamp(descriptor.updated_at) || h.revision !== descriptor.revision)
+    throw new Error('unsupported_game_history')
+  if (event.action.kind === 'resolution' && h.parents.length > 1 && previous)
+    return { head: h, state: structuredClone(previous.state) }
+  if (event.action.kind === 'adopt_local' && !previous)
+    return { head: h, state: structuredClone(event.action.base) }
+  if (previous && !['resolution','creative','challenge_focus','daily','specialization','session_start','session_cancel','session_finish','session_spark','weekly','bank','quest', 'award', 'creative_surge', 'skill', 'inventory', 'reward', 'global_streak', 'freeze'].includes(event.action.kind)) throw new Error('unsupported_game_history')
   return { head: h, state: transitionGame(event, previous?.state, source) as AccountGameBase }
 }
 
@@ -101,6 +128,7 @@ function weekStart(at: string) {
   return date.toISOString().slice(0,10)
 }
 export function accountAction(game: OnlineGame, device: string, action?: import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').DailyRequest | import('@/cloud/gameCodec').CreativeRequest): AccountGameEvent {
+  requireResolved(game)
   const id = crypto.randomUUID()
   const updated_at = canonicalizeSyncTimestamp(new Date().toISOString())
   const event: AccountGameEvent = {
@@ -121,6 +149,7 @@ export function accountAction(game: OnlineGame, device: string, action?: import(
 }
 
 export function spendSkill(game: OnlineGame, device: string, key: string): AccountGameEvent {
+  requireResolved(game)
   if (key !== 'productivity' && key !== 'profitability' && key !== 'endurance') throw new Error('invalid_skill')
   const id = crypto.randomUUID()
   const event: AccountGameEvent = {
@@ -134,6 +163,7 @@ export function spendSkill(game: OnlineGame, device: string, key: string): Accou
 }
 
 export function inventoryTrade(game: OnlineGame, device: string, index: number, operation: 'buy' | 'sell' | 'use', quantity = 1): AccountGameEvent {
+  requireResolved(game)
   const offer = shopOffer(game.state, index)
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000
     || (operation === 'buy' ? !offer.canBuy || offer.count + quantity > shopCatalog[index]![4]
@@ -160,6 +190,7 @@ export function inventoryTrade(game: OnlineGame, device: string, index: number, 
 
 // game_writer::capture_loss uses the prior streak as identity, even on a later retry.
 export async function missedWritingDay(game: OnlineGame, device: string, writingDay: string): Promise<AccountGameEvent | undefined> {
+  requireResolved(game)
   const before = game.state.global_streak
   const after = streakLossAfter(before, writingDay)
   if (!after) return

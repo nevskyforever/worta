@@ -1168,7 +1168,7 @@ pub fn apply(
         let migration_event=match &capture{Some((_,tail,_))=>covered(tx,a,&h.project_id,&h.entity_id,tail,&h.event_id)?,None=>false};
         let capture_last=match &capture{Some((position,tail,snapshot))=>*tail==h.event_id&&parse(snapshot)?["chain"]["entries"].as_array().is_some_and(|v|v.len()==*position),None=>false};
         let capture_matches=match (&capture,&current){(Some((_,_,snapshot)),Ok(local))=>parse(snapshot)?["chain"]==local["chain"],_=>true};
-        let preserve_local = !unchanged && (!own || h.operation == "tombstone");
+        let preserve_local = !unchanged && (!own || matches!(h.operation.as_str(), "tombstone" | "select"));
         let conflict=new_tips.len()>1||preserve_local||own&&migration_event&&!capture_matches;
         if preserve_local{let evidence=match current{Ok(v)=>v,Err(code)=>json!({"blocker":code,"source":raw_evidence(tx,&h.project_id,h.stage_id.as_deref())?})};exec(tx,"INSERT OR IGNORE INTO cloud_progress_local_candidates VALUES(?1,?2,?3,?4,?5)",params![a,h.event_id,h.project_id,h.entity_id,evidence.to_string()])?}
         let outcome=if conflict{"conflict_preserved"}else{"applied"}.to_string();
@@ -1313,6 +1313,106 @@ pub struct Decision {
     pub rebased_from: Vec<String>,
     pub corrected_delta: Option<String>,
 }
+// A select records a choice, not a writing action. Compare the selected
+// action's time even when a device sends an old branch after that choice.
+fn action_order(
+    db: &Connection,
+    scope: &metadata::MetadataScope,
+    project: &str,
+    owner: &str,
+    tip: &str,
+) -> Result<(String, i64, String)> {
+    let a = &scope.account_id;
+    let mut id = tip.to_owned();
+    for _ in 0..codec::MAX_CHAIN {
+        let e = event(db, a, project, owner, &id)?;
+        let seq: i64 = db.query_row(
+            "SELECT server_sequence FROM cloud_progress_events
+             WHERE account_id=?1 AND event_id=?2 AND state IN ('applied','conflict_preserved')",
+            params![a, id], |r| r.get(0),
+        ).map_err(|_| "progress_parent_unknown")?;
+        if e.header.event_id != id || e.header.account_id != scope.canonical_user_id
+            || e.header.project_id != project || e.header.entity_id != owner
+            || !ack_proven(db, a, seq).map_err(sql)?
+        {
+            return Err("progress_exact_replay_mismatch".into());
+        }
+        if e.header.operation != "select" {
+            return Ok((e.header.updated_at, seq, id));
+        }
+        id = e.selected_event_id.ok_or("progress_resolution_invalid")?;
+    }
+    Err("progress_resource_limit".into())
+}
+
+pub fn reconcile(
+    db: &mut Connection,
+    scope: &metadata::MetadataScope,
+    now: &str,
+) -> Result<Value> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(sql)?;
+    let a = &scope.account_id;
+    metadata::assert_runtime_scope(&tx, a, &scope.canonical_user_id, &scope.device_id)
+        .map_err(|_| "progress_scope_mismatch")?;
+    let mut q = tx.prepare(
+        "SELECT m.project_id,m.entity_id,m.stage_id,p.snapshot_json
+         FROM cloud_progress_migrations m LEFT JOIN cloud_progress_projection p
+           USING(account_id,project_id,entity_id)
+         WHERE m.account_id=?1 AND m.lifecycle='conflict' AND m.blocker IS NULL
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bootstraps b
+             WHERE b.account_id=?1 AND b.project_id=m.project_id AND b.phase='paused')
+         ORDER BY m.project_id,m.entity_id"
+    ).map_err(sql)?;
+    let mut rows = q.query([a]).map_err(sql)?;
+    let mut pending = false;
+    let mut choice = None;
+    while let Some(row) = rows.next().map_err(sql)? {
+        pending = true;
+        let project: String = row.get(0).map_err(sql)?;
+        let owner: String = row.get(1).map_err(sql)?;
+        let stage: Option<String> = row.get(2).map_err(sql)?;
+        let Some(snapshot) = row.get::<_, Option<String>>(3).map_err(sql)? else { continue };
+        let outstanding: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cloud_progress_events WHERE account_id=?1
+               AND project_id=?2 AND entity_id=?3 AND state IN ('unsealed','sealed','waiting')
+             UNION ALL SELECT 1 FROM cloud_sync_inbox WHERE account_id=?1 AND project_id=?2
+               AND entity_id=?3 AND entity_type='progress' AND state IN ('received','orphan'))",
+            params![a, project, owner], |r| r.get(0),
+        ).map_err(sql)?;
+        if outstanding || codec::scope_id(stage.as_deref()) != owner {
+            continue;
+        }
+        let heads = tips(&tx, a, &project, stage.as_deref())?;
+        // Never replace an independent, unpublished local history.
+        if !(2..=64).contains(&heads.len()) {
+            continue;
+        }
+        let local = source(&tx, &project, stage.as_deref())?;
+        if parse(&snapshot)? != local["chain"] {
+            continue;
+        }
+        let mut latest = None;
+        for head in &heads {
+            let rank = action_order(&tx, scope, &project, &owner, head)?;
+            latest = latest.max(Some((rank, head.clone())));
+        }
+        let (_, selected_event_id) = latest.ok_or("progress_parent_unknown")?;
+        choice = Some(Decision {
+            project_id: project, stage_id: stage, expected_tips: heads, expected_local: local,
+            selected_event_id, operation: "select".into(), target_entry_id: None,
+            rebased_from: vec![], corrected_delta: None,
+        });
+        break;
+    }
+    drop(rows);
+    drop(q);
+    let queued = choice.is_some() as usize;
+    if let Some(decision) = choice {
+        queue_decision(tx, scope, &decision, now)?;
+    }
+    Ok(json!({"queued":queued,"pending":pending}))
+}
+
 pub fn decide(
     db: &mut Connection,
     scope: &metadata::MetadataScope,
@@ -1329,6 +1429,15 @@ pub fn decide(
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(sql)?;
+    queue_decision(tx, scope, d, now)
+}
+
+fn queue_decision(
+    tx: rusqlite::Transaction<'_>,
+    scope: &metadata::MetadataScope,
+    d: &Decision,
+    now: &str,
+) -> Result<String> {
     let a = &scope.account_id;
     let owner = codec::scope_id(d.stage_id.as_deref());
     let parents = tips(&tx, a, &d.project_id, d.stage_id.as_deref())?;
@@ -1527,6 +1636,7 @@ pub fn ack_proven(db: &Connection, a: &str, seq: i64) -> rusqlite::Result<bool> 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    Reconcile { now: String },
     View {
         project_id: String,
     },
@@ -1766,6 +1876,39 @@ mod tests {
         assert_eq!(total, 999.0);
         let retained: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_progress_local_candidates WHERE event_id=?1)", [&id], |r| r.get(0)).unwrap();
         assert!(retained);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn automatic_progress_select_waits_for_echo_and_ignores_late_upload_order() {
+        let (db, path) = seed();
+        drop(db);
+        let mut root = fixture();
+        root.entries.clear();
+        root.base_total = Some("100.000000".into());
+        root.migration = Some(codec::MigrationProof {
+            entry_count: 0, final_total: "100.000000".into(),
+        });
+        assert_eq!(incoming(&path, &root, 2), "applied");
+        let mut newer = append(&root, "120.000000", "20.000000");
+        newer.header.updated_at = "2026-10-04T00:00:00.000000Z".into();
+        let older = append(&root, "130.000000", "30.000000");
+        assert_eq!(incoming(&path, &newer, 3), "applied");
+        assert_eq!(incoming(&path, &older, 4), "conflict_preserved");
+        let mut db = crate::sqlite::open_database(&path).unwrap();
+        assert!(crate::sync_work::families(&db, A, true).unwrap().iter().any(|k| k == "progress_conflict"));
+        assert_eq!(reconcile(&mut db, &scope(), NOW).unwrap()["queued"], 1);
+        assert_eq!(reconcile(&mut db, &scope(), NOW).unwrap()["queued"], 0);
+        let id: String = db.query_row("SELECT event_id FROM cloud_progress_decisions", [], |r| r.get(0)).unwrap();
+        let chosen = event(&db, A, "P1", "project", &id).unwrap();
+        assert_eq!(chosen.selected_event_id, Some(newer.header.event_id));
+        assert_eq!(tips(&db, A, "P1", None).unwrap().len(), 2);
+        drop(db);
+        assert_eq!(incoming(&path, &chosen, 5), "applied");
+        let mut db = crate::sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile(&mut db, &scope(), NOW).unwrap()["pending"], false);
+        assert_eq!(source(&db, "P1", None).unwrap()["entity_payload"]["total"], 120.0);
+        assert_eq!(chain(&db, A, "P1", "project", &older.header.event_id).unwrap().total().unwrap(), 130_000_000);
         drop(db);
         std::fs::remove_file(path).unwrap();
     }

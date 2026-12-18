@@ -1,4 +1,4 @@
-import { afterProjectWrite } from '@/services/localNoteWrites'
+import { afterAccountWrite, afterProjectWrite } from '@/services/localNoteWrites'
 import { requireDesktopRuntime } from '@/platform/runtime'
 import { diagnostics } from '@/diagnostics/service'
 import { apiRequest } from './client'
@@ -126,29 +126,29 @@ export const projectsApi = {
   },
 
   createFolder(name: string): Promise<ProjectFolder> {
-    if (desktopRuntime()) return invoke<ProjectFolder>('create_project_folder', { name })
+    if (desktopRuntime()) return invoke<ProjectFolder>('create_project_folder', { name }).then(afterAccountWrite)
     return apiRequest<ProjectFolder>('/api/projects/folders', { method: 'POST', body: { name } })
   },
 
   updateFolder(folderId: string, name: string): Promise<ProjectFolder> {
-    if (desktopRuntime()) return invoke<ProjectFolder>('update_project_folder', { folderId, name })
+    if (desktopRuntime()) return invoke<ProjectFolder>('update_project_folder', { folderId, name }).then(afterAccountWrite)
     return apiRequest<ProjectFolder>(`/api/projects/folders/${encodeURIComponent(folderId)}`, {
       method: 'PATCH', body: { name },
     })
   },
 
   removeFolder(folderId: string): Promise<void> {
-    if (desktopRuntime()) return invoke<void>('delete_project_folder', { folderId })
+    if (desktopRuntime()) return invoke<void>('delete_project_folder', { folderId }).then(afterAccountWrite)
     return apiRequest<void>(`/api/projects/folders/${encodeURIComponent(folderId)}`, { method: 'DELETE' })
   },
 
   async reorderFolders(folderIds: string[]): Promise<void> {
     requireDesktopRuntime()
-    return invoke('reorder_project_folders', { folderIds })
+    return invoke<void>('reorder_project_folders', { folderIds }).then(afterAccountWrite)
   },
 
   reorder(projectIds: string[]): Promise<Project[]> {
-    if (desktopRuntime()) return invoke<Project[]>('reorder_projects', { projectIds })
+    if (desktopRuntime()) return invoke<Project[]>('reorder_projects', { projectIds }).then(afterAccountWrite)
     return apiRequest<Project[]>('/api/projects/order', {
       method: 'PUT', body: { project_ids: projectIds },
     })

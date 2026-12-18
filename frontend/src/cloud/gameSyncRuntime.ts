@@ -25,8 +25,8 @@ export class GameSyncError extends Error {constructor(readonly code:string){supe
 /** Both cryptographic readers are one capability. Background work never captures
  * legacy Game data; only beginGame is consent to publication. */
 export class GameSyncRuntime extends ProgressSyncRuntime {
-  async gameReaderAvailable(account:string,device:string):Promise<boolean>{
-    try{await this.viewGame(account,device);return true}
+  async tryDeclareGameSupport(account:string,device:string):Promise<boolean>{
+    try{await this.declareGameSupport(account,device);return true}
     catch(error){if(error==='game_codec_not_activated'||error instanceof Error&&error.message==='game_codec_not_activated')return false;throw error}
   }
   async viewGame(account:string,device:string):Promise<GameAuthorityView>{
@@ -64,9 +64,14 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
     const {scope,context}=await this.gameGate(account,device)
     await native(scope,{action:'compensate',...decision,now:now()});this.assertCurrent(context)
   }
+  async reconcileGame(account:string,device:string):Promise<{queued:number;pending:boolean}>{
+    const {scope,context}=await this.gameGate(account,device)
+    const result=await native<{queued:number;pending:boolean}>(scope,{action:'reconcile',now:now()})
+    this.assertCurrent(context)
+    return result
+  }
   async sealGame(account:string,device:string):Promise<number>{
     const {scope,context}=await this.gameGate(account,device)
-    await native(scope,{action:'reconcile',now:now()});this.assertCurrent(context)
     const rows=await native<Pending[]>(scope,{action:'pending',sealed:false});this.assertCurrent(context)
     for(const row of rows){
       const original=Uint8Array.from(row.frame);let frame:Uint8Array=original

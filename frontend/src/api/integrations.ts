@@ -1,5 +1,6 @@
 import { apiRequest } from './client'
 import { currentPlatform } from '@/platform/runtime'
+import { announceLocalNoteWrite } from '@/services/localNoteWrites'
 import type {
   ScrivenerItem,
   ProjectSyncs,
@@ -27,6 +28,19 @@ function stageQuery(stageId?: string | null): string {
 async function nativeInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<T>(command, args)
+}
+
+function afterProgressWrite(projectId: string) {
+  return <T extends SyncRunResult | WordImportResult>(result: T): T => {
+    if (result.changed) announceLocalNoteWrite(projectId)
+    return result
+  }
+}
+
+function afterProgressBatch(result: SyncBatchResult): SyncBatchResult {
+  const changed = result.items.filter(item => item.ok && item.changed)
+  for (const id of new Set(changed.map(item => item.project_id))) announceLocalNoteWrite(id)
+  return result
 }
 
 export const integrationsApi = {
@@ -71,11 +85,11 @@ export const integrationsApi = {
 
   confirmSync(projectId: string, stageId?: string | null): Promise<SyncRunResult> {
     if (currentPlatform() !== 'tauri') return Promise.reject(new Error('Доступно только в desktop-приложении.'))
-    return nativeInvoke<SyncRunResult>('confirm_external_progress', { projectId, stageId: stageId ?? null })
+    return nativeInvoke<SyncRunResult>('confirm_external_progress', { projectId, stageId: stageId ?? null }).then(afterProgressWrite(projectId))
   },
   runSync(projectId: string, stageId?: string | null): Promise<SyncRunResult> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncRunResult>('refresh_external_progress', { projectId, stageId: stageId ?? null })
+      return nativeInvoke<SyncRunResult>('refresh_external_progress', { projectId, stageId: stageId ?? null }).then(afterProgressWrite(projectId))
     }
     return apiRequest<SyncRunResult>(
       `${projectSyncPath(projectId)}/run${stageQuery(stageId)}`,
@@ -85,7 +99,7 @@ export const integrationsApi = {
 
   runProjectSyncs(projectId: string): Promise<SyncBatchResult> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncBatchResult>('run_project_document_syncs', { projectId })
+      return nativeInvoke<SyncBatchResult>('run_project_document_syncs', { projectId }).then(afterProgressBatch)
     }
     return apiRequest<SyncBatchResult>(`${projectSyncPath(projectId)}/run-all`, {
       method: 'POST',
@@ -94,7 +108,7 @@ export const integrationsApi = {
 
   runAllSync(): Promise<SyncBatchResult> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncBatchResult>('run_all_document_sync')
+      return nativeInvoke<SyncBatchResult>('run_all_document_sync').then(afterProgressBatch)
     }
     return apiRequest<SyncBatchResult>('/api/integrations/sync/run-all', {
       method: 'POST',
@@ -135,7 +149,7 @@ export const integrationsApi = {
         stageId: stageId ?? null,
         bytes: Array.from(new Uint8Array(buffer)),
         filename: file.name,
-      }))
+      })).then(afterProgressWrite(projectId))
     }
     const body = new FormData()
     body.set('file', file, file.name)

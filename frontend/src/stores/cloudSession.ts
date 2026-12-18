@@ -16,7 +16,7 @@ import { MetadataImportContinuationError } from '@/cloud/projectMetadataMigratio
 import { announceDataChange } from '@/services/dataChanges'
 import { onLocalNoteWrite } from '@/services/localNoteWrites'
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import type { CurrentUserCryptoRecord } from '@/api/accountCrypto'
 import { ApiError } from '@/api/client'
@@ -203,12 +203,15 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   let unlocked = false
   let lifecycleEpoch = 0
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null
+  let recoveringNetwork = false
   let recoveryGeneration = 0
   let noteListener: Promise<() => void> | null = null
-  const pendingNoteProjects = new Set<string>()
+  // null marks an account-wide change (game or catalog), independent of
+  // whichever project happens to be first when the write completes.
+  const pendingWrites = new Set<string | null>()
   const rememberedLogin = ref(false)
   const readyNoteProjects = new Set<string>()
-  let noteFlight: { readonly epoch: number, readonly promise: Promise<void> } | null = null
+  let writeFlight: { readonly epoch: number; more: boolean } | null = null
 
   const supported = ref(false)
   const status = ref<CloudSessionStatus>('unavailable')
@@ -233,7 +236,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const projectBootstrapEnabled = canEnableCloudProjectSync()
   const authenticated = computed(() => username.value !== null)
 
-  const preferenceState = ref<'idle' | 'running' | 'conflict' | 'error'>('idle')
+  const preferenceState = ref<'idle' | 'running' | 'error'>('idle')
   let preferenceController: AbortController | undefined
   let preferencesQueued = false
   function cancelPreferences() {
@@ -242,21 +245,20 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     preferencesQueued = false
     preferenceState.value = 'idle'
   }
-  async function syncPreferences(choice?: 'local' | 'server') {
-    if (!unlocked || !runtime?.syncPreferences || (preferenceState.value === 'conflict' && !choice)) return
+  async function syncPreferences() {
+    if (!unlocked || !runtime?.syncPreferences) return
     if (preferenceController) { preferencesQueued = true; return }
     const controller = new AbortController()
     preferenceController = controller
     preferenceState.value = 'running'
     try {
-      const changed = await runtime.syncPreferences(controller.signal, choice)
+      const changed = await runtime.syncPreferences(controller.signal)
       if (controller.signal.aborted) return
       preferenceState.value = 'idle'
       if (changed) window.dispatchEvent(new Event('worta-settings-received'))
-    } catch (error) {
+    } catch {
       if (controller.signal.aborted) return
-      const code = error && typeof error === 'object' && 'code' in error ? error.code : error
-      preferenceState.value = code === 'preferences_changed' || code === 'settings_changed' ? 'conflict' : 'error'
+      preferenceState.value = 'error'
     } finally {
       if (preferenceController === controller) {
         preferenceController = undefined
@@ -271,7 +273,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   function resetVisibleSession(): void {
     cancelPreferences()
     unlocked = false
-    pendingNoteProjects.clear()
+    pendingWrites.clear()
     readyNoteProjects.clear()
     incompleteSync.value = false
     failedPhase.value = ''
@@ -315,23 +317,37 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   function stopRecovery(): void {
     recoveryGeneration += 1
+    recoveringNetwork = false
+    if (typeof window !== 'undefined') window.removeEventListener('online', resumeOnline)
     if (recoveryTimer !== null) clearTimeout(recoveryTimer)
     recoveryTimer = null
   }
 
-  function scheduleRecovery(epoch: number, generation: number): void {
+  function resumeOnline(): void {
+    if (recoveryTimer === null || !unlocked || !authenticated.value || !canRunCycle.value
+      || !readyNoteProjects.size || busy.value || syncingAll.value || syncFlight) return
+    stopRecovery()
+    if (incompleteSync.value) void syncAll()
+    else void retry(undefined, recoveryGeneration).catch(() => undefined)
+  }
+
+  function scheduleRecovery(epoch: number, generation: number, networkFailure = true): void {
     if (!current(epoch) || generation !== recoveryGeneration || !unlocked || !authenticated.value
-      || !canRunCycle.value || readyNoteProjects.size === 0 || recoveryTimer !== null) return
+      || !canRunCycle.value || readyNoteProjects.size === 0) return
+    // A single deferred outbox entry must not delay unrelated new writes.
+    recoveringNetwork = networkFailure
+    if (recoveryTimer !== null) return
     // Native sealed-outbox retries can be deferred for up to five minutes,
     // including across restarts. Do not report a successful recovery before
     // those durable rows become eligible for another upload.
+    if (typeof window !== 'undefined') window.addEventListener('online', resumeOnline)
     const delay = 300_000
     recoveryTimer = setTimeout(() => {
       recoveryTimer = null
       if (!current(epoch) || generation !== recoveryGeneration || !unlocked || !authenticated.value
         || !canRunCycle.value || readyNoteProjects.size === 0) return
       if (incompleteSync.value) {
-        if (busy.value || syncingAll.value) scheduleRecovery(epoch, generation)
+        if (busy.value || syncingAll.value) scheduleRecovery(epoch, generation, recoveringNetwork)
         else void syncAll()
       } else void retry(undefined, generation).catch(() => undefined)
     }, delay)
@@ -367,10 +383,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     supported.value = true
     if (runtime === null) runtime = runtimeFactory()
     if (noteListener === null) {
-      noteListener = Promise.resolve().then(() => onLocalNoteWrite(queueNoteSync, () => {
-        const first = readyNoteProjects.values().next().value
-        if (first) queueNoteSync(first)
-      }))
+      noteListener = Promise.resolve().then(() => onLocalNoteWrite(queueLocalWrite, () => queueLocalWrite(null)))
       // Login awaits registration and reports failures through the existing status.
       void noteListener.catch(() => undefined)
     }
@@ -386,7 +399,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const epoch = ++lifecycleEpoch
     stopRecovery()
     unlocked = false
-    pendingNoteProjects.clear()
+    pendingWrites.clear()
     busy.value = true
     errorMessage.value = null
     clearPending()
@@ -499,11 +512,23 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   function applyCycle(result: NoteSyncProductionResult, epoch: number): void {
     if (!current(epoch)) return
+    // A background save can fill a bounded page. Continue only while the
+    // exchange makes verifiable progress, never on a persistent blocker.
+    if (writeFlight?.epoch === epoch) {
+      const cycle = result.transport_version === 3 ? result.cycle : undefined
+      writeFlight.more = !!cycle && result.hasRemainingWork && !result.blocked.length
+        && !result.errors.length && !cycle.errors.length && !cycle.noteApply?.errors.length
+        && (cycle.pulled.some(page => page.new_events > 0) || cycle.noteUploaded > 0
+          || !!cycle.accountListed || !!cycle.queuedResolutions || cycle.resolutionUploaded > 0 || cycle.metadataUploaded > 0
+          || [cycle.gameApply, cycle.progressApply, cycle.documentApply, cycle.mapApply,
+            cycle.structuralApply, cycle.metadataApply].some(pass => pass && (pass.applied > 0 || pass.conflicts > 0)))
+    }
     // A blocker from another family must not strand a healthy document batch.
     // Replace the signal on every exchange, including one without documents.
     if (fullSync?.epoch === epoch) {
       const cycle = result.transport_version === 3 ? result.cycle : undefined
       const documents = cycle?.documentApply
+      fullSync.deferred = !!cycle?.deferredUpload
       fullSync.moreDocuments = !!documents?.hasRemainingWork && documents.applied > 0
         && !documents.conflicts && !documents.blocked.length
         && !result.errors.length && !cycle?.errors.length && !cycle?.noteApply?.errors.length
@@ -526,6 +551,20 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   async function refreshAfterCycle(result: NoteSyncProductionResult, epoch: number) {
     if (current(epoch)) await refreshProjects()
     if (current(epoch) && result.transport_version === 3) {
+      if (result.cycle.accountListed && catalogAuthority.value) await inspectCatalog()
+      if (result.cycle.metadataApply?.listed) {
+        for (const id of Object.keys(metadataAuthority.value)) {
+          if (!current(epoch)) return
+          await inspectProjectMetadata(id)
+        }
+      }
+      if (result.cycle.structuralApply?.listed) {
+        for (const id of Object.keys(structuralAuthority.value)) {
+          if (!current(epoch)) return
+          await inspectStructure(id)
+        }
+      }
+      if (!current(epoch)) return
       const gameChanged=(result.cycle.gameApply?.applied??0)+(result.cycle.gameApply?.conflicts??0)
       // A local deferred mutation can block authority without creating any
       // Game inbox event. Refresh an inspected view even in an idle cycle.
@@ -583,6 +622,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         // Resolve only after pulling the current history. This also covers
         // conflicts left by older builds and background retries after edits.
         const runtime = requireRuntime()
+        let sendDecisions = result.transport_version === 3 && !!result.cycle.queuedResolutions
         if (unlocked && canRunCycle.value && readyNoteProjects.size && runtime.resolveNoteConflicts
           && result.transport_version === 3 && !result.errors.length && !result.cycle.noteApply?.errors.length
           && result.cycle.pulled.at(-1)?.has_more === false && result.blocked.every(code => code === 'conflict')) {
@@ -590,18 +630,27 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
             () => runtime.resolveNoteConflicts!([...readyNoteProjects]), correlation)
           if (current(epoch) && resolved) {
             announceDataChange('projects')
-            // A local decision is not a successful sync. Seal and upload it,
-            // then process the server echo through the normal guarded cycle.
-            result = await exchange()
-            await refreshAfterCycle(result, epoch)
+            sendDecisions = true
           }
+        }
+        // Share one upload for all families. A verified echo can unlock the
+        // next dependent owner. Bound the work if peers keep changing it.
+        for (let pass = 0; sendDecisions && pass < 4; pass++) {
+          if (!current(epoch) || !unlocked || !canRunCycle.value || result.errors.length) break
+          result = await exchange()
+          await refreshAfterCycle(result, epoch)
+          sendDecisions = result.transport_version === 3 && !!result.cycle.queuedResolutions
         }
         applyCycle(result, epoch)
         if (current(epoch) && recoveryToken === recoveryGeneration) {
           if (result.blocked.length === 0 && result.errors.length > 0
-            && result.errors.every(error => error.code === 'network_error')) {
+            && result.errors.every(error => error.code === 'network_error' || error.code === 'request_timeout')) {
             errorMessage.value = 'Не удалось связаться с сервером. Можно безопасно повторить операцию.'
             scheduleRecovery(epoch, recoveryToken)
+          } else if (result.transport_version === 3 && result.cycle.deferredUpload) {
+            // Reconnection can precede a durable note's retry deadline.
+            // Keep a fallback wake-up even if all other writes succeeded.
+            scheduleRecovery(epoch, recoveryToken, false)
           } else {
             stopRecovery()
           }
@@ -869,46 +918,46 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     await diagnostics.run('sync', 'retry', () => runCycle(() => requireRuntime().retry(), correlation, requiredRecovery), correlation)
   }
 
-  function queueNoteSync(projectId: string): void {
+  function queueLocalWrite(projectId: string | null): void {
     if (!unlocked || !authenticated.value) return
-    // The durable local outbox will be scanned by the already scheduled retry.
-    if (recoveryTimer !== null) return
+    // An idle recovery will scan the durable outbox. A manual exchange can
+    // cancel that timer after it has already scanned, so retain newer signals.
+    if (recoveryTimer !== null && recoveringNetwork && syncFlight?.epoch !== lifecycleEpoch && !syncingAll.value) return
+    pendingWrites.add(projectId)
+    void flushLocalWrites()
+  }
+
+  async function flushLocalWrites(): Promise<void> {
     const epoch = lifecycleEpoch
-    pendingNoteProjects.add(projectId)
-    if (noteFlight?.epoch === epoch) return
-    let promise!: Promise<void>
-    promise = Promise.resolve().then(async () => {
-      try {
-        while (current(epoch) && unlocked && pendingNoteProjects.size) {
-          if (recoveryTimer !== null) {
-            // These writes are already durable and will be included in recovery.
-            pendingNoteProjects.clear()
-            return
-          }
-          // Wait for any earlier work before consuming the batch: a write may have
-          // committed after that cycle's outbox scan and requires a fresh cycle.
-          while (current(epoch)) {
-            const prior = projectFlight?.epoch === epoch ? projectFlight.promise
-              : syncFlight?.epoch === epoch ? syncFlight.promise : null
-            if (!prior) break
-            await prior.catch(() => undefined)
-          }
-          if (!current(epoch) || !unlocked) return
-          if (recoveryTimer !== null) {
-            pendingNoteProjects.clear()
-            return
-          }
-          const batch = [...pendingNoteProjects]
-          pendingNoteProjects.clear()
-          const connected = batch.some(id => readyNoteProjects.has(id))
-          if (!connected || !canRunCycle.value) continue
-          try { await retry() } catch { /* runCycle exposes the safe error state */ }
+    if (!pendingWrites.size || writeFlight?.epoch === epoch || busy.value || syncingAll.value) return
+    const flight = { epoch, more: false }
+    writeFlight = flight
+    try {
+      // Combine same-turn saves without delaying the first upload.
+      await Promise.resolve()
+      let extraPasses = 0
+      while (current(epoch) && unlocked && authenticated.value && !busy.value && !syncingAll.value) {
+        // A write may have arrived after the current outbox scan. Consume
+        // its signal only when a fresh exchange can actually start.
+        if (syncFlight?.epoch === epoch) {
+          await syncFlight.promise.catch(() => undefined)
+          continue
         }
-      } finally {
-        if (noteFlight?.promise === promise) noteFlight = null
+        if (recoveryTimer !== null && recoveringNetwork) {
+          pendingWrites.clear()
+          return
+        }
+        if (!canRunCycle.value) return
+        const connected = [...pendingWrites].some(id => id === null ? readyNoteProjects.size > 0 : readyNoteProjects.has(id))
+        pendingWrites.clear()
+        if (connected) extraPasses = 0
+        else if (!flight.more || !readyNoteProjects.size || ++extraPasses > 13) return
+        flight.more = false
+        try { await retry() } catch { /* runCycle exposes the safe error state */ }
       }
-    })
-    noteFlight = { epoch, promise }
+    } finally {
+      if (writeFlight === flight) writeFlight = null
+    }
   }
 
   async function inspectCatalog():Promise<void>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.catalogAuthority)throw new Error('catalog_runtime_unavailable');const view=await runtime.catalogAuthority();if(current(epoch))catalogAuthority.value=view}
@@ -1106,7 +1155,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   const syncProgress = ref({ phase: '', projectName: '', project: 0, count: 0, step: 0, total: 0 })
   const syncingAll = ref(false)
-  let fullSync: { epoch: number; moreDocuments: boolean } | undefined
+  // A full sync owns the entire exchange, including the gaps between cycles.
+  // Writes made during its final inspection still require a trailing scan.
+  watch([busy, syncingAll, canRunCycle], flushLocalWrites)
+  let fullSync: { epoch: number; moreDocuments: boolean; deferred: boolean } | undefined
   const incompleteSync = ref(false)
   const failedPhase = ref('')
 
@@ -1115,9 +1167,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const epoch = lifecycleEpoch
     const runtime = requireRuntime()
     syncActivity.value = { stage: '', cycle: 0, started: Date.now() }
-    const sync = { epoch, moreDocuments: false }
+    const sync = { epoch, moreDocuments: false, deferred: false }
     fullSync = sync
-    const canContinue = () => status.value === 'remaining_work' || (status.value === 'blocked' && sync.moreDocuments)
+    const canContinue = () => (status.value === 'remaining_work' && !sync.deferred) || (status.value === 'blocked' && sync.moreDocuments)
     const correlation = diagnostics.record('sync', 'sync_phase', 'requested')
     const logPhase = phaseJournal(correlation)
     const started = Date.now()
@@ -1164,7 +1216,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       phase('Настройки')
       await syncPreferences()
       check()
-      if (['error', 'conflict'].includes(preferenceState.value)) pendingPhase('Настройки')
+      if (preferenceState.value === 'error') pendingPhase('Настройки')
       if (!canRunCycle.value) { pendingPhase('Проекты'); return }
       if (!selected().length) return
       phase('Проекты')
@@ -1380,7 +1432,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const epoch = ++lifecycleEpoch
     stopRecovery()
     unlocked = false
-    pendingNoteProjects.clear()
+    pendingWrites.clear()
     readyNoteProjects.clear()
     clearPending()
     try {
@@ -1405,7 +1457,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const epoch = ++lifecycleEpoch
     stopRecovery()
     unlocked = false
-    pendingNoteProjects.clear()
+    pendingWrites.clear()
     readyNoteProjects.clear()
     clearPending()
     try {
@@ -1424,7 +1476,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     ++lifecycleEpoch
     stopRecovery()
     unlocked = false
-    pendingNoteProjects.clear()
+    pendingWrites.clear()
     readyNoteProjects.clear()
     const listener = noteListener
     noteListener = null
