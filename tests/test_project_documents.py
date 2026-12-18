@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import base64
 from datetime import date, datetime
+from threading import Event
 
 from fastapi.testclient import TestClient
 
+from backend.app import main as backend_main
 from backend.app.config import RuntimeConfig
 from backend.app.main import create_app
 from nfprogress.core.services.documents import ProjectDocumentService
@@ -281,9 +283,23 @@ def test_project_stage_conversion_keeps_project_document_editable(tmp_path):
         assert document.json()['content'] == content
 
 
-def test_text_progress_runs_the_game_and_streak_pipeline(tmp_path):
-    app = create_app(RuntimeConfig(data_dir=tmp_path, platform='desktop', allow_local_files=True))
+def _record_game_progress(tmp_path, monkeypatch):
+    # Let the real Desktop startup pass read the fresh profile before we turn
+    # the game on. Otherwise bank settlement and the document request can take
+    # the two legacy locks in opposite order.
+    checked = Event()
+    game_enabled = backend_main._desktop_game_enabled
+
+    def observe_startup(services):
+        enabled = game_enabled(services)
+        if not enabled:
+            checked.set()
+        return enabled
+
+    monkeypatch.setattr(backend_main, '_desktop_game_enabled', observe_startup)
+    app = create_app(RuntimeConfig(data_dir=tmp_path, environment='test', platform='desktop', allow_local_files=True))
     with TestClient(app) as client:
+        assert checked.wait(timeout=30), 'Desktop did not finish checking the initial game setting'
         assert client.patch(
             '/api/settings',
             json={'values': {'game_mode': True, 'global_streak': True}},
@@ -308,46 +324,24 @@ def test_text_progress_runs_the_game_and_streak_pipeline(tmp_path):
         result = client.post(f"/api/documents/{project['id']}/progress")
         assert result.status_code == 200, result.text
         progress = result.json()['progress']
+        assert progress['project']['streak_enabled'] is True
         assert progress['project']['streak_status'] == 'Start'
+        assert progress['project']['added_today'] == len('Текст')
         assert progress['game']['result']['rewarded'] is True
         assert progress['game']['result']['streak_rewards'] == 2
         assert progress['game']['state']['profile']['experience'] > 0
+        return progress
+
+
+def test_text_progress_runs_the_game_and_streak_pipeline(tmp_path, monkeypatch):
+    _record_game_progress(tmp_path, monkeypatch)
 
 
 def test_internal_document_progress_uses_the_application_day(tmp_path, monkeypatch):
     application_day = date(2026, 9, 1)
     monkeypatch.setattr('engine.today_for_test', lambda: application_day)
-    app = create_app(RuntimeConfig(data_dir=tmp_path, platform='desktop', allow_local_files=True))
-    with TestClient(app) as client:
-        assert client.patch(
-            '/api/settings',
-            json={'values': {'game_mode': True, 'global_streak': True}},
-        ).status_code == 200
-        project = client.post(
-            '/api/projects',
-            json={
-                'name': 'Тестовый стрик',
-                'goal': 1000,
-                'personal_goal': 1,
-                'work_method': 'app',
-            },
-        ).json()
-        content = {
-            'type': 'doc',
-            'content': [{'type': 'paragraph', 'content': [{'type': 'text', 'text': 'Текст'}]}],
-        }
-        assert client.put(
-            f"/api/documents/{project['id']}", json={'content': content},
-        ).status_code == 200
-
-        result = client.post(f"/api/documents/{project['id']}/progress")
-
-        assert result.status_code == 200, result.text
-        payload = result.json()['progress']
-        assert payload['project']['streak_enabled'] is True
-        assert payload['project']['streak_status'] == 'Start'
-        assert payload['project']['added_today'] == len('Текст')
-        assert payload['entry']['created_at'].startswith(application_day.isoformat())
+    progress = _record_game_progress(tmp_path, monkeypatch)
+    assert progress['entry']['created_at'].startswith(application_day.isoformat())
 
 
 def test_saved_document_timestamp_is_normalized_to_the_local_day():

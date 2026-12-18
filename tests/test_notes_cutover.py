@@ -3,6 +3,7 @@ from __future__ import annotations
 import engine
 import pytest
 
+from nfprogress.core.errors import ConflictError
 from nfprogress.core.services.notes import ProjectNotesService, extract_mindmap_notes
 from nfprogress.core.services.projects import ProjectService
 from nfprogress.core.sqlite import (
@@ -127,11 +128,14 @@ def test_sqlite_notes_write_requires_valid_mirror_relation(tmp_path):
     with open_database(tmp_path) as db:
         db.execute("UPDATE mirror_state SET sync_status = 'dirty' WHERE id = 1")
         db.commit()
-    with pytest.raises(Exception, match='backend'):
+    with pytest.raises(ConflictError, match='backend'):
         SQLiteNotesRepository(tmp_path).create({
             'id': 'new', 'project_id': project.project_id, 'stage_id': None,
             'title': '', 'content': '', 'created_at': '', 'updated_at': '',
         })
+
+    with open_database(tmp_path) as db:
+        assert db.execute("SELECT id FROM notes WHERE id = 'new'").fetchone() is None
 
 
 def test_backup_always_contains_authoritative_notes_database(tmp_path):

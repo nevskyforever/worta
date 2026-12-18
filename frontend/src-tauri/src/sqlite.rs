@@ -60,21 +60,25 @@ pub(crate) fn register_fail_closed_remote_apply_guard(
 mod c16_c17_migration_tests {
     use super::*;
 
-    #[test]
-    fn populated_schema_15_advances_to_latest_without_rewriting_sync_data() {
-        let connection = Connection::open_in_memory().unwrap();
-        register_fail_closed_remote_apply_guard(&connection).unwrap();
+    fn install_schema(connection: &Connection, version: i64) {
+        register_fail_closed_remote_apply_guard(connection).unwrap();
         connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         connection.execute_batch(DOMAIN_EVENTS_SCHEMA).unwrap();
         connection
             .execute_batch("CREATE TABLE schema_info(schema_version INTEGER NOT NULL);")
             .unwrap();
-        for (_, sql) in MIGRATIONS.iter().take(15) {
+        for (_, sql) in MIGRATIONS.iter().take(version as usize) {
             connection.execute_batch(sql).unwrap();
         }
         connection
-            .execute("INSERT INTO schema_info VALUES(15)", [])
+            .execute("INSERT INTO schema_info VALUES(?1)", [version])
             .unwrap();
+    }
+
+    #[test]
+    fn populated_schema_15_advances_to_latest_without_rewriting_sync_data() {
+        let connection = Connection::open_in_memory().unwrap();
+        install_schema(&connection, 15);
         connection.execute(
             "INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES('p','Project',1,'symbols','активен','{}')",
             [],
@@ -130,18 +134,7 @@ mod c16_c17_migration_tests {
     #[test]
     fn populated_schema_16_advances_to_latest_with_inbox_intact() {
         let connection = Connection::open_in_memory().unwrap();
-        register_fail_closed_remote_apply_guard(&connection).unwrap();
-        connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-        connection.execute_batch(DOMAIN_EVENTS_SCHEMA).unwrap();
-        connection
-            .execute_batch("CREATE TABLE schema_info(schema_version INTEGER NOT NULL);")
-            .unwrap();
-        for (_, sql) in MIGRATIONS.iter().take(16) {
-            connection.execute_batch(sql).unwrap();
-        }
-        connection
-            .execute("INSERT INTO schema_info VALUES(16)", [])
-            .unwrap();
+        install_schema(&connection, 16);
         connection
             .execute(
                 "INSERT INTO cloud_sync_inbox(
@@ -195,144 +188,28 @@ mod c16_c17_migration_tests {
     }
 
     #[test]
-    fn populated_schema_17_advances_to_latest_and_reopens() {
-        let path = std::env::temp_dir().join(format!(
-            "nfprogress-schema19-from17-{}-{}.db",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        ));
-        let connection = Connection::open(&path).unwrap();
-        register_fail_closed_remote_apply_guard(&connection).unwrap();
-        connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-        connection.execute_batch(DOMAIN_EVENTS_SCHEMA).unwrap();
-        connection
-            .execute_batch("CREATE TABLE schema_info(schema_version INTEGER NOT NULL);")
-            .unwrap();
-        for (_, sql) in MIGRATIONS.iter().take(17) {
-            connection.execute_batch(sql).unwrap();
-        }
-        connection
-            .execute("INSERT INTO schema_info VALUES(17)", [])
-            .unwrap();
-        assert_eq!(
-            apply_migrations(&connection).unwrap(),
-            CURRENT_SCHEMA_VERSION
-        );
-        drop(connection);
-        let reopened = open_database(&path).unwrap();
-        assert_eq!(
-            reopened
-                .query_row("SELECT schema_version FROM schema_info", [], |row| row
-                    .get::<_, i64>(0))
-                .unwrap(),
-            CURRENT_SCHEMA_VERSION
-        );
-        assert_eq!(
-            reopened
-                .query_row(
-                    "SELECT count(*) FROM cloud_sync_note_pending_resolutions",
-                    [],
-                    |row| row.get::<_, i64>(0)
-                )
-                .unwrap(),
-            0
-        );
-        drop(reopened);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn populated_schema_18_advances_to_latest_and_reopens() {
-        let path = std::env::temp_dir().join(format!(
-            "nfprogress-schema19-from18-{}-{}.db",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        ));
-        let connection = Connection::open(&path).unwrap();
-        register_fail_closed_remote_apply_guard(&connection).unwrap();
-        connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-        connection.execute_batch(DOMAIN_EVENTS_SCHEMA).unwrap();
-        connection
-            .execute_batch("CREATE TABLE schema_info(schema_version INTEGER NOT NULL);")
-            .unwrap();
-        for (_, sql) in MIGRATIONS.iter().take(18) {
-            connection.execute_batch(sql).unwrap();
-        }
-        connection
-            .execute("INSERT INTO schema_info VALUES(18)", [])
-            .unwrap();
-        assert_eq!(
-            apply_migrations(&connection).unwrap(),
-            CURRENT_SCHEMA_VERSION
-        );
-        drop(connection);
-        let reopened = open_database(&path).unwrap();
-        assert_eq!(
-            reopened
-                .query_row("SELECT schema_version FROM schema_info", [], |row| row
-                    .get::<_, i64>(0))
-                .unwrap(),
-            CURRENT_SCHEMA_VERSION
-        );
-        assert_eq!(
-            reopened
-                .query_row(
-                    "SELECT count(*) FROM cloud_sync_note_resolution_outbox",
-                    [],
-                    |row| row.get::<_, i64>(0)
-                )
-                .unwrap(),
-            0
-        );
-        assert_eq!(
-            reopened
-                .query_row(
-                    "SELECT count(*) FROM cloud_sync_note_resolution_dependencies",
-                    [],
-                    |row| row.get::<_, i64>(0)
-                )
-                .unwrap(),
-            0
-        );
-        drop(reopened);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn populated_schema_19_through_23_advance_to_latest_and_reopen() {
-        for version in [19usize, 20usize, 21usize, 22usize, 23usize] {
+    fn populated_schemas_from_17_preserve_sync_state_after_upgrade_and_reopen() {
+        for version in 17..CURRENT_SCHEMA_VERSION {
+            eprintln!("Testing SQLite upgrade from schema {version}");
             let path = std::env::temp_dir().join(format!(
-                "nfprogress-schema24-from{version}-{}-{}.db",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
+                "nfprogress-schema-from{version}-{}.db",
+                crate::project_metadata_sync::new_event_id().unwrap()
             ));
             let connection = Connection::open(&path).unwrap();
-            register_fail_closed_remote_apply_guard(&connection).unwrap();
-            connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-            connection.execute_batch(DOMAIN_EVENTS_SCHEMA).unwrap();
+            install_schema(&connection, version);
             connection
-                .execute_batch("CREATE TABLE schema_info(schema_version INTEGER NOT NULL);")
-                .unwrap();
-            for (_, sql) in MIGRATIONS.iter().take(version) {
-                connection.execute_batch(sql).unwrap();
-            }
-            connection
-                .execute("INSERT INTO schema_info VALUES(?1)", [version as i64])
+                .execute(
+                    "INSERT INTO cloud_sync_state(account_id,device_id,pull_cursor,ack_cursor,created_at,updated_at)
+                     VALUES('account','123e4567-e89b-42d3-a456-426614174001',7,5,'now','now')",
+                    [],
+                )
                 .unwrap();
             assert_eq!(
                 apply_migrations(&connection).unwrap(),
                 CURRENT_SCHEMA_VERSION
             );
             drop(connection);
+
             let reopened = open_database(&path).unwrap();
             assert_eq!(
                 reopened
@@ -341,6 +218,32 @@ mod c16_c17_migration_tests {
                     .unwrap(),
                 CURRENT_SCHEMA_VERSION
             );
+            assert_eq!(
+                reopened
+                    .query_row(
+                        "SELECT pull_cursor,ack_cursor FROM cloud_sync_state
+                         WHERE account_id='account' AND device_id='123e4567-e89b-42d3-a456-426614174001'",
+                        [],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                    )
+                    .unwrap(),
+                (7, 5)
+            );
+            for table in [
+                "cloud_sync_note_pending_resolutions",
+                "cloud_sync_note_resolution_outbox",
+                "cloud_sync_note_resolution_dependencies",
+            ] {
+                assert_eq!(
+                    reopened
+                        .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                            row.get::<_, i64>(0)
+                        })
+                        .unwrap(),
+                    0,
+                    "unexpected rows in {table} after migrating schema {version}"
+                );
+            }
             drop(reopened);
             std::fs::remove_file(path).unwrap();
         }

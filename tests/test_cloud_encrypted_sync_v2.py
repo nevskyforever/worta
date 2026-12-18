@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from backend.app.cloud.models import CloudProject, EncryptedObject, SyncDevice, SyncEvent, SyncUserState
@@ -120,37 +121,26 @@ def test_c17_v2_cutover_epoch_cannot_decrease_or_change_mode_without_increment(c
     with Session(engine) as session:
         state = session.get(SyncUserState, user_id)
         assert state is not None
-        state.cutover_epoch = -1
-        try:
-            session.commit()
-            raise AssertionError('expected cutover epoch constraint rejection')
-        except Exception:
+        assert (state.writer_transport_version, state.cutover_epoch) == (1, 0)
+
+        def assert_rejected(mode: int, epoch: int, reason: str) -> None:
+            before = state.writer_transport_version, state.cutover_epoch
+            with pytest.raises(DBAPIError, match=reason):
+                state.writer_transport_version = mode
+                state.cutover_epoch = epoch
+                session.commit()
             session.rollback()
-        state = session.get(SyncUserState, user_id)
-        state.cutover_epoch = 9_007_199_254_740_992
-        try:
-            session.commit()
-            raise AssertionError('expected cutover epoch safe-integer rejection')
-        except Exception:
-            session.rollback()
-        state = session.get(SyncUserState, user_id)
-        state.writer_transport_version = 2
-        try:
-            session.commit()
-            raise AssertionError('expected mode change epoch rejection')
-        except Exception:
-            session.rollback()
-        state = session.get(SyncUserState, user_id)
+            assert (state.writer_transport_version, state.cutover_epoch) == before
+
+        assert_rejected(1, -1, 'cutover epoch cannot decrease')
+        assert_rejected(1, 9_007_199_254_740_992, 'ck_sync_user_state_cutover_epoch_safe_integer')
+        assert_rejected(2, 0, 'upgrade requires a new cutover epoch')
         state.writer_transport_version = 2
         state.cutover_epoch = 1
         session.commit()
-        state.writer_transport_version = 1
-        state.cutover_epoch = 2
-        try:
-            session.commit()
-            raise AssertionError('expected transport downgrade rejection')
-        except Exception:
-            session.rollback()
+        assert (state.writer_transport_version, state.cutover_epoch) == (2, 1)
+        assert_rejected(2, 0, 'cutover epoch cannot decrease')
+        assert_rejected(1, 2, 'transport mode cannot downgrade')
 
 
 def test_c17_v2_opaque_resolution_replay_historical_pull_and_ack_without_pruning(cloud_client):

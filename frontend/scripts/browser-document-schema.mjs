@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { createServer } from 'vite'
 import { chromium } from '@playwright/test'
-const source=await readFile('src/platform/web/replayStorage.ts','utf8')
-const schema=Function(`return (${source.split('const previousSchema: readonly Schema[] = ')[1].split('\nconst documentSchema')[0].trim()})`)()
+// Frozen IndexedDB v6 contract from e3cccaf9. Do not derive the old layout from the reader under test.
+const schema = [
+  ['identities', 'canonical_user_id', [['local_account_id', 'local_account_id', true], ['device_id', 'device_id', true]]],
+  ['accountBindings', 'local_account_id', [['canonical_user_id', 'canonical_user_id', true]]],
+  ['outbox', ['account_id', 'event_id'], [['ordinal', ['account_id', 'device_id', 'local_ordinal'], true], ['state', ['account_id', 'state', 'local_ordinal'], false]]],
+  ['inbox', ['account_id', 'server_sequence'], [['event', ['account_id', 'event_id'], true], ['state', ['account_id', 'state', 'server_sequence'], false]]],
+  ['cursors', ['account_id', 'device_id'], []],
+  ['receipts', ['account_id', 'event_id'], [['server_sequence', ['account_id', 'server_sequence'], true]]],
+  ['projectBindings', ['account_id', 'project_id'], [['bootstrap', ['account_id', 'bootstrap_id'], true]]],
+  ['ownerHeads', ['account_id', 'owner_kind', 'owner_id'], []],
+  ['localProjects', ['account_id', 'project_id'], []],
+  ['localNotes', ['account_id', 'project_id', 'note_id'], [['identity', ['account_id', 'note_id'], true]]],
+  ['legacyNoteHistory', ['account_id', 'project_id', 'note_id', 'record_kind', 'record_id'], [['event', ['account_id', 'event_id'], true]]],
+  ['legacyNoteIntents', ['account_id', 'event_id'], [['note', ['account_id', 'project_id', 'note_id'], true], ['ordinal', ['account_id', 'device_id', 'local_ordinal'], true]]],
+  ['replayManifest', ['account_id', 'device_id'], []],
+]
 let browser,vite
 try{
  vite=await createServer({logLevel:'error',server:{host:'127.0.0.1',port:0}});await vite.listen()
@@ -21,9 +34,21 @@ try{
   const old=await request(indexedDB.open('worta-web-replay'));const abortedVersion=old.version;old.close()
   const storage=await openBrowserReplayStorage(s,new AbortController().signal,()=>true),snapshot=await storage.read();await storage.close()
   const upgraded=await request(indexedDB.open('worta-web-replay')),version=upgraded.version,ids=await request(upgraded.transaction('identities').objectStore('identities').getAll());upgraded.close()
-  let oldRejected=false;try{await request(indexedDB.open('worta-web-replay',6))}catch{oldRejected=true}
+  let oldReaderError
+  try { (await request(indexedDB.open('worta-web-replay', 6))).close() }
+  catch (error) { oldReaderError = error.name }
   const reopened=await openBrowserReplayStorage(s,new AbortController().signal,()=>true),after=await reopened.read();await reopened.close()
-  return{aborted,refused,abortedVersion,version,identity,ids,snapshot,after,oldRejected}
+  return{aborted,refused,abortedVersion,version,identity,ids,snapshot,after,oldReaderError}
  },schema)
- assert.equal(r.aborted,true);assert.equal(r.refused,true);assert.equal(r.abortedVersion,6);assert.equal(r.version,10);assert.equal(r.oldRejected,true);assert.deepEqual(r.ids,[r.identity]);assert.deepEqual(r.snapshot,r.after);assert.deepEqual(r.snapshot.documents,{ledger:[],projections:[]});console.log('Document schema migration/reopen/abort/old-reader: PASS')
+ assert.equal(r.aborted, true)
+ assert.equal(r.refused, true)
+ assert.equal(r.abortedVersion, 6)
+ assert.equal(r.version, 11)
+ assert.equal(r.oldReaderError, 'VersionError')
+ assert.deepEqual(r.ids, [r.identity])
+ assert.deepEqual(r.snapshot, r.after)
+ for (const family of ['documents', 'maps', 'progress', 'games']) {
+  assert.deepEqual(r.snapshot[family], { ledger: [], projections: [] }, family)
+ }
+ console.log('Replay v6 to v11 migration/reopen/abort/old-reader: PASS')
 }finally{await browser?.close();await vite?.close()}

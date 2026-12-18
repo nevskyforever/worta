@@ -6443,7 +6443,32 @@ fn delete_progress_in_connection(
     Ok(project_payload(connection, &project_id)?)
 }
 
+// Native commands read their SQLite root synchronously. Keep parallel tests
+// independent without changing the environment of the whole test process.
+#[cfg(test)]
+thread_local! {
+    static TEST_SQLITE_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn with_test_sqlite_root<T>(root: &Path, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<PathBuf>);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_SQLITE_ROOT.set(self.0.take());
+        }
+    }
+
+    let _restore = Restore(TEST_SQLITE_ROOT.replace(Some(root.to_owned())));
+    run()
+}
+
 fn sqlite_data_root() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    if let Some(path) = TEST_SQLITE_ROOT.with_borrow(Clone::clone) {
+        return Ok(path);
+    }
     if let Ok(path) = std::env::var("NFPROGRESS_DATA_DIR") {
         return Ok(PathBuf::from(path));
     }

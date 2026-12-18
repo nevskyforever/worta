@@ -487,12 +487,14 @@ def test_project_syncs_preserve_legacy_stage_bindings_and_run_them(tmp_path):
 def test_sync_errors_and_detach_all_have_typed_api_contracts(tmp_path):
     path = tmp_path / 'book.docx'
     path.write_bytes(_docx_bytes('1234567890'))
-    app = create_app(RuntimeConfig(
+    config = RuntimeConfig(
         data_dir=tmp_path / 'data',
-        platform='test',
+        environment='test',
+        platform='desktop',
+        session_token='document-integration-test',
         allow_local_files=True,
-    ))
-    with TestClient(app) as client:
+    )
+    with TestClient(create_app(config), headers={'X-NFProgress-Token': config.session_token}) as client:
         created = client.post('/api/projects', json={
             'name': 'Book',
             'goal': 200,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { writingPerfumes } from '@/cloud/perfumes'
 import type { HelpSection } from '@/types/content'
 import { bundledHelp, bundledLanguages, bundledLocale } from './bundledContent'
 
@@ -33,9 +34,16 @@ describe('Game help on desktop and web', () => {
     expect(shop.textContent).toContain('Shift')
     expect(shop.textContent?.toLowerCase()).toContain(code === 'ru' ? 'кубка' : labels['Кубок']!.toLowerCase())
     expect(shop.querySelectorAll('li')).toHaveLength(6)
-    const paragraphs = (body: HTMLElement) => Array.from(body.querySelectorAll('p'), p => p.textContent)
-    expect(paragraphs(webShop).slice(0, 2)).toEqual(paragraphs(shop).slice(0, 2))
-    expect(paragraphs(webShop)).toHaveLength(4)
+    const paragraphs = Array.from(shop.querySelectorAll('p'), p => p.textContent ?? '')
+    const perfume = paragraphs[2]
+    expect(perfume).toMatch(new RegExp(`\\b${writingPerfumes.size}\\b`))
+    expect(perfume?.replaceAll(',', '.').match(/\+\d+\.\d+/g)).toEqual(['+0.20', '+0.50', '+1.00', '+1.70'])
+    const webParagraphs = Array.from(webShop.querySelectorAll('p'), p => p.textContent ?? '')
+    expect(webParagraphs.slice(0, 3)).toEqual(paragraphs.slice(0, 3))
+    expect(webParagraphs.slice(3)).toEqual([
+      expect.stringMatching(/25\s*%.*100\s*%/),
+      expect.stringContaining('Desktop'),
+    ])
 
     const skills = article(result, 'character_skills')
     expect(skills.textContent).toContain(labels['Обзор'])

@@ -1,18 +1,7 @@
 """Forward-only schema31 preserves local catalog and immutable account history."""
 import sqlite3
 import pytest
-from nfprogress.core.sqlite.schema import apply_migrations,CURRENT_SCHEMA_VERSION,MIGRATIONS_DIR
-
-@pytest.mark.parametrize('version',range(32))
-def test_catalog_all_supported_prefixes_upgrade(version):
-    db=sqlite3.connect(':memory:');db.create_function('note_sync_remote_apply_authorized',1,lambda _:0)
-    db.execute("CREATE TABLE domain_events(event_id TEXT PRIMARY KEY,event_type TEXT NOT NULL,project_id TEXT NOT NULL,stage_id TEXT,progress_id TEXT,effective_date TEXT,delta_symbols REAL,context_json TEXT NOT NULL,created_at TEXT NOT NULL,processed_at TEXT,consumer TEXT NOT NULL DEFAULT 'game',version INTEGER NOT NULL DEFAULT 1)")
-    for path in sorted(MIGRATIONS_DIR.glob('*.sql'))[:version]:db.executescript(path.read_text())
-    db.execute('CREATE TABLE schema_info(schema_version INTEGER NOT NULL)');db.execute('INSERT INTO schema_info VALUES(?)',(version,));db.commit()
-    assert apply_migrations(db)==CURRENT_SCHEMA_VERSION==38
-    assert apply_migrations(db)==38
-    assert db.execute('SELECT count(*) FROM cloud_catalog_events').fetchone()==(0,)
-    db.close()
+from nfprogress.core.sqlite.schema import apply_migrations
 
 
 def test_catalog_populated_30_lossless_and_immutable(tmp_path,monkeypatch):

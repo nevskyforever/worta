@@ -91,12 +91,15 @@ def test_ui_templates_expose_names_labels_and_tab_order():
                 ), f"{ui_path.name}: {object_name}"
                 focusable_names.append(object_name)
 
-        if focusable_names:
-            tabstops = root.find("tabstops")
-            assert tabstops is not None, ui_path.name
+        tabstops = root.find("tabstops")
+        if tabstops is None:
+            # One control has no next control to put in an explicit Tab chain.
+            assert len(focusable_names) <= 1, ui_path.name
+        else:
             declared_tabstops = {
                 element.text for element in tabstops.findall("tabstop")
             }
+            assert len(declared_tabstops) == len(tabstops.findall("tabstop")), ui_path.name
             assert declared_tabstops, ui_path.name
             assert set(focusable_names) <= declared_tabstops, (
                 f"{ui_path.name}: missing tabstops "

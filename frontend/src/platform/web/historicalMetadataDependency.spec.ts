@@ -1,6 +1,6 @@
 // @vitest-environment node
-import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
-import {historicalMetadataAfterOrdinary,historicalMetadataFixture} from './historicalMetadataDependency.testFixture'
+import {afterEach,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest'
+import {changeWire,historicalCursor,historicalReadCopies,historicalMetadataAfterOrdinary,historicalMetadataFixture} from './historicalMetadataDependency.testFixture'
 import {scope} from './bootstrap.testFixture'
 import {metadataRow} from './metadataPrefix.testFixture'
 import {ordinaryV10Fixture} from './v10OrdinaryApply.testFixture'
@@ -22,33 +22,47 @@ for(const protocol of [2,3] as const)for(const strategy of ['choose_version','ma
   expect(f.before()).toEqual(before);expect(Object.keys(f.reader)).toEqual(['inspect'])
  })
 })
+describe('historical component barriers and zero mutation / corrupted history',()=>{
+ let copy:Awaited<ReturnType<typeof historicalReadCopies>>
+ beforeAll(async()=>{copy=await historicalReadCopies()},20000)
+ for(const part of ['gap','duplicate-sequence','duplicate-event','missing-M','missing-proof','metadata-digest','metadata-parent','metadata-bootstrap','metadata-wire','duplicate-proof','note-wire','note-proof','projection','F-evidence','F-proof','unknown-generation','foreign-account','foreign-binding','local-intent'] as const)it(`rejects ${part} without modifying storage`,async()=>{
+  const f=await copy()
+  const reader=new BrowserHistoricalMetadataDependency(f.transaction,()=>true).bind(f.f.auth,f.f.bindings as never,f.f.keys as never,f.device)
+  expect(await reader.inspect(scope,f.ordinaryId)).toMatchObject({historicalMetadataAdmissible:true,reason:null})
+  const records = f.records()
+  const {inbox, first, metadata} = records
+  if(part==='gap')inbox.splice(0,1)
+  else if(part==='duplicate-sequence')inbox.push(structuredClone(first))
+  else if(part==='duplicate-event'){
+   const cursor=historicalCursor(f.f.db)
+   inbox.push({...structuredClone(first),server_sequence:cursor.pull_cursor+1})
+  }
+  else if(part==='missing-M')f.f.db.ownerHeads=[]
+  else if(part==='missing-proof')delete (first as Partial<typeof first>).applied_proof
+  else if(part==='metadata-digest')metadata.history[0]!.wire_digest='0'.repeat(64)
+  else if(part==='metadata-parent')metadata.history.at(-1)!.parent_event_ids=[crypto.randomUUID()]
+  else if(part==='metadata-bootstrap')metadata.bootstrap_id=crypto.randomUUID()
+  else if(part==='metadata-wire'||part==='note-wire')changeWire(part==='metadata-wire'?first:records.ordinary,wire=>{
+   const cipher=wire.object.ciphertext
+   wire.object.ciphertext=(cipher[0]==='A'?'B':'A')+cipher.slice(1)
+  })
+  else if(part==='duplicate-proof')metadata.history.push(structuredClone(metadata.history[0]!))
+  else if(part==='note-proof')records.ordinary.content_note_proof.dependency_digest='0'.repeat(64)
+  else if(part==='projection')records.candidate.projection=null
+  else if(part==='F-evidence')records.resolution.evidence_envelope.ciphertext='AAAA'
+  else if(part==='F-proof')records.resolutionProof.dependency_digest='0'.repeat(64)
+  else if(part==='unknown-generation')(records.resolution as {record_version:number}).record_version=999
+  else if(part==='foreign-account')records.ordinary.account_id=crypto.randomUUID()
+  else if(part==='foreign-binding')records.binding.bootstrap_id=crypto.randomUUID()
+  else f.f.db.legacyNoteIntents!.push({account_id:scope.accountId})
+  const before=f.before(),r=await reader.inspect(scope,f.ordinaryId)
+  expect(r).toMatchObject({historicalMetadataAdmissible:false,commitAuthorized:false,ready:false});expect(r.reason).toMatch(/^[a-z_]+$/);expect(f.before()).toEqual(before)
+ })
+})
+
 describe('historical component barriers and zero mutation',()=>{
  let f:Fixture
  beforeEach(async()=>{f=await historicalMetadataFixture()},20000)
- for(const part of ['gap','duplicate-sequence','duplicate-event','missing-M','missing-proof','metadata-digest','metadata-parent','metadata-bootstrap','metadata-wire','duplicate-proof','note-wire','note-proof','projection','F-evidence','F-proof','unknown-generation','foreign-account','foreign-binding','local-intent'] as const)it(`rejects ${part} without modifying storage`,async()=>{
-  const d=f.f.db,m=d.ownerHeads!.find((h:any)=>h.owner_kind==='project_metadata') as any,c=d.legacyNoteHistory!.find((c:any)=>c.event_id===f.ordinary.event_id) as any,row=d.inbox.find((r:any)=>r.event_id===f.ordinary.event_id) as any
-  if(part==='gap')d.inbox.splice(0,1)
-  else if(part==='duplicate-sequence')d.inbox.push(structuredClone(d.inbox[0]))
-  else if(part==='duplicate-event'){const r=structuredClone(d.inbox[0]) as any;r.server_sequence=(d.cursors[0] as any).pull_cursor+1;d.inbox.push(r)}
-  else if(part==='missing-M')d.ownerHeads=[]
-  else if(part==='missing-proof')delete (d.inbox[0] as any).applied_proof
-  else if(part==='metadata-digest')m.history[0].wire_digest='0'.repeat(64)
-  else if(part==='metadata-parent')m.history.at(-1).parent_event_ids=[crypto.randomUUID()]
-  else if(part==='metadata-bootstrap')m.bootstrap_id=crypto.randomUUID()
-  else if(part==='metadata-wire'){const r=d.inbox[0] as any,w=JSON.parse(r.wire_item);w.object.ciphertext=w.object.ciphertext.slice(0,-2)+'AA';r.wire_item=JSON.stringify(w)}
-  else if(part==='duplicate-proof')m.history.push(structuredClone(m.history[0]))
-  else if(part==='note-wire'){const w=JSON.parse(row.wire_item);w.object.ciphertext=w.object.ciphertext.slice(0,-2)+'AA';row.wire_item=JSON.stringify(w)}
-  else if(part==='note-proof')row.content_note_proof.dependency_digest='0'.repeat(64)
-  else if(part==='projection')c.projection=null
-  else if(part==='F-evidence')(d.legacyNoteHistory!.find((r:any)=>r.record_kind==='resolution') as any).evidence_envelope.ciphertext='AAAA'
-  else if(part==='F-proof')(d.inbox.find((r:any)=>r.event_id===f.r.event_id) as any).resolution_proof.dependency_digest='0'.repeat(64)
-  else if(part==='unknown-generation')(d.legacyNoteHistory!.find((r:any)=>r.record_kind==='resolution') as any).record_version=999
-  else if(part==='foreign-account')row.account_id=crypto.randomUUID()
-  else if(part==='foreign-binding')(d.projectBindings[0] as any).bootstrap_id=crypto.randomUUID()
-  else d.legacyNoteIntents!.push({account_id:scope.accountId})
-  const before=f.before(),r=await f.reader.inspect(scope,f.ordinary.event_id)
-  expect(r).toMatchObject({historicalMetadataAdmissible:false,commitAuthorized:false,ready:false});expect(r.reason).toMatch(/^[a-z_]+$/);expect(f.before()).toEqual(before)
- })
  it('does not call writers, allocate nonces, use HTTP, or expose a certificate',async()=>{
   const tx:BrowserSyncTransaction=(s,n,mode,schedule)=>{expect(mode).toBe('readonly');return f.transaction(s,n,mode,schedule)}
   const before=f.before(),random=vi.spyOn(crypto,'getRandomValues').mockImplementation(()=>{throw Error('NO_NONCE')}),http=vi.spyOn(globalThis,'fetch').mockRejectedValue(Error('NO_HTTP'))

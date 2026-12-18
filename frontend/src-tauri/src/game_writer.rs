@@ -732,9 +732,9 @@ mod tests {
         db.execute("VACUUM INTO ?1",[peer_path.to_str().unwrap()]).unwrap();
         let peer_scope=metadata::MetadataScope{account_id:scope.account_id.clone(),canonical_user_id:scope.canonical_user_id.clone(),device_id:metadata::new_event_id().unwrap()};
         let peer=crate::sqlite::open_database(&peer_path).unwrap();peer.execute("UPDATE cloud_sync_state SET device_id=?1 WHERE account_id='local'",[&peer_scope.device_id]).unwrap();
-        let saved=std::env::var_os("NFPROGRESS_DATA_DIR");std::env::set_var("NFPROGRESS_DATA_DIR",path.parent().unwrap());
-        let written=crate::add_progress_sqlite("P1".into(),None,100.0,Some(vec![h.event_id.clone()]));
-        if let Some(value)=saved{std::env::set_var("NFPROGRESS_DATA_DIR",value);}else{std::env::remove_var("NFPROGRESS_DATA_DIR");}
+        let written = crate::with_test_sqlite_root(path.parent().unwrap(), || {
+            crate::add_progress_sqlite("P1".into(), None, 100.0, Some(vec![h.event_id.clone()]))
+        });
         assert!(written.is_ok(),"{:?}",written);
         let result=crate::game::process_pending_events(&mut db,100).unwrap();assert_eq!(result.processed,1);
         let raw:String=db.query_row("SELECT payload_json FROM game_state",[],|r|r.get(0)).unwrap();

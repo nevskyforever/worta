@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.config import RuntimeConfig
 from backend.app.main import create_app
+from nfprogress.core.errors import ValidationError
 from nfprogress.core.services.xmind_import import import_xmind
 
 
@@ -69,31 +70,26 @@ def test_multiple_sheets_are_returned_in_file_order():
     assert [item['title'] for item in import_xmind(xmind_zip('content.json', content))] == ['Лист 1', 'Лист 2']
 
 
-@pytest.mark.parametrize('payload', [b'not zip', b''])
-def test_corrupted_zip_is_rejected(payload):
-    with pytest.raises(Exception, match='ZIP'):
+@pytest.mark.parametrize(('payload', 'message'), [
+    pytest.param(b'not zip', 'ZIP', id='corrupt-zip'),
+    pytest.param(b'', 'ZIP', id='empty-file'),
+    pytest.param(xmind_zip('metadata.json', '{}'), 'отсутствует', id='missing-content'),
+    pytest.param(xmind_zip('content.json', b'{'), 'JSON', id='malformed-json'),
+    pytest.param(xmind_zip('content.xml', b'<broken>'), 'XML', id='malformed-xml'),
+    pytest.param(
+        xmind_zip('content.xml', b'<!DOCTYPE x [<!ENTITY e "x">]><xmap-content/>'),
+        'сущности', id='xml-entity',
+    ),
+    pytest.param(xmind_zip('content.json', b'[{"title":"Empty"}]'), 'root topic', id='missing-root'),
+    pytest.param(
+        xmind_zip('content.json', b'[{"rootTopic":{"title":"R","children":{"attached":{}}}}]'),
+        'дочерние', id='invalid-children',
+    ),
+])
+def test_invalid_xmind_is_rejected(payload, message):
+    with pytest.raises(ValidationError, match=message) as error:
         import_xmind(payload)
-
-
-def test_missing_content_is_rejected():
-    with pytest.raises(Exception, match='отсутствует'):
-        import_xmind(xmind_zip('metadata.json', '{}'))
-
-
-def test_invalid_json_and_xml_are_rejected():
-    with pytest.raises(Exception, match='JSON'):
-        import_xmind(xmind_zip('content.json', b'{'))
-    with pytest.raises(Exception, match='XML'):
-        import_xmind(xmind_zip('content.xml', b'<broken>'))
-    with pytest.raises(Exception, match='сущности'):
-        import_xmind(xmind_zip('content.xml', b'<!DOCTYPE x [<!ENTITY e "x">]><xmap-content/>'))
-
-
-def test_empty_map_and_invalid_children_are_rejected():
-    with pytest.raises(Exception, match='root topic'):
-        import_xmind(xmind_zip('content.json', b'[{"title":"Empty"}]'))
-    with pytest.raises(Exception, match='дочерние'):
-        import_xmind(xmind_zip('content.json', b'[{"rootTopic":{"title":"R","children":{"attached":{}}}}]'))
+    assert error.value.code == 'invalid_xmind'
 
 
 def test_api_failed_import_does_not_change_current_map(tmp_path):

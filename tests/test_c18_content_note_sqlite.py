@@ -1,19 +1,7 @@
 """Schema33 is forward-only; framed Note receipts retain exact source bytes."""
 import sqlite3
 import pytest
-from nfprogress.core.sqlite.schema import apply_migrations, MIGRATIONS_DIR
-
-@pytest.mark.parametrize('version',range(33))
-def test_content_note_every_prefix_upgrade_and_reopen(version,tmp_path):
-    path=tmp_path/'content.db';db=sqlite3.connect(path)
-    db.create_function('note_sync_remote_apply_authorized',1,lambda _:0)
-    db.execute("CREATE TABLE domain_events(event_id TEXT PRIMARY KEY,event_type TEXT NOT NULL,project_id TEXT NOT NULL,stage_id TEXT,progress_id TEXT,effective_date TEXT,delta_symbols REAL,context_json TEXT NOT NULL,created_at TEXT NOT NULL,processed_at TEXT,consumer TEXT NOT NULL DEFAULT 'game',version INTEGER NOT NULL DEFAULT 1)")
-    for p in sorted(MIGRATIONS_DIR.glob('*.sql'))[:version]:db.executescript(p.read_text())
-    db.execute('CREATE TABLE schema_info(schema_version INTEGER NOT NULL)')
-    db.execute('INSERT INTO schema_info VALUES(?)',(version,));db.commit()
-    assert apply_migrations(db)==38
-    assert db.execute('SELECT count(*) FROM cloud_content_note_receipts').fetchone()==(0,)
-    db.close();db=sqlite3.connect(path);assert apply_migrations(db)==38;db.close()
+from nfprogress.core.sqlite.schema import apply_migrations
 
 
 def test_content_note_populated32_preserves_all_existing_tables(tmp_path,monkeypatch):

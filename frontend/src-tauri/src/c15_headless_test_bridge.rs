@@ -2128,7 +2128,7 @@ fn metadata_authority_bridge(request: &Value) -> Value {
 }
 
 #[test]
-#[ignore = "invoked only by tests/test_c15_headless_cross_runtime.py"]
+#[ignore = "invoked by tests/test_cloud_c15_headless_cross_runtime.py with a bridge request"]
 fn c15_headless_native_bridge() {
     let request_path = std::env::var("NFPROGRESS_C15_NATIVE_BRIDGE_REQUEST")
         .expect("NFPROGRESS_C15_NATIVE_BRIDGE_REQUEST is required");

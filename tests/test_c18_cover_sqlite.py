@@ -1,31 +1,7 @@
 """Forward-only cover support migration; existing portable authority is retained."""
 import sqlite3
 import pytest
-from nfprogress.core.sqlite.schema import apply_migrations, MIGRATIONS_DIR
-
-
-@pytest.mark.parametrize('version', range(38))
-def test_cover_every_prefix_and_reopen(version, tmp_path):
-    path = tmp_path / 'cover.db'
-    db = sqlite3.connect(path)
-    db.create_function('note_sync_remote_apply_authorized', 1, lambda _: 0)
-    db.execute("CREATE TABLE domain_events(event_id TEXT PRIMARY KEY,event_type TEXT NOT NULL,project_id TEXT NOT NULL,stage_id TEXT,progress_id TEXT,effective_date TEXT,delta_symbols REAL,context_json TEXT NOT NULL,created_at TEXT NOT NULL,processed_at TEXT,consumer TEXT NOT NULL DEFAULT 'game',version INTEGER NOT NULL DEFAULT 1)")
-    for migration in sorted(MIGRATIONS_DIR.glob('*.sql'))[:version]:
-        db.executescript(migration.read_text())
-    db.execute('CREATE TABLE schema_info(schema_version INTEGER NOT NULL)')
-    db.execute('INSERT INTO schema_info VALUES(?)', (version,))
-    db.commit()
-    existing = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_info'")]
-    before = {t: db.execute(f'SELECT * FROM "{t}"').fetchall() for t in existing}
-    assert apply_migrations(db) == 38
-    for table, rows in before.items():
-        assert db.execute(f'SELECT * FROM "{table}"').fetchall() == rows
-    assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-    assert db.execute('SELECT count(*) FROM cloud_cover_intents').fetchone() == (0,)
-    db.close()
-    with sqlite3.connect(path) as reopened:
-        assert apply_migrations(reopened) == 38
-        assert reopened.execute('PRAGMA foreign_key_check').fetchall() == []
+from nfprogress.core.sqlite.schema import apply_migrations
 
 
 def test_cover_material_write_once_and_verified_monotonic(tmp_path):

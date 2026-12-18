@@ -16,8 +16,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi.testclient import TestClient
 
-from backend.app.cloud.blob_store import BlobAlreadyExists, FileSystemBlobStore
-from backend.app.cloud.encrypted_blobs_service import BlobMetadata, EncryptedBlobService, MAX_COVER_CIPHERTEXT_BYTES
+from backend.app.cloud.blob_store import BlobAlreadyExists, BlobStoreError, FileSystemBlobStore
+from backend.app.cloud.encrypted_blobs_service import BlobMetadata, EncryptedBlobError, EncryptedBlobService, MAX_COVER_CIPHERTEXT_BYTES
 from test_cloud_encrypted_schema import ROOT, USER_ONE, _drop_all, _insert_event, _insert_user, _insert_user_crypto
 from test_cloud_auth import AUTH_SECRET, _database_url, create_user, login, migrated_database
 from backend.app.config import RuntimeConfig
@@ -145,17 +145,6 @@ def test_c14_http_blob_integrity_fails_closed(migrated_database, tmp_path):
                 assert connection.execute(text('SELECT count(*) FROM encrypted_blobs WHERE user_id=:id AND blob_id=:blob'), {'id': user, 'blob': blob}).scalar_one() == 1
 
 
-def test_blob_store_immutable_publish_and_verification(tmp_path):
-    store = FileSystemBlobStore(tmp_path); user = UUID(USER_ONE); blob = UUID(int=499); first = b'a' * 16
-    store.create(user, blob, first)
-    with pytest.raises(BlobAlreadyExists): store.create(user, blob, b'b' * 16)
-    assert store.path_for(user, blob) == tmp_path / user.hex / f'{blob.hex}.blob'
-    assert store.read_verified(user, blob, 16, hashlib.sha256(first).digest()) == first
-    with pytest.raises(Exception): store.read_verified(user, blob, 16, b'x' * 32)
-    with pytest.raises(Exception): store.read_verified(user, blob, 15, hashlib.sha256(first).digest())
-    assert store.path_for(user, blob).read_bytes() == first and not list((tmp_path / user.hex).glob('.upload-*'))
-
-
 def test_new_blob_flush_failure_removes_only_published_file(migrated_database, tmp_path):
     user = create_user(migrated_database, username='Flush', email='flush@example.test')
     from backend.app.cloud.services import CloudProjectService
@@ -203,11 +192,11 @@ def test_concurrent_conflicting_upload_preserves_one_winner(migrated_database, t
         with Session(migrated_database) as session:
             barrier.wait(timeout=10)
             try: return ('created', candidate, EncryptedBlobService(store).upload(session, user, BlobMetadata('race-project', blob, 1, 1, candidate[1]), candidate[0]))
-            except Exception as error: return ('error', candidate, error)
+            except EncryptedBlobError as error: return ('error', candidate, error)
     with ThreadPoolExecutor(max_workers=2) as executor: results = list(executor.map(upload, candidates))
     winner = next(result for result in results if result[0] == 'created')
     loser = next(result for result in results if result[0] == 'error')
-    assert winner[2] is False and getattr(loser[2], 'code') == 'encrypted_blob_id_conflict' and getattr(loser[2], 'status_code') == 409
+    assert winner[2] is False and loser[2].code == 'encrypted_blob_id_conflict' and loser[2].status_code == 409
     data, nonce = winner[1]; target = store.path_for(user, blob)
     assert target.read_bytes() == data and not list(target.parent.glob('.upload-*'))
     with Session(migrated_database) as fresh:
@@ -218,14 +207,21 @@ def test_concurrent_conflicting_upload_preserves_one_winner(migrated_database, t
 def test_filesystem_blob_store_is_raw_immutable_and_uuid_addressed(tmp_path: Path):
     store = FileSystemBlobStore(tmp_path)
     user = UUID(USER_ONE)
-    ciphertext = b'ciphertext-not-base64'
+    ciphertext = bytes(range(16))
+    digest = hashlib.sha256(ciphertext).digest()
     store.create(user, BLOB, ciphertext)
     target = tmp_path / user.hex / f'{BLOB.hex}.blob'
+    assert store.path_for(user, BLOB) == target
+    for replacement in (b'b' * len(ciphertext), b'different'):
+        with pytest.raises(BlobAlreadyExists):
+            store.create(user, BLOB, replacement)
+    assert store.read_verified(user, BLOB, len(ciphertext), digest) == ciphertext
+    with pytest.raises(BlobStoreError):
+        store.read_verified(user, BLOB, len(ciphertext), b'x' * 32)
+    for wrong_size in (len(ciphertext) - 1, len(ciphertext) + 1):
+        with pytest.raises(BlobStoreError):
+            store.read_verified(user, BLOB, wrong_size, digest)
     assert target.read_bytes() == ciphertext
-    assert target.name == f'{BLOB.hex}.blob'
-    with pytest.raises(BlobAlreadyExists):
-        store.create(user, BLOB, b'different')
-    assert store.read_verified(user, BLOB, len(ciphertext), hashlib.sha256(ciphertext).digest()) == ciphertext
     assert not list(target.parent.glob('.upload-*'))
 
 

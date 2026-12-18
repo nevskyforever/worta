@@ -4,15 +4,12 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QMainWindow
+from PySide6.QtWidgets import QMainWindow
 
 import game
 from UI_fiiles.main_window import Ui_main_window
 from game_UI import GameMenuController
 from localization import set_language, tr
-
-
-APP = QApplication.instance() or QApplication([])
 
 
 def create_ui():
@@ -22,7 +19,7 @@ def create_ui():
     return window, ui
 
 
-def test_inventory_and_cabinet_share_their_own_tab_group():
+def test_inventory_and_cabinet_share_their_own_tab_group(qt_application):
     window, ui = create_ui()
 
     assert ui.inventory_cabinet_tabs.indexOf(ui.inventory_frame) == 0
@@ -37,8 +34,8 @@ def test_inventory_and_cabinet_share_their_own_tab_group():
     window.close()
 
 
-def test_specialization_choice_shows_description_before_and_after_selection():
-    set_language(APP, "ru")
+def test_specialization_choice_shows_description_before_and_after_selection(qt_application):
+    set_language(qt_application, "ru")
     window, ui = create_ui()
     controller = GameMenuController.__new__(GameMenuController)
     controller.ui = ui
@@ -61,8 +58,8 @@ def test_specialization_choice_shows_description_before_and_after_selection():
     window.close()
 
 
-def test_creative_event_controls_explain_selected_outcome():
-    set_language(APP, "ru")
+def test_creative_event_controls_explain_selected_outcome(qt_application):
+    set_language(qt_application, "ru")
     window, ui = create_ui()
     controller = GameMenuController.__new__(GameMenuController)
     controller.ui = ui

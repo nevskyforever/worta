@@ -9,7 +9,6 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtWidgets import QApplication
 
 import engine
 from mindmap import MindMapDialog
@@ -29,11 +28,6 @@ requires_native_webview = pytest.mark.skipif(
     os.environ.get('QT_QPA_PLATFORM') == 'offscreen',
     reason='Qt WebView requires a native windowing platform.',
 )
-
-
-@pytest.fixture(scope='module', autouse=True)
-def qt_application():
-    return QApplication.instance() or QApplication([])
 
 
 def _map_data(note_id='map-note', text='Текст карты'):
@@ -633,8 +627,8 @@ def _process_events_for(application, duration=0.2):
 
 
 @requires_native_webview
-def test_project_notes_dialog_loads_and_syncs_incrementally(monkeypatch):
-    application = QApplication.instance() or QApplication([])
+def test_project_notes_dialog_loads_and_syncs_incrementally(qt_application, monkeypatch):
+    application = qt_application
     project = engine.Project(name='Native Notes', goal=1000)
     project.mindmap_data = _map_data(text='До изменения')
     service, _, _ = _service(monkeypatch, project)
@@ -1339,8 +1333,8 @@ def test_project_notes_dialog_loads_and_syncs_incrementally(monkeypatch):
 
 
 @requires_native_webview
-def test_staged_project_dialog_displays_and_searches_stage_notes(monkeypatch):
-    application = QApplication.instance() or QApplication([])
+def test_staged_project_dialog_displays_and_searches_stage_notes(qt_application, monkeypatch):
+    application = qt_application
     draft = engine.Stage(
         name='Черновик',
         goal=1000,
@@ -1567,8 +1561,8 @@ def test_staged_project_dialog_displays_and_searches_stage_notes(monkeypatch):
 
 
 @requires_native_webview
-def test_notes_cards_follow_addition_order_and_snap_to_grid(monkeypatch):
-    application = QApplication.instance() or QApplication([])
+def test_notes_cards_follow_addition_order_and_snap_to_grid(qt_application, monkeypatch):
+    application = qt_application
     project = engine.Project(name='Grid Notes', goal=1000)
     project.project_notes = engine.normalize_project_note_records([
         {
@@ -1739,8 +1733,8 @@ def test_notes_cards_follow_addition_order_and_snap_to_grid(monkeypatch):
 
 
 @requires_native_webview
-def test_mindmap_dialog_applies_silent_notes_commands_to_the_linked_node():
-    application = QApplication.instance() or QApplication([])
+def test_mindmap_dialog_applies_silent_notes_commands_to_the_linked_node(qt_application):
+    application = qt_application
     saved = []
     dialog = MindMapDialog(
         'Native Map',

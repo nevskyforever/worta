@@ -1,9 +1,11 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { routeLocationKey } from 'vue-router'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { contentApi } from '@/api/content'
 import { settingsApi } from '@/api/settings'
+import router from '@/router'
 import { useLocaleStore } from '@/stores/locale'
 import { useMotionStore } from '@/stores/motion'
 import { useNotificationsStore } from '@/stores/notifications'
@@ -13,6 +15,11 @@ import * as runtime from '@/platform/runtime'
 import type { SettingsResponse } from '@/types/content'
 
 import App from './App.vue'
+
+enableAutoUnmount(afterEach)
+afterEach(() => {
+  window.history.replaceState({}, '', '/')
+})
 
 vi.mock('@/api/content', () => ({
   contentApi: {
@@ -51,6 +58,8 @@ function mountApp() {
     wrapper: mount(App, {
       global: {
         plugins: [pinia],
+        // The global TOTP dialog reads the current route. Bootstrap tests must not start navigation.
+        provide: { [routeLocationKey]: router.resolve(window.location.pathname + window.location.search) },
         stubs: {
           IonApp: { template: '<div><slot /></div>' },
           IonRouterOutlet: { template: '<div data-testid="router-outlet"><slot /></div>' },
@@ -66,6 +75,7 @@ function mountApp() {
 describe('App bootstrap', () => {
   beforeEach(() => {
     vi.mocked(settingsApi.get).mockReset()
+    vi.mocked(settingsApi.acceptUserAgreement).mockReset()
     vi.mocked(contentApi.locale).mockReset()
     vi.mocked(contentApi.locale).mockResolvedValue({ Проекты: 'Projects' })
   })
@@ -122,6 +132,7 @@ describe('App bootstrap', () => {
     expect(wrapper.find('[data-testid="app-shell"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="agreement-gate"]').exists()).toBe(false)
     expect(settings.values.user_agreement).toBe(false)
+    expect(settingsApi.acceptUserAgreement).not.toHaveBeenCalled()
   })
 
   it('opens a desktop test profile without recording agreement acceptance', async () => {
@@ -167,7 +178,5 @@ describe('App bootstrap', () => {
     expect(wrapper.find('.workspace-window').exists()).toBe(true)
     expect(wrapper.find('[data-testid="router-outlet"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="app-shell"]').exists()).toBe(false)
-    wrapper.unmount()
-    window.history.replaceState({}, '', '/')
   })
 })

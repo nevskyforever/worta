@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {describe,it,expect,vi,beforeEach} from 'vitest'
 import {invoke} from '@tauri-apps/api/core'
+import {expectBlockedPageRecovery} from '@/test/blockedSyncPage'
 import {DocumentSyncRuntime,DOCUMENT_READER_SUPPORT} from './documentSyncRuntime'
 import {NormalUserAuthRuntime} from '@/auth/userAuth'
 import {encryptedSyncV2Api} from '@/api/encryptedSyncV2'
@@ -47,10 +48,10 @@ describe('document authority production orchestration',()=>{
   await expect(runtime.uploadDocuments('a',DEVICE)).rejects.toThrow('lost_response');expect(await runtime.uploadDocuments('a',DEVICE)).toBe(1)
   expect(push.mock.calls[0]).toEqual(push.mock.calls[1]);expect(push.mock.calls[0]![2][0]!.object.crypto_version).toBe(1)
  })
- it('blocked first page does not starve later document owners',async()=>{
-  const {runtime}=await setup();const after:number[]=[]
-  vi.mocked(invoke).mockImplementation(async(_command,args)=>{const r=(args as {request:{action:string;after:number}}).request;if(r.action==='received'){after.push(r.after);return r.after===0?[{event_id:'bad',server_sequence:9,project_id:'P',entity_id:'project-map',nonce:Array(24).fill(0),ciphertext:Array(32).fill(0)}]:[]}})
-  const result=await runtime.readOnce('a',DEVICE,1,2);expect(result.blocked).toEqual(['decrypt_failed']);expect(after).toEqual([0,9])
+ it('applies the next document owner after a blocked first page',async()=>{
+  const {runtime}=await setup()
+  const event=fixture.examples[0]!.event as DocumentEvent
+  await expectBlockedPageRecovery(runtime,'document',event.header,await frameDocumentEvent(event))
  })
  it('unsupported codec is durably blocked with exact encrypted evidence and never applied',async()=>{const {runtime}=await setup();const event=fixture.examples[0]!.event as DocumentEvent;const bytes=await frameDocumentEvent(event);bytes[9]=11;const o=await encryptObjectBytes(asAccountMasterKey(new Uint8Array(32)),{userId:USER,projectId:event.header.project_id,entityType:'document',entityId:event.header.entity_id},bytes);const row={event_id:event.header.event_id,server_sequence:7,project_id:event.header.project_id,entity_id:event.header.entity_id,source_device_id:DEVICE,revision:1,updated_at:event.header.updated_at,nonce:[...o.nonce],ciphertext:[...o.ciphertext]};vi.mocked(invoke).mockImplementation(async(_c,args)=>{const r=(args as {request:{action:string;after:number}}).request;return r.action==='received'&&r.after===0?[row]:[]});const result=await runtime.readOnce('a',DEVICE,1,2);expect(result.blocked).toEqual(['document_codec_unsupported']);expect(invoke).toHaveBeenCalledWith('document_sync_command',expect.objectContaining({request:{action:'block',event_id:row.event_id,nonce:row.nonce,ciphertext:row.ciphertext,code:'document_codec_unsupported'}}));expect(vi.mocked(invoke).mock.calls.some(c=>(c[1] as {request:{action:string}}).request.action==='apply')).toBe(false)})
 

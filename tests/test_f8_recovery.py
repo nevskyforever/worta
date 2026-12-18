@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from nfprogress.core.migration import MigrationBundle, import_projects_bundle
+from nfprogress.core.migration import MigrationBundle, MigrationImportError, import_projects_bundle
 from nfprogress.core.recovery import (
     RecoveryError,
     create_application_backup,
@@ -141,50 +141,13 @@ def test_current_sqlite_validation_requires_applied_resolution_proof_tables(tmp_
 def test_each_supported_sqlite_schema_upgrades_to_latest(tmp_path, version):
     database = tmp_path / f"v{version}.db"
     connection = sqlite3.connect(database)
-    migration_files = {
-        1: "001_initial.sql",
-        2: "002_storage_ownership.sql",
-        3: "003_project_order.sql",
-        4: "004_projects_authority.sql",
-            5: "005_game_authority.sql",
-            6: "006_documents_authority.sql",
-                7: "007_application_metadata.sql",
-                8: "008_cloud_sync_protocol.sql",
-                9: "009_encrypted_sync_substrate.sql",
-                10: "010_note_sync_intents.sql",
-                11: "011_note_sync_intent_fairness.sql",
-                12: "012_cloud_account_bindings.sql",
-                13: "013_note_sync_upload_receipts.sql",
-                14: "014_note_sync_upload_fairness.sql",
-                15: "015_note_sync_remote_apply.sql",
-                16: "016_cloud_project_bootstrap.sql",
-                17: "017_note_sync_conflicts.sql",
-                18: "018_note_sync_pending_resolutions.sql",
-                19: "019_note_sync_resolution_outbox.sql",
-                20: "020_note_sync_resolution_sealing.sql",
-                21: "021_note_sync_resolution_upload_receipts.sql",
-                22: "022_note_sync_resolution_inbox.sql",
-                23: "023_note_sync_applied_resolutions.sql",
-                24: "024_note_sync_multigeneration_tips.sql",
-                25: "025_project_metadata_sync.sql",
-                26: "026_project_metadata_authority.sql",
-                27: "027_metadata_edge_continuation.sql",
-                28: "028_stage_structural_sync.sql",
-                29: "029_stage_structural_integration.sql",
-                30: "030_account_sync_inbox.sql",
-                31: "031_account_catalog.sql",
-                32: "032_content_note_gate.sql",
-                33: "033_content_note_writers.sql",
-                34: "034_map_authority.sql",
-                35: "035_document_authority.sql",
-                36: "036_progress_authority.sql",
-                37: "037_game_action_ledgers.sql",
-                38: "038_cover_transfers.sql",
-        }
-    for migration_version in range(1, version + 1):
-        connection.executescript(
-            (MIGRATIONS_DIR / migration_files[migration_version]).read_text()
-        )
+    # Build the on-disk fixture independently from the runtime's migration map.
+    migrations = sorted(MIGRATIONS_DIR.glob("*.sql"))
+    assert [int(path.name.split("_", 1)[0]) for path in migrations] == list(
+        range(1, CURRENT_SCHEMA_VERSION + 1)
+    )
+    for migration in migrations[:version]:
+        connection.executescript(migration.read_text(encoding="utf-8"))
     connection.execute("CREATE TABLE schema_info(schema_version INTEGER NOT NULL)")
     connection.execute("INSERT INTO schema_info VALUES(?)", (version,))
     connection.commit()
@@ -269,7 +232,7 @@ def test_backup_rejects_path_traversal_before_restore(tmp_path):
 def test_bundle_import_rejects_before_mutating_existing_database(tmp_path):
     _seed_database(tmp_path, marker="current")
     invalid = _minimal_bundle(project_order=[])
-    with pytest.raises(Exception, match="project_order"):
+    with pytest.raises(MigrationImportError, match="project_order"):
         import_projects_bundle(invalid, tmp_path)
     with open_database(tmp_path) as db:
         assert db.execute("SELECT name FROM projects WHERE id='project-1'").fetchone()[0] == "current"

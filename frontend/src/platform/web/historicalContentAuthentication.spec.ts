@@ -1,7 +1,7 @@
 // @vitest-environment node
-import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
+import {afterEach,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest'
 import {BrowserHistoricalContentAuthentication} from './historicalContentAuthentication'
-import {historicalMetadataAfterOrdinary} from './historicalMetadataDependency.testFixture'
+import {changeWire,historicalCursor,historicalReadCopies,historicalMetadataAfterOrdinary} from './historicalMetadataDependency.testFixture'
 import {ordinaryV10Fixture} from './v10OrdinaryApply.testFixture'
 import {scope,amk} from './bootstrap.testFixture'
 import {encryptObjectBytes} from '@/crypto'
@@ -16,6 +16,7 @@ import {BrowserV10Recovery} from './v10Recovery'
 import * as readers from './canonicalReaders'
 import * as prerequisites from './noteTransportPrerequisite'
 import type {BrowserSyncTransaction} from './syncDurability'
+import type {LocalNoteRecord,LocalProjectRecord} from './localAuthorityRecords'
 
 afterEach(()=>vi.restoreAllMocks())
 for(const protocol of [2,3] as const)for(const compressed of protocol===2?[false]:[false,true])for(const strategy of ['choose_version','manual_merge','delete','keep_both'] as const)describe(`terminal Metadata ${protocol}/ID${+compressed}/${strategy}`,()=>{
@@ -24,12 +25,46 @@ for(const protocol of [2,3] as const)for(const compressed of protocol===2?[false
  beforeEach(async()=>{f=await historicalMetadataAfterOrdinary(baseline,strategy);reader=new BrowserHistoricalContentAuthentication(f.transaction,()=>true).bind(f.f.auth,f.f.bindings as never,f.f.keys as never,f.device)},5000)
  it('authenticates original F, independent Content and H roles without live authority',async()=>{
   const before=f.before()
-  for(const id of [f.r.event_id,f.ordinary.event_id,f.original.event_id,...(f.retained?[f.retained.event_id]:[])]){
-   const result=await reader.inspect(scope,id)
-   expect(result).toMatchObject({historicalAuthenticated:true,fullHistoryAuthenticated:true,currentSourceVerified:true,reason:null,readOnly:true,sourceAuthorized:false,firstApplyAllowed:false,commitAuthorized:false,ackAuthorized:false,ready:false})
+  const first=await reader.inspect(scope,f.ordinary.event_id)
+  expect(first).toMatchObject({
+   historicalAuthenticated:true,fullHistoryAuthenticated:true,currentSourceVerified:true,reason:null,
+   readOnly:true,sourceAuthorized:false,firstApplyAllowed:false,commitAuthorized:false,ackAuthorized:false,ready:false,
+   resolutions:1,pendingEvents:0,firstPendingSequence:null,sourceCohort:'mixed',
+  })
+  for(const id of [f.r.event_id,f.original.event_id,...(f.retained?[f.retained.event_id]:[]),f.ordinary.event_id]){
+   expect(await reader.inspect(scope,id)).toEqual(first)
   }
-  expect(await reader.inspect(scope,f.ordinary.event_id)).toEqual(await reader.inspect(scope,f.ordinary.event_id))
   expect(Object.keys(reader)).toEqual(['inspect']);expect(f.before()).toEqual(before)
+ },5000)
+})
+
+describe('historical authentication barriers / corrupted history',()=>{
+ let copy:Awaited<ReturnType<typeof historicalReadCopies>>
+ beforeAll(async()=>{copy=await historicalReadCopies()},20000)
+ for(const part of ['gap','duplicate','missing-M','metadata-digest','metadata-parent','metadata-bootstrap','metadata-wire','note-wire','note-proof','F-evidence','F-proof','unknown-generation','foreign-account','foreign-binding','local-intent','source-AEAD','Head2','source-revision'] as const)it(`rejects ${part} without mutation`,async()=>{
+  const f=await copy()
+  const reader=new BrowserHistoricalContentAuthentication(f.transaction,()=>true).bind(f.f.auth,f.f.bindings as never,f.f.keys as never,f.device)
+  expect(await reader.inspect(scope,f.ordinaryId)).toMatchObject({historicalAuthenticated:true,reason:null})
+  const records = f.records()
+  const {inbox, first, metadata} = records
+  if(part==='gap')inbox.splice(0,1)
+  else if(part==='duplicate')inbox.push(structuredClone(first))
+  else if(part==='missing-M')f.f.db.ownerHeads=[]
+  else if(part==='metadata-digest')metadata.history[0]!.wire_digest='0'.repeat(64)
+  else if(part==='metadata-parent')metadata.history.at(-1)!.parent_event_ids=[crypto.randomUUID()]
+  else if(part==='metadata-bootstrap')metadata.bootstrap_id=crypto.randomUUID()
+  else if(part==='metadata-wire'||part==='note-wire')changeWire(part==='metadata-wire'?first:records.ordinary,wire=>{wire.object.ciphertext='AAAA'})
+  else if(part==='note-proof')records.ordinary.content_note_proof.dependency_digest='0'.repeat(64)
+  else if(part==='F-evidence')records.resolution.evidence_envelope.ciphertext='AAAA'
+  else if(part==='F-proof')records.resolutionProof.output_digests.original='0'.repeat(64)
+  else if(part==='unknown-generation')(records.resolution as {record_version:number}).record_version=999
+  else if(part==='foreign-account')records.ordinary.account_id=crypto.randomUUID()
+  else if(part==='foreign-binding')records.binding.bootstrap_id=crypto.randomUUID()
+  else if(part==='local-intent')f.f.db.legacyNoteIntents!.push({account_id:scope.accountId})
+  else if(part==='source-AEAD')records.note.envelope.ciphertext='AAAA'
+  else if(part==='source-revision')records.project.source_revision++
+  else records.head.head_revision++
+  const before=f.before();expect(await reader.inspect(scope,f.ordinaryId)).toMatchObject({historicalAuthenticated:false,reason:'invalid_evidence',sourceAuthorized:false,ready:false});expect(f.before()).toEqual(before)
  },5000)
 })
 
@@ -39,33 +74,14 @@ describe('historical authentication barriers',()=>{
  const create=(tx:BrowserSyncTransaction=f.transaction)=>new BrowserHistoricalContentAuthentication(tx,()=>active).bind(f.f.auth,f.f.bindings as never,f.f.keys as never,f.device)
  beforeEach(async()=>{active=true;baseline=await ordinaryV10Fixture()},5000)
  beforeEach(async()=>{f=await historicalMetadataAfterOrdinary(baseline)},5000)
- for(const part of ['gap','duplicate','missing-M','metadata-digest','metadata-parent','metadata-bootstrap','metadata-wire','note-wire','note-proof','F-evidence','F-proof','unknown-generation','foreign-account','foreign-binding','local-intent','source-AEAD','Head2','source-revision'] as const)it(`rejects ${part} without mutation`,async()=>{
-  const d=f.f.db,m=d.ownerHeads!.find((r:any)=>r.owner_kind==='project_metadata') as any,row=d.inbox.find((r:any)=>r.event_id===f.ordinary.event_id) as any
-  if(part==='gap')d.inbox.splice(0,1)
-  else if(part==='duplicate')d.inbox.push(structuredClone(d.inbox[0]))
-  else if(part==='missing-M')d.ownerHeads=[]
-  else if(part==='metadata-digest')m.history[0].wire_digest='0'.repeat(64)
-  else if(part==='metadata-parent')m.history.at(-1).parent_event_ids=[crypto.randomUUID()]
-  else if(part==='metadata-bootstrap')m.bootstrap_id=crypto.randomUUID()
-  else if(part==='metadata-wire'||part==='note-wire'){const r=part==='metadata-wire'?d.inbox[0] as any:row,w=JSON.parse(r.wire_item);w.object.ciphertext='AAAA';r.wire_item=JSON.stringify(w)}
-  else if(part==='note-proof')row.content_note_proof.dependency_digest='0'.repeat(64)
-  else if(part==='F-evidence')(d.legacyNoteHistory!.find((r:any)=>r.record_kind==='resolution') as any).evidence_envelope.ciphertext='AAAA'
-  else if(part==='F-proof')(d.inbox.find((r:any)=>r.event_id===f.r.event_id) as any).resolution_proof.output_digests.original='0'.repeat(64)
-  else if(part==='unknown-generation')(d.legacyNoteHistory!.find((r:any)=>r.record_kind==='resolution') as any).record_version=999
-  else if(part==='foreign-account')row.account_id=crypto.randomUUID()
-  else if(part==='foreign-binding')(d.projectBindings[0] as any).bootstrap_id=crypto.randomUUID()
-  else if(part==='local-intent')d.legacyNoteIntents!.push({account_id:scope.accountId})
-  else if(part==='source-AEAD')(d.localNotes![0] as any).envelope.ciphertext='AAAA'
-  else if(part==='source-revision')(d.localProjects![0] as any).source_revision++
-  else (d.legacyNoteHistory!.find((r:any)=>r.record_kind==='head'&&r.record_version===2) as any).head_revision++
-  const before=f.before();expect(await create().inspect(scope,f.ordinary.event_id)).toMatchObject({historicalAuthenticated:false,reason:'invalid_evidence',sourceAuthorized:false,ready:false});expect(f.before()).toEqual(before)
- },5000)
  for(const kind of ['note','project_metadata'] as const)it(`rejects valid-AEAD current ${kind} drift independently of Metadata admissibility`,async()=>{
-  const raw=(kind==='note'?f.f.db.localNotes![0]:f.f.db.localProjects![0]) as any,id=kind==='note'?raw.note_id:raw.project_id
+  const note=f.f.db.localNotes![0] as LocalNoteRecord
+  const raw=kind==='note'?note:f.f.db.localProjects![0] as LocalProjectRecord
+  const id=kind==='note'?note.note_id:raw.project_id
   const bytes=await openHistoricalJson(scope,raw.project_id,id,kind,raw.envelope,amk,()=>true)
   let encoded:Uint8Array|undefined
   try{
-   const value=JSON.parse(new TextDecoder().decode(bytes))
+   const value: {source:{note:{content:string}};source_revision:number}=JSON.parse(new TextDecoder().decode(bytes))
    if(kind==='note')value.source.note.content='NEGATIVE_SOURCE_DRIFT'
    else {value.source_revision++;raw.source_revision++}
    encoded=new TextEncoder().encode(canonical(value))
@@ -114,7 +130,7 @@ describe('historical authentication barriers',()=>{
  },5000)
  it('rejects a competing full-account cursor snapshot without repairing it',async()=>{
   let n=0
-  const tx:BrowserSyncTransaction=(s,stores,mode,run)=>{if(++n===2)(f.f.db.cursors[0] as any).proven_prefix++;return f.transaction(s,stores,mode,run)}
+  const tx:BrowserSyncTransaction=(s,stores,mode,run)=>{if(++n===2)historicalCursor(f.f.db).proven_prefix++;return f.transaction(s,stores,mode,run)}
   await expect(create(tx).inspect(scope,f.ordinary.event_id)).rejects.toMatchObject({code:'stale_source'})
  },5000)
 })
@@ -137,7 +153,7 @@ describe('accepted F/H-only historical source ordering',()=>{
  beforeEach(async()=>{
   const a=await f.receive('content-note',f.children[0]!.event_id,5),b=await f.receive('retained-note',f.children[1]!.event_id,5)
   await f.h.apply(scope,b.sequence);await f.h.apply(scope,a.sequence)
-  const m=await metadataRow(f.f,(f.f.db.cursors[0] as any).pull_cursor+1,{revision:2,parent:f.m.event.header.event_id})
+  const m=await metadataRow(f.f,historicalCursor(f.f.db).pull_cursor+1,{revision:2,parent:f.m.event.header.event_id})
   await f.f.metadata.apply(scope,m.reference,f.f.auth,f.f.bindings as never,f.f.keys as never)
   const d=await metadataRow(f.f,m.reference.server_sequence+1,{revision:3,parent:m.event.header.event_id,change:e=>{e.header.operation='delete';e.metadata=null;e.deleted_at=e.header.updated_at}})
   await f.f.metadata.apply(scope,d.reference,f.f.auth,f.f.bindings as never,f.f.keys as never)
