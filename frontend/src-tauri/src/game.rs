@@ -411,7 +411,8 @@ pub(crate) fn refresh_global_loss(
     day: &str,
     now: &str,
 ) -> Result<bool, String> {
-    if !GameApplicationService::enabled(connection) {
+    let game_mode = GameApplicationService::enabled(connection);
+    if !game_mode && !crate::daily_goals::setting(connection, "global_streak")? {
         return Ok(false);
     }
     let raw = connection
@@ -431,6 +432,9 @@ pub(crate) fn refresh_global_loss(
                 params![before.to_string(), now],
             )
             .map_err(|e| e.to_string())?;
+    }
+    if !game_mode {
+        return Ok(false);
     }
     let streak = crate::game_projection::streak_base(&before["global_streak"], true)?;
     if streak["enabled"] != true || streak["history"].as_array().is_none_or(|h| h.is_empty()) {

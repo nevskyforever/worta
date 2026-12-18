@@ -1,0 +1,452 @@
+//! Catch up standalone streaks without synthesizing Progress or Game rewards.
+use super::*;
+use crate::streaks::{date_from_days, start_day_time};
+use std::collections::{BTreeMap, HashSet};
+
+const MAX_GAP: i64 = 10_000;
+
+// Progress is signed. Undo later edits (including deletions) instead of
+// testing every historical target against the current manuscript size.
+fn changes(
+    db: &Connection,
+    project: &str,
+    stage: Option<&str>,
+    entity: &Value,
+    start_time: &str,
+) -> Result<HashMap<i64, f64>, String> {
+    let factor = crate::unit_factor(entity["unit"].as_str().unwrap_or("symbols")).unwrap_or(1.0);
+    let aggregate = stage.is_none() && entity["stages_enabled"] == true;
+    // Explicit writing dates survive a timezone change. Only native UTC
+    // instants still need conversion; legacy local dates are already adjusted.
+    let mut query = db
+        .prepare_cached(
+            "WITH entries AS (
+             SELECT json_extract(payload_json,'$.writing_day') AS day,
+                    COALESCE(created_at,json_extract(payload_json,'$.created_at')) AS stamp,
+                    COALESCE(added_symbols,json_extract(payload_json,'$.added_symbols')) AS symbols,
+                    json_extract(payload_json,'$.added') AS added
+             FROM progress_entries WHERE project_id=?1 AND
+                ((?3 AND stage_id IS NOT NULL) OR (NOT ?3 AND stage_id IS ?2))
+         )
+         SELECT COALESCE(day, CASE WHEN stamp GLOB '*Z'
+                THEN date(substr(stamp,1,19),'localtime','-'||?4) ELSE substr(stamp,1,10) END),
+                SUM(COALESCE(symbols/?5, added, 0.0))
+         FROM entries GROUP BY 1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = query
+        .query_map(
+            params![project, stage, aggregate, start_time, factor],
+            |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, f64>(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let mut totals = HashMap::new();
+    for row in rows {
+        let (date, delta) = row.map_err(|e| e.to_string())?;
+        if let Some(day) = date.as_deref().and_then(date_days) {
+            totals.insert(day, delta);
+        }
+    }
+    Ok(totals)
+}
+
+// A saved anchor is required to prove a day. Editing the settings clears
+// planning_date, so today's new plan cannot retroactively credit old days.
+fn earned_days(
+    db: &Connection,
+    project: &str,
+    stage: Option<&str>,
+    entity: &Value,
+    last: i64,
+    today: i64,
+    start_time: &str,
+) -> Result<HashSet<i64>, String> {
+    let mut earned = HashSet::new();
+    let Some(anchor) = entity["planning_date"].as_str().and_then(date_days) else {
+        return Ok(earned);
+    };
+    if anchor > today
+        || entity["today_goal"].as_f64().is_none()
+        || number(entity, "plan_daily_goal") <= 0.0
+    {
+        return Ok(earned);
+    }
+    let changes = changes(db, project, stage, entity, start_time)?;
+    // The writer calls us after inserting today's entry. Leave that entry
+    // and its reward to record(); only work already done can cover today.
+    let mut total = number(entity, "total")
+        - changes
+            .iter()
+            .filter(|(d, _)| **d >= today)
+            .map(|(_, n)| n)
+            .sum::<f64>();
+    for day in ((last + 1).max(anchor)..=today).rev() {
+        if day < today - 1 {
+            total -= changes.get(&(day + 1)).copied().unwrap_or_default();
+        }
+        let mut plan = entity.clone();
+        project_goal(&mut plan, &date_from_days(day), 0.0);
+        let target = number(&plan, "today_goal");
+        if target > 0.0
+            && total + 1e-9 >= target
+            && (day != today || number(entity, "total") + 1e-9 >= target)
+        {
+            earned.insert(day);
+        }
+    }
+    Ok(earned)
+}
+
+fn freeze(fields: &mut Value, global: bool) {
+    let (history, maximum, status) = if global {
+        (
+            "global_streaks",
+            "max_global_streak",
+            "global_streak_status",
+        )
+    } else {
+        ("streaks", "max_streak", "streak_status")
+    };
+    let Some(entries) = fields[history].as_array_mut() else {
+        return;
+    };
+    entries.push(json!("freeze"));
+    let length = entries.len() as u64;
+    fields[maximum] = json!(fields[maximum].as_u64().unwrap_or(0).max(length));
+    fields[status] = json!("Freeze");
+    if !global {
+        fields["freezes"] = json!(fields["freezes"].as_u64().unwrap_or(0) + 1);
+    }
+}
+
+pub(crate) fn refresh_freezes(
+    db: &Connection,
+    state: &mut Value,
+    day: &str,
+) -> Result<bool, String> {
+    if !setting(db, "global_streak")? || portable_account(db)? {
+        return Ok(false);
+    }
+    let today = date_days(day).ok_or("invalid_game_payload")?;
+    let start_time = start_day_time(db);
+    let mut global = global_fields(state);
+    let mut global_days = BTreeMap::<i64, bool>::new();
+    let mut unprotected = HashSet::new();
+    let count = if setting(db, "game_mode")? {
+        freeze_count(&state["gamer"])
+    } else {
+        0
+    };
+    let mut left = count;
+    let mut paid = HashSet::new();
+    let mut changed = false;
+    // A project with its own plan owns the series. Otherwise each active
+    // stage has its own series; they share a single expense per project/day.
+    let mut query = db
+        .prepare(
+            "SELECT p.id,NULL,json_remove(p.payload_json,'$.stages','$.progress_entries'),NULL
+         FROM projects p WHERE p.status='активен' AND p.infinite=0
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.project_id=p.id)
+         UNION ALL
+         SELECT p.id,s.id,json_remove(s.payload_json,'$.progress_entries'),
+                json_remove(p.payload_json,'$.stages','$.progress_entries')
+         FROM stages s JOIN projects p ON p.id=s.project_id
+         WHERE p.status='активен' AND s.status='активен' AND s.infinite=0
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.project_id=p.id)
+         ORDER BY 1,2",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = query
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let (project, stage, raw, parent) = row.map_err(|e| e.to_string())?;
+        let key = stage.as_ref().map_or_else(
+            || format!("project:{project}"),
+            |s| format!("stage:{project}:{s}"),
+        );
+        let fields = &state["project_game_state"][&key];
+        let Some(last) = streak_summary(fields.get("streaks")).0 else {
+            continue;
+        };
+        if fields["streak_status"] == "Off" || last >= today || today - last > MAX_GAP {
+            continue;
+        }
+        let entity: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        if entity["streak_enabled"] == false || !has_own_plan(&entity) {
+            continue;
+        }
+        if let Some(raw) = parent {
+            let parent: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            if parent["streak_enabled"] != false && has_own_plan(&parent) {
+                continue;
+            }
+        }
+        let end = deadline(&entity).unwrap_or(today).min(today);
+        if last >= end {
+            continue;
+        }
+        let earned = earned_days(
+            db,
+            &project,
+            stage.as_deref(),
+            &entity,
+            last,
+            today,
+            &start_time,
+        )?;
+        let due = last + 1..=end.min(today - 1);
+        let missing: Vec<_> = due
+            .filter(|d| !earned.contains(d))
+            .map(|d| (project.clone(), d))
+            .collect();
+        let cost = missing.iter().filter(|key| !paid.contains(*key)).count() as u64;
+        let cover = entity["auto_freeze"] != false && cost <= left;
+        if cover {
+            left -= cost;
+            paid.extend(missing);
+        }
+        let fields = &mut state["project_game_state"][&key];
+        for date in last + 1..=end {
+            if earned.contains(&date) {
+                complete(fields, false, &date_from_days(date));
+                global_days.insert(date, true);
+            } else if date == today {
+                break;
+            } else if cover {
+                freeze(fields, false);
+                global_days.entry(date).or_insert(false);
+            } else {
+                // A disabled or unaffordable source must not spend the same
+                // item indirectly through the standalone global fallback.
+                unprotected.insert(date);
+                break;
+            }
+            changed = true;
+        }
+    }
+
+    // Only fill a global gap when it can be covered in full. An unpaid gap
+    // must reach the ordinary loss path before a new series can start.
+    let last = streak_summary(global.get("global_streaks")).0;
+    let first = last.map(|day| day + 1).or_else(|| {
+        global_days
+            .iter()
+            .find_map(|(&d, &earned)| earned.then_some(d))
+    });
+    if let Some(first) =
+        first.filter(|d| today - *d <= MAX_GAP && global["global_streak_status"] != "Off")
+    {
+        let missing: Vec<_> = (first..today)
+            .filter(|d| !global_days.contains_key(d))
+            .collect();
+        let cover =
+            missing.len() as u64 <= left && missing.iter().all(|d| !unprotected.contains(d));
+        let mut updated = false;
+        for date in first..=today {
+            match global_days.get(&date) {
+                Some(true) => {
+                    complete(&mut global, true, &date_from_days(date));
+                }
+                Some(false) => freeze(&mut global, true),
+                None if date < today && cover => {
+                    freeze(&mut global, true);
+                    left -= 1;
+                }
+                None => break,
+            }
+            updated = true;
+        }
+        if updated {
+            state["global_streak"] = global;
+            changed = true;
+        }
+    }
+    if left < count {
+        let items = &mut state["gamer"]["items"]["Предметы"];
+        let key = if items["Заморозка"].as_u64() == Some(count) {
+            "Заморозка"
+        } else {
+            "❄️Заморозка"
+        };
+        items[key] = json!(left);
+    }
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(items: u64) -> (Connection, Value) {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(r#"
+            CREATE TABLE settings(key TEXT,value_json TEXT);
+            INSERT INTO settings VALUES ('global_streak','true'),('game_mode','true'),('start_day_time','"04:00:00"');
+            CREATE TABLE cloud_sync_project_bindings(project_id TEXT);
+            CREATE TABLE cloud_game_migrations(owner_key TEXT);
+            CREATE TABLE projects(id TEXT,status TEXT,infinite INTEGER,payload_json TEXT);
+            CREATE TABLE stages(project_id TEXT,id TEXT,status TEXT,infinite INTEGER,payload_json TEXT);
+            CREATE TABLE progress_entries(project_id TEXT,stage_id TEXT,added_symbols REAL,created_at TEXT,payload_json TEXT);
+            INSERT INTO projects VALUES('p','активен',0,'{"stages_enabled":true}');
+        "#).unwrap();
+        let state = json!({
+            "gamer":{"items":{"Предметы":{"Заморозка":items}},"coins":13},
+            "global_streak":{"global_streaks":["2026-12-01"],"max_global_streak":1}
+        });
+        (db, state)
+    }
+
+    fn stage(db: &Connection, state: &mut Value, id: &str, total: i64, auto: bool) {
+        let entity = json!({"status":"активен","unit":"symbols","deadline":"2026-12-10","goal":1000,
+            "planning_date":"2026-12-01","today_goal":100,"plan_daily_goal":100,
+            "total":total,"auto_freeze":auto,"streak_enabled":true});
+        db.execute(
+            "INSERT INTO stages VALUES('p',?1,'активен',0,?2)",
+            params![id, entity.to_string()],
+        )
+        .unwrap();
+        state["project_game_state"][format!("stage:p:{id}")] =
+            json!({"streaks":["2026-12-01"],"max_streak":8});
+    }
+
+    #[test]
+    fn advance_covers_today_without_an_item_or_a_second_reward() {
+        let (db, mut state) = fixture(0);
+        stage(&db, &mut state, "s", 300, false);
+        assert!(refresh_freezes(&db, &mut state, "2026-12-03").unwrap());
+        let local = &state["project_game_state"]["stage:p:s"];
+        assert_eq!(local["streaks"][2]["value"], "2026-12-03");
+        assert_eq!(local["max_streak"], 8);
+        assert_eq!(state["global_streak"]["global_streaks"], local["streaks"]);
+        assert_eq!(state["global_streak"]["max_global_streak"], 3);
+        assert_eq!(state["gamer"]["coins"], 13);
+        assert!(!refresh_freezes(&db, &mut state, "2026-12-03").unwrap());
+        assert!(!refresh_freezes(&db, &mut state, "2026-12-04").unwrap());
+    }
+
+    #[test]
+    fn disabled_game_still_counts_earned_days_without_using_items() {
+        let (db, mut state) = fixture(2);
+        db.execute(
+            "UPDATE settings SET value_json='false' WHERE key='game_mode'",
+            [],
+        )
+        .unwrap();
+        stage(&db, &mut state, "s", 200, true);
+        assert!(refresh_freezes(&db, &mut state, "2026-12-04").unwrap());
+        let local = &state["project_game_state"]["stage:p:s"];
+        assert_eq!(local["streaks"][1]["value"], "2026-12-02");
+        assert_eq!(local["streaks"].as_array().unwrap().len(), 2);
+        assert_eq!(state["global_streak"]["global_streaks"], local["streaks"]);
+        assert_eq!(freeze_count(&state["gamer"]), 2);
+    }
+
+    #[test]
+    fn signed_edits_and_the_new_entry_cannot_rewrite_prior_days() {
+        let (db, mut state) = fixture(1);
+        stage(&db, &mut state, "s", 410, true);
+        db.execute_batch(
+            r#"
+            INSERT INTO progress_entries VALUES('p','s',-110,'2026-12-03T02:00:00','{}'),
+                ('p','s',300,'2026-12-03T22:00:00Z','{"writing_day":"2026-12-04"}');
+        "#,
+        )
+        .unwrap();
+        assert!(refresh_freezes(&db, &mut state, "2026-12-04").unwrap());
+        let dates = &state["project_game_state"]["stage:p:s"]["streaks"];
+        assert_eq!(
+            *dates,
+            json!(["2026-12-01",{"__type__":"date","value":"2026-12-02"},"freeze"])
+        );
+        assert_eq!(state["global_streak"]["global_streaks"], *dates);
+        assert_eq!(freeze_count(&state["gamer"]), 0);
+        assert!(!refresh_freezes(&db, &mut state, "2026-12-04").unwrap());
+    }
+
+    #[test]
+    fn stages_share_a_charge_while_earned_work_takes_global_priority() {
+        let (db, mut state) = fixture(1);
+        stage(&db, &mut state, "a", 100, true);
+        stage(&db, &mut state, "b", 100, true);
+        stage(&db, &mut state, "c", 200, true);
+        stage(&db, &mut state, "d", 100, false);
+        assert!(refresh_freezes(&db, &mut state, "2026-12-03").unwrap());
+        let series = &state["project_game_state"];
+        for key in ["stage:p:a", "stage:p:b"] {
+            assert_eq!(series[key]["streaks"][1], "freeze");
+            assert_eq!(series[key]["freezes"], 1);
+        }
+        assert_eq!(series["stage:p:c"]["streaks"][1]["value"], "2026-12-02");
+        assert_eq!(series["stage:p:d"]["streaks"], json!(["2026-12-01"]));
+        assert_eq!(
+            state["global_streak"]["global_streaks"],
+            series["stage:p:c"]["streaks"]
+        );
+        assert_eq!(freeze_count(&state["gamer"]), 0);
+        assert!(!refresh_freezes(&db, &mut state, "2026-12-03").unwrap());
+    }
+
+    #[test]
+    fn parent_plan_accounts_for_stage_changes_but_charges_only_the_parent() {
+        let (db, mut state) = fixture(1);
+        stage(&db, &mut state, "s", 300, true);
+        db.execute_batch(
+            r#"
+            UPDATE projects SET payload_json=json_set((SELECT payload_json FROM stages),
+                '$.stages_enabled',json('true'));
+            UPDATE stages SET payload_json=json_set(payload_json,
+                '$.today_goal',20,'$.plan_daily_goal',20);
+            INSERT INTO progress_entries VALUES('p','s',200,
+                strftime('%Y-%m-%dT%H:%M:%SZ','2026-12-03T04:00:00','utc'),'{}');
+        "#,
+        )
+        .unwrap();
+        state["project_game_state"]["project:p"] = json!({"streaks":["2026-12-01"]});
+        assert!(refresh_freezes(&db, &mut state, "2026-12-03").unwrap());
+        let series = &state["project_game_state"];
+        assert_eq!(
+            series["project:p"]["streaks"],
+            json!(["2026-12-01", "freeze"])
+        );
+        assert_eq!(series["stage:p:s"]["streaks"], json!(["2026-12-01"]));
+        assert_eq!(
+            state["global_streak"]["global_streaks"],
+            series["project:p"]["streaks"]
+        );
+        assert_eq!(freeze_count(&state["gamer"]), 0);
+    }
+
+    #[test]
+    fn no_partial_charge_or_global_bypass_of_disabled_auto_freeze() {
+        for (auto, day) in [(false, "2026-12-03"), (true, "2026-12-04")] {
+            let (db, mut state) = fixture(1);
+            stage(&db, &mut state, "s", 100, auto);
+            let before = state.clone();
+            assert!(!refresh_freezes(&db, &mut state, day).unwrap());
+            assert_eq!(state, before);
+        }
+        let (db, mut state) = fixture(1);
+        assert!(refresh_freezes(&db, &mut state, "2026-12-03").unwrap());
+        assert_eq!(state["global_streak"]["global_streaks"][1], "freeze");
+        assert_eq!(freeze_count(&state["gamer"]), 0);
+    }
+
+    #[test]
+    fn deadline_is_inclusive_and_prevents_endless_automatic_credit() {
+        let (db, mut state) = fixture(0);
+        stage(&db, &mut state, "s", 1000, true);
+        assert!(refresh_freezes(&db, &mut state, "2026-12-12").unwrap());
+        let local = &state["project_game_state"]["stage:p:s"];
+        assert_eq!(local["streaks"].as_array().unwrap().len(), 10);
+        assert_eq!(local["streaks"][9]["value"], "2026-12-10");
+        assert_eq!(state["global_streak"]["global_streaks"], local["streaks"]);
+    }
+}

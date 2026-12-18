@@ -252,6 +252,9 @@ async function refreshWritingDay(): Promise<void> {
     const previousDay = lastWritingDay
     lastWritingDay = summary.date
     if (previousDay !== null && previousDay !== summary.date) {
+      // The global read commits the writing-day changes for every project.
+      // Let the project views see that transaction on their first refresh.
+      await refreshGlobalStreak()
       announceDataChange('projects')
     }
   } catch {

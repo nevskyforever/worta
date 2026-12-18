@@ -410,7 +410,7 @@ fn record(
     let before = state.clone();
     let portable_account = portable_account(db)?;
     let game_mode = !portable_account && setting(db, "game_mode")?;
-    if game_mode {
+    if !portable_account {
         refresh_freezes(db, &mut state, day)?;
     }
     let mut global = global_fields(&state);
@@ -546,91 +546,8 @@ pub(crate) fn portable_account(db: &Connection) -> Result<bool, String> {
     .map_err(|error| error.to_string())
 }
 
-pub(crate) fn refresh_freezes(
-    db: &Connection,
-    state: &mut Value,
-    day: &str,
-) -> Result<bool, String> {
-    if freeze_count(&state["gamer"]) == 0 || !setting(db, "global_streak")? || portable_account(db)?
-    {
-        return Ok(false);
-    }
-    let mut global = global_fields(state);
-    let mut changed = false;
-    // A parent with its own enabled plan owns the series. Otherwise each
-    // active stage with a plan owns its own series.
-    let mut query = db.prepare(
-        "SELECT p.id, NULL, p.payload_json, p.payload_json FROM projects p
-         WHERE p.status='активен' AND p.infinite=0 AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.project_id=p.id)
-         UNION ALL
-         SELECT p.id, s.id, s.payload_json, p.payload_json FROM stages s JOIN projects p ON p.id=s.project_id
-         WHERE p.status='активен' AND s.status='активен' AND s.infinite=0 AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.project_id=p.id)
-         ORDER BY 1, 2"
-    ).map_err(|e| e.to_string())?;
-    let candidates = query
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })
-        .map_err(|e| e.to_string())?;
-    for candidate in candidates {
-        let (project_id, stage_id, raw, parent) = candidate.map_err(|e| e.to_string())?;
-        let entity: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        let parent: Value = serde_json::from_str(&parent).map_err(|e| e.to_string())?;
-        if entity["auto_freeze"] == false
-            || entity["streak_enabled"] == false
-            || !has_own_plan(&entity)
-            || (stage_id.is_some() && parent["streak_enabled"] != false && has_own_plan(&parent))
-        {
-            continue;
-        }
-        let key = stage_id.map_or_else(
-            || format!("project:{project_id}"),
-            |stage| format!("stage:{project_id}:{stage}"),
-        );
-        let mut fields = state["project_game_state"][&key].clone();
-        if fields["streak_status"] == "Off" || !fields["streaks"].is_array() {
-            continue;
-        }
-        let first = streak_summary(fields.get("streaks")).0;
-        let count = fill_gap(&mut fields["streaks"], &mut state["gamer"], day);
-        if count == 0 {
-            continue;
-        }
-        fields["freezes"] = json!(fields["freezes"].as_u64().unwrap_or(0) + u64::from(count));
-        fields["streak_status"] = json!("Freeze");
-        fields["max_streak"] = json!(fields["max_streak"]
-            .as_u64()
-            .unwrap_or(0)
-            .max(streak_summary(fields.get("streaks")).1 as u64));
-        state["project_game_state"][&key] = fields;
-        changed = true;
-
-        if first == streak_summary(global.get("global_streaks")).0 {
-            if let Some(history) = global["global_streaks"].as_array_mut() {
-                history.extend((0..count).map(|_| json!("freeze")));
-            }
-        }
-    }
-    if fill_gap(&mut global["global_streaks"], &mut state["gamer"], day) > 0 {
-        changed = true;
-    }
-    if changed {
-        let length = streak_summary(global.get("global_streaks")).1 as u64;
-        if length > 0 {
-            global["max_global_streak"] = json!(global["max_global_streak"]
-                .as_u64()
-                .unwrap_or(0)
-                .max(length));
-            state["global_streak"] = global;
-        }
-    }
-    Ok(changed)
-}
+mod calendar;
+pub(crate) use calendar::refresh_freezes;
 
 fn freeze_count(gamer: &Value) -> u64 {
     let items = &gamer["items"]["Предметы"];
@@ -649,36 +566,6 @@ pub(crate) fn setting(db: &Connection, key: &str) -> Result<bool, String> {
     .optional()
     .map(|value| value.as_deref() == Some("true"))
     .map_err(|error| error.to_string())
-}
-
-fn fill_gap(history: &mut Value, gamer: &mut Value, day: &str) -> u32 {
-    let (Some(last), _, _) = streak_summary(Some(history)) else {
-        return 0;
-    };
-    let missed = date_days(day).unwrap_or(last) - last - 1;
-    let Some(items) = gamer
-        .get_mut("items")
-        .and_then(|items| items.get_mut("Предметы"))
-        .and_then(Value::as_object_mut)
-    else {
-        return 0;
-    };
-    let key = if items.get("Заморозка").and_then(Value::as_u64).unwrap_or(0) > 0 {
-        "Заморозка"
-    } else {
-        "❄️Заморозка"
-    };
-    let count = items.get(key).and_then(Value::as_u64).unwrap_or(0);
-    if missed <= 0 || missed as u64 > count || missed > 10_000 {
-        return 0;
-    }
-    if let Some(history) = history.as_array_mut() {
-        for _ in 0..missed {
-            history.push(json!("freeze"));
-        }
-        items.insert(key.into(), json!(count - missed as u64));
-    }
-    missed as u32
 }
 
 pub(crate) fn complete(fields: &mut Value, global: bool, day: &str) -> Option<(usize, usize)> {
