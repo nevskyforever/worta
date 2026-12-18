@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest'
-import {ordinaryV10Fixture} from './v10OrdinaryApply.testFixture'
+import {bindOrdinaryV10Fixture,ordinaryV10Fixture} from './v10OrdinaryApply.testFixture'
 import {recoveryFixture} from './v10Recovery.testFixture'
 import {BrowserResolutionPrefix} from './resolutionPrefix'
 import {BrowserResolutionContinuation} from './resolutionContinuation'
@@ -18,9 +18,28 @@ afterEach(()=>vi.restoreAllMocks())
 type Fixture=Awaited<ReturnType<typeof ordinaryV10Fixture>>
 function create(f:Fixture,tx:BrowserSyncTransaction=f.transaction,current=()=>true){return new BrowserResolutionPrefix(tx,current).bindMixedSources(f.f.auth,f.f.bindings as never,f.f.keys as never,f.device)}
 async function calculate(g:ReturnType<typeof create>){return g.calculate(await g.prepare(scope))}
+
+// Keep recovery through the resolution, its continuations and the independent
+// note in separate 5 s hooks. Each case still applies its own encrypted history.
+function beforeEachMixedHistory(strategy:Parameters<typeof recoveryFixture>[0]='keep_both',protocol:2|3=3,compressed=false){
+ let history:Awaited<ReturnType<typeof recoveryFixture>>
+ beforeEach(async()=>{
+  history=await recoveryFixture(strategy,protocol,compressed,false,true,true)
+  const first=await history.runtime.run(scope,{maxEvents:history.r.sequence})
+  expect(first.blocker).toMatchObject({kind:'budget_exhausted',sequence:history.children[0]!.sequence})
+ },5000)
+ beforeEach(async()=>{
+  const rest=await history.runtime.run(scope,{maxEvents:32})
+  expect(rest).toMatchObject({blocker:null,more:false,prefix:{candidate_proven_prefix:history.sequence}})
+  expect(history.f.db.cursors[0]).toMatchObject({pull_cursor:history.sequence,proven_prefix:history.sequence,ack_cursor:0})
+ },5000)
+ return ()=>bindOrdinaryV10Fixture(history,protocol,compressed)
+}
+
 for(const protocol of [2,3] as const)for(const compressed of protocol===2?[false]:[false,true])for(const strategy of ['choose_version','manual_merge','delete','keep_both'] as const)describe(`mixed prefix protocol${protocol}/ID${compressed?1:0}/${strategy}`,()=>{
  let f:Fixture,g:ReturnType<typeof create>,ordinary:Awaited<ReturnType<Fixture['receive']>>
- beforeEach(async()=>{f=await ordinaryV10Fixture(strategy,protocol,compressed);g=create(f);ordinary=await f.receive();expect(await f.owner.apply(scope,ordinary.sequence)).toBe('applied')},5000)
+ const bind=beforeEachMixedHistory(strategy,protocol,compressed)
+ beforeEach(async()=>{f=bind();g=create(f);ordinary=await f.receive();expect(await f.owner.apply(scope,ordinary.sequence)).toBe('applied')},5000)
  it('qualifies real O create/update/delete and H source transitions without writes',async()=>{
   const h=await f.receive('content-note',f.children[0]!.event_id,5,strategy==='delete');await f.h.apply(scope,h.sequence)
   const update=await f.receive('independent',ordinary.event_id,2);await f.owner.apply(scope,update.sequence)
@@ -48,7 +67,8 @@ for(const protocol of [2,3] as const)for(const compressed of protocol===2?[false
 })
 describe('mixed prefix certificates and barriers',()=>{
  let f:Fixture,g:ReturnType<typeof create>,ordinary:Awaited<ReturnType<Fixture['receive']>>
- beforeEach(async()=>{f=await ordinaryV10Fixture();g=create(f);ordinary=await f.receive();await f.owner.apply(scope,ordinary.sequence)},5000)
+ const bind=beforeEachMixedHistory()
+ beforeEach(async()=>{f=bind();g=create(f);ordinary=await f.receive();expect(await f.owner.apply(scope,ordinary.sequence)).toBe('applied')},5000)
  it('keeps default G and K fail-closed, including a pending H descendant',async()=>{
   const h=await f.receive('content-note',f.children[0]!.event_id,5),before=f.before()
   expect(await calculate(g)).toMatchObject({candidate_proven_prefix:ordinary.sequence,first_blocking_sequence:h.sequence,blocker:'unproven_family'})

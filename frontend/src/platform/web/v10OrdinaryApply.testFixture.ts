@@ -15,6 +15,11 @@ import type {BrowserSyncTransaction} from './syncDurability'
 /** Sender-only encryption. Every positive applied result uses actual O commits. */
 export async function ordinaryV10Fixture(strategy:Parameters<typeof recoveryFixture>[0]='keep_both',protocol:2|3=3,compressed=false,stage=false){
  const f=await recoveryFixture(strategy,protocol,compressed,stage,true,true);await f.runtime.run(scope,{maxEvents:32})
+ return bindOrdinaryV10Fixture(f,protocol,compressed,stage)
+}
+
+/** Bind fresh ordinary owners to a history already applied by the recovery runtime. */
+export function bindOrdinaryV10Fixture(f:Awaited<ReturnType<typeof recoveryFixture>>,protocol:2|3,compressed:boolean,stage=false){
  let active=true
  const create=(tx:BrowserSyncTransaction=f.transaction)=>new BrowserV10OrdinaryApply(tx,f.f.localOwner,()=>active).bind(f.f.auth,f.f.bindings as never,f.f.keys as never,f.device)
  const witness=new BrowserMixedSourceWitness(f.transaction,()=>active).bind(f.f.auth,f.f.bindings as never,f.f.keys as never,f.device)
