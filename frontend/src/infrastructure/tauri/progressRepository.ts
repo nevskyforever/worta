@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { afterProjectWrite } from '@/services/localNoteWrites'
+import { afterProgressWrite, afterProjectWrite } from '@/services/localNoteWrites'
 
 import type {
   ManualProgressInput,
@@ -16,7 +16,7 @@ export class TauriProgressRepository implements ProgressRepository {
       ...(input.stageId ? { stageId: input.stageId } : {}),
       newTotal: input.newTotal,
       ...(input.expectedHeads===undefined?{}:{expectedHeads:input.expectedHeads}),
-    } }).then(afterProjectWrite(input.projectId))
+    } }).then(afterProgressWrite)
   }
 
   remove(input: RemoveProgressInput): Promise<Project> {

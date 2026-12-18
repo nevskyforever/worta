@@ -71,6 +71,14 @@ type GameResult<T> = Result<T, GameError>;
 pub struct ProcessSummary {
     pub processed: usize,
     pub failed: usize,
+    #[serde(skip)]
+    calendar_changed: bool,
+}
+
+impl ProcessSummary {
+    pub(crate) fn changed(&self) -> bool {
+        self.calendar_changed || self.processed > 0
+    }
 }
 
 fn number(value: Option<&Value>) -> f64 {
@@ -591,7 +599,9 @@ pub fn process_pending_events(
     let day = crate::streaks::logical_writing_day(&transaction)?;
     let now = GameApplicationService::now(&transaction).map_err(|e| e.to_string())?;
     let now = format!("{}.000000Z", now.get(..19).ok_or("invalid_game_payload")?);
+    let before_calendar = transaction.total_changes();
     refresh_global_loss(&transaction, &day, &now)?;
+    let calendar_changed = transaction.total_changes() != before_calendar;
     let mut statement = transaction
         .prepare("SELECT event_id,event_type,project_id,delta_symbols,context_json,version,attempt_count,stage_id,progress_id FROM domain_events WHERE consumer='game' AND processed_at IS NULL AND status != 'failed' ORDER BY created_at,event_id LIMIT ?1")
         .map_err(|error| error.to_string())?;
@@ -624,7 +634,10 @@ pub fn process_pending_events(
         .map_err(|error| error.to_string())?;
     drop(statement);
 
-    let mut summary = ProcessSummary::default();
+    let mut summary = ProcessSummary {
+        calendar_changed,
+        ..Default::default()
+    };
     for (
         event_id,
         event_type,
@@ -3355,9 +3368,20 @@ impl GameApplicationService {
     }
 
     pub fn state() -> GameResult<Value> {
+        Self::state_after_pending(|| {})
+    }
+
+    pub(crate) fn state_after_pending(on_commit: impl FnOnce()) -> GameResult<Value> {
         let mut connection = crate::open_projects_database().map_err(GameError::Database)?;
         Self::owner(&connection)?;
-        process_pending_events(&mut connection, 100).map_err(GameError::Database)?;
+        // A read can settle an earlier reward or a new writing day. Signal
+        // only after commit, never on a plain refresh after cloud apply.
+        if process_pending_events(&mut connection, 100)
+            .map_err(GameError::Database)?
+            .changed()
+        {
+            on_commit();
+        }
         let now = Self::now(&connection)?;
         let effects_now = Self::local_now(&connection)?;
         let logical_day =
@@ -3372,6 +3396,7 @@ impl GameApplicationService {
         )
     }
 
+    #[cfg(test)]
     pub fn notifications() -> GameResult<Value> {
         let state = Self::state()?;
         Ok(state["notifications"].clone())
@@ -5550,6 +5575,26 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn game_read_only_signals_a_committed_calendar_change_once() {
+        let (mut db, path) = loss_database(100.0, 0);
+        let mut old = loss_state(&db);
+        old["global_streak"]["global_streaks"] =
+            json!(["2001-01-01", "2001-01-02", "2001-01-03"]);
+        db.execute(
+            "UPDATE game_state SET payload_json=?1 WHERE id=1",
+            [old.to_string()],
+        )
+        .unwrap();
+        let first = process_pending_events(&mut db, 100).unwrap();
+        assert_eq!(first.processed, 0);
+        assert!(first.changed());
+        assert_eq!(loss_state(&db)["gamer"]["health"], 85.0);
+        assert!(!process_pending_events(&mut db, 100).unwrap().changed());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn global_loss_calendar_once_restart_and_new_independent_series() {
         let (mut db, path) = loss_database(100.0, 0);

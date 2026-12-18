@@ -39,6 +39,8 @@ import { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import { BrowserCloudReadError, FolderRevisionConflict, type BrowserCloudProjectRead as CloudProjectMetadata } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { useLocaleStore } from '@/stores/locale'
+import { useNotificationsStore } from '@/stores/notifications'
+import { diagnostics } from '@/diagnostics/service'
 import type { ProjectCreate, ProjectStatus, ProjectSort, SupportedLanguage } from '@/types/api'
 import StatePanel from '@/components/ui/StatePanel.vue'
 
@@ -266,18 +268,8 @@ const folders = computed(() => catalog.value?.folders ?? [])
 const newFolderId = () => crypto.randomUUID()
 type CatalogSource = NonNullable<typeof catalogSource.value>
 const folderDraft = ref<{id:string; name:string; source:CatalogSource} | null>(null)
-const folderConflict = ref<{name:string; source:CatalogSource} | null>(null)
 function editFolder(id: string, name: string) {
   if (catalogSource.value) folderDraft.value = {id, name, source:catalogSource.value}
-}
-function reconcileFolder(keep: boolean) {
-  if (!folderDraft.value || !folderConflict.value || session.status !== 'unlocked') return
-  const {source} = folderConflict.value
-  if (source.projectId === null) emptyCatalog.value = source
-  else cloudProjectMetadata.value[source.projectId] = source
-  if (keep) folderDraft.value.source = source
-  else folderDraft.value = null
-  folderConflict.value = null
 }
 const loadingEmptyCatalog = ref(false)
 const catalogSaving = ref(false)
@@ -289,7 +281,6 @@ function toggleFolder(id: string) {
   else collapsed.value.add(id)
 }
 async function writeCatalog(edit: CatalogEdit) {
-  if (folderConflict.value) return
   const source = folderDraft.value?.source ?? catalogSource.value
   const signal = cloudCatalogController?.signal
   if (!source || !signal || signal.aborted || catalogSaving.value) return
@@ -303,14 +294,6 @@ async function writeCatalog(edit: CatalogEdit) {
     folderDraft.value = null
   } catch (error) {
     if (signal.aborted || session.status !== 'unlocked') return
-    if (error instanceof FolderRevisionConflict && error.snapshot.catalog && edit.kind === 'folder'
-        && folderDraft.value?.id === edit.id) {
-      const remote = catalogView(error.snapshot.catalog).folders.find(row => row.id === edit.id)
-      if (remote) {
-        folderConflict.value = { name: remote.name, source: error.snapshot }
-        return
-      }
-    }
     // A conflicting drag or deletion was not applied. Render the verified
     // remote state before the next gesture, without replaying it automatically.
     if (error instanceof FolderRevisionConflict && !folderDraft.value) {
@@ -642,7 +625,7 @@ async function loadCloudCatalog(): Promise<void> {
   try {
     const result = await session.listCloudProjects(controller.signal)
     if (generation !== cloudCatalogGeneration || !['authenticated', 'unlocked'].includes(session.status)) return
-    cloudProjects.value = result
+    cloudProjects.value = { ...result }
   } catch (cause) {
     if (generation !== cloudCatalogGeneration || controller.signal.aborted) return
     if (cause instanceof StaleAuthContextError) {
@@ -880,7 +863,7 @@ function toggleWorkspace(): void {
   workspaceOpen.value = !workspaceOpen.value
 }
 
-watch(folderDraft, () => { catalogFailure.value = false; folderConflict.value = null }, {flush: 'sync'})
+watch(folderDraft, () => { catalogFailure.value = false }, {flush: 'sync'})
 watch([status, cloudProjects, syncMode], async ([state, projects, mode], _, onCleanup) => {
   emptyCatalog.value = null
   loadingEmptyCatalog.value = false
@@ -906,6 +889,7 @@ watch([status, cloudProjects], ([nextStatus, projects]) => {
 })
 
 onBeforeUnmount(() => {
+  finishCatalogSync(false)
   resetSyncSetup()
   resetCloudCreate()
   clearCloudCatalog()
@@ -961,6 +945,33 @@ async function refreshSelection() {
 }
 const projectRefreshError = computed(() => selectionFailed.value ? words.value.connectionFailed : pauseError.value || cloudCatalogError.value || (cloudProjects.value?.cloud_project_ids
   .some(id => cloudProjectMetadataError.value[id]) ? t('Не удалось загрузить проекты') : null))
+
+// Web writes go directly to the server. An explicit refresh waits for the
+// existing catalog and verified history reads, with no second polling loop.
+const notifications = useNotificationsStore()
+const manualRefresh = ref<string | null>(null)
+const syncUnavailable = computed(() => !!notifications.activeSync || refreshingProjects.value
+  || busy.value || syncBusy.value || selectionLoading.value || syncChanging.value || catalogSaving.value || cloudCreateBusy.value)
+function synchronizeAll() {
+  if (syncUnavailable.value || session.status !== 'unlocked' || selectedCloudProject.value) return
+  const notice = notifications.beginSync()
+  if (!notice) return
+  notice.syncPhase = 'refresh'
+  manualRefresh.value = notice.id
+  void loadCloudCatalog()
+}
+function finishCatalogSync(verified: boolean) {
+  if (!manualRefresh.value) return
+  const notice = notifications.activeSync
+  if (notice?.id === manualRefresh.value) {
+    notice.kind = verified ? 'success' : 'warning'
+    notice.message = t(verified ? 'Обмен изменениями завершён' : 'Часть изменений ещё не синхронизирована.')
+    notice.syncPhase = 'finished'
+    diagnostics.record('sync', 'sync_phase', verified ? 'succeeded' : 'failed', undefined,
+      { count: cloudProjects.value?.cloud_project_count ?? 0 }, verified ? 'info' : 'warning')
+  }
+  manualRefresh.value = null
+}
 // Expose verified names only for the current unlocked catalog. A failed
 // refresh must not present an older snapshot as a successful inspection.
 const capacity = computed(() => selectionLoading.value || selectionFailed.value ? null : cloudProjects.value && ({
@@ -968,6 +979,13 @@ const capacity = computed(() => selectionLoading.value || selectionFailed.value 
 }))
 const paused = ref<Set<string>>()
 const syncChanging = ref(false)
+watch([manualRefresh, refreshingProjects, paused, projectRefreshError], ([id, loading, pauses, error]) => {
+  if (!id || loading) return
+  const ids = cloudProjects.value?.cloud_project_ids
+  if (ids && !pauses && !error && session.status === 'unlocked') return
+  finishCatalogSync(session.status === 'unlocked' && !error && !!ids &&
+    (ids.length ? ids.every(id => cloudProjectMetadata.value[id]?.projectId === id) : !!emptyCatalog.value))
+}, { flush: 'post' })
 function syncEnabled(id: string) {
   if (!paused.value || !cloudProjects.value?.cloud_project_ids.includes(id)) return undefined
   return !paused.value.has(id)
@@ -1021,6 +1039,8 @@ defineExpose({ notificationHost, selectionLoading, refreshSelection, capacity, s
 <template>
   <section :class="workspacePage && !selectedCloudProject && section === 'project' ? 'web-projects projects-workspace' : workspacePage ? (section === 'game' ? 'web-projects game-workspace' : 'web-projects') : 'settings-card'" :aria-label="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? t('Проект') : undefined" :aria-labelledby="resourceKind || (workspacePage && selectedCloudProject && (section === 'project' || section === 'texts')) ? undefined : 'browser-cloud-account-title'" data-testid="browser-cloud-account">
     <ProjectsHeader :phone="phoneCatalog" v-if="workspacePage && !selectedCloudProject && section === 'project'" heading-id="browser-cloud-account-title"
+      :local-sync-available="status === 'unlocked'" :sync-disabled="syncUnavailable"
+      :sync-all-running="!!manualRefresh" @sync="synchronizeAll"
       :allow-create="status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
       :allow-folder="!!catalog || loadingEmptyCatalog" :saving-folder="catalogSaving || loadingEmptyCatalog" @create="newProject"
       @folder="editFolder(newFolderId(), '')">
@@ -1182,7 +1202,7 @@ defineExpose({ notificationHost, selectionLoading, refreshSelection, capacity, s
         </ProjectResults>
         <p v-if="catalogFailure === 'changed'" role="alert">{{ t('Структура проектов изменилась. Проверьте обновлённый список и повторите действие, если оно ещё нужно.') }}</p>
         <p v-else-if="catalogFailure" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
-        <FolderDialog :remote-name="folderConflict?.name" @reconcile="reconcileFolder" :api-error="catalogFailure ? t('Не удалось сохранить изменения.') : ''" :open="!!folderDraft" :initial-name="folderDraft?.name" :submitting="catalogSaving"
+        <FolderDialog :api-error="catalogFailure ? t('Не удалось сохранить изменения.') : ''" :open="!!folderDraft" :initial-name="folderDraft?.name" :submitting="catalogSaving"
           @close="folderDraft = null" @submit="folderDraft && writeCatalog({kind:'folder', id:folderDraft.id, name:$event})" />
         <ContextActionMenu :open="!!projectActions.length" :actions="projectActions" :label="t('Действия проекта')"
           :x="projectContext?.x ?? 0" :y="projectContext?.y ?? 0" @close="projectContext = null" @select="selectProjectAction" />

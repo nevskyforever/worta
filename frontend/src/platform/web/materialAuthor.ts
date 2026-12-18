@@ -17,7 +17,7 @@ import type { ReplaySnapshot } from './replayInventory'
 import type { BrowserSyncScope } from './syncDurability'
 import { BrowserPersistenceError } from './persistence'
 
-export type MaterialEdit = { projectId: string; stageId: string | null; cursor: number; eventId: string } & (
+export type MaterialEdit = { editedAt?: string; projectId: string; stageId: string | null; cursor: number; eventId: string } & (
   | { kind: 'document'; title: string; content: PortableDocument['content_json'] }
   | { kind: 'note'; noteId: string; create: boolean; title: string; content: string
       checklist: NoteSyncRecord['checklist']; tags: string[]; pinned: boolean
@@ -133,7 +133,7 @@ async function encodeMaterial(scope: BrowserSyncScope, edit: MaterialEdit, amk: 
     bootstrap_id: bootstrapId, metadata_event_id: metadataId,
     stage_event_ids: stageId === null ? [] : [stageEventId!], event_id: eventId, entity_id: entityId,
     revision, generation: revision, operation: prior ? 'update' : 'create', parents: prior ? [prior.event_id] : [],
-    updated_at: canonicalizeSyncTimestamp(new Date().toISOString()),
+    updated_at: canonicalizeSyncTimestamp(edit.editedAt ?? new Date().toISOString()),
   }
   const base = { version: 1, header, mutation: 'upsert', deleted_at: null } as const
   if (edit.kind === 'note' && edit.remove && !note) stale()

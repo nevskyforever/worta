@@ -79,6 +79,9 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.metadata.uploadOnce).not.toHaveBeenCalled()
     const scope = { account_id: 'local', canonical_user_id: USER, device_id: DEVICE }
     expect(scan.mock.calls).toEqual([[scope, false], [scope, true]])
+    expect(result).toMatchObject({ noteConflictPending: false, gameWork: false })
+    expect(h.metadata.pullOnce).toHaveBeenCalledOnce()
+    expect(h.metadata.ackOnce).toHaveBeenCalledOnce()
     expect(result.stages).toContain('pull_v3')
     expect(result.stages).toContain('ack_v3')
     expect(h.structural.applyOnce).toHaveBeenCalledOnce()
@@ -95,9 +98,20 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.documents.readOnce).not.toHaveBeenCalled()
   })
 
+  it('detects existing note and game conflicts in the same two queue scans on an empty pull', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(['note_conflict', 'game_conflict'])
+    const h = await setup(false, false, false, false, false, true, false, scan)
+    h.metadata.sealOnce.mockResolvedValue(0)
+    h.metadata.pullOnce.mockResolvedValue({ ...PAGE, new_events: 0 })
+    expect(await h.cycle.runOnce('local', DEVICE)).toMatchObject({ noteConflictPending: true, gameWork: true })
+    expect(scan).toHaveBeenCalledTimes(2)
+    expect(h.game.reconcileGame).toHaveBeenCalledOnce()
+  })
+
   it('uses independent queues before and after pull, including on the next retry', async () => {
     const scan = vi.fn().mockResolvedValueOnce(['map']).mockResolvedValueOnce(['document'])
-      .mockResolvedValueOnce([]).mockResolvedValueOnce(['note'])
+      .mockResolvedValueOnce([]) // outbox after applying the first echo
+      .mockResolvedValueOnce([]).mockResolvedValueOnce(['note']).mockResolvedValueOnce([])
     const h = await setup(true, true, true, true, true, true, true, scan)
     await h.cycle.runOnce('local', DEVICE)
     expect(h.metadata.uploadOnce).toHaveBeenCalledOnce()
@@ -111,6 +125,18 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.maps.uploadMaps).toHaveBeenCalledOnce()
     expect(h.documents.readOnce).toHaveBeenCalledOnce()
     expect(h.content.readOnce).toHaveBeenCalledOnce()
+    expect(scan.mock.calls.map(([, incoming]) => incoming)).toEqual([false, true, false, false, true, false])
+  })
+
+  it('detects a newer draft released by an echo even after a short upload page', async () => {
+    const scan = vi.fn().mockResolvedValueOnce(['map']).mockResolvedValueOnce(['map']).mockResolvedValueOnce(['map'])
+    const h = await setup(false, false, false, true, false, false, false, scan)
+    h.metadata.sealOnce.mockResolvedValue(0)
+    h.maps.uploadMaps.mockResolvedValueOnce(1)
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result).toMatchObject({ uploads: { upload_maps: 1 }, uploadPending: true, hasRemainingWork: true })
+    expect(scan.mock.invocationCallOrder[2]).toBeGreaterThan(h.maps.readOnce.mock.invocationCallOrder[0]!)
+    expect(h.metadata.ackOnce).toHaveBeenCalledOnce()
   })
 
   it('does not acknowledge an unreadable inbox as empty', async () => {

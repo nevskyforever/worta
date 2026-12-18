@@ -1,4 +1,4 @@
-import { afterProjectWrite, announceLocalNoteWrite } from '@/services/localNoteWrites'
+import { afterProjectWrite, announceLocalNoteWrite, announceProgressWrite } from '@/services/localNoteWrites'
 import { diagnostics } from '@/diagnostics/service'
 import { apiRequest } from './client'
 import { currentPlatform } from '@/platform/runtime'
@@ -57,9 +57,10 @@ export const documentsApi: DocumentRepository = {
     ? nativeInvoke<ProjectDocument>('accept_document_external', { command: { ...nativeScope(scope), content, sourceHash, ...(expectedHeads===undefined?{}:{expectedHeads}) } }).then(afterProjectWrite(scope.projectId))
     : apiRequest<ProjectDocument>(path(scope, '/accept-word'), { method: 'PUT', body: { content, source_hash: sourceHash } }),
   recordProgress: (scope: DocumentScope, content?: TiptapDocument, expectedHeads?: unknown) => currentPlatform() === 'tauri'
-    ? nativeInvoke<DocumentProgressResult>('record_document_progress', { command: { ...nativeScope(scope), ...(content ? { content } : {}), ...(expectedHeads===undefined?{}:{expectedHeads}) } }).then(result => {
+    ? nativeInvoke<DocumentProgressResult>('record_document_progress', { command: { ...nativeScope(scope), ...(content ? { content } : {}), ...(expectedHeads===undefined?{}:{expectedHeads}) } }).then(async result => {
       // Saving a new document can leave the symbol count unchanged.
-      if (content || result.changed) announceLocalNoteWrite(scope.projectId)
+      if (result.changed) await announceProgressWrite(!result.progress?.game)
+      else if (content) announceLocalNoteWrite(scope.projectId)
       return result
     })
     : apiRequest<DocumentProgressResult>(path(scope, '/progress'), {

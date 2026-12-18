@@ -109,7 +109,9 @@ watch(isStandaloneRoute, (standalone) => {
   } else if (bootstrapState.value === 'loading') {
     void bootstrapApplication()
   }
-  if (!standalone && currentPlatform() === 'tauri') cloudSession.initialize()
+  // Resource windows write to SQLite and notify the main window via Tauri.
+  // Only the main window may restore the session and drain the shared outbox.
+  if (!standalone && !workspaceWindow && currentPlatform() === 'tauri') cloudSession.initialize()
 }, { immediate: true })
 function sendPreferences() {
   void cloudSession.syncPreferences()

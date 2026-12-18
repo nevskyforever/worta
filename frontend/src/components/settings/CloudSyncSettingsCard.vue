@@ -10,7 +10,6 @@ import { cloudOutline, lockClosedOutline, syncOutline, warningOutline } from 'io
 
 import { MetadataImportContinuationError } from '@/cloud/projectMetadataMigrationRuntime'
 import FriendlyStatus from './FriendlyStatus.vue'
-import GameAuthorityPanel from './GameAuthorityPanel.vue'
 
 import { encodeBase64Url } from '@/api/base64url'
 import {
@@ -25,16 +24,12 @@ const t = locale.translate
 const remember = ref(true)
 const trustDevice = ref(false)
 const running = computed(() => cloud.syncingAll || cloud.status === 'syncing')
-const visibleBlockers = computed(() => {
-  const codes = new Set(cloud.blockedEventCodes)
-  if (!running.value && !cloud.busy && cloud.authenticated && cloud.hasProvisionedKey) {
-    for (const owner of cloud.gameAuthority?.owners ?? []) {
-      if (owner.state === 'conflict') codes.delete(owner.blocker || 'game_noncommutative_conflict')
-      if (owner.state === 'blocked' && owner.blocker) codes.delete(owner.blocker)
-    }
-  }
-  return [...codes]
-})
+// Show one outcome for the exchange. Resource names and reasons belong in
+// the diagnostic journal, including while a retry is already in progress.
+const pendingSync = computed(() => cloud.authenticated && cloud.hasProvisionedKey
+  && !['key_locked', 'provisioning', 'logged_out'].includes(cloud.status)
+  && (cloud.incompleteSync || cloud.blockedEvents.length > 0
+    || ['remaining_work', 'retryable_error', 'blocked'].includes(cloud.status)))
 const accountUsername = ref('')
 const accountPassword = ref('')
 const encryptionPassword = ref('')
@@ -47,27 +42,6 @@ const importProjectName = ref('')
 
 const recoveryKeyText = computed(() => recoveryKey.value === null ? '' : encodeBase64Url(recoveryKey.value))
 const hasPendingOnboarding = computed(() => recoveryKey.value !== null)
-
-function projectStatuses(id: string, remote: boolean) {
-  const statuses = new Set<string>()
-  function collect(view: { owners: {state: string; blocker: string | null}[]; blocker?: string | null } | undefined, code: string) {
-    if (view?.blocker) statuses.add(view.blocker)
-    for (const owner of view?.owners ?? []) {
-      if (owner.state === 'conflict') statuses.add(owner.blocker || code)
-      else if (owner.state === 'blocked') statuses.add(owner.blocker || 'blocked')
-    }
-  }
-  collect(cloud.progressAuthority[id], 'progress_histories_diverged')
-  if (!remote) {
-    if (cloud.structuralAuthority[id]?.entities?.some(e => e.conflict && e.tips.length)) statuses.add('structural_conflict')
-    const state = cloud.metadataAuthority[id]?.state
-    if (state === 'genesis_conflict' || state === 'metadata_conflict') statuses.add('metadata_conflict')
-    if (state === 'local_differs_from_authenticated') statuses.add(state)
-    collect(cloud.mapAuthority[id], 'map_conflict_requires_resolution')
-    collect(cloud.documentAuthority[id], 'document_conflict')
-  }
-  return [...statuses]
-}
 
 function clearRecoveryKey(): void {
   recoveryKey.value?.fill(0)
@@ -239,8 +213,11 @@ onBeforeUnmount(() => {
     <div class="cloud-sync-card__status" :data-status="cloud.status" role="status">
       <IonIcon :icon="cloud.status === 'key_locked' ? lockClosedOutline : cloudOutline" aria-hidden="true" />
       <CloudSyncProgress v-if="running" />
-      <strong v-else-if="cloud.incompleteSync && cloud.failedPhase && cloud.status === 'retryable_error'" class="cloud-sync-card__error" role="alert">
-        {{ t(cloud.failedPhase) }} · {{ t('Не удалось завершить действие') }}
+      <strong v-else-if="pendingSync" class="cloud-sync-card__warning">
+        {{ t('Часть изменений ещё не синхронизирована.') }}
+      </strong>
+      <strong v-else-if="cloud.preferenceState === 'error'" class="cloud-sync-card__warning">
+        {{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}
       </strong>
       <strong v-else-if="cloud.status === 'completed'">{{ t('Обмен изменениями завершён') }}</strong>
       <FriendlyStatus simple v-else domain="session" :code="cloud.status" subsystem="sync" />
@@ -250,8 +227,8 @@ onBeforeUnmount(() => {
       {{ t('Подключён аккаунт') }}: <strong>{{ cloud.username }}</strong>
     </p>
     <AdminPanelButton v-if="cloud.authenticated && cloud.canAdminister" />
-    <p v-if="cloud.errorMessage && !(cloud.failedPhase && cloud.status === 'retryable_error')" class="cloud-sync-card__error" role="alert">{{ t(cloud.errorMessage) }}</p>
-    <p v-if="localError" class="cloud-sync-card__error" role="alert">{{ localError }}</p>
+    <p v-if="!running && !pendingSync && cloud.errorMessage" class="cloud-sync-card__error" role="alert">{{ t(cloud.errorMessage) }}</p>
+    <p v-if="!running && localError" class="cloud-sync-card__error" role="alert">{{ localError }}</p>
 
     <form v-if="cloud.status === 'logged_out'" class="cloud-sync-card__form" @submit.prevent="signIn">
       <label>
@@ -312,19 +289,15 @@ onBeforeUnmount(() => {
     </form>
 
     <template v-else-if="cloud.authenticated && cloud.hasProvisionedKey">
-      <div v-if="cloud.preferenceState === 'error'" class="cloud-sync-card__actions" role="alert">
-        <p>{{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}</p>
-      </div>
       <CloudAccountActions hide-refresh :busy="cloud.busy || cloud.syncingAll" @refresh="refreshProjects" @lock="lock" @logout="logout">
         <button v-if="!running" class="nf-button" type="button" :disabled="cloud.busy" @click="retry">
           <IonIcon :icon="syncOutline" aria-hidden="true" />
           {{ t('Синхронизировать') }}
         </button>
-        <IonSpinner v-else-if="cloud.syncingAll || cloud.status === 'syncing'" name="crescent" :aria-label="t('Синхронизация')" />
       </CloudAccountActions>
 
       <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects" :capacity="cloud.projectCapacity"
-        :error="localError || (cloud.errorMessage && t(cloud.errorMessage))"
+        :error="running ? null : localError || (!pendingSync && cloud.errorMessage ? t(cloud.errorMessage) : null)"
         @open="!cloud.busy && !cloud.registryRequests && cloud.status !== 'syncing' && refreshProjects()" @import="requestImport" @close="clearProjectConfirmations"
         :empty-message="t('Локальных и облачных проектов для подключения пока нет.')" v-slot="{ project }">
           <FriendlyStatus simple domain="project" :code="project.status" subsystem="projects" />
@@ -350,25 +323,12 @@ onBeforeUnmount(() => {
           <div v-else-if="['registering', 'preparing_initial_notes', 'uploading_initial_notes', 'completing_registration', 'pulling_remote_notes', 'remaining_work'].includes(project.status)" class="cloud-sync-card__actions">
             <button class="nf-button" type="button" :disabled="cloud.busy" @click="resumeProject(project.projectId)">{{ t('Безопасно продолжить') }}</button>
           </div>
-          <template v-if="!running && project.status !== 'paused' && project.status !== 'local_only'">
-            <FriendlyStatus v-for="code in projectStatuses(project.projectId, project.origin === 'remote')"
-              :key="code" simple :code="code" subsystem="sync" />
-          </template>
       </CloudProjectList>
-      <template v-if="!running && !cloud.busy">
-        <FriendlyStatus v-if="cloud.catalogAuthority?.entities?.some(e => e.conflict && e.tips.length)"
-          simple code="catalog_conflict" subsystem="sync" />
-        <GameAuthorityPanel v-if="cloud.gameAuthority?.owners.some(o => o.state === 'conflict' || o.state === 'blocked')" status-only />
-      </template>
     </template>
     <div v-else-if="cloud.authenticated" class="cloud-sync-card__actions">
       <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
     </div>
 
-    <ul v-if="visibleBlockers.length" class="cloud-sync-card__blockers" aria-live="polite">
-      <li v-for="blocker in visibleBlockers" :key="blocker"><FriendlyStatus simple :code="blocker" subsystem="sync" /></li>
-    </ul>
-    <p v-if="cloud.blockedEvents.length" class="cloud-sync-card__warning">{{ t('Часть изменений ещё не синхронизирована.') }}</p>
   </section>
 </template>
 
@@ -387,5 +347,4 @@ onBeforeUnmount(() => {
 .cloud-sync-card__actions { display: flex; flex-wrap: wrap; gap: var(--nf-space-2); align-items: center; }
 .cloud-sync-card__error { margin: 0; color: var(--nf-color-danger, #b42318); }
 .cloud-project__available { color: var(--nf-color-text-muted); }
-.cloud-sync-card__blockers { margin: 0; padding-left: 1.25rem; color: var(--nf-color-danger, #b42318); }
 </style>

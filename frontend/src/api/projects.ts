@@ -1,4 +1,4 @@
-import { afterAccountWrite, afterProjectWrite } from '@/services/localNoteWrites'
+import { afterAccountWrite, afterProgressWrite, afterProjectWrite } from '@/services/localNoteWrites'
 import { requireDesktopRuntime } from '@/platform/runtime'
 import { diagnostics } from '@/diagnostics/service'
 import { apiRequest } from './client'
@@ -218,7 +218,7 @@ export const projectsApi = {
   },
 
   complete(projectId: string): Promise<Project> {
-    if (desktopRuntime()) return invoke<Project>('complete_project', { command: { projectId } }).then(afterProjectWrite(projectId))
+    if (desktopRuntime()) return invoke<Project>('complete_project', { command: { projectId } }).then(afterProgressWrite)
     return apiRequest<Project>(`${projectPath(projectId)}/complete`, { method: 'POST' })
   },
 
@@ -252,7 +252,7 @@ export const projectsApi = {
   },
 
   completeStage(projectId: string, stageId: string): Promise<Project> {
-    if (desktopRuntime()) return invoke<Project>('complete_stage', { command: { projectId, stageId } }).then(afterProjectWrite(projectId))
+    if (desktopRuntime()) return invoke<Project>('complete_stage', { command: { projectId, stageId } }).then(afterProgressWrite)
     return apiRequest<Project>(`${stagePath(projectId, stageId)}/complete`, { method: 'POST' })
   },
 
@@ -260,7 +260,7 @@ export const projectsApi = {
     if (desktopRuntime()) {
       return invoke<ProgressResult>(payload.stage_id ? 'add_stage_progress' : 'add_project_progress', { command: {
         projectId, ...(payload.stage_id ? { stageId: payload.stage_id } : {}), newTotal: payload.new_total, ...(payload.expected_heads===undefined?{}:{expectedHeads:payload.expected_heads}),
-      } }).then(afterProjectWrite(projectId))
+      } }).then(afterProgressWrite)
     }
     return apiRequest<ProgressResult>(`${projectPath(projectId)}/progress`, {
       method: 'POST',

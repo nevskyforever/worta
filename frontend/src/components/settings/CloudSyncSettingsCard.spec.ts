@@ -102,7 +102,7 @@ describe('CloudSyncSettingsCard', () => {
     wrapper.unmount()
   })
 
-  it('keeps one sync command after a failed notification load and shows only real decisions', async () => {
+  it('summarizes incomplete work once and keeps details out of the active exchange', async () => {
     const pinia = createPinia(); setActivePinia(pinia)
     configureCloudSessionRuntimeFactoryForTests(runtime)
     const cloud = useCloudSessionStore(); cloud.initialize()
@@ -117,7 +117,7 @@ describe('CloudSyncSettingsCard', () => {
     const wrapper = mount(CloudSyncSettingsCard, {
       global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
     })
-    expect(wrapper.get('[role="status"]').text()).toContain('Уведомления')
+    expect(wrapper.get('[role="status"]').text()).toBe('Часть изменений ещё не синхронизирована.')
     expect(wrapper.text()).not.toContain('duplicate')
     expect(wrapper.findAll('button').filter(b => b.text() === 'Синхронизировать')).toHaveLength(1)
     expect(wrapper.find('details').exists()).toBe(false)
@@ -128,27 +128,26 @@ describe('CloudSyncSettingsCard', () => {
     cloud.blockedEventCodes = ['game_noncommutative_conflict', 'document_unsupported_extension', 'document_unsupported_extension']
     cloud.blockedEvents = ['game', 'doc1', 'doc2']
     await flushPromises()
-    expect(wrapper.text().match(/Игровой прогресс ожидает синхронизации/g)).toHaveLength(1)
-    expect(wrapper.findAll('.cloud-sync-card__blockers li')).toHaveLength(1)
+    expect(wrapper.text().match(/Часть изменений ещё не синхронизирована/g)).toHaveLength(1)
+    expect(wrapper.text()).not.toMatch(/Уведомления|Игровой прогресс|Выберите историю|выбранную историю|Технические сведения/)
+    expect(wrapper.find('select, .cloud-sync-card__blockers').exists()).toBe(false)
+    cloud.syncingAll = true
+    await flushPromises()
+    expect(wrapper.findAll('progress')).toHaveLength(1)
+    expect(wrapper.text()).not.toMatch(/не синхронизирована|не удалось|ошибк|прогресс|уведомления|выберите историю/i)
+    cloud.syncingAll = false
     cloud.blockedEventCodes = []
     cloud.blockedEvents = []
-    expect(wrapper.text()).not.toMatch(/Оставить выбранную историю|Выберите историю/)
-    expect(wrapper.find('.game-authority select, .game-authority button').exists()).toBe(false)
-    expect(wrapper.text()).not.toMatch(/Загрузить настройки сервера|Использовать настройки этого устройства/)
+    cloud.incompleteSync = false
+    cloud.errorMessage = null
+    cloud.status = 'completed'
+    await flushPromises()
     expect(wrapper.text()).toContain('Локальные изменения сохранены.')
-    expect(wrapper.text()).not.toMatch(/Проверить|Опубликовать|Восстановить|Технические сведения/)
-    cloud.gameAuthority!.owners[0]!.state = 'blocked'
-    cloud.gameAuthority!.owners[0]!.blocker = 'game_unsupported_local_mutation'
-    await flushPromises()
-    expect(wrapper.text()).toContain('Не удалось подтвердить отправку в облако.')
-    cloud.gameAuthority!.owners[0]!.state = 'active'
-    cloud.gameAuthority!.owners[0]!.blocker = null
-    await flushPromises()
-    expect(wrapper.find('.game-authority').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Обмен изменениями завершён')
     wrapper.unmount()
   })
 
-  it('keeps sync available and shows pending progress, map and document checks without version selectors', async () => {
+  it('keeps project controls available without per-resource conflict notices or version selectors', async () => {
     const pinia = createPinia(); setActivePinia(pinia)
     configureCloudSessionRuntimeFactoryForTests(runtime)
     const cloud = useCloudSessionStore(); cloud.initialize()
@@ -169,14 +168,12 @@ describe('CloudSyncSettingsCard', () => {
     await wrapper.get('[data-testid=choose-sync-projects]').trigger('click')
     expect(wrapper.get('details').text()).not.toContain('Использовать эту версию')
     expect(wrapper.text()).not.toContain('Сохранены разные версии заметки')
-    for (const title of ['Синхронизация истории прогресса','Синхронизация карт','Синхронизация документов'])
-      expect(wrapper.get('details').text()).toContain(title)
-    expect(wrapper.get('details').text().match(/автоматически применит самую свежую версию/g)).toHaveLength(3)
+    expect(wrapper.get('details').text()).not.toMatch(/Синхронизация истории прогресса|Синхронизация карт|Синхронизация документов|автоматически применит/)
     expect(wrapper.get('details').find('select').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/Выберите историю|выберите версию|выберите результат/i)
     cloud.documentAuthority[PROJECT] = {owners:[{...owner, state:'blocked', blocker:'document_unsupported_extension'}]}
     await flushPromises()
-    expect(wrapper.get('details').text()).toContain('Документ пока нельзя безопасно синхронизировать')
+    expect(wrapper.get('details').text()).not.toContain('Документ пока нельзя безопасно синхронизировать')
     wrapper.unmount()
   })
 
@@ -219,15 +216,19 @@ describe('CloudSyncSettingsCard', () => {
     await wrapper.get('[data-testid=choose-sync-projects]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid=sync-capacity]').text()).toContain('2 из 2')
+    const exchange = vi.spyOn(cloud, 'syncAll').mockResolvedValue()
     const toggle = () => wrapper.get<HTMLInputElement>('[data-testid=project-sync-toggle]')
     await toggle().trigger('click'); await flushPromises()
     expect(instance.preflightLocalProject).toHaveBeenCalledWith(PROJECT)
     expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Подтвердить первоначальное подключение')
+    expect(wrapper.text()).toContain('тексты, заметки и прогресс')
+    expect(exchange).not.toHaveBeenCalled()
 
     const confirm = wrapper.findAll('button').find(button => button.text().includes('Подтвердить первоначальное подключение'))
     await confirm!.trigger('click'); await flushPromises()
     expect(instance.bootstrapLocalProject).toHaveBeenCalledTimes(1)
+    expect(exchange).toHaveBeenCalledOnce()
     expect(wrapper.get('[data-testid=sync-capacity]').text()).toContain('1 из 2')
     expect(toggle().element.checked).toBe(true)
     vi.mocked(instance.setProjectPaused).mockResolvedValueOnce({
@@ -235,9 +236,11 @@ describe('CloudSyncSettingsCard', () => {
     }).mockResolvedValueOnce(readyRegistry)
     await toggle().trigger('click'); await flushPromises()
     expect(instance.setProjectPaused).toHaveBeenCalledWith(PROJECT,true)
+    expect(exchange).toHaveBeenCalledOnce()
     expect(toggle().element.checked).toBe(false)
     await toggle().trigger('click'); await flushPromises()
     expect(instance.setProjectPaused).toHaveBeenCalledWith(PROJECT,false)
+    expect(exchange).toHaveBeenCalledTimes(2)
     expect(toggle().element.checked).toBe(true)
     expect(wrapper.text()).toContain('Обмен изменениями завершён')
     expect(wrapper.text()).toContain('Пауза действует только на выбранный проект')
@@ -289,7 +292,7 @@ describe('CloudSyncSettingsCard', () => {
   })
 })
 
-it('shows only project and phase during sync, and sends remember consent', async () => {
+it('shows only overall progress during sync, and sends remember consent', async () => {
   const pinia = createPinia(); setActivePinia(pinia)
   const instance = runtime()
   configureCloudSessionRuntimeFactoryForTests(() => instance)
@@ -314,12 +317,12 @@ it('shows only project and phase during sync, and sends remember consent', async
   cloud.syncProgress = { projectName:'Роман', project:1, count:3, phase:'Карты', step:5, total:25 }
   await flushPromises()
   const progress = wrapper.get('[data-testid="sync-progress"]')
-  expect(progress.text()).toContain('Роман')
-  expect(progress.text()).toContain('Карты')
-  expect(progress.text()).not.toContain('Цикл')
+  expect(progress.text()).toContain('Синхронизация выполняется')
+  expect(progress.text()).toMatch(/20\s*%/)
+  expect(progress.text()).not.toMatch(/Роман|Карты|Цикл/)
   expect((progress.get('progress').element as HTMLProgressElement).value).toBe(5)
   cloud.syncProgress = { ...cloud.syncProgress, project:0, phase:'Уведомления' }
   await flushPromises()
-  expect(progress.text()).toBe('Уведомления')
+  expect(progress.text()).not.toContain('Уведомления')
   wrapper.unmount()
 })

@@ -2,8 +2,6 @@
 import { readEditorViewState, writeEditorViewState } from '@/components/documents/editorViewState'
 import { documentViewsKey } from './documentViewState'
 import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import type { PortableDocument } from '@/cloud/documentCodec'
-import CloudDocumentPreview from './CloudDocumentPreview.vue'
 import DocumentEditorFrame from '@/components/documents/DocumentEditorFrame.vue'
 import { useLocaleStore } from '@/stores/locale'
 import { documentGoal } from '@/components/documents/documentGoal'
@@ -16,8 +14,6 @@ import type { TiptapDocument } from '@/types/documents'
 
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
 const props = defineProps<{
-  remote?: PortableDocument
-  acceptHead?: (keepDraft: boolean) => boolean
   accountId?: string
   initial: Extract<MaterialEdit, { kind: 'document' }>
   title: string
@@ -80,43 +76,46 @@ const changed = ref(false)
 const saved = ref(false)
 let timer: number | undefined
 let revision = 0
+let editedAt: string
 let disposed = false
 let pending: { revision: number; edit: MaterialEdit } | undefined
 function update(value: TiptapDocument) {
   content.value = value
   revision++
+  editedAt = new Date().toISOString()
   saved.value = false
   changed.value = true
   emit('dirty', true)
   window.clearTimeout(timer)
   timer = window.setTimeout(() => void flush(), 700)
 }
-async function chooseDocument(keepDraft: boolean) {
-  if (disposed || props.busy || !props.remote || !props.acceptHead?.(keepDraft)) return
-  window.clearTimeout(timer)
-  pending = undefined
-  if (!keepDraft) return
-  await nextTick()
-  if (!disposed) await flush()
-}
 let saving: Promise<boolean> | undefined
 function flush(): Promise<boolean> {
   // A route change can arrive while a debounced save is awaiting confirmation.
   return saving ??= persistRevision().finally(() => { saving = undefined })
 }
-defineExpose({ flush })
+// A rejected preflight never left this tab. The next edit may safely
+// replace that pending attempt. An ambiguous transport failure may not.
+function releaseAttempt(eventId: string) {
+  if (pending?.edit.eventId === eventId) pending = undefined
+}
+defineExpose({ flush, releaseAttempt })
 async function persistRevision(): Promise<boolean> {
-  if (disposed || props.busy || props.remote) return false
+  if (disposed || props.busy) return false
   if (!changed.value) return true
   // Retry the exact event first. Edits made while waiting need the next
   // authenticated cursor and event ID before a navigation can complete.
   while (changed.value) {
     window.clearTimeout(timer)
-    pending ??= { revision, edit: JSON.parse(JSON.stringify({ ...props.initial, content: content.value })) }
+    pending ??= { revision, edit: JSON.parse(JSON.stringify({ ...props.initial, editedAt, content: content.value })) }
     const submitted = pending.revision
     const ok = await props.persist(pending.edit)
     await nextTick()
-    if (!ok || disposed) return false
+    if (disposed) return false
+    if (!ok) {
+      if (!pending && submitted !== revision) continue
+      return false
+    }
     pending = undefined
     if (revision === submitted) break
   }
@@ -161,36 +160,17 @@ onBeforeUnmount(() => {
 
 <template>
   <DocumentEditorFrame @remember-view="rememberView" :stage-id="initial.stageId" :title="title" :project-entity="entity"
-    :processing="busy" :can-record-text="!remote && recordable && hasDocument && Math.abs(units - entity.total) >= 0.009"
+    :processing="busy" :can-record-text="recordable && hasDocument && Math.abs(units - entity.total) >= 0.009"
     :status="busy ? t('Сохраняем…') : failed ? t('Не удалось сохранить изменения.') : recorded ? t('Запись прогресса добавлена.') : saved ? t('Сохранено') : ''"
     :entity-progress-label="progress" :today-goal-completed="todayProgress.completed"
     :today-goal-label="locale.formatNumber(today, digits) + ' ' + locale.formatUnit(entity.unit, today)"
     :today-goal-progress-percent="todayProgress.percent" :zoom="zoom" :typewriter-mode="typewriter"
     @zoom="zoom = Math.min(500, Math.max(70, $event))" @toggle="typewriter = !typewriter"
     @back="back" @record="record" @keydown.ctrl.s.prevent="flush" @keydown.meta.s.prevent="flush">
-    <template #binding>
-      <section v-if="remote" role="alert" class="document-conflict">
-        <strong>{{ t('Есть конфликт изменений') }}</strong>
-        <details>
-          <summary>{{ t('Сохранённая версия') }} — {{ remote.title }}</summary>
-          <CloudDocumentPreview class="document-conflict__preview" :document="remote" />
-        </details>
-        <button type="button" class="nf-button nf-button--secondary" :disabled="busy" @click="chooseDocument(false)">{{ t('Использовать эту версию') }}</button>
-        <button type="button" class="nf-button" :disabled="busy" @click="chooseDocument(true)">{{ t('Оставить версию этого устройства') }}</button>
-      </section>
-    </template>
     <template #actions>
-      <button v-if="failed && changed && !remote" class="nf-button" type="button" @click="flush">{{ t('Повторить') }}</button>
+      <button v-if="failed && changed" class="nf-button" type="button" @click="flush">{{ t('Повторить') }}</button>
     </template>
     <NFDocumentEditor ref="editor" cloud :language="locale.language" class="document-editor-view__custom-editor" :initial-content="content"
       :translate="t" :zoom="zoom" :typewriter-mode="typewriter" @update="update" />
   </DocumentEditorFrame>
 </template>
-
-<style scoped>
-.document-conflict { padding: var(--nf-space-3); border: 1px solid var(--nf-color-primary); border-radius: var(--nf-radius-sm); overflow-wrap: anywhere; }
-.document-conflict details { margin-block: var(--nf-space-2); }
-.document-conflict summary { cursor: pointer; }
-.document-conflict__preview { max-height: 25dvh; overflow: auto; }
-.document-conflict button { margin: var(--nf-space-1); }
-</style>

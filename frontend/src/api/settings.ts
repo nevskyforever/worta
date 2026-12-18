@@ -1,6 +1,7 @@
 import { apiRequest } from './client'
 import { currentPlatform } from '@/platform/runtime'
 import { SQLiteSettingsRepository } from '@/infrastructure/sqlite/settingsRepository'
+import { announcePreferencesWrite } from '@/services/localNoteWrites'
 import type { SettingsResponse, SettingsValues } from '@/types/content'
 
 const sqliteSettings = new SQLiteSettingsRepository()
@@ -39,7 +40,7 @@ export const settingsApi = {
   update(values: SettingsValues): Promise<SettingsResponse> {
     if (currentPlatform() === 'tauri') {
       return sqliteSettings.setAll(values).then(() => {
-        window.dispatchEvent(new Event('worta-settings-saved'))
+        announcePreferencesWrite()
         return settingsApi.get()
       })
     }

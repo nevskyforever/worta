@@ -7,6 +7,7 @@ import { settingsApi } from '@/api/settings'
 import { useLocaleStore } from '@/stores/locale'
 import { useMotionStore } from '@/stores/motion'
 import { useNotificationsStore } from '@/stores/notifications'
+import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useThemeStore } from '@/stores/theme'
 import * as e2eLegalGate from '@/platform/e2eLegalGate'
 import * as runtime from '@/platform/runtime'
@@ -43,8 +44,7 @@ function settingsResponse(
   }
 }
 
-function mountApp() {
-  const pinia = createPinia()
+function mountApp(pinia = createPinia()) {
   setActivePinia(pinia)
   return {
     pinia,
@@ -155,19 +155,36 @@ describe('App bootstrap', () => {
     expect(wrapper.find('[data-testid="app-shell"]').exists()).toBe(true)
   })
 
-  it('renders a resource workspace without the application shell in a workspace window', async () => {
+  it('initializes the desktop cloud session in the main window', async () => {
+    const platform = vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
+    const pinia = createPinia()
+    const initialize = vi.spyOn(useCloudSessionStore(pinia), 'initialize').mockImplementation(() => {})
+    vi.mocked(settingsApi.get).mockResolvedValue(settingsResponse({ language: 'ru', user_agreement: true }))
+    const { wrapper } = mountApp(pinia)
+    await flushPromises()
+    expect(initialize).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    platform.mockRestore()
+  })
+
+  it('renders a resource workspace without the shell or a second cloud session', async () => {
+    const platform = vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
+    const pinia = createPinia()
+    const initialize = vi.spyOn(useCloudSessionStore(pinia), 'initialize').mockImplementation(() => {})
     window.history.replaceState({}, '', '/maps/project-id?workspace_window=1')
     vi.mocked(settingsApi.get).mockResolvedValue(
       settingsResponse({ language: 'ru', frontend_theme: 'system', user_agreement: true }),
     )
 
-    const { wrapper } = mountApp()
+    const { wrapper } = mountApp(pinia)
     await flushPromises()
 
+    expect(initialize).not.toHaveBeenCalled()
     expect(wrapper.find('.workspace-window').exists()).toBe(true)
     expect(wrapper.find('[data-testid="router-outlet"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="app-shell"]').exists()).toBe(false)
     wrapper.unmount()
+    platform.mockRestore()
     window.history.replaceState({}, '', '/')
   })
 })

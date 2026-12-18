@@ -4,12 +4,14 @@ import { frameContentNote, type ContentNoteEvent } from '@/cloud/contentNoteCode
 import { encryptObjectBytes } from '@/crypto'
 import { encodeNoteSyncResolutionV2 } from '@/cloud/noteSyncResolutionV2Codec'
 import { encodeNoteSyncPlaintext } from '@/cloud/noteSyncCodec'
+import { BrowserCloudAccountSession } from './cloudAccountSession'
+import { sealWebMaterial } from './materialAuthor'
 import { sealWebStage } from './webStructure'
 import { sealStructuralEvent } from '@/cloud/stageCodec'
 import { encodeBase64Url } from '@/api/base64url'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
-import { encryptedSyncV3Api, type V3PullItem } from '@/api/encryptedSyncV3'
+import { encryptedSyncV3Api, type V3MetadataPushItem, type V3PullItem } from '@/api/encryptedSyncV3'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { ApiError } from '@/api/client'
 import { generateAccountMasterKey, type AccountMasterKey } from '@/crypto'
@@ -459,3 +461,63 @@ it('replays a Desktop deletion competing with a Web edit and exposes only the se
     ready: false, writerAuthorized: false, declarationAllowed: false,
     materials: { notes: [], heads: [{ event_id: resolved, revision: 3 }] } })
 })
+
+it.each(['ordinary', 'changed before save', 'changed during upload'])(
+  'bounds Web save requests for a single page of authenticated history (%s)', async mode => {
+    const session = new BrowserCloudAccountSession({auth})
+    const signal = new AbortController().signal
+    const scope = { accountId:'local', canonicalUserId:base.header.account_id, deviceId:base.header.device_id }
+    Object.assign(session, {
+      unlockedSync: () => ({ scope, signal, check: () => signal.throwIfAborted(),
+        lease: { use: (fn: (value: AccountMasterKey) => unknown) => fn(amk) },
+        request: (send: (token: string) => Promise<unknown>) => send('test') }),
+      readCloudProject: () => read('recovery'),
+    })
+    const registry = vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({
+      current_cursor: high, projects:[{project_id: 'project', bootstrap_id:base.header.bootstrap_id,
+        origin_device_id:scope.deviceId, state:'active', initial_event_count:1, initial_max_server_sequence:1}],
+    }))
+    const history = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+      protocol_version:3, encrypted_sync_version:3, next_cursor:high, has_more:false,
+      items:rows.map(({event, object}) => ({event, object:{...object,
+        nonce:encodeBase64Url(object.nonce), ciphertext:encodeBase64Url(object.ciphertext)}})),
+    }))
+    function commit({event, object}: V3MetadataPushItem) {
+      rows.push({event:{...event, device_id:scope.deviceId, server_sequence:++high}, object:structuredClone(object)})
+    }
+    const edit = { kind:'note' as const, projectId:'project', stageId:null, create:true, cursor:1,
+      eventId:crypto.randomUUID(), noteId:crypto.randomUUID(), title:'First', content:'', tags:[], pinned:false, checklist:[] }
+    commit((await sealWebMaterial(scope, await read('recovery'), edit, amk)).item)
+    const baseline = await read('recovery')
+    const draft = { ...edit, create:false, cursor:baseline.cursor, eventId:crypto.randomUUID(),
+      content:'New text', editedAt:'2026-12-17T17:02:00.000000Z' }
+    const remote = (await sealWebMaterial(scope, baseline, {...draft, eventId:crypto.randomUUID(),
+      content:'Earlier text', editedAt:'2026-12-17T17:01:00.000000Z'}, amk)).item
+    if (mode === 'changed before save') commit(remote)
+    const gate = vi.spyOn(encryptedSyncV3Api, 'materialCapabilities').mockResolvedValue({
+      stage:true, note:true, document:true, map:true,
+    })
+    const upload = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, __, items, pin) => {
+      if (mode === 'changed during upload' && high === baseline.cursor) {
+        commit(remote)
+        throw new ApiError(409, 'workspace_snapshot_changed', '')
+      }
+      expect(pin.cursor).toBe(high)
+      commit(items[0]!)
+      return { protocol_version:3, encrypted_sync_version:3, results:[], current_cursor:high }
+    })
+    vi.clearAllMocks()
+    const result = await session.saveWebMaterial(draft, signal, [], baseline)
+    expect(result.materials!.notes[0]?.content).toBe('New text')
+    // A competing edit already visible at preflight is handled entirely in
+    // memory. Only a rejected upload requires a second attempt.
+    const attempts = mode === 'changed during upload' ? 2 : 1
+    const reads = attempts + 1
+    expect(upload).toHaveBeenCalledTimes(attempts)
+    expect(gate).toHaveBeenCalledTimes(attempts)
+    expect(history).toHaveBeenCalledTimes(reads)
+    expect(registry).toHaveBeenCalledTimes(2 * reads)
+    expect(encryptedSyncV2Api.capabilities).toHaveBeenCalledTimes(2 * reads)
+    expect(encryptedSyncV3Api.pull).not.toHaveBeenCalled()
+  },
+)

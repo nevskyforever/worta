@@ -787,6 +787,14 @@ mod tests {
             "conflict"
         );
         assert_eq!(ack(p.connection_mut_for_test()), 11);
+        let open_conflict = |db: &rusqlite::Connection, account: &str| {
+            crate::sync_work::families(db, account, true)
+                .unwrap()
+                .iter()
+                .any(|family| family == "note_conflict")
+        };
+        assert!(open_conflict(p.connection(), "a"));
+        assert!(!open_conflict(p.connection(), "another"));
         let group: String = p
             .connection()
             .query_row(
@@ -807,6 +815,7 @@ mod tests {
             "already_applied"
         );
         assert_eq!(ack(p.connection_mut_for_test()), 12);
+        assert!(!open_conflict(p.connection(), "a"));
         let mut d = b.clone();
         d["event"]["header"]["event_id"] = json!(id(823));
         d["event"]["header"]["parent_event_id"] = json!(id(822));

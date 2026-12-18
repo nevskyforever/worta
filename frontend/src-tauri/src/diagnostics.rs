@@ -76,6 +76,8 @@ const EVENT_CODES: &[&str] = &[
     "ack_result",
 ];
 const SAFE_CODES: &[&str] = &[
+    "v3_scan_outbox",
+    "v3_scan_inbox",
     "v3_preflight",
     "v3_register_device",
     "v3_declare_note_readers",

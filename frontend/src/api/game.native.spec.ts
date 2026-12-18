@@ -25,6 +25,31 @@ describe('native Game repository adapter', () => {
     })
   })
 
+  it.each([
+    ['game_start_writing_session', () => gameApi.startWritingSession({
+      duration_minutes: 25, target_symbols: 200, intention: 'Продолжить черновик', mode: 'flow',
+    }), { durationMinutes: 25, targetSymbols: 200, intention: 'Продолжить черновик', mode: 'flow' }],
+    ['game_apply_streak_freeze', () => gameApi.applyStreakFreeze('project', 'p'), { target: 'project', projectId: 'p' }],
+    ['game_select_daily_challenge', () => gameApi.selectDailyChallenge('x'), { optionId: 'x' }],
+    ['game_start_weekly_challenge', () => gameApi.startWeeklyChallenge('x'), { challengeId: 'x' }],
+    ['game_activate_inspiration_ability', () => gameApi.activateInspirationAbility('x'), { abilityId: 'x' }],
+    ['game_resolve_creative_event', () => gameApi.resolveCreativeEvent('safe'), { choice: 'safe' }],
+    ['game_select_specialization', () => gameApi.selectSpecialization('x'), { specializationId: 'x' }],
+    ['game_increase_skill', () => gameApi.increaseSkill('x', 2), { skillId: 'x', points: 2 }],
+    ['game_start_quest', () => gameApi.startQuest('x'), { questId: 'x' }],
+    ['game_abandon_quest', () => gameApi.abandonQuest('x'), { questId: 'x' }],
+    ['game_create_custom_award', () => gameApi.createCustomAward('Tea', 7, true), { name: 'Tea', price: 7, applyInflation: true }],
+    ['game_update_custom_award', () => gameApi.updateCustomAward('a', { price: 8 }), { awardId: 'a', price: 8 }],
+    ['game_delete_custom_award', () => gameApi.deleteCustomAward('a'), { awardId: 'a' }],
+    ['game_buy_custom_award', () => gameApi.buyCustomAward('a'), { awardId: 'a', count: 1 }],
+    ['game_sell_custom_award', () => gameApi.sellCustomAward('a'), { awardId: 'a', count: 1 }],
+    ['game_use_custom_award', () => gameApi.useCustomAward('a'), { awardId: 'a', count: 1 }],
+    ['mark_game_notification_read', () => gameApi.markNotificationRead('n'), { notificationId: 'n' }],
+  ] as const)('passes %s through its typed native payload', async (name, execute, payload) => {
+    await execute()
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(name, { payload })
+  })
+
   it('reads and mutates Game through typed Tauri commands without HTTP', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
 

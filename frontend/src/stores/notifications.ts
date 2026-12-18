@@ -1,4 +1,4 @@
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import type { GameNotifications } from '@/types/game'
@@ -33,6 +33,7 @@ function normalizedDuration(value: unknown): number {
 
 export const useNotificationsStore = defineStore('notifications', () => {
   const notifications = ref<AppNotification[]>([])
+  const activeSync = computed(() => notifications.value.find(item => item.syncPhase && item.syncPhase !== 'finished'))
   const gameHistory = ref<GameNotifications>(emptyGameHistory())
   const durationSeconds = ref(DEFAULT_DURATION_SECONDS)
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -51,6 +52,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
   }
 
   function dismiss(id: string): void {
+    if (activeSync.value?.id === id) return
     const timer = timers.get(id)
     if (timer !== undefined) {
       clearTimeout(timer)
@@ -65,7 +67,8 @@ export const useNotificationsStore = defineStore('notifications', () => {
     if (oldest) dismiss(oldest.id)
   }
 
-  function beginSync(): AppNotification {
+  function beginSync(): AppNotification | null {
+    if (activeSync.value) return null
     const previous = notifications.value.find(item => item.syncPhase)
     if (previous) dismiss(previous.id)
     makeRoom()
@@ -117,6 +120,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
 
   return {
     notifications,
+    activeSync,
     gameHistory,
     durationSeconds,
     setDurationSeconds,

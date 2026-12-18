@@ -285,6 +285,169 @@ describe('desktop cloud session owner', () => {
       blocked: [], errors: [], hasRemainingWork: false },
   }
 
+  it('shares one exchange across a burst without repeating the registry, game history or all note checks', async () => {
+    const { instance, store } = await noteSetup()
+    const completed: V3Result = { ...noteCycle, cycle: { ...noteCycle.cycle, noteConflictPending: false,
+      gameWork: false, uploads: { upload_content_notes: 1 }, ack: { status: 'advanced', cursor: 1 } } }
+    vi.mocked(instance.retry).mockResolvedValue(completed)
+    vi.mocked(instance.reconcileProjects).mockClear()
+    vi.mocked(instance.preflightLocalProject).mockClear()
+    instance.resolveNoteConflicts = vi.fn()
+    instance.gameAuthority = vi.fn()
+    instance.syncPreferences = vi.fn()
+    vi.useFakeTimers()
+    for (let i = 0; i < 100; ++i) for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.status).toBe('completed')
+    expect(instance.retry).toHaveBeenCalledOnce()
+    expect(instance.reconcileProjects).not.toHaveBeenCalled()
+    expect(instance.preflightLocalProject).not.toHaveBeenCalled()
+    expect(instance.gameAuthority).not.toHaveBeenCalled()
+    expect(instance.resolveNoteConflicts).not.toHaveBeenCalled()
+    expect(instance.syncPreferences).not.toHaveBeenCalled()
+    await store.dispose()
+  })
+
+  it('invalidates inspection snapshots on an acknowledged edit and reloads them once on full sync', async () => {
+    const { instance, store } = await noteSetup()
+    const applied = { applied: 1, conflicts: 0, listed: 1, blocked: [], hasRemainingWork: false }
+    const snapshot = vi.fn().mockResolvedValue({ owners: [] })
+    instance.projectDocumentAuthority = instance.projectProgressAuthority = instance.projectMapAuthority = snapshot
+    instance.gameAuthority = vi.fn().mockResolvedValue({ owners: [{ state: 'active' }] })
+    vi.mocked(instance.retry).mockResolvedValueOnce({
+      ...noteCycle, cycle: { ...noteCycle.cycle, gameWork: true, documentApply: applied, progressApply: applied,
+        mapApply: applied, gameApply: applied, ack: { status: 'advanced', cursor: 1 } },
+    }).mockResolvedValue(noteCycle)
+    vi.useFakeTimers()
+    for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.status).toBe('completed')
+    expect(snapshot).not.toHaveBeenCalled()
+    expect(instance.gameAuthority).not.toHaveBeenCalled()
+    expect(store.documentAuthority).toEqual({})
+    expect(store.gameAuthority).toBeNull()
+    await store.syncAll()
+    expect(snapshot).toHaveBeenCalledTimes(3)
+    expect(instance.gameAuthority).toHaveBeenCalledOnce()
+    expect(store.status).toBe('completed')
+    await store.dispose()
+  })
+
+  it('handles a fresh note conflict even if the inbox snapshot was taken before it arose', async () => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValue(1)
+    const fresh = { ...noteCycle, cycle: { ...noteCycle.cycle, noteConflictPending: false } }
+    vi.mocked(instance.retry).mockResolvedValueOnce({ ...fresh, blocked: ['conflict'] }).mockResolvedValue(fresh)
+    await store.retry()
+    expect(instance.resolveNoteConflicts).toHaveBeenCalledExactlyOnceWith([PROJECT])
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('completed')
+    await store.dispose()
+  })
+
+  it('lets the main screen join an automatic exchange and waits for edits made during the final check', async () => {
+    const { instance, store } = await noteSetup()
+    const notifications = { unread: [], read: [], unread_count: 0 }
+    const reading = deferred<typeof notifications>()
+    const trailing = deferred<NoteSyncProductionResult>()
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(notifications)
+    instance.notificationHistory = vi.fn().mockReturnValueOnce(reading.promise)
+    vi.mocked(instance.retry).mockResolvedValueOnce(noteCycle).mockReturnValueOnce(trailing.promise)
+    const automatic = store.syncAll()
+    await vi.waitFor(() => expect(instance.notificationHistory).toHaveBeenCalledOnce())
+    const finished = vi.fn()
+    const manual = store.syncAll().then(finished)
+    for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    reading.resolve(notifications)
+    await vi.waitFor(() => expect(instance.retry).toHaveBeenCalledTimes(2))
+    expect(store.syncingAll).toBe(true)
+    expect(finished).not.toHaveBeenCalled()
+    trailing.resolve(noteCycle)
+    await Promise.all([manual, automatic])
+    expect(instance.notificationHistory).toHaveBeenCalledOnce()
+    expect(finished).toHaveBeenCalledOnce()
+    expect(store.status).toBe('completed')
+    local.mockRestore()
+    await store.dispose()
+  })
+
+  it('drains another full page of automatic note decisions without asking for another sync', async () => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValueOnce(8).mockResolvedValueOnce(3)
+    vi.mocked(instance.retry).mockResolvedValue(noteCycle)
+    await store.retry()
+    expect(instance.resolveNoteConflicts).toHaveBeenCalledTimes(2)
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    expect(store.status).toBe('completed')
+    await store.dispose()
+  })
+
+  it('continues a productive map upload with another blocked family and journals only counts', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    const record = vi.spyOn(diagnostics, 'record')
+    const blocked = ['stage_dependency_missing:SECRET']
+    vi.mocked(instance.retry).mockResolvedValueOnce({
+      ...noteCycle, blocked, hasRemainingWork: true,
+      cycle: { ...noteCycle.cycle, blocked, uploads: { upload_maps: 8, upload_game: 3 },
+        uploadPending: true, hasRemainingWork: true, pulled: [] },
+    }).mockResolvedValueOnce({ ...noteCycle, blocked, hasRemainingWork: true })
+    for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('blocked')
+    const uploads = record.mock.calls.filter(call => call[2] === 'upload_result').map(call => call[4])
+    expect(uploads).toContainEqual({ count: 11, retry: true })
+    expect(uploads).toContainEqual({ target_type: 'v3_upload_game', count: 3 })
+    expect(uploads).toContainEqual({ target_type: 'v3_upload_maps', count: 8 })
+    expect(JSON.stringify(record.mock.calls)).not.toContain('SECRET')
+    record.mockRestore()
+    await store.dispose()
+  })
+
+  it('retries offline settings on reconnect without syncing a local-only project, and cancels on lock', async () => {
+    const instance = runtime()
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await store.login('account', 'password')
+    await store.unlock('key')
+    vi.useFakeTimers()
+    const offline = new ApiError(0, 'network_error', 'offline')
+    instance.syncPreferences = vi.fn().mockRejectedValueOnce(offline).mockResolvedValueOnce(true).mockRejectedValueOnce(offline)
+    await store.syncPreferences()
+    expect(store.preferenceState).toBe('error')
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.preferenceState).toBe('idle')
+    expect(instance.syncPreferences).toHaveBeenCalledTimes(2)
+    await store.syncPreferences()
+    await store.lock()
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.syncPreferences).toHaveBeenCalledTimes(3)
+    expect(instance.retry).not.toHaveBeenCalled()
+    await store.dispose()
+  })
+
+  it('serializes a second settings save and waits until it is confirmed', async () => {
+    const { instance, store } = await noteSetup()
+    const first = deferred<boolean>()
+    const second = deferred<boolean>()
+    instance.syncPreferences = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const sent = vi.fn()
+    const initial = store.syncPreferences()
+    const newer = store.syncPreferences().then(sent)
+    expect(instance.syncPreferences).toHaveBeenCalledOnce()
+    first.resolve(true)
+    await vi.waitFor(() => expect(instance.syncPreferences).toHaveBeenCalledTimes(2))
+    expect(sent).not.toHaveBeenCalled()
+    second.resolve(true)
+    await Promise.all([initial, newer])
+    expect(sent).toHaveBeenCalledOnce()
+    await store.dispose()
+  })
+
   function blockedDocumentBatch(applied: number, more = true, blocked: string[] = [], conflicts = 0): V3Result {
     const blockers = ['stage_dependency_missing', ...blocked]
     return {
@@ -1342,6 +1505,19 @@ describe('desktop cloud session owner', () => {
     active.resolve(EMPTY_CYCLE)
     await sync
     await vi.waitFor(() => expect(instance.retry).toHaveBeenCalledTimes(2))
+    await store.dispose()
+  })
+
+  it('stops a manual exchange on an idle queue with remaining work without claiming success', async () => {
+    const { instance, store } = await noteSetup()
+    vi.mocked(instance.retry).mockResolvedValue({
+      ...noteCycle, hasRemainingWork: true,
+      cycle: { ...noteCycle.cycle, hasRemainingWork: true, pulled: [], ack: { status: 'no_progress', cursor: 0 } },
+    })
+    await store.syncAll()
+    expect(instance.retry).toHaveBeenCalledOnce()
+    expect(store.status).toBe('remaining_work')
+    expect(store.incompleteSync).toBe(true)
     await store.dispose()
   })
 

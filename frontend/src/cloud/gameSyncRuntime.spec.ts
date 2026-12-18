@@ -4,7 +4,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {GameSyncRuntime} from './gameSyncRuntime'
 import {frameGameEvent,type GameEvent} from './gameCodec'
 import fixture from './__fixtures__/gameCodecV1.json'
-import {NormalUserAuthRuntime} from '@/auth/userAuth'
+import {NormalUserAuthRuntime,StaleAuthContextError} from '@/auth/userAuth'
 import {encryptedSyncV2Api} from '@/api/encryptedSyncV2'
 import {encryptedSyncV3Api} from '@/api/encryptedSyncV3'
 import {syncApi} from '@/api/sync'
@@ -24,29 +24,47 @@ async function setup(){
   vi.spyOn(encryptedSyncV2Api,'capabilities').mockResolvedValue({supported_transport_version:2,writer_transport_version:3,cutover_epoch:2} as never)
   for(const method of ['noteReaderCapabilities','mapReaderCapabilities','documentReaderCapabilities','progressReaderCapabilities','gameReaderCapabilities'] as const)vi.spyOn(encryptedSyncV3Api,method).mockResolvedValue(undefined)
   const gate=vi.spyOn(encryptedSyncV3Api,'gameReaderGate').mockResolvedValue({ready:true,missing_devices:0})
-  return {runtime,gate}
+  return {runtime,gate,auth}
 }
 beforeEach(()=>{vi.restoreAllMocks();vi.mocked(invoke).mockReset()})
 describe('paired Game production runtime',()=>{
   it('declares both readers without capture and blocks publication for a third device',async()=>{
-    const {runtime,gate}=await setup();vi.mocked(invoke).mockResolvedValue({owners:[]})
+    const {runtime,gate}=await setup()
+    vi.mocked(invoke).mockImplementation(async(_cmd,args)=>
+      (args as {request:{action:string}}).request.action==='check_reader'?true:{owners:[]})
     expect(await runtime.tryDeclareGameSupport('a',DEVICE)).toBe(true)
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('game_sync_command',{
+      scope:{account_id:'a',canonical_user_id:USER,device_id:DEVICE},request:{action:'check_reader'},
+    })
     for (const register of [syncApi.registerDevice, encryptedSyncV3Api.noteReaderCapabilities,
       encryptedSyncV3Api.mapReaderCapabilities, encryptedSyncV3Api.documentReaderCapabilities,
       encryptedSyncV3Api.progressReaderCapabilities, encryptedSyncV3Api.gameReaderCapabilities]) {
       expect(register).toHaveBeenCalledOnce()
     }
     expect(encryptedSyncV3Api.gameReaderCapabilities).toHaveBeenCalledWith('token',DEVICE)
-    expect(vi.mocked(invoke).mock.calls.every(c=>(c[1] as {request:{action:string}}).request.action==='view')).toBe(true)
     gate.mockResolvedValue({ready:false,missing_devices:1})
     await expect(runtime.beginGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
     await expect(runtime.reconcileGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
     expect(invoke).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(invoke).mock.calls.every(c=>(c[1] as {request:{action:string}}).request.action==='check_reader')).toBe(true)
     await expect(runtime.sealGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
     await expect(runtime.uploadGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
     expect(vi.mocked(invoke).mock.calls.some(c=>(c[1] as {request:{action:string}}).request.action==='begin')).toBe(false)
     gate.mockResolvedValue({ready:true,missing_devices:0});await runtime.beginGame('a',DEVICE)
     expect(invoke).toHaveBeenCalledWith('game_sync_command',expect.objectContaining({request:expect.objectContaining({action:'begin'})}))
+  })
+  it.each([false,null,{owners:[]}])('requires explicit native reader confirmation for %j',async response=>{
+    const {runtime}=await setup();vi.mocked(invoke).mockResolvedValue(response)
+    await expect(runtime.tryDeclareGameSupport('a',DEVICE)).rejects.toThrow('game_scope_mismatch')
+    expect(syncApi.registerDevice).not.toHaveBeenCalled()
+    expect(encryptedSyncV3Api.gameReaderCapabilities).not.toHaveBeenCalled()
+  })
+  it('rejects a reader confirmation after logout',async()=>{
+    const {runtime,auth}=await setup()
+    vi.mocked(invoke).mockImplementationOnce(async()=>{await auth.logout();return true})
+    await expect(runtime.tryDeclareGameSupport('a',DEVICE)).rejects.toBeInstanceOf(StaleAuthContextError)
+    expect(syncApi.registerDevice).not.toHaveBeenCalled()
+    expect(encryptedSyncV3Api.gameReaderCapabilities).not.toHaveBeenCalled()
   })
   it('only queues a decision through the gated native reconciler', async () => {
     const {runtime}=await setup()

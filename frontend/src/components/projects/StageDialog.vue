@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import PlanRevisionChoice from './PlanRevisionChoice.vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { IonContent, IonFooter, IonHeader, IonIcon, IonModal, IonSpinner, IonToolbar } from '@ionic/vue'
 import { closeOutline } from 'ionicons/icons'
@@ -18,7 +17,6 @@ import {
 const props = withDefaults(
   defineProps<{
     cloud?: boolean
-    serverConflict?: boolean
     balanceEditable?: boolean
     open: boolean
     projectUnit: UnitCode
@@ -45,7 +43,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: []
-  reconcile: []
   submit: [payload: StageCreate | EntityUpdate]
 }>()
 
@@ -85,8 +82,6 @@ const canRecalculatePlan = computed(() => {
     && Math.abs(personalGoal - (props.stage?.personal_goal ?? 0)) < 0.000001
 })
 
-const nameInput = ref<HTMLInputElement | null>(null)
-let baseline: typeof form
 function fill(): void {
   form.name = props.stage?.name ?? props.defaultName
   form.goal = props.stage?.goal === null ? '10000' : String(props.stage?.goal ?? 10000)
@@ -102,20 +97,6 @@ function fill(): void {
   form.recalculatePlan = false
   form.workMethod = props.sharedSource ? 'sync' : (props.stage?.work_method ?? 'manual')
   validationErrors.value = []
-  baseline = { ...form }
-}
-
-async function reconcile(keepEdits: boolean) {
-  const changes = Object.fromEntries(Object.entries(form).filter(([key, value]) => value !== baseline[key as keyof typeof form]))
-  emit('reconcile')
-  await nextTick()
-  if (!props.open || props.serverConflict) return
-  planningUpdateInProgress.value = true
-  try {
-    fill()
-    if (keepEdits) Object.assign(form, changes)
-  } finally { planningUpdateInProgress.value = false }
-  nameInput.value?.focus()
 }
 
 function numberFrom(value: string | number): number {
@@ -209,7 +190,7 @@ function toggleNoDeadline(): void {
 }
 
 async function submit(): Promise<void> {
-  if (props.serverConflict || props.submitting) return
+  if (props.submitting) return
   const errors: string[] = []
   const name = form.name.trim()
   const goal = numberFrom(form.goal)
@@ -336,9 +317,6 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <strong>{{ t('Проверьте форму') }}</strong>
           <ul><li v-for="error in validationErrors" :key="error">{{ error }}</li></ul>
         </div>
-        <PlanRevisionChoice v-if="serverConflict" @choose="reconcile">
-          <slot name="server-version" />
-        </PlanRevisionChoice>
         <div v-else-if="apiError" class="workspace-form-error" role="alert">
           <strong>{{ t(sharedSource ? 'Не удалось сохранить источник' : 'Не удалось сохранить этап') }}</strong>
           <p>{{ apiError }}</p>
@@ -346,7 +324,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
 
         <label class="workspace-field workspace-field--wide" for="stage-name">
           <span>{{ sharedSource ? t('Название источника синхронизации:') : t('Название') }}</span>
-          <input id="stage-name" ref="nameInput" v-model="form.name" maxlength="300" autocomplete="off" />
+          <input id="stage-name" v-model="form.name" maxlength="300" autocomplete="off" />
         </label>
         <label v-if="!sharedSource" class="workspace-field" for="stage-goal">
           <span>{{ t('Цель') }}</span>
@@ -443,7 +421,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <button class="nf-button nf-button--secondary" type="button" :disabled="submitting" @click="requestClose">
             {{ t('Отмена') }}
           </button>
-          <button class="nf-button" type="submit" form="stage-form" :disabled="submitting || serverConflict">
+          <button class="nf-button" type="submit" form="stage-form" :disabled="submitting">
             <IonSpinner v-if="submitting" name="crescent" aria-hidden="true" />
             {{ submitting ? t('Сохраняем…') : t('Сохранить') }}
           </button>

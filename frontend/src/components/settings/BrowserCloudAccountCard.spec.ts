@@ -5,6 +5,7 @@ import { createPinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useLocaleStore } from '@/stores/locale'
+import { useNotificationsStore } from '@/stores/notifications'
 import { CryptoError } from '@/crypto'
 
 const fixture = vi.hoisted(() => ({
@@ -238,6 +239,54 @@ it('reports incorrect credentials instead of session expiry when signing in by e
   expect(wrapper.text()).toContain('Неверный логин, адрес электронной почты или пароль.')
   expect(wrapper.text()).not.toContain('Сеанс аккаунта истёк')
   wrapper.unmount()
+})
+
+it('keeps one manual Web progress notice until the existing server read finishes, including an empty catalog', async () => {
+  const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  fixture.status = 'unlocked'
+  fixture.cloudResponse = { cloud_project_ids: [], cloud_project_count: 0, max_cloud_projects: 8 }
+  const session = Object.assign(new BrowserCloudAccountSession(), {
+    cloudSyncMode: async () => 3,
+    projectPauses: async () => [],
+    readEmptyCatalog: vi.fn().mockResolvedValue(null),
+  })
+  const listing = vi.spyOn(session, 'listCloudProjects')
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'project' }, global: { plugins: [pinia] },
+  })
+  try {
+    await flushPromises()
+    const notifications = useNotificationsStore(pinia)
+    expect(notifications.activeSync).toBeUndefined()
+    const button = wrapper.get('.sync-all-button')
+    listing.mockClear()
+    let finish!: (value: null) => void
+    const pending = new Promise<null>(resolve => { finish = resolve })
+    session.readEmptyCatalog.mockClear().mockReturnValueOnce(pending)
+    await button.trigger('click')
+    await flushPromises()
+    expect(notifications.activeSync?.syncPhase).toBe('refresh')
+    expect(button.attributes('disabled')).toBeDefined()
+    await button.trigger('click')
+    expect(listing).toHaveBeenCalledOnce()
+    expect(session.readEmptyCatalog).toHaveBeenCalledOnce()
+    finish(null)
+    await flushPromises()
+    expect(notifications.activeSync).toBeUndefined()
+    expect(notifications.notifications[0]?.kind).toBe('warning')
+    session.readEmptyCatalog.mockResolvedValueOnce({
+      projectId: null, catalog: { heads: new Map(), projects: {} }, cursor: 0, catalogEpoch: 1, linearAccount: true,
+    })
+    await button.trigger('click')
+    await flushPromises()
+    expect(notifications.notifications).toMatchObject([{ kind: 'success', syncPhase: 'finished' }])
+    fixture.cloudFailure = true
+    await button.trigger('click')
+    await flushPromises()
+    expect(notifications.notifications).toMatchObject([{ kind: 'warning', syncPhase: 'finished' }])
+  } finally { wrapper.unmount() }
 })
 
 it('starts with compact phone cards and remembers large covers without resetting search', async () => {

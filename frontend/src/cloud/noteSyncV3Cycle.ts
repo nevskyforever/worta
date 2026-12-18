@@ -28,6 +28,12 @@ export interface NoteSyncV3CycleResult {
   readonly noteUploaded: number
   readonly resolutionUploaded: number
   readonly metadataUploaded: number
+  /** Counts after a validated upload receipt. Apply/ACK are tracked separately. */
+  readonly uploads?: Readonly<Record<string, number>>
+  readonly uploadPending?: boolean
+  /** Absent on older adapters. False only after a successful scoped inbox read. */
+  readonly noteConflictPending?: boolean
+  readonly gameWork?: boolean
   readonly progressApply?: import("./progressSyncRuntime").ProgressApplyResult
   readonly gameApply?: import("./gameSyncRuntime").GameApplyResult
   readonly queuedResolutions?: number
@@ -83,6 +89,9 @@ export class NoteSyncV3Cycle {
     let noteUploaded = 0, resolutionUploaded = 0, metadataUploaded = 0, hasRemainingWork = false
     let progressApply: import("./progressSyncRuntime").ProgressApplyResult | undefined
     let gameApply: import("./gameSyncRuntime").GameApplyResult | undefined
+    const uploads: Record<string, number> = {}
+    let uploadPending = false
+    let noteConflictPending: boolean | undefined, gameWork: boolean | undefined
     let gameAvailable=false
     let deferredUpload = false
     let queuedResolutions = 0
@@ -92,7 +101,8 @@ export class NoteSyncV3Cycle {
     let structuralApply: MetadataApplyResult | undefined
     let abort = false
     let noteApply: NoteSyncMixedInboxResult | undefined, metadataApply: MetadataApplyResult | undefined, ack: MetadataAckResult | undefined
-    const result = (): NoteSyncV3CycleResult => ({ stages, noteUploaded, resolutionUploaded, metadataUploaded,
+    const result = (): NoteSyncV3CycleResult => ({ stages, noteUploaded, resolutionUploaded, metadataUploaded, uploads, uploadPending,
+      noteConflictPending, gameWork,
       pulled, noteApply, metadataApply, structuralApply, mapApply, documentApply, progressApply, gameApply, queuedResolutions, accountListed: account?.listed, deferredUpload, ack, blocked, errors, hasRemainingWork })
     const stage = async (name: string, action: () => Promise<void>): Promise<boolean> => {
       if (abort) return false
@@ -189,21 +199,53 @@ export class NoteSyncV3Cycle {
     if (send('map') && this.maps) await stage('seal_maps',async()=>{const count=await this.maps!.sealMaps(accountId,deviceId);hasRemainingWork ||= count===8})
     if (abort) return result()
     // A lost upload response must not prevent the self echo from being pulled.
-    if (send('note')) await stage('upload_notes', async () => { await mode(); noteUploaded = (await this.noteUploader.uploadOnce(accountId)).uploaded })
+    const upload = (name: string, sendPage: () => Promise<number>, limit = 8) =>
+      stage(name, async () => {
+        const count = await sendPage()
+        if (count > 0) uploads[name] = count
+        if (count >= limit) uploadPending = hasRemainingWork = true
+      })
+    if (send('note')) await upload('upload_notes', async () => {
+      await mode()
+      noteUploaded = (await this.noteUploader.uploadOnce(accountId)).uploaded
+      return noteUploaded
+    }, 100)
+    if (send('note')) await upload('upload_resolutions', async () => {
+      await mode()
+      resolutionUploaded = (await this.resolutionUploader.uploadOnce(accountId)).uploaded
+      return resolutionUploaded
+    }, 100)
+    if (uploadMetadata) await upload('upload_metadata', async () => {
+      await mode()
+      metadataUploaded = await this.metadata.uploadOnce(accountId, deviceId)
+      return metadataUploaded
+    })
+    if ((send('stage') || send('stage_order')) && this.structural) await upload('upload_structure', async () => {
+      await mode()
+      return this.structural!.uploadOnce(accountId, deviceId)
+    })
+    if (this.accountReader?.uploadCatalog) await upload('upload_catalog', async () => {
+      await mode()
+      return this.accountReader!.uploadCatalog!(accountId, deviceId)
+    })
+    if (send('note') && this.contentNotes?.uploadNotes)
+      await upload('upload_content_notes', () => this.contentNotes!.uploadNotes!(accountId, deviceId))
+    if (send('progress') && this.progress)
+      await upload('upload_progress', () => this.progress!.uploadProgress(accountId, deviceId))
+    if (send('project_game') && gameAvailable) await upload('upload_game', async () => {
+      let total = 0
+      await drainGame(async () => {
+        const count = await this.game!.uploadGame(accountId, deviceId)
+        total += count
+        return count
+      })
+      return total
+    }, 40)
+    if (send('document') && this.documents)
+      await upload('upload_documents', () => this.documents!.uploadDocuments(accountId, deviceId))
+    if (send('map') && this.maps)
+      await upload('upload_maps', () => this.maps!.uploadMaps(accountId, deviceId))
     if (abort) return result()
-    if (send('note')) await stage('upload_resolutions', async () => { await mode(); resolutionUploaded = (await this.resolutionUploader.uploadOnce(accountId)).uploaded })
-    if (abort) return result()
-    if (uploadMetadata) await stage('upload_metadata', async () => { await mode(); metadataUploaded = await this.metadata.uploadOnce(accountId, deviceId) })
-    if (abort) return result()
-    if ((send('stage') || send('stage_order')) && this.structural) await stage('upload_structure', async () => { await mode(); await this.structural!.uploadOnce(accountId, deviceId) })
-    if (abort) return result()
-    if(this.accountReader?.uploadCatalog) await stage('upload_catalog',async()=>{await mode();await this.accountReader!.uploadCatalog!(accountId,deviceId)})
-    if(abort)return result()
-    if (send('note') && this.contentNotes?.uploadNotes) await stage('upload_content_notes',async()=>{await this.contentNotes!.uploadNotes!(accountId,deviceId)})
-    if (send('progress') && this.progress) await stage('upload_progress',async()=>{const count=await this.progress!.uploadProgress(accountId,deviceId);hasRemainingWork ||= count===8})
-    if (send('project_game') && gameAvailable)await stage('upload_game',()=>drainGame(()=>this.game!.uploadGame(accountId,deviceId)))
-    if (send('document') && this.documents) await stage('upload_documents',async()=>{const count=await this.documents!.uploadDocuments(accountId,deviceId);hasRemainingWork ||= count===8})
-    if (send('map') && this.maps) await stage('upload_maps',async()=>{const count=await this.maps!.uploadMaps(accountId,deviceId);hasRemainingWork ||= count===8})
     for (let page = 0; page < limits.maxPullPages; page += 1) {
       if (!await stage('pull_v3', async () => { await mode(); pulled.push(await this.metadata.pullOnce(accountId, deviceId)) })) return result()
       if (!pulled.at(-1)!.has_more) break
@@ -212,6 +254,10 @@ export class NoteSyncV3Cycle {
     if (pulled.length === limits.maxPullPages && pulled.at(-1)?.has_more) hasRemainingWork = true
     let receive: (type: string) => boolean = () => true
     if (this.workFamilies && !await stage('scan_inbox', async () => { receive = await work(true) })) return result()
+    if (this.workFamilies) {
+      noteConflictPending = receive('note_conflict')
+      gameWork = send('project_game') || receive('project_game') || receive('game_conflict')
+    }
     deferredUpload = !!this.workFamilies && receive('deferred_upload')
     hasRemainingWork ||= deferredUpload
     if (receive('note') && !await stage('apply_notes', async () => {
@@ -259,6 +305,10 @@ export class NoteSyncV3Cycle {
       await stage(name, async () => {
         await mode()
         const decision = await decide()
+        diagnostics.record('sync', 'conflict_resolution', 'apply_result', undefined, {
+          target_type: 'v3_' + name, conflicts: applied?.conflicts ?? 0, count: decision.queued,
+          pending: Number(decision.pending),
+        }, decision.pending && !decision.queued ? 'warning' : 'info')
         queuedResolutions += decision.queued
         hasRemainingWork ||= decision.pending || decision.queued > 0
         if (decision.pending && !decision.queued) {
@@ -287,6 +337,17 @@ export class NoteSyncV3Cycle {
     if (this.documents) await reconcile('document', 'apply_documents', documentApply, () => this.documents!.reconcileDocuments(accountId, deviceId))
     if (this.progress) await reconcile('progress', 'apply_progress', progressApply, () => this.progress!.reconcileProgress(accountId, deviceId))
     if (gameAvailable) await reconcile('game', 'apply_game', gameApply, () => this.game!.reconcileGame(accountId, deviceId))
+    // Applying an echo can release a newer draft, and wire limits can make
+    // a successful upload shorter than a page. Recheck only productive passes.
+    if (this.workFamilies && !errors.length && !uploadPending && !queuedResolutions
+      && (Object.keys(uploads).length || documentApply?.applied || mapApply?.applied || progressApply?.applied)) {
+      if (!await stage('scan_outbox', async () => {
+        const remaining = await work(false)
+        uploadPending = ['document', 'map', 'stage', 'stage_order', 'project_game', 'project_metadata', 'progress']
+          .some(remaining) || (!deferredUpload && remaining('note'))
+        hasRemainingWork ||= uploadPending
+      })) return result()
+    }
     await stage('ack_v3', async () => { await mode(); ack = await this.metadata.ackOnce(accountId, deviceId); hasRemainingWork ||= ack.status === 'stale'; diagnostics.record('sync','sync_cycle','ack_result',undefined,{status:ack.status,pending:blocked.length}) })
     return result()
   }

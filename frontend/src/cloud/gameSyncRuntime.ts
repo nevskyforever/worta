@@ -34,8 +34,11 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
     const value=await native<GameAuthorityView>(scope,{action:'view'});this.assertCurrent(context);return value
   }
   async declareGameSupport(account:string,device:string):Promise<void>{
-    // A client with legacy Python ownership cannot advertise this native reader.
-    await this.viewGame(account,device)
+    // Verify native ownership on every declaration without replaying the UI's history.
+    const current=await this.scope(account,device)
+    const active=await native<boolean>(current.scope,{action:'check_reader'})
+    this.assertCurrent(current.context)
+    if(active!==true)throw new GameSyncError('game_scope_mismatch')
     await this.declareSupport(account,device)
     const {context}=await this.scope(account,device)
     await this.auth.authorized(t=>encryptedSyncV3Api.gameReaderCapabilities(t,device));this.assertCurrent(context)
