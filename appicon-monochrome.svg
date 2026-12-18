@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="worta">
+  <defs>
+    <clipPath id="worta-frame">
+      <rect width="256" height="256" rx="44"/>
+    </clipPath>
+    <clipPath id="worta-sky">
+      <path d="M0 203 126 97 256 224V0H0Z"/>
+    </clipPath>
+  </defs>
+  <g fill="#fff" clip-path="url(#worta-frame)">
+    <circle cx="128" cy="119" r="60" clip-path="url(#worta-sky)"/>
+    <path d="M0 220 121 118V256H0Z"/>
+    <g fill="none" stroke="#fff">
+      <path d="M119 123 126 117 256 244" stroke-width="11"/>
+      <rect width="256" height="256" rx="44" stroke-width="16"/>
+    </g>
+  </g>
+</svg>
