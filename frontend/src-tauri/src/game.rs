@@ -335,10 +335,7 @@ fn apply_event(
                     1.0
                 };
                 let reward = (total / 1000.0 + 0.5).round() * 100.0 * multiplier;
-                gamer.insert(
-                    "coins".to_string(),
-                    json!(number(gamer.get("coins")) + reward),
-                );
+                add_number(gamer, "coins", reward);
                 add_experience(gamer, reward * 100.0);
             }
         }
@@ -3100,7 +3097,7 @@ fn project_state(
         .max(global_length as i64);
     let mut state = json!({
         "enabled": enabled, "server_time": now,
-        "profile": {"level": level, "experience": number_field(gamer, "exp", 0.0).max(0.0), "next_level_experience": next_level_experience, "coins": number_field(gamer, "coins", 0.0).max(0.0), "inflation": number_field(gamer, "inflation", 1.0).max(1.0), "health": number_field(gamer, "health", max_health as f64).clamp(0.0, max_health as f64), "max_health": max_health, "inspiration": number_field(gamer, "inspiration", 0.0).clamp(0.0, 100.0), "max_inspiration": 100, "writing_session_streak": integer_field(gamer, "writing_session_streak", 0).max(0), "session_streak_shields": integer_field(gamer, "session_streak_shields", 0).clamp(0, 3), "session_grade_boosts": integer_field(gamer, "session_grade_boosts", 0).clamp(0, 1), "pending_bonuses": {"writing": number_field(gamer, "writing_reward_bonus", 0.0), "session": number_field(gamer, "session_reward_bonus", 0.0), "challenge": number_field(gamer, "challenge_reward_bonus", 0.0), "manuscript": number_field(gamer, "manuscript_reward_bonus", 0.0)}},
+        "profile": {"level": level, "experience": number_field(gamer, "exp", 0.0).max(0.0), "next_level_experience": next_level_experience, "coins": number_field(gamer, "coins", 0.0), "inflation": number_field(gamer, "inflation", 1.0).max(1.0), "health": number_field(gamer, "health", max_health as f64).clamp(0.0, max_health as f64), "max_health": max_health, "inspiration": number_field(gamer, "inspiration", 0.0).clamp(0.0, 100.0), "max_inspiration": 100, "writing_session_streak": integer_field(gamer, "writing_session_streak", 0).max(0), "session_streak_shields": integer_field(gamer, "session_streak_shields", 0).clamp(0, 3), "session_grade_boosts": integer_field(gamer, "session_grade_boosts", 0).clamp(0, 1), "pending_bonuses": {"writing": number_field(gamer, "writing_reward_bonus", 0.0), "session": number_field(gamer, "session_reward_bonus", 0.0), "challenge": number_field(gamer, "challenge_reward_bonus", 0.0), "manuscript": number_field(gamer, "manuscript_reward_bonus", 0.0)}},
         "skills": skills_projection(gamer),
         "buffs": buffs_projection(gamer, effects_now, now), "streak_freezes": {"date": now.get(..10).unwrap_or(now), "inventory_count": item_count(gamer, "Предметы", "Заморозка"), "global_available": false, "projects": []},
         "notifications": notifications, "inventory": inventory, "quests": quest_projection(gamer), "daily_challenge": daily_challenge_projection(gamer),
@@ -3494,7 +3491,7 @@ impl GameApplicationService {
             message: None,
             messages: Vec::new(),
             result: Some(
-                json!({"amount":amount,"rate":rate,"interest":interest,"total":rounded_money(amount+interest),"limit":if product_type == "credit" { Some(number_field(profile,"coins",0.0)*10.0) } else { None }}),
+                json!({"amount":amount,"rate":rate,"interest":interest,"total":rounded_money(amount+interest),"limit":if product_type == "credit" { Some(number_field(profile,"coins",0.0).max(0.0)*10.0) } else { None }}),
             ),
             state,
         })
@@ -3568,7 +3565,7 @@ impl GameApplicationService {
                 if coins < total {
                     return Err(GameError::InsufficientFunds("Недостаточно монет!".into()));
                 }
-                gamer.insert("coins".into(), json!(rounded_money(coins - total)));
+                add_number(gamer, "coins", -total);
                 item_map(gamer, category).insert(item_id.to_owned(), json!(new_count));
                 Ok((
                     Some(format!("Куплено: {} x{}.", item.key, count)),
@@ -3591,10 +3588,7 @@ impl GameApplicationService {
                 // Replay verifies coins_delta against the exact per-item price.
                 let unit_price = rounded_money(item.price * 0.75);
                 let total = rounded_money(unit_price * count as f64);
-                gamer.insert(
-                    "coins".into(),
-                    json!(rounded_money(number_field(gamer, "coins", 0.0) + total)),
-                );
+                add_number(gamer, "coins", total);
                 let items = item_map(gamer, category);
                 if current == count {
                     items.remove(item_id);
@@ -3909,7 +3903,14 @@ fn array_mut<'a>(object: &'a mut Map<String, Value>, key: &str) -> &'a mut Vec<V
 }
 
 fn add_number(gamer: &mut Map<String, Value>, key: &str, amount: f64) {
-    let value = number_field(gamer, key, 0.0) + amount;
+    let balance = number_field(gamer, key, 0.0);
+    // Keep the fractional remainder through repayment and subsequent trades.
+    // Legacy values outside the six-place protocol retain their full precision.
+    let value = if key == "coins" && (balance * 1_000_000.0).round() / 1_000_000.0 == balance {
+        ((balance * 1_000_000.0).round() + (amount * 1_000_000.0).round()) / 1_000_000.0
+    } else {
+        balance + amount
+    };
     gamer.insert(key.to_string(), json!(value));
 }
 
@@ -5852,6 +5853,39 @@ mod tests {
         let offer = catalog_item_json(gamer.as_object().unwrap(), item, true);
         assert_eq!(offer["price"], 57500.0);
         assert_eq!(offer["sell_price"], 37500.0);
+    }
+
+    #[test]
+    fn game_merged_purchase_debt_is_visible_and_can_be_repaid_in_stages() {
+        let mut state = json!({"gamer": crate::game_projection::defaults()});
+        state["gamer"]["coins"] = json!(-1125.325);
+        state["gamer"]["health"] = json!(0);
+        state["gamer"]["items"] = json!({"Парфюм":{"Lavender Margins":2}});
+        let now = "2026-12-17T10:00:00Z";
+        let view = project_state(&state, now, "2026-12-17T10:00:00", "2026-12-17", true).unwrap();
+        assert_eq!(view["profile"]["coins"], -1125.325);
+        assert_eq!(view["profile"]["health"], 0.0);
+
+        let gamer = gamer_object(&mut state).unwrap();
+        let perfume = catalog_item("Парфюм", "Lavender Margins").unwrap();
+        let offer = catalog_item_json(gamer, perfume, true);
+        assert_eq!(offer["count"], 2);
+        assert_eq!(offer["can_buy"], false);
+        GameApplicationService::trade_item(gamer, perfume, 1, "sell").unwrap();
+        assert_eq!(item_count(gamer, "Парфюм", perfume.key), 1);
+        assert_eq!(gamer["coins"], -0.325);
+        let cheap = catalog_item("Зелья", "Микро зелье здоровья").unwrap();
+        assert!(matches!(
+            GameApplicationService::trade_item(gamer, cheap, 1, "buy"),
+            Err(GameError::InsufficientFunds(_))
+        ));
+        add_number(gamer, "coins", 0.1);
+        assert_eq!(gamer["coins"], -0.225);
+        add_number(gamer, "coins", 0.3);
+        assert_eq!(gamer["coins"], 0.075);
+        add_number(gamer, "coins", cheap.price);
+        GameApplicationService::trade_item(gamer, cheap, 1, "buy").unwrap();
+        assert_eq!(crate::game_projection::account_base(&state).unwrap()["coins"], "0.075000");
     }
 
     #[test]

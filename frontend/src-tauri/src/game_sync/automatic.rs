@@ -1,7 +1,7 @@
 //! Only reconcile complete, authenticated game histories. An automatic decision
 //! follows the same encrypted outbox and self-echo path as a manual one.
 use super::*;
-use crate::{game_migration, game_projection};
+use crate::game_migration;
 
 /// Compare the last real action. A later sync of an older branch must not
 /// make it newer just because a device wrapped it in a resolution.
@@ -31,7 +31,7 @@ fn action_order(
         if !ack_proven(db, a, sequence).map_err(sql)? {
             return Err("game_exact_replay_mismatch".into());
         }
-        if e["action"]["kind"] != "resolution" {
+        if !matches!(e["action"]["kind"].as_str(), Some("resolution" | "merge")) {
             return Ok((text(h, "updated_at")?.to_owned(), sequence, id));
         }
         id = text(&e["action"], "selected_event_id")?.to_owned();
@@ -52,19 +52,21 @@ fn queue_latest(
     if heads.is_empty() || heads.len() > 64 {
         return Ok(false);
     }
+    let merge = key == "account" && heads.len() > 1;
     let mut ranked = Vec::new();
     for tip in &heads {
         let order = action_order(db, scope, key, tip)?;
-        let snapshot: String = db.query_row(
-            "SELECT snapshot_json FROM cloud_game_snapshots WHERE account_id=?1 AND event_id=?2",
-            params![a,tip], |r| r.get(0),
-        ).map_err(sql)?;
-        if canonical(&rebuild_chain(db, a, key, tip)?) != snapshot {
-            return Err("game_exact_replay_mismatch".into());
-        }
-        ranked.push((order, tip));
+        let completed = if merge {
+            false // Account snapshots are verified together inside the savepoint.
+        } else {
+            let state = rebuild_chain(db, a, key, tip)?;
+            verify_snapshot(db, a, tip, &state)?;
+            // A later writing action cannot unclaim a completed project.
+            key != "account" && state["completion_claimed"] == true
+        };
+        ranked.push(((completed, order), tip));
     }
-    let ((updated, _, _), selected) = ranked.into_iter().max().ok_or("game_parent_unknown")?;
+    let (_, selected) = ranked.into_iter().max().ok_or("game_parent_unknown")?;
     let prior = event(db, a, selected)?;
     let matches = local_matches(db, a, &prior, current)?;
     let local_time = if local_marker && !matches {
@@ -80,22 +82,11 @@ fn queue_latest(
     };
     let local = crate::game_control::current_local(db, a, key)?;
     let id = metadata::new_event_id().map_err(|_| "game_storage_error")?;
-    // A verified edit made on top of the only current tip is causally
-    // newer, even if the device clock was adjusted or rounded to a second.
-    let follows_head = local_time.is_some()
-        && heads.len() == 1
-        && db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM cloud_game_projection
-         WHERE account_id=?1 AND owner_key=?2 AND head_event_id=?3)",
-                params![a, key, selected],
-                |r| r.get::<_, bool>(0),
-            )
-            .map_err(sql)?;
-    if let Some(at) = local_time.filter(|at| follows_head || *at > updated) {
-        // Only a proven sequence of local actions can reach this path. Use
-        // the portable base and original write time, never the raw save file.
-        let base = game_projection::account_base(current)?;
+    // A verified local suffix is new work even if another device synced
+    // later. Consolidate concurrent remote tips first, retaining that suffix
+    // until we can attach it to a single authenticated parent.
+    if let Some(at) = local_time.filter(|_| !merge) {
+        let base = merge::rebase_local(db, a, current, selected)?;
         let h = game_migration::header(db, scope, None, None, &id, &heads, "legacy-game-v1", &at)?;
         let e = json!({"version":codec::account_version(&base),"header":h,
             "action":{"kind":"adopt_local","base":base}});
@@ -111,7 +102,12 @@ fn queue_latest(
             "native-game-v1",
             now,
         )?;
-        let e = json!({"version":1,"header":h,"action":{"kind":"resolution","selected_event_id":selected}});
+        let (version, kind) = if merge {
+            (20, "merge")
+        } else {
+            (1, "resolution")
+        };
+        let e = json!({"version":version,"header":h,"action":{"kind":kind,"selected_event_id":selected}});
         queue_resolution(db, a, &e, &heads, &local)?;
         if h["scope"] == "project" {
             game_migration::queue_project(db, a, &e)?;
@@ -183,11 +179,18 @@ pub fn reconcile_latest(
     if !owners.is_empty() {
         let (_, current) = local_source(&tx)?;
         for (key, marker) in owners {
-            if queue_latest(&tx, scope, &key, marker, now, &current)? {
-                // A decision freezes the complete local save. Applying its echo
-                // can change the local evidence needed by another owner.
-                queued += 1;
-                break;
+            match queue_latest(&tx, scope, &key, marker, now, &current) {
+                Ok(true) => {
+                    // A decision freezes the complete local save. Applying its echo
+                    // can change the local evidence needed by another owner.
+                    queued += 1;
+                    break;
+                }
+                // The original tips and diagnostic blocker remain durable.
+                // Keep processing independent owners in this same cycle.
+                Ok(false) => continue,
+                Err(code) if code == "game_noncommutative_conflict" => continue,
+                Err(code) => return Err(code),
             }
         }
     }

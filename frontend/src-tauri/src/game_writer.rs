@@ -1348,10 +1348,12 @@ mod tests {
     }
 
     #[test]
-    fn game_auto_local_rewards_keep_verified_latest_history_until_exact_echo() {
+    fn game_auto_local_rewards_keep_verified_actions_until_exact_echo() {
         for scenario in [
             "local",
             "remote",
+            "both_earned",
+            "in_flight",
             "local_successor",
             "equivalent",
             "trade",
@@ -1416,7 +1418,7 @@ mod tests {
             let mut echo_seq = 4;
             if !matches!(scenario, "equivalent" | "local_successor") {
                 let prior = game_sync::tips(&db, "local", "account").unwrap();
-                let at = if matches!(scenario, "remote" | "changed_account") {
+                let at = if matches!(scenario, "remote" | "both_earned" | "changed_account") {
                     "2099-01-01T00:00:00.000000Z"
                 } else {
                     "2000-01-01T00:00:00.000000Z"
@@ -1433,8 +1435,12 @@ mod tests {
                 )
                 .unwrap();
                 header["device_id"] = json!(metadata::new_event_id().unwrap());
-                let peer = json!({"version":game_codec::account_version(&original),"header":header,
+                let mut peer = json!({"version":game_codec::account_version(&original),"header":header,
                     "action":{"kind":"adopt_local","base":original}});
+                if scenario == "both_earned" {
+                    let before = crate::progress_codec::micros(original["coins"].as_str().unwrap()).unwrap();
+                    peer["action"]["base"]["coins"] = json!(crate::progress_codec::decimal(before + 1_000_000_000_000));
+                }
                 let frame = game_codec::frame(&peer).unwrap();
                 let cipher = vec![2; frame.len() + 16];
                 insert_game_inbox(&db, &peer, 4, &cipher);
@@ -1480,7 +1486,11 @@ mod tests {
                 .unwrap();
             }
             let local = state(&db);
-            let portable = game_projection::account_base(&local).unwrap();
+            let mut portable = game_projection::account_base(&local).unwrap();
+            if scenario == "both_earned" {
+                let earned = crate::progress_codec::micros(portable["coins"].as_str().unwrap()).unwrap();
+                portable["coins"] = json!(crate::progress_codec::decimal(earned + 1_000_000_000_000));
+            }
             let retained = count(&db, "cloud_game_local_mutations");
             assert!(retained > 0);
             let queued = game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap();
@@ -1503,7 +1513,7 @@ mod tests {
                     [], |r| Ok((r.get(0)?, r.get(1)?)),
                 ).unwrap();
                 let decision = game_codec::unframe(&frame, false).unwrap();
-                if matches!(scenario, "remote" | "equivalent" | "changed_account") {
+                if scenario == "equivalent" {
                     assert_eq!(decision["action"]["kind"], "resolution");
                 } else {
                     assert_eq!(decision["action"]["kind"], "adopt_local");
@@ -1517,6 +1527,12 @@ mod tests {
                     .unwrap();
                 crate::game_transport::receipt(&mut db, &scope, &id, echo_seq, false, NOW).unwrap();
                 assert!(count(&db, "cloud_game_blockers") > 0);
+                if scenario == "in_flight" {
+                    // A third local writing reward arrives after upload but
+                    // before the server echoes the first two.
+                    db.execute("INSERT INTO domain_events(event_id,event_type,project_id,progress_id,delta_symbols,context_json,created_at) VALUES('writing-3','ProgressAdded','local-book','entry-3',1000,'{}',?1)", [NOW]).unwrap();
+                    assert_eq!(crate::game::process_pending_events(&mut db, 1).unwrap().processed, 1);
+                }
                 if scenario == "new_change" {
                     db.execute("UPDATE game_state SET payload_json=json_set(payload_json,'$.gamer.coins',12346)", []).unwrap();
                 }
@@ -1533,7 +1549,7 @@ mod tests {
                             .unwrap();
                     assert_eq!(
                         result,
-                        if matches!(scenario, "new_change" | "changed_account") {
+                        if matches!(scenario, "new_change" | "changed_account" | "in_flight") {
                             "conflict_preserved"
                         } else {
                             "applied"
@@ -1557,6 +1573,23 @@ mod tests {
                 if scenario == "new_change" {
                     assert_eq!(state(&db)["gamer"]["coins"], 12346);
                     assert!(count(&db, "cloud_game_blockers") > 0);
+                } else if scenario == "in_flight" {
+                    let expected = game_projection::account_base(&state(&db)).unwrap();
+                    assert_ne!(expected["coins"], portable["coins"]);
+                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(),1);
+                    let frame: Vec<u8> = db.query_row("SELECT canonical_frame FROM cloud_game_events WHERE state='unsealed'",[],|r|r.get(0)).unwrap();
+                    let next = game_codec::unframe(&frame, false).unwrap();
+                    assert_eq!(next["action"]["base"]["coins"], expected["coins"]);
+                    assert_eq!(next["action"]["base"], expected);
+                    let next_id = next["header"]["event_id"].as_str().unwrap();
+                    let cipher = vec![4; frame.len() + 16];
+                    crate::game_transport::seal(&mut db, &scope, next_id, &frame, &[0; 24], &cipher).unwrap();
+                    crate::game_transport::receipt(&mut db, &scope, next_id, echo_seq + 1, false, NOW).unwrap();
+                    insert_game_inbox(&db, &next, echo_seq + 1, &cipher);
+                    assert_eq!(game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false).unwrap(), "applied");
+                    assert_eq!(game_projection::account_base(&state(&db)).unwrap(), expected);
+                    assert_eq!(count(&db, "cloud_game_blockers"), 0);
+                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap(), 0);
                 } else if scenario == "changed_account" {
                     assert_eq!(state(&db), local);
                     assert!(count(&db, "cloud_game_blockers") > 0);
@@ -1564,11 +1597,7 @@ mod tests {
                     let applied = state(&db);
                     assert_eq!(
                         game_projection::account_base(&applied).unwrap(),
-                        if scenario == "remote" {
-                            original
-                        } else {
-                            portable
-                        },
+                        portable,
                         "{scenario}"
                     );
                     assert_eq!(count(&db, "cloud_game_blockers"), 0, "{scenario}");

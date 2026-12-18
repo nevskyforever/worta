@@ -12,11 +12,14 @@ pub(crate) fn defaults() -> Value {
     .expect("audited static Game defaults")
 }
 fn number(v: &Value) -> Result<String> {
+    fixed(v, false)
+}
+fn fixed(v: &Value, signed: bool) -> Result<String> {
     let n = v.as_f64().ok_or("game_legacy_extension_unsupported")?;
-    if !n.is_finite() || n < 0.0 || n > 1e12 {
+    if !n.is_finite() || (!signed && n < 0.0) || n.abs() > 1e12 {
         return Err("game_resource_limit".into());
     }
-    let raw = format!("{n:.6}");
+    let raw = if n == 0.0 { "0.000000".into() } else { format!("{n:.6}") };
     progress_codec::micros(&raw).map_err(|_| "game_resource_limit")?;
     // The frozen contract has six decimal places. Do not silently change a
     // legacy coefficient/balance whose actual float needs greater precision.
@@ -297,7 +300,7 @@ pub fn account_base(source: &Value) -> Result<Value> {
     let xp = get("exp").as_f64().ok_or("game_legacy_extension_unsupported")?;
     let cents = (xp*100.).round()/100.;
     let experience = if xp>=0. && (xp-cents).abs()<=1e-8 {number(&json!(cents))?} else {number(get("exp"))?};
-    let mut base = json!({"coins":number(get("coins"))?,"experience":experience,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
+    let mut base = json!({"coins":fixed(get("coins"),true)?,"experience":experience,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
     if get("creative_event_history")!=&json!([]) {
         base["ideas"]=get("creative_event_history").clone();
     }
@@ -447,13 +450,8 @@ pub fn account_base(source: &Value) -> Result<Value> {
         base["cabinet"] = json!({"relics":relics,"journeys":rows});
     }
     if migrated {base["legacy"]=legacy;}
-    validate_base(&base)?;
+    game_codec::validate_projection(&base)?;
     Ok(base)
-}
-fn validate_base(base: &Value) -> Result<()> {
-    game_codec::validate(
-        &json!({"version":game_codec::account_version(base),"header":{"account_id":"123e4567-e89b-42d3-a456-426614174000","device_id":"123e4567-e89b-42d3-a456-426614174001","event_id":"123e4567-e89b-42d3-a456-426614174002","entity_id":"game:123e4567-e89b-42d3-a456-426614174002","entity_type":"account_game","scope":"account","parents":[],"revision":1,"updated_at":"2026-10-04T00:00:00.000000Z","rule":"legacy-game-v1"},"action":{"kind":"genesis","base":base}}),
-    )
 }
 fn numeric(v: &Value) -> Result<Value> {
     Ok(json!(
@@ -536,7 +534,7 @@ pub(crate) fn streak_fields(base: &Value, global: bool) -> Result<Value> {
 }
 /// Replace only admitted compatibility fields; notifications/execution stay local.
 pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
-    validate_base(base)?;
+    game_codec::validate_projection(base)?;
     let mut out = source.clone();
     let root = out.as_object_mut().ok_or("invalid_game_payload")?;
     let mut g = root.get("gamer").cloned().unwrap_or_else(defaults);
@@ -761,6 +759,26 @@ pub fn materialize_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn game_projection_retains_merged_debt_and_zero_health_only_for_valid_fields() {
+        let mut source = json!({"gamer": defaults()});
+        source["gamer"]["coins"] = json!(-0.125);
+        source["gamer"]["health"] = json!(0);
+        source["gamer"]["items"] = json!({"Парфюм":{"Lavender Margins":2}});
+        let base = account_base(&source).unwrap();
+        assert_eq!(base["coins"], "-0.125000");
+        assert_eq!(base["health"], "0.000000");
+        assert_eq!(base["inventory"][0]["count"], 2);
+        let restored = materialize_account(&json!({}), &base).unwrap();
+        assert_eq!(account_base(&restored).unwrap(), base);
+
+        for (field, invalid) in [("coins", -1.0000001), ("coins", -1.1e12), ("health", -1.0), ("exp", -1.0)] {
+            let mut bad = source.clone();
+            bad["gamer"][field] = json!(invalid);
+            assert!(account_base(&bad).is_err());
+        }
+    }
+
     #[test]
     fn game_legacy_buffs_survive_repeated_capture_without_restarting_or_paying() {
         let start = "2026-09-04T04:06:31.149420";

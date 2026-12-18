@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -16,7 +16,7 @@ from nfprogress.core.sqlite.connection import register_remote_apply_authorizatio
 from test_cloud_auth import cloud_client, migrated_database, create_user, login
 from test_cloud_c18_authority_cross_runtime import provision, bootstrap, native, publish, sync
 from test_cloud_c18_progress_acceptance import progress, support, emit as emit_progress, receive as receive_progress
-from test_cloud_c18_game_gate import declaration
+from test_cloud_c18_game_gate import PATH as GAME_READERS, declaration
 from test_cloud_c15_headless_cross_runtime import PROJECT_ID, ROOT, _crypto_bridge, _native_bridge, _headers
 
 NOW = '2026-10-04T00:00:00.000000Z'
@@ -40,13 +40,12 @@ def projections(path):
             'SELECT owner_key,snapshot_json FROM cloud_game_projection ORDER BY owner_key')]
 
 
-def emit_game(client, tmp, token, path, identity, user, amk, lose=False, expected_status=200):
+def _game_requests(tmp, path, identity, user, amk):
     for item in command(tmp, path, identity, user, 'pending', sealed=False):
         sealed = _crypto_bridge(tmp, dict(action='game_seal', scope=item['event']['header']['scope'],
             frame=item['frame'], amk=amk))
         command(tmp, path, identity, user, 'seal', event_id=item['event']['header']['event_id'],
             frame=item['frame'], nonce=sealed['nonce'], ciphertext=sealed['ciphertext'])
-    sent = []
     for item in command(tmp, path, identity, user, 'pending', sealed=True):
         h = item['event']['header']
         from base64 import urlsafe_b64encode
@@ -67,8 +66,15 @@ def emit_game(client, tmp, token, path, identity, user, amk, lose=False, expecte
             endpoint += '?native_game_version=3'
         elif item['event']['version'] == 4:
             endpoint += '?native_game_version=4'
-        elif item['event']['version'] in (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19):
+        elif item['event']['version'] in range(5, 21):
             endpoint += f"?native_game_version={item['event']['version']}"
+        yield item, endpoint, body
+
+
+def emit_game(client, tmp, token, path, identity, user, amk, lose=False, expected_status=200):
+    sent = []
+    for item, endpoint, body in _game_requests(tmp, path, identity, user, amk):
+        h = item['event']['header']
         response = client.post(endpoint, headers=_headers(token), json=body)
         assert response.status_code == expected_status, response.text
         if expected_status != 200:
@@ -196,17 +202,30 @@ def _game_pair(cloud_client, tmp_path):
     return client, engine, user, token, headers, a, ia, b, ib, amk, boot
 
 
+def _declare_merge_reader(client, headers, identity):
+    caps = declaration(identity['device_id'])
+    caps['account']['merge_events'] = True
+    assert client.put(GAME_READERS, headers=headers, json=caps).status_code == 204
+
+
 @pytest.mark.parametrize('simultaneous', [False, True])
-def test_newest_game_action_survives_late_upload_and_lost_resolution_receipt(cloud_client, tmp_path, simultaneous):
-    client, _, user, token, _, a, ia, b, ib, amk, _ = _game_pair(cloud_client, tmp_path)
+def test_both_game_actions_survive_late_upload_and_lost_merge_receipt(cloud_client, tmp_path, simultaneous):
+    client, _, user, token, headers, a, ia, b, ib, amk, _ = _game_pair(cloud_client, tmp_path)
     gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
-    gamer.update(level=3, coins=10000)
+    # Each purchase is affordable in its own history. Together they cost 1950 + 2600.
+    initial_coins = 3000 if simultaneous else 10000
+    gamer.update(level=3, coins=initial_coins)
     assert game(tmp_path, a, ia, user, 'init', source={'gamer': gamer}) is True
     command(tmp_path, a, ia, user, 'begin', now=NOW)
     emit_game(client, tmp_path, token, a, ia, user, amk)
     devices = [(a, ia), (b, ib)]
     for path, identity in devices:
         receive_mixed(client, tmp_path, token, path, identity, user, amk)
+    expected = dict(projections(a))
+    expected['account']['coins'] = f'{initial_coins - 1950 - 2600:.6f}'
+    expected['account']['inventory'] = [
+        dict(category='Парфюм', item_id=item, count=1) for item in ('Lavender Margins', 'Paper Dove')
+    ]
     # A buys offline. B buys later and reaches the server first.
     for path, identity, item in [(a, ia, 'Lavender Margins'), (b, ib, 'Paper Dove')]:
         assert game(tmp_path, path, identity, user, 'inventory', category='Парфюм',
@@ -214,7 +233,6 @@ def test_newest_game_action_survives_late_upload_and_lost_resolution_receipt(clo
         if path == a:
             # Native game time has one-second precision.
             time.sleep(1.05)
-    newest = projections(b)
     early = emit_game(client, tmp_path, token, b, ib, user, amk)[0][1]['items'][0]['event']
     late = emit_game(client, tmp_path, token, a, ia, user, amk)[0][1]['items'][0]['event']
     assert early['updated_at'] > late['updated_at']
@@ -222,12 +240,18 @@ def test_newest_game_action_survives_late_upload_and_lost_resolution_receipt(clo
         assert 'conflict_preserved' in receive_mixed(client, tmp_path, token, path, identity, user, amk)
     assert command(tmp_path, a, ia, user, 'reconcile', now=NOW) == {'queued': 1, 'pending': True}
     decision, = command(tmp_path, a, ia, user, 'pending', sealed=False)
-    assert decision['event']['action'] == {'kind': 'resolution', 'selected_event_id': early['event_id']}
+    assert decision['event']['version'] == 20
+    assert decision['event']['action'] == {'kind': 'merge', 'selected_event_id': early['event_id']}
     assert set(decision['event']['header']['parents']) == {early['event_id'], late['event_id']}
     if simultaneous:
         # Neither device knows the other one is also reconciling this fork.
         assert command(tmp_path, b, ib, user, 'reconcile', now=NOW) == {'queued': 1, 'pending': True}
+    _declare_merge_reader(client, headers, ia)
+    blocked = emit_game(client, tmp_path, token, a, ia, user, amk, expected_status=409)
+    assert len(blocked) == 1 and blocked[0][0].endswith('?native_game_version=20')
+    _declare_merge_reader(client, headers, ib)
     frozen = emit_game(client, tmp_path, token, a, ia, user, amk, lose=True)
+    assert frozen == blocked
     assert command(tmp_path, a, ia, user, 'reconcile', now=NOW) == {'queued': 0, 'pending': True}
     assert emit_game(client, tmp_path, token, a, ia, user, amk) == frozen
     if simultaneous:
@@ -239,10 +263,133 @@ def test_newest_game_action_survives_late_upload_and_lost_resolution_receipt(clo
     for path, identity in devices:
         assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
         assert command(tmp_path, path, identity, user, 'reconcile', now=NOW) == {'queued': 0, 'pending': False}
-        assert projections(path) == newest
+        assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == []
+        assert dict(projections(path)) == expected
+        command(tmp_path, path, identity, user, 'rebuild', owner_key='account')
+        assert dict(projections(path)) == expected
+        state = game(tmp_path, path, identity, user, 'state')['gamer']
+        assert state['coins'] == initial_coins - 1950 - 2600
+        assert state['items']['Парфюм'] == {'Lavender Margins': 1, 'Paper Dove': 1}
         with sqlite3.connect(path) as db:
             assert db.execute('SELECT count(*) FROM cloud_game_snapshots WHERE event_id IN (?, ?)',
                               (early['event_id'], late['event_id'])).fetchone()[0] == 2
+    if simultaneous:
+        # A merge may create debt. It never gives ordinary purchases an overdraft.
+        denied = game(tmp_path, b, ib, user, 'inventory', category='Зелья',
+                      item_id='Микро зелье здоровья', count=1, operation='buy')
+        assert denied['error'] == 'Недостаточно монет!'
+        assert command(tmp_path, b, ib, user, 'pending', sealed=False) == []
+        assert dict(projections(b)) == expected
+        # A sale is still possible while the resulting balance remains negative.
+        assert game(tmp_path, b, ib, user, 'inventory', category='Парфюм',
+                    item_id='Paper Dove', count=1, operation='sell')['ok']
+        assert len(emit_game(client, tmp_path, token, b, ib, user, amk)) == 1
+        expected['account']['coins'] = '-50.000000'
+        expected['account']['inventory'].pop()
+        for path, identity in devices:
+            assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
+            assert dict(projections(path)) == expected
+
+
+def test_game_merge_retains_global_loss_and_concurrent_purchase(cloud_client, tmp_path):
+    client, _, user, token, headers, a, ia, b, ib, amk, _ = _game_pair(cloud_client, tmp_path)
+    devices = [(a, ia), (b, ib)]
+    gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+    gamer.update(health=10, coins=100)
+    # Real purchases process the local calendar. Keep B on the last active day
+    # and explicitly advance just A past the missed day while both are offline.
+    today = date.today()
+    days = [(today - timedelta(days=offset)).isoformat() for offset in (2, 1, 0)]
+    lost_day = (today + timedelta(days=2)).isoformat()
+    next_day = (today + timedelta(days=3)).isoformat()
+    streak = dict(global_streaks=days, max_global_streak=3, global_streak_status='Go')
+    assert game(tmp_path, a, ia, user, 'init', source=dict(gamer=gamer, global_streak=streak)) is True
+    command(tmp_path, a, ia, user, 'begin', now=NOW)
+    emit_game(client, tmp_path, token, a, ia, user, amk)
+    for path, identity in devices:
+        _declare_merge_reader(client, headers, identity)
+        receive_mixed(client, tmp_path, token, path, identity, user, amk)
+
+    assert game(tmp_path, b, ib, user, 'inventory', category='Зелья',
+                item_id='Микро зелье здоровья', count=1, operation='buy')['ok']
+    assert game(tmp_path, a, ia, user, 'loss', writing_day=lost_day, now=f'{lost_day}T00:00:00.000000Z') is True
+    expected = dict(projections(a))
+    expected['account']['coins'] = '71.000000'
+    expected['account']['inventory'] = [dict(category='Зелья', item_id='Микро зелье здоровья', count=1)]
+    assert expected['account']['health'] == '0.000000'
+    for (path, identity), kind in zip(devices, ('global_streak', 'inventory'), strict=True):
+        pending, = command(tmp_path, path, identity, user, 'pending', sealed=False)
+        assert pending['event']['action']['kind'] == kind
+        assert len(emit_game(client, tmp_path, token, path, identity, user, amk)) == 1
+    for path, identity in devices:
+        assert 'conflict_preserved' in receive_mixed(client, tmp_path, token, path, identity, user, amk)
+    assert command(tmp_path, b, ib, user, 'reconcile', now=f'{lost_day}T00:00:01.000000Z') == {'queued': 1, 'pending': True}
+    assert len(emit_game(client, tmp_path, token, b, ib, user, amk)) == 1
+    for path, identity in devices:
+        assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
+        assert dict(projections(path)) == expected
+        state = game(tmp_path, path, identity, user, 'state')
+        assert state['gamer']['health'] == 0
+        assert sum(item['fields']['notification_id'].startswith('streak-loss:')
+                   for item in state['notifications']['new']) == 1
+        assert game(tmp_path, path, identity, user, 'loss', writing_day=next_day, now=f'{next_day}T00:00:00.000000Z') is False
+        assert command(tmp_path, path, identity, user, 'pending', sealed=False) == []
+
+
+def test_same_streak_loss_on_two_devices_preserves_sealed_purchase_after_409(cloud_client, tmp_path):
+    client, _, user, token, headers, a, ia, b, ib, amk, _ = _game_pair(cloud_client, tmp_path)
+    devices = [(a, ia), (b, ib)]
+    gamer = json.loads((ROOT / 'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text())
+    gamer.update(health=10, coins=100)
+    streak = dict(global_streaks=['2026-10-01', '2026-10-02', '2026-10-03'],
+                  max_global_streak=3, global_streak_status='Go')
+    assert game(tmp_path, a, ia, user, 'init', source=dict(gamer=gamer, global_streak=streak)) is True
+    command(tmp_path, a, ia, user, 'begin', now=NOW)
+    emit_game(client, tmp_path, token, a, ia, user, amk)
+    for (path, identity), day in zip(devices, ('2026-10-05', '2026-10-06'), strict=True):
+        receive_mixed(client, tmp_path, token, path, identity, user, amk)
+        assert game(tmp_path, path, identity, user, 'loss', writing_day=day, now=f'{day}T00:00:00.000000Z') is True
+    assert projections(a) == projections(b)
+    assert game(tmp_path, b, ib, user, 'inventory', category='Зелья',
+                item_id='Микро зелье здоровья', count=1, operation='buy')['ok']
+    expected = projections(b)
+
+    # Both devices have sealed the same loss independently. B has also spent
+    # coins in a child event before learning that A reached the server first.
+    (first, endpoint, body), = _game_requests(tmp_path, a, ia, user, amk)
+    pending = {item['event']['action']['kind']: (item, url, data)
+               for item, url, data in _game_requests(tmp_path, b, ib, user, amk)}
+    second, url, data = pending['global_streak']
+    purchase, purchase_url, purchase_data = pending['inventory']
+    loss_id = first['event']['header']['event_id']
+    assert first['event']['version'] == second['event']['version'] == 2
+    assert first['event']['action']['writing_day'] != second['event']['action']['writing_day']
+    assert second['event']['header']['event_id'] == loss_id
+    assert purchase['event']['header']['parents'] == [loss_id]
+    assert first['ciphertext'] != second['ciphertext']
+    assert emit_game(client, tmp_path, token, a, ia, user, amk) == [(endpoint, body)]
+    denied = client.post(url, headers=headers, json=data)
+    assert denied.status_code == 409 and denied.json()['detail']['code'] == 'sync_event_id_conflict'
+    assert len(command(tmp_path, b, ib, user, 'pending', sealed=True)) == 2
+
+    for path, identity in devices:
+        assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
+        with sqlite3.connect(path) as db:
+            proof = db.execute('SELECT canonical_frame,nonce,ciphertext FROM cloud_game_apply_ledger WHERE event_id=?',
+                               (loss_id,)).fetchall()
+            assert proof == [(bytes(first['frame']), bytes(first['nonce']), bytes(first['ciphertext']))]
+    assert projections(b) == expected
+    assert command(tmp_path, b, ib, user, 'pending', sealed=True) == [purchase]
+    assert emit_game(client, tmp_path, token, b, ib, user, amk) == [(purchase_url, purchase_data)]
+    for path, identity in devices:
+        assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
+        assert command(tmp_path, path, identity, user, 'reconcile', now=NOW) == {'queued': 0, 'pending': False}
+        command(tmp_path, path, identity, user, 'rebuild', owner_key='account')
+        assert projections(path) == expected
+        state = game(tmp_path, path, identity, user, 'state')
+        assert state['gamer']['health'] == 0 and state['gamer']['coins'] == 71
+        assert state['gamer']['items']['Зелья']['Микро зелье здоровья'] == 1
+        assert sum(n['fields']['notification_id'].startswith('streak-loss:') for n in state['notifications']['new']) == 1
 
 
 def test_writing_perfume_follows_purchase_and_sale_across_devices(cloud_client, tmp_path):

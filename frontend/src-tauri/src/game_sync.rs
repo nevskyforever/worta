@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 mod automatic;
+mod merge;
 pub use automatic::reconcile_latest;
 type Result<T> = std::result::Result<T, String>;
 pub const MAX_ANCESTRY: usize = 65536;
@@ -69,7 +70,11 @@ pub fn tips(db: &Connection, account: &str, key: &str) -> Result<Vec<String>> {
     Ok(rows)
 }
 fn event(db: &Connection, account: &str, id: &str) -> Result<Value> {
-    let (frame, scope): (Vec<u8>,String) = db.query_row("SELECT canonical_frame,scope FROM cloud_game_events WHERE account_id=?1 AND event_id=?2",params![account,id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(sql)?.ok_or("game_parent_unknown")?;
+    let (frame, scope): (Vec<u8>, String) = db
+        .prepare_cached("SELECT canonical_frame,scope FROM cloud_game_events WHERE account_id=?1 AND event_id=?2")
+        .map_err(sql)?
+        .query_row(params![account, id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional().map_err(sql)?.ok_or("game_parent_unknown")?;
     codec::unframe(&frame, scope == "project")
 }
 /// Caller supplies a transaction. An existing identity is reusable only with exact bytes.
@@ -106,7 +111,9 @@ fn change(v: &mut Value, field: &str, delta: i128) -> Result<()> {
     let n = amount(&v[field])?
         .checked_add(delta)
         .ok_or("game_resource_limit")?;
-    if !(0..=progress_codec::MAX_AMOUNT).contains(&n) {
+    // Already committed purchases may create debt. A new spend still needs funds.
+    let minimum = if field == "coins" && delta >= 0 { -progress_codec::MAX_AMOUNT } else { 0 };
+    if !(minimum..=progress_codec::MAX_AMOUNT).contains(&n) {
         return Err("game_invalid_rule".into());
     }
     v[field] = json!(progress_codec::decimal(n));
@@ -473,10 +480,47 @@ fn apply_consumable(state: &mut Value, action: &Value) -> Result<()> {
 pub fn transition(e: &Value, parents: &BTreeMap<String, Value>) -> Result<Value> {
     transition_with_source(e, parents, None)
 }
+fn apply_levels(state: &mut Value) -> Result<()> {
+    loop {
+        let level = state["level"].as_u64().ok_or("invalid_game_payload")?;
+        let threshold = 8000 * level * level * 1_000_000;
+        if level >= 99 || amount(&state["experience"])? < threshold as i128 {
+            break;
+        }
+        change(state, "experience", -(threshold as i128))?;
+        change(
+            state,
+            "coins",
+            (level * 250 * (100 + (level - 1) * 15) * 10_000) as i128,
+        )?;
+        state["level"] = json!(level + 1);
+        state["available_skill_points"] = json!(
+            state["available_skill_points"]
+                .as_u64()
+                .ok_or("invalid_game_payload")?
+                + 2
+        );
+        state["max_health"] = json!(progress_codec::decimal(
+            ((100 + level / 5 * 10) * 1_000_000) as i128
+        ));
+        state["health"] = state["max_health"].clone();
+    }
+    Ok(())
+}
+
 fn transition_with_source(
     e: &Value,
     parents: &BTreeMap<String, Value>,
     source: Option<&Value>,
+) -> Result<Value> {
+    transition_checked(e, parents, source, false)
+}
+
+fn transition_checked(
+    e: &Value,
+    parents: &BTreeMap<String, Value>,
+    source: Option<&Value>,
+    replay_reward: bool,
 ) -> Result<Value> {
     codec::validate(e)?;
     verify_effect(e)?;
@@ -491,6 +535,10 @@ fn transition_with_source(
         });
     }
     let parent_ids = ids(e)?;
+    if kind == "merge" {
+        // This transition requires the complete authenticated graph.
+        return Err("game_parent_unknown".into());
+    }
     let selected = if kind == "resolution" {
         text(a, "selected_event_id")?
     } else {
@@ -534,17 +582,24 @@ fn transition_with_source(
                     return Err("game_invalid_rule".into());
                 }
                 if writing {
-                    let (coins, experience) = writing_coefficients(&state)?;
-                    if source["action"]["inspiration"] != state["inspiration"]
-                        || source["action"]["writing_bonus"] != state["writing_bonus"]
-                        || source["action"]["coin_coefficient"] != coins
-                        || source["action"]["experience_coefficient"] != experience
-                    {
-                        return Err("game_invalid_rule".into());
+                    // Replay only after the original parent and reward were verified.
+                    if !replay_reward {
+                        let (coins, experience) = writing_coefficients(&state)?;
+                        if source["action"]["inspiration"] != state["inspiration"]
+                            || source["action"]["writing_bonus"] != state["writing_bonus"]
+                            || source["action"]["coin_coefficient"] != coins
+                            || source["action"]["experience_coefficient"] != experience
+                        {
+                            return Err("game_invalid_rule".into());
+                        }
                     }
-                    state["coins"] = decimal(tenth(
-                        float(&state["coins"])? + float(&a["reward"]["coins"])?,
-                    ))?;
+                    let coins = float(&state["coins"])? + float(&a["reward"]["coins"])?;
+                    state["coins"] = if coins < 0.0 {
+                        let micros = amount(&state["coins"])? + amount(&a["reward"]["coins"])?;
+                        json!(progress_codec::decimal(-(-micros).div_euclid(100_000) * 100_000))
+                    } else {
+                        decimal(tenth(coins))?
+                    };
                     state["writing_bonus"] = json!("0.000000");
                     if h["rule"] == "native-game-v1" {
                         let productive = state["productive_actions"]
@@ -559,7 +614,6 @@ fn transition_with_source(
                         }
                     }
                 } else {
-                    change(&mut state, "coins", amount(&a["reward"]["coins"])?)?;
                     // Keep the established compatibility marker. Canonical
                     // action identity is independently scoped by the tuple ID.
                     let sh = &source["header"];
@@ -574,6 +628,7 @@ fn transition_with_source(
                         .as_array_mut()
                         .ok_or("invalid_game_payload")?;
                     if claims.contains(&claim) {
+                        if replay_reward { return Ok(state); }
                         return Err("game_invalid_rule".into());
                     }
                     claims.push(claim);
@@ -583,6 +638,7 @@ fn transition_with_source(
                             .encode_utf16()
                             .cmp(b.as_str().unwrap().encode_utf16())
                     });
+                    change(&mut state, "coins", amount(&a["reward"]["coins"])?)?;
                 }
                 if h["rule"] == "python-game-v1" {
                     // The Python consumer historically adds raw XP. It does
@@ -622,30 +678,7 @@ fn transition_with_source(
                         state["inspiration"] = decimal((float(&state["inspiration"])? + 20.0).min(100.0))?;
                     }
                 }
-                loop {
-                    let level = state["level"].as_u64().ok_or("invalid_game_payload")?;
-                    let threshold = 8000 * level * level * 1_000_000;
-                    if level >= 99 || amount(&state["experience"])? < threshold as i128 {
-                        break;
-                    }
-                    change(&mut state, "experience", -(threshold as i128))?;
-                    change(
-                        &mut state,
-                        "coins",
-                        (level * 250 * (100 + (level - 1) * 15) * 10_000) as i128,
-                    )?;
-                    state["level"] = json!(level + 1);
-                    state["available_skill_points"] = json!(
-                        state["available_skill_points"]
-                            .as_u64()
-                            .ok_or("invalid_game_payload")?
-                            + 2
-                    );
-                    state["max_health"] = json!(progress_codec::decimal(
-                        ((100 + level / 5 * 10) * 1_000_000) as i128
-                    ));
-                    state["health"] = state["max_health"].clone();
-                }
+                apply_levels(&mut state)?;
             }
             "freeze" if a["project_id"].is_null() => {
                 if h["rule"]!="native-game-v1" || state["global_streak"]!=a["before"] {return Err("game_invalid_rule".into());}
@@ -934,23 +967,32 @@ fn transition_with_source(
         }
     }
     if h["scope"] == "account" {
-        let mut check = e.clone();
-        check["version"] = json!(codec::account_version(&state));
-        check["header"]["parents"] = json!([]);
-        check["header"]["revision"] = json!(1);
-        check["header"]["rule"] = json!("legacy-game-v1");
-        check["action"] = json!({"kind":"genesis","base":state});
-        codec::validate(&check)?;
+        codec::validate_projection(&state)?;
     }
     Ok(state)
 }
+fn verify_snapshot(db: &Connection, account: &str, tip: &str, value: &Value) -> Result<()> {
+    let snapshot: String = db.query_row(
+        "SELECT snapshot_json FROM cloud_game_snapshots WHERE account_id=?1 AND event_id=?2",
+        params![account, tip], |r| r.get(0),
+    ).map_err(sql)?;
+    if canonical(value) != snapshot {
+        return Err("game_exact_replay_mismatch".into());
+    }
+    Ok(())
+}
+
 /// Iterative reconstruction verifies every parent owner and max-parent revision.
 /// Cached snapshots are evidence/read optimization only, never reconstruction authority.
 pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Result<Value> {
+    rebuild_verified(db, account, key, id, false)
+}
+
+fn rebuild_verified(db: &Connection, account: &str, key: &str, id: &str, verify_tips: bool) -> Result<Value> {
     let mut events = HashMap::new();
     let mut pending = vec![id.to_string()];
     let mut bytes = 0usize;
-    let root_account = event(db, account, id)?["header"]["account_id"].clone();
+    let mut root_account = None;
     while let Some(id) = pending.pop() {
         if events.contains_key(&id) {
             continue;
@@ -959,7 +1001,8 @@ pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Res
             return Err("game_resource_limit".into());
         }
         let e = event(db, account, &id)?;
-        if owner(&e) != key || e["header"]["account_id"] != root_account {
+        let expected = root_account.get_or_insert_with(|| e["header"]["account_id"].clone());
+        if owner(&e) != key || &e["header"]["account_id"] != expected || e["header"]["event_id"] != id {
             return Err("game_scope_mismatch".into());
         }
         bytes = bytes
@@ -973,13 +1016,18 @@ pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Res
     }
     let mut order: Vec<_> = events.values().collect();
     order.sort_by_key(|e| e["header"]["revision"].as_u64());
+    let mut plan = merge::Plan::default();
     let mut uses: HashMap<String, usize> = HashMap::new();
     for e in events.values() {
+        if e["action"]["kind"] == "merge" {
+            plan.prepare(e, &events)?;
+        }
         for parent in ids(e)? {
             *uses.entry(parent).or_default() += 1;
         }
     }
-    let mut states: BTreeMap<String, Value> = BTreeMap::new();
+    let mut states: BTreeMap<String, (Value, usize)> = BTreeMap::new();
+    let mut state_bytes = 0usize;
     for e in order {
         let mut parents = BTreeMap::new();
         let mut revision = 0;
@@ -992,11 +1040,12 @@ pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Res
             let count = uses.get_mut(&p).ok_or("game_parent_unknown")?;
             *count -= 1;
             let state = if *count == 0 {
-                states.remove(&p)
+                let (value, size) = states.remove(&p).ok_or("game_parent_unknown")?;
+                state_bytes -= size;
+                value
             } else {
-                states.get(&p).cloned()
-            }
-            .ok_or("game_parent_unknown")?;
+                states.get(&p).ok_or("game_parent_unknown")?.0.clone()
+            };
             parents.insert(p, state);
         }
         if e["header"]["revision"].as_u64() != Some(revision + 1) {
@@ -1021,15 +1070,31 @@ pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Res
             let (after,reward)=growth_effect(db,account,&source,base)?.ok_or("game_invalid_rule")?;
             if e["action"]["after"]!=after||e["action"]["reward"]!=reward{return Err("game_invalid_rule".into());}
         }
-        states.insert(
-            text(&e["header"], "event_id")?.to_owned(),
-            transition_with_source(e, &parents, source.as_ref())?,
-        );
-        if states.values().map(|v| canonical(v).len()).sum::<usize>() > MAX_HISTORY_BYTES {
+        let event_id = text(&e["header"], "event_id")?;
+        let state = if e["action"]["kind"] == "merge" {
+            if verify_tips && id == event_id {
+                // All tips were reconstructed in this one traversal, including
+                // their shared ancestors. Check the stored evidence only now.
+                for (tip, value) in &parents {
+                    verify_snapshot(db, account, tip, value)?;
+                }
+            }
+            plan.combine(e, &parents, &events)?
+        } else {
+            transition_with_source(e, &parents, source.as_ref())?
+        };
+        if plan.needed(event_id) {
+            plan.record(event_id, &parents, &state, source)?;
+        }
+        // Measure a snapshot once, even when many siblings share a parent.
+        let size = canonical(&state).len();
+        state_bytes += size;
+        if state_bytes > MAX_HISTORY_BYTES {
             return Err("game_resource_limit".into());
         }
+        states.insert(event_id.to_owned(), (state, size));
     }
-    states.remove(id).ok_or("game_parent_unknown".into())
+    states.remove(id).map(|(value, _)| value).ok_or("game_parent_unknown".into())
 }
 /// Parent reachability prevents an old self echo from rewinding a local descendant.
 pub fn covers(
@@ -1038,6 +1103,17 @@ pub fn covers(
     key: &str,
     descendant: &str,
     ancestor: &str,
+) -> Result<bool> {
+    covers_history(db, account, key, descendant, ancestor, false)
+}
+
+fn covers_history(
+    db: &Connection,
+    account: &str,
+    key: &str,
+    descendant: &str,
+    ancestor: &str,
+    effective_only: bool,
 ) -> Result<bool> {
     let mut pending = vec![descendant.to_owned()];
     let mut seen = HashSet::new();
@@ -1062,7 +1138,7 @@ pub fn covers(
         if id == ancestor {
             return Ok(true);
         }
-        pending.extend(ids(&e)?);
+        pending.extend(if effective_only { merge::effective_parents(&e)? } else { ids(&e)? });
     }
     Ok(false)
 }
@@ -1600,11 +1676,14 @@ fn local_reward_decision(
     if e["action"]["kind"] == "adopt_local" {
         return Ok(
             matches!(evidence, LocalEvidence::PortableAction(at) if e["header"]["updated_at"] == at)
-                && crate::game_projection::account_base(current)
-                    .is_ok_and(|base| e["action"]["base"] == base),
+                && parents.len() == 1
+                && merge::rebase_local(db, a, current, &parents[0])? == e["action"]["base"],
         );
     }
-    Ok(e["action"]["kind"] == "resolution")
+    // Older explicit v1 decisions keep their original meaning. An automatic
+    // merge cannot retire local edits that have not yet been published.
+    Ok(e["action"]["kind"] == "resolution"
+        || e["action"]["kind"] == "merge" && matches!(evidence, LocalEvidence::Equivalent))
 }
 
 // Keep all local mutation evidence. Lift the shared marker only if the
@@ -1749,6 +1828,37 @@ fn activate_completed(db: &Connection, a: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+// Two offline devices can independently observe the same missed day. V2
+// uses the pre-loss streak as identity, so the server keeps only one envelope.
+// Both complete frames must validate. Only observer and observation time may
+// differ, never the parents, streak, effective loss day, or damage.
+fn same_observed_loss(frame: &[u8], peer: &Value, device: Option<&str>) -> bool {
+    if peer["version"] != 2
+        || peer["action"]["kind"] != "global_streak"
+        || peer["header"]["scope"] != "account"
+        || peer["header"]["rule"] != "native-game-v1"
+    {
+        return false;
+    }
+    let Ok(mut local) = codec::unframe(frame, false) else {
+        return false;
+    };
+    if local["header"]["device_id"] == peer["header"]["device_id"]
+        || device.is_some_and(|id| local["header"]["device_id"] != id)
+        || peer["header"]["event_id"]
+            != loss_id(
+                peer["header"]["account_id"].as_str().unwrap(),
+                &peer["action"]["before"],
+            )
+    {
+        return false;
+    }
+    local["header"]["device_id"] = peer["header"]["device_id"].clone();
+    local["header"]["updated_at"] = peer["header"]["updated_at"].clone();
+    local["action"]["writing_day"] = peer["action"]["writing_day"].clone();
+    local == *peer
+}
+
 /// Atomic native apply for both cryptographic domains. This boundary is internal
 /// until the paired production readers and capability declaration are activated.
 pub fn apply(
@@ -1772,23 +1882,44 @@ pub fn apply(
         if h["account_id"]!=scope.canonical_user_id{return Err("game_scope_mismatch".into())}
         let sequence=inbox_sequence(tx,a,&e,nonce,ciphertext)?;
         let prior:Option<(Vec<u8>,Option<Vec<u8>>,Option<Vec<u8>>,Option<i64>,Option<i64>)>=tx.query_row("SELECT canonical_frame,nonce,ciphertext,server_sequence,receipt_sequence FROM cloud_game_events WHERE account_id=?1 AND event_id=?2",params![a,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
-        if prior.as_ref().is_some_and(|(f,n,c,s,r)|f!=frame||n.as_ref().is_some_and(|n|n!=nonce)||c.as_ref().is_some_and(|c|c!=ciphertext)||s.is_some_and(|s|s!=sequence)||r.is_some_and(|s|s!=sequence)) {
+        let proof:Option<String>=tx.query_row("SELECT outcome FROM cloud_game_apply_ledger WHERE account_id=?1 AND event_id=?2 AND server_sequence=?3 AND nonce=?4 AND ciphertext=?5 AND canonical_frame=?6",params![a,id,sequence,nonce,ciphertext,frame],|r|r.get(0)).optional()?;
+        let observed_loss = prior.as_ref().is_some_and(|(f,_,_,s,r)| {
+            r.is_none() && (s.is_none() || *s == Some(sequence) && proof.is_some())
+                && same_observed_loss(f, &e, Some(&scope.device_id))
+        });
+        if !observed_loss && prior.as_ref().is_some_and(|(f,n,c,s,r)|f!=frame||n.as_ref().is_some_and(|n|n!=nonce)||c.as_ref().is_some_and(|c|c!=ciphertext)||s.is_some_and(|s|s!=sequence)||r.is_some_and(|s|s!=sequence)) {
             retain_blocker(tx,a,&key,id,"game_exact_replay_mismatch")?;
             return Ok((vec![],("waiting".into(),None)));
         }
-        let proof:Option<String>=tx.query_row("SELECT outcome FROM cloud_game_apply_ledger WHERE account_id=?1 AND event_id=?2 AND server_sequence=?3 AND nonce=?4 AND ciphertext=?5 AND canonical_frame=?6",params![a,id,sequence,nonce,ciphertext,frame],|r|r.get(0)).optional()?;
         if let Some(outcome)=proof{return Ok((vec![],(outcome,None)))}
-        preserve(tx,a,&e,"waiting")?;
-        tx.execute("UPDATE cloud_game_events SET nonce=?1,ciphertext=?2,server_sequence=?3 WHERE account_id=?4 AND event_id=?5",params![nonce,ciphertext,sequence,a,id])?;
+        if !observed_loss {
+            preserve(tx,a,&e,"waiting")?;
+            tx.execute("UPDATE cloud_game_events SET nonce=?1,ciphertext=?2,server_sequence=?3 WHERE account_id=?4 AND event_id=?5",params![nonce,ciphertext,sequence,a,id])?;
+        }
         let ready=(||->Result<Value>{
             dependencies(tx,a,&scope.canonical_user_id,&e)?;
             for parent in ids(&e)? {
                 let proven:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_apply_ledger l JOIN cloud_game_events e USING(account_id,event_id) WHERE l.account_id=?1 AND l.event_id=?2 AND e.owner_key=?3 AND e.state=l.outcome AND e.server_sequence=l.server_sequence AND e.nonce=l.nonce AND e.ciphertext=l.ciphertext AND e.canonical_frame=l.canonical_frame)",params![a,parent,key],|r|r.get(0)).map_err(sql)?;
-                if !proven{return Err("game_parent_unknown".into())}
+                if !proven {
+                    // A peer may have published the same deterministic loss.
+                    // Its exact encrypted proof lives in the apply ledger.
+                    let seq: Option<i64> = tx.query_row(
+                        "SELECT server_sequence FROM cloud_game_events WHERE account_id=?1 AND event_id=?2 AND owner_key=?3",
+                        params![a,parent,key], |r| r.get(0)
+                    ).optional().map_err(sql)?.flatten();
+                    if !ack_proven(tx,a,seq.ok_or("game_parent_unknown")?).map_err(sql)? {
+                        return Err("game_parent_unknown".into());
+                    }
+                }
             }
             rebuild_chain(tx,a,&key,id)
         })();
         let snapshot=match ready {Ok(v)=>v,Err(code)=>{if code=="game_storage_error"{return Err(code.into())}retain_blocker(tx,a,&key,id,&code)?;return Ok((vec![],("waiting".into(),None)))}};
+        if observed_loss {
+            // Preserve the local frame and sealed bytes verbatim. The remote
+            // envelope is recorded verbatim in cloud_game_apply_ledger below.
+            tx.execute("UPDATE cloud_game_events SET server_sequence=?1 WHERE account_id=?2 AND event_id=?3", params![sequence,a,id])?;
+        }
         if e["action"]["kind"]=="reward" {
             tx.execute_batch("SAVEPOINT game_reward_validation")?;
             let valid=reward_identity(tx,a,&e);
@@ -1820,7 +1951,8 @@ pub fn apply(
             && next.len()==1 && next[0]==id
             && local_reward_decision(tx,a,&e,&current)?;
         let stale_decision = decision.is_some()
-            && (!explicit || e["action"]["kind"]=="adopt_local" && !recheck_local_reward);
+            && (!explicit || (e["action"]["kind"]=="adopt_local"
+                || e["action"]["kind"]=="merge" && !matching) && !recheck_local_reward);
         let conflict=next.len()>1||!matching&&!explicit||stale_decision;
         if !matching&&!explicit {
             tx.execute("INSERT OR IGNORE INTO cloud_game_candidates VALUES(?1,?2,?3,?4,NULL,?5)",params![id,a,key,canonical(&current),text(h,"updated_at")?])?;
@@ -1830,6 +1962,8 @@ pub fn apply(
             if e["version"]==2 && e["action"]["kind"]=="global_streak" {
                 value["gamer"]["last_health_recovery_at"]=json!({"__type__":"datetime","value":h["updated_at"]});
                 crate::game::append_loss_notifications(&current,&mut value,id,text(h,"updated_at")?)?;
+            } else if e["action"]["kind"] == "merge" {
+                merge::notify_loss(tx, scope, &current, &snapshot, &mut value)?;
             }
             Some(canonical(&value))
         } else {None};
@@ -1858,7 +1992,7 @@ pub fn apply(
         // A pre-decryption failure has no authenticated owner yet. Exact inbox
         // authentication above now proves the event, including that earlier row.
         tx.execute("DELETE FROM cloud_game_blockers WHERE account_id=?1 AND event_id=?2",params![a,id])?;
-        if plan.outcome=="applied" && matches!(e["action"]["kind"].as_str(),Some("resolution"|"adopt_local")) {
+        if plan.outcome=="applied" && matches!(e["action"]["kind"].as_str(),Some("resolution"|"merge"|"adopt_local")) {
             // The authenticated resolution now proves the migration. Keep the
             // original candidate, conflict and receipt as immutable evidence.
             tx.execute("UPDATE cloud_game_migrations SET candidate_id=?1 WHERE account_id=?2 AND owner_key=?3
@@ -1915,14 +2049,32 @@ pub fn rebuild(
 /// A single account-wide cursor consumes this exact retained proof for either
 /// Game domain. Waiting/mismatched envelopes never become prefix receipts.
 pub fn ack_proven(db: &Connection, a: &str, sequence: i64) -> rusqlite::Result<bool> {
-    let row:Option<(String,Vec<u8>,Vec<u8>,Vec<u8>,String,String)>=db.query_row("SELECT e.event_id,e.canonical_frame,l.nonce,l.ciphertext,e.scope,l.outcome FROM cloud_game_events e JOIN cloud_game_apply_ledger l USING(account_id,event_id) JOIN cloud_game_snapshots s USING(account_id,event_id) WHERE e.account_id=?1 AND e.server_sequence=?2 AND l.server_sequence=e.server_sequence AND e.state=l.outcome AND l.canonical_frame=e.canonical_frame AND l.nonce=e.nonce AND l.ciphertext=e.ciphertext AND NOT EXISTS(SELECT 1 FROM cloud_game_blockers b WHERE b.account_id=e.account_id AND b.event_id=e.event_id AND b.code<>'game_noncommutative_conflict')",params![a,sequence],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?;
-    let Some((id, frame, n, c, scope, outcome)) = row else {
+    let row: Option<(String, Vec<u8>, Vec<u8>, Vec<u8>, String, String, Option<Vec<u8>>)> = db.query_row(
+        "SELECT e.event_id,l.canonical_frame,l.nonce,l.ciphertext,e.scope,l.outcome,
+            CASE WHEN l.canonical_frame=e.canonical_frame AND l.nonce=e.nonce AND l.ciphertext=e.ciphertext
+                 THEN NULL ELSE e.canonical_frame END
+         FROM cloud_game_events e
+         JOIN cloud_game_apply_ledger l USING(account_id,event_id)
+         JOIN cloud_game_snapshots s USING(account_id,event_id)
+         WHERE e.account_id=?1 AND e.server_sequence=?2 AND l.server_sequence=e.server_sequence
+           AND e.state=l.outcome AND (e.receipt_sequence IS NULL OR
+             (e.receipt_sequence=l.server_sequence AND e.canonical_frame=l.canonical_frame
+              AND e.nonce=l.nonce AND e.ciphertext=l.ciphertext))
+           AND NOT EXISTS(SELECT 1 FROM cloud_game_blockers b WHERE b.account_id=e.account_id
+                AND b.event_id=e.event_id AND b.code<>'game_noncommutative_conflict')",
+        params![a,sequence], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))
+    ).optional()?;
+    let Some((id, frame, n, c, scope, outcome, local)) = row else {
         return Ok(false);
     };
     let Ok(e) = codec::unframe(&frame, scope == "project") else {
         return Ok(false);
     };
-    if e["header"]["event_id"] != id || inbox_sequence(db, a, &e, &n, &c).ok() != Some(sequence) {
+    if local.is_some_and(|bytes| !same_observed_loss(&bytes, &e, None)) {
+        return Ok(false);
+    }
+    if e["header"]["event_id"] != id || inbox_sequence(db, a, &e, &n, &c).ok() != Some(sequence)
+    {
         return Ok(false);
     }
     let user: Option<String> = db
@@ -1955,7 +2107,7 @@ pub fn queue_resolution(
     let key = owner(e);
     let h = &e["header"];
     let a = &e["action"];
-    if a["kind"] != "resolution"
+    if !matches!(a["kind"].as_str(), Some("resolution" | "merge"))
         || ids(e)? != expected_tips
         || tips(db, account, &key)? != expected_tips
     {
@@ -1976,7 +2128,7 @@ pub fn queue_resolution(
     if local != *expected_local {
         return Err("game_legacy_local_conflict".into());
     }
-    let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND owner_key=?2 AND state IN ('unsealed','sealed') AND json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.action.kind')='resolution')",params![account,key],|r|r.get(0)).map_err(sql)?;
+    let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND owner_key=?2 AND state IN ('unsealed','sealed') AND json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.action.kind') IN ('resolution','merge'))",params![account,key],|r|r.get(0)).map_err(sql)?;
     if pending {
         return Err("game_noncommutative_conflict".into());
     }
@@ -1996,7 +2148,9 @@ pub fn queue_resolution(
         return Err("game_parent_unknown".into());
     }
     // Validate the selected branch before retaining an irreversible decision.
-    rebuild_chain(db, account, &key, text(a, "selected_event_id")?)?;
+    if a["kind"] == "resolution" {
+        rebuild_chain(db, account, &key, text(a, "selected_event_id")?)?;
+    }
     retain_decision(db, account, e, expected_tips, expected_local)
 }
 
@@ -2005,6 +2159,10 @@ fn retain_decision(db: &Connection, account: &str, e: &Value, expected_tips: &[S
     db.execute_batch("SAVEPOINT game_resolution").map_err(sql)?;
     let result = (|| {
         preserve(db, account, e, "unsealed")?;
+        if e["action"]["kind"] == "merge" {
+            // Validate the combined result before anything can leave the outbox.
+            rebuild_verified(db, account, "account", text(h, "event_id")?, true)?;
+        }
         db.execute(
             "INSERT INTO cloud_game_decisions VALUES(?1,?2,?3,?4,?5)",
             params![
@@ -2718,6 +2876,159 @@ mod tests {
             .unwrap();
         }
     }
+    fn branch(parent: &Value, parent_ids: &[String], revision: u64, action: Value) -> Value {
+        let id = metadata::new_event_id().unwrap();
+        let mut h = parent["header"].clone();
+        h["parents"] = json!(parent_ids);
+        h["revision"] = json!(revision);
+        h["event_id"] = json!(id);
+        h["entity_id"] = json!(format!("game:{id}"));
+        let version = if action["kind"] == "merge" { 20 } else { 1 };
+        h["rule"] = if action["kind"] == "adopt_local" {
+            json!("legacy-game-v1")
+        } else {
+            json!("native-game-v1")
+        };
+        json!({"header":h,"version":version,"action":action})
+    }
+
+    #[test]
+    fn game_merge_keeps_a_million_earned_before_a_newer_hundred_coin_snapshot() {
+        let (db, path) = setup();
+        let (mut g, _, gid) = loss_fixture();
+        // Keep level bonuses out of the arithmetic.
+        g["action"]["base"]["level"] = json!(99);
+        g["action"]["base"]["coins"] = json!("100.000000");
+        let (mut writing, mut credit) = pair();
+        for field in ["delta", "new_total"] {
+            writing["action"]["fact"][field] = json!("10000000.000000");
+        }
+        let reward = writing_reward(&writing["action"], "native-game-v1").unwrap();
+        assert_eq!(reward["coins"], "1000000.000000");
+        writing["action"]["reward"] = reward.clone();
+        credit["action"]["reward"] = reward;
+        credit["header"]["parents"] = json!([gid]);
+        let mut newer = branch(
+            &g,
+            &[gid],
+            2,
+            json!({"kind":"adopt_local","base":g["action"]["base"]}),
+        );
+        newer["header"]["updated_at"] = json!("2099-01-01T00:00:00.000000Z");
+        let mut parents = Vec::new();
+        for e in [&g, &writing, &credit, &newer] {
+            preserve(&db, ACCOUNT, e, "waiting").unwrap();
+        }
+        let selected = text(&newer["header"], "event_id").unwrap();
+        let earned = text(&credit["header"], "event_id").unwrap();
+        parents.extend([selected.to_owned(), earned.to_owned()]);
+        parents.sort();
+        let action = json!({"kind":"merge","selected_event_id":selected});
+        let joined = branch(&g, &parents, 3, action.clone());
+        let joined_id = text(&joined["header"], "event_id").unwrap();
+        preserve(&db, ACCOUNT, &joined, "waiting").unwrap();
+        let account = rebuild_chain(&db, ACCOUNT, "account", joined_id).unwrap();
+        assert_eq!(account["coins"], "1000100.000000");
+        // Even when two devices independently joined the same histories,
+        // neither the writing reward nor its side effects can run twice.
+        let other = branch(&g, &parents, 3, action);
+        preserve(&db, ACCOUNT, &other, "waiting").unwrap();
+        let mut tips = vec![
+            joined_id.to_owned(),
+            text(&other["header"], "event_id").unwrap().into(),
+        ];
+        tips.sort();
+        let final_event = branch(
+            &g,
+            &tips,
+            4,
+            json!({"kind":"merge","selected_event_id":joined_id}),
+        );
+        preserve(&db, ACCOUNT, &final_event, "waiting").unwrap();
+        assert_eq!(
+            rebuild_chain(
+                &db,
+                ACCOUNT,
+                "account",
+                text(&final_event["header"], "event_id").unwrap()
+            )
+            .unwrap(),
+            account
+        );
+
+        let mut bad = joined.clone();
+        bad["version"] = json!(1);
+        assert!(codec::validate(&bad).is_err());
+        bad = joined.clone();
+        bad["header"]["parents"] = json!([selected]);
+        assert!(codec::validate(&bad).is_err());
+        bad = joined;
+        bad["action"]["kind"] = json!("resolution");
+        assert!(codec::validate(&bad).is_err());
+        g["action"]["base"]["coins"] = json!("-1.000000");
+        assert!(codec::validate(&g).is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_loss_dedup_requires_identical_history_and_another_observer() {
+        let (_, loss, _) = loss_fixture();
+        let frame = codec::frame(&loss).unwrap();
+        let device = text(&loss["header"], "device_id").unwrap();
+        let mut peer = loss.clone();
+        peer["action"]["writing_day"] = json!("2026-10-06");
+        assert!(!same_observed_loss(&frame, &peer, Some(device)));
+        peer["header"]["device_id"] = json!(metadata::new_event_id().unwrap());
+        assert!(codec::validate(&peer).is_ok());
+        assert!(same_observed_loss(&frame, &peer, Some(device)));
+        assert!(!same_observed_loss(&frame, &peer, Some("another")));
+        peer["header"]["parents"] = json!([metadata::new_event_id().unwrap()]);
+        assert!(!same_observed_loss(&frame, &peer, Some(device)));
+    }
+    #[test]
+    fn game_merge_unrelated_roots_leave_both_tips_and_no_outgoing_decision() {
+        let (db, path) = setup();
+        let (first, _, first_id) = loss_fixture();
+        let mut second = first.clone();
+        let second_id = metadata::new_event_id().unwrap();
+        second["header"]["event_id"] = json!(second_id);
+        second["header"]["entity_id"] = json!(format!("game:{second_id}"));
+        second["action"]["base"]["coins"] = json!("2.000000");
+        for e in [&first, &second] {
+            preserve(&db, ACCOUNT, e, "waiting").unwrap();
+        }
+        let mut heads = vec![first_id.clone(), second_id];
+        heads.sort();
+        set_tips(&db, "account", &heads);
+        let join = branch(
+            &first,
+            &heads,
+            2,
+            json!({"kind":"merge","selected_event_id":first_id}),
+        );
+        assert_eq!(
+            queue_resolution(&db, ACCOUNT, &join, &heads, &Value::Null).unwrap_err(),
+            "game_noncommutative_conflict"
+        );
+        assert_eq!(tips(&db, ACCOUNT, "account").unwrap(), heads);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM cloud_game_events", [], |row| row
+                .get::<_, usize>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM cloud_game_decisions", [], |row| row
+                .get::<_, usize>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn game_concurrent_spends_preserve_tips_and_resolution_uses_full_tip_cas() {
         let (db, path) = setup();
@@ -2893,6 +3204,13 @@ mod tests {
                     .unwrap(),
                 1
             );
+            // The newer spend must retain the reward or its compensation.
+            let combined = branch(g, &both, revision + 1,
+                json!({"kind":"merge","selected_event_id":spend["header"]["event_id"]}));
+            preserve(&db, ACCOUNT, &combined, "waiting").unwrap();
+            let state = rebuild_chain(&db, ACCOUNT, "account", text(&combined["header"],"event_id").unwrap()).unwrap();
+            assert_eq!(state["coins"], if compensation { "230.000000" } else { "240.000000" });
+            assert_eq!(state["experience"], if compensation { "500.000000" } else { "1000.000000" });
             drop(db);
             std::fs::remove_file(path).unwrap();
         }

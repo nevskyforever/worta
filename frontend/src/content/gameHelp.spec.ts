@@ -35,12 +35,16 @@ describe('Game help on desktop and web', () => {
     expect(shop.querySelectorAll('li')).toHaveLength(6)
     const paragraphs = (body: HTMLElement) => Array.from(body.querySelectorAll('p'), p => p.textContent)
     expect(paragraphs(webShop).slice(0, 2)).toEqual(paragraphs(shop).slice(0, 2))
-    expect(paragraphs(webShop)).toHaveLength(4)
+    expect(paragraphs(webShop)).toHaveLength(5)
+    expect(paragraphs(webShop)[2]).toContain('26')
 
     const skills = article(result, 'character_skills')
     expect(skills.textContent).toContain(labels['Обзор'])
     expect(skills.textContent).toContain(labels['Подробные коэффициенты'])
     const sync = article(result, 'cloud_game_sync')
+    const debt = { ru: 'погасят долг', en: 'pay down the debt', es: 'reducen la deuda',
+      de: 'gleichen die Schulden aus', fr: 'réduisent la dette', pt_BR: 'reduzem a dívida' }
+    expect(sync.textContent).toContain(debt[code as keyof typeof debt])
     expect(sync.textContent).toContain('+')
     expect(sync.textContent).toContain(labels['Навыки'])
     const cabinet = article(result, 'cabinet')

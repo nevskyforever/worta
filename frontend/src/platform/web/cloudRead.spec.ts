@@ -50,7 +50,7 @@ beforeEach(async () => {
     origin_device_id: base.header.device_id, state: 'active', initial_event_count: 0, initial_max_server_sequence: 0 }] }))
   vi.spyOn(encryptedSyncV3Api, 'pull').mockImplementation(async () => ({ protocol_version: 3, encrypted_sync_version: 3, items: structuredClone(rows), next_cursor: high, has_more: false }))
 })
-it('authenticates all game branches, previews the newest offline action and waits for a verified merged head before writing', async () => {
+it.each([1, 20] as const)('authenticates both branches and waits for a verified v%i decision before writing', async version => {
   const genesis = structuredClone(games.examples.find(row => row.name === 'account-genesis')!.event) as AccountGameEvent
   const {account_id, device_id} = base.header
   Object.assign(genesis.header, {account_id, device_id})
@@ -80,12 +80,16 @@ it('authenticates all game branches, previews the newest offline action and wait
   expect(preview).toMatchObject({head:recent.header, state:{coins:'221.000000'}, resolutionPending:true})
   expect(() => inventoryTrade(preview, device_id, 0, 'buy')).toThrow('unsupported_game_history')
   const event_id = crypto.randomUUID()
-  await push({version:1, header:{...recent.header, event_id, entity_id:'game:' + event_id,
+  await push({version, header:{...recent.header, event_id, entity_id:'game:' + event_id,
     parents:[recent.header.event_id, stale.header.event_id].sort(), revision:3},
-    action:{kind:'resolution', selected_event_id:recent.header.event_id}})
+    action:{kind:version === 20 ? 'merge' : 'resolution', selected_event_id:recent.header.event_id}})
   const merged = (await read('recovery')).game!
   expect(merged.resolutionPending).toBeUndefined()
-  expect(merged.state).toEqual(preview.state)
+  if (version === 1) expect(merged.state).toEqual(preview.state)
+  else {
+    expect(merged.state.coins).toBe('163.000000')
+    expect(merged.state.inventory).toContainEqual({category:'Зелья', item_id:'Микро зелье здоровья', count:3})
+  }
   expect(inventoryTrade(merged, device_id, 0, 'buy').header.parents).toEqual([event_id])
   rows[3]!.object.ciphertext[0]! ^= 1
   await expect(read('recovery')).rejects.toThrow()

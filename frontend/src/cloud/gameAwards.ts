@@ -1,6 +1,6 @@
 import type { AccountGameBase } from './gameCodec'
 import type { CustomAwardsState } from '@/types/game'
-import { progressMicros } from './progressCodec'
+import { changeGameAmount } from './gameBalance'
 
 export interface AwardItem { id: string; name: string; tenths: number; inflation: boolean }
 export interface Awards { items: AwardItem[]; inventory: {name: string; count: number}[] }
@@ -116,10 +116,7 @@ export function applyAward(state: AccountGameBase, a: AwardAction) {
       const cost = price(row,state.level)
       const delta = a.operation === 'buy' ? -Math.round(cost*a.count*10)
         : a.operation === 'sell' ? Math.round(cost*0.75*a.count*10) : 0
-      const coins = progressMicros(state.coins) + BigInt(delta)*100000n
-      if (coins < 0n) invalid()
-      state.coins = String(coins/1000000n)+'.'+String(coins%1000000n).padStart(6,'0')
-      progressMicros(state.coins)
+      changeGameAmount(state, 'coins', BigInt(delta) * 100_000n)
       stock(row.name).count += a.operation === 'buy' ? a.count : -a.count
     }
   }
