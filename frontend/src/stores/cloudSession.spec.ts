@@ -140,6 +140,42 @@ describe('desktop cloud session owner', () => {
     })
   }
 
+  it('reports the actual game and progress dependencies even for an active progress owner', async () => {
+    const instance = runtime()
+    activeOwners(instance)
+    const connected = registry({ local: [bootstrapRecord()] })
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: connected })
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(connected)
+    Object.assign(instance, {
+      projectProgressAuthority: async () => ({ owners: [{ state: 'active', blocker: 'stage_dependency_missing' }] }),
+      gameAuthority: async () => ({
+        owners: [{ state: 'conflict' }],
+        blockers: ['game_unsupported_local_mutation', 'game_noncommutative_conflict:PRIVATE_ID'],
+      }),
+    })
+    configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Project' }])
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await store.login('user', 'password')
+    const record = vi.spyOn(diagnostics, 'record')
+    try {
+      await store.unlock('key')
+      await vi.waitFor(() => expect(store.syncingAll).toBe(false))
+      const phases = record.mock.calls.filter(call => call[1] === 'sync_phase' && call[2] === 'blocker').map(call => call[4])
+      expect(phases).toEqual(expect.arrayContaining([
+        { target_type: 'phase_game', project_index: 0, error_code: 'game_unsupported_local_mutation' },
+        { target_type: 'phase_game', project_index: 0, error_code: 'game_noncommutative_conflict' },
+        { target_type: 'phase_progress', project_index: 1, error_code: 'stage_dependency_missing' },
+      ]))
+      expect(JSON.stringify(phases)).not.toContain('PRIVATE_ID')
+      expect(store.incompleteSync).toBe(true)
+    } finally {
+      record.mockRestore()
+      await store.dispose()
+    }
+  })
+
   it('keeps the login error visible after clearing a rejected desktop session', async () => {
     const instance = runtime()
     vi.mocked(instance.login).mockRejectedValue(new ApiError(401, 'invalid_credentials', 'Invalid credentials.'))
@@ -238,12 +274,79 @@ describe('desktop cloud session owner', () => {
     return { instance, store, repository: new SQLiteNotesRepository(), connected }
   }
 
-  const noteCycle: NoteSyncProductionResult = {
+  type V3Result = Extract<NoteSyncProductionResult, { transport_version: 3 }>
+  const noteCycle: V3Result = {
     transport_version: 3, cutover_epoch: 2, blocked: [], errors: [], hasRemainingWork: false,
     cycle: { stages: [], noteUploaded: 0, resolutionUploaded: 0, metadataUploaded: 0,
       pulled: [{ committed_cursor: 1, new_events: 1, replayed_events: 0, has_more: false }],
       blocked: [], errors: [], hasRemainingWork: false },
   }
+
+  function blockedDocumentBatch(applied: number, more = true, blocked: string[] = [], conflicts = 0): V3Result {
+    const blockers = ['stage_dependency_missing', ...blocked]
+    return {
+      ...noteCycle, blocked: blockers, hasRemainingWork: true,
+      cycle: {
+        ...noteCycle.cycle, blocked: blockers, hasRemainingWork: true,
+        documentApply: { applied, listed: applied + blocked.length + conflicts, conflicts, blocked, hasRemainingWork: more },
+      },
+    }
+  }
+
+  it('drains 159 document events despite a blocked stage and keeps that blocker visible', async () => {
+    const { instance, store } = await noteSetup()
+    const retry = vi.mocked(instance.retry)
+    for (let i = 0; i < 9; i++) retry.mockResolvedValueOnce(blockedDocumentBatch(16))
+    retry.mockResolvedValueOnce(blockedDocumentBatch(15, false))
+    await store.syncAll()
+    expect(retry).toHaveBeenCalledTimes(10)
+    expect(store.status).toBe('blocked')
+    expect(store.blockedEventCodes).toEqual(['stage_dependency_missing'])
+    expect(store.incompleteSync).toBe(true)
+    await store.dispose()
+  })
+
+  it.each([
+    ['no document progress', blockedDocumentBatch(0)],
+    ['blocked document', blockedDocumentBatch(15, true, ['document_parent_unknown'])],
+    ['document conflict', blockedDocumentBatch(15, true, [], 1)],
+    ['no document result', { ...noteCycle, blocked: ['stage_dependency_missing'] }],
+    ['older transport', { ...EMPTY_CYCLE, blocked: ['stage_dependency_missing'] }],
+    ['cycle error', { ...blockedDocumentBatch(16), errors: [{ stage: 'ack_v3', code: 'network_error' }] }],
+  ] as const)('stops the document continuation after %s instead of reusing the prior batch', async (_, result) => {
+    const { instance, store } = await noteSetup()
+    vi.mocked(instance.retry).mockResolvedValueOnce(blockedDocumentBatch(16)).mockResolvedValueOnce(result)
+    await store.syncAll()
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('blocked')
+    expect(store.incompleteSync).toBe(true)
+    await store.dispose()
+  })
+
+  it('keeps the existing confirmation budget for a long document queue', async () => {
+    const { instance, store } = await noteSetup()
+    vi.mocked(instance.retry).mockResolvedValue(blockedDocumentBatch(16))
+    await store.syncAll()
+    expect(instance.retry).toHaveBeenCalledTimes(1 + 13)
+    expect(store.status).toBe('blocked')
+    expect(store.incompleteSync).toBe(true)
+    await store.dispose()
+  })
+
+  it('drops the document continuation if the session closes during an exchange', async () => {
+    const { instance, store } = await noteSetup()
+    const batch = deferred<NoteSyncProductionResult>()
+    vi.mocked(instance.retry).mockReturnValueOnce(batch.promise)
+    const full = store.syncAll()
+    await vi.waitFor(() => expect(instance.retry).toHaveBeenCalledTimes(1))
+    await store.logout()
+    batch.resolve(blockedDocumentBatch(16))
+    await full
+    expect(instance.retry).toHaveBeenCalledTimes(1)
+    expect(store.status).toBe('logged_out')
+    expect(store.syncingAll).toBe(false)
+    await store.dispose()
+  })
 
   it('automatically sends preserved note decisions in the same full sync, only for ready projects', async () => {
     const { instance, store } = await noteSetup()

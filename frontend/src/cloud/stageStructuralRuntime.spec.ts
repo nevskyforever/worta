@@ -55,8 +55,36 @@ describe('production structural reader and explicit runtime', () => {
     const envelope = await sealStructuralEvent(h.amk, h.e)
     h.native.received.mockResolvedValueOnce([received(h.e, envelope)]); h.native.apply.mockResolvedValue('orphan')
     const result = await h.runtime.applyOnce('local', h.device)
-    expect(result.orphans).toBe(1); expect(result.blocked).toEqual([h.e.header.event_id]); expect(h.native.apply).toHaveBeenCalledTimes(1)
+    expect(result.orphans).toBe(1); expect(result.blocked).toEqual(['orphan']); expect(h.native.apply).toHaveBeenCalledTimes(1)
+    expect(h.native.block).not.toHaveBeenCalled()
     expect(h.native.begin).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['stage_dependency_missing', 'stage_dependency_missing'],
+    ['structural_parent_unknown', 'structural_parent_unknown'],
+    ['invalid_stage_frame', 'invalid_stage_frame'],
+    ['tombstone_blocked', 'stage_tombstone_child_manifest_incomplete'],
+    ['unexpected private native response', 'structural_apply_failed'],
+  ])('reports %s without overwriting the durable native reason', async (outcome, code) => {
+    const h = await setup()
+    h.native.received.mockResolvedValueOnce([received(h.e, await sealStructuralEvent(h.amk, h.e))])
+    h.native.apply.mockResolvedValueOnce(outcome)
+    expect(await h.runtime.applyOnce('local', h.device)).toMatchObject({ orphans: 1, applied: 0, blocked: [code] })
+    expect(h.native.block).not.toHaveBeenCalled()
+    expect(h.native.retry).toHaveBeenCalledTimes(1)
+  })
+  it.each([
+    ['metadata_scope_mismatch', 'structural_scope_mismatch'],
+    ['SQLite error with private row contents', 'structural_apply_failed'],
+  ])('distinguishes a native %s from decryption failure and retries', async (error, code) => {
+    const h = await setup()
+    h.native.received.mockResolvedValue([received(h.e, await sealStructuralEvent(h.amk, h.e))])
+    h.native.apply.mockRejectedValueOnce(error)
+    expect(await h.runtime.applyOnce('local', h.device)).toMatchObject({ applied: 0, blocked: [code] })
+    expect(h.native.block).toHaveBeenCalledWith(expect.anything(), h.e.header.event_id, code)
+    expect(await h.runtime.applyOnce('local', h.device)).toMatchObject({ applied: 1, blocked: [] })
+    expect(h.native.block).toHaveBeenCalledTimes(1)
+    expect(h.native.retry).toHaveBeenCalledTimes(2)
   })
   it.each(['stage', 'stage_order'] as const)('durably blocks unsupported %s frames, wrong scope/pairing and account-object v2', async type => {
     const h = await setup(); h.e.header.entity_type = type
@@ -67,12 +95,14 @@ describe('production structural reader and explicit runtime', () => {
     for (const frame of frames) {
       const sealed = await encryptObjectBytes(h.amk, context, frame)
       h.native.received.mockResolvedValueOnce([received(h.e, sealed)])
-      expect((await h.runtime.applyOnce('local', h.device)).blocked).toEqual([h.e.header.event_id])
+      expect((await h.runtime.applyOnce('local', h.device)).blocked).toEqual(['invalid_stage_frame'])
     }
     const sealed = await sealStructuralEvent(h.amk, h.e)
     for (const overrides of [{ project_id: 'wrong-project' }, { aad_version: 2 }, { crypto_version: 2 }, { source_device_id: 'other' }]) {
       h.native.received.mockResolvedValueOnce([{ ...received(h.e, sealed), ...overrides }])
-      expect((await h.runtime.applyOnce('local', h.device)).blocked).toEqual([h.e.header.event_id])
+      const code = 'project_id' in overrides ? 'structural_authentication_failed' : 'structural_scope_mismatch'
+      expect((await h.runtime.applyOnce('local', h.device)).blocked).toEqual([code])
+      expect(h.native.block).toHaveBeenLastCalledWith(expect.anything(), h.e.header.event_id, code)
     }
     expect(h.native.apply).not.toHaveBeenCalled(); expect(h.native.block).toHaveBeenCalledTimes(8); expect(h.native.begin).not.toHaveBeenCalled()
   })

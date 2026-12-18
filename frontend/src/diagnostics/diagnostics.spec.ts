@@ -38,6 +38,11 @@ describe('support diagnostic privacy and orchestration', () => {
     expect(h.events[5]?.context).toEqual({error_code: 'Validation', error_class: 'TypeError'})
     expect(JSON.stringify(h.events)).not.toContain(secret)
     expect(safeError(new Error('metadata_import_resource_limit')).error_code).toBe('metadata_import_resource_limit')
+    for (const code of ['structural_apply_failed', 'structural_parent_unknown', 'stage_scope_collision',
+      'game_stage_authority_unresolved', 'game_noncommutative_conflict', 'game_unsupported_local_mutation']) {
+      expect(sanitizeContext({ error_code: code, event_id: secret })).toEqual({ error_code: code })
+      expect(sanitizeContext({ error_code: code + ':' + secret })).toEqual({})
+    }
     for(const code of ['content_note_codec_unsupported','content_note_map_owned','content_note_unsupported_source','content_note_scope_mismatch','content_note_resource_limit']) expect(sanitizeContext({error_code:code,content:secret,title:secret,stage_name:secret})).toEqual({error_code:code})
     for(const code of ['content_note_parent_pending','unresolved_note_conflict','content_note_readers_not_ready','content_note_local_candidate']) {
       expect(safeError(new Error(code)).error_code).toBe(code)

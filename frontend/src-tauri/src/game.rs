@@ -167,6 +167,34 @@ fn append_progress_notifications(
     Ok(())
 }
 
+/// Reproduce the portable part of a local writing reward in memory. Conflict
+/// recovery must never emit a second reward, notification or domain event.
+pub(crate) fn matches_local_writing_reward(
+    mut before: Value,
+    after: &Value,
+    event_id: &str,
+    project_id: &str,
+    delta: f64,
+) -> bool {
+    if !matches!(
+        apply_event(
+            &mut before,
+            "ProgressAdded",
+            event_id,
+            delta,
+            &Map::new(),
+            project_id
+        ),
+        Ok(Some(_))
+    ) {
+        return false;
+    }
+    before["gamer"] == after["gamer"]
+        && before["global_streak"] == after["global_streak"]
+        && before["project_game_state"] == after["project_game_state"]
+        && before["extensions"] == after["extensions"]
+}
+
 fn apply_event(
     state: &mut Value,
     event_type: &str,

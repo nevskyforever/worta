@@ -499,6 +499,15 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   function applyCycle(result: NoteSyncProductionResult, epoch: number): void {
     if (!current(epoch)) return
+    // A blocker from another family must not strand a healthy document batch.
+    // Replace the signal on every exchange, including one without documents.
+    if (fullSync?.epoch === epoch) {
+      const cycle = result.transport_version === 3 ? result.cycle : undefined
+      const documents = cycle?.documentApply
+      fullSync.moreDocuments = !!documents?.hasRemainingWork && documents.applied > 0
+        && !documents.conflicts && !documents.blocked.length
+        && !result.errors.length && !cycle?.errors.length && !cycle?.noteApply?.errors.length
+    }
     blockedEventCodes.value = result.blocked.map(code => technicalCode(code) === 'unknown_error' ? 'blocked' : technicalCode(code))
     blockedEvents.value = result.blocked.map(() => 'Есть зашифрованное событие, требующее отдельного безопасного решения.')
     hasRemainingWork.value = result.hasRemainingWork
@@ -535,6 +544,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   async function runCycle(operation: () => Promise<NoteSyncProductionResult>, correlation?: string, requiredRecovery?: number): Promise<void> {
     const epoch = lifecycleEpoch
     if (syncFlight?.epoch === epoch) return syncFlight.promise
+    if (fullSync?.epoch === epoch) fullSync.moreDocuments = false
     const recoveryToken = recoveryGeneration
     const previousProject = projectFlight?.epoch === epoch ? projectFlight.promise : null
     startCycle(syncingAll.value)
@@ -1096,24 +1106,29 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   const syncProgress = ref({ phase: '', projectName: '', project: 0, count: 0, step: 0, total: 0 })
   const syncingAll = ref(false)
-  let fullSyncEpoch: number | undefined
+  let fullSync: { epoch: number; moreDocuments: boolean } | undefined
   const incompleteSync = ref(false)
   const failedPhase = ref('')
 
   async function syncAll(): Promise<void> {
-    if (fullSyncEpoch === lifecycleEpoch || busy.value || !unlocked) return
+    if (fullSync?.epoch === lifecycleEpoch || busy.value || !unlocked) return
     const epoch = lifecycleEpoch
     const runtime = requireRuntime()
     syncActivity.value = { stage: '', cycle: 0, started: Date.now() }
-    fullSyncEpoch = epoch
+    const sync = { epoch, moreDocuments: false }
+    fullSync = sync
+    const canContinue = () => status.value === 'remaining_work' || (status.value === 'blocked' && sync.moreDocuments)
     const correlation = diagnostics.record('sync', 'sync_phase', 'requested')
     const logPhase = phaseJournal(correlation)
     const started = Date.now()
-    function pendingPhase(label: string, project = 0) {
+    function pendingPhase(label: string, project = 0, blockers: readonly string[] = []) {
       if (!current(epoch)) throw new StaleAuthContextError()
       incompleteSync.value = true
-      diagnostics.record('sync', 'sync_phase', 'blocker', correlation,
-        { target_type: phaseCode(label), project_index: project }, 'warning')
+      const codes = [...new Set(blockers.map(technicalCode))].slice(0, 8)
+      for (const code of codes.length ? codes : [undefined]) {
+        diagnostics.record('sync', 'sync_phase', 'blocker', correlation,
+          { target_type: phaseCode(label), project_index: project, error_code: code }, 'warning')
+      }
     }
     let count = 0
     let ids: string[] = []
@@ -1215,7 +1230,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         if (status.value === 'blocked' || status.value === 'retryable_error') break
       }
       const covers = new Set<string>()
-      let pending = status.value === 'remaining_work'
+      let pending = false
       for (const [index, id] of ids.entries()) {
         const base = count * 2 + index * 5 - 1
         if (metadataAuthority.value[id]?.state !== 'active' || structuralAuthority.value[id]?.state !== 'active') {
@@ -1280,6 +1295,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       phase('Подтверждение', 0, count * 7 + 2)
       // Native cover transfers take at most two projects per cycle. Continue
       // while the queue shrinks, without spinning on an invalid source.
+      pending ||= canContinue()
       const verifyAfterExchange = pending || !!failure || incompleteSync.value
       for (let pass = 0; pending && pass < 13; pass++) {
         check()
@@ -1292,7 +1308,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           const cover = coverAuthority.value[id]
           if (cover?.active && !cover.pending) covers.delete(id)
         })
-        pending = status.value === 'remaining_work'
+        pending = canContinue()
           || (status.value === 'completed' && covers.size > 0 && covers.size < previous)
       }
       // The first inspection already follows the initial pull and any interrupted
@@ -1317,17 +1333,21 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       if (failure) throw failure
       if (catalogAuthority.value?.state !== 'active') pendingPhase('Список проектов')
       if (gameAuthority.value?.blockers?.length || gameAuthority.value?.owners.some(o => o.state !== 'active'))
-        pendingPhase('Синхронизация игрового прогресса')
+        pendingPhase('Синхронизация игрового прогресса', 0, gameAuthority.value.blockers)
       for (const [index, id] of ids.entries()) {
         const cover = coverAuthority.value[id]
         const notes = noteAuthority.value[id]
         const emptyNotes = notes?.state === 'candidate_captured' && notes.candidates.length === 0
-        if (structuralAuthority.value[id]?.state !== 'active') pendingPhase('Этапы', index + 1)
+        const structure = structuralAuthority.value[id]
+        if (structure?.state !== 'active') pendingPhase('Этапы', index + 1, structure?.blockers)
         if (!emptyNotes && notes?.state !== 'active') pendingPhase('Заметки', index + 1)
         if (cover?.pending || cover?.blockers?.length || (cover?.has_local_cover && !cover.active)) pendingPhase('Обложка', index + 1)
         if (documentAuthority.value[id]?.blocker || documentAuthority.value[id]?.owners.some(o => o.state !== 'active'))
           pendingPhase('Тексты', index + 1)
-        if (progressAuthority.value[id]?.owners.some(o => o.state !== 'active')) pendingPhase('Прогресс', index + 1)
+        const progress = progressAuthority.value[id]?.owners
+        if (progress?.some(o => o.state !== 'active' || o.blocker)) {
+          pendingPhase('Прогресс', index + 1, progress.flatMap(o => o.blocker ? [o.blocker] : []))
+        }
         if (mapAuthority.value[id]?.owners.some(o => o.state !== 'active')) pendingPhase('Карты', index + 1)
       }
     } catch (error) {
@@ -1347,8 +1367,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       diagnostics.record('sync', 'sync_phase', cancelled ? 'cancelled' : incompleteSync.value ? 'failed' : 'succeeded',
         correlation, { count, cycle: syncActivity.value.cycle, duration_ms: Date.now() - started },
         !cancelled && incompleteSync.value ? 'warning' : 'info')
-      if (fullSyncEpoch === epoch) {
-        fullSyncEpoch = undefined
+      if (fullSync === sync) {
+        fullSync = undefined
         syncProgress.value = { phase: '', projectName: '', project: 0, count: 0, step: 0, total: 0 }
         syncingAll.value = false
       }

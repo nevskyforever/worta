@@ -1,4 +1,4 @@
-import { encryptObjectBytes } from '@/crypto'
+import { encryptObjectBytes, isCryptoError } from '@/crypto'
 import { compressionBlocker } from './frameCompression'
 import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import { KeyNotProvisionedError, type RuntimeKeyContext } from '@/auth/keyContext'
@@ -10,6 +10,27 @@ import { ProjectMetadataMigrationRuntime, type MetadataApplyResult } from './pro
 import { frameStructuralEvent, openStructuralEvent, validateStructuralEvent } from './stageCodec'
 import { canonicalizeSyncTimestamp } from './syncTimestamp'
 const now = (): string => canonicalizeSyncTimestamp(new Date().toISOString())
+
+// Native apply has already persisted these reasons. Never forward an arbitrary
+// IPC result, a database error or an event identifier to cycle diagnostics.
+const structuralBlockers = new Set([
+  'orphan', 'invalid_stage_frame', 'project_metadata_dependency_missing', 'project_metadata_head_unknown',
+  'project_metadata_authority_unresolved', 'structural_parent_unknown', 'structural_parent_revision_invalid',
+  'stage_scope_collision', 'structural_local_lineage_limit', 'stage_order_foreign_stage', 'stage_dependency_missing',
+  'stage_tombstone_child_manifest_incomplete', 'stage_membership_head_changed', 'stage_dependency_proof_limit',
+  'stage_order_membership_mismatch',
+])
+
+function stageFailure(error: unknown): string {
+  const compression = compressionBlocker(error)
+  if (compression) return compression
+  if (error === 'metadata_scope_mismatch' || error instanceof TypeError && error.message === 'structural_scope_mismatch')
+    return 'structural_scope_mismatch'
+  if (error instanceof TypeError && error.message === 'invalid_stage_structure') return 'invalid_stage_frame'
+  if (isCryptoError(error) && error.code === 'decrypt_failed') return 'structural_authentication_failed'
+  return 'structural_apply_failed'
+}
+
 /** Reuses the accepted account/key/device guards. Only begin captures legacy Stages. */
 export class StageStructuralRuntime extends ProjectMetadataMigrationRuntime {
   constructor(auth: NormalUserAuthRuntime, bindings: AuthoritativeAccountBinding, identity: CloudIdentityRepository,
@@ -103,12 +124,17 @@ export class StageStructuralRuntime extends ProjectMetadataMigrationRuntime {
           })
           if (outcome === 'applied') applied += 1
           else if (outcome === 'conflict_preserved') conflicts += 1
-          else { orphans += 1; blocked.push(item.event_id) }
+          else {
+            orphans += 1
+            const code = outcome === 'tombstone_blocked' ? 'stage_tombstone_child_manifest_incomplete' : outcome
+            blocked.push(structuralBlockers.has(code) ? code : 'structural_apply_failed')
+          }
         } catch (error) {
           if (error instanceof StaleAuthContextError || error instanceof KeyNotProvisionedError) throw error
           this.assertCurrent(context)
-          await this.structural.block(scope, item.event_id, compressionBlocker(error) ?? ((error === 'metadata_scope_mismatch' || error instanceof TypeError && error.message === 'structural_scope_mismatch') ? 'structural_scope_mismatch' : error instanceof TypeError && error.message === 'invalid_stage_structure' ? 'invalid_stage_frame' : 'structural_authentication_failed'))
-          blocked.push(item.event_id)
+          const code = stageFailure(error)
+          await this.structural.block(scope, item.event_id, code)
+          blocked.push(code)
         }
       }
       if (items.length < 8) break

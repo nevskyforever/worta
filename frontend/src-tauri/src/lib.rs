@@ -3593,7 +3593,7 @@ fn apply_authenticated_stage_structural(
     ciphertext: Vec<u8>,
 ) -> Result<String, String> {
     let mut db = metadata_connection(&scope)?;
-    stage_sync::apply_received(
+    let outcome = stage_sync::apply_received(
         &mut db,
         &scope.account_id,
         &event_id,
@@ -3601,8 +3601,18 @@ fn apply_authenticated_stage_structural(
         &nonce,
         &ciphertext,
     )
-    .map(str::to_string)
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if outcome == "orphan" {
+        let reason: Option<String> = db
+            .query_row(
+                "SELECT error_code FROM cloud_sync_inbox WHERE account_id=?1 AND event_id=?2",
+                rusqlite::params![scope.account_id, event_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "structural_apply_failed")?;
+        return Ok(reason.unwrap_or_else(|| outcome.to_string()));
+    }
+    Ok(outcome.to_string())
 }
 #[tauri::command]
 fn record_stage_structural_blocker(

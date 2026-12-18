@@ -1042,6 +1042,206 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
+    fn game_local_reward_requires_a_current_choice_and_verified_project_history() {
+        for scenario in [
+            "confirmed",
+            "new_local_change",
+            "changed_projection",
+            "another_blocker",
+            "unknown_mutation",
+        ] {
+            let (mut db, path, scope, _) = seed();
+            db.execute(
+                "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+                [],
+            )
+            .unwrap();
+            // A reward for an unconnected project changes the account without
+            // an uploadable action. The compatibility trigger retains it.
+            if scenario == "unknown_mutation" {
+                db.execute("UPDATE game_state SET payload_json=json_set(payload_json,'$.gamer.coins',12345)", []).unwrap();
+            } else {
+                db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES('local-book','Book',1,'symbols','active','{}')", []).unwrap();
+                db.execute("INSERT INTO project_order VALUES('local-book',1)", [])
+                    .unwrap();
+                db.execute("INSERT INTO domain_events(event_id,event_type,project_id,progress_id,delta_symbols,context_json,created_at) VALUES('local-writing','ProgressAdded','local-book','entry',1000,'{}',?1)", [NOW]).unwrap();
+                assert_eq!(
+                    crate::game::process_pending_events(&mut db, 1)
+                        .unwrap()
+                        .processed,
+                    1
+                );
+            }
+            let insert_inbox = |db: &Connection, event: &Value, seq: i64, ciphertext: &[u8]| {
+                let h = &event["header"];
+                db.execute("INSERT INTO cloud_sync_account_inbox(account_id,event_id,canonical_user_id,scope,server_sequence,device_id,entity_id,entity_type,operation,sync_revision,updated_at,crypto_version,aad_version,nonce,ciphertext,received_at) VALUES('local',?1,?2,'account',?3,?4,?5,'account_game','upsert',?6,?7,2,2,zeroblob(24),?8,?7)",
+                    params![h["event_id"].as_str(),scope.canonical_user_id,seq,h["device_id"].as_str(),h["entity_id"].as_str(),h["revision"].as_i64(),NOW,ciphertext]).unwrap();
+            };
+            let blocked = |db: &Connection| {
+                db.query_row(
+                "SELECT count(*) FROM cloud_game_migrations WHERE lifecycle='blocked' AND owner_key!='account'",
+                [], |r| r.get::<_, i64>(0),
+            ).unwrap()
+            };
+            let mut receiver = crate::sqlite::open_privileged_remote_apply_database(&path).unwrap();
+            let prior = game_sync::tips(&db, "local", "account").unwrap();
+            let remote = metadata::new_event_id().unwrap();
+            let mut header = game_migration::header(
+                &db,
+                &scope,
+                None,
+                None,
+                &remote,
+                &prior,
+                "native-game-v1",
+                NOW,
+            )
+            .unwrap();
+            header["device_id"] = json!(metadata::new_event_id().unwrap());
+            let peer = json!({"version":1,"header":header,"action":{"kind":"resolution","selected_event_id":prior[0]}});
+            let frame = game_codec::frame(&peer).unwrap();
+            let cipher = vec![2; frame.len() + 16];
+            insert_inbox(&db, &peer, 4, &cipher);
+            assert_eq!(
+                game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false).unwrap(),
+                "conflict_preserved"
+            );
+            assert_eq!(blocked(&db), 1);
+            let raw: String = db
+                .query_row(
+                    "SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let id = crate::game_control::decide(
+                &mut db,
+                &scope,
+                "account",
+                std::slice::from_ref(&remote),
+                &serde_json::from_str(&raw).unwrap(),
+                &remote,
+                NOW,
+            )
+            .unwrap();
+            let frame: Vec<u8> = db
+                .query_row(
+                    "SELECT canonical_frame FROM cloud_game_events WHERE event_id=?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let cipher = vec![3; frame.len() + 16];
+            crate::game_transport::seal(&mut db, &scope, &id, &frame, &[0; 24], &cipher).unwrap();
+            crate::game_transport::receipt(&mut db, &scope, &id, 5, false, NOW).unwrap();
+            assert_eq!(blocked(&db), 1);
+            let later_id = metadata::new_event_id().unwrap();
+            match scenario {
+                "new_local_change" => {
+                    db.execute("UPDATE game_state SET payload_json=json_set(payload_json,'$.gamer.coins',12346)", []).unwrap();
+                }
+                "changed_projection" => {
+                    db.execute("UPDATE cloud_game_projection SET snapshot_json='{}' WHERE owner_key!='account'", []).unwrap();
+                }
+                "another_blocker" => {
+                    db.execute("INSERT INTO cloud_game_blockers VALUES('local','account',?1,'game_parent_unknown')", [&later_id]).unwrap();
+                }
+                _ => {}
+            }
+            insert_inbox(
+                &db,
+                &game_codec::unframe(&frame, false).unwrap(),
+                5,
+                &cipher,
+            );
+            for _ in 0..2 {
+                let status =
+                    game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false)
+                        .unwrap();
+                assert_eq!(
+                    status,
+                    if scenario == "new_local_change" {
+                        "conflict_preserved"
+                    } else {
+                        "applied"
+                    }
+                );
+                assert_eq!(
+                    blocked(&db),
+                    i64::from(!matches!(scenario, "confirmed" | "another_blocker")),
+                    "{scenario}"
+                );
+                let count = |table: &str| {
+                    db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+                        r.get::<_, i64>(0)
+                    })
+                    .unwrap()
+                };
+                assert!(count("cloud_game_local_mutations") >= 1);
+                assert_eq!(count("cloud_game_rewards"), 0);
+                if scenario == "confirmed" {
+                    assert_eq!(count("cloud_game_blockers"), 0);
+                    assert_eq!(
+                        db.query_row(
+                            "SELECT count(*) FROM cloud_game_migrations WHERE lifecycle='active'",
+                            [],
+                            |r| r.get::<_, i64>(0)
+                        )
+                        .unwrap(),
+                        2
+                    );
+                } else {
+                    assert!(count("cloud_game_blockers") > 0);
+                    assert_eq!(
+                        db.query_row(
+                            "SELECT count(*) FROM cloud_game_migrations WHERE lifecycle='active'",
+                            [],
+                            |r| r.get::<_, i64>(0)
+                        )
+                        .unwrap(),
+                        0
+                    );
+                }
+            }
+            if scenario == "another_blocker" {
+                let mut header = game_migration::header(
+                    &db,
+                    &scope,
+                    None,
+                    None,
+                    &later_id,
+                    std::slice::from_ref(&id),
+                    "native-game-v1",
+                    NOW,
+                )
+                .unwrap();
+                header["device_id"] = peer["header"]["device_id"].clone();
+                let later = json!({"version":1,"header":header,"action":{"kind":"resolution","selected_event_id":id}});
+                let frame = game_codec::frame(&later).unwrap();
+                let cipher = vec![4; frame.len() + 16];
+                insert_inbox(&db, &later, 6, &cipher);
+                assert_eq!(
+                    game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false)
+                        .unwrap(),
+                    "applied"
+                );
+                assert_eq!(
+                    db.query_row(
+                        "SELECT count(*) FROM cloud_game_migrations WHERE lifecycle='active'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                    2
+                );
+            }
+            drop(receiver);
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
     fn game_active_owner_migration_does_not_republish_accepted_bases() {
         let (mut db, path, scope, _) = seed();
         let before: Vec<Vec<u8>> = db
