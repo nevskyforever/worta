@@ -13,20 +13,18 @@ INSTALLERS = {
     'macos-arm64.zip': 'macOS Apple Silicon',
     'macos-intel.zip': 'macOS Intel',
 }
-PREFIX = 'worta-6.0.0-beta.4-'
-HEADING = '<h2 id="beta-downloads">worta 6.0 beta 4</h2>'
+PREFIX = 'worta-6.0.0-beta.5-'
+HEADING = '<h2 id="beta-downloads">worta 6.0 beta 5</h2>'
 
 
-PREVIOUS_HEADING = '<h2 id="beta-downloads">worta 6.0 beta 3</h2>'
-NOTES = """Обновление 6.0 beta 4
+PREVIOUS_HEADING = '<h2 id="beta-downloads">worta 6.0 beta 4</h2>'
+NOTES = """Обновление 6.0 beta 5
 
-В игровом магазине появилась коллекция из 26 новых ароматов с уникальными флаконами, художественными описаниями и пирамидами нот.
+Исправили ошибку, из-за которой изменение этапа могло остановить синхронизацию прогресса. Теперь приложение продолжает получать изменения текста, даже если другие данные требуют вашего решения.
 
-Парфюм разделён на три класса — бюджетный, люксовый и нишевый. Собирайте коллекцию, открывайте новые ароматы с повышением уровня и получайте дополнительные бонусы к опыту и монетам за написанный текст.
+Исправили повторную блокировку игрового прогресса после выбора сохранённой истории. Если до подтверждения выбора появятся новые локальные изменения, приложение сохранит их и попросит выбрать историю ещё раз.
 
-Исправлена ошибка сохранения порядка истории при удалении проектов и этапов.
-
-Улучшен мониторинг работы облачного сервиса и усилена защита административных учётных записей."""
+Журнал диагностики теперь точнее показывает, что мешает синхронизации."""
 
 
 def render(page: str, release: str) -> str:
@@ -90,7 +88,7 @@ def publish(root: Path, release: str, action: str) -> None:
             raise ValueError('Missing installer')
         updated = render(current, release)
         base = f'https://worta.ru/app/beta/{release}/{PREFIX}'
-        common = dict(version='6.0.4', notes=NOTES)
+        common = dict(version='6.0.5', notes=NOTES)
         windows = dict(common, pub_date=datetime.now(timezone.utc).isoformat(),
                        platforms={'windows-x86_64': {
                            'url': base + 'windows-x64.exe',
