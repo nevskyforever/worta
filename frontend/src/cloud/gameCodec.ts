@@ -82,8 +82,9 @@ export type AccountGameAction =
   | { kind: 'freeze'; writing_day: string; project_id: string | null; project_action_id: string | null; before_count: number; after_count: number; before: StreakBase | null; after: StreakBase | null }
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
+  | { kind: 'merge'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -227,7 +228,17 @@ function weekly(v: Record<string,unknown>) {
   if (typeof v.key !== 'string' || !['symbols','days','sessions','editing'].includes(v.key)
     || !day(v.week_start) || new Date(v.week_start).getUTCDay() !== 1) fail()
 }
-function base(v: unknown, version: unknown) {
+// A replay of already verified actions can produce a debt. Wire snapshots
+// (genesis and adopt_local) still require nonnegative starting balances.
+export function validateAccountProjection(state: AccountGameBase): void {
+  const version = state.legacy?.savings?.closed ? 19 : state.legacy ? 18 : state.item_effects ? 16
+    : state.equipment ? 15 : state.ideas ? 14 : state.daily ? 13 : state.specialty ? 12
+    : state.sessions ? 11 : state.weekly ? 10 : state.bank ? 9 : state.active_quests ? 8
+    : state.awards ? 7 : state.cabinet ? 5 : 1
+  base(state, version, true)
+}
+
+function base(v: unknown, version: unknown, allowDebt = false) {
   const has = (first:number,key:string) => version===first ||
     typeof version==='number' && version>first && !!v && Object.hasOwn(v,key)
   const hasSpecialty=has(12,'specialty')
@@ -294,7 +305,7 @@ function base(v: unknown, version: unknown) {
     for (const [key, started] of Object.entries(active)) if (!questCatalog.has(key) || !timestamp(started)) fail()
   }
   if (extended) validateCabinet(b.cabinet)
-  amount(b.coins); amount(b.experience)
+  amount(b.coins, allowDebt); amount(b.experience)
   if (!integer(b.level, 99) || Number(b.level) < 1 || !integer(b.available_skill_points) || !integer(b.skill_points_awarded_for_level, 99) || Number(b.skill_points_awarded_for_level) < 1 || amount(b.inspiration) > 100000000n) fail()
   const skills = exact(b.skills, ['productivity', 'profitability', 'endurance']); if (Object.values(skills).some(v => !integer(v))) fail()
   if (!Array.isArray(b.inventory) || b.inventory.length > GAME_LIMITS.inventory || !Array.isArray(b.completion_claims) || b.completion_claims.length > GAME_LIMITS.claims) fail('game_resource_limit')
@@ -314,7 +325,8 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14 || e.version === 15 || e.version === 16 || e.version === 18 || e.version === 19) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
-    e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
+    (e.version === 20 || e.version === 21) && (e.action as Record<string, unknown>)?.kind === 'merge'
+    || e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
     || (e.version === 4 || e.version === 15 || e.version === 16 || e.version === 17) && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
     || e.version === 14 && (e.action as Record<string,unknown>)?.kind==='creative'
@@ -339,8 +351,13 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   const genesis = a.kind === 'genesis', adoption = a.kind === 'adopt_local', resolution = a.kind === 'resolution'
   if (genesis ? h.parents.length !== 0 || h.revision !== 1 : !h.parents.length || Number(h.revision) < 2) fail()
   if ((genesis || adoption) !== (h.rule === 'legacy-game-v1')) fail()
-  if (!genesis && !adoption && !resolution && h.parents.length !== 1) fail()
-  if (resolution) { exact(a, ['kind', 'selected_event_id']); if (!uuid(a.selected_event_id) || !h.parents.includes(a.selected_event_id)) fail(); return }
+  if (resolution || a.kind === 'merge') {
+    if (a.kind === 'merge' && ((e.version !== 20 && e.version !== 21) || h.parents.length < 2)) fail()
+    exact(a, ['kind', 'selected_event_id'])
+    if (!uuid(a.selected_event_id) || !h.parents.includes(a.selected_event_id)) fail()
+    return
+  }
+  if (!genesis && !adoption && h.parents.length !== 1) fail()
   if (a.kind === 'compensation') { exact(a, ['kind', 'target_action_id', 'reward']); if (!uuid(a.target_action_id)) fail(); reward(a.reward, true); return }
   if (project) {
     switch (a.kind) {

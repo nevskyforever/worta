@@ -32,6 +32,6 @@ describe('local diagnostics support workflow',()=>{
   })
   it('keeps codes in initially collapsed technical details, never a primary title',()=>{
     const w=mount(FriendlyStatus,{props:{domain:'error',code:'stale_structural_resolution:secret-entity'},global:{plugins:[createPinia()]}})
-    expect(w.find('details').attributes('open')).toBeUndefined();expect(w.find('strong').text()).toBe('Во время выбора появились новые изменения');expect(w.find('details').text()).toContain('stale_structural_resolution');expect(w.text()).not.toContain('secret-entity');expect(w.find('pre').exists()).toBe(false);w.unmount()
+    expect(w.find('details').attributes('open')).toBeUndefined();expect(w.find('strong').text()).toBe('Получены новые изменения');expect(w.find('details').text()).toContain('stale_structural_resolution');expect(w.text()).not.toContain('secret-entity');expect(w.find('pre').exists()).toBe(false);w.unmount()
   })
 })

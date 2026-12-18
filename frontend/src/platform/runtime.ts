@@ -83,11 +83,12 @@ async function initializeTauriRuntime(): Promise<void> {
     }
   }
   diagnostics.record('migrations', 'runtime_start', window.__NFPROGRESS_RUNTIME__?.startupError ? 'failed' : 'succeeded', undefined, {}, window.__NFPROGRESS_RUNTIME__?.startupError ? 'error' : 'info')
-  // Native document synchronization is deliberately independent of the
-  // legacy localhost service.  The command is idempotent and hashes/coalesces
-  // unchanged sources on the Rust side.
+  const { isWorkspaceWindow } = await import('./workspaceWindows')
+  if (isWorkspaceWindow()) return
+  // Share the post-commit path with manual refresh, including game rewards.
+  const { integrationsApi } = await import('@/api/integrations')
   window.setInterval(() => {
-    void invoke('run_all_document_sync').catch(error => { diagnostics.record('documents', 'documents_sync', 'failed', undefined, safeError(error), 'error') })
+    void integrationsApi.runAllSync().catch(error => { diagnostics.record('documents', 'documents_sync', 'failed', undefined, safeError(error), 'error') })
   }, 60_000)
 }
 

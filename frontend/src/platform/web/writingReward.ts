@@ -16,6 +16,7 @@ async function rewardPair(read: BrowserCloudProjectRead, account: NonNullable<Br
   h: ProgressEvent['header'], id: string, action: RewardSource) {
   const { account_id, device_id, project_id, stage_id, bootstrap_id, metadata_event_id, stage_event_ids, updated_at } = h
   const prior = read.games?.find(row => row.event.header.stage_id === stage_id)
+  if (account.resolutionPending || prior?.resolutionPending) throw new Error('unsupported_game_history')
   const actions: ProjectGameEvent[] = []
   function header(id: string, parent?: ProjectGameEvent): ProjectGameEvent['header'] {
     return { account_id, device_id, project_id, stage_id, bootstrap_id, metadata_event_id, stage_event_ids, updated_at,

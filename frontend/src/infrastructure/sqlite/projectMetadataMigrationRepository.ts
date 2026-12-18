@@ -52,6 +52,7 @@ export interface ProjectMetadataMigrationRepository {
   received(scope: MetadataScope, limit: number, after: number): Promise<ReceivedMetadataEvent[]>
   apply(scope: MetadataScope, projectId: string, plaintext: Uint8Array, nonce: Uint8Array, ciphertext: Uint8Array, now: string): Promise<'applied' | 'conflict_preserved' | 'orphan'>
   commitV3Page(scope: MetadataScope, since: number, page: V3PullResponse): Promise<CommitInboundPageResult>
+  reconcileMetadata(scope: MetadataScope): Promise<{ queued: number; pending: boolean }>
   authority(scope: MetadataScope, projectId: string): Promise<MetadataAuthorityView>
   adopt(scope: MetadataScope, projectId: string, expectedHead: string, expectedLocal: ProjectMetadata, now: string): Promise<MetadataAuthorityView>
   prepareChange(scope: MetadataScope, projectId: string, kind: MetadataDecisionKind, selectedEventId: string | null,
@@ -66,6 +67,9 @@ export class SQLiteProjectMetadataMigrationRepository implements ProjectMetadata
   }
   commitImportPage(scope: MetadataScope, projectId: string, bootstrapId: string, page: MetadataImportPage): Promise<MetadataImportProgress> {
     return invoke('commit_project_metadata_import_page', { scope, projectId, bootstrapId, page })
+  }
+  reconcileMetadata(scope: MetadataScope): Promise<{ queued: number; pending: boolean }> {
+    return invoke('reconcile_project_metadata', { scope })
   }
   authority(scope: MetadataScope, projectId: string): Promise<MetadataAuthorityView> {
     return invoke('read_project_metadata_authority', { scope, projectId })

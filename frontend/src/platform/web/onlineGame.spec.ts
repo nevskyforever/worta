@@ -2,11 +2,60 @@
 import { expect, it } from 'vitest'
 import fixtures from '@/cloud/__fixtures__/gameCodecV1.json'
 import { validateGameEvent, frameGameEvent, unframeGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
-import { accountAction, spendSkill, applyOnlineGame, inventoryTrade, shopCatalog, shopOffer } from './onlineGame'
+import { accountAction, spendSkill, appendOnlineGame, applyOnlineGame, inventoryTrade, shopCatalog, shopOffer, type OnlineGame } from './onlineGame'
+import { OnlineGameHistory } from './onlineGameHistory'
 
 const genesis = fixtures.examples.find(item => item.name === 'account-genesis')!.event as AccountGameEvent
 const descriptor = ({ header: h }: AccountGameEvent) => ({
   ...h, canonical_user_id: h.account_id, operation: 'upsert' as const, deleted_at: null, server_sequence: h.revision,
+})
+
+it('ranks real actions behind nested decisions and validates every parent before changing the view', () => {
+  const {account_id, device_id} = genesis.header
+  const graph = new OnlineGameHistory<OnlineGame>()
+  const append = (event: AccountGameEvent, sequence: number) =>
+    appendOnlineGame(graph, event, {...descriptor(event), server_sequence: sequence}, account_id).value
+  const game = append(genesis, 1)
+  const first = inventoryTrade(game, device_id, 0, 'buy')
+  const second = inventoryTrade(game, device_id, 0, 'buy', 2)
+  first.header.updated_at = second.header.updated_at = '2026-02-01T10:00:00.000001Z'
+  append(first, 2)
+  const newer = append(second, 3)
+  expect(graph.view()).toMatchObject({pending: true, value: newer})
+  const resolution = (selected: AccountGameEvent, other: AccountGameEvent): AccountGameEvent => {
+    const id = crypto.randomUUID()
+    return { version: 1, header: { ...selected.header, event_id: id, entity_id: 'game:' + id,
+      revision: 1 + Math.max(selected.header.revision, other.header.revision),
+      parents: [selected.header.event_id, other.header.event_id].sort(), updated_at: '2026-03-01T10:00:00.000000Z' },
+      action: {kind: 'resolution', selected_event_id: selected.header.event_id} }
+  }
+  const merged = resolution(second, first)
+  const missing = resolution(second, inventoryTrade(game, device_id, 0, 'buy'))
+  expect(() => append(missing, 4)).toThrow()
+  expect(() => append({...merged, header: {...merged.header, revision: 4}}, 4)).toThrow()
+  expect(() => append({...merged, action: {kind:'resolution', selected_event_id:genesis.header.event_id}}, 4)).toThrow()
+  expect(() => appendOnlineGame(graph, merged, {...descriptor(merged), device_id:crypto.randomUUID()}, account_id)).toThrow()
+  expect(() => applyOnlineGame(newer, merged, descriptor(merged), account_id)).toThrow()
+  expect(graph.view()).toMatchObject({pending: true, value: newer})
+  append(merged, 4)
+  expect(graph.view()).toMatchObject({pending:false, value:{state:newer.state}})
+  expect(graph.view()!.lineage.has(first.header.event_id)).toBe(false)
+  const sibling = resolution(second, first)
+  append(sibling, 5)
+  expect(graph.view()!.value.head.event_id).toBe([merged.header.event_id, sibling.header.event_id].sort()[1])
+  const nested = resolution(merged, sibling)
+  append(nested, 6)
+  const offline = inventoryTrade(game, device_id, 0, 'buy', 3)
+  offline.header.updated_at = '2026-02-01T10:00:00.000002Z'
+  const fresh = append(offline, 7)
+  expect(graph.view()).toMatchObject({pending:true, value:fresh})
+  const decision = resolution(offline, nested)
+  const adoption: AccountGameEvent = { ...decision,
+    header:{...decision.header, rule:'legacy-game-v1'}, action:{kind:'adopt_local', base:game.state} }
+  expect(() => append({...adoption, header:{...adoption.header, revision:3}}, 8)).toThrow()
+  append(adoption, 8)
+  expect(graph.view()).toMatchObject({pending:false, value:{head:adoption.header, state:game.state}})
+  expect(() => append(adoption, 9)).toThrow()
 })
 it.each([[0, 'health'], [6, 'inspiration']] as const)('uses potion %i exactly once and caps %s', (index, field) => {
   const {account_id, device_id} = genesis.header

@@ -1,7 +1,7 @@
 import type {BankState, BankProductRequest} from '@/types/game'
 import type {AccountGameBase} from './gameCodec'
 import {timestamp} from './projectMetadataCodec'
-import {progressMicros} from './progressCodec'
+import {changeGameAmount} from './gameBalance'
 
 type Product = {opened:string; principal:number; days:number}
 export type Bank = {
@@ -70,7 +70,7 @@ export function previewBank(p:BankProductRequest,coins:number) {
   const credit=p.product_type==='credit'
   const amount=money(p.amount)
   const profit=interest(amount,p.days,credit)
-  return {amount,rate:credit?2:1,interest:profit,total:money(amount+profit),limit:credit?coins*10:null}
+  return {amount,rate:credit?2:1,interest:profit,total:money(amount+profit),limit:credit?Math.max(0,coins)*10:null}
 }
 export function bankView(state:AccountGameBase):BankState {
   const saved=state.legacy?.savings
@@ -155,10 +155,7 @@ export function applyBank(state:AccountGameBase,a:BankAction,version=9){
     }
   }
   if(!Number.isSafeInteger(delta)) invalid()
-  const balance=progressMicros(state.coins)+BigInt(delta)*100000n
-  if(balance<0n) invalid()
-  state.coins=String(balance/1000000n)+'.'+String(balance%1000000n).padStart(6,'0')
-  progressMicros(state.coins)
+  changeGameAmount(state, 'coins', BigInt(delta) * 100_000n)
   if(bank.credit||bank.deposit||bank.history.length){
     validateBank(bank)
     state.bank=bank

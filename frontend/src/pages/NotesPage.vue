@@ -29,9 +29,6 @@ type CloudWorkspace = Omit<ReturnType<typeof useProjectNotes>, 'scope'> & {
   map: boolean
   back(): void
   selectStage(id: string | null): void
-  remoteNote?: { value: ProjectNote | null }
-  useNoteSnapshot?(id: string): boolean
-  clearConflict?(): void
   changed(dirty: boolean): void
   unavailable: { value: boolean }
 }
@@ -120,7 +117,6 @@ async function createNote(): Promise<void> {
 }
 
 async function saveNote(noteId: string, patch: ProjectNotePatch): Promise<void> {
-  if (props.cloud?.remoteNote?.value?.id === noteId && !props.cloud.useNoteSnapshot?.(noteId)) return
   const previous = editingNote.value
   const updated = await workspace.updateNote(noteId, patch)
   if (!updated) return
@@ -138,7 +134,6 @@ function openEditor(note: ProjectNote): void {
 
 function closeEditor(): void {
   if (editingNote.value === null) return
-  props.cloud?.clearConflict?.()
   editingNote.value = null
   editorClosing.value = true
 }
@@ -194,13 +189,7 @@ async function savePendingMap(): Promise<boolean> {
   const editor = mindMapEditor.value
   return !props.cloud || !editor || (await editor.saveBeforeSwitch() && editor === mindMapEditor.value)
 }
-const mapGeneration = ref(0)
-function discardCloudMap() {
-  if (!props.cloud || !mindMapEditor.value?.discardCloudDraft()) return false
-  mapGeneration.value++
-  return true
-}
-defineExpose({ savePendingMap, discardCloudMap })
+defineExpose({ savePendingMap })
 
 async function showNotes(): Promise<void> {
   if (props.cloud && !await savePendingMap()) return
@@ -416,7 +405,7 @@ onBeforeUnmount(workspace.invalidate)
         >
           <MindMapEditor
             v-if="workspace.mindMap.value"
-            :key="`${projectId}:${stageId ?? 'project'}:${mapGeneration}`"
+            :key="`${projectId}:${stageId ?? 'project'}`"
             ref="mindMapEditor"
             :map="workspace.mindMap.value"
             :cloud="!!cloud"
@@ -435,8 +424,6 @@ onBeforeUnmount(workspace.invalidate)
     <NoteEditorDialog
       :open="editingNote !== null"
       :note="editingNote"
-      :remote-note="cloud?.remoteNote?.value?.id === editingNote?.id ? cloud?.remoteNote?.value : null"
-      @use-cloud="id => { if (cloud?.useNoteSnapshot?.(id)) closeEditor() }"
       :submitting="workspace.mutating.value"
       :api-error="workspace.error.value"
       @close="closeEditor"

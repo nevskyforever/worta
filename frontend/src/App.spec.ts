@@ -1,18 +1,26 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { routeLocationKey } from 'vue-router'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { contentApi } from '@/api/content'
 import { settingsApi } from '@/api/settings'
+import router from '@/router'
 import { useLocaleStore } from '@/stores/locale'
 import { useMotionStore } from '@/stores/motion'
 import { useNotificationsStore } from '@/stores/notifications'
+import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useThemeStore } from '@/stores/theme'
 import * as e2eLegalGate from '@/platform/e2eLegalGate'
 import * as runtime from '@/platform/runtime'
 import type { SettingsResponse } from '@/types/content'
 
 import App from './App.vue'
+
+enableAutoUnmount(afterEach)
+afterEach(() => {
+  window.history.replaceState({}, '', '/')
+})
 
 vi.mock('@/api/content', () => ({
   contentApi: {
@@ -43,14 +51,15 @@ function settingsResponse(
   }
 }
 
-function mountApp() {
-  const pinia = createPinia()
+function mountApp(pinia = createPinia()) {
   setActivePinia(pinia)
   return {
     pinia,
     wrapper: mount(App, {
       global: {
         plugins: [pinia],
+        // The global TOTP dialog reads the current route. Bootstrap tests must not start navigation.
+        provide: { [routeLocationKey]: router.resolve(window.location.pathname + window.location.search) },
         stubs: {
           IonApp: { template: '<div><slot /></div>' },
           IonRouterOutlet: { template: '<div data-testid="router-outlet"><slot /></div>' },
@@ -66,6 +75,7 @@ function mountApp() {
 describe('App bootstrap', () => {
   beforeEach(() => {
     vi.mocked(settingsApi.get).mockReset()
+    vi.mocked(settingsApi.acceptUserAgreement).mockReset()
     vi.mocked(contentApi.locale).mockReset()
     vi.mocked(contentApi.locale).mockResolvedValue({ Проекты: 'Projects' })
   })
@@ -122,6 +132,7 @@ describe('App bootstrap', () => {
     expect(wrapper.find('[data-testid="app-shell"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="agreement-gate"]').exists()).toBe(false)
     expect(settings.values.user_agreement).toBe(false)
+    expect(settingsApi.acceptUserAgreement).not.toHaveBeenCalled()
   })
 
   it('opens a desktop test profile without recording agreement acceptance', async () => {
@@ -155,19 +166,33 @@ describe('App bootstrap', () => {
     expect(wrapper.find('[data-testid="app-shell"]').exists()).toBe(true)
   })
 
-  it('renders a resource workspace without the application shell in a workspace window', async () => {
+  it('initializes the desktop cloud session in the main window', async () => {
+    const platform = vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
+    const pinia = createPinia()
+    const initialize = vi.spyOn(useCloudSessionStore(pinia), 'initialize').mockImplementation(() => {})
+    vi.mocked(settingsApi.get).mockResolvedValue(settingsResponse({ language: 'ru', user_agreement: true }))
+    const { wrapper } = mountApp(pinia)
+    await flushPromises()
+    expect(initialize).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    platform.mockRestore()
+  })
+
+  it('renders a resource workspace without the shell or a second cloud session', async () => {
+    vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
+    const pinia = createPinia()
+    const initialize = vi.spyOn(useCloudSessionStore(pinia), 'initialize').mockImplementation(() => {})
     window.history.replaceState({}, '', '/maps/project-id?workspace_window=1')
     vi.mocked(settingsApi.get).mockResolvedValue(
       settingsResponse({ language: 'ru', frontend_theme: 'system', user_agreement: true }),
     )
 
-    const { wrapper } = mountApp()
+    const { wrapper } = mountApp(pinia)
     await flushPromises()
 
+    expect(initialize).not.toHaveBeenCalled()
     expect(wrapper.find('.workspace-window').exists()).toBe(true)
     expect(wrapper.find('[data-testid="router-outlet"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="app-shell"]').exists()).toBe(false)
-    wrapper.unmount()
-    window.history.replaceState({}, '', '/')
   })
 })

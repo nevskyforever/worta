@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { ApiError } from '@/api/client'
 import type { SettingsValues } from '@/types/content'
 import { preferenceKeys, validate, type PreferenceSnapshot } from '@/platform/web/webPreferences'
 import { readPreferences, writePreferences, type PreferenceContext } from './sharedPreferences'
@@ -36,39 +37,91 @@ export function mergePreferences(base: PreferenceSnapshot | undefined, local: Se
   for (const key of preferenceKeys) {
     const saved = base?.values[key], here = local[key], there = remote.values[key]
     if (here === undefined || here === there || here === saved) continue
-    if (there !== undefined && there !== saved) {
-      if (!choice) throw new PreferenceConflict()
-      if (choice === 'server') continue
-    }
+    // There is no trustworthy per-key clock. Prefer a concurrent, verified
+    // server edit to this key and keep independent local edits in the patch.
+    if (there !== saved && choice !== 'local') continue
     Object.assign(patch, { [key]: here })
   }
   return patch
 }
 
+const marker = 'cloud_preferences_v1'
+interface PreferenceMarker {
+  owner: string
+  snapshot: PreferenceSnapshot
+  local: SettingsValues
+  recovery?: Array<{ owner: string; revision: number; local: SettingsValues }>
+}
+
 export async function syncDesktopPreferences(op: PreferenceContext, choice?: PreferenceChoice) {
-  const marker = 'cloud_preferences_v1'
-  const raw = await invoke<SettingsValues>('get_settings')
-  op.check()
   const owner = op.scope.canonicalUserId
-  const previous = raw[marker] as { owner: string; snapshot: PreferenceSnapshot; local: SettingsValues } | undefined
-  const sameAccount = previous?.owner === owner
-  const remote = await readPreferences(op)
-  // Never publish the previous account's local settings to a new owner.
-  if (previous && !sameAccount && !choice) throw new PreferenceConflict()
-  const local = sharedValues(raw)
-  // Unset remote fields may still hold values from another account in SQLite.
-  // Send them only after a local change under the current account.
-  const changes = sameAccount ? Object.fromEntries(Object.entries(local)
-    .filter(([key, value]) => value !== previous.local[key])) : local
-  const patch = previous && !sameAccount && choice === 'server' ? {}
-    : mergePreferences(sameAccount ? previous.snapshot : undefined, changes, remote, choice)
-  const snapshot = Object.keys(patch).length ? await writePreferences(op, remote, patch) : remote
-  op.check()
-  const expected = Object.fromEntries([...preferenceKeys, marker].map(key => [key, raw[key] ?? null]))
-  const values = { ...snapshot.values, [marker]: { owner, snapshot, local: { ...local, ...snapshot.values } } }
-  if (Object.entries(snapshot.values).every(([key, value]) => raw[key] === value)
-    && sameAccount && previous.snapshot.revision === snapshot.revision && !Object.keys(changes).length) return false
-  await invoke('set_settings', { values, expected })
-  op.check()
-  return true
+  let confirmed: { previous?: PreferenceMarker; snapshot: PreferenceSnapshot; local: SettingsValues } | undefined
+  let rejectedRevision: number | undefined
+  for (let attempt = 0; attempt < 3; attempt++) {
+    op.check()
+    const raw = await invoke<SettingsValues>('get_settings')
+    op.check()
+    const previous = raw[marker] as PreferenceMarker | undefined
+    if (previous) {
+      if (!previous.owner || !previous.snapshot) throw new Error('invalid_preferences_revision')
+      validate(previous.local)
+    }
+    const sameAccount = previous?.owner === owner
+    const switched = previous && !sameAccount
+    if (confirmed && switched && previous.owner !== confirmed.previous?.owner) throw op.changed()
+    const local = sharedValues(raw)
+    const remote = await readPreferences(op)
+    op.check()
+    if (rejectedRevision !== undefined && remote.revision <= rejectedRevision) throw op.changed()
+
+    // SQLite may have changed after a verified PUT. Compare the next local
+    // save against that confirmed exchange, unless another window committed
+    // its own marker meanwhile. A previous account's values never enter a PUT.
+    const resume = confirmed && canonical(previous ?? null) === canonical(confirmed.previous ?? null)
+      ? confirmed : undefined
+    const prior = resume ?? (sameAccount ? previous : undefined)
+    const changes = switched ? {} : Object.fromEntries(Object.entries(local)
+      .filter(([key, value]) => value !== prior?.local[key]))
+    const patch = mergePreferences(prior?.snapshot, changes, remote, choice)
+    let snapshot = remote
+    if (Object.keys(patch).length) {
+      try {
+        snapshot = await writePreferences(op, remote, patch)
+      } catch (error) {
+        op.check()
+        // Only a rejected CAS is retryable. Never reinterpret an unverified
+        // response, a corrupt envelope or a failed decryption as success.
+        if (!(error instanceof ApiError && error.status === 409 && error.code === 'preferences_changed')) throw error
+        rejectedRevision = remote.revision
+        continue
+      }
+    }
+    op.check()
+    if (Object.entries(snapshot.values).every(([key, value]) => raw[key] === value)
+      && sameAccount && previous.snapshot.revision === snapshot.revision && !Object.keys(changes).length) return false
+
+    // Store the displaced local variant in the same SQLite transaction as
+    // the new baseline. Only preferenceKeys are eligible for encryption.
+    const recovery = previous?.recovery?.slice() ?? []
+    const displaced = Object.entries(snapshot.values).some(([key, value]) =>
+      local[key] !== undefined && local[key] !== value && (switched || previous?.local[key] !== local[key]))
+    if (displaced) {
+      const backup = { owner: previous?.owner ?? owner, revision: previous?.snapshot.revision ?? 0, local }
+      if (!recovery.some(saved => canonical(saved) === canonical(backup))) recovery.push(backup)
+    }
+    const next: PreferenceMarker = { owner, snapshot, local: { ...local, ...snapshot.values } }
+    if (recovery.length) next.recovery = recovery
+    const expected = Object.fromEntries([...preferenceKeys, marker].map(key => [key, raw[key] ?? null]))
+    try {
+      await invoke('set_settings', { values: { ...snapshot.values, [marker]: next }, expected })
+    } catch (error) {
+      op.check()
+      if (error !== 'settings_changed') throw error
+      confirmed = { previous, snapshot, local }
+      continue
+    }
+    op.check()
+    return true
+  }
+  throw op.changed()
 }

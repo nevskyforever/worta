@@ -3,7 +3,8 @@ import { readCatalog, type WebCatalog } from './webCatalog'
 import type { CatalogEvent } from '@/cloud/accountCatalogCodec'
 import type { GameNotification } from '@/types/game'
 import { REPLAY_LIMITS } from './replayRecords'
-import { applyOnlineGame, type OnlineGame } from './onlineGame'
+import { appendOnlineGame, type OnlineGame } from './onlineGame'
+import { OnlineGameHistory } from './onlineGameHistory'
 import { OnlineProgress, type OnlineProjectGame } from './onlineProgress'
 import type { ProgressEvent } from '@/cloud/progressCodec'
 import type { BrowserProjectProgress } from './progressApply'
@@ -36,14 +37,6 @@ export class FolderRevisionConflict extends BrowserCloudReadError {
   get snapshot() { return this.#snapshot }
 }
 
-export class MaterialRevisionConflict extends BrowserCloudReadError {
-  #snapshot: BrowserCloudProjectRead
-  constructor(snapshot: BrowserCloudProjectRead) {
-    super('server_changed')
-    this.#snapshot = snapshot
-  }
-  get snapshot() { return this.#snapshot }
-}
 export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
 export interface BrowserCloudProjectRead {
   readonly resourceDates?: ReturnType<typeof resourceDates>
@@ -186,13 +179,13 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     const updates = new Map<string, string>()
     const firstSequences = new Map<string, number>()
     const activity = new OnlineProgress()
+    const activityEvents: ReturnType<OnlineProgress['prepare']>[] = []
     const notifications: GameNotification[] = []
     const catalogEvents: {event: CatalogEvent; descriptor: AccountDescriptor}[] = []
     const accountEvents: {event: AccountGameEvent; descriptor: AccountDescriptor}[] = []
     const tips = new Map<string, Set<string>>()
     const histories = new Map<string, ProjectMetadataEvent[]>()
     const ids = new Set<string>()
-    let game: OnlineGame | undefined
     const hintScope = JSON.stringify([context.userId, context.authEpoch, lease.localAccountId, deviceId, lease.keyContextId,
       lease.keyEpoch, mode.cutover_epoch])
     const hints = input.delivery === 'recovery' ? input.hints : undefined
@@ -283,7 +276,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               if (e.entity_type === 'project_game' || e.entity_type === 'progress') {
                 const event = await openBrowserCanonicalObject(amk, {accountId: context.userId, projectId: e.project_id,
                   entityId: e.entity_id, entityType: e.entity_type, eventId: e.event_id}, item.object) as ProjectGameEvent | ProgressEvent
-                await activity.append(event, e, metadata, structures.get(e.project_id))
+                activityEvents.push(activity.prepare(event, e, metadata, structures.get(e.project_id)))
                 if ('entries' in event && (event.header.operation === 'append'
                   || event.header.operation === 'genesis' && event.entries.length === 1 && Number(event.base_total) === 0)) {
                   notifications.push({ id: e.event_id, created_at: e.updated_at, status: 'new', tag: 'progress',
@@ -361,6 +354,13 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       catch { fail('metadata_dependency_or_deleted') }
       if (!snapshots.get(id)?.head) fail('metadata_conflict')
     }
+    for (const apply of activityEvents) {
+      check()
+      await apply()
+    }
+    const accountHistory = new OnlineGameHistory<OnlineGame>(accountEvents.map(item => item.event))
+    // Transport order can differ from causal order after offline edits.
+    accountEvents.sort((a, b) => a.event.header.revision - b.event.header.revision)
     for (const {event, descriptor} of accountEvents) {
       check()
       const a = event.action
@@ -382,11 +382,13 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
           || source.action.fact.writing_day !== a.writing_day
           || event.header.event_id !== await gameActionId(context.userId, 'global_streak', [a.writing_day,a.project_action_ids]))
           fail('unsupported_history_family')
-        if (!game || !source) fail('unsupported_history_family')
-        activity.verifyGrowth(source, game.state, descriptor.server_sequence, a)
       }
-      const priorState = game?.state
-      game = applyOnlineGame(game, event, descriptor, context.userId, source)
+      const {previous, value: game} = appendOnlineGame(accountHistory, event, descriptor, context.userId, source)
+      const priorState = previous?.state
+      if (a.kind === 'global_streak' && event.version === 1) {
+        if (!priorState || !source) fail('unsupported_history_family')
+        activity.verifyGrowth(source, priorState, descriptor.server_sequence, a)
+      }
       if (a.kind === 'global_streak' && event.version === 2 && priorState) {
         const damage = Math.min(Number(priorState.health), a.after.lost_length * 5)
         notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
@@ -402,6 +404,8 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
           text: '', reward: { kind: 'writing', coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
       }
     }
+    const selected = accountHistory.view()
+    const game = selected?.pending ? { ...selected.value, resolutionPending: true as const } : selected?.value
     const { mode: afterMode, registry: final } = await readSyncState(request, signal, input.delivery === 'recovery')
     const after = validated(final)
     if (JSON.stringify(after) !== pinned || afterMode.writer_transport_version !== mode.writer_transport_version
@@ -450,7 +454,8 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
       && !histories.has(row.project_id)))
     const catalog = linearAccount ? readCatalog(catalogEvents, histories) : undefined
-    const feed = notifications.reverse().sort((a,b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+    const feed = notifications.filter(item => item.tag !== 'game' || selected?.lineage.has(item.id))
+      .reverse().sort((a,b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
     const projectView = (projectId: string): BrowserCloudProjectRead => {
       const selected = select(projectId)
       const snapshot = snapshots.get(projectId)

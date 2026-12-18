@@ -33,6 +33,7 @@ describe('progress authority production orchestration',()=>{
   const {runtime,gate}=await setup();await runtime.declareSupport('a',DEVICE)
   expect(encryptedSyncV3Api.progressReaderCapabilities).toHaveBeenCalledWith('token',DEVICE,PROGRESS_READER_SUPPORT)
   expect(invoke).not.toHaveBeenCalled();gate.mockResolvedValue({ready:false,missing_devices:1})
+  await expect(runtime.reconcileProgress('a',DEVICE)).rejects.toThrow('progress_readers_not_ready')
   await expect(runtime.beginProgress('a',DEVICE,'P')).rejects.toThrow('progress_readers_not_ready');expect(invoke).not.toHaveBeenCalled()
   gate.mockResolvedValue({ready:true,missing_devices:0});vi.mocked(invoke).mockResolvedValue({owners:[]})
   await runtime.beginProgress('a',DEVICE,'P');expect(invoke).toHaveBeenCalledWith('progress_sync_command',expect.objectContaining({request:expect.objectContaining({action:'begin',project_id:'P'})}))

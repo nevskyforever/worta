@@ -48,7 +48,7 @@ export const gameApi = {
   },
 
   markNotificationRead(notificationId: string): Promise<GameNotifications> {
-    if (isDesktopGame()) return nativeGame<GameNotifications>('mark_game_notification_read', { notificationId })
+    if (isDesktopGame()) return nativeGame<GameNotifications>('mark_game_notification_read', { payload: { notificationId } })
     return apiRequest<GameNotifications>(
       `${GAME_PATH}/notifications/${encodeURIComponent(notificationId)}/read`,
       { method: 'POST' },
@@ -125,12 +125,12 @@ export const gameApi = {
   },
 
   startWritingSession(payload: WritingSessionStart): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_start_writing_session', {
+    if (isDesktopGame()) return nativeCommand('game_start_writing_session', { payload: {
       durationMinutes: payload.duration_minutes,
       targetSymbols: payload.target_symbols,
       intention: payload.intention,
       mode: payload.mode,
-    })
+    } })
     return command('/writing-sessions/start', payload)
   },
 
@@ -148,7 +148,7 @@ export const gameApi = {
     target: 'global' | 'project',
     projectId?: string,
   ): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_apply_streak_freeze', { target, projectId })
+    if (isDesktopGame()) return nativeCommand('game_apply_streak_freeze', { payload: { target, projectId } })
     return command('/streak-freezes/apply', {
       target,
       ...(projectId ? { project_id: projectId } : {}),
@@ -156,27 +156,27 @@ export const gameApi = {
   },
 
   selectDailyChallenge(optionId: string): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_select_daily_challenge', { optionId })
+    if (isDesktopGame()) return nativeCommand('game_select_daily_challenge', { payload: { optionId } })
     return command('/daily-challenge/select', { option_id: optionId })
   },
 
   startWeeklyChallenge(challengeId: string): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_start_weekly_challenge', { challengeId })
+    if (isDesktopGame()) return nativeCommand('game_start_weekly_challenge', { payload: { challengeId } })
     return command('/weekly-challenge/start', { challenge_id: challengeId })
   },
 
   activateInspirationAbility(abilityId: string): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_activate_inspiration_ability', { abilityId })
+    if (isDesktopGame()) return nativeCommand('game_activate_inspiration_ability', { payload: { abilityId } })
     return command(`/inspiration-abilities/${encodeURIComponent(abilityId)}/activate`)
   },
 
   resolveCreativeEvent(choice: 'safe' | 'risk'): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_resolve_creative_event', { choice })
+    if (isDesktopGame()) return nativeCommand('game_resolve_creative_event', { payload: { choice } })
     return command('/creative-events/resolve', { choice })
   },
 
   selectSpecialization(specializationId: string): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_select_specialization', { specializationId })
+    if (isDesktopGame()) return nativeCommand('game_select_specialization', { payload: { specializationId } })
     return command('/specialization/select', { specialization_id: specializationId })
   },
 
@@ -186,17 +186,17 @@ export const gameApi = {
   },
 
   increaseSkill(skillId: string, points = 1): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_increase_skill', { skillId, points })
+    if (isDesktopGame()) return nativeCommand('game_increase_skill', { payload: { skillId, points } })
     return command(`/skills/${encodeURIComponent(skillId)}/increase`, { points })
   },
 
   startQuest(questId: string): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_start_quest', { questId })
+    if (isDesktopGame()) return nativeCommand('game_start_quest', { payload: { questId } })
     return command(`/quests/${encodeURIComponent(questId)}/start`)
   },
 
   abandonQuest(questId: string): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_abandon_quest', { questId })
+    if (isDesktopGame()) return nativeCommand('game_abandon_quest', { payload: { questId } })
     return command(`/quests/${encodeURIComponent(questId)}/abandon`)
   },
 
@@ -218,7 +218,7 @@ export const gameApi = {
   createCustomAward(
     name: string, price: number, applyInflation: boolean,
   ): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_create_custom_award', { name, price, applyInflation })
+    if (isDesktopGame()) return nativeCommand('game_create_custom_award', { payload: { name, price, applyInflation } })
     return command('/custom-awards', { name, price, apply_inflation: applyInflation })
   },
 
@@ -226,37 +226,37 @@ export const gameApi = {
     awardId: string,
     payload: { name?: string; price?: number; apply_inflation?: boolean },
   ): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_update_custom_award', {
+    if (isDesktopGame()) return nativeCommand('game_update_custom_award', { payload: {
       awardId,
       ...(payload.name !== undefined ? { name: payload.name } : {}),
       ...(payload.price !== undefined ? { price: payload.price } : {}),
       ...(payload.apply_inflation !== undefined ? { applyInflation: payload.apply_inflation } : {}),
-    })
+    } })
     return command(awardPath(awardId), payload, 'PATCH')
   },
 
   deleteCustomAward(awardId: string): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_delete_custom_award', { awardId })
+    if (isDesktopGame()) return nativeCommand('game_delete_custom_award', { payload: { awardId } })
     return command(awardPath(awardId), undefined, 'DELETE')
   },
 
   buyCustomAward(awardId: string, count = 1): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_buy_custom_award', { awardId, count })
+    if (isDesktopGame()) return nativeCommand('game_buy_custom_award', { payload: { awardId, count } })
     return command(`${awardPath(awardId)}/buy`, { count })
   },
 
   sellCustomAward(awardId: string, count = 1): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_sell_custom_award', { awardId, count })
+    if (isDesktopGame()) return nativeCommand('game_sell_custom_award', { payload: { awardId, count } })
     return command(`${awardPath(awardId)}/sell`, { count })
   },
 
   useCustomAward(awardId: string, count = 1): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_use_custom_award', { awardId, count })
+    if (isDesktopGame()) return nativeCommand('game_use_custom_award', { payload: { awardId, count } })
     return command(`${awardPath(awardId)}/use`, { count })
   },
 
   previewBankProduct(payload: BankProductRequest): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeCommand('game_preview_bank_product', {
+    if (isDesktopGame()) return nativeGame<GameCommandResponse>('game_preview_bank_product', {
       payload: {
         productType: payload.product_type,
         amount: payload.amount,
@@ -288,7 +288,10 @@ export const gameApi = {
   },
 
   processBankEvents(autoPay = true): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeGame<GameCommandResponse>('game_process_bank_events', { payload: { autoPay } })
+    if (isDesktopGame()) return nativeGame<GameCommandResponse>('game_process_bank_events', { payload: { autoPay } }).then(result => {
+      if (result.ok && result.result) announceAccountWrite()
+      return result
+    })
     return command('/bank/process', { auto_pay: autoPay })
   },
 
@@ -325,10 +328,10 @@ export const gameApi = {
 
 function nativeCommand(
   commandName: string,
-  payload?: Record<string, unknown>,
+  args?: { payload: Record<string, unknown>; correlationId?: string },
 ): Promise<GameCommandResponse> {
-  return nativeGame<GameCommandResponse>(commandName, payload).then(result => {
-    announceAccountWrite()
+  return nativeGame<GameCommandResponse>(commandName, args).then(result => {
+    if (result.ok) announceAccountWrite()
     return result
   })
 }

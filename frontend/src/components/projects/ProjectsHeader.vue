@@ -8,6 +8,7 @@ withDefaults(defineProps<{
   phone?: boolean
   localSyncAvailable?: boolean
   syncAllRunning?: boolean
+  syncDisabled?: boolean
   allowCreate?: boolean
   allowFolder?: boolean
   creating?: boolean
@@ -32,7 +33,7 @@ const t = useLocaleStore().translate
         v-if="localSyncAvailable"
         class="nf-button nf-button--secondary sync-all-button"
         type="button"
-        :disabled="syncAllRunning"
+        :disabled="syncDisabled || syncAllRunning"
         :aria-busy="syncAllRunning"
         @click="emit('sync')"
       >

@@ -18,6 +18,7 @@ async function setup() {
   const keys = { leaseForAccount: vi.fn(() => ({ canonicalUserId: user, authEpoch: context.authEpoch, isCurrent: () => true,
     use: (action: (key: AccountMasterKey) => Promise<unknown>) => action(amk) })) }
   const native = { authority: vi.fn(async () => ({ state: 'structural_local', entities: [], order: [], blockers: [], migration_id: null }) as StructuralView),
+    reconcile: vi.fn(async () => ({ queued: 1, pending: true })),
     begin: vi.fn(async () => ({ state: 'publication_pending' }) as StructuralView), decide: vi.fn(async () => e.header.event_id),
     pending: vi.fn<() => Promise<StructuralPending[]>>(async () => []), seal: vi.fn(async () => {}), receipt: vi.fn(async () => {}),
     received: vi.fn<() => Promise<StructuralReceived[]>>(async () => []), apply: vi.fn(async () => 'applied'), block: vi.fn(async () => {}), retry: vi.fn(async () => {}) }
@@ -34,6 +35,14 @@ function received(e: StructuralEvent, envelope: { nonce: Uint8Array; ciphertext:
 }
 afterEach(() => vi.restoreAllMocks())
 describe('production structural reader and explicit runtime', () => {
+  it('only reconciles existing branches in the authenticated device scope', async () => {
+    const h = await setup()
+    await expect(h.runtime.reconcileStructure('local', 'wrong')).rejects.toThrow()
+    expect(h.native.reconcile).not.toHaveBeenCalled()
+    await expect(h.runtime.reconcileStructure('local', h.device)).resolves.toEqual({ queued: 1, pending: true })
+    expect(h.native.reconcile).toHaveBeenCalledWith({ account_id: 'local', canonical_user_id: h.e.header.account_id, device_id: h.device })
+    expect(h.native.begin).not.toHaveBeenCalled()
+  })
   it('read/apply/retry cannot capture or initiate migration', async () => {
     const h = await setup(); await h.runtime.view('local', h.device, h.e.header.project_id); await h.runtime.applyOnce('local', h.device)
     expect(h.native.begin).not.toHaveBeenCalled(); expect(h.native.decide).not.toHaveBeenCalled()

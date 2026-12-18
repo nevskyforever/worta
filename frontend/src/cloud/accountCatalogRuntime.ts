@@ -13,6 +13,13 @@ export class AccountCatalogRuntime extends AccountObjectReader {
     async inspectCatalog(accountId: string, deviceId: string): Promise<CatalogView> { const { scope, context } = await this.scope(accountId, deviceId); const view = await this.catalog.authority(scope); this.assertCurrent(context); return view; }
     async beginCatalog(accountId: string, deviceId: string): Promise<CatalogView> { await this.requireMode3(accountId, deviceId); const { scope, context } = await this.scope(accountId, deviceId); const view = await this.catalog.begin(scope, now()); this.assertCurrent(context); return view; }
     async decideCatalog(accountId: string, deviceId: string, decision: CatalogDecision): Promise<string> { await this.requireMode3(accountId, deviceId); const { scope, context } = await this.scope(accountId, deviceId); const id = await this.catalog.decide(scope, decision, now()); this.assertCurrent(context); return id; }
+    async reconcileCatalog(accountId: string, deviceId: string): Promise<{ queued: number; pending: boolean }> {
+        await this.requireMode3(accountId, deviceId);
+        const { scope, context } = await this.scope(accountId, deviceId);
+        const result = await this.catalog.reconcile(scope);
+        this.assertCurrent(context);
+        return result;
+    }
     async sealCatalog(accountId: string, deviceId: string): Promise<number> {
         await this.requireMode3(accountId, deviceId);
         const { scope, context } = await this.scope(accountId, deviceId);
