@@ -4,17 +4,23 @@ import { frameContentNote, type ContentNoteEvent } from '@/cloud/contentNoteCode
 import { encryptObjectBytes } from '@/crypto'
 import { encodeNoteSyncResolutionV2 } from '@/cloud/noteSyncResolutionV2Codec'
 import { encodeNoteSyncPlaintext } from '@/cloud/noteSyncCodec'
+import { BrowserCloudAccountSession } from './cloudAccountSession'
+import { sealWebMaterial } from './materialAuthor'
 import { sealWebStage } from './webStructure'
 import { sealStructuralEvent } from '@/cloud/stageCodec'
 import { encodeBase64Url } from '@/api/base64url'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
-import { encryptedSyncV3Api, type V3PullItem } from '@/api/encryptedSyncV3'
+import { encryptedSyncV3Api, type V3MetadataPushItem, type V3PullItem } from '@/api/encryptedSyncV3'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { ApiError } from '@/api/client'
 import { generateAccountMasterKey, type AccountMasterKey } from '@/crypto'
 import { sealProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
+import games from '@/cloud/__fixtures__/gameCodecV1.json'
+import type { AccountGameEvent } from '@/cloud/gameCodec'
+import { sealCredit } from './writingReward'
+import { inventoryTrade } from './onlineGame'
 import { readBrowserCatalog, readBrowserCloudProject, readDesktopNotificationFeed } from './cloudRead'
 const base = vectors[0]!.event as ProjectMetadataEvent
 let amk: AccountMasterKey, active: boolean
@@ -44,6 +50,51 @@ beforeEach(async () => {
     origin_device_id: base.header.device_id, state: 'active', initial_event_count: 0, initial_max_server_sequence: 0 }] }))
   vi.spyOn(encryptedSyncV3Api, 'pull').mockImplementation(async () => ({ protocol_version: 3, encrypted_sync_version: 3, items: structuredClone(rows), next_cursor: high, has_more: false }))
 })
+it.each([1, 20] as const)('authenticates both branches and waits for a verified v%i decision before writing', async version => {
+  const genesis = structuredClone(games.examples.find(row => row.name === 'account-genesis')!.event) as AccountGameEvent
+  const {account_id, device_id} = base.header
+  Object.assign(genesis.header, {account_id, device_id})
+  if (genesis.action.kind !== 'genesis') throw Error('fixture')
+  const game = {head:genesis.header, state:genesis.action.base}
+  const recent = inventoryTrade(game, device_id, 0, 'buy')
+  const stale = inventoryTrade(game, crypto.randomUUID(), 0, 'buy', 2)
+  recent.header.updated_at = '2026-01-03T12:00:00.000000Z'
+  stale.header.updated_at = '2026-01-03T11:00:00.000000Z'
+  async function push(value: AccountGameEvent) {
+    const {event, object} = await sealCredit(amk, value)
+    rows.push({event:{...event, device_id:value.header.device_id, server_sequence:++high}, object})
+  }
+  await push(genesis)
+  await push(recent)
+  await push(stale)
+  vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({current_cursor: high, projects: [{
+    project_id: 'project', bootstrap_id: base.header.bootstrap_id, origin_device_id: device_id,
+    state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
+  }]}))
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: high, has_more: false,
+    items: rows.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+  const preview = (await read('recovery')).game!
+  expect(preview).toMatchObject({head:recent.header, state:{coins:'221.000000'}, resolutionPending:true})
+  expect(() => inventoryTrade(preview, device_id, 0, 'buy')).toThrow('unsupported_game_history')
+  const event_id = crypto.randomUUID()
+  await push({version, header:{...recent.header, event_id, entity_id:'game:' + event_id,
+    parents:[recent.header.event_id, stale.header.event_id].sort(), revision:3},
+    action:{kind:version === 20 ? 'merge' : 'resolution', selected_event_id:recent.header.event_id}})
+  const merged = (await read('recovery')).game!
+  expect(merged.resolutionPending).toBeUndefined()
+  if (version === 1) expect(merged.state).toEqual(preview.state)
+  else {
+    expect(merged.state.coins).toBe('163.000000')
+    expect(merged.state.inventory).toContainEqual({category:'Зелья', item_id:'Микро зелье здоровья', count:3})
+  }
+  expect(inventoryTrade(merged, device_id, 0, 'buy').header.parents).toEqual([event_id])
+  rows[3]!.object.ciphertext[0]! ^= 1
+  await expect(read('recovery')).rejects.toThrow()
+})
+
 describe('read-only server Metadata preview', () => {
   it('starts both checks together and waits for a new pair after replay', async () => {
     const order: string[] = []
@@ -414,3 +465,63 @@ it('replays a Desktop deletion competing with a Web edit and exposes only the se
     ready: false, writerAuthorized: false, declarationAllowed: false,
     materials: { notes: [], heads: [{ event_id: resolved, revision: 3 }] } })
 })
+
+it.each(['ordinary', 'changed before save', 'changed during upload'])(
+  'bounds Web save requests for a single page of authenticated history (%s)', async mode => {
+    const session = new BrowserCloudAccountSession({auth})
+    const signal = new AbortController().signal
+    const scope = { accountId:'local', canonicalUserId:base.header.account_id, deviceId:base.header.device_id }
+    Object.assign(session, {
+      unlockedSync: () => ({ scope, signal, check: () => signal.throwIfAborted(),
+        lease: { use: (fn: (value: AccountMasterKey) => unknown) => fn(amk) },
+        request: (send: (token: string) => Promise<unknown>) => send('test') }),
+      readCloudProject: () => read('recovery'),
+    })
+    const registry = vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({
+      current_cursor: high, projects:[{project_id: 'project', bootstrap_id:base.header.bootstrap_id,
+        origin_device_id:scope.deviceId, state:'active', initial_event_count:1, initial_max_server_sequence:1}],
+    }))
+    const history = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+      protocol_version:3, encrypted_sync_version:3, next_cursor:high, has_more:false,
+      items:rows.map(({event, object}) => ({event, object:{...object,
+        nonce:encodeBase64Url(object.nonce), ciphertext:encodeBase64Url(object.ciphertext)}})),
+    }))
+    function commit({event, object}: V3MetadataPushItem) {
+      rows.push({event:{...event, device_id:scope.deviceId, server_sequence:++high}, object:structuredClone(object)})
+    }
+    const edit = { kind:'note' as const, projectId:'project', stageId:null, create:true, cursor:1,
+      eventId:crypto.randomUUID(), noteId:crypto.randomUUID(), title:'First', content:'', tags:[], pinned:false, checklist:[] }
+    commit((await sealWebMaterial(scope, await read('recovery'), edit, amk)).item)
+    const baseline = await read('recovery')
+    const draft = { ...edit, create:false, cursor:baseline.cursor, eventId:crypto.randomUUID(),
+      content:'New text', editedAt:'2026-12-17T17:02:00.000000Z' }
+    const remote = (await sealWebMaterial(scope, baseline, {...draft, eventId:crypto.randomUUID(),
+      content:'Earlier text', editedAt:'2026-12-17T17:01:00.000000Z'}, amk)).item
+    if (mode === 'changed before save') commit(remote)
+    const gate = vi.spyOn(encryptedSyncV3Api, 'materialCapabilities').mockResolvedValue({
+      stage:true, note:true, document:true, map:true,
+    })
+    const upload = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, __, items, pin) => {
+      if (mode === 'changed during upload' && high === baseline.cursor) {
+        commit(remote)
+        throw new ApiError(409, 'workspace_snapshot_changed', '')
+      }
+      expect(pin.cursor).toBe(high)
+      commit(items[0]!)
+      return { protocol_version:3, encrypted_sync_version:3, results:[], current_cursor:high }
+    })
+    vi.clearAllMocks()
+    const result = await session.saveWebMaterial(draft, signal, [], baseline)
+    expect(result.materials!.notes[0]?.content).toBe('New text')
+    // A competing edit already visible at preflight is handled entirely in
+    // memory. Only a rejected upload requires a second attempt.
+    const attempts = mode === 'changed during upload' ? 2 : 1
+    const reads = attempts + 1
+    expect(upload).toHaveBeenCalledTimes(attempts)
+    expect(gate).toHaveBeenCalledTimes(attempts)
+    expect(history).toHaveBeenCalledTimes(reads)
+    expect(registry).toHaveBeenCalledTimes(2 * reads)
+    expect(encryptedSyncV2Api.capabilities).toHaveBeenCalledTimes(2 * reads)
+    expect(encryptedSyncV3Api.pull).not.toHaveBeenCalled()
+  },
+)

@@ -19,6 +19,7 @@ mod account_sync;
 mod c15_headless_test_bridge;
 mod content_note_sync;
 mod content_note_writer;
+mod content_resolution;
 mod daily_goals;
 mod diagnostics;
 mod document_codec;
@@ -237,7 +238,13 @@ fn initialize_fresh_desktop_database(
 }
 
 #[tauri::command]
-fn process_game_events() -> Result<game::ProcessSummary, String> {
+async fn process_game_events() -> Result<game::ProcessSummary, String> {
+    tauri::async_runtime::spawn_blocking(process_pending_game_events)
+        .await
+        .map_err(|_| "game_storage_error".to_string())?
+}
+
+fn process_pending_game_events() -> Result<game::ProcessSummary, String> {
     let mut connection = open_projects_database()?;
     let owner: String = connection
         .query_row(
@@ -396,55 +403,70 @@ fn remove_document_sync(
     documents::remove_sync(command)
 }
 
-#[tauri::command]
-fn refresh_external_progress(
-    project_id: String,
-    stage_id: Option<String>,
-) -> Result<documents::SyncRunResult, String> {
-    documents::refresh_external_progress(documents::SyncScopeCommand {
-        project_id,
-        stage_id,
+// Keep file reads and SQLite work off the window thread while a progress
+// notification is visible. A timer and a manual sync can target the same
+// binding, so serialize the whole read/compare/record operation.
+async fn sync_file_progress<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    static FILE_SYNC: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = FILE_SYNC.lock().map_err(|_| "sync_failed".to_string())?;
+        work()
     })
+    .await
+    .map_err(|_| "sync_failed".to_string())?
 }
 
 #[tauri::command]
-fn confirm_external_progress(
+async fn refresh_external_progress(
     project_id: String,
     stage_id: Option<String>,
 ) -> Result<documents::SyncRunResult, String> {
-    documents::confirm_external_progress(documents::SyncScopeCommand {
-        project_id,
-        stage_id,
-    })
+    let scope = documents::SyncScopeCommand { project_id, stage_id };
+    sync_file_progress(move || documents::refresh_external_progress(scope)).await
 }
 
 #[tauri::command]
-fn run_document_sync(
+async fn confirm_external_progress(
+    project_id: String,
+    stage_id: Option<String>,
+) -> Result<documents::SyncRunResult, String> {
+    let scope = documents::SyncScopeCommand { project_id, stage_id };
+    sync_file_progress(move || documents::confirm_external_progress(scope)).await
+}
+
+#[tauri::command]
+async fn run_document_sync(
     command: documents::SyncScopeCommand,
 ) -> Result<documents::SyncRunResult, String> {
-    documents::run_sync(command)
+    sync_file_progress(move || documents::run_sync(command)).await
 }
 
 #[tauri::command]
-fn run_all_document_sync() -> Result<documents::SyncBatchResult, String> {
-    documents::run_all_sync()
+async fn run_all_document_sync() -> Result<documents::SyncBatchResult, String> {
+    sync_file_progress(documents::run_all_sync).await
 }
 
 #[tauri::command]
-fn run_project_document_syncs(project_id: String) -> Result<documents::SyncBatchResult, String> {
-    documents::run_project_syncs(project_id)
+async fn run_project_document_syncs(project_id: String) -> Result<documents::SyncBatchResult, String> {
+    sync_file_progress(move || documents::run_project_syncs(project_id)).await
 }
 
 // Explicit Game commands.  These are deliberately one command per use case;
 // the frontend cannot inject an arbitrary operation name or JSON payload.
 #[tauri::command]
-fn game_state() -> Result<serde_json::Value, game::GameError> {
-    game::GameApplicationService::state()
+fn game_state(app: tauri::AppHandle) -> Result<serde_json::Value, game::GameError> {
+    game::GameApplicationService::state_after_pending(|| {
+        // The encrypted outbox survives an unavailable window. Never make a
+        // successful local commit fail because a listener has gone away.
+        let _ = app.emit("nfprogress-local-note-write", serde_json::json!({"accountWrite": true}));
+    })
 }
 
 #[tauri::command]
-fn game_notifications() -> Result<serde_json::Value, game::GameError> {
-    game::GameApplicationService::notifications()
+fn game_notifications(app: tauri::AppHandle) -> Result<serde_json::Value, game::GameError> {
+    Ok(game_state(app)?["notifications"].clone())
 }
 
 #[tauri::command]
@@ -492,8 +514,8 @@ async fn export_diagnostics(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn game_catalog() -> Result<serde_json::Value, game::GameError> {
-    let state = game::GameApplicationService::state()?;
+fn game_catalog(app: tauri::AppHandle) -> Result<serde_json::Value, game::GameError> {
+    let state = game_state(app)?;
     Ok(state["shop"].clone())
 }
 
@@ -2789,6 +2811,7 @@ fn map_sync_command(
     let result = (|| -> Result<serde_json::Value, map_sync::Error> {
         match request {
             View { project_id } => map_sync::view(&db, &scope, &project_id),
+            Reconcile => map_sync::reconcile(&mut db, &scope),
             Begin { project_id, now } => map_sync::begin(&mut db, &scope, &project_id, &now),
             Pending { sealed, now } => {
                 map_sync::advance(&mut db, &scope.account_id, &now)?;
@@ -2939,7 +2962,6 @@ fn game_sync_command(
 ) -> Result<serde_json::Value, String> {
     let mut db = open_projects_database()?;
     require_projects_owner(&db)?;
-    game_control::assert_scope(&db, &scope)?;
     match request {
         game_control::Request::Apply {
             frame,
@@ -2947,6 +2969,7 @@ fn game_sync_command(
             ciphertext,
             project,
         } => {
+            game_control::assert_scope(&db, &scope)?;
             drop(db);
             let mut privileged = sqlite::open_privileged_remote_apply_database(
                 &sqlite_data_root()?.join("nfprogress.db"),
@@ -2962,6 +2985,7 @@ fn game_sync_command(
             )?))
         }
         game_control::Request::Rebuild { owner_key } => {
+            game_control::assert_scope(&db, &scope)?;
             drop(db);
             let mut privileged = sqlite::open_privileged_remote_apply_database(
                 &sqlite_data_root()?.join("nfprogress.db"),
@@ -2970,6 +2994,7 @@ fn game_sync_command(
             game_sync::rebuild(&mut privileged, &scope, &owner_key)?;
             Ok(serde_json::Value::Null)
         }
+        // ordinary checks the same scope before dispatch on this connection.
         ordinary => game_control::ordinary(&mut db, &scope, ordinary),
     }
 }
@@ -2990,6 +3015,7 @@ fn progress_sync_command(
     .map_err(|_| "progress_scope_mismatch")?;
     use progress_sync::Request::*;
     match request {
+        Reconcile { now } => progress_sync::reconcile(&mut db, &scope, &now),
         View { project_id } => progress_sync::view(&db, &scope, &project_id),
         Begin { project_id, now } => {
             progress_sync::capture(&mut db, &scope, &project_id, &now)?;
@@ -3111,6 +3137,7 @@ fn document_sync_command(
     let result = (|| -> Result<serde_json::Value, document_sync::Error> {
         match request {
             View { project_id } => document_sync::view(&db, &scope, &project_id),
+            Reconcile => document_sync::reconcile(&mut db, &scope),
             Begin { project_id, now } => document_sync::begin(&mut db, &scope, &project_id, &now),
             Pending { sealed, now } => {
                 document_sync::advance(&mut db, &scope.account_id, &now)?;
@@ -3267,6 +3294,13 @@ fn begin_account_catalog(
 ) -> Result<serde_json::Value, String> {
     let mut db = metadata_connection(&scope)?;
     account_catalog::begin(&mut db, &scope, &now).map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn reconcile_account_catalog(
+    scope: project_metadata_sync::MetadataScope,
+) -> Result<serde_json::Value, String> {
+    let mut db = metadata_connection(&scope)?;
+    account_catalog::reconcile_latest(&mut db, &scope).map_err(|e| e.to_string())
 }
 #[tauri::command]
 fn decide_account_catalog(
@@ -3503,6 +3537,13 @@ fn begin_stage_structural_migration(
 ) -> Result<stage_sync::StructuralView, String> {
     let mut db = metadata_connection(&scope)?;
     stage_sync::begin(&mut db, &scope.account_id, &project_id, &now).map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn reconcile_stage_structure(
+    scope: project_metadata_sync::MetadataScope,
+) -> Result<serde_json::Value, String> {
+    let mut db = metadata_connection(&scope)?;
+    stage_sync::reconcile_latest(&mut db, &scope).map_err(|e| e.to_string())
 }
 #[tauri::command]
 fn prepare_stage_structural_decision(
@@ -3876,6 +3917,14 @@ fn adopt_authenticated_project_metadata(
         &now,
     )
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reconcile_project_metadata(
+    scope: project_metadata_sync::MetadataScope,
+) -> Result<serde_json::Value, String> {
+    let mut connection = metadata_connection(&scope)?;
+    project_metadata_sync::reconcile_branches(&mut connection, &scope).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -7983,6 +8032,7 @@ pub fn run() {
             read_account_catalog,
             begin_account_catalog,
             decide_account_catalog,
+            reconcile_account_catalog,
             pending_account_catalog,
             seal_account_catalog,
             receipt_account_catalog,
@@ -8000,6 +8050,7 @@ pub fn run() {
             seal_content_note,
             receipt_content_note,
             prepare_stage_structural_decision,
+            reconcile_stage_structure,
             list_pending_stage_structural,
             commit_sealed_stage_structural,
             commit_stage_structural_receipt,
@@ -8023,6 +8074,7 @@ pub fn run() {
             read_project_metadata_import,
             commit_project_metadata_import_page,
             adopt_authenticated_project_metadata,
+            reconcile_project_metadata,
             prepare_project_metadata_change,
             create_note,
             update_note,

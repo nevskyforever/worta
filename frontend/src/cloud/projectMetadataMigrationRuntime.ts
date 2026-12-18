@@ -220,6 +220,14 @@ export class ProjectMetadataMigrationRuntime {
     return this.native.adopt(scope, projectId, expectedHead, expectedLocal, now())
   }
 
+  async reconcileMetadata(accountId: string, deviceId: string) {
+    await this.requireMode3(accountId, deviceId)
+    const {scope, context} = await this.scope(accountId, deviceId)
+    const result = await this.native.reconcileMetadata(scope)
+    this.assertCurrent(context)
+    return result
+  }
+
   async decide(accountId: string, deviceId: string, projectId: string, kind: MetadataDecisionKind,
     selectedEventId: string | null, proposed: ProjectMetadata | null, expectedLocal: ProjectMetadata,
     expectedTips: string[]): Promise<string> {

@@ -1241,6 +1241,429 @@ mod tests {
         }
     }
 
+    fn insert_game_inbox(db: &Connection, event: &Value, seq: i64, ciphertext: &[u8]) {
+        let h = &event["header"];
+        if h["scope"] == "project" {
+            db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES('local',?1,?2,?3,'P1',?4,'project_game','event',?5,?6,'received',?6)",params![h["event_id"].as_str(),seq,h["device_id"].as_str(),h["entity_id"].as_str(),h["revision"].as_i64(),h["updated_at"].as_str()]).unwrap();
+            db.execute("INSERT OR IGNORE INTO cloud_sync_event_objects VALUES('local',?1,1,1,zeroblob(24),?2,?3)",params![h["event_id"].as_str(),ciphertext,h["updated_at"].as_str()]).unwrap();
+        } else {
+            db.execute("INSERT INTO cloud_sync_account_inbox(account_id,event_id,canonical_user_id,scope,server_sequence,device_id,entity_id,entity_type,operation,sync_revision,updated_at,crypto_version,aad_version,nonce,ciphertext,received_at) VALUES('local',?1,?2,'account',?3,?4,?5,'account_game','upsert',?6,?7,2,2,zeroblob(24),?8,?7)",
+                    params![h["event_id"].as_str(),h["account_id"].as_str(),seq,h["device_id"].as_str(),h["entity_id"].as_str(),h["revision"].as_i64(),h["updated_at"].as_str(),ciphertext]).unwrap();
+        }
+    }
+
+    #[test]
+    fn game_auto_local_change_preserves_and_recovers_a_concurrent_project_fork() {
+        let (mut db, path, scope, _) = seed();
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
+        let mut receiver = crate::sqlite::open_privileged_remote_apply_database(&path).unwrap();
+        let frame: Vec<u8> = db
+            .query_row(
+                "SELECT canonical_frame FROM cloud_game_events WHERE scope='project'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut peer = game_codec::unframe(&frame, true).unwrap();
+        peer["header"] = game_migration::header(
+            &db,
+            &scope,
+            Some("P1"),
+            None,
+            &metadata::new_event_id().unwrap(),
+            &[],
+            "legacy-game-v1",
+            "2099-01-01T00:00:00.000000Z",
+        )
+        .unwrap();
+        peer["header"]["device_id"] = json!(metadata::new_event_id().unwrap());
+        let frame = game_codec::frame(&peer).unwrap();
+        let cipher = vec![2; frame.len() + 16];
+        insert_game_inbox(&db, &peer, 4, &cipher);
+        assert_eq!(
+            game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, true).unwrap(),
+            "conflict_preserved"
+        );
+        // This compatibility write masks the previous project conflict in the
+        // migration status. Both project tips and the blocker remain durable.
+        db.execute(
+            "UPDATE game_state SET payload_json=json_set(payload_json,'$.gamer.inflation',3)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            game_sync::tips(&db, "local", &game_sync::owner(&peer))
+                .unwrap()
+                .len(),
+            2
+        );
+        for seq in 5..=6 {
+            assert_eq!(
+                game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                1
+            );
+            assert_eq!(
+                game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                0
+            );
+            let (id,frame,project):(String,Vec<u8>,bool)=db.query_row("SELECT event_id,canonical_frame,scope='project' FROM cloud_game_events WHERE state='unsealed'",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+            let event = game_codec::unframe(&frame, project).unwrap();
+            assert_eq!(event["action"]["kind"], "resolution");
+            if project {
+                assert_eq!(
+                    event["action"]["selected_event_id"],
+                    peer["header"]["event_id"]
+                );
+                assert_eq!(event["header"]["parents"].as_array().unwrap().len(), 2);
+            }
+            let cipher = vec![3; frame.len() + 16];
+            crate::game_transport::seal(&mut db, &scope, &id, &frame, &[0; 24], &cipher).unwrap();
+            crate::game_transport::receipt(&mut db, &scope, &id, seq, false, NOW).unwrap();
+            insert_game_inbox(&db, &event, seq, &cipher);
+            assert_eq!(
+                game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, project)
+                    .unwrap(),
+                "applied"
+            );
+            assert!(game_sync::ack_proven(&db, "local", seq).unwrap());
+        }
+        assert_eq!(
+            game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+            0
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM cloud_game_blockers", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(db.query_row("SELECT count(*) FROM cloud_game_migrations m JOIN cloud_game_projection p USING(account_id,owner_key) WHERE m.lifecycle='active' AND m.candidate_id=p.head_event_id",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+        drop(receiver);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_auto_local_rewards_keep_verified_actions_until_exact_echo() {
+        for scenario in [
+            "local",
+            "remote",
+            "both_earned",
+            "in_flight",
+            "local_successor",
+            "equivalent",
+            "trade",
+            "double_sale",
+            "double_sale_rebuy",
+            "double_sale_in_flight",
+            "invalid_trade",
+            "new_change",
+            "changed_account",
+            "retry_projection",
+            "unproven_before_reward",
+            "developer",
+        ] {
+            let double_sale = matches!(scenario, "double_sale" | "double_sale_rebuy" | "double_sale_in_flight");
+            let in_flight = matches!(scenario, "in_flight" | "double_sale_in_flight");
+            let (mut db, path, scope, _) = if double_sale || matches!(scenario, "trade" | "invalid_trade") {
+                let mut initial = json!({"gamer":serde_json::from_str::<Value>(
+                    include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")
+                ).unwrap()});
+                initial["gamer"]["level"] = json!(3);
+                initial["gamer"]["coins"] = json!(10000);
+                if double_sale {
+                    initial["gamer"]["items"] = json!({"Парфюм":{"Paper Dove":1}});
+                }
+                seed_with_source(true, Some(initial), 0.0)
+            } else {
+                seed()
+            };
+            db.execute(
+                "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+                [],
+            )
+            .unwrap();
+            let state = |db: &Connection| -> Value {
+                let raw: String = db
+                    .query_row("SELECT payload_json FROM game_state WHERE id=1", [], |r| {
+                        r.get(0)
+                    })
+                    .unwrap();
+                serde_json::from_str(&raw).unwrap()
+            };
+            let count = |db: &Connection, table: &str| -> i64 {
+                db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap()
+            };
+            let original = game_projection::account_base(&state(&db)).unwrap();
+            if scenario == "equivalent" {
+                db.execute("UPDATE game_state SET payload_json=json_set(payload_json,'$.gamer.inflation',3)", []).unwrap();
+            } else {
+                if scenario == "unproven_before_reward" {
+                    db.execute("UPDATE game_state SET payload_json=json_set(payload_json,'$.gamer.coins',12345)", []).unwrap();
+                }
+                db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES('local-book','Book',1,'symbols','active','{}')", []).unwrap();
+                db.execute("INSERT INTO project_order VALUES('local-book',1)", [])
+                    .unwrap();
+                for n in 1..=2 {
+                    db.execute("INSERT INTO domain_events(event_id,event_type,project_id,progress_id,delta_symbols,context_json,created_at) VALUES(?1,'ProgressAdded','local-book',?2,1000,'{}',?3)", params![format!("writing-{n}"),format!("entry-{n}"),NOW]).unwrap();
+                    assert_eq!(
+                        crate::game::process_pending_events(&mut db, 1)
+                            .unwrap()
+                            .processed,
+                        1
+                    );
+                }
+            }
+            if scenario == "developer" {
+                game_sync::record_developer_override(&db, &state(&db), NOW).unwrap();
+            }
+            let mut receiver = crate::sqlite::open_privileged_remote_apply_database(&path).unwrap();
+            let mut echo_seq = 4;
+            if !matches!(scenario, "equivalent" | "local_successor") {
+                let prior = game_sync::tips(&db, "local", "account").unwrap();
+                let at = if matches!(scenario, "remote" | "both_earned" | "changed_account") {
+                    "2099-01-01T00:00:00.000000Z"
+                } else {
+                    "2000-01-01T00:00:00.000000Z"
+                };
+                let mut header = game_migration::header(
+                    &db,
+                    &scope,
+                    None,
+                    None,
+                    &metadata::new_event_id().unwrap(),
+                    &prior,
+                    "legacy-game-v1",
+                    at,
+                )
+                .unwrap();
+                header["device_id"] = json!(metadata::new_event_id().unwrap());
+                let mut peer = json!({"version":game_codec::account_version(&original),"header":header,
+                    "action":{"kind":"adopt_local","base":original}});
+                if scenario == "both_earned" {
+                    let before = crate::progress_codec::micros(original["coins"].as_str().unwrap()).unwrap();
+                    peer["action"]["base"]["coins"] = json!(crate::progress_codec::decimal(before + 1_000_000_000_000));
+                }
+                if double_sale {
+                    // The peer sold the only bottle for 1500 and separately earned 37.
+                    peer["action"]["base"]["inventory"] = json!([]);
+                    peer["action"]["base"]["coins"] = json!("11537.000000");
+                }
+                let frame = game_codec::frame(&peer).unwrap();
+                let cipher = vec![2; frame.len() + 16];
+                insert_game_inbox(&db, &peer, 4, &cipher);
+                assert_eq!(
+                    game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false)
+                        .unwrap(),
+                    "conflict_preserved",
+                );
+                echo_seq += 1;
+            }
+            if scenario == "trade" {
+                let initial = state(&db);
+                for (name, operation) in [
+                    ("Paper Dove", "buy"),
+                    ("Lavender Margins", "buy"),
+                    ("Paper Dove", "sell"),
+                ] {
+                    crate::game::GameApplicationService::inventory_sqlite(
+                        &mut db,
+                        "Парфюм".into(),
+                        name.into(),
+                        1,
+                        operation,
+                    )
+                    .unwrap();
+                }
+                let changed = state(&db);
+                assert_eq!(changed["gamer"]["items"]["Парфюм"]["Lavender Margins"], 1);
+                assert!(changed["gamer"]["items"]["Парфюм"]["Paper Dove"].is_null());
+                assert!(changed["gamer"]["coins"].as_f64() < initial["gamer"]["coins"].as_f64());
+            }
+            if double_sale {
+                // Both writing rewards and the subsequent purchase survive. A
+                // repurchase hides the duplicate sale in a net inventory diff.
+                let before = game_projection::account_base(&state(&db)).unwrap();
+                let earned = crate::progress_codec::micros(before["coins"].as_str().unwrap()).unwrap();
+                assert!(earned > 10_000_000_000);
+                let (item, cost) = if scenario == "double_sale_rebuy" {
+                    ("Paper Dove", 2_600_000_000_i128)
+                } else {
+                    ("Lavender Margins", 1_950_000_000_i128)
+                };
+                for (name, operation) in [("Paper Dove", "sell"), (item, "buy")] {
+                    crate::game::GameApplicationService::inventory_sqlite(
+                        &mut db, "Парфюм".into(), name.into(), 1, operation,
+                    )
+                    .unwrap();
+                }
+                let changed = game_projection::account_base(&state(&db)).unwrap();
+                assert_eq!(changed["inventory"], json!([{"category":"Парфюм","item_id":item,"count":1}]));
+                assert_eq!(changed["coins"], crate::progress_codec::decimal(earned + 1_500_000_000 - cost));
+            }
+            if scenario == "invalid_trade" {
+                // A plausible notice and inventory change without the debit.
+                crate::game::GameApplicationService::mutate_portable_sqlite(
+                    &mut db,
+                    false,
+                    None,
+                    |state, _, _| {
+                        state["gamer"]["items"]["Парфюм"]["Paper Dove"] = json!(1);
+                        Ok((Some("Куплено: Paper Dove x1.".into()), None))
+                    },
+                )
+                .unwrap();
+            }
+            let local = state(&db);
+            let mut portable = game_projection::account_base(&local).unwrap();
+            let include_peer_earnings = |projection: &mut Value| {
+                if double_sale {
+                    let coins = crate::progress_codec::micros(projection["coins"].as_str().unwrap()).unwrap();
+                    projection["coins"] = json!(crate::progress_codec::decimal(coins + 37_000_000));
+                }
+            };
+            include_peer_earnings(&mut portable);
+            if scenario == "both_earned" {
+                let earned = crate::progress_codec::micros(portable["coins"].as_str().unwrap()).unwrap();
+                portable["coins"] = json!(crate::progress_codec::decimal(earned + 1_000_000_000_000));
+            }
+            let retained = count(&db, "cloud_game_local_mutations");
+            assert!(retained > 0);
+            let decision = game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap();
+            assert_eq!(decision.archived, usize::from(double_sale), "{scenario}");
+            let queued = decision.queued;
+            assert_eq!(state(&db), local);
+            if matches!(
+                scenario,
+                "unproven_before_reward" | "developer" | "invalid_trade"
+            ) {
+                assert_eq!(queued, 0, "{scenario}");
+                assert!(count(&db, "cloud_game_blockers") > 0);
+                assert_eq!(count(&db, "cloud_game_decisions"), 0);
+            } else {
+                assert_eq!(queued, 1, "{scenario}");
+                assert_eq!(
+                    game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                    0
+                );
+                let (id, frame): (String,Vec<u8>) = db.query_row(
+                    "SELECT event_id,canonical_frame FROM cloud_game_events WHERE state='unsealed'",
+                    [], |r| Ok((r.get(0)?, r.get(1)?)),
+                ).unwrap();
+                let decision = game_codec::unframe(&frame, false).unwrap();
+                if scenario == "equivalent" {
+                    assert_eq!(decision["action"]["kind"], "resolution");
+                } else {
+                    assert_eq!(decision["action"]["kind"], "adopt_local");
+                    assert_eq!(decision["action"]["base"], portable);
+                    assert!(!decision.to_string().contains("local-book"));
+                    assert!(!decision.to_string().contains("progress-reward"));
+                    assert!(!decision.to_string().contains("game-notice:"));
+                }
+                let cipher = vec![3; frame.len() + 16];
+                crate::game_transport::seal(&mut db, &scope, &id, &frame, &[0; 24], &cipher)
+                    .unwrap();
+                crate::game_transport::receipt(&mut db, &scope, &id, echo_seq, false, NOW).unwrap();
+                assert!(count(&db, "cloud_game_blockers") > 0);
+                if in_flight {
+                    // A third local writing reward arrives after upload but
+                    // before the server echoes the first two.
+                    db.execute("INSERT INTO domain_events(event_id,event_type,project_id,progress_id,delta_symbols,context_json,created_at) VALUES('writing-3','ProgressAdded','local-book','entry-3',1000,'{}',?1)", [NOW]).unwrap();
+                    assert_eq!(crate::game::process_pending_events(&mut db, 1).unwrap().processed, 1);
+                }
+                if scenario == "new_change" {
+                    db.execute("UPDATE game_state SET payload_json=json_set(payload_json,'$.gamer.coins',12346)", []).unwrap();
+                }
+                if scenario == "retry_projection" {
+                    db.execute("UPDATE cloud_game_projection SET snapshot_json='{}' WHERE owner_key!='account'", []).unwrap();
+                }
+                if scenario == "changed_account" {
+                    db.execute("UPDATE cloud_game_projection SET snapshot_json='{}' WHERE owner_key='account'", []).unwrap();
+                }
+                insert_game_inbox(&db, &decision, echo_seq, &cipher);
+                for _ in 0..2 {
+                    let result =
+                        game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false)
+                            .unwrap();
+                    assert_eq!(
+                        result,
+                        if in_flight || matches!(scenario, "new_change" | "changed_account") {
+                            "conflict_preserved"
+                        } else {
+                            "applied"
+                        },
+                        "{scenario}"
+                    );
+                }
+                if scenario == "retry_projection" {
+                    assert_eq!(
+                        game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                        0
+                    );
+                    assert!(count(&db, "cloud_game_blockers") > 0);
+                    db.execute("UPDATE cloud_game_projection AS p SET snapshot_json=(SELECT snapshot_json FROM cloud_game_snapshots s WHERE s.account_id=p.account_id AND s.event_id=p.head_event_id) WHERE owner_key!='account'", []).unwrap();
+                    assert_eq!(
+                        game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                        0
+                    );
+                }
+                assert_eq!(count(&db, "cloud_game_decisions"), 1);
+                if scenario == "new_change" {
+                    assert_eq!(state(&db)["gamer"]["coins"], 12346);
+                    assert!(count(&db, "cloud_game_blockers") > 0);
+                } else if in_flight {
+                    let mut expected = game_projection::account_base(&state(&db)).unwrap();
+                    include_peer_earnings(&mut expected);
+                    assert_ne!(expected["coins"], portable["coins"]);
+                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,1);
+                    let frame: Vec<u8> = db.query_row("SELECT canonical_frame FROM cloud_game_events WHERE state='unsealed'",[],|r|r.get(0)).unwrap();
+                    let next = game_codec::unframe(&frame, false).unwrap();
+                    assert_eq!(next["action"]["base"]["coins"], expected["coins"]);
+                    assert_eq!(next["action"]["base"], expected);
+                    let next_id = next["header"]["event_id"].as_str().unwrap();
+                    let cipher = vec![4; frame.len() + 16];
+                    crate::game_transport::seal(&mut db, &scope, next_id, &frame, &[0; 24], &cipher).unwrap();
+                    crate::game_transport::receipt(&mut db, &scope, next_id, echo_seq + 1, false, NOW).unwrap();
+                    insert_game_inbox(&db, &next, echo_seq + 1, &cipher);
+                    assert_eq!(game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false).unwrap(), "applied");
+                    assert_eq!(game_projection::account_base(&state(&db)).unwrap(), expected);
+                    assert_eq!(count(&db, "cloud_game_blockers"), 0);
+                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued, 0);
+                } else if scenario == "changed_account" {
+                    assert_eq!(state(&db), local);
+                    assert!(count(&db, "cloud_game_blockers") > 0);
+                } else {
+                    let applied = state(&db);
+                    assert_eq!(
+                        game_projection::account_base(&applied).unwrap(),
+                        portable,
+                        "{scenario}"
+                    );
+                    assert_eq!(count(&db, "cloud_game_blockers"), 0, "{scenario}");
+                    assert_eq!(count(&db, "cloud_game_local_mutations"), retained);
+                    assert_eq!(
+                        db.query_row(
+                            "SELECT count(*) FROM cloud_game_migrations WHERE lifecycle='active'",
+                            [],
+                            |r| r.get::<_, i64>(0)
+                        )
+                        .unwrap(),
+                        2
+                    );
+                }
+            }
+            assert_eq!(count(&db, "cloud_game_rewards"), 0);
+            drop(receiver);
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     #[test]
     fn game_active_owner_migration_does_not_republish_accepted_bases() {
         let (mut db, path, scope, _) = seed();

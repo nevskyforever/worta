@@ -26,7 +26,13 @@ def declaration(device):
 
 def test_game_capability_strict_schema():
     body = declaration(str(uuid4()))
-    GameReaderCapabilities.model_validate(body)
+    for field in ('merge_events', 'reconcile_events'):
+        assert getattr(GameReaderCapabilities.model_validate(body).account, field) is False
+        for domain, value in (('project', True), ('account', 1), ('account', 'true'), ('account', None)):
+            invalid = deepcopy(body)
+            invalid[domain][field] = value
+            with pytest.raises(ValueError):
+                GameReaderCapabilities.model_validate(invalid)
     for domain in ('project', 'account'):
         for change in ({'codec_id': 8}, {'frame_version': True},
                        {'codec_version': 1.0}, {'reader_version': 3},
@@ -184,7 +190,31 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
         request['account']['savings_events'] = True
         assert client.put(PATH, headers=headers, json=request).status_code == 204
     assert client.get(savings, headers=headers).json() == dict(ready=True, missing_devices=0)
+    merges = PATH + '?web_game_version=20'
+    assert client.get(merges, headers=headers).json() == dict(ready=False, missing_devices=3)
+    for device in devices:
+        request['device_id'] = device
+        request['account']['merge_events'] = True
+        assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(merges, headers=headers).json() == dict(ready=True, missing_devices=0)
+    reconciliations = PATH + '?web_game_version=21'
+    assert client.get(PATH + '?web_game_version=22', headers=headers).status_code == 422
+    for missing, device in zip((3, 2, 1), devices):
+        assert client.get(reconciliations, headers=headers).json() == dict(ready=False, missing_devices=missing)
+        request['device_id'] = device
+        request['account']['reconcile_events'] = True
+        assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(reconciliations, headers=headers).json() == dict(ready=True, missing_devices=0)
+    request['account']['merge_events'] = False
+    assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(reconciliations, headers=headers).json() == dict(ready=False, missing_devices=1)
+    request['account']['merge_events'] = True
+    del request['account']['reconcile_events']
+    assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(reconciliations, headers=headers).json() == dict(ready=False, missing_devices=1)
+    assert client.get(merges, headers=headers).json() == dict(ready=True, missing_devices=0)
     assert client.put(PATH, headers=headers, json=declaration(devices[2])).status_code == 204
+    assert client.get(merges, headers=headers).json() == dict(ready=False, missing_devices=1)
     assert client.get(skills, headers=headers).json() == dict(ready=False, missing_devices=1)
     assert client.get(PATH, headers=headers).json() == dict(ready=True, missing_devices=0)
     # A v1 reader still declares honestly but cannot authorize v2 publication.
@@ -215,7 +245,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     device = str(uuid4())
     assert client.put(f'/api/v1/sync/devices/{device}', headers=headers).status_code == 200
     config = Config(str(ROOT / 'alembic.ini'))
-    assert ScriptDirectory.from_config(config).get_heads() == ['admin_activity']
+    assert ScriptDirectory.from_config(config).get_heads() == ['game_reconcile_events']
     command.downgrade(config, 'c18_progress_readers')
     with engine.connect() as db:
         before = db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all()
@@ -224,9 +254,22 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     with engine.connect() as db:
         assert db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all() == before
         assert db.execute(text('SELECT project_game_frame_version,project_game_codec_version,project_game_reader_version,project_game_compression_zero,account_game_frame_version,account_game_codec_version,account_game_reader_version,account_game_compression_zero FROM sync_devices')).one() == (0, 0, 0, False, 0, 0, 0, False)
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'admin_activity'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_reconcile_events'
+        assert db.scalar(text('SELECT account_game_merge_events FROM sync_devices')) is False
+        assert db.scalar(text('SELECT account_game_reconcile_events FROM sync_devices')) is False
     accept_current_legal_documents(client,headers)
     assert client.get(PATH, headers=headers).json() == dict(ready=False, missing_devices=1)
+    reader = declaration(device)
+    reader['account'].update(merge_events=True, reconcile_events=True)
+    assert client.put(PATH, headers=headers, json=reader).status_code == 204
+    command.downgrade(config, 'game_merge_events')
+    with engine.connect() as db:
+        assert 'account_game_reconcile_events' not in {c['name'] for c in inspect(db).get_columns('sync_devices')}
+        assert db.scalar(text('SELECT account_game_merge_events FROM sync_devices')) is True
+    command.upgrade(config, 'head')
+    command.upgrade(config, 'head')
+    with engine.connect() as db:
+        assert db.execute(text('SELECT account_game_merge_events, account_game_reconcile_events FROM sync_devices')).one() == (True, False)
 
 
 def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuation(cloud_client):
@@ -272,7 +315,7 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     progress = _event(entity_type='progress', entity_id='project', operation='event')
     assert client.post(push, headers=headers, json=_request(devices[0], progress)).status_code == 200
     assert client.put(PATH, headers=headers, json=declaration(devices[2])).status_code == 204
-    for version in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19):
+    for version in range(3, 22):
         blocked = client.post(account_push, headers=headers, json=account_request,
                               params=dict(native_game_version=version))
         assert blocked.status_code == 409 and blocked.json()['detail']['code'] == 'game_readers_not_ready'
@@ -309,6 +352,8 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     assert duplicate.status_code == 409 and duplicate.json()['detail']['code'] == 'web_game_parent_changed'
     assert client.post(account_push, headers=headers, params={**start, 'game_parent': reward_id}, json=edit).status_code == 422
     snapshot = dict(expected_cursor=3, expected_epoch=2, game_parent=reward_id)
+    assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 20}, json=edit).status_code == 422
+    assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 21}, json=edit).status_code == 422
     native = deepcopy(edit)
     native['device_id'] = devices[0]
     denied_native = client.post(account_push, headers=headers, params={'native_game_version': 3}, json=native)
@@ -325,8 +370,34 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
         assert result.status_code == 200, result.text
         assert result.json()['results'] == [dict(event_id=action_id, server_sequence=4, duplicate=duplicate)]
     assert client.post(account_push, headers=headers, json=edit).status_code != 200
+    for version, revision, sequence in ((20, 3, 5), (21, 4, 6)):
+        merge_id = str(uuid4())
+        native['items'][0]['event'].update(event_id=merge_id, entity_id=f'game:{merge_id}', revision=revision)
+        params = dict(native_game_version=version)
+        for device in devices:
+            denied = client.post(account_push, headers=headers, params=params, json=native)
+            assert denied.status_code == 409 and denied.json()['detail']['code'] == 'game_readers_not_ready'
+            reader = declaration(device)
+            reader['account']['merge_events'] = True
+            if version == 21:
+                reader['account']['reconcile_events'] = True
+            assert client.put(PATH, headers=headers, json=reader).status_code == 204
+        assert client.post(account_push, headers=headers, params={**params, **snapshot}, json=native).status_code == 422
+        batch = {**native, 'items': native['items'] + account_request['items']}
+        assert client.post(account_push, headers=headers, params=params, json=batch).status_code == 422
+        for duplicate in [False, True]:
+            result = client.post(account_push, headers=headers, params=params, json=native)
+            assert result.status_code == 200, result.text
+            assert result.json()['results'] == [dict(event_id=merge_id, server_sequence=sequence, duplicate=duplicate)]
     # Downgrade refuses to remove the ability to read retained Game history.
     config = Config(str(ROOT / 'alembic.ini'))
+    with pytest.raises(RuntimeError, match='version 21 merge reader support'):
+        command.downgrade(config, 'game_merge_events')
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'game_reconcile_events'
+        assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_merge_events')) == 3
+        assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_reconcile_events')) == 3
+        assert db.scalar(text("SELECT count(*) FROM sync_events WHERE entity_type='account_game'")) == 4
     with pytest.raises(RuntimeError, match='Game history'):
         command.downgrade(config, 'c18_progress_readers')
 

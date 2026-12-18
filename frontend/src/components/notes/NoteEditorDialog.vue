@@ -14,7 +14,6 @@ const props = withDefaults(
     note: ProjectNote | null
     submitting?: boolean
     apiError?: string | null
-    remoteNote?: ProjectNote | null
     autosave?: boolean
     autosaveStatus?: 'idle' | 'pending' | 'saving' | 'saved' | 'error'
   }>(),
@@ -29,7 +28,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   close: []
   dismissed: []
-  useCloud: [id: string]
   submit: [noteId: string, patch: ProjectNotePatch]
   autosave: [noteId: string, patch: ProjectNotePatch]
   autosaveStatus: [status: 'pending' | 'saving']
@@ -234,17 +232,8 @@ onBeforeUnmount(clearAutosave)
     </IonHeader>
 
     <IonContent class="note-dialog__content">
-      <form class="note-form" @submit.prevent="!remoteNote && submit()">
-        <section v-if="remoteNote" class="note-form__conflict" role="alert">
-          <strong>{{ t('Есть конфликт изменений') }}</strong>
-          <h4>{{ remoteNote.title || t('Без названия') }}</h4>
-          <pre>{{ remoteNote.content }}</pre>
-          <p>{{ remoteNote.tags.join(', ') }}</p>
-          <p v-for="row in remoteNote.checklist" :key="row.id">{{ row.checked ? '☑' : '☐' }} {{ row.text }}</p>
-          <button type="button" class="nf-button nf-button--secondary" :disabled="submitting"
-            @click="emit('useCloud', remoteNote.id)">{{ t('Использовать облачную версию') }}</button>
-        </section>
-        <div v-else-if="apiError" class="note-form__error" role="alert">{{ apiError }}</div>
+      <form class="note-form" @submit.prevent="submit()">
+        <div v-if="apiError" class="note-form__error" role="alert">{{ apiError }}</div>
         <p v-if="autosave" class="note-form__autosave" role="status" aria-live="polite">
           <template v-if="autosaveStatus === 'pending'">{{ t('Есть несохранённые изменения.') }}</template>
           <template v-else-if="autosaveStatus === 'saving'">{{ t('Сохраняем…') }}</template>
@@ -336,10 +325,7 @@ onBeforeUnmount(clearAutosave)
           <button class="nf-button nf-button--secondary" type="button" @click="requestClose">
             {{ t('Отмена') }}
           </button>
-          <button v-if="remoteNote" class="nf-button" type="button" :disabled="submitting || !note || !editorReady" @click="submit">
-            {{ t('Оставить версию этого устройства') }}
-          </button>
-          <button v-else class="nf-button" type="submit" :disabled="submitting || !note || !editorReady">
+          <button class="nf-button" type="submit" :disabled="submitting || !note || !editorReady">
             <IonSpinner v-if="submitting" name="crescent" aria-hidden="true" />
             {{ submitting ? t('Сохраняем…') : t('Сохранить') }}
           </button>
@@ -463,13 +449,6 @@ onBeforeUnmount(clearAutosave)
   height: 1.25rem;
 }
 
-.note-form__conflict {
-  grid-column: 1 / -1;
-  overflow-wrap: anywhere;
-  padding: var(--nf-space-3);
-  border: 1px solid var(--nf-color-primary);
-}
-.note-form__conflict pre { white-space: pre-wrap; max-height: 12rem; overflow: auto; }
 .note-form__error {
   padding: var(--nf-space-3);
   border-radius: var(--nf-radius-sm);

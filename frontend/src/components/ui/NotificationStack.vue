@@ -44,21 +44,17 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
       v-for="notification in notifications.notifications"
       :key="notification.id"
       class="notification"
-      :class="`notification--${notification.kind}`"
+      :class="[`notification--${notification.kind}`, { 'notification--sync': notification.syncPhase }]"
       :role="notification.kind === 'error' ? 'alert' : 'status'"
     >
       <IonIcon :icon="icons[notification.kind]" aria-hidden="true" />
-      <div v-if="notification.syncPhase && notification.syncPhase !== 'finished'" class="sync-status">
-        <strong>{{ t('Синхронизация выполняется') }}</strong>
-        <CloudSyncProgress v-if="notification.syncPhase === 'cloud'" />
-        <template v-else>
-          <span>{{ notification.syncPhase === 'files' ? t('Синхронизация файлов') : t('Список проектов') }}</span>
-          <progress :aria-label="t('Синхронизация')" />
-        </template>
-      </div>
+      <CloudSyncProgress
+        v-if="notification.syncPhase && notification.syncPhase !== 'finished'"
+        :indeterminate="notification.syncPhase !== 'cloud'"
+      />
+      <strong v-else-if="notification.syncPhase">{{ notification.message }}</strong>
       <div v-else>
-        <strong v-if="notification.syncPhase">{{ t('Синхронизация') }} · {{ labels[notification.kind] }}</strong>
-        <strong v-else>{{ labels[notification.kind] }}</strong>
+        <strong>{{ labels[notification.kind] }}</strong>
         <p>{{ notification.message }}</p>
       </div>
       <button
@@ -78,11 +74,18 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
   position: fixed;
   z-index: 10010;
   right: max(var(--nf-space-4), env(safe-area-inset-right));
-  bottom: max(var(--nf-space-4), env(safe-area-inset-bottom));
+  bottom: var(--sync-bottom, max(var(--nf-space-4), env(safe-area-inset-bottom)));
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: min(26rem, calc(100vw - 2 * var(--nf-space-4)));
   gap: var(--nf-space-3);
   pointer-events: none;
+}
+
+/* Leave the bottom navigation available for the whole sync, including
+   the persistent result on narrow windows. */
+:global(body:has(.app-shell--bottom) .notification-stack:has(.notification--sync)) {
+  --sync-bottom: calc(4rem + env(safe-area-inset-bottom) + var(--nf-space-4));
 }
 
 /* Keep the specialization action on the right accessible after saving. */
@@ -94,6 +97,7 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
 }
 
 :global(body:has(.shopping-cart, .mindmap-editor) .notification-stack) {
+  --sync-order: -1;
   top: max(var(--nf-space-4), env(safe-area-inset-top));
   bottom: auto;
   left: var(--nf-space-4);
@@ -121,16 +125,13 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
   font-size: 1.25rem;
 }
 
-.sync-status {
-  display: grid;
-  gap: var(--nf-space-2);
+/* Pin the live operation to the visible edge of the stack, even when
+   several long notifications arrive while the user is changing pages. */
+.notification--sync {
+  order: var(--sync-order, 1);
+  align-items: center;
   overflow-wrap: anywhere;
   font-size: 0.875rem;
-}
-
-.sync-status > progress {
-  width: 100%;
-  accent-color: var(--nf-color-primary);
 }
 
 .notification strong,

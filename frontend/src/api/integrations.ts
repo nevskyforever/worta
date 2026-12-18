@@ -1,5 +1,6 @@
 import { apiRequest } from './client'
 import { currentPlatform } from '@/platform/runtime'
+import { announceProgressWrite } from '@/services/localNoteWrites'
 import type {
   ScrivenerItem,
   ProjectSyncs,
@@ -27,6 +28,17 @@ function stageQuery(stageId?: string | null): string {
 async function nativeInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<T>(command, args)
+}
+
+async function afterProgressWrite<T extends SyncRunResult | WordImportResult>(result: T): Promise<T> {
+  if (result.changed) await announceProgressWrite(!result.progress?.game)
+  return result
+}
+
+async function afterProgressBatch(result: SyncBatchResult): Promise<SyncBatchResult> {
+  const changed = result.items.filter(item => item.ok && item.changed)
+  if (changed.length) await announceProgressWrite(changed.some(item => !item.progress?.game))
+  return result
 }
 
 export const integrationsApi = {
@@ -71,11 +83,11 @@ export const integrationsApi = {
 
   confirmSync(projectId: string, stageId?: string | null): Promise<SyncRunResult> {
     if (currentPlatform() !== 'tauri') return Promise.reject(new Error('Доступно только в desktop-приложении.'))
-    return nativeInvoke<SyncRunResult>('confirm_external_progress', { projectId, stageId: stageId ?? null })
+    return nativeInvoke<SyncRunResult>('confirm_external_progress', { projectId, stageId: stageId ?? null }).then(afterProgressWrite)
   },
   runSync(projectId: string, stageId?: string | null): Promise<SyncRunResult> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncRunResult>('refresh_external_progress', { projectId, stageId: stageId ?? null })
+      return nativeInvoke<SyncRunResult>('refresh_external_progress', { projectId, stageId: stageId ?? null }).then(afterProgressWrite)
     }
     return apiRequest<SyncRunResult>(
       `${projectSyncPath(projectId)}/run${stageQuery(stageId)}`,
@@ -85,7 +97,7 @@ export const integrationsApi = {
 
   runProjectSyncs(projectId: string): Promise<SyncBatchResult> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncBatchResult>('run_project_document_syncs', { projectId })
+      return nativeInvoke<SyncBatchResult>('run_project_document_syncs', { projectId }).then(afterProgressBatch)
     }
     return apiRequest<SyncBatchResult>(`${projectSyncPath(projectId)}/run-all`, {
       method: 'POST',
@@ -94,7 +106,7 @@ export const integrationsApi = {
 
   runAllSync(): Promise<SyncBatchResult> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncBatchResult>('run_all_document_sync')
+      return nativeInvoke<SyncBatchResult>('run_all_document_sync').then(afterProgressBatch)
     }
     return apiRequest<SyncBatchResult>('/api/integrations/sync/run-all', {
       method: 'POST',
@@ -111,10 +123,10 @@ export const integrationsApi = {
 
   countWord(file: File): Promise<WordCountResult> {
     if (currentPlatform() === 'tauri') {
-      return file.arrayBuffer().then((buffer) => nativeInvoke<number>('count_word_document', {
+      return file.arrayBuffer().then((buffer) => nativeInvoke<number>('count_word_document', { command: {
         bytes: Array.from(new Uint8Array(buffer)),
         filename: file.name,
-      }).then((symbols) => ({ symbols })))
+      } }).then((symbols) => ({ symbols })))
     }
     const body = new FormData()
     body.set('file', file, file.name)
@@ -130,12 +142,12 @@ export const integrationsApi = {
     stageId?: string | null,
   ): Promise<WordImportResult> {
     if (currentPlatform() === 'tauri') {
-      return file.arrayBuffer().then((buffer) => nativeInvoke<WordImportResult>('import_word_document', {
+      return file.arrayBuffer().then((buffer) => nativeInvoke<WordImportResult>('import_word_document', { command: {
         projectId,
         stageId: stageId ?? null,
         bytes: Array.from(new Uint8Array(buffer)),
         filename: file.name,
-      }))
+      } })).then(afterProgressWrite)
     }
     const body = new FormData()
     body.set('file', file, file.name)

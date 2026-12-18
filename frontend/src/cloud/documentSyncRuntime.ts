@@ -24,6 +24,12 @@ export { DOCUMENT_READER_SUPPORT }
 const native=<T>(scope:MetadataScope,request:unknown):Promise<T>=>invoke<T>('document_sync_command',{scope,request})
 /** Capability advertising never captures data. Only beginDocuments is publication consent. */
 export class DocumentSyncRuntime extends ProjectMetadataMigrationRuntime{
+ async reconcileDocuments(account:string,device:string):Promise<{queued:number;pending:boolean}>{
+  const {scope,context}=await this.gate(account,device)
+  const result=await native<{queued:number;pending:boolean}>(scope,{action:'reconcile'})
+  this.assertCurrent(context)
+  return result
+ }
  async declareSupport(account:string,device:string){const {scope,context}=await this.scope(account,device);await this.auth.authorized(t=>syncApi.registerDevice(t,device));this.assertCurrent(context);await this.auth.authorized(t=>encryptedSyncV3Api.noteReaderCapabilities(t,device,NOTE_READER_SUPPORT));this.assertCurrent(context);await this.auth.authorized(t=>encryptedSyncV3Api.documentReaderCapabilities(t,device,DOCUMENT_READER_SUPPORT));this.assertCurrent(context);return scope}
  private async gate(account:string,device:string){await this.requireMode3(account,device);const {scope,context}=await this.scope(account,device);const gate=await this.auth.authorized(t=>encryptedSyncV3Api.documentReaderGate(t));this.assertCurrent(context);if(!gate.value.ready)throw new DocumentSyncError('document_readers_not_ready');return {scope,context}}
  async viewDocuments(account:string,device:string,project:string):Promise<DocumentAuthorityView>{const {scope,context}=await this.scope(account,device);const view=await native<DocumentAuthorityView>(scope,{action:'view',project_id:project});this.assertCurrent(context);return view}

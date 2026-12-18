@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectsApi } from '@/api/projects'
 import { integrationsApi } from '@/api/integrations'
 import { settingsApi } from '@/api/settings'
+import { diagnostics } from '@/diagnostics/service'
 import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useNotificationsStore } from '@/stores/notifications'
 import { projectFixture } from '@/test/fixtures'
@@ -37,7 +38,7 @@ vi.mock('@/api/settings', () => ({
 }))
 
 vi.mock('@/api/integrations', () => ({
-  integrationsApi: { runAllSync: vi.fn() },
+  integrationsApi: { runAllSync: vi.fn(), runProjectSyncs: vi.fn() },
 }))
 
 describe('ProjectsPage streak summaries', () => {
@@ -342,6 +343,7 @@ describe('ProjectsPage streak summaries', () => {
   })
 
   it('offers all-source synchronization on desktop and refreshes the workspace', async () => {
+    const journal = vi.spyOn(diagnostics, 'record')
     vi.mocked(settingsApi.get).mockResolvedValue({
       values: { global_streak: true, show_written_today_in_all_projects: true },
       platform: 'desktop',
@@ -402,13 +404,16 @@ describe('ProjectsPage streak summaries', () => {
     await button.trigger('click')
     await flushPromises()
     expect(integrationsApi.runAllSync).toHaveBeenCalledOnce()
+    expect(journal).toHaveBeenCalledWith('documents', 'documents_sync', 'sync_result', expect.any(String),
+      expect.objectContaining({ count: 1, applied: 1, pending: 0 }), 'info')
     expect(projectsApi.list).toHaveBeenCalledOnce()
     expect(useNotificationsStore().notifications).toContainEqual(expect.objectContaining({
       kind: 'success',
       message: 'Синхронизировано: 1 проектов, 0 источников. Добавлено: 100 символов.',
     }))
     const cloud = useCloudSessionStore()
-    cloud.$patch({ supported: true, username: 'test', hasProvisionedKey: true, status: 'retryable_error' })
+    // A background upload must not hide a foreground request behind a disabled button.
+    cloud.$patch({ supported: true, username: 'test', hasProvisionedKey: true, status: 'syncing' })
     const stack = mount(NotificationStack, {global: {plugins:[pinia], stubs:{IonIcon:true}}})
     const notices = useNotificationsStore()
     let complete!: () => void
@@ -419,6 +424,8 @@ describe('ProjectsPage streak summaries', () => {
       cloud.syncingAll = false
       cloud.status = 'completed'
     })
+    await flushPromises()
+    expect(button.attributes('disabled')).toBeUndefined()
     await button.trigger('click')
     await flushPromises()
     expect(sync).toHaveBeenCalledOnce()
@@ -426,30 +433,38 @@ describe('ProjectsPage streak summaries', () => {
     expect(button.attributes('disabled')).toBeDefined()
     expect(stack.findAll('article')).toHaveLength(1)
     const active = stack.get('article').element
-    expect(stack.text()).toContain('Роман · 2/4')
-    expect(stack.text()).toContain('Заметки')
+    expect(stack.text()).toContain('Синхронизация выполняется')
+    expect(stack.text()).toMatch(/25\s*%/)
+    expect(stack.text()).not.toMatch(/Роман|Заметки/)
     expect(stack.get('progress').attributes('value')).toBe('6')
     expect(stack.find('button').exists()).toBe(false)
     cloud.syncProgress.phase = 'Карты'
+    cloud.syncProgress.step = 12
+    notices.clear()
+    await button.trigger('click')
     await flushPromises()
-    expect(stack.text()).toContain('Карты')
+    expect(stack.text()).not.toContain('Карты')
+    expect(stack.text()).toMatch(/50\s*%/)
+    expect(stack.get('article').element).toBe(active)
+    expect(sync).toHaveBeenCalledOnce()
     complete()
     await flushPromises()
     expect(stack.get('article').element).toBe(active)
     expect(stack.text()).toContain('Обмен изменениями завершён')
-    expect(stack.text()).toContain('Добавлено: 100 символов')
+    expect(stack.text()).not.toMatch(/Добавлено|источников/)
     expect(stack.find('progress').exists()).toBe(false)
     await stack.get('button').trigger('click')
     expect(notices.notifications).toHaveLength(0)
     sync.mockImplementationOnce(async () => {
       cloud.status = 'retryable_error'
       cloud.failedPhase = 'Уведомления'
+      cloud.errorMessage = 'technical-code'
       cloud.incompleteSync = true
     })
     await button.trigger('click')
     await flushPromises()
-    expect(stack.get('[role=alert]').text()).toContain('Уведомления · Не удалось завершить действие')
-    expect(stack.text()).not.toContain('Обмен изменениями завершён')
+    expect(stack.get('[role=alert]').text()).toContain('Часть изменений ещё не синхронизирована.')
+    expect(stack.text()).not.toMatch(/Обмен изменениями завершён|technical-code|Уведомления/)
     await stack.get('button').trigger('click')
     expect(notices.notifications).toHaveLength(0)
     vi.mocked(integrationsApi.runAllSync).mockResolvedValueOnce({ checked: 1, changed: 0, failed: 1, items: [] })
@@ -461,7 +476,7 @@ describe('ProjectsPage streak summaries', () => {
     await flushPromises()
     expect(stack.findAll('article')).toHaveLength(1)
     expect(stack.get('.notification--warning').text()).toContain('Не удалось синхронизировать источников: 1')
-    expect(stack.text()).toContain('Синхронизация с облаком · Обмен изменениями завершён')
+    expect(stack.text()).not.toContain('Обмен изменениями завершён')
     sync.mockClear()
     cloud.status = 'key_locked'
     await button.trigger('click')
@@ -469,7 +484,95 @@ describe('ProjectsPage streak summaries', () => {
     expect(pushRoute).toHaveBeenCalledWith({ name: 'settings' })
     expect(sync).not.toHaveBeenCalled()
     expect(stack.text()).toContain('Введите пароль шифрования')
+    journal.mockRestore()
     stack.unmount()
     wrapper.unmount()
+  })
+
+  it('joins a cloud-only exchange and keeps progress until confirmation after leaving the page', async () => {
+    const pinia = createPinia()
+    const cloud = useCloudSessionStore(pinia)
+    cloud.$patch({ supported: true, username: 'test', hasProvisionedKey: true, status: 'syncing', syncingAll: true })
+    let complete!: () => void
+    const sync = vi.spyOn(cloud, 'syncAll').mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { complete = resolve })
+      cloud.syncingAll = false
+      cloud.status = 'completed'
+    })
+    const wrapper = mount(ProjectsPage, {
+      global: { plugins: [pinia], stubs: {
+        IonContent: { template: '<div><slot /></div>' }, IonIcon: true, IonSpinner: true,
+        IonPage: { template: '<div><slot /></div>' }, ProjectCreateDialog: true,
+        RouterLink: { template: '<a><slot /></a>' },
+      } },
+    })
+    const stack = mount(NotificationStack, { global: { plugins: [pinia], stubs: { IonIcon: true } } })
+    await flushPromises()
+    await wrapper.get('.sync-all-button').trigger('click')
+    expect(sync).toHaveBeenCalledOnce()
+    expect(stack.get('progress').attributes('value')).toBeUndefined()
+    const live = stack.get('article').element
+    wrapper.unmount()
+    useNotificationsStore(pinia).clear()
+    cloud.syncProgress = { projectName:'', project:0, count:1, phase:'Уведомления', step:10, total:11 }
+    await flushPromises()
+    expect(stack.get('article').element).toBe(live)
+    expect(stack.get('progress').attributes('value')).toBe('10')
+    expect(stack.text()).not.toMatch(/Уведомления|завершён/)
+    complete()
+    await flushPromises()
+    expect(stack.get('article').element).toBe(live)
+    expect(stack.text()).toContain('Обмен изменениями завершён')
+    expect(stack.find('progress').exists()).toBe(false)
+    stack.unmount()
+  })
+
+  it('pins a sync from the project menu across page changes and keeps native error details private', async () => {
+    vi.mocked(settingsApi.get).mockResolvedValue({
+      values: {}, platform: 'desktop',
+      capabilities: { local_file_sync: true, background_file_sync: true, native_updates: true, remote_api: false },
+      editable_keys: [],
+    })
+    vi.mocked(projectsApi.list).mockResolvedValue([projectFixture({ id: 'my-project', sync_available: true, work_method: 'sync' })])
+    let reject!: (reason: unknown) => void
+    vi.mocked(integrationsApi.runProjectSyncs).mockImplementationOnce(() => new Promise((_, no) => { reject = no }))
+    const pinia = createPinia()
+    const wrapper = mount(ProjectsPage, {
+      global: { plugins: [pinia], stubs: {
+        IonContent: { template: '<div><slot /></div>' }, IonIcon: true, IonSpinner: true,
+        IonPage: { template: '<div><slot /></div>' }, ProjectCreateDialog: true,
+        RouterLink: { template: '<a><slot /></a>' },
+      } },
+    })
+    const stack = mount(NotificationStack, { global: { plugins: [pinia], stubs: { IonIcon: true } } })
+    await flushPromises()
+    await wrapper.get('.project-card').trigger('contextmenu', { clientX: 20, clientY: 20 })
+    const sync = [...document.body.querySelectorAll<HTMLButtonElement>('.context-action-menu button')]
+      .find(button => button.textContent === 'Синхронизировать')
+    expect(sync).toBeDefined()
+    sync!.click()
+    await flushPromises()
+    expect(integrationsApi.runProjectSyncs).toHaveBeenCalledWith('my-project')
+    expect(wrapper.get('.sync-all-button').attributes('disabled')).toBeDefined()
+    const live = stack.get('article').element
+    expect(stack.get('progress').attributes('value')).toBeUndefined()
+    wrapper.unmount()
+    const notices = useNotificationsStore()
+    notices.clear()
+    for (let n = 0; n < 7; n++) notices.show('notice ' + n)
+    await flushPromises()
+    expect(stack.get('.notification--sync').element).toBe(live)
+    expect(stack.get('.notification--sync').find('progress').exists()).toBe(true)
+    const journal = vi.spyOn(diagnostics, 'record')
+    reject('secret-file-path')
+    await flushPromises()
+    expect(stack.get('[role=alert]').element).toBe(live)
+    expect(stack.text()).toContain('Не удалось прочитать источник синхронизации.')
+    expect(stack.text()).not.toContain('secret-file-path')
+    expect(journal).toHaveBeenCalledWith('documents', 'documents_sync', 'failed', expect.any(String), expect.any(Object), 'error')
+    expect(JSON.stringify(journal.mock.calls)).not.toContain('secret-file-path')
+    journal.mockRestore()
+    stack.unmount()
+    notices.clear()
   })
 })

@@ -9,7 +9,6 @@ import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { todayIsoDate } from '@/utils/projectPlanning'
 import { combineMaps } from '@/platform/web/mapCombined'
 import { mapAnnotationsForSave, mapCards, patchMapNote } from '@/platform/web/mapNotes'
-import ProjectMetadataSummary from './ProjectMetadataSummary.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
 import { progressMicros } from '@/cloud/progressCodec'
 import ProjectEditDialog from '@/components/projects/ProjectEditDialog.vue'
@@ -31,13 +30,13 @@ import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
 import { streakLossAfter } from '@/cloud/gameCodec'
 import BrowserGameShop from './BrowserGameShop.vue'
+import FriendlyStatus from './FriendlyStatus.vue'
 import { gameProfile } from '@/platform/web/gameProfile'
 import GameTabPanel from '@/components/game/GameTabPanel.vue'
 import { initialGameTab, saveGameTab } from '@/components/game/gameTab'
 import BrowserAccountGameRead from './BrowserAccountGameRead.vue'
 import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
 import BrowserProgressRead from './BrowserProgressRead.vue'
-import MapRevisionChoice from './MapRevisionChoice.vue'
 import MindMapEditor from '@/components/notes/MindMapEditor.vue'
 import NotesPage from '@/pages/NotesPage.vue'
 import type { ProjectNotePatch } from '@/types/notes'
@@ -55,8 +54,9 @@ import { projectDetail } from '@/platform/web/projectDetail'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import type { BrowserProgressView } from '@/platform/web/progressView'
 import { cloudDocumentForReading, cloudNoteCard, readCloudWorkspaceProject } from '@/platform/web/cloudWorkspaceReader'
-import { BrowserCloudReadError, MaterialRevisionConflict, type BrowserCloudProjectRead } from '@/platform/web/cloudRead'
+import { BrowserCloudReadError, type BrowserCloudProjectRead } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
+import { DraftNotSent } from '@/platform/web/webDraftRebase'
 import { BrowserReplayError, replaySame } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
@@ -307,7 +307,8 @@ function displayGame(read: EmptyCatalogRead | BrowserCloudProjectRead) {
     emit('updated', read)
   }
 }
-const gameWritable = ref(false)
+const gameWriteReady = ref(false)
+const gameWritable = computed(() => gameWriteReady.value && !gameSource.value?.game?.resolutionPending)
 const gameWriteFailed = ref(false)
 const lotteryDraws = ref<LotteryDraw[]>([])
 const tokenWritable = ref(false)
@@ -409,34 +410,6 @@ const materialGate = ref({ stage: false, document: false, map: false, note: fals
 const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
 const publishing = ref(false)
 const failed = ref(false)
-const documentConflict = shallowRef<BrowserCloudProjectRead | null>(null)
-const editorGeneration = ref(0)
-const remoteDocument = computed(() => documentConflict.value?.materials?.documents.find(doc => doc.stage_id === selectedStage.value))
-function acceptDocumentHead(keepDraft: boolean) {
-  const snapshot = documentConflict.value, remote = remoteDocument.value
-  if (!snapshot || !remote || !controller || controller.signal.aborted || props.session.status !== 'unlocked'
-    || publishing.value || snapshot.projectId !== props.projectId) return false
-  documentConflict.value = null
-  failed.value = false
-  displayWebProject(snapshot)
-  selectedDocument.value = remote.id
-  if (!keepDraft) {
-    dirty.value = false
-    editorGeneration.value++
-  }
-  emit('updated', snapshot)
-  return true
-}
-const noteConflict = ref<{ id: string; snapshot: BrowserCloudProjectRead } | null>(null)
-function useNoteSnapshot(id: string) {
-  const conflict = noteConflict.value
-  if (!controller || !conflict || id !== conflict.id || controller.signal.aborted || props.session.status !== 'unlocked') return false
-  noteConflict.value = null
-  failed.value = false
-  displayWebProject(conflict.snapshot)
-  emit('updated', conflict.snapshot)
-  return true
-}
 const duplicateName = ref(false)
 const nativeMetadata = ref<BrowserCloudProjectRead | null>(null)
 const planRead = computed(() => nativeMetadata.value ?? result.value)
@@ -448,15 +421,6 @@ async function refreshPlan(updated: BrowserCloudProjectRead) {
   if (props.session.status === 'unlocked' && !disposed) emit('updated', updated)
 }
 const planDraft = ref<string | null>(null)
-const planConflict = shallowRef<BrowserCloudProjectRead | null>(null)
-watch(planDraft, () => { planConflict.value = null }, { flush: 'sync' })
-function reconcilePlan() {
-  const updated = planConflict.value
-  if (!updated || props.session.status !== 'unlocked' || controller?.signal.aborted) return
-  displayWebProject(updated)
-  emit('updated', updated)
-  editPlan()
-}
 let balanceEventId: string
 function editPlan() {
   if (!canEditPlan.value || !materialGate.value.stage) return
@@ -531,7 +495,8 @@ async function publishPlan(patch: ProjectUpdate, eventId = planDraft.value) {
         work_method: patch.work_method === 'sync' ? undefined : patch.work_method, stages_enabled: patch.stages_enabled,
         streak_enabled: patch.streak_enabled, auto_freeze: patch.auto_freeze,
         combine_stage_mindmaps: patch.combine_stage_mindmaps ?? (patch.stages_enabled === false ? false : undefined) }, signal, undefined, patch.cover_image,
-      patch.total === undefined ? undefined : { total: patch.total, eventId: balanceEventId })
+      patch.total === undefined ? undefined : { total: patch.total, eventId: balanceEventId },
+      planDraft.value === eventId ? initial : undefined)
     if (!signal.aborted && patch.cover_image && updated.metadata.cover_reference)
       emit('cover', props.projectId, updated.metadata.cover_reference.blob_id, patch.cover_image)
     if (signal.aborted || props.session.status !== 'unlocked') return
@@ -539,38 +504,11 @@ async function publishPlan(patch: ProjectUpdate, eventId = planDraft.value) {
     planDraft.value = null
   } catch (cause) {
     if (signal.aborted) return
-    if (cause instanceof BrowserCloudReadError && cause.code === 'server_changed'
-      && initial.planHead && !initial.nativeBootstrap && eventId === planDraft.value) {
-      const current = await props.session.readCloudProject(props.projectId, signal, 'recovery').catch(() => null)
-      if (signal.aborted || props.session.status !== 'unlocked' || eventId !== planDraft.value) return
-      if (current?.planHead && current.materials && !current.nativeBootstrap && current.cursor > initial.cursor
-        && current.planHead.epoch === initial.planHead.epoch
-        && current.planHead.header.bootstrap_id === initial.planHead.header.bootstrap_id
-        && current.metadata.status === prior.status && current.metadata.unit === prior.unit
-        && current.metadata.stages_enabled === prior.stages_enabled
-        && replaySame(current.metadata.cover_reference ?? null, prior.cover_reference ?? null)
-        && replaySame(current.structure ?? null, initial.structure ?? null)
-        && replaySame(current.progressHeads ?? [], initial.progressHeads ?? [])) {
-        planConflict.value = current
-        return
-      }
-    }
     duplicateName.value = cause instanceof BrowserCloudReadError && cause.code === 'duplicate_project_name'
     failed.value = !duplicateName.value
   } finally { publishing.value = false }
 }
 const stageDraft = ref<StageEdit | null>(null)
-const stageConflict = shallowRef<BrowserCloudProjectRead | null>(null)
-const remoteStage = computed(() => stageConflict.value?.structure?.stages.find(row =>
-  row.header.entity_id === stageDraft.value?.stageId)?.stage)
-watch(stageDraft, () => { stageConflict.value = null }, { flush: 'sync' })
-function reconcileStage() {
-  const snapshot = stageConflict.value, edit = stageDraft.value
-  if (!snapshot || !edit || props.session.status !== 'unlocked' || controller?.signal.aborted) return
-  displayWebProject(snapshot)
-  emit('updated', snapshot)
-  editWebStage(edit.create ? undefined : edit.stageId)
-}
 const duplicateStage = ref(false)
 watch(stageDraft, () => { duplicateStage.value = false })
 function editWebStage(id?: string) {
@@ -615,6 +553,7 @@ async function publishStage(payload: StageCreate | EntityUpdate) {
   if (!stageDraft.value || !controller || publishing.value || controller.signal.aborted) return
   const prior = editingStage.value
   const signal = controller.signal, edit: StageEdit = { ...stageDraft.value,
+    updatedAt: canonicalizeSyncTimestamp(new Date().toISOString()),
     balance: payload.total !== undefined && balanceEditable.value
       ? { total: payload.total, eventId: stageDraft.value.balance?.eventId ?? crypto.randomUUID() } : undefined,
     name: payload.name ?? stageDraft.value.name,
@@ -640,7 +579,7 @@ async function saveStageEdit(edit: StageEdit, signal: AbortSignal) {
   publishing.value = true; failed.value = false
   try {
     if (result.value?.planHead) {
-      const updated = await props.session.saveWebStage(edit, signal)
+      const updated = await props.session.saveWebStage(edit, signal, result.value)
       if (signal.aborted || props.session.status !== 'unlocked') return
       displayWebProject(updated)
       if (!props.workspace) selectStage(edit.stageId)
@@ -654,27 +593,7 @@ async function saveStageEdit(edit: StageEdit, signal: AbortSignal) {
     stageDraft.value = null
     if (!props.workspace) selectStage(edit.stageId)
     return true
-  } catch (error) {
-    const initial = result.value
-    if (!signal.aborted && error instanceof BrowserCloudReadError && error.code === 'server_changed'
-      && initial?.planHead && !initial.nativeBootstrap && stageDraft.value?.eventId === edit.eventId) {
-      const current = await props.session.readCloudProject(props.projectId, signal, 'recovery').catch(() => null)
-      if (signal.aborted || props.session.status !== 'unlocked' || stageDraft.value?.eventId !== edit.eventId) return
-      const prior = initial.structure?.stages.find(row => row.header.entity_id === edit.stageId)
-      const other = current?.structure?.stages.find(row => row.header.entity_id === edit.stageId)
-      if (current?.planHead && current.materials && !current.nativeBootstrap && current.cursor > edit.cursor
-        && replaySame(current.planHead, initial.planHead)
-        && replaySame(current.structure?.order ?? null, initial.structure?.order ?? null)
-        && replaySame(current.structure?.stages.filter(row => row.header.entity_id !== edit.stageId) ?? [],
-          initial.structure?.stages.filter(row => row.header.entity_id !== edit.stageId) ?? [])
-        && replaySame(current.progressHeads ?? [], initial.progressHeads ?? [])
-        && (edit.create ? !other : prior?.stage && other?.stage && other.stage.status === prior.stage.status
-          && other.stage.unit === prior.stage.unit && other.stage.created_at === prior.stage.created_at
-          && other.header.event_id !== edit.eventId)) {
-        stageConflict.value = current
-        return
-      }
-    }
+  } catch {
     if (!signal.aborted) failed.value = true
   } finally { publishing.value = false }
 }
@@ -717,32 +636,12 @@ const needsDocumentStage = computed(() => !!result.value?.planHead && !result.va
 const canEditMap = computed(() => !!resource.value && !completed.value && writable.value.map && !!recovery.value)
 const blankMap = computed(() => ({ nodeData: { id: crypto.randomUUID(),
   topic: selectedStageInfo.value?.name ?? recovery.value?.project.name ?? '', children: [] } }))
-const mapChoice = ref<InstanceType<typeof MapRevisionChoice> | null>(null)
-const mapConflict = shallowRef<BrowserCloudProjectRead | null>(null)
-const remoteMaps = computed(() => (mapConflict.value?.materials?.maps ?? []).filter(map =>
-  !recovery.value?.maps.some(row => row.event_id === map.event_id)))
-async function chooseMap(local: boolean) {
-  const snapshot = mapConflict.value, event = mapEventId.value
-  if (!snapshot || !event || !controller || controller.signal.aborted || publishing.value
-    || snapshot.projectId !== props.projectId || props.session.status !== 'unlocked') return
-  if (!local && !notesPage.value?.discardCloudMap()) return
-  mapConflict.value = null
-  failed.value = false
-  if (local) {
-    event.approved = snapshot
-    event.attempts.clear()
-    await notesPage.value?.savePendingMap()
-  } else {
-    dirty.value = false
-    displayWebProject(snapshot)
-    emit('updated', snapshot)
-  }
-}
+type MapAttempt = { eventId: string; createdAt: string; rejected?: Record<string, unknown> }
 const mapEventId = computed(() => {
   if (!recovery.value || !canEditMap.value) return null
   // Retain the whole batch identity until this snapshot or owner changes.
   // A retry after a lost response must verify every committed event.
-  return { approved: undefined as BrowserCloudProjectRead | undefined, cursor: recovery.value.cursor, stageId: selectedStage.value, attempts: new Map<string | null, { eventId: string; createdAt: string }>() }
+  return { cursor: recovery.value.cursor, stageId: selectedStage.value, attempts: new Map<string | null, MapAttempt>() }
 })
 const inlineDocument = computed<Extract<MaterialEdit, {kind: 'document'}> | null>(() => {
   if (!props.workspace || !showTexts.value || needsDocumentStage.value || !writable.value.document || !recovery.value) return null
@@ -752,7 +651,7 @@ const inlineDocument = computed<Extract<MaterialEdit, {kind: 'document'}> | null
     content: doc ? cloudDocumentForReading(doc, true) : { type: 'doc', content: [{ type: 'paragraph' }] } }
 })
 async function persistMap(data: JsonObject, scope: { projectId: string; stageId?: string | null } = { projectId: props.projectId, stageId: selectedStage.value }, _heads?: JsonObject, baseline?: JsonObject) {
-  if (mapConflict.value || !mapEventId.value || !recovery.value || props.projectId !== scope.projectId || scope.stageId !== selectedStage.value)
+  if (!mapEventId.value || !recovery.value || props.projectId !== scope.projectId || scope.stageId !== selectedStage.value)
     return refuseMapWrite()
   const map = projectMap.value!
   const event = mapEventId.value
@@ -764,13 +663,16 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   const edits: Extract<MaterialEdit, {kind: 'map'}>[] = []
   for (const change of changes) {
     const owner = maps.find(item => item.stage_id === change.stageId)
-    const attempt = event.attempts.get(change.stageId) ?? { eventId: crypto.randomUUID(), createdAt: new Date().toISOString() }
+    const prior = event.attempts.get(change.stageId)
+    // A navigation retry must never make an old, refused map look newer.
+    const attempt = prior && (!prior.rejected || replaySame(prior.rejected, change.data))
+      ? prior : { eventId: crypto.randomUUID(), createdAt: new Date().toISOString() }
     event.attempts.set(change.stageId, attempt)
     const annotations = await mapAnnotationsForSave(change.data, owner?.annotations, attempt.createdAt)
     if (event !== mapEventId.value) return refuseMapWrite()
-    edits.push({ kind: 'map', projectId: props.projectId, cursor: event.approved?.cursor ?? event.cursor, eventId: attempt.eventId, ...change, annotations })
+    edits.push({ kind: 'map', projectId: props.projectId, cursor: event.cursor, eventId: attempt.eventId, editedAt: attempt.createdAt, ...change, annotations })
   }
-  const saved = await publish(edits[0]!, edits.slice(1), false, event.approved, true)
+  const saved = await publish(edits[0]!, edits.slice(1), true)
   if (!saved) throw new Error(t('Не удалось сохранить изменения.'))
   return { ...map, data }
 }
@@ -791,14 +693,14 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start',
   } finally { publishing.value = false }
 }
 type CardEdit = Extract<MaterialEdit, {kind: 'map' | 'note'}>
-async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromEditor = false, approved?: BrowserCloudProjectRead, fromMap = false) {
+async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromMap = false) {
   if (!controller || controller.signal.aborted || publishing.value || (edit.kind !== 'map' && (editing.value ?? inlineDocument.value)?.eventId !== edit.eventId)) return
   const signal = controller.signal
   publishing.value = true
   failed.value = false
   try {
     if (result.value?.planHead) {
-      const updated = await props.session.saveWebMaterial(edit, signal, extra, approved ?? result.value)
+      const updated = await props.session.saveWebMaterial(edit, signal, extra, result.value)
       if (signal.aborted || props.session.status !== 'unlocked') return
       displayWebProject(updated)
       emit('updated', updated)
@@ -815,17 +717,13 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromEditor = 
     editing.value = null
     return true
   } catch (cause) {
-    if (!signal.aborted) {
-      if (fromMap && cause instanceof MaterialRevisionConflict && edit.kind === 'map') {
-        mapConflict.value = cause.snapshot
-        await nextTick()
-        mapChoice.value?.focus()
+    if (!signal.aborted) failed.value = true
+    if (cause instanceof DraftNotSent) {
+      if (fromMap) for (const row of [edit, ...extra]) {
+        const attempt = mapEventId.value?.attempts.get(row.stageId)
+        if (row.kind === 'map' && attempt?.eventId === row.eventId) attempt.rejected = row.data
       }
-      if (cause instanceof MaterialRevisionConflict && edit.kind === 'document' && inlineDocument.value?.eventId === edit.eventId)
-        documentConflict.value = cause.snapshot
-      if (fromEditor && cause instanceof MaterialRevisionConflict && edit.kind === 'note' && !extra.length)
-        noteConflict.value = { id: edit.noteId, snapshot: cause.snapshot }
-      failed.value = true
+      if (edit.kind === 'document') manuscript.value?.releaseAttempt(edit.eventId)
     }
   } finally { publishing.value = false }
 }
@@ -877,7 +775,7 @@ function prepareNote(id: string, patch: ProjectNotePatch, options: { create?: bo
 }
 // A successful server commit can outlive its HTTP response. Keep only the
 // identifiers for the same intent in this reader until verified readback.
-let lastNote: { key: string; id: string; eventId: string } | undefined
+let lastNote: { key: string; id: string; eventId: string; editedAt: string } | undefined
 async function writeNote(id: string | null, patch: ProjectNotePatch, options: { remove?: boolean } = {}) {
   if (publishing.value || !recovery.value) return
   const key = JSON.stringify([recovery.value.cursor, selectedStage.value, id, patch, options])
@@ -886,10 +784,12 @@ async function writeNote(id: string | null, patch: ProjectNotePatch, options: { 
   const edit = prepareNote(noteId, patch, { ...options, create: id === null })
   if (!edit) return
   if (prior) edit.eventId = prior.eventId
-  lastNote = { key, id: noteId, eventId: edit.eventId }
+  const editedAt = prior?.editedAt ?? new Date().toISOString()
+  if (!options.remove) edit.editedAt = editedAt
+  lastNote = { key, id: noteId, eventId: edit.eventId, editedAt }
   if (edit.kind === 'note') editing.value = edit
   try {
-    if (!await publish(edit, [], patch.content !== undefined)) return
+    if (!await publish(edit)) return
     lastNote = undefined
     return noteId
   } finally {
@@ -914,18 +814,6 @@ const cloudNotes = {
     const id = await writeNote(null, {})
     return id ? cards.value.find(note => note.id === id) ?? null : null
   },
-  remoteNote: computed(() => {
-    const conflict = noteConflict.value
-    const note = conflict?.snapshot.materials?.notes.find(row => row.id === conflict.id)
-    if (!note) return null
-    const card = cloudNoteCard(note)
-    if (card.content_format === 'html') {
-      card.content = safeNoteTemplate(card.content).content.textContent ?? ''
-    }
-    return card
-  }),
-  useNoteSnapshot,
-  clearConflict() { if (noteConflict.value) { noteConflict.value = null; failed.value = false } },
   async updateNote(id: string, patch: ProjectNotePatch) {
     return await writeNote(id, patch) ? cards.value.find(note => note.id === id) ?? null : null
   },
@@ -975,9 +863,6 @@ let controller: AbortController | null = null
 let disposed = false
 const unsubscribe = props.session.onRevoked(() => {
   emptyGame.value = null
-  mapConflict.value = null
-  documentConflict.value = null
-  noteConflict.value = null
   planDraft.value = null; stageDraft.value = null; editing.value = null; controller?.abort(); result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = false
   emit('invalidated')
 })
@@ -1025,7 +910,7 @@ watch(() => pendingDayChange.value && !busy.value && !publishing.value && !progr
 
 function reportRecoveryFailure(cause: unknown) {
   // A lost response can leave the local game and progress cursors behind the server.
-  gameWritable.value = false
+  gameWriteReady.value = false
   progressGate.value = false
   if (props.session.status !== 'unlocked') { emit('invalidated'); return }
   error.value = cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError || cause instanceof BrowserReplayError ? cause.code : 'unsafe_history'
@@ -1033,15 +918,12 @@ function reportRecoveryFailure(cause: unknown) {
 
 async function openRecovery(): Promise<void> {
   if (disposed) return
-  mapConflict.value = null
-  documentConflict.value = null
-  noteConflict.value = null
   emptyGame.value = null
   const priorDocument = selectedDocument.value ?? props.initialDocument ?? null, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
   controller?.abort(); const active = new AbortController(); controller = active
   result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = true; busy.value = true
   planDraft.value = null; stageDraft.value = null; editing.value = null; materialGate.value = { stage: false, document: false, map: false, note: false }
-  gameWritable.value = false
+  gameWriteReady.value = false
   awardsWritable.value = false
   questsWritable.value = false
   bankWritable.value = false
@@ -1064,7 +946,7 @@ async function openRecovery(): Promise<void> {
       const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
       if (!active.signal.aborted && props.session.status === 'unlocked') {
         displayGame(read)
-        gameWritable.value = ready
+        gameWriteReady.value = ready
         await settleWritingDay(read, active.signal)
       }
       return
@@ -1091,7 +973,7 @@ async function openRecovery(): Promise<void> {
           if (gate && !active.signal.aborted) materialGate.value = gate
           if (!active.signal.aborted && props.session.gameWriteReady) {
             const ready = await props.session.gameWriteReady(active.signal).catch(() => false)
-            if (!active.signal.aborted && props.session.status === 'unlocked') gameWritable.value = ready
+            if (!active.signal.aborted && props.session.status === 'unlocked') gameWriteReady.value = ready
             await settleWritingDay(opened.metadata, active.signal)
           }
         }
@@ -1215,28 +1097,12 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       :project="projectWithCover" :game-mode-enabled="gameEnabled && !!preferences?.snapshot.value" :submitting="publishing"
       :recorded-total="recordedTotal" :balance-editable="!planRead?.nativeMetadataHead && progressWritable && !current?.entries.length"
       :api-error="duplicateName ? t('Проект с таким именем уже существует.') : planDraft && failed ? t('Не удалось сохранить изменения.') : null"
-      :server-conflict="!!planConflict" @reconcile="reconcilePlan"
-      @close="planDraft = null" @submit="publishPlan">
-      <template #server-version>
-        <details v-if="planConflict">
-          <summary>{{ t('Проверенная облачная версия') }}</summary>
-          <ProjectMetadataSummary :metadata="planConflict.metadata" />
-        </details>
-      </template>
-    </ProjectEditDialog>
+      @close="planDraft = null" @submit="publishPlan" />
     <StageDialog v-if="snapshotDetail" cloud :balance-editable="balanceEditable" :open="!!stageDraft"
       :project-unit="snapshotDetail.project.unit" :planning-date="snapshotDetail.project.planning_date"
       :stage="editingStage" :submitting="publishing" :global-streak-enabled="streakEnabled && (recovery?.accountGame?.global_streak.enabled ?? true)"
       :game-mode-enabled="gameEnabled && !!preferences?.snapshot.value" :api-error="duplicateStage ? t('Этап с таким именем уже существует.') : failed ? t('Не удалось сохранить изменения.') : null"
-      :server-conflict="!!stageConflict" @reconcile="reconcileStage"
-      @close="stageDraft = null" @submit="publishStage">
-      <template #server-version>
-        <details v-if="remoteStage">
-          <summary>{{ t('Проверенная облачная версия') }}</summary>
-          <ProjectMetadataSummary :metadata="remoteStage" />
-        </details>
-      </template>
-    </StageDialog>
+      @close="stageDraft = null" @submit="publishStage" />
     <article v-if="!busy && !resource && result && !inlineDocument && !canEditMap && !editing && !gameOnly && !detail" :class="{ 'cloud-reader': workspace }" data-testid="cloud-project-metadata">
       <h3>{{ result.metadata.name }}</h3>
       <button v-if="workspace && result.planHead && !result.nativeBootstrap && writable.stage" type="button" class="nf-button" data-shortcut="edit" data-testid="edit-project" @click="editPlan">{{ t('Параметры проекта') }}</button>
@@ -1250,8 +1116,6 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <dt>{{ t('Дедлайн') }}</dt><dd>{{ result.metadata.deadline ?? '—' }}</dd>
       </dl>
     </article>
-    <MapRevisionChoice v-if="resource && recovery && remoteMaps.length" ref="mapChoice"
-      :maps="remoteMaps" :stages="recovery.stages" :project="recovery.project.name" :busy="publishing" @choose="chooseMap" />
     <NotesPage ref="notesPage" v-if="!busy && resource && recovery" :cloud="cloudNotes" />
     <article v-else-if="!busy && (recovery || emptyGame)" :class="{ 'cloud-reader': workspace && !gameOnly }" data-testid="cloud-project-notes">
       <template v-if="recovery">
@@ -1318,6 +1182,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </div>
       </template>
       <template v-if="(!workspace && showProject) || panel === 'game'" >
+        <FriendlyStatus v-if="gameSource?.game?.resolutionPending || recovery?.games?.some(value => value.resolutionPending)"
+          simple code="game_noncommutative_conflict" subsystem="sync" />
         <section v-if="panel === 'game' && gameWritable && gameSource && !accountGame" class="cloud-reader__panel" data-testid="game-empty">
           <button class="nf-button" type="button" data-testid="start-game" :disabled="publishing || gameWriteFailed" @click="tradeItem(0, 'start')">{{ t('Игровой режим') }} · {{ t('Начать') }}</button>
           <p v-if="gameWriteFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}
@@ -1374,8 +1240,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           @save="saveProgress(value, $event)" />
       </template>
       <section v-if="inlineDocument && entity" data-testid="cloud-document-read">
-        <BrowserDocumentEditor ref="manuscript" :account-id="session.currentIdentity?.local_account_id" :key="(selectedStage ?? projectId) + ':' + editorGeneration" :initial="inlineDocument"
-          :remote="remoteDocument" :accept-head="acceptDocumentHead" :entity="entity" :exists="stageDocuments.length > 0"
+        <BrowserDocumentEditor ref="manuscript" :account-id="session.currentIdentity?.local_account_id" :key="selectedStage ?? projectId" :initial="inlineDocument"
+          :entity="entity" :exists="stageDocuments.length > 0"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
           :persist="publish" :busy="publishing || progressSaving" :failed="failed || progressSaveFailed"
           :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method === 'app'"

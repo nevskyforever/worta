@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
 import { ApiError } from '@/api/client'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
+import { diagnostics } from '@/diagnostics/service'
 import { NoteSyncV3Cycle, type SyncWorkReader } from './noteSyncV3Cycle'
 
 const USER = '123e4567-e89b-42d3-a456-426614174099'
@@ -33,7 +34,9 @@ async function setup(structuralEnabled = false, accountEnabled = false, contentE
   const noteApply = { runMixedInboxOnce: vi.fn(async () => { calls.push('apply_notes'); return {
     blocked: [], errors: [], hasRemainingWork: false,
   } }) }
+  const idleDecision = () => vi.fn().mockResolvedValue({queued:0,pending:false})
   const metadata = {
+    reconcileMetadata: idleDecision(),
     sealOnce: vi.fn(async () => { calls.push('seal_metadata'); return 1 }),
     uploadOnce: vi.fn(async () => { calls.push('upload_metadata'); return 1 }),
     pullOnce: vi.fn(async () => { calls.push('pull'); return PAGE }),
@@ -42,22 +45,24 @@ async function setup(structuralEnabled = false, accountEnabled = false, contentE
     ackOnce: vi.fn(async () => { calls.push('ack'); return { status: 'advanced', cursor: 1 } }),
   }
   const structural = {
+    reconcileStructure: idleDecision(),
     sealOnce: vi.fn(async () => { calls.push('seal_structure'); return 0 }),
     uploadOnce: vi.fn(async () => { calls.push('upload_structure'); return 0 }),
     applyOnce: vi.fn(async () => { calls.push('apply_structure'); return { applied: 0, conflicts: 0, orphans: 0, blocked: [], listed: 0 } }),
   }
-  const account = { sealCatalog: vi.fn().mockResolvedValue(0), readOnce: vi.fn(async () => { calls.push('apply_account'); return { blocked: ['account_entity_codec_not_activated'], listed: 1, hasRemainingWork: false } }) }
+  const account = { reconcileCatalog: idleDecision(), sealCatalog: vi.fn().mockResolvedValue(0), readOnce: vi.fn(async () => { calls.push('apply_account'); return { blocked: ['account_entity_codec_not_activated'], listed: 1, hasRemainingWork: false } }) }
   const content = { sealNotes: vi.fn().mockResolvedValue(0), readOnce: vi.fn(async () => { calls.push('apply_content'); return { blocked: ['orphan'], listed: 1, hasRemainingWork: true } }) }
   const maps = {
+    reconcileMaps: idleDecision(),
     declareSupport: vi.fn(async () => { calls.push('declare_maps') }),
     sealMaps: vi.fn(async () => { calls.push('seal_maps'); return 0 }),
     uploadMaps: vi.fn(async () => { calls.push('upload_maps'); return 0 }),
     readOnce: vi.fn(async () => { calls.push('apply_maps'); return { blocked: [], listed: 1,
       applied: 1, conflicts: 0, hasRemainingWork: false } }),
   }
-  const documents={declareSupport:vi.fn(async()=>{calls.push('declare_documents')}),sealDocuments:vi.fn(async()=>{calls.push('seal_documents');return 0}),uploadDocuments:vi.fn(async()=>{calls.push('upload_documents');return 0}),readOnce:vi.fn(async()=>{calls.push('apply_documents');return {listed:1,applied:0,conflicts:0,blocked:['document_unsupported_extension'],hasRemainingWork:true}})}
-  const progress={declareSupport:vi.fn(),beginProgress:vi.fn(),sealProgress:vi.fn().mockResolvedValue(0),uploadProgress:vi.fn().mockResolvedValue(0),readOnce:vi.fn(async()=>{calls.push('apply_progress');return {listed:2,applied:1,conflicts:0,blocked:['progress_parent_unknown'],hasRemainingWork:true}})}
-  const game={gameReaderAvailable:vi.fn().mockResolvedValue(true),declareGameSupport:vi.fn(),beginGame:vi.fn(),sealGame:vi.fn().mockResolvedValue(0),uploadGame:vi.fn().mockResolvedValue(0),readGameOnce:vi.fn(async()=>{calls.push('apply_game');return {listed:2,applied:1,conflicts:0,blocked:['game_source_dependency_unknown'],hasRemainingWork:true}})}
+  const documents={reconcileDocuments:idleDecision(),declareSupport:vi.fn(async()=>{calls.push('declare_documents')}),sealDocuments:vi.fn(async()=>{calls.push('seal_documents');return 0}),uploadDocuments:vi.fn(async()=>{calls.push('upload_documents');return 0}),readOnce:vi.fn(async()=>{calls.push('apply_documents');return {listed:1,applied:0,conflicts:0,blocked:['document_unsupported_extension'],hasRemainingWork:true}})}
+  const progress={reconcileProgress:idleDecision(),declareSupport:vi.fn(),beginProgress:vi.fn(),sealProgress:vi.fn().mockResolvedValue(0),uploadProgress:vi.fn().mockResolvedValue(0),readOnce:vi.fn(async()=>{calls.push('apply_progress');return {listed:2,applied:1,conflicts:0,blocked:['progress_parent_unknown'],hasRemainingWork:true}})}
+  const game={tryDeclareGameSupport:vi.fn().mockResolvedValue(true),reconcileGame:idleDecision(),beginGame:vi.fn(),sealGame:vi.fn().mockResolvedValue(0),uploadGame:vi.fn().mockResolvedValue(0),readGameOnce:vi.fn(async()=>{calls.push('apply_game');return {listed:2,applied:1,conflicts:0,blocked:['game_source_dependency_unknown'],hasRemainingWork:true}})}
   const cycle = new NoteSyncV3Cycle(auth, bindings as never, identity as never, keys as never,
     device as never, intents as never, note as never, resolution as never, noteApply as never, metadata as never, structuralEnabled ? structural as never : undefined, accountEnabled ? (contentWriters ? account : { readOnce: account.readOnce }) as never : undefined, contentEnabled ? (contentWriters ? content : { readOnce: content.readOnce }) as never : undefined, mapEnabled ? maps as never : undefined, documentEnabled ? documents as never : undefined, actionsEnabled ? progress as never : undefined, actionsEnabled ? game as never : undefined, work)
   return { progress, game, documents, account, content, structural, maps, cycle, calls, capabilities, intents, note, resolution, metadata,
@@ -75,6 +80,9 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.metadata.uploadOnce).not.toHaveBeenCalled()
     const scope = { account_id: 'local', canonical_user_id: USER, device_id: DEVICE }
     expect(scan.mock.calls).toEqual([[scope, false], [scope, true]])
+    expect(result).toMatchObject({ noteConflictPending: false, gameWork: false })
+    expect(h.metadata.pullOnce).toHaveBeenCalledOnce()
+    expect(h.metadata.ackOnce).toHaveBeenCalledOnce()
     expect(result.stages).toContain('pull_v3')
     expect(result.stages).toContain('ack_v3')
     expect(h.structural.applyOnce).toHaveBeenCalledOnce()
@@ -84,13 +92,27 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.game.sealGame).not.toHaveBeenCalled()
     expect(h.content.readOnce).not.toHaveBeenCalled()
     expect(h.progress.uploadProgress).not.toHaveBeenCalled()
-    expect(h.documents.declareSupport).toHaveBeenCalledOnce()
+    expect(h.game.tryDeclareGameSupport).toHaveBeenCalledOnce()
+    expect(h.progress.declareSupport).not.toHaveBeenCalled()
+    expect(h.documents.declareSupport).not.toHaveBeenCalled()
+    expect(h.game.reconcileGame).not.toHaveBeenCalled()
     expect(h.documents.readOnce).not.toHaveBeenCalled()
+  })
+
+  it('detects existing note and game conflicts in the same two queue scans on an empty pull', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(['note_conflict', 'game_conflict'])
+    const h = await setup(false, false, false, false, false, true, false, scan)
+    h.metadata.sealOnce.mockResolvedValue(0)
+    h.metadata.pullOnce.mockResolvedValue({ ...PAGE, new_events: 0 })
+    expect(await h.cycle.runOnce('local', DEVICE)).toMatchObject({ noteConflictPending: true, gameWork: true })
+    expect(scan).toHaveBeenCalledTimes(2)
+    expect(h.game.reconcileGame).toHaveBeenCalledOnce()
   })
 
   it('uses independent queues before and after pull, including on the next retry', async () => {
     const scan = vi.fn().mockResolvedValueOnce(['map']).mockResolvedValueOnce(['document'])
-      .mockResolvedValueOnce([]).mockResolvedValueOnce(['note'])
+      .mockResolvedValueOnce([]) // outbox after applying the first echo
+      .mockResolvedValueOnce([]).mockResolvedValueOnce(['note']).mockResolvedValueOnce([])
     const h = await setup(true, true, true, true, true, true, true, scan)
     await h.cycle.runOnce('local', DEVICE)
     expect(h.metadata.uploadOnce).toHaveBeenCalledOnce()
@@ -104,6 +126,18 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.maps.uploadMaps).toHaveBeenCalledOnce()
     expect(h.documents.readOnce).toHaveBeenCalledOnce()
     expect(h.content.readOnce).toHaveBeenCalledOnce()
+    expect(scan.mock.calls.map(([, incoming]) => incoming)).toEqual([false, true, false, false, true, false])
+  })
+
+  it('detects a newer draft released by an echo even after a short upload page', async () => {
+    const scan = vi.fn().mockResolvedValueOnce(['map']).mockResolvedValueOnce(['map']).mockResolvedValueOnce(['map'])
+    const h = await setup(false, false, false, true, false, false, false, scan)
+    h.metadata.sealOnce.mockResolvedValue(0)
+    h.maps.uploadMaps.mockResolvedValueOnce(1)
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result).toMatchObject({ uploads: { upload_maps: 1 }, uploadPending: true, hasRemainingWork: true })
+    expect(scan.mock.invocationCallOrder[2]).toBeGreaterThan(h.maps.readOnce.mock.invocationCallOrder[0]!)
+    expect(h.metadata.ackOnce).toHaveBeenCalledOnce()
   })
 
   it('does not acknowledge an unreadable inbox as empty', async () => {
@@ -136,13 +170,93 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.metadata.ackOnce).toHaveBeenCalledOnce()
   })
 
+  it('recovers preserved conflicts after restart even when the pull is empty', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([
+      'game_conflict', 'document_conflict', 'map_conflict', 'progress_conflict',
+      'stage_conflict', 'catalog_conflict', 'metadata_conflict',
+    ])
+    const h = await setup(true, true, false, true, true, true, true, scan)
+    h.account.readOnce.mockResolvedValueOnce({listed:0,blocked:[],hasRemainingWork:false})
+    h.metadata.pullOnce.mockResolvedValueOnce({...PAGE, new_events: 0})
+    const decisions = [h.game.reconcileGame, h.documents.reconcileDocuments,
+      h.maps.reconcileMaps, h.progress.reconcileProgress, h.metadata.reconcileMetadata,
+      h.account.reconcileCatalog, h.structural.reconcileStructure]
+    for (const method of decisions) method.mockResolvedValueOnce({queued:1,pending:true})
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result).toMatchObject({queuedResolutions:7,hasRemainingWork:true,errors:[],blocked:[]})
+    for (const method of decisions) {
+      expect(method).toHaveBeenCalledExactlyOnceWith('local', DEVICE)
+      expect(method.mock.invocationCallOrder[0]).toBeGreaterThan(h.metadata.pullOnce.mock.invocationCallOrder[0]!)
+      expect(method.mock.invocationCallOrder[0]).toBeLessThan(h.metadata.ackOnce.mock.invocationCallOrder[0]!)
+    }
+    expect(h.game.beginGame).not.toHaveBeenCalled()
+  })
+
+  it('reconciles an authenticated folder or stage even when its dependent order must wait', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(['stage_conflict','catalog_conflict'])
+    const h = await setup(true, true, false, false, false, false, true, scan)
+    h.account.readOnce.mockResolvedValueOnce({listed:1,blocked:['catalog_dependency_conflict'],hasRemainingWork:false})
+    h.structural.applyOnce.mockResolvedValueOnce({listed:1,applied:0,conflicts:0,orphans:1,blocked:['stage_dependency_missing']} as never)
+    h.account.reconcileCatalog.mockResolvedValueOnce({queued:1,pending:true})
+    h.structural.reconcileStructure.mockResolvedValueOnce({queued:1,pending:true})
+    expect(await h.cycle.runOnce('local', DEVICE)).toMatchObject({
+      queuedResolutions:2,hasRemainingWork:true,blocked:['stage_dependency_missing','catalog_dependency_conflict'],
+    })
+  })
+
+  it('leaves a deferred native upload visible on an empty pull', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(['deferred_upload'])
+    const h = await setup(false, false, false, false, false, false, false, scan)
+    h.metadata.pullOnce.mockResolvedValueOnce({...PAGE,new_events:0})
+    expect(await h.cycle.runOnce('local', DEVICE)).toMatchObject({deferredUpload:true,hasRemainingWork:true})
+  })
+
+  it('logs only counts when a competing game action stays in history', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(['game_conflict'])
+    const h = await setup(false, false, false, false, false, true, false, scan)
+    const record = vi.spyOn(diagnostics, 'record')
+    h.game.reconcileGame.mockResolvedValueOnce({queued:1, pending:true, archived:1, event_id:'private'})
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result).toMatchObject({queuedResolutions:1, hasRemainingWork:true, errors:[], blocked:[]})
+    expect(record).toHaveBeenCalledWith('sync', 'conflict_resolution', 'apply_result', undefined,
+      {target_type:'v3_apply_game', conflicts:0, count:1, pending:1, archived:1}, 'info')
+  })
+
+  it('detects a new conflict during apply and keeps unproven local changes pending', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(['project_game'])
+    const h = await setup(false, false, false, false, false, true, false, scan)
+    h.game.readGameOnce.mockResolvedValueOnce({listed:1,applied:0,conflicts:1,blocked:[],hasRemainingWork:false})
+    h.game.reconcileGame.mockResolvedValueOnce({queued:0,pending:true})
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result).toMatchObject({queuedResolutions:0,hasRemainingWork:true,blocked:['game_noncommutative_conflict']})
+    expect(h.game.reconcileGame.mock.invocationCallOrder[0]).toBeGreaterThan(h.game.readGameOnce.mock.invocationCallOrder[0]!)
+  })
+
+  it('leaves decisions alone while history is incomplete or a reader is blocked', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(['game_conflict'])
+      .mockResolvedValueOnce([]).mockResolvedValueOnce(['project_game','game_conflict'])
+    const h = await setup(false, false, false, false, false, true, false, scan)
+    h.metadata.pullOnce.mockResolvedValueOnce({...PAGE,has_more:true})
+    expect((await h.cycle.runOnce('local', DEVICE, {maxPullPages:1})).hasRemainingWork).toBe(true)
+    expect((await h.cycle.runOnce('local', DEVICE)).blocked).toContain('game_source_dependency_unknown')
+    expect(h.game.reconcileGame).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the progress handshake when game storage is legacy', async () => {
+    const h = await setup(false, false, false, false, false, true, false, vi.fn().mockResolvedValue(['game_conflict']))
+    h.game.tryDeclareGameSupport.mockResolvedValueOnce(false)
+    await h.cycle.runOnce('local', DEVICE)
+    expect(h.progress.declareSupport).toHaveBeenCalledOnce()
+    expect(h.game.reconcileGame).not.toHaveBeenCalled()
+  })
+
   it('drains 38 game captures with one reader handshake and stops on a short page',async()=>{
     const h=await setup(true,true,true,true,true,true)
     for(const phase of [h.game.sealGame,h.game.uploadGame]){
       for(const size of [8,8,8,8,6])phase.mockResolvedValueOnce(size)
     }
     await h.cycle.runOnce('local',DEVICE)
-    expect(h.game.declareGameSupport).toHaveBeenCalledOnce()
+    expect(h.game.tryDeclareGameSupport).toHaveBeenCalledOnce()
     expect(h.game.sealGame).toHaveBeenCalledTimes(5)
     expect(h.game.uploadGame).toHaveBeenCalledTimes(5)
   })

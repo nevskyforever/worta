@@ -8,6 +8,9 @@ export interface CartEntry {
 // Prices and account trades use tenths. A floating-point residue must not
 // trigger a credit offer when the displayed balance covers the order.
 export function coinShortfall(total: number, coins: number): number {
+  // A merged debt may include fractions of a tenth. The offered credit must
+  // cover that remainder as well as the purchase.
+  if (coins < 0) return Math.max(0, Math.ceil((total - coins - 1e-9) * 10) / 10)
   return Math.max(0, Math.round((total - coins) * 10) / 10)
 }
 

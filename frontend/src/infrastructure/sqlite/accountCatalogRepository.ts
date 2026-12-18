@@ -29,6 +29,9 @@ export interface CatalogPending {
     ciphertext: number[] | null;
 }
 export class SQLiteAccountCatalogRepository {
+    reconcile(scope: MetadataScope): Promise<{ queued: number; pending: boolean }> {
+        return invoke('reconcile_account_catalog', { scope });
+    }
     authority(scope: MetadataScope): Promise<CatalogView> { return invoke('read_account_catalog', { scope }); }
     begin(scope: MetadataScope, now: string): Promise<CatalogView> { return invoke('begin_account_catalog', { scope, now }); }
     decide(scope: MetadataScope, decision: CatalogDecision, now: string): Promise<string> { return invoke('decide_account_catalog', { scope, decision, now }); }

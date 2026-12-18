@@ -1466,23 +1466,35 @@ pub(crate) fn decide(
     now: &str,
 ) -> Result<String, Error> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let id = queue_decision(&tx, a, p, d, now)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+fn queue_decision(
+    tx: &rusqlite::Transaction<'_>,
+    a: &str,
+    p: &str,
+    d: &Decision,
+    now: &str,
+) -> Result<String, Error> {
     if !matches!(d.entity_type.as_str(), "stage" | "stage_order") {
         return Err(Error::Invalid);
     }
-    let current = tips(&tx, a, p, &d.entity_type, &d.entity_id)?;
+    let current = tips(tx, a, p, &d.entity_type, &d.entity_id)?;
     if current.is_empty() || current != d.expected_tips {
         return Err(Error::Conflict);
     }
     let local = if d.entity_type == "stage" {
-        snapshot(&tx, p, &d.entity_id)?.0
+        snapshot(tx, p, &d.entity_id)?.0
     } else {
-        json!(stage_ids(&tx, p)?)
+        json!(stage_ids(tx, p)?)
     };
     if local != d.expected_local {
         return Err(Error::Conflict);
     }
-    let mut e = empty_event(header(&tx, a, p, &d.entity_type, &d.entity_id, now)?);
-    descend(&tx, a, &mut e, &current, true)?;
+    let mut e = empty_event(header(tx, a, p, &d.entity_type, &d.entity_id, now)?);
+    descend(tx, a, &mut e, &current, true)?;
     if let Some(id) = &d.selected_event_id {
         if !current.contains(id) {
             return Err(Error::Conflict);
@@ -1503,7 +1515,7 @@ pub(crate) fn decide(
     if d.entity_type == "stage_order" {
         let ids: Vec<String> =
             serde_json::from_value(e.stage_ids.clone()).map_err(|_| Error::Invalid)?;
-        e.stage_heads = heads(&tx, a, p, &ids)?;
+        e.stage_heads = heads(tx, a, p, &ids)?;
     }
     let prior:Option<(Vec<u8>,String)>=tx.query_row("SELECT e.canonical_frame,d.expected_local_json FROM cloud_sync_structural_events e JOIN cloud_sync_structural_decisions d ON d.account_id=e.account_id AND d.event_id=e.event_id WHERE e.account_id=?1 AND e.project_id=?2 AND e.entity_type=?3 AND e.entity_id=?4 AND e.state IN ('unsealed','sealed')",params![a,p,d.entity_type,d.entity_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     if let Some((raw, expected)) = prior {
@@ -1517,20 +1529,173 @@ pub(crate) fn decide(
             && serde_json::from_str::<Value>(&expected).map_err(|_| Error::Invalid)?
                 == d.expected_local
         {
-            tx.commit()?;
             return Ok(old.header.event_id);
         }
         return Err(Error::Conflict);
     }
-    prepare_tx(&tx, a, &e, &current)?;
+    prepare_tx(tx, a, &e, &current)?;
     tx.execute(
         "INSERT INTO cloud_sync_structural_decisions VALUES(?1,?2,?3)",
         params![a, e.header.event_id, d.expected_local.to_string()],
     )?;
-    let id = e.header.event_id;
-    tx.commit()?;
-    Ok(id)
+    Ok(e.header.event_id)
 }
+// A conflict drops the projection, including the case where a late decision
+// leaves one head but cannot replace a newer visible edit.
+const STRUCTURE_CONFLICTS: &str = "SELECT DISTINCT t.project_id,t.entity_type,t.entity_id
+     FROM cloud_sync_structural_tips t
+     JOIN cloud_sync_project_bindings b USING(account_id,project_id)
+     JOIN cloud_sync_project_bootstraps boot USING(account_id,project_id)
+     LEFT JOIN cloud_sync_structural_projection p USING(account_id,project_id,entity_type,entity_id)
+     WHERE t.account_id=?1 AND boot.phase!='paused' AND p.head_event_id IS NOT t.event_id";
+
+pub(crate) fn has_conflicts(db: &Connection, a: &str) -> rusqlite::Result<bool> {
+    db.query_row(&format!("SELECT EXISTS({STRUCTURE_CONFLICTS})"), [a], |r| {
+        r.get(0)
+    })
+}
+
+fn proven_structure(
+    db: &Connection,
+    s: &metadata::MetadataScope,
+    p: &str,
+    t: &str,
+    id: &str,
+    event_id: &str,
+) -> Result<Option<(Event, i64)>, Error> {
+    // Same exact object and outcome requirements as the shared ACK cursor.
+    let row:Option<(Vec<u8>,i64,String)>=db.query_row(
+        "SELECT e.canonical_frame,i.server_sequence,i.updated_at
+         FROM cloud_sync_structural_events e JOIN cloud_sync_structural_apply_ledger l USING(account_id,event_id)
+         JOIN cloud_sync_inbox i USING(account_id,event_id,project_id,entity_type,entity_id)
+         JOIN cloud_sync_event_objects o ON o.account_id=e.account_id AND o.event_id=e.event_id
+         WHERE e.account_id=?1 AND e.project_id=?2 AND e.entity_type=?3 AND e.entity_id=?4 AND e.event_id=?5
+          AND e.server_sequence=i.server_sequence AND l.server_sequence=i.server_sequence
+          AND i.state IN ('applied','conflict') AND e.state=l.outcome
+          AND l.outcome=CASE WHEN i.state='conflict' THEN 'conflict_preserved' ELSE 'applied' END
+          AND o.nonce=l.nonce AND o.ciphertext=l.ciphertext AND o.crypto_version=1 AND o.aad_version=1",
+        params![s.account_id,p,t,id,event_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+    ).optional()?;
+    let Some((raw, seq, at)) = row else {
+        return Ok(None);
+    };
+    let e = unframe(&raw)?;
+    let h = &e.header;
+    if h.event_id != event_id
+        || h.project_id != p
+        || h.entity_type != t
+        || h.entity_id != id
+        || h.account_id != s.canonical_user_id
+        || h.updated_at != at
+        || h.operation == "delete"
+        || dependency(db, &s.account_id, h)?.is_some()
+    {
+        return Ok(None);
+    }
+    Ok(Some((e, seq)))
+}
+
+pub(crate) fn reconcile_latest(
+    db: &mut Connection,
+    s: &metadata::MetadataScope,
+) -> Result<Value, Error> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let a = &s.account_id;
+    metadata::assert_runtime_scope(&tx, a, &s.canonical_user_id, &s.device_id)?;
+    let pending = has_conflicts(&tx, a)?;
+    let mut q=tx.prepare(&format!("{STRUCTURE_CONFLICTS}
+        AND NOT EXISTS(SELECT 1 FROM cloud_sync_structural_events e WHERE e.account_id=?1
+            AND e.project_id=t.project_id AND e.entity_type=t.entity_type AND e.entity_id=t.entity_id
+            AND e.state IN ('unsealed','sealed','orphan','tombstone_blocked'))
+        AND NOT EXISTS(SELECT 1 FROM cloud_sync_inbox i WHERE i.account_id=?1
+            AND i.project_id=t.project_id AND i.entity_type=t.entity_type AND i.entity_id=t.entity_id
+            AND i.state IN ('received','orphan'))
+        ORDER BY t.entity_type,t.project_id,t.entity_id LIMIT 128"))?;
+    let owners = q
+        .query_map([a], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(q);
+    let mut queued = 0;
+    'owner: for (p, t, id) in owners {
+        let current = tips(&tx, a, &p, &t, &id)?;
+        if current.is_empty() || current.len() > 64 {
+            continue;
+        }
+        let local = if t == "stage" {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM stages WHERE project_id=?1 AND id=?2)",
+                params![p, id],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                continue;
+            }
+            let (value, _, unsupported) = snapshot(&tx, &p, &id)?;
+            if !unsupported.is_empty() {
+                continue;
+            }
+            value
+        } else {
+            json!(stage_ids(&tx, &p)?)
+        };
+        let mut latest = None;
+        for tip in &current {
+            let Some((event, seq)) = proven_structure(&tx, s, &p, &t, &id, tip)? else {
+                continue 'owner;
+            };
+            latest = latest.max(Some((event.header.updated_at, seq, tip.clone())));
+        }
+        let Some((updated_at, _, selected)) = latest else {
+            continue;
+        };
+        // Never time an untracked local edit by the arrival of its competitor.
+        // A preserved local candidate with no authenticated origin stays intact.
+        let last:Option<String>=tx.query_row(
+            "SELECT event_id FROM cloud_sync_structural_events WHERE account_id=?1 AND project_id=?2
+             AND entity_type=?3 AND entity_id=?4 AND state='applied' ORDER BY server_sequence DESC LIMIT 1",
+            params![a,p,t,id],|r|r.get(0)).optional()?;
+        let Some((visible, _)) =
+            proven_structure(&tx, s, &p, &t, &id, last.as_ref().unwrap_or(&selected))?
+        else {
+            continue;
+        };
+        if local
+            != (if t == "stage" {
+                visible.stage
+            } else {
+                visible.stage_ids
+            })
+        {
+            continue;
+        }
+        let d = Decision {
+            entity_type: t,
+            entity_id: id,
+            expected_tips: current,
+            expected_local: local,
+            proposed: Value::Null,
+            selected_event_id: Some(selected),
+        };
+        // Keep the original timestamp so a retry cannot outrank a later edit.
+        match queue_decision(&tx, a, &p, &d, &updated_at) {
+            Ok(_) => queued += 1,
+            Err(Error::Conflict) => continue,
+            Err(error) => return Err(error),
+        }
+        if queued >= 8 {
+            break;
+        }
+    }
+    tx.commit()?;
+    Ok(json!({"queued":queued,"pending":pending}))
+}
+
 /// Ordinary production edits are durable intent first; visible portable values
 /// change only with authenticated self echo. Local-only payload stays on device.
 pub(crate) fn normal_edit(
@@ -1875,7 +2040,7 @@ mod tests {
     }
     fn inbox(db: &Connection, e: &Event, seq: i64) {
         let h = &e.header;
-        db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,deleted_at,state,received_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'received',?10)",params![ACCOUNT,h.event_id,seq,h.device_id,h.project_id,h.entity_id,h.entity_type,if h.operation=="delete"{"delete"}else{"upsert"},h.revision,NOW,e.deleted_at.as_str()]).unwrap();
+        db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,deleted_at,state,received_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'received',?10)",params![ACCOUNT,h.event_id,seq,h.device_id,h.project_id,h.entity_id,h.entity_type,if h.operation=="delete"{"delete"}else{"upsert"},h.revision,h.updated_at,e.deleted_at.as_str()]).unwrap();
         db.execute("INSERT OR IGNORE INTO cloud_sync_event_objects VALUES(?1,?2,1,1,zeroblob(24),zeroblob(16),?3)",params![ACCOUNT,h.event_id,NOW]).unwrap();
         db.execute(
             "UPDATE cloud_sync_state SET pull_cursor=MAX(pull_cursor,?1) WHERE account_id=?2",
@@ -2733,6 +2898,95 @@ mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn stage_sync_automatic_structure_keeps_action_time_and_rechecks_late_changes() {
+        let (mut db, path) = database();
+        let (stage, order) = activate(&mut db);
+        let scope = metadata::MetadataScope {
+            account_id: ACCOUNT.into(),
+            canonical_user_id: stage.header.account_id.clone(),
+            device_id: stage.header.device_id.clone(),
+        };
+        let mut newer = update(&stage, 401, "Newer");
+        newer.header.updated_at = "2026-10-04T00:00:00.000000Z".into();
+        let mut older = update(&stage, 402, "Older");
+        older.header.updated_at = "2026-10-02T00:00:00.000000Z".into();
+        assert_eq!(apply_event(&mut db, &newer, 4), "applied");
+        assert_eq!(apply_event(&mut db, &older, 5), "conflict_preserved");
+        assert_eq!(reconcile_latest(&mut db, &scope).unwrap()["queued"], 1);
+        drop(db);
+        db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile_latest(&mut db, &scope).unwrap()["queued"], 0);
+        let r = pending(&db).pop().unwrap();
+        assert_eq!(r.stage, newer.stage);
+        assert_eq!(r.header.updated_at, newer.header.updated_at);
+        assert_eq!(r.header.parent_event_ids.len(), 2);
+        let mut late = update(&stage, 403, "Later");
+        late.header.updated_at = "2026-10-05T00:00:00.000000Z".into();
+        assert_eq!(apply_event(&mut db, &late, 6), "conflict_preserved");
+        assert_eq!(echo(&mut db, &r, 7), "conflict_preserved");
+        assert_eq!(reconcile_latest(&mut db, &scope).unwrap()["queued"], 1);
+        let r = pending(&db).pop().unwrap();
+        assert_eq!(r.stage, late.stage);
+        assert_eq!(snapshot(&db, "project", "S1").unwrap().0, newer.stage);
+        assert_eq!(echo(&mut db, &r, 8), "applied");
+        assert_eq!(snapshot(&db, "project", "S1").unwrap().0, late.stage);
+        assert!(!has_conflicts(&db, ACCOUNT).unwrap());
+
+        let mut a = update(&order, 404, "");
+        a.stage = Value::Null;
+        a.stage_heads = heads(&db, ACCOUNT, "project", &["S1".into()]).unwrap();
+        let mut b = a.clone();
+        b.header.event_id = id(405);
+        assert_eq!(apply_event(&mut db, &a, 9), "applied");
+        assert_eq!(apply_event(&mut db, &b, 10), "conflict_preserved");
+        assert_eq!(reconcile_latest(&mut db, &scope).unwrap()["queued"], 1);
+        let resolved = pending(&db).pop().unwrap();
+        assert_eq!(resolved.stage_ids, a.stage_ids);
+        assert_eq!(echo(&mut db, &resolved, 11), "applied");
+        assert!(!has_conflicts(&db, ACCOUNT).unwrap());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn stage_sync_automatic_structure_preserves_untracked_edits_and_blocked_deletions() {
+        for scenario in ["edit", "delete", "paused"] {
+            let (mut db, path) = database();
+            let (stage, _) = activate(&mut db);
+            let scope = metadata::MetadataScope {
+                account_id: ACCOUNT.into(),
+                canonical_user_id: stage.header.account_id.clone(),
+                device_id: stage.header.device_id.clone(),
+            };
+            let a = update(&stage, 411, "A");
+            let mut b = update(&stage, 412, "B");
+            assert_eq!(apply_event(&mut db, &a, 4), "applied");
+            if scenario == "delete" {
+                b.header.operation = "delete".into();
+                b.stage = Value::Null;
+                b.deleted_at = json!(NOW);
+                assert_eq!(apply_event(&mut db, &b, 5), "tombstone_blocked");
+            } else {
+                assert_eq!(apply_event(&mut db, &b, 5), "conflict_preserved");
+                if scenario == "paused" {
+                    db.execute("UPDATE cloud_sync_project_bootstraps SET phase='paused',remote_state='active'",[]).unwrap();
+                } else {
+                    assert_eq!(reconcile_latest(&mut db, &scope).unwrap()["queued"], 1);
+                    let r = pending(&db).pop().unwrap();
+                    db.execute("UPDATE stages SET name='Private' WHERE id='S1'", [])
+                        .unwrap();
+                    assert_eq!(echo(&mut db, &r, 6), "conflict_preserved");
+                    assert_eq!(snapshot(&db, "project", "S1").unwrap().0["name"], "Private");
+                }
+            }
+            assert_eq!(reconcile_latest(&mut db, &scope).unwrap()["queued"], 0);
+            assert!(pending(&db).is_empty());
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     #[test]
     fn stage_sync_full_tip_resolution_stale_stage_and_order() {
         let (mut db, path) = database();

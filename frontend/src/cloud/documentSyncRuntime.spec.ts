@@ -29,6 +29,16 @@ async function setup(){
  return {runtime,auth,identity,gate}
 }
 beforeEach(()=>{vi.restoreAllMocks();vi.mocked(invoke).mockReset()})
+it('reconciles existing document histories only through the reader gate and native account scope',async()=>{
+ const {runtime,gate}=await setup()
+ gate.mockResolvedValue({ready:false,missing_devices:1})
+ await expect(runtime.reconcileDocuments('a',DEVICE)).rejects.toThrow('document_readers_not_ready')
+ expect(invoke).not.toHaveBeenCalled()
+ gate.mockResolvedValue({ready:true,missing_devices:0})
+ vi.mocked(invoke).mockResolvedValue({queued:1,pending:true})
+ await expect(runtime.reconcileDocuments('a',DEVICE)).resolves.toEqual({queued:1,pending:true})
+ expect(invoke).toHaveBeenCalledWith('document_sync_command',{scope:expect.objectContaining({account_id:'a',device_id:DEVICE}),request:{action:'reconcile'}})
+})
 describe('document authority production orchestration',()=>{
  it('capability readiness is never publication consent',async()=>{
   const {runtime,gate}=await setup();await runtime.declareSupport('a',DEVICE)

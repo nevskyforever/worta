@@ -24,6 +24,8 @@ describe('game cart inventory limits', () => {
     expect(coinShortfall(0.1 + 0.2, 0.3)).toBe(0)
     expect(coinShortfall(652.5, 600.1)).toBe(52.4)
     expect(coinShortfall(435, 500)).toBe(0)
+    expect(coinShortfall(29, -0.125)).toBe(29.2)
+    expect(coinShortfall(29, -0.1)).toBe(29.1)
   })
 
   it('clamps requested quantities to the remaining inventory capacity', () => {
@@ -32,6 +34,7 @@ describe('game cart inventory limits', () => {
     expect(clampCartCount(item(5), inventory(3), 1 + 10)).toBe(2)
     expect(clampCartCount(item(1), inventory(0), 2)).toBe(1)
     expect(clampCartCount(item(5), inventory(5), 1)).toBe(0)
+    expect(clampCartCount(item(1), inventory(2), 1)).toBe(0)
   })
 
   it('reconciles an open cart when inventory changes', () => {

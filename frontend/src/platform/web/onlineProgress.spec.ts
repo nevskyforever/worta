@@ -10,6 +10,89 @@ import type { ProgressEvent } from '@/cloud/progressCodec'
 import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import { OnlineProgress } from './onlineProgress'
 
+it('waits for a verified Desktop select across progress histories, then appends to the selected total', async () => {
+  const first = structuredClone(facts.examples[0]!.event) as ProgressEvent
+  const h = first.header
+  const metadata = structuredClone(projects[0]!.event) as ProjectMetadataEvent
+  Object.assign(metadata.header, {account_id:h.account_id, project_id:h.project_id, bootstrap_id:h.bootstrap_id, event_id:h.metadata_event_id})
+  metadata.metadata!.unit = 'symbols'
+  function branch(delta: number): ProgressEvent {
+    return {...first, base_total:null, migration:null, selected_event_id:h.event_id,
+      header:{...h, event_id:crypto.randomUUID(), revision:2, generation:2, parents:[h.event_id], operation:'append'},
+      entries:[{...first.entries[0]!, entry_id:crypto.randomUUID(), new_total:(120 + delta).toFixed(6), delta:delta.toFixed(6)}]}
+  }
+  const winner = branch(30)
+  const sibling = branch(10)
+  const select: ProgressEvent = {...winner, entries:[], selected_event_id:winner.header.event_id,
+    header:{...h, operation:'select', generation:3, revision:3, event_id:crypto.randomUUID(),
+      parents:[winner.header.event_id, sibling.header.event_id].sort()}}
+  const next = branch(10)
+  Object.assign(next.header, {parents:[select.header.event_id], revision:4, generation:4})
+  next.selected_event_id = select.header.event_id
+  next.entries[0]!.new_total = '160.000000'
+  const view = new OnlineProgress()
+  const prepare = (value: ProgressEvent, seq: number) => view.prepare(value, {
+    ...value.header, operation:'event', deleted_at:null, server_sequence:seq + 1, entity_type:'progress',
+  }, metadata)
+  const events = [first, winner, sibling, select, next].map(prepare)
+  await events[0]!()
+  await events[1]!()
+  expect(() => prepare(select, 2)()).toThrow()
+  await events[2]!()
+  expect(() => view.view(h.project_id)).toThrow()
+  expect(() => prepare({...select, header:{...select.header, generation:4, revision:4}}, 3)()).toThrow()
+  expect(() => prepare({...select, selected_event_id:h.event_id}, 3)()).toThrow()
+  await events[3]!()
+  expect(view.view(h.project_id).progressHeads).toEqual([select])
+  await events[4]!()
+  const result = view.view(h.project_id)
+  expect(result.progressHeads).toEqual([next])
+  expect(result.progress[0]!.entries.map(entry => entry.new_total)).toEqual(['120.000000','150.000000','160.000000'])
+  const forged = branch(20)
+  forged.entries[0]!.new_total = '999.000000'
+  const invalid = new OnlineProgress()
+  const bad = [first,winner,forged].map((value, i) => invalid.prepare(value,
+    {...value.header, operation:'event', deleted_at:null, server_sequence:i + 1, entity_type:'progress'}, metadata))
+  await bad[0]!()
+  await bad[1]!()
+  expect(() => bad[2]!()).toThrow('progress_base_inconsistent')
+})
+
+it('projects only the selected stage or project history and rejects a missing second parent', async () => {
+  const view = new OnlineProgress()
+  const first = structuredClone(games.examples[0]!.event) as ProjectGameEvent
+  const h = first.header
+  if (first.action.kind !== 'genesis') throw Error('fixture')
+  const metadata = structuredClone(projects[0]!.event) as ProjectMetadataEvent
+  Object.assign(metadata.header, {account_id:h.account_id, project_id:h.project_id, bootstrap_id:h.bootstrap_id, event_id:h.metadata_event_id})
+  const append = (value: ProjectGameEvent, sequence: number) => view.append(value, {
+    ...value.header, operation:'event', deleted_at:null, server_sequence:sequence, entity_type:'project_game',
+  }, metadata)
+  const sibling = (claimed: boolean, at: string): ProjectGameEvent => {
+    if (first.action.kind !== 'genesis') throw Error('fixture')
+    const id = crypto.randomUUID()
+    return {version:1, header:{...h, event_id:id, entity_id:'game:project:'+id, parents:[h.event_id], revision:2, updated_at:at},
+      action:{kind:'adopt_local', base:first.action.base, completion_claimed:claimed}}
+  }
+  const fresh = sibling(true, '2026-03-01T10:00:00.000000Z')
+  const stale = sibling(false, '2026-02-01T10:00:00.000000Z')
+  const id = crypto.randomUUID()
+  const decision: ProjectGameEvent = {version:1, header:{...h, event_id:id, entity_id:'game:project:'+id, rule:'native-game-v1',
+    parents:[fresh.header.event_id, stale.header.event_id].sort(), revision:3},
+    action:{kind:'resolution', selected_event_id:fresh.header.event_id}}
+  await append(first, 1)
+  await append(fresh, 2)
+  await expect(append(decision, 3)).rejects.toThrow()
+  await append(stale, 3)
+  expect(view.view(h.project_id).games).toMatchObject([{resolutionPending:true, history:[fresh], state:{completion_claimed:true}}])
+  await append(decision, 4)
+  const selected = view.view(h.project_id).games[0]!
+  expect(selected.resolutionPending).toBeUndefined()
+  expect(selected.history).toEqual([fresh, decision])
+  expect(selected.state.completion_claimed).toBe(true)
+  expect(view.actions.has(stale.header.event_id)).toBe(true)
+})
+
 it('requires a verified progress append for each writing action and rejects repeated rewards', async () => {
   const view = new OnlineProgress()
   const game = structuredClone(games.examples[0]!.event) as ProjectGameEvent

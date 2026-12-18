@@ -216,12 +216,15 @@ pub fn capture(db: &mut Connection, scope: &metadata::MetadataScope, now: &str) 
             |r| r.get(0),
         )
         .map_err(sql)?;
+    let account_active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_migrations WHERE account_id=?1 AND owner_key='account' AND lifecycle='active')", [a], |r|r.get(0)).map_err(sql)?;
     let base = if restricted {
         Err("game_developer_state_restricted".to_string())
+    } else if !account_active && source["gamer"]["coins"].as_f64().is_some_and(|v| v < 0.0) {
+        // A debt must originate in an authenticated merge, never in a legacy import.
+        Err("game_resource_limit".to_string())
     } else {
         game_projection::account_base(&source)
     };
-    let account_active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_migrations WHERE account_id=?1 AND owner_key='account' AND lifecycle='active')", [a], |r|r.get(0)).map_err(sql)?;
     let mut candidates = Vec::new();
     let mut events = Vec::new();
     if !account_active {
@@ -522,28 +525,25 @@ mod tests {
     }
     #[test]
     fn game_migration_unsupported_and_developer_sources_are_retained_without_publication() {
-        for dev in [false, true] {
+        for (invalid, expected) in [
+            (None, "game_developer_state_restricted"),
+            (Some(("unknown_extension", json!({"value":99}))), "game_legacy_extension_unsupported"),
+            (Some(("coins", json!(-0.1))), "game_resource_limit"),
+        ] {
             let (mut db, path, scope, mut source) = setup();
-            if dev {
-                game_sync::record_developer_override(&db, &source, NOW).unwrap();
-            } else {
-                source["gamer"]["unknown_extension"] = json!({"value":99});
+            if let Some((field, value)) = invalid {
+                source["gamer"][field] = value;
                 db.execute(
                     "UPDATE game_state SET payload_json=?1",
                     [canonical(&source)],
                 )
                 .unwrap();
+            } else {
+                game_sync::record_developer_override(&db, &source, NOW).unwrap();
             }
             capture(&mut db, &scope, NOW).unwrap();
             let(code,retained):(String,String)=db.query_row("SELECT m.blocker,c.source_json FROM cloud_game_migrations m JOIN cloud_game_candidates c USING(candidate_id)",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
-            assert_eq!(
-                code,
-                if dev {
-                    "game_developer_state_restricted"
-                } else {
-                    "game_legacy_extension_unsupported"
-                }
-            );
+            assert_eq!(code, expected);
             assert_eq!(retained, canonical(&source));
             assert_eq!(
                 db.query_row("SELECT count(*) FROM cloud_game_events", [], |r| r

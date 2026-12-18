@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    CheckReader,
     View,
     Begin {
         now: String,
@@ -234,7 +235,7 @@ fn stored_event(db: &Connection, account: &str, id: &str) -> Result<Value, Strin
         .map_err(sql)?;
     crate::game_codec::unframe(&frame, frame.get(9) == Some(&12))
 }
-fn current_local(db: &Connection, account: &str, key: &str) -> Result<Value, String> {
+pub(crate) fn current_local(db: &Connection, account: &str, key: &str) -> Result<Value, String> {
     let raw: Option<String> = db
         .query_row(
             "SELECT snapshot_json FROM cloud_game_projection WHERE account_id=?1 AND owner_key=?2",
@@ -345,14 +346,22 @@ pub fn ordinary(
 ) -> Result<Value, String> {
     assert_scope(db, scope)?;
     match request {
+        // assert_scope checked both the current binding and native Game ownership.
+        // This is a reader capability probe, not migration consent or a writer gate.
+        Request::CheckReader => Ok(Value::Bool(true)),
         Request::View => view(db, scope),
         Request::Begin { now } => {
             game_migration::capture(db, scope, &now)?;
             view(db, scope)
         }
         Request::Reconcile { now } => {
-            game_sync::reconcile_genesis(db,scope,&now)?;
-            Ok(Value::Null)
+            let decision = game_sync::reconcile_latest(db, scope, &now)?;
+            let pending = crate::sync_work::game_conflicts(db, &scope.account_id).map_err(sql)?;
+            let mut result = json!({"queued":decision.queued,"pending":pending});
+            if decision.archived != 0 {
+                result["archived"] = json!(decision.archived);
+            }
+            Ok(result)
         }
         Request::Pending { sealed } => Ok(json!(game_transport::pending(db, scope, sealed)?)),
         Request::Seal {
@@ -426,6 +435,43 @@ mod tests {
             canonical_user_id: USER.into(),
             device_id: DEVICE.into(),
         }
+    }
+    #[test]
+    fn game_reader_checks_binding_and_owner_without_reading_history() {
+        // Only the two scope queries can succeed. No projections, tips or events.
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE cloud_sync_state(account_id TEXT,device_id TEXT);
+             CREATE TABLE cloud_account_bindings(local_account_id TEXT,canonical_user_id TEXT);
+             CREATE TABLE storage_ownership(subsystem TEXT,owner TEXT);
+             INSERT INTO storage_ownership VALUES('game','pickle');",
+        )
+        .unwrap();
+        db.execute("INSERT INTO cloud_sync_state VALUES('test',?1)", [DEVICE])
+            .unwrap();
+        db.execute("INSERT INTO cloud_account_bindings VALUES('test',?1)", [USER])
+            .unwrap();
+        assert_eq!(
+            ordinary(&mut db, &scope(), Request::CheckReader).unwrap_err(),
+            "game_codec_not_activated"
+        );
+        db.execute("UPDATE storage_ownership SET owner='sqlite'", []).unwrap();
+        let changes = db.total_changes();
+        let probe = serde_json::from_value(json!({"action":"check_reader"})).unwrap();
+        assert_eq!(ordinary(&mut db, &scope(), probe).unwrap(), json!(true));
+        let mut other = scope();
+        other.device_id = USER.into();
+        assert_eq!(
+            ordinary(&mut db, &other, Request::CheckReader).unwrap_err(),
+            "game_scope_mismatch"
+        );
+        let mut other = scope();
+        other.canonical_user_id = DEVICE.into();
+        assert_eq!(
+            ordinary(&mut db, &other, Request::CheckReader).unwrap_err(),
+            "game_scope_mismatch"
+        );
+        assert_eq!(db.total_changes(), changes);
     }
     #[test]
     fn game_reader_rotation_survives_restart_and_does_not_manufacture_ack() {

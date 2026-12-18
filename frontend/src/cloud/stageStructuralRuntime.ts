@@ -50,6 +50,13 @@ export class StageStructuralRuntime extends ProjectMetadataMigrationRuntime {
     const { scope, context } = await this.scope(accountId, deviceId)
     const id = await this.structural.decide(scope, projectId, decision, now()); this.assertCurrent(context); return id
   }
+  async reconcileStructure(accountId: string, deviceId: string): Promise<{ queued: number; pending: boolean }> {
+    await this.requireMode3(accountId, deviceId)
+    const { scope, context } = await this.scope(accountId, deviceId)
+    const result = await this.structural.reconcile(scope)
+    this.assertCurrent(context)
+    return result
+  }
   override async sealOnce(accountId: string, deviceId: string): Promise<number> {
     await this.requireMode3(accountId, deviceId)
     const { scope, context } = await this.scope(accountId, deviceId)

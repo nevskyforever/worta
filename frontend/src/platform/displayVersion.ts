@@ -4,6 +4,7 @@ export function displayVersion(version?: string, notes?: string): string {
     if (notes !== undefined) {
       return /^Обновление (\d+\.\d+ beta \d+)\r?$/m.exec(notes.split('\n', 1)[0] ?? '')?.[1] ?? version
     }
+    if (version === '6.0.6') return '6.0 beta 6'
     if (version === '6.0.5') return '6.0 beta 5'
     if (version === '6.0.4') return '6.0 beta 4'
     if (version === '6.0.3') return '6.0 beta 3'

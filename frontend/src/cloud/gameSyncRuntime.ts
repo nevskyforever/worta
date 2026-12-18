@@ -25,8 +25,8 @@ export class GameSyncError extends Error {constructor(readonly code:string){supe
 /** Both cryptographic readers are one capability. Background work never captures
  * legacy Game data; only beginGame is consent to publication. */
 export class GameSyncRuntime extends ProgressSyncRuntime {
-  async gameReaderAvailable(account:string,device:string):Promise<boolean>{
-    try{await this.viewGame(account,device);return true}
+  async tryDeclareGameSupport(account:string,device:string):Promise<boolean>{
+    try{await this.declareGameSupport(account,device);return true}
     catch(error){if(error==='game_codec_not_activated'||error instanceof Error&&error.message==='game_codec_not_activated')return false;throw error}
   }
   async viewGame(account:string,device:string):Promise<GameAuthorityView>{
@@ -34,8 +34,11 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
     const value=await native<GameAuthorityView>(scope,{action:'view'});this.assertCurrent(context);return value
   }
   async declareGameSupport(account:string,device:string):Promise<void>{
-    // A client with legacy Python ownership cannot advertise this native reader.
-    await this.viewGame(account,device)
+    // Verify native ownership on every declaration without replaying the UI's history.
+    const current=await this.scope(account,device)
+    const active=await native<boolean>(current.scope,{action:'check_reader'})
+    this.assertCurrent(current.context)
+    if(active!==true)throw new GameSyncError('game_scope_mismatch')
     await this.declareSupport(account,device)
     const {context}=await this.scope(account,device)
     await this.auth.authorized(t=>encryptedSyncV3Api.gameReaderCapabilities(t,device));this.assertCurrent(context)
@@ -64,9 +67,14 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
     const {scope,context}=await this.gameGate(account,device)
     await native(scope,{action:'compensate',...decision,now:now()});this.assertCurrent(context)
   }
+  async reconcileGame(account:string,device:string):Promise<{queued:number;pending:boolean;archived?:number}>{
+    const {scope,context}=await this.gameGate(account,device)
+    const result=await native<{queued:number;pending:boolean;archived?:number}>(scope,{action:'reconcile',now:now()})
+    this.assertCurrent(context)
+    return result
+  }
   async sealGame(account:string,device:string):Promise<number>{
     const {scope,context}=await this.gameGate(account,device)
-    await native(scope,{action:'reconcile',now:now()});this.assertCurrent(context)
     const rows=await native<Pending[]>(scope,{action:'pending',sealed:false});this.assertCurrent(context)
     for(const row of rows){
       const original=Uint8Array.from(row.frame);let frame:Uint8Array=original
@@ -97,7 +105,7 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
       if(h.account_id!==context.userId||h.device_id!==device||!row.nonce||!row.ciphertext)throw new GameSyncError('game_scope_mismatch')
       // Recheck the paired gate before EACH request, including its account half.
       await this.gameGate(account,device);this.assertCurrent(context)
-      const version = row.event.version === 19 || row.event.version === 18 || row.event.version === 17 || row.event.version === 16 || row.event.version === 15 || row.event.version === 14 || row.event.version === 13 || row.event.version === 12 || row.event.version === 11 || row.event.version === 10 || row.event.version === 9 || row.event.version === 8 || row.event.version === 7 || row.event.version === 6 || row.event.version === 5 || row.event.version === 4 || row.event.version === 3 ? row.event.version : undefined
+      const version = row.event.version === 21 || row.event.version === 20 || row.event.version === 19 || row.event.version === 18 || row.event.version === 17 || row.event.version === 16 || row.event.version === 15 || row.event.version === 14 || row.event.version === 13 || row.event.version === 12 || row.event.version === 11 || row.event.version === 10 || row.event.version === 9 || row.event.version === 8 || row.event.version === 7 || row.event.version === 6 || row.event.version === 5 || row.event.version === 4 || row.event.version === 3 ? row.event.version : undefined
       if (version) {
         const gate = await this.auth.authorized(t => encryptedSyncV3Api.gameReaderGate(t, version))
         this.assertCurrent(context)

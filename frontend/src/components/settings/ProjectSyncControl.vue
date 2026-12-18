@@ -43,6 +43,8 @@ async function change(confirm = false) {
   try {
     if (web) await web.setEnabled(id, !checked.value)
     else if (desktop) {
+      const account = desktop.username
+      const connecting = project.value?.status === 'paused' || (project.value?.status === 'local_only' && confirm)
       switch (project.value?.status) {
         case 'import_available': emit('import', id); break
         case 'initial_sync_completed': await desktop.pauseProject(id); break
@@ -54,6 +56,11 @@ async function change(confirm = false) {
           } else if (await desktop.prepareProjectConnection(id) && props.projectId === id) confirmId.value = id
           break
       }
+      // Registration only bootstraps notes. Capture the other owners after
+      // explicit consent, and include edits made while a project was paused.
+      if (connecting && account === desktop.username && desktop.canRunCycle
+        && desktop.projects.some(p => p.projectId === id && p.status === 'initial_sync_completed'))
+        await desktop.syncAll()
     }
   } catch {
     if (props.projectId === id) failed.value = true
@@ -77,7 +84,7 @@ async function change(confirm = false) {
     <p v-if="!checkbox && (checked || project?.status === 'paused' || web)">{{ t('Пауза действует только на выбранный проект. Остальные подключённые проекты продолжают синхронизироваться.') }}</p>
     <p v-if="!checkbox && project?.reason">{{ t(project.reason) }}</p>
     <div v-if="confirmId" class="connect">
-      <p>{{ t('Будут подготовлены и отправлены только поддерживаемые заметки этого проекта. Остальные локальные проекты не затрагиваются.') }}</p>
+      <p>{{ t('После подключения worta отправит в облако данные проекта, включая тексты, заметки и прогресс. Остальные локальные проекты останутся на компьютере.') }}</p>
       <button type="button" class="nf-button" :disabled="pending || desktop?.busy || !!desktop?.registryRequests || !!full" @click="change(true)">{{ t('Подтвердить первоначальное подключение') }}</button>
       <button type="button" class="nf-button nf-button--secondary" @click="confirmId = ''">{{ t('Отмена') }}</button>
     </div>

@@ -5,7 +5,8 @@ import { applyAward } from './gameAwards'
 import { canonical } from './projectMetadataCodec'
 import { progressMicros } from './progressCodec'
 import { perfumeBonus, perfumePrices, writingPerfumes } from './perfumes'
-import { validateGameEvent, type GameEvent, type ProjectGameEvent, type AccountGameBase, type StreakBase, type GameReward } from './gameCodec'
+import { changeGameAmount, formatGameMicros } from './gameBalance'
+import { validateAccountProjection, validateGameEvent, type GameEvent, type ProjectGameEvent, type AccountGameBase, type StreakBase, type GameReward } from './gameCodec'
 export interface ProjectGameState { streak: StreakBase; completion_claimed: boolean }
 export type GameState = ProjectGameState | AccountGameBase
 function fail():never { throw new Error('game_invalid_rule') }
@@ -161,9 +162,8 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(e.version===1){
       if(!source||source.header.scope!=='project'||source.action.kind!=='writing')fail()
       const reward=a.reward
-      const change=(key:'coins'|'experience',delta:bigint)=>{const n=progressMicros(account[key])+delta;if(n<0n||n>1000000000000000000n)fail();account[key]=`${n/1000000n}.${(n%1000000n).toString().padStart(6,'0')}`}
-      change('coins',progressMicros(reward.coins))
-      change('experience',progressMicros(reward.experience))
+      changeGameAmount(account, 'coins',progressMicros(reward.coins))
+      changeGameAmount(account, 'experience',progressMicros(reward.experience))
       return account
     }
     if(e.version!==2)fail()
@@ -255,7 +255,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
       account.inspiration = decimal(amount(account.inspiration)-25)
     } else {
       if (!sessions.active) fail()
-      const {started_at, ...row} = sessions.active
+      const row = sessions.active
       sessions.active=null
       if (a.kind==='session_finish') {
         const ratio=amount(row.progress)/row.target_symbols
@@ -284,13 +284,17 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
         if (successful) {
           sessions.spark=false
           if (equipment) equipment.ink=0
-          account.coins=decimal(amount(account.coins)+amount(coins))
-          account.experience=decimal(amount(account.experience)+amount(exp))
+          changeGameAmount(account, 'coins', progressMicros(coins))
+          changeGameAmount(account, 'experience', progressMicros(exp))
           account.inspiration=decimal(Math.min(100,amount(account.inspiration)+10))
           applyLevels(account)
         }
         if (equipment && !Object.values(equipment).some(Boolean)) delete account.equipment
-        sessions.history.push({...row,finished_at:a.at,grade,successful,coins,exp})
+        sessions.history.push({
+          mode: row.mode, intention: row.intention, duration_minutes: row.duration_minutes,
+          target_symbols: row.target_symbols, progress: row.progress,
+          finished_at: a.at, grade, successful, coins, exp,
+        })
         sessions.history=sessions.history.slice(-20)
       }
     }
@@ -370,27 +374,38 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     if(position>=0)account.inventory.splice(position,1)
     if(a.after_count!==0)account.inventory.push({category:a.category,item_id:a.item_id,count:a.after_count})
     account.inventory.sort((left,right)=>{const a=`${left.category}\0${left.item_id}`,b=`${right.category}\0${right.item_id}`;return a<b?-1:a>b?1:0})
-    const coins=progressMicros(account.coins)+delta
-    if(coins<0n||coins>1000000000000000000n)fail()
-    account.coins=`${coins/1000000n}.${(coins%1000000n).toString().padStart(6,'0')}`
-    // Native revalidates every changed account snapshot as a typed genesis.
-    validateGameEvent({...e,version:account.legacy?.savings?.closed ? 19 : account.legacy ? 18 : account.item_effects ? 16 : account.equipment ? 15 : account.ideas ? 14 : account.daily ? 13 : account.specialty ? 12 : account.sessions ? 11 : account.weekly ? 10 : account.bank ? 9 : account.active_quests ? 8 : account.awards ? 7 : account.cabinet ? 5 : 1,header:{...e.header,parents:[],revision:1,rule:'legacy-game-v1'},action:{kind:'genesis',base:account}})
+    changeGameAmount(account, 'coins', delta)
+    validateAccountProjection(account)
     return account
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id
     ||source.header.event_id!==a.project_action_id||source.header.project_id!==a.project_id||source.header.rule!==e.header.rule
     ||!('reward' in source.action)||canonical(source.action.reward)!==canonical(a.reward))fail()
   verifyProjectReward(source)
-  const account=state as AccountGameBase, reward=(a as {reward:GameReward}).reward
-  const change=(key:'coins'|'experience',delta:bigint)=>{const n=progressMicros(account[key])+delta;if(n<0n||n>1000000000000000000n)fail();account[key]=`${n/1000000n}.${(n%1000000n).toString().padStart(6,'0')}`}
+  const account=state as AccountGameBase
   if(source.action.kind==='writing'){
     const expected = writingCoefficients(account)
     if (source.action.inspiration !== account.inspiration || source.action.writing_bonus !== account.writing_bonus
       || source.action.coin_coefficient !== expected.coin_coefficient
       || source.action.experience_coefficient !== expected.experience_coefficient) fail()
-    account.coins=decimal(tenth(amount(account.coins)+amount(reward.coins)))
+  }
+  return applyVerifiedReward(account, source)
+}
+
+// The original transition already checked the source and writing coefficients
+// against its own parent. Reuse its exact reward, advancing goals only once.
+export function applyVerifiedReward(account: AccountGameBase, source: ProjectGameEvent) {
+  if (source.action.kind !== 'writing' && source.action.kind !== 'completion') fail()
+  const reward = source.action.reward
+  if(source.action.kind==='writing'){
+    const balance = amount(account.coins) + amount(reward.coins)
+    // Native rounds the resulting balance upward to a tenth. BigInt division
+    // truncates toward zero, which gives the ceiling for a negative result.
+    account.coins = balance < 0
+      ? formatGameMicros((progressMicros(account.coins) + progressMicros(reward.coins)) / 100_000n * 100_000n)
+      : decimal(tenth(balance))
     account.writing_bonus='0.000000'
-    if(e.header.rule==='native-game-v1'){
+    if(source.header.rule==='native-game-v1'){
       const active=account.sessions?.active
       if (active) active.progress=decimal(amount(active.progress)+amount(source.action.fact.delta))
       const daily=account.daily?.current
@@ -399,8 +414,8 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
         daily.progress=decimal(Number(progress)/1e6)
         if (progress>=BigInt(daily.target)*1_000_000n) {
           daily.completed=true
-          change('coins',100_000_000n)
-          change('experience',300_000_000n)
+          changeGameAmount(account, 'coins',100_000_000n)
+          changeGameAmount(account, 'experience',300_000_000n)
           account.inspiration=decimal(Math.min(100,amount(account.inspiration)+10))
         }
       }
@@ -410,8 +425,8 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
         weekly.progress = decimal(Number(progress) / 1e6)
         if (progress >= 10_000_000_000n) {
           weekly.completed = true
-          change('coins', 500_000_000n)
-          change('experience', 1_500_000_000n)
+          changeGameAmount(account, 'coins', 500_000_000n)
+          changeGameAmount(account, 'experience', 1_500_000_000n)
           account.inspiration = decimal(Math.min(100, amount(account.inspiration) + 20))
         }
       }
@@ -419,26 +434,21 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
       if(n>=3&&account.creative_event_pending==='absent'){account.productive_actions=0;account.creative_event_pending='unexpected_idea'}else account.productive_actions=n
     }
   }else if(source.action.kind==='completion'){
-    change('coins',progressMicros(reward.coins))
+    changeGameAmount(account, 'coins',progressMicros(reward.coins))
     const claim=source.header.stage_id===null?`project:${source.header.project_id}`:`stage:${source.header.project_id}:${source.header.stage_id}`
     if(account.completion_claims.includes(claim))fail()
     account.completion_claims.push(claim);account.completion_claims.sort()
   }else fail()
-  if(e.header.rule==='python-game-v1'){change('experience',progressMicros(reward.experience));return account}
-  if(e.header.rule!=='native-game-v1')fail()
-  change('experience',progressMicros(decimal(tenth(amount(reward.experience)))))
+  if(source.header.rule==='python-game-v1'){changeGameAmount(account, 'experience',progressMicros(reward.experience));return account}
+  if(source.header.rule!=='native-game-v1')fail()
+  changeGameAmount(account, 'experience',progressMicros(decimal(tenth(amount(reward.experience)))))
   return applyLevels(account)
 }
-function applyLevels(account: AccountGameBase) {
-  const change=(key:'coins'|'experience',delta:bigint)=>{
-    const value=progressMicros(account[key])+delta
-    if(value<0n || value>1000000000000000000n) fail()
-    account[key]=value/1000000n+'.'+String(value%1000000n).padStart(6,'0')
-  }
+export function applyLevels(account: AccountGameBase) {
   while(account.level<99&&progressMicros(account.experience)>=BigInt(8000*account.level*account.level)*1000000n){
     const level=account.level
-    change('experience',-BigInt(8000*level*level)*1000000n)
-    change('coins',BigInt(level*250*(100+(level-1)*15))*10000n)
+    changeGameAmount(account, 'experience',-BigInt(8000*level*level)*1000000n)
+    changeGameAmount(account, 'coins',BigInt(level*250*(100+(level-1)*15))*10000n)
     account.level++;account.available_skill_points+=2
     account.max_health=decimal(100+Math.floor(level/5)*10);account.health=account.max_health
   }

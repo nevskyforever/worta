@@ -4,7 +4,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {GameSyncRuntime} from './gameSyncRuntime'
 import {frameGameEvent,type GameEvent} from './gameCodec'
 import fixture from './__fixtures__/gameCodecV1.json'
-import {NormalUserAuthRuntime} from '@/auth/userAuth'
+import {NormalUserAuthRuntime,StaleAuthContextError} from '@/auth/userAuth'
 import {encryptedSyncV2Api} from '@/api/encryptedSyncV2'
 import {encryptedSyncV3Api} from '@/api/encryptedSyncV3'
 import {syncApi} from '@/api/sync'
@@ -24,22 +24,55 @@ async function setup(){
   vi.spyOn(encryptedSyncV2Api,'capabilities').mockResolvedValue({supported_transport_version:2,writer_transport_version:3,cutover_epoch:2} as never)
   for(const method of ['noteReaderCapabilities','mapReaderCapabilities','documentReaderCapabilities','progressReaderCapabilities','gameReaderCapabilities'] as const)vi.spyOn(encryptedSyncV3Api,method).mockResolvedValue(undefined)
   const gate=vi.spyOn(encryptedSyncV3Api,'gameReaderGate').mockResolvedValue({ready:true,missing_devices:0})
-  return {runtime,gate}
+  return {runtime,gate,auth}
 }
 beforeEach(()=>{vi.restoreAllMocks();vi.mocked(invoke).mockReset()})
 describe('paired Game production runtime',()=>{
   it('declares both readers without capture and blocks publication for a third device',async()=>{
-    const {runtime,gate}=await setup();vi.mocked(invoke).mockResolvedValue({owners:[]})
-    await runtime.declareGameSupport('a',DEVICE)
+    const {runtime,gate}=await setup()
+    vi.mocked(invoke).mockImplementation(async(_cmd,args)=>
+      (args as {request:{action:string}}).request.action==='check_reader'?true:{owners:[]})
+    expect(await runtime.tryDeclareGameSupport('a',DEVICE)).toBe(true)
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('game_sync_command',{
+      scope:{account_id:'a',canonical_user_id:USER,device_id:DEVICE},request:{action:'check_reader'},
+    })
+    for (const register of [syncApi.registerDevice, encryptedSyncV3Api.noteReaderCapabilities,
+      encryptedSyncV3Api.mapReaderCapabilities, encryptedSyncV3Api.documentReaderCapabilities,
+      encryptedSyncV3Api.progressReaderCapabilities, encryptedSyncV3Api.gameReaderCapabilities]) {
+      expect(register).toHaveBeenCalledOnce()
+    }
     expect(encryptedSyncV3Api.gameReaderCapabilities).toHaveBeenCalledWith('token',DEVICE)
-    expect(vi.mocked(invoke).mock.calls.every(c=>(c[1] as {request:{action:string}}).request.action==='view')).toBe(true)
     gate.mockResolvedValue({ready:false,missing_devices:1})
     await expect(runtime.beginGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
+    await expect(runtime.reconcileGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
+    expect(invoke).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(invoke).mock.calls.every(c=>(c[1] as {request:{action:string}}).request.action==='check_reader')).toBe(true)
     await expect(runtime.sealGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
     await expect(runtime.uploadGame('a',DEVICE)).rejects.toThrow('game_readers_not_ready')
     expect(vi.mocked(invoke).mock.calls.some(c=>(c[1] as {request:{action:string}}).request.action==='begin')).toBe(false)
     gate.mockResolvedValue({ready:true,missing_devices:0});await runtime.beginGame('a',DEVICE)
     expect(invoke).toHaveBeenCalledWith('game_sync_command',expect.objectContaining({request:expect.objectContaining({action:'begin'})}))
+  })
+  it.each([false,null,{owners:[]}])('requires explicit native reader confirmation for %j',async response=>{
+    const {runtime}=await setup();vi.mocked(invoke).mockResolvedValue(response)
+    await expect(runtime.tryDeclareGameSupport('a',DEVICE)).rejects.toThrow('game_scope_mismatch')
+    expect(syncApi.registerDevice).not.toHaveBeenCalled()
+    expect(encryptedSyncV3Api.gameReaderCapabilities).not.toHaveBeenCalled()
+  })
+  it('rejects a reader confirmation after logout',async()=>{
+    const {runtime,auth}=await setup()
+    vi.mocked(invoke).mockImplementationOnce(async()=>{await auth.logout();return true})
+    await expect(runtime.tryDeclareGameSupport('a',DEVICE)).rejects.toBeInstanceOf(StaleAuthContextError)
+    expect(syncApi.registerDevice).not.toHaveBeenCalled()
+    expect(encryptedSyncV3Api.gameReaderCapabilities).not.toHaveBeenCalled()
+  })
+  it('only queues a decision through the gated native reconciler', async () => {
+    const {runtime}=await setup()
+    vi.mocked(invoke).mockResolvedValue({queued:1,pending:true})
+    expect(await runtime.reconcileGame('a',DEVICE)).toEqual({queued:1,pending:true})
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('game_sync_command',expect.objectContaining({
+      request: {action:'reconcile',now:expect.any(String)},
+    }))
   })
   it.each(['project','account'] as const)('seals %s with its production crypto domain and retries exact bytes',async scope=>{
     const {runtime}=await setup();const event=genesis(scope),frame=[...frameGameEvent(event)],h=event.header
@@ -57,10 +90,10 @@ describe('paired Game production runtime',()=>{
     expect(push.mock.calls[0]![2][0]!.object.crypto_version).toBe(scope==='project'?1:2)
     expect(invoke).toHaveBeenCalledWith('game_sync_command',expect.objectContaining({request:expect.objectContaining({action:'receipt',server_sequence:5,duplicate:true})}))
   })
-  it.each([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])('checks reader support before uploading sealed v%i actions and requesting a receipt', async version => {
+  it.each([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21])('checks reader support before uploading sealed v%i actions and requesting a receipt', async version => {
     const {runtime, gate} = await setup()
     const base = genesis('account')
-    const event = {...base, version, action: version === 19 ? {kind:'bank',operation:'process',tenths:0,days:0,flag:false,at:'2026-12-13T00:00:00Z'} : version === 18 ? base.action : version === 17 ? {kind:'inventory',operation:'use',category:'Предметы',item_id:'Жетон новой цели',count:1,before_count:1,after_count:0,coins_delta:'0.000000',unit_price:'0.000000'} : version === 16 ? {kind:'inventory',operation:'use',category:'Зелья',item_id:'Часовое зелье познания',result:'2026-12-13T10:00:00Z',before_count:1,after_count:0,count:1,unit_price:'0.000000',coins_delta:'0.000000'} : version === 15 ? {kind:'inventory',operation:'use',category:'Предметы',item_id:'Нить ритуала',before_count:1,after_count:0,count:1,unit_price:'0.000000',coins_delta:'0.000000'} : version === 14 ? {kind:'creative',choice:'safe',success:true,resolved_at:'2026-12-13T10:00:00Z'} : version === 13 ? {kind:'daily',id:'symbols:normal'} : version === 12 ? {kind:'specialization',activate:true,id:'editor',at:'2026-12-13T10:00:00Z'} : version === 11 ? {kind:'session_cancel'} : version === 10 ? {kind:'weekly',key:'symbols',week_start:'2026-12-07'} : version === 9
+    const event = {...base, version, action: version >= 20 ? {kind:'merge',selected_event_id:base.header.event_id} : version === 19 ? {kind:'bank',operation:'process',tenths:0,days:0,flag:false,at:'2026-12-13T00:00:00Z'} : version === 18 ? base.action : version === 17 ? {kind:'inventory',operation:'use',category:'Предметы',item_id:'Жетон новой цели',count:1,before_count:1,after_count:0,coins_delta:'0.000000',unit_price:'0.000000'} : version === 16 ? {kind:'inventory',operation:'use',category:'Зелья',item_id:'Часовое зелье познания',result:'2026-12-13T10:00:00Z',before_count:1,after_count:0,count:1,unit_price:'0.000000',coins_delta:'0.000000'} : version === 15 ? {kind:'inventory',operation:'use',category:'Предметы',item_id:'Нить ритуала',before_count:1,after_count:0,count:1,unit_price:'0.000000',coins_delta:'0.000000'} : version === 14 ? {kind:'creative',choice:'safe',success:true,resolved_at:'2026-12-13T10:00:00Z'} : version === 13 ? {kind:'daily',id:'symbols:normal'} : version === 12 ? {kind:'specialization',activate:true,id:'editor',at:'2026-12-13T10:00:00Z'} : version === 11 ? {kind:'session_cancel'} : version === 10 ? {kind:'weekly',key:'symbols',week_start:'2026-12-07'} : version === 9
       ? {kind:'bank',operation:'repay',tenths:0,days:0,flag:false,at:'2026-12-13T00:00:00Z'}
       : version === 8
       ? {kind:'quest',id:'reach_level_2',start:false,started_at:null}
@@ -105,7 +138,7 @@ describe('paired Game production runtime',()=>{
   })
   it('does not advertise a reader when Game is still owned by the legacy store',async()=>{
     const {runtime}=await setup();vi.mocked(invoke).mockRejectedValue('game_codec_not_activated')
-    expect(await runtime.gameReaderAvailable('a',DEVICE)).toBe(false)
+    expect(await runtime.tryDeclareGameSupport('a',DEVICE)).toBe(false)
     await expect(runtime.declareGameSupport('a',DEVICE)).rejects.toBe('game_codec_not_activated')
     expect(encryptedSyncV3Api.gameReaderCapabilities).not.toHaveBeenCalled()
   })

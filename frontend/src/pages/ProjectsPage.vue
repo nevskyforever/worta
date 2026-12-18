@@ -27,12 +27,14 @@ import { projectsApi } from '@/api/projects'
 import { apiErrorMessage } from '@/api/client'
 import { integrationsApi } from '@/api/integrations'
 import { settingsApi } from '@/api/settings'
+import { safeError } from '@/diagnostics/events'
+import { diagnostics } from '@/diagnostics/service'
 import { useLocaleStore } from '@/stores/locale'
 import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useNotificationsStore } from '@/stores/notifications'
 import { useProjectsStore } from '@/stores/projects'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
-import { syncBatchNotification, type SyncBatchNotification } from '@/utils/syncNotifications'
+import { syncBatchNotification } from '@/utils/syncNotifications'
 import { todayIsoDate, writingDayIsoDate } from '@/utils/projectPlanning'
 import type {
   GlobalStreakSummary,
@@ -99,9 +101,9 @@ const globalStreak = ref<GlobalStreakSummary | null>(null)
 const localSyncAvailable = ref(false)
 const cloud = useCloudSessionStore()
 const cloudConnected = computed(() => cloud.supported && cloud.authenticated && cloud.hasProvisionedKey)
-const syncAllRunning = computed(() =>
-  notifications.notifications.some(item => item.syncPhase && item.syncPhase !== 'finished') || (cloudConnected.value &&
-  (cloud.busy || cloud.syncingAll || cloud.status === 'syncing')))
+// A background transfer may already be running. A manual request attaches
+// to it through syncAll(), and gets its own visible progress immediately.
+const syncAllRunning = computed(() => !!notifications.activeSync || (cloudConnected.value && cloud.busy))
 const preferencesReady = ref(false)
 const createPlanningDate = ref(todayIsoDate())
 const cardVersions = ref<Record<string, number>>({})
@@ -109,6 +111,7 @@ const previousCardSignatures = new Map<string, string>()
 const pendingCardAnimations = new Set<string>()
 const projectDragMimeType = 'application/x-nfprogress-project-id'
 let projectViewActive = false
+let disposed = false
 let debounceTimer: ReturnType<typeof setTimeout> | undefined
 let preferencesController: AbortController | undefined
 let preferenceSaveChain: Promise<void> = Promise.resolve()
@@ -296,44 +299,49 @@ async function initializeWorkspace(): Promise<void> {
   }
 }
 
-async function synchronizeAll(): Promise<void> {
+async function synchronizeAll(projectId?: string): Promise<void> {
   if ((!localSyncAvailable.value && !cloudConnected.value) || syncAllRunning.value) return
   const notice = notifications.beginSync()
-  const messages: string[] = []
+  if (!notice) return
+  let message = t('Синхронизация завершена')
   let kind: 'success' | 'warning' | 'error' = 'success'
-  const includeCloud = cloudConnected.value
+  const includeCloud = !projectId && cloudConnected.value
+  const account = cloud.username
   try {
     // Capture file changes before publishing the connected projects.
     if (localSyncAvailable.value) {
       try {
-        const summary = await synchronizeSources()
-        messages.push(summary.message)
-        kind = summary.kind
-      } catch (error) {
+        const result = await synchronizeSources(projectId)
+        if (result.failed) {
+          kind = 'warning'
+          message = t('Не удалось синхронизировать источников: {count}.', { count: result.failed })
+        } else if (!includeCloud && result.checked) {
+          message = syncBatchNotification(result, t, locale.formatNumber, locale.formatUnit).message
+        }
+      } catch {
         kind = 'error'
-        messages.push(t(apiErrorMessage(error)))
+        message = t('Не удалось прочитать источник синхронизации.')
       }
     }
     if (includeCloud) {
-      if (cloud.status === 'key_locked') {
+      const connected = () => cloudConnected.value && account === cloud.username
+      if (connected() && cloud.status === 'key_locked') {
         if (kind === 'success') kind = 'warning'
-        messages.push(t('Введите пароль шифрования'))
-        await router.push({ name: 'settings' })
+        message = t('Введите пароль шифрования')
+        if (!disposed) await router.push({ name: 'settings' })
       } else {
         notice.syncPhase = 'cloud'
-        if (cloudConnected.value) await cloud.syncAll()
-        if (cloudConnected.value && cloud.status === 'completed' && !cloud.incompleteSync) {
-          const done = t('Обмен изменениями завершён')
-          messages.push(kind === 'success' ? done : [t('Синхронизация с облаком'), done].join(' · '))
+        if (connected()) await cloud.syncAll()
+        if (connected() && cloud.status === 'completed' && !cloud.incompleteSync) {
+          if (kind === 'success') message = t('Обмен изменениями завершён')
         } else {
-          const pending = cloud.status === 'remaining_work'
+          const pending = cloud.status === 'remaining_work' || cloud.status === 'blocked'
           if (kind !== 'error') kind = pending ? 'warning' : 'error'
-          const reason = cloud.errorMessage || (pending
-            ? 'Остались изменения для отправки или получения.' : 'Не удалось завершить действие')
-          messages.push([t(cloud.failedPhase || 'Синхронизация с облаком'), t(reason)].join(' · '))
+          message = t('Часть изменений ещё не синхронизирована.')
         }
       }
     }
+    if (disposed) return
     notice.syncPhase = 'refresh'
     await Promise.all([
       store.load(currentListQuery()),
@@ -342,20 +350,30 @@ async function synchronizeAll(): Promise<void> {
         : Promise.resolve(),
       streaksEnabled.value
         ? projectsApi.globalStreak().then((summary) => { globalStreak.value = summary }).catch(() => undefined)
-      : Promise.resolve(),
+        : Promise.resolve(),
     ])
   } catch (error) {
+    diagnostics.record('sync', 'sync_phase', 'failed', undefined, safeError(error), 'error')
     kind = 'error'
-    messages.push(t(apiErrorMessage(error)))
+    message = t('Не удалось завершить действие')
   } finally {
-    notice.message = messages.join('\n')
+    notice.message = message
     notice.kind = kind
     notice.syncPhase = 'finished'
   }
 }
 
-async function synchronizeSources(): Promise<SyncBatchNotification> {
-  const result = await integrationsApi.runAllSync()
+async function synchronizeSources(projectId?: string) {
+  const start = Date.now()
+  const correlation = diagnostics.record('documents', 'documents_sync', 'started')
+  const result = await (projectId ? integrationsApi.runProjectSyncs(projectId) : integrationsApi.runAllSync())
+    .catch(error => {
+      diagnostics.record('documents', 'documents_sync', 'failed', correlation, safeError(error), 'error')
+      throw error
+    })
+  diagnostics.record('documents', 'documents_sync', 'sync_result', correlation, {
+    count: result.checked, applied: result.changed, pending: result.failed, duration_ms: Date.now() - start,
+  }, result.failed ? 'warning' : 'info')
   const latestGame = [...result.items]
     .reverse()
     .find((item) => item.progress?.game)?.progress?.game
@@ -363,7 +381,7 @@ async function synchronizeSources(): Promise<SyncBatchNotification> {
     notifications.setGameHistory(latestGame.state.notifications)
     announceDataChange('game-sync')
   }
-  return syncBatchNotification(result, t, locale.formatNumber, locale.formatUnit)
+  return result
 }
 
 function clearFilters(): void {
@@ -453,18 +471,13 @@ async function handleContextAction(action: ContextAction): Promise<void> {
       await projectsApi.remove(project.id)
     }
     if (action.id === 'sync') {
+      if (syncAllRunning.value) return
       if (project.work_method === 'manual') {
         if (!window.confirm(t('Синхронизация будет получать записи только из внешнего файла. Ручной ввод и текстовый редактор станут недоступны до следующей смены метода. Переключить метод и продолжить?'))) return
         await projectsApi.update(project.id, { work_method: 'sync' })
       }
-      const result = await integrationsApi.runProjectSyncs(project.id)
-      const summary = syncBatchNotification(result, t, locale.formatNumber, locale.formatUnit)
-      notifications.show(summary.message, summary.kind)
-      const latestGame = [...result.items]
-        .reverse()
-        .find((item) => item.progress?.game)?.progress?.game
-      if (latestGame) notifications.setGameHistory(latestGame.state.notifications)
-      if (latestGame) announceDataChange('game-sync')
+      await synchronizeAll(project.id)
+      return
     }
     if (action.id.startsWith('folder:')) {
       await projectsApi.update(project.id, { folder_id: action.id.slice('folder:'.length) || null })
@@ -650,6 +663,7 @@ onIonViewWillEnter(() => {
 })
 onIonViewWillLeave(() => { projectViewActive = false })
 onBeforeUnmount(() => {
+  disposed = true
   clearTimeout(debounceTimer)
   preferencesController?.abort()
   store.cancelList()
@@ -664,7 +678,7 @@ onBeforeUnmount(() => {
     <IonContent :fullscreen="true" class="projects-content">
       <div class="projects-workspace">
         <ProjectsHeader :local-sync-available="localSyncAvailable || cloudConnected" :sync-all-running="syncAllRunning"
-          @sync="synchronizeAll" @create="openCreateDialog" @folder="openCreateFolderDialog" />
+          @sync="synchronizeAll()" @create="openCreateDialog" @folder="openCreateFolderDialog" />
 
         <WorkspaceSummaries :symbols="showTodaySummary ? todaySummary?.symbols : undefined"
           :global-streak="streaksEnabled ? globalStreak : null" />

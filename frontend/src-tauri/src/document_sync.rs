@@ -582,20 +582,12 @@ pub(crate) fn normal(
     }
     Ok(true)
 }
-pub(crate) fn advance(db: &mut Connection, a: &str, now: &str) -> Result<()> {
+pub(crate) fn advance(db: &mut Connection, a: &str, _now: &str) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let ids=rows(&tx,"SELECT entity_id FROM cloud_document_local_drafts WHERE account_id=?1 AND project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') ORDER BY updated_at,entity_id LIMIT 8",[a])?;
+    let ids=rows(&tx,"SELECT d.entity_id FROM cloud_document_local_drafts d JOIN cloud_document_migrations m USING(account_id,project_id,entity_id) WHERE d.account_id=?1 AND d.project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') AND m.lifecycle='active' ORDER BY d.updated_at,d.entity_id LIMIT 8",[a])?;
     for id in ids {
-        let(p,raw):(String,String)=tx.query_row("SELECT project_id,snapshot_json FROM cloud_document_local_drafts WHERE account_id=?1 AND entity_id=?2",params![a,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let(p,raw,updated):(String,String,String)=tx.query_row("SELECT project_id,snapshot_json,updated_at FROM cloud_document_local_drafts WHERE account_id=?1 AND entity_id=?2",params![a,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         if pending_owner(&tx, a, &p, &id)? {
-            continue;
-        }
-        let state: String = tx.query_row(
-            "SELECT lifecycle FROM cloud_document_migrations WHERE account_id=?1 AND entity_id=?2",
-            params![a, id],
-            |r| r.get(0),
-        )?;
-        if state != "active" {
             continue;
         }
         let doc = parse(&raw)?;
@@ -617,7 +609,7 @@ pub(crate) fn advance(db: &mut Connection, a: &str, now: &str) -> Result<()> {
             &tx,
             a,
             &event(
-                header(&tx, a, &p, &id, s, tips(&tx, a, &p, &id)?, now)?,
+                header(&tx, a, &p, &id, s, tips(&tx, a, &p, &id)?, &updated)?,
                 doc,
             ),
         )?;
@@ -805,6 +797,12 @@ pub(crate) fn apply(
   if h.operation=="resolution" && !unchanged && !pending_owner(tx,a,&h.project_id,&h.entity_id)? {
    if let Ok(local)=&local {for parent in &h.parents {let raw:Vec<u8>=tx.query_row("SELECT canonical_frame FROM cloud_document_events WHERE account_id=?1 AND event_id=?2",params![a,parent],|r|r.get(0))?;if codec::decode(&raw)?.document==*local {unchanged=true;break}}}
   }
+  // An unpublished edit can return to a parent's content. It still has its
+  // own write time, so compare it before allowing a different remote value.
+  if !own && unchanged && !decision_matches && local.as_ref().is_ok_and(|value|value!=&e.document)
+      && tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_document_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3)",params![a,h.project_id,h.entity_id],|r|r.get::<_,bool>(0))? {
+   unchanged=false;
+  }
   let conflict=old!=h.parents || (!own&&!unchanged&&!decision_matches) || (decision.is_some()&&!decision_matches);
   if !unchanged && (!own||conflict) {tx.execute("INSERT OR IGNORE INTO cloud_document_local_candidates VALUES(?1,?2,?3,?4,?5)",params![a,h.event_id,h.project_id,h.entity_id,src.to_string()])?;}
   let mut new_tips=Vec::new();for tip in old{if !covered(tx,a,&h.event_id,&tip)?{new_tips.push(tip)}}new_tips.push(h.event_id.clone());new_tips.sort();new_tips.dedup();
@@ -814,9 +812,24 @@ pub(crate) fn apply(
  },|tx,plan|->Result<String>{let a=&scope.account_id;let Some(plan)=plan else{let outcome:Option<String>=tx.query_row("SELECT outcome FROM cloud_document_apply_ledger WHERE account_id=?1 AND event_id=?2",params![a,e.header.event_id],|r|r.get(0)).optional()?;return Ok(outcome.unwrap_or("waiting".into()))};let h=&plan.event.header;
   if let Some(projection)=&plan.projection{write_projection(tx,&h.project_id,&h.entity_id,&projection["document"],&h.updated_at)?;tx.execute("DELETE FROM cloud_sync_remote_apply_authorizations WHERE event_id=?1",[&h.event_id])?;}
   tx.execute("DELETE FROM cloud_document_tips WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",params![a,h.project_id,h.entity_id])?;for tip in &plan.new_tips{tx.execute("INSERT INTO cloud_document_tips VALUES(?1,?2,?3,?4)",params![a,h.project_id,h.entity_id,tip])?;}
-  if plan.outcome=="applied" {
-   let draft:Option<String>=tx.query_row("SELECT snapshot_json FROM cloud_document_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",params![a,h.project_id,h.entity_id],|r|r.get(0)).optional()?;
-   if draft.as_ref().is_some_and(|raw|parse(raw).ok()==Some(plan.event.document.clone())) || plan.projection.is_some()&&tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_document_decisions WHERE account_id=?1 AND event_id=?2)",params![a,h.event_id],|r|r.get::<_,bool>(0))? {tx.execute("DELETE FROM cloud_document_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",params![a,h.project_id,h.entity_id])?;}
+  // A concurrent self echo can be preserved as a branch. Its exact draft
+  // has still been delivered. Keeping it would block the peer's full-tip
+  // resolution, while clearing a subsequent edit could lose user work.
+  if plan.own || plan.outcome=="applied" {
+   let draft:Option<(String,String)>=tx.query_row(
+    "SELECT snapshot_json,updated_at FROM cloud_document_local_drafts
+     WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",
+    params![a,h.project_id,h.entity_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+   if let Some((raw,at))=draft {
+    let confirmed=plan.own && parse(&raw)?==plan.event.document && timestamp(&at)?==h.updated_at;
+    let resolved=plan.projection.is_some() && tx.query_row(
+     "SELECT EXISTS(SELECT 1 FROM cloud_document_decisions WHERE account_id=?1 AND event_id=?2)",
+     params![a,h.event_id], |r|r.get::<_,bool>(0))?;
+    if confirmed || resolved {
+     tx.execute("DELETE FROM cloud_document_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",
+      params![a,h.project_id,h.entity_id])?;
+    }
+   }
   }
   if plan.outcome=="applied"{tx.execute("INSERT INTO cloud_document_projection VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,project_id,entity_id) DO UPDATE SET head_event_id=excluded.head_event_id,snapshot_json=excluded.snapshot_json",params![a,h.project_id,h.entity_id,h.event_id,plan.event.document.to_string()])?;}
   tx.execute("UPDATE cloud_document_events SET state=?1,blocker=NULL WHERE account_id=?2 AND event_id=?3",params![plan.outcome,a,h.event_id])?;
@@ -893,16 +906,48 @@ pub(crate) fn decide(
     d: &Decision,
     now: &str,
 ) -> Result<String> {
-    assert_project_scope(db, scope, &d.project_id)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    metadata::assert_runtime_scope(
-        &tx,
-        &scope.account_id,
-        &scope.canonical_user_id,
-        &scope.device_id,
-    )?;
+    let queued = queue_decision(&tx, scope, d, now)?;
+    tx.commit()?;
+    queued.ok_or_else(|| Error::Code("document_resolution_stale".into()))
+}
+
+pub(crate) fn reconcile(db: &mut Connection, scope: &metadata::MetadataScope) -> Result<Value> {
+    crate::content_resolution::Family::Document.reconcile(db, scope, |tx, mut choice| {
+        if let Some((raw, at)) = choice.draft {
+            if parse(&raw)? != current(tx, &choice.project, &choice.entity)? {
+                return fail("document_resolution_stale");
+            }
+            let at = timestamp(&at)?;
+            if at > choice.updated_at {
+                choice.updated_at = at;
+                choice.selected = "local".into();
+            }
+        }
+        let decision = Decision {
+            expected_local: source(tx, &choice.project, &choice.entity)?,
+            project_id: choice.project,
+            document_id: choice.entity,
+            expected_tips: choice.tips,
+            selected_event_id: choice.selected,
+        };
+        // A late upload of the decision must retain the original edit time.
+        if queue_decision(tx, scope, &decision, &choice.updated_at)?.is_none() {
+            return fail("document_resolution_stale");
+        }
+        Ok(())
+    })
+}
+
+fn queue_decision(
+    tx: &Transaction<'_>,
+    scope: &metadata::MetadataScope,
+    d: &Decision,
+    now: &str,
+) -> Result<Option<String>> {
+    assert_project_scope(tx, scope, &d.project_id)?;
     let a = &scope.account_id;
-    let parents = tips(&tx, a, &d.project_id, &d.document_id)?;
+    let parents = tips(tx, a, &d.project_id, &d.document_id)?;
     let eid = metadata::new_event_id()?;
     tx.execute(
         "INSERT INTO cloud_document_decisions VALUES(?1,?2,?3,?4)",
@@ -915,17 +960,16 @@ pub(crate) fn decide(
     )?;
     if parents != d.expected_tips
         || parents.is_empty()
-        || source(&tx, &d.project_id, &d.document_id)? != d.expected_local
+        || source(tx, &d.project_id, &d.document_id)? != d.expected_local
     {
-        tx.commit()?;
-        return fail("document_resolution_stale");
+        return Ok(None);
     }
-    if let Some(b) = migration_blocker(&tx, &d.project_id)? {
+    if let Some(b) = migration_blocker(tx, &d.project_id)? {
         return fail(&b);
     }
     let mut selected_scope: Option<String> = None;
     let selected = if d.selected_event_id == "local" {
-        current(&tx, &d.project_id, &d.document_id)?
+        current(tx, &d.project_id, &d.document_id)?
     } else {
         if !parents.contains(&d.selected_event_id) {
             return fail("document_resolution_invalid");
@@ -935,8 +979,8 @@ pub(crate) fn decide(
         selected_scope = decoded.header.stage_id;
         decoded.document
     };
-    projection(&tx, &d.project_id, &d.document_id, &selected)?;
-    let old = source(&tx, &d.project_id, &d.document_id)?;
+    projection(tx, &d.project_id, &d.document_id, &selected)?;
+    let old = &d.expected_local;
     if selected.is_null() && d.selected_event_id == "local" && old.is_null() {
         let frame:Option<Vec<u8>>=tx.query_row("SELECT e.canonical_frame FROM cloud_document_projection p JOIN cloud_document_events e ON e.account_id=p.account_id AND e.event_id=p.head_event_id WHERE p.account_id=?1 AND p.project_id=?2 AND p.entity_id=?3",params![a,d.project_id,d.document_id],|r|r.get(0)).optional()?;
         if let Some(frame) = frame {
@@ -950,15 +994,15 @@ pub(crate) fn decide(
     } else {
         selected["stage_id"].as_str()
     };
-    let mut h = header(&tx, a, &d.project_id, &d.document_id, s, parents, now)?;
+    let mut h = header(tx, a, &d.project_id, &d.document_id, s, parents, now)?;
     h.event_id = eid.clone();
-    queue(&tx, a, &event(h, selected))?;
-    tx.commit()?;
-    Ok(eid)
+    queue(tx, a, &event(h, selected))?;
+    Ok(Some(eid))
 }
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Request {
+    Reconcile,
     View {
         project_id: String,
     },
@@ -1112,7 +1156,7 @@ mod tests {
     }
     fn inbox(db: &Connection, e: &codec::Event, seq: i64) {
         let h = &e.header;
-        db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES(?1,?2,?3,?4,?5,?6,'document','event',?7,?8,'received',?8)",params![A,h.event_id,seq,h.device_id,h.project_id,h.entity_id,h.revision,NOW]).unwrap();
+        db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES(?1,?2,?3,?4,?5,?6,'document','event',?7,?8,'received',?8)",params![A,h.event_id,seq,h.device_id,h.project_id,h.entity_id,h.revision,h.updated_at]).unwrap();
         let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_sync_event_objects WHERE account_id=?1 AND event_id=?2)",params![A,h.event_id],|r|r.get(0)).unwrap();
         if !exists {
             db.execute(
@@ -1290,6 +1334,131 @@ mod tests {
         }
         e
     }
+    #[test]
+    fn concurrent_document_echo_retires_only_the_draft_that_was_delivered() {
+        for edited_again in [false, true] {
+            let (db, path) = seed(false);
+            drop(db);
+            let root = fixture();
+            let id = &root.header.entity_id;
+            assert_eq!(receive(&path, &root, 2), "applied");
+            let local = child(&root, "update", "local");
+            let peer = child(&root, "update", "peer");
+            let mut db = sqlite::open_database(&path).unwrap();
+            let tx = db.transaction().unwrap();
+            draft(&tx, A, "P1", id, &local.document, &local.header.updated_at).unwrap();
+            write_projection(&tx, "P1", id, &local.document, NOW).unwrap();
+            queue(&tx, A, &local).unwrap();
+            tx.commit().unwrap();
+            seal(&mut db, A, &local.header.event_id, &codec::encode(&local).unwrap(),
+                 &[1; 24], &[2; 32]).unwrap();
+            if edited_again {
+                let tx = db.transaction().unwrap();
+                // The author returned to the same content after the first save.
+                draft(&tx, A, "P1", id, &local.document, "2026-10-04T00:00:00.123Z").unwrap();
+                tx.commit().unwrap();
+            }
+            drop(db);
+            assert_eq!(receive(&path, &peer, 3), "conflict_preserved");
+            assert_eq!(receive(&path, &local, 4), "conflict_preserved");
+            let db = sqlite::open_database(&path).unwrap();
+            let heads = tips(&db, A, "P1", id).unwrap();
+            assert_eq!(heads.len(), 2);
+            let resolution = event(header(&db, A, "P1", id, None, heads, NOW).unwrap(), peer.document.clone());
+            drop(db);
+            assert_eq!(receive(&path, &resolution, 5),
+                if edited_again { "conflict_preserved" } else { "applied" });
+            let db = sqlite::open_database(&path).unwrap();
+            assert_eq!(current(&db, "P1", id).unwrap(), if edited_again { local.document } else { peer.document });
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn automatic_document_ranks_edits_before_delivery_and_retains_all_tips() {
+        let (db, path) = seed(false);
+        drop(db);
+        let root = fixture();
+        let mut newer = child(&root, "update", "latest");
+        newer.header.updated_at = "2026-10-03T00:02:00.000001Z".into();
+        let older = child(&root, "delete", "");
+        assert_eq!(receive(&path, &root, 2), "applied");
+        assert_eq!(receive(&path, &newer, 3), "applied");
+        assert_eq!(receive(&path, &older, 4), "conflict_preserved");
+        let mut db = sqlite::open_database(&path).unwrap();
+        let id = &root.header.entity_id;
+        let parents = tips(&db, A, "P1", id).unwrap();
+        assert_eq!(parents.len(), 2);
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 1);
+        drop(db);
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 0);
+        let items = pending(&db, A, &scope().device_id, false).unwrap();
+        assert_eq!(items.len(), 1);
+        let e: codec::Event = serde_json::from_value(items[0]["event"].clone()).unwrap();
+        assert_eq!(e.header.parents, parents);
+        assert_eq!(e.header.updated_at, newer.header.updated_at);
+        assert_eq!(e.document, newer.document);
+        assert_eq!(tips(&db, A, "P1", id).unwrap(), parents);
+        seal(
+            &mut db,
+            A,
+            &e.header.event_id,
+            &codec::encode(&e).unwrap(),
+            &[1; 24],
+            &[2; 32],
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(receive(&path, &e, 5), "applied");
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["pending"], false);
+        assert_eq!(current(&db, "P1", id).unwrap(), newer.document);
+        assert_eq!(tips(&db, A, "P1", id).unwrap(), vec![e.header.event_id]);
+        for seq in 2..=5 {
+            assert!(ack_proven(&db, A, seq).unwrap());
+        }
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn automatic_document_waits_for_inbox_and_preserves_a_newer_unsent_draft() {
+        let (db, path) = seed(false);
+        drop(db);
+        let root = fixture();
+        let id = &root.header.entity_id;
+        assert_eq!(receive(&path, &root, 2), "applied");
+        let mut db = sqlite::open_database(&path).unwrap();
+        let local = child(&root, "update", "still being edited").document;
+        let at = "2026-10-03T00:05:00.123Z";
+        let tx = db.transaction().unwrap();
+        draft(&tx, A, "P1", id, &local, at).unwrap();
+        write_projection(&tx, "P1", id, &local, at).unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        let first = child(&root, "delete", "");
+        let second = child(&root, "update", "another branch");
+        assert_eq!(receive(&path, &first, 3), "conflict_preserved");
+        let mut db = sqlite::open_database(&path).unwrap();
+        inbox(&db, &second, 4);
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 0);
+        drop(db);
+        assert_eq!(receive(&path, &second, 4), "conflict_preserved");
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 1);
+        let items = pending(&db, A, &scope().device_id, false).unwrap();
+        assert_eq!(items[0]["event"]["document"], local);
+        assert_eq!(
+            items[0]["event"]["header"]["updated_at"],
+            timestamp(at).unwrap()
+        );
+        assert_eq!(current(&db, "P1", id).unwrap(), local);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn document_all_tips_resolution_late_branch_and_stale_evidence() {
         let (db, path) = seed(false);

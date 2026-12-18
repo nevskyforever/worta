@@ -71,6 +71,14 @@ type GameResult<T> = Result<T, GameError>;
 pub struct ProcessSummary {
     pub processed: usize,
     pub failed: usize,
+    #[serde(skip)]
+    calendar_changed: bool,
+}
+
+impl ProcessSummary {
+    pub(crate) fn changed(&self) -> bool {
+        self.calendar_changed || self.processed > 0
+    }
 }
 
 fn number(value: Option<&Value>) -> f64 {
@@ -327,10 +335,7 @@ fn apply_event(
                     1.0
                 };
                 let reward = (total / 1000.0 + 0.5).round() * 100.0 * multiplier;
-                gamer.insert(
-                    "coins".to_string(),
-                    json!(number(gamer.get("coins")) + reward),
-                );
+                add_number(gamer, "coins", reward);
                 add_experience(gamer, reward * 100.0);
             }
         }
@@ -591,7 +596,9 @@ pub fn process_pending_events(
     let day = crate::streaks::logical_writing_day(&transaction)?;
     let now = GameApplicationService::now(&transaction).map_err(|e| e.to_string())?;
     let now = format!("{}.000000Z", now.get(..19).ok_or("invalid_game_payload")?);
+    let before_calendar = transaction.total_changes();
     refresh_global_loss(&transaction, &day, &now)?;
+    let calendar_changed = transaction.total_changes() != before_calendar;
     let mut statement = transaction
         .prepare("SELECT event_id,event_type,project_id,delta_symbols,context_json,version,attempt_count,stage_id,progress_id FROM domain_events WHERE consumer='game' AND processed_at IS NULL AND status != 'failed' ORDER BY created_at,event_id LIMIT ?1")
         .map_err(|error| error.to_string())?;
@@ -624,7 +631,10 @@ pub fn process_pending_events(
         .map_err(|error| error.to_string())?;
     drop(statement);
 
-    let mut summary = ProcessSummary::default();
+    let mut summary = ProcessSummary {
+        calendar_changed,
+        ..Default::default()
+    };
     for (
         event_id,
         event_type,
@@ -3087,7 +3097,7 @@ fn project_state(
         .max(global_length as i64);
     let mut state = json!({
         "enabled": enabled, "server_time": now,
-        "profile": {"level": level, "experience": number_field(gamer, "exp", 0.0).max(0.0), "next_level_experience": next_level_experience, "coins": number_field(gamer, "coins", 0.0).max(0.0), "inflation": number_field(gamer, "inflation", 1.0).max(1.0), "health": number_field(gamer, "health", max_health as f64).clamp(0.0, max_health as f64), "max_health": max_health, "inspiration": number_field(gamer, "inspiration", 0.0).clamp(0.0, 100.0), "max_inspiration": 100, "writing_session_streak": integer_field(gamer, "writing_session_streak", 0).max(0), "session_streak_shields": integer_field(gamer, "session_streak_shields", 0).clamp(0, 3), "session_grade_boosts": integer_field(gamer, "session_grade_boosts", 0).clamp(0, 1), "pending_bonuses": {"writing": number_field(gamer, "writing_reward_bonus", 0.0), "session": number_field(gamer, "session_reward_bonus", 0.0), "challenge": number_field(gamer, "challenge_reward_bonus", 0.0), "manuscript": number_field(gamer, "manuscript_reward_bonus", 0.0)}},
+        "profile": {"level": level, "experience": number_field(gamer, "exp", 0.0).max(0.0), "next_level_experience": next_level_experience, "coins": number_field(gamer, "coins", 0.0), "inflation": number_field(gamer, "inflation", 1.0).max(1.0), "health": number_field(gamer, "health", max_health as f64).clamp(0.0, max_health as f64), "max_health": max_health, "inspiration": number_field(gamer, "inspiration", 0.0).clamp(0.0, 100.0), "max_inspiration": 100, "writing_session_streak": integer_field(gamer, "writing_session_streak", 0).max(0), "session_streak_shields": integer_field(gamer, "session_streak_shields", 0).clamp(0, 3), "session_grade_boosts": integer_field(gamer, "session_grade_boosts", 0).clamp(0, 1), "pending_bonuses": {"writing": number_field(gamer, "writing_reward_bonus", 0.0), "session": number_field(gamer, "session_reward_bonus", 0.0), "challenge": number_field(gamer, "challenge_reward_bonus", 0.0), "manuscript": number_field(gamer, "manuscript_reward_bonus", 0.0)}},
         "skills": skills_projection(gamer),
         "buffs": buffs_projection(gamer, effects_now, now), "streak_freezes": {"date": now.get(..10).unwrap_or(now), "inventory_count": item_count(gamer, "Предметы", "Заморозка"), "global_available": false, "projects": []},
         "notifications": notifications, "inventory": inventory, "quests": quest_projection(gamer), "daily_challenge": daily_challenge_projection(gamer),
@@ -3355,9 +3365,20 @@ impl GameApplicationService {
     }
 
     pub fn state() -> GameResult<Value> {
+        Self::state_after_pending(|| {})
+    }
+
+    pub(crate) fn state_after_pending(on_commit: impl FnOnce()) -> GameResult<Value> {
         let mut connection = crate::open_projects_database().map_err(GameError::Database)?;
         Self::owner(&connection)?;
-        process_pending_events(&mut connection, 100).map_err(GameError::Database)?;
+        // A read can settle an earlier reward or a new writing day. Signal
+        // only after commit, never on a plain refresh after cloud apply.
+        if process_pending_events(&mut connection, 100)
+            .map_err(GameError::Database)?
+            .changed()
+        {
+            on_commit();
+        }
         let now = Self::now(&connection)?;
         let effects_now = Self::local_now(&connection)?;
         let logical_day =
@@ -3372,6 +3393,7 @@ impl GameApplicationService {
         )
     }
 
+    #[cfg(test)]
     pub fn notifications() -> GameResult<Value> {
         let state = Self::state()?;
         Ok(state["notifications"].clone())
@@ -3469,7 +3491,7 @@ impl GameApplicationService {
             message: None,
             messages: Vec::new(),
             result: Some(
-                json!({"amount":amount,"rate":rate,"interest":interest,"total":rounded_money(amount+interest),"limit":if product_type == "credit" { Some(number_field(profile,"coins",0.0)*10.0) } else { None }}),
+                json!({"amount":amount,"rate":rate,"interest":interest,"total":rounded_money(amount+interest),"limit":if product_type == "credit" { Some(number_field(profile,"coins",0.0).max(0.0)*10.0) } else { None }}),
             ),
             state,
         })
@@ -3503,75 +3525,124 @@ impl GameApplicationService {
             let gamer = gamer_object(state)?;
             let item = catalog_item(&category, &item_id)
                 .ok_or_else(|| GameError::NotFound("Предмет не найден.".into()))?;
-            let current = item_count(gamer, &category, &item_id);
-            match operation {
-                "buy" => {
-                    if !item.buyable {
-                        return Err(GameError::PrerequisiteMissing(
-                            "Этот предмет нельзя купить.".into(),
-                        ));
-                    }
-                    if integer_field(gamer, "level", 1) < item.level {
-                        return Err(GameError::PrerequisiteMissing(format!(
-                            "Предмет доступен с {} уровня.",
-                            item.level
-                        )));
-                    }
-                    let new_count = checked_inventory_total(current, count, item.maximum)?;
-                    let item_price = if item.apply_inflation {
-                        shop_price(item.price, integer_field(gamer, "level", 1))
-                    } else {
-                        item.price
-                    };
-                    let total = rounded_money(item_price * count as f64);
-                    let coins = number_field(gamer, "coins", 0.0);
-                    if coins < total {
-                        return Err(GameError::InsufficientFunds("Недостаточно монет!".into()));
-                    }
-                    gamer.insert("coins".into(), json!(rounded_money(coins - total)));
-                    item_map(gamer, &category).insert(item_id.clone(), json!(new_count));
-                    Ok((
-                        Some(format!("Куплено: {} x{}.", item.key, count)),
-                        Some(
-                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":item_price,"total_price":total}),
-                        ),
-                    ))
-                }
-                "sell" => {
-                    if !item.sellable {
-                        return Err(GameError::PrerequisiteMissing(
-                            "Этот предмет нельзя продать.".into(),
-                        ));
-                    }
-                    if current < count {
-                        return Err(GameError::InvalidQuantity(format!(
-                            "В инвентаре только {current} шт."
-                        )));
-                    }
-                    // Replay verifies coins_delta against the exact per-item price.
-                    let unit_price = rounded_money(item.price * 0.75);
-                    let total = rounded_money(unit_price * count as f64);
-                    gamer.insert(
-                        "coins".into(),
-                        json!(rounded_money(number_field(gamer, "coins", 0.0) + total)),
-                    );
-                    let items = item_map(gamer, &category);
-                    if current == count {
-                        items.remove(&item_id);
-                    } else {
-                        items.insert(item_id.clone(), json!(current - count));
-                    }
-                    Ok((
-                        Some(format!("Продано: {} x{}.", item.key, count)),
-                        Some(
-                            json!({"category":category,"item_key":item.key,"count":count,"unit_price":unit_price,"total_price":total}),
-                        ),
-                    ))
-                }
-                "use" => Self::use_item_mutation(gamer, item, count, rng, now),
-                _ => Err(GameError::Validation("Unknown inventory operation".into())),
+            if operation == "use" {
+                Self::use_item_mutation(gamer, item, count, rng, now)
+            } else {
+                Self::trade_item(gamer, item, count, operation)
             }
         })
+    }
+
+    fn trade_item(
+        gamer: &mut Map<String, Value>,
+        item: CatalogItem,
+        count: i64,
+        operation: &str,
+    ) -> GameResult<(Option<String>, Option<Value>)> {
+        let (category, item_id) = (item.category, item.key);
+        let current = item_count(gamer, category, item_id);
+        match operation {
+            "buy" => {
+                if !item.buyable {
+                    return Err(GameError::PrerequisiteMissing(
+                        "Этот предмет нельзя купить.".into(),
+                    ));
+                }
+                if integer_field(gamer, "level", 1) < item.level {
+                    return Err(GameError::PrerequisiteMissing(format!(
+                        "Предмет доступен с {} уровня.",
+                        item.level
+                    )));
+                }
+                let new_count = checked_inventory_total(current, count, item.maximum)?;
+                let item_price = if item.apply_inflation {
+                    shop_price(item.price, integer_field(gamer, "level", 1))
+                } else {
+                    item.price
+                };
+                let total = rounded_money(item_price * count as f64);
+                let coins = number_field(gamer, "coins", 0.0);
+                if coins < total {
+                    return Err(GameError::InsufficientFunds("Недостаточно монет!".into()));
+                }
+                add_number(gamer, "coins", -total);
+                item_map(gamer, category).insert(item_id.to_owned(), json!(new_count));
+                Ok((
+                    Some(format!("Куплено: {} x{}.", item.key, count)),
+                    Some(
+                        json!({"category":category,"item_key":item.key,"count":count,"unit_price":item_price,"total_price":total}),
+                    ),
+                ))
+            }
+            "sell" => {
+                if !item.sellable {
+                    return Err(GameError::PrerequisiteMissing(
+                        "Этот предмет нельзя продать.".into(),
+                    ));
+                }
+                if current < count {
+                    return Err(GameError::InvalidQuantity(format!(
+                        "В инвентаре только {current} шт."
+                    )));
+                }
+                // Replay verifies coins_delta against the exact per-item price.
+                let unit_price = rounded_money(item.price * 0.75);
+                let total = rounded_money(unit_price * count as f64);
+                add_number(gamer, "coins", total);
+                let items = item_map(gamer, category);
+                if current == count {
+                    items.remove(item_id);
+                } else {
+                    items.insert(item_id.to_owned(), json!(current - count));
+                }
+                Ok((
+                    Some(format!("Продано: {} x{}.", item.key, count)),
+                    Some(
+                        json!({"category":category,"item_key":item.key,"count":count,"unit_price":unit_price,"total_price":total}),
+                    ),
+                ))
+            }
+            _ => Err(GameError::Validation("Unknown inventory operation".into())),
+        }
+    }
+
+    /// Recover a trade from its actual inventory delta, never from display text.
+    /// Replay the same validation, price and message without writing anything.
+    pub(crate) fn matches_local_trade(
+        mut before: Value,
+        after: &Value,
+        notice: &str,
+        at: &str,
+    ) -> bool {
+        let Some(id) = notice.strip_prefix("game-notice:") else {
+            return false;
+        };
+        if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return false;
+        }
+        let (Some(old), Some(new)) = (before["gamer"].as_object(), after["gamer"].as_object())
+        else {
+            return false;
+        };
+        let Some((item, delta)) = catalog().find_map(|item| {
+            let delta =
+                item_count(new, item.category, item.key) - item_count(old, item.category, item.key);
+            (delta != 0).then_some((item, delta))
+        }) else {
+            return false;
+        };
+        let Ok(count) = checked_count(delta.abs()) else {
+            return false;
+        };
+        let Ok(gamer) = gamer_object(&mut before) else {
+            return false;
+        };
+        let operation = if delta > 0 { "buy" } else { "sell" };
+        let Ok((Some(message), _)) = Self::trade_item(gamer, item, count, operation) else {
+            return false;
+        };
+        append_game_notification(&mut before, notice, &message, at, None).is_ok()
+            && before == *after
     }
 
     fn use_item_mutation<R: GameRng>(
@@ -3832,7 +3903,14 @@ fn array_mut<'a>(object: &'a mut Map<String, Value>, key: &str) -> &'a mut Vec<V
 }
 
 fn add_number(gamer: &mut Map<String, Value>, key: &str, amount: f64) {
-    let value = number_field(gamer, key, 0.0) + amount;
+    let balance = number_field(gamer, key, 0.0);
+    // Keep the fractional remainder through repayment and subsequent trades.
+    // Legacy values outside the six-place protocol retain their full precision.
+    let value = if key == "coins" && (balance * 1_000_000.0).round() / 1_000_000.0 == balance {
+        ((balance * 1_000_000.0).round() + (amount * 1_000_000.0).round()) / 1_000_000.0
+    } else {
+        balance + amount
+    };
     gamer.insert(key.to_string(), json!(value));
 }
 
@@ -5499,6 +5577,26 @@ mod tests {
         .unwrap()
     }
     #[test]
+    fn game_read_only_signals_a_committed_calendar_change_once() {
+        let (mut db, path) = loss_database(100.0, 0);
+        let mut old = loss_state(&db);
+        old["global_streak"]["global_streaks"] =
+            json!(["2001-01-01", "2001-01-02", "2001-01-03"]);
+        db.execute(
+            "UPDATE game_state SET payload_json=?1 WHERE id=1",
+            [old.to_string()],
+        )
+        .unwrap();
+        let first = process_pending_events(&mut db, 100).unwrap();
+        assert_eq!(first.processed, 0);
+        assert!(first.changed());
+        assert_eq!(loss_state(&db)["gamer"]["health"], 85.0);
+        assert!(!process_pending_events(&mut db, 100).unwrap().changed());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn global_loss_calendar_once_restart_and_new_independent_series() {
         let (mut db, path) = loss_database(100.0, 0);
         for day in ["2026-10-03", "2026-10-04"] {
@@ -5755,6 +5853,39 @@ mod tests {
         let offer = catalog_item_json(gamer.as_object().unwrap(), item, true);
         assert_eq!(offer["price"], 57500.0);
         assert_eq!(offer["sell_price"], 37500.0);
+    }
+
+    #[test]
+    fn game_merged_purchase_debt_is_visible_and_can_be_repaid_in_stages() {
+        let mut state = json!({"gamer": crate::game_projection::defaults()});
+        state["gamer"]["coins"] = json!(-1125.325);
+        state["gamer"]["health"] = json!(0);
+        state["gamer"]["items"] = json!({"Парфюм":{"Lavender Margins":2}});
+        let now = "2026-12-17T10:00:00Z";
+        let view = project_state(&state, now, "2026-12-17T10:00:00", "2026-12-17", true).unwrap();
+        assert_eq!(view["profile"]["coins"], -1125.325);
+        assert_eq!(view["profile"]["health"], 0.0);
+
+        let gamer = gamer_object(&mut state).unwrap();
+        let perfume = catalog_item("Парфюм", "Lavender Margins").unwrap();
+        let offer = catalog_item_json(gamer, perfume, true);
+        assert_eq!(offer["count"], 2);
+        assert_eq!(offer["can_buy"], false);
+        GameApplicationService::trade_item(gamer, perfume, 1, "sell").unwrap();
+        assert_eq!(item_count(gamer, "Парфюм", perfume.key), 1);
+        assert_eq!(gamer["coins"], -0.325);
+        let cheap = catalog_item("Зелья", "Микро зелье здоровья").unwrap();
+        assert!(matches!(
+            GameApplicationService::trade_item(gamer, cheap, 1, "buy"),
+            Err(GameError::InsufficientFunds(_))
+        ));
+        add_number(gamer, "coins", 0.1);
+        assert_eq!(gamer["coins"], -0.225);
+        add_number(gamer, "coins", 0.3);
+        assert_eq!(gamer["coins"], 0.075);
+        add_number(gamer, "coins", cheap.price);
+        GameApplicationService::trade_item(gamer, cheap, 1, "buy").unwrap();
+        assert_eq!(crate::game_projection::account_base(&state).unwrap()["coins"], "0.075000");
     }
 
     #[test]

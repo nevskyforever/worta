@@ -49,6 +49,9 @@ describe('Game help on desktop and web', () => {
     expect(skills.textContent).toContain(labels['Обзор'])
     expect(skills.textContent).toContain(labels['Подробные коэффициенты'])
     const sync = article(result, 'cloud_game_sync')
+    const debt = { ru: 'погасят долг', en: 'pay down the debt', es: 'reducen la deuda',
+      de: 'gleichen die Schulden aus', fr: 'réduisent la dette', pt_BR: 'reduzem a dívida' }
+    expect(sync.textContent).toContain(debt[code as keyof typeof debt])
     expect(sync.textContent).toContain('+')
     expect(sync.textContent).toContain(labels['Навыки'])
     const cabinet = article(result, 'cabinet')

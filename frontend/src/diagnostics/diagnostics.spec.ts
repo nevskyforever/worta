@@ -18,6 +18,8 @@ describe('support diagnostic privacy and orchestration', () => {
     const h = adapter()
     const hostile = { password: secret, AMK: secret, key: secret, token: secret, Authorization: secret, nonce: secret, email: secret, username: secret, name: secret, note: secret, document: secret, payload: {text: secret}, status: secret, error_code: secret, count: 2, retry: true }
     expect(sanitizeContext(hostile)).toEqual({count: 2, retry: true})
+    expect(sanitizeContext({ archived: 1, event_id: secret })).toEqual({ archived: 1 })
+    expect(sanitizeContext({ archived: secret })).toEqual({})
     h.service.record('documents', 'load', 'failed', undefined, hostile, 'error')
     await h.service.copy(); await h.service.export()
     expect(JSON.stringify(h.events)).not.toContain(secret)
@@ -68,21 +70,29 @@ describe('support diagnostic privacy and orchestration', () => {
 })
 describe('central friendly presentations', () => {
   it.each([
-    ['metadata','local_differs_from_authenticated','Версии различаются'], ['structure','published_self_echo_pending','Изменения ожидают подтверждения'],
+    ['metadata','local_differs_from_authenticated','Локальные изменения ещё не подтверждены'], ['structure','published_self_echo_pending','Изменения ожидают подтверждения'],
     ['error','content_note_codec_unsupported','Эти данные пока не поддерживаются'],
     ['error','content_note_map_owned','Эти данные пока не поддерживаются'],
     ['error','content_note_unsupported_source','Эти данные пока не поддерживаются'],
     ['error','content_note_scope_mismatch','Требуется ваше внимание'],
     ['error','content_note_resource_limit','Не удалось обработать всю историю'],
-    ['error','orphan','Ожидает связанных данных'], ['error','conflict_preserved','Есть конфликт изменений'],
-    ['error','stale_structural_resolution','Во время выбора появились новые изменения'], ['error','metadata_import_resource_limit','Не удалось обработать всю историю'],
+    ['error','orphan','Ожидает связанных данных'], ['error','conflict_preserved','Изменения ожидают подтверждения'],
+    ['error','stale_structural_resolution','Получены новые изменения'], ['error','metadata_import_resource_limit','Не удалось обработать всю историю'],
     ['session','key_locked','Введите пароль шифрования'], ['error','future_safe_code','Не удалось завершить действие'],
   ] as const)('presents %s/%s separately from its code', (domain,code,title) => {
     const status = presentStatus(domain,code); expect(status.title).toBe(title); expect(status.title).not.toContain(code); expect(status.technicalCode).toBe(code)
     expect(status.description).toBeTruthy()
   })
-  it('offers a concrete stale-choice action and never includes opaque suffixes', () => {
-    expect(presentStatus('error','stale_structural_resolution:private-id').action).toContain('выберите')
+  it('never asks writers to choose among versions or reports success before verification', () => {
+    for (const code of ['metadata_conflict', 'catalog_conflict', 'structural_conflict', 'map_conflict_requires_resolution',
+      'progress_histories_diverged', 'document_conflict', 'game_noncommutative_conflict', 'unresolved_note_conflict']) {
+      const status = presentStatus('error', code + ':private-id')
+      expect(status.description).toContain('автоматически применит самую свежую версию')
+      expect(status.action).toBe('')
+      expect(status.technicalCode).toBe(code)
+    }
+    expect(presentStatus('error','local_differs_from_authenticated').description).toContain('приостановлена')
+    expect(presentStatus('error','stale_structural_resolution:private-id').action).toBe('')
     expect(presentStatus('error','bad code '+secret).technicalCode).toBe('unknown_error')
   })
 })

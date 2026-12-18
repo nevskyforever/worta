@@ -6,6 +6,33 @@ import { expect, it, vi } from 'vitest'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import BrowserCloudProjectRead from './BrowserCloudProjectRead.vue'
+import games from '@/cloud/__fixtures__/gameCodecV1.json'
+import type { AccountGameEvent } from '@/cloud/gameCodec'
+
+it('shows verified game progress read-only during a fork even with writer gates open', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const first = games.examples.find(row => row.name === 'account-genesis')!.event as AccountGameEvent
+  if (first.action.kind !== 'genesis') throw Error('fixture')
+  const game = {head:first.header, state:first.action.base, resolutionPending:true}
+  const session = {status:'unlocked', onRevoked:() => () => {},
+    readEmptyCatalog:vi.fn().mockResolvedValue({game, projectId:null}),
+    materialCapabilities:vi.fn(), gameWriteReady:vi.fn().mockResolvedValue(true),
+    gameActionWriteReady:vi.fn().mockResolvedValue(true), refreshGameDay:vi.fn(),
+  } as unknown as BrowserCloudAccountSession
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props:{session, workspace:true, gameOnly:true, section:'game', autoOpenRecovery:true},
+    global:{plugins:[pinia], stubs:{GameTabPanel:{template:'<slot />'}, BrowserAccountGameRead:true}},
+  })
+  await flushPromises()
+  expect(session.gameWriteReady).toHaveBeenCalledOnce()
+  expect(wrapper.text()).toContain('Игровой прогресс ожидает синхронизации')
+  expect(wrapper.text()).not.toContain('Выберите историю')
+  expect(wrapper.findComponent({name:'BrowserAccountGameRead'}).props('interactiveInventory')).toBe(false)
+  expect(wrapper.findComponent({name:'BrowserGameShop'}).exists()).toBe(false)
+  expect(session.gameActionWriteReady).not.toHaveBeenCalled()
+  expect(session.refreshGameDay).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
 
 it('clears earlier metadata and explains a safely refused recovery history', async () => {
   const pinia = createPinia(); setActivePinia(pinia)

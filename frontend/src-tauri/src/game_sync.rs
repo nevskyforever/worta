@@ -8,6 +8,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
+mod automatic;
+mod merge;
+pub use automatic::reconcile_latest;
 type Result<T> = std::result::Result<T, String>;
 pub const MAX_ANCESTRY: usize = 65536;
 pub const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
@@ -67,7 +70,11 @@ pub fn tips(db: &Connection, account: &str, key: &str) -> Result<Vec<String>> {
     Ok(rows)
 }
 fn event(db: &Connection, account: &str, id: &str) -> Result<Value> {
-    let (frame, scope): (Vec<u8>,String) = db.query_row("SELECT canonical_frame,scope FROM cloud_game_events WHERE account_id=?1 AND event_id=?2",params![account,id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(sql)?.ok_or("game_parent_unknown")?;
+    let (frame, scope): (Vec<u8>, String) = db
+        .prepare_cached("SELECT canonical_frame,scope FROM cloud_game_events WHERE account_id=?1 AND event_id=?2")
+        .map_err(sql)?
+        .query_row(params![account, id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional().map_err(sql)?.ok_or("game_parent_unknown")?;
     codec::unframe(&frame, scope == "project")
 }
 /// Caller supplies a transaction. An existing identity is reusable only with exact bytes.
@@ -104,7 +111,9 @@ fn change(v: &mut Value, field: &str, delta: i128) -> Result<()> {
     let n = amount(&v[field])?
         .checked_add(delta)
         .ok_or("game_resource_limit")?;
-    if !(0..=progress_codec::MAX_AMOUNT).contains(&n) {
+    // Already committed purchases may create debt. A new spend still needs funds.
+    let minimum = if field == "coins" && delta >= 0 { -progress_codec::MAX_AMOUNT } else { 0 };
+    if !(minimum..=progress_codec::MAX_AMOUNT).contains(&n) {
         return Err("game_invalid_rule".into());
     }
     v[field] = json!(progress_codec::decimal(n));
@@ -471,10 +480,56 @@ fn apply_consumable(state: &mut Value, action: &Value) -> Result<()> {
 pub fn transition(e: &Value, parents: &BTreeMap<String, Value>) -> Result<Value> {
     transition_with_source(e, parents, None)
 }
+fn apply_levels(state: &mut Value) -> Result<()> {
+    loop {
+        let level = state["level"].as_u64().ok_or("invalid_game_payload")?;
+        let threshold = 8000 * level * level * 1_000_000;
+        if level >= 99 || amount(&state["experience"])? < threshold as i128 {
+            break;
+        }
+        change(state, "experience", -(threshold as i128))?;
+        change(
+            state,
+            "coins",
+            (level * 250 * (100 + (level - 1) * 15) * 10_000) as i128,
+        )?;
+        state["level"] = json!(level + 1);
+        state["available_skill_points"] = json!(
+            state["available_skill_points"]
+                .as_u64()
+                .ok_or("invalid_game_payload")?
+                + 2
+        );
+        state["max_health"] = json!(progress_codec::decimal(
+            ((100 + level / 5 * 10) * 1_000_000) as i128
+        ));
+        state["health"] = state["max_health"].clone();
+    }
+    Ok(())
+}
+
 fn transition_with_source(
     e: &Value,
     parents: &BTreeMap<String, Value>,
     source: Option<&Value>,
+) -> Result<Value> {
+    transition_checked(e, parents, source, false)
+}
+
+fn completion_claim(source: &Value) -> Result<Value> {
+    let h = &source["header"];
+    let project = text(h, "project_id")?;
+    Ok(json!(match h["stage_id"].as_str() {
+        Some(stage) => format!("stage:{project}:{stage}"),
+        None => format!("project:{project}"),
+    }))
+}
+
+fn transition_checked(
+    e: &Value,
+    parents: &BTreeMap<String, Value>,
+    source: Option<&Value>,
+    replay_reward: bool,
 ) -> Result<Value> {
     codec::validate(e)?;
     verify_effect(e)?;
@@ -489,6 +544,10 @@ fn transition_with_source(
         });
     }
     let parent_ids = ids(e)?;
+    if kind == "merge" {
+        // This transition requires the complete authenticated graph.
+        return Err("game_parent_unknown".into());
+    }
     let selected = if kind == "resolution" {
         text(a, "selected_event_id")?
     } else {
@@ -532,17 +591,24 @@ fn transition_with_source(
                     return Err("game_invalid_rule".into());
                 }
                 if writing {
-                    let (coins, experience) = writing_coefficients(&state)?;
-                    if source["action"]["inspiration"] != state["inspiration"]
-                        || source["action"]["writing_bonus"] != state["writing_bonus"]
-                        || source["action"]["coin_coefficient"] != coins
-                        || source["action"]["experience_coefficient"] != experience
-                    {
-                        return Err("game_invalid_rule".into());
+                    // Replay only after the original parent and reward were verified.
+                    if !replay_reward {
+                        let (coins, experience) = writing_coefficients(&state)?;
+                        if source["action"]["inspiration"] != state["inspiration"]
+                            || source["action"]["writing_bonus"] != state["writing_bonus"]
+                            || source["action"]["coin_coefficient"] != coins
+                            || source["action"]["experience_coefficient"] != experience
+                        {
+                            return Err("game_invalid_rule".into());
+                        }
                     }
-                    state["coins"] = decimal(tenth(
-                        float(&state["coins"])? + float(&a["reward"]["coins"])?,
-                    ))?;
+                    let coins = float(&state["coins"])? + float(&a["reward"]["coins"])?;
+                    state["coins"] = if coins < 0.0 {
+                        let micros = amount(&state["coins"])? + amount(&a["reward"]["coins"])?;
+                        json!(progress_codec::decimal(-(-micros).div_euclid(100_000) * 100_000))
+                    } else {
+                        decimal(tenth(coins))?
+                    };
                     state["writing_bonus"] = json!("0.000000");
                     if h["rule"] == "native-game-v1" {
                         let productive = state["productive_actions"]
@@ -557,21 +623,14 @@ fn transition_with_source(
                         }
                     }
                 } else {
-                    change(&mut state, "coins", amount(&a["reward"]["coins"])?)?;
                     // Keep the established compatibility marker. Canonical
                     // action identity is independently scoped by the tuple ID.
-                    let sh = &source["header"];
-                    let claim = json!(sh["stage_id"]
-                        .as_str()
-                        .map(|s| format!("stage:{}:{s}", sh["project_id"].as_str().unwrap()))
-                        .unwrap_or_else(|| format!(
-                            "project:{}",
-                            sh["project_id"].as_str().unwrap()
-                        )));
+                    let claim = completion_claim(source)?;
                     let claims = state["completion_claims"]
                         .as_array_mut()
                         .ok_or("invalid_game_payload")?;
                     if claims.contains(&claim) {
+                        if replay_reward { return Ok(state); }
                         return Err("game_invalid_rule".into());
                     }
                     claims.push(claim);
@@ -581,6 +640,7 @@ fn transition_with_source(
                             .encode_utf16()
                             .cmp(b.as_str().unwrap().encode_utf16())
                     });
+                    change(&mut state, "coins", amount(&a["reward"]["coins"])?)?;
                 }
                 if h["rule"] == "python-game-v1" {
                     // The Python consumer historically adds raw XP. It does
@@ -620,30 +680,7 @@ fn transition_with_source(
                         state["inspiration"] = decimal((float(&state["inspiration"])? + 20.0).min(100.0))?;
                     }
                 }
-                loop {
-                    let level = state["level"].as_u64().ok_or("invalid_game_payload")?;
-                    let threshold = 8000 * level * level * 1_000_000;
-                    if level >= 99 || amount(&state["experience"])? < threshold as i128 {
-                        break;
-                    }
-                    change(&mut state, "experience", -(threshold as i128))?;
-                    change(
-                        &mut state,
-                        "coins",
-                        (level * 250 * (100 + (level - 1) * 15) * 10_000) as i128,
-                    )?;
-                    state["level"] = json!(level + 1);
-                    state["available_skill_points"] = json!(
-                        state["available_skill_points"]
-                            .as_u64()
-                            .ok_or("invalid_game_payload")?
-                            + 2
-                    );
-                    state["max_health"] = json!(progress_codec::decimal(
-                        ((100 + level / 5 * 10) * 1_000_000) as i128
-                    ));
-                    state["health"] = state["max_health"].clone();
-                }
+                apply_levels(&mut state)?;
             }
             "freeze" if a["project_id"].is_null() => {
                 if h["rule"]!="native-game-v1" || state["global_streak"]!=a["before"] {return Err("game_invalid_rule".into());}
@@ -932,23 +969,35 @@ fn transition_with_source(
         }
     }
     if h["scope"] == "account" {
-        let mut check = e.clone();
-        check["version"] = json!(codec::account_version(&state));
-        check["header"]["parents"] = json!([]);
-        check["header"]["revision"] = json!(1);
-        check["header"]["rule"] = json!("legacy-game-v1");
-        check["action"] = json!({"kind":"genesis","base":state});
-        codec::validate(&check)?;
+        codec::validate_projection(&state)?;
     }
     Ok(state)
 }
+fn verify_snapshot(db: &Connection, account: &str, tip: &str, value: &Value) -> Result<()> {
+    let snapshot: String = db.query_row(
+        "SELECT snapshot_json FROM cloud_game_snapshots WHERE account_id=?1 AND event_id=?2",
+        params![account, tip], |r| r.get(0),
+    ).map_err(sql)?;
+    if canonical(value) != snapshot {
+        return Err("game_exact_replay_mismatch".into());
+    }
+    Ok(())
+}
+
 /// Iterative reconstruction verifies every parent owner and max-parent revision.
 /// Cached snapshots are evidence/read optimization only, never reconstruction authority.
 pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Result<Value> {
+    rebuild_verified(db, account, key, id, None).map(|(value, _)| value)
+}
+
+fn rebuild_verified(
+    db: &Connection, account: &str, key: &str, id: &str, candidate: Option<&mut Value>,
+) -> Result<(Value, usize)> {
+    let verify_tips = candidate.is_some();
     let mut events = HashMap::new();
     let mut pending = vec![id.to_string()];
     let mut bytes = 0usize;
-    let root_account = event(db, account, id)?["header"]["account_id"].clone();
+    let mut root_account = None;
     while let Some(id) = pending.pop() {
         if events.contains_key(&id) {
             continue;
@@ -956,8 +1005,12 @@ pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Res
         if events.len() >= MAX_ANCESTRY {
             return Err("game_resource_limit".into());
         }
-        let e = event(db, account, &id)?;
-        if owner(&e) != key || e["header"]["account_id"] != root_account {
+        let e = match candidate.as_deref() {
+            Some(proposal) if events.is_empty() => proposal.clone(),
+            _ => event(db, account, &id)?,
+        };
+        let expected = root_account.get_or_insert_with(|| e["header"]["account_id"].clone());
+        if owner(&e) != key || &e["header"]["account_id"] != expected || e["header"]["event_id"] != id {
             return Err("game_scope_mismatch".into());
         }
         bytes = bytes
@@ -969,15 +1022,28 @@ pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Res
         pending.extend(ids(&e)?);
         events.insert(id, e);
     }
+    if let Some(proposal) = candidate {
+        // Only a new, unsigned proposal may choose a different baseline.
+        // Received events always replay the exact recorded selection.
+        if proposal["version"] == 21 {
+            merge::prefer_existing_profile(proposal, &events)?;
+            events.insert(id.to_owned(), proposal.clone());
+        }
+    }
     let mut order: Vec<_> = events.values().collect();
     order.sort_by_key(|e| e["header"]["revision"].as_u64());
+    let mut plan = merge::Plan::default();
     let mut uses: HashMap<String, usize> = HashMap::new();
     for e in events.values() {
+        if e["action"]["kind"] == "merge" {
+            plan.prepare(e, &events)?;
+        }
         for parent in ids(e)? {
             *uses.entry(parent).or_default() += 1;
         }
     }
-    let mut states: BTreeMap<String, Value> = BTreeMap::new();
+    let mut states: BTreeMap<String, (Value, usize)> = BTreeMap::new();
+    let mut state_bytes = 0usize;
     for e in order {
         let mut parents = BTreeMap::new();
         let mut revision = 0;
@@ -990,11 +1056,12 @@ pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Res
             let count = uses.get_mut(&p).ok_or("game_parent_unknown")?;
             *count -= 1;
             let state = if *count == 0 {
-                states.remove(&p)
+                let (value, size) = states.remove(&p).ok_or("game_parent_unknown")?;
+                state_bytes -= size;
+                value
             } else {
-                states.get(&p).cloned()
-            }
-            .ok_or("game_parent_unknown")?;
+                states.get(&p).ok_or("game_parent_unknown")?.0.clone()
+            };
             parents.insert(p, state);
         }
         if e["header"]["revision"].as_u64() != Some(revision + 1) {
@@ -1019,15 +1086,31 @@ pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Res
             let (after,reward)=growth_effect(db,account,&source,base)?.ok_or("game_invalid_rule")?;
             if e["action"]["after"]!=after||e["action"]["reward"]!=reward{return Err("game_invalid_rule".into());}
         }
-        states.insert(
-            text(&e["header"], "event_id")?.to_owned(),
-            transition_with_source(e, &parents, source.as_ref())?,
-        );
-        if states.values().map(|v| canonical(v).len()).sum::<usize>() > MAX_HISTORY_BYTES {
+        let event_id = text(&e["header"], "event_id")?;
+        let state = if e["action"]["kind"] == "merge" {
+            if verify_tips && id == event_id {
+                // All tips were reconstructed in this one traversal, including
+                // their shared ancestors. Check the stored evidence only now.
+                for (tip, value) in &parents {
+                    verify_snapshot(db, account, tip, value)?;
+                }
+            }
+            plan.combine(e, &parents, &events)?
+        } else {
+            transition_with_source(e, &parents, source.as_ref())?
+        };
+        if plan.needed(event_id) {
+            plan.record(event_id, &parents, &state, source)?;
+        }
+        // Measure a snapshot once, even when many siblings share a parent.
+        let size = canonical(&state).len();
+        state_bytes += size;
+        if state_bytes > MAX_HISTORY_BYTES {
             return Err("game_resource_limit".into());
         }
+        states.insert(event_id.to_owned(), (state, size));
     }
-    states.remove(id).ok_or("game_parent_unknown".into())
+    states.remove(id).map(|(value, _)| (value, plan.archived_count(id))).ok_or("game_parent_unknown".into())
 }
 /// Parent reachability prevents an old self echo from rewinding a local descendant.
 pub fn covers(
@@ -1036,6 +1119,17 @@ pub fn covers(
     key: &str,
     descendant: &str,
     ancestor: &str,
+) -> Result<bool> {
+    covers_history(db, account, key, descendant, ancestor, false)
+}
+
+fn covers_history(
+    db: &Connection,
+    account: &str,
+    key: &str,
+    descendant: &str,
+    ancestor: &str,
+    effective_only: bool,
 ) -> Result<bool> {
     let mut pending = vec![descendant.to_owned()];
     let mut seen = HashSet::new();
@@ -1060,7 +1154,7 @@ pub fn covers(
         if id == ancestor {
             return Ok(true);
         }
-        pending.extend(ids(&e)?);
+        pending.extend(if effective_only { merge::effective_parents(&e)? } else { ids(&e)? });
     }
     Ok(false)
 }
@@ -1398,10 +1492,170 @@ fn local_matches(db: &Connection, a: &str, e: &Value, current: &Value) -> Result
     };
     Ok(actual == baseline)
 }
-// A local-only reward can trip the compatibility trigger for every owner.
-// Only the originating device can settle that divergence, after an explicit
-// choice of the still-current account history. Automatic genesis reconciliation
-// has no previous account projection and must never qualify.
+// The compatibility trigger retains complete local payloads, including fields
+// which never travel. Only connected, reproducible changes to the previously
+// authenticated account projection can supply an automatic local candidate.
+enum LocalEvidence {
+    Equivalent,
+    PortableAction(String, merge::LocalChanges),
+}
+
+fn verified_local_action(
+    db: &Connection,
+    a: &str,
+    before: Value,
+    after: &Value,
+    at: &str,
+    events: &mut HashSet<String>,
+) -> Result<bool> {
+    let Some(notification) = after["notifications"]["new"][0]["fields"]["notification_id"].as_str()
+    else {
+        return Ok(false);
+    };
+    if !events.insert(notification.to_owned())
+        || ["new", "read"].iter().any(|key| {
+            before["notifications"][*key]
+                .as_array()
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|item| item["fields"]["notification_id"] == notification)
+                })
+        })
+    {
+        return Ok(false);
+    }
+    if notification.starts_with("game-notice:") {
+        return Ok(crate::game::GameApplicationService::matches_local_trade(
+            before,
+            after,
+            notification,
+            at,
+        ));
+    }
+    let Some(id) = notification
+        .strip_prefix("progress-reward:")
+        .and_then(|v| v.strip_suffix(":0"))
+    else {
+        return Ok(false);
+    };
+    let source: Option<(String, f64)> = db.query_row(
+                "SELECT w.project_id,w.delta_symbols FROM domain_events w
+                 WHERE w.event_id=?1 AND w.event_type='ProgressAdded' AND w.consumer='game'
+                   AND w.status='processed' AND w.delta_symbols>0
+                   AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings WHERE project_id=w.project_id)
+                   AND NOT EXISTS(SELECT 1 FROM cloud_game_sources WHERE account_id=?2 AND source_key=w.event_id)",
+                params![id, a], |r| Ok((r.get(0)?, r.get(1)?)),
+            ).optional().map_err(sql)?;
+    Ok(source.is_some_and(|(project, delta)| {
+        crate::game::matches_local_writing_reward(before, after, id, &project, delta)
+    }))
+}
+
+fn verified_local_evidence(
+    db: &Connection,
+    a: &str,
+    current: &Value,
+) -> Result<Option<LocalEvidence>> {
+    let prior: Option<(String, String, i64)> = db
+        .query_row(
+            "SELECT p.head_event_id,p.snapshot_json,e.server_sequence
+         FROM cloud_game_projection p
+         JOIN cloud_game_events e ON e.account_id=p.account_id AND e.event_id=p.head_event_id
+           AND e.owner_key=p.owner_key AND e.revision=p.generation
+         JOIN cloud_game_snapshots s ON s.account_id=e.account_id AND s.event_id=e.event_id
+           AND s.snapshot_json=p.snapshot_json
+         JOIN cloud_game_blockers b ON b.account_id=p.account_id AND b.owner_key=p.owner_key
+         WHERE p.account_id=?1 AND p.owner_key='account' AND e.server_sequence IS NOT NULL
+           AND b.event_id='' AND b.code='game_unsupported_local_mutation'
+           AND NOT EXISTS(SELECT 1 FROM cloud_game_local_restrictions)",
+            [a],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(sql)?;
+    let Some((head, raw, seq)) = prior else {
+        return Ok(None);
+    };
+    if !ack_proven(db, a, seq).map_err(sql)? {
+        return Ok(None);
+    }
+    let base = rebuild_chain(db, a, "account", &head)?;
+    let Ok(mut expected) = crate::game_projection::account_base(current) else {
+        return Ok(None);
+    };
+    if canonical(&base) != raw {
+        return Ok(None);
+    }
+    // Walk only the outstanding suffix. Each change must reproduce from a
+    // processed, unbound ProgressAdded event or a validated inventory trade.
+    // A later valid action cannot legitimize an earlier unsupported edit.
+    let mut statement = db
+        .prepare(
+            "SELECT prior_payload_json,payload_json,created_at FROM cloud_game_local_mutations
+         WHERE account_id=?1 ORDER BY mutation_id DESC LIMIT 4096",
+        )
+        .map_err(sql)?;
+    let mut rows = statement.query([a]).map_err(sql)?;
+    let mut latest = None;
+    let mut changes = merge::LocalChanges::default();
+    let mut events = HashSet::new();
+    let mut bytes = 0usize;
+    while let Some(row) = rows.next().map_err(sql)? {
+        let before: String = row.get(0).map_err(sql)?;
+        let after: String = row.get(1).map_err(sql)?;
+        bytes = bytes
+            .saturating_add(before.len())
+            .saturating_add(after.len());
+        if bytes > MAX_HISTORY_BYTES {
+            return Ok(None);
+        }
+        let (Ok(before), Ok(after)) = (
+            serde_json::from_str::<Value>(&before),
+            serde_json::from_str::<Value>(&after),
+        ) else {
+            return Ok(None);
+        };
+        let (Ok(previous), Ok(next)) = (
+            crate::game_projection::account_base(&before),
+            crate::game_projection::account_base(&after),
+        ) else {
+            return Ok(None);
+        };
+        if next != expected {
+            return Ok(None);
+        }
+        if previous != next {
+            let raw_at: String = row.get(2).map_err(sql)?;
+            let Ok(at) = crate::document_sync::timestamp(&raw_at) else {
+                return Ok(None);
+            };
+            if !verified_local_action(db, a, before, &after, &raw_at, &mut events)? {
+                return Ok(None);
+            }
+            changes.record(&previous, &next)?;
+            latest.get_or_insert(at);
+        }
+        if previous == base {
+            return Ok(Some(match latest {
+                Some(at) => LocalEvidence::PortableAction(at, changes),
+                None => LocalEvidence::Equivalent,
+            }));
+        }
+        expected = previous;
+    }
+    Ok(None)
+}
+
+fn verified_local_equivalent(db: &Connection, a: &str, current: &Value) -> Result<bool> {
+    Ok(matches!(
+        verified_local_evidence(db, a, current)?,
+        Some(LocalEvidence::Equivalent)
+    ))
+}
+
+// Only the originating device can retire the compatibility blocker, on the
+// exact echo of a decision covering every tip and the frozen local payload.
 fn local_reward_decision(
     db: &Connection,
     a: &str,
@@ -1409,58 +1663,41 @@ fn local_reward_decision(
     current: &Value,
 ) -> std::result::Result<bool, ApplyError> {
     let parents = ids(e)?;
-    if parents.len() != 1
-        || e["action"]["selected_event_id"] != parents[0]
-        || tips(db, a, "account")? != parents
-    {
+    if parents.is_empty() || tips(db, a, "account")? != parents {
         return Ok(false);
     }
-    let last: Option<(String, String, String, String, f64)> = db
-        .query_row(
-            "SELECT u.prior_payload_json,u.payload_json,w.event_id,w.project_id,w.delta_symbols
-         FROM cloud_game_local_mutations u
-         JOIN cloud_game_decisions d USING(account_id)
-         JOIN cloud_game_projection p ON p.account_id=u.account_id AND p.owner_key='account'
-         JOIN cloud_game_migrations m ON m.account_id=u.account_id AND m.owner_key='account'
-         JOIN cloud_game_blockers b ON b.account_id=u.account_id AND b.owner_key='account'
-         JOIN json_each(u.payload_json,'$.notifications.new') n
-         JOIN domain_events w ON CASE WHEN n.type='object' THEN json_extract(n.value,'$.fields.notification_id') END
-             ='progress-reward:'||w.event_id||':0'
-         WHERE u.account_id=?1 AND d.event_id=?2 AND d.expected_tips_json=?3
-           AND u.mutation_id=(SELECT max(mutation_id) FROM cloud_game_local_mutations WHERE account_id=?1)
-           AND w.event_type='ProgressAdded' AND w.consumer='game' AND w.status='processed' AND w.delta_symbols>0
-           AND NOT EXISTS(SELECT 1 FROM json_each(u.prior_payload_json,'$.notifications.new') old
-             WHERE CASE WHEN old.type='object' THEN json_extract(old.value,'$.fields.notification_id') END
-               =json_extract(n.value,'$.fields.notification_id'))
-           AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings WHERE project_id=w.project_id)
-           AND NOT EXISTS(SELECT 1 FROM cloud_game_sources WHERE account_id=?1 AND source_key=w.event_id)
-           AND d.expected_local_json=p.snapshot_json AND m.lifecycle='conflict'
-           AND b.event_id='' AND b.code='game_unsupported_local_mutation'
-           AND NOT EXISTS(SELECT 1 FROM cloud_game_local_restrictions)",
-            params![
-                a,
-                text(&e["header"], "event_id")?,
-                canonical(&json!(parents))
-            ],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )
-        .optional()?;
-    let Some((before, last, id, project, delta)) = last else {
-        return Ok(false);
-    };
-    let Ok(before) = serde_json::from_str::<Value>(&before) else {
-        return Ok(false);
-    };
-    let Ok(source) = serde_json::from_str::<Value>(&last) else {
-        return Ok(false);
-    };
-    if !crate::game::matches_local_writing_reward(before, &source, &id, &project, delta) {
+    let frozen: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cloud_game_decisions d
+         JOIN cloud_game_projection p ON p.account_id=d.account_id AND p.owner_key='account'
+         WHERE d.account_id=?1 AND d.event_id=?2 AND d.expected_tips_json=?3
+           AND d.expected_local_json=p.snapshot_json)",
+        params![
+            a,
+            text(&e["header"], "event_id")?,
+            canonical(&json!(parents))
+        ],
+        |r| r.get(0),
+    )?;
+    if !frozen {
         return Ok(false);
     }
-    let Ok(expected) = crate::game_projection::account_base(&source) else {
+    let Some(evidence) = verified_local_evidence(db, a, current)? else {
         return Ok(false);
     };
-    Ok(crate::game_projection::account_base(current).is_ok_and(|actual| actual == expected))
+    if e["action"]["kind"] == "adopt_local" {
+        let LocalEvidence::PortableAction(at, changes) = evidence else {
+            return Ok(false);
+        };
+        return Ok(
+            e["header"]["updated_at"] == at
+                && parents.len() == 1
+                && merge::rebase_local(db, a, current, &parents[0], &changes)?.0 == e["action"]["base"],
+        );
+    }
+    // Older explicit v1 decisions keep their original meaning. An automatic
+    // merge cannot retire local edits that have not yet been published.
+    Ok(e["action"]["kind"] == "resolution"
+        || e["action"]["kind"] == "merge" && matches!(evidence, LocalEvidence::Equivalent))
 }
 
 // Keep all local mutation evidence. Lift the shared marker only if the
@@ -1468,13 +1705,40 @@ fn local_reward_decision(
 fn recheck_reward_owners(
     db: &Connection,
     scope: &metadata::MetadataScope,
-    sequence: i64,
 ) -> std::result::Result<(), ApplyError> {
     let a = &scope.account_id;
-    if !ack_proven(db, a, sequence)? {
+    // Only local_reward_decision can mark an echoed decision pending here.
+    // A later compatibility write changes the lifecycle back to blocked.
+    let pending: Option<(String, i64, String)> = db.query_row(
+        "SELECT e.event_id,e.server_sequence,p.snapshot_json FROM cloud_game_migrations m
+         JOIN cloud_game_projection p USING(account_id,owner_key)
+         JOIN cloud_game_events e ON e.account_id=m.account_id AND e.event_id=m.candidate_id
+           AND e.event_id=p.head_event_id AND e.owner_key=p.owner_key AND e.revision=p.generation
+         JOIN cloud_game_snapshots s ON s.account_id=e.account_id AND s.event_id=e.event_id
+           AND s.snapshot_json=p.snapshot_json
+         JOIN cloud_game_decisions d ON d.account_id=e.account_id AND d.event_id=e.event_id
+           AND d.expected_tips_json=e.parents_json
+         JOIN cloud_game_blockers b ON b.account_id=m.account_id AND b.owner_key=m.owner_key
+           AND b.event_id='' AND b.code=m.blocker
+         WHERE m.account_id=?1 AND m.owner_key='account' AND m.lifecycle='self_echo_pending'
+           AND m.blocker='game_unsupported_local_mutation' AND e.state='applied'
+           AND e.server_sequence IS NOT NULL AND NOT EXISTS(SELECT 1 FROM cloud_game_local_restrictions)",
+        [a], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    ).optional()?;
+    let Some((id, sequence, snapshot)) = pending else {
+        return Ok(());
+    };
+    if tips(db, a, "account")? != [id.as_str()] || !ack_proven(db, a, sequence)? {
         return Ok(());
     }
     let (_, current) = local_source(db)?;
+    let decision = event(db, a, &id)?;
+    if decision["header"]["device_id"] != scope.device_id
+        || !local_matches(db, a, &decision, &current)?
+        || canonical(&rebuild_chain(db, a, "account", &id)?) != snapshot
+    {
+        return Ok(());
+    }
     let mut statement = db.prepare(
         "SELECT owner_key FROM cloud_game_migrations
          WHERE account_id=?1 AND owner_key!='account' AND lifecycle='blocked'
@@ -1526,11 +1790,87 @@ fn recheck_reward_owners(
     )?;
     db.execute(
         "UPDATE cloud_game_migrations SET lifecycle='self_echo_pending', blocker=NULL
-                WHERE account_id=?1 AND owner_key!='account' AND lifecycle='blocked'
-                  AND blocker='game_unsupported_local_mutation'",
+                WHERE account_id=?1 AND blocker='game_unsupported_local_mutation'
+                  AND ((owner_key!='account' AND lifecycle='blocked')
+                    OR (owner_key='account' AND lifecycle='self_echo_pending'))",
         [a],
     )?;
     Ok(())
+}
+
+// Revisit a verified decision after an independent project dependency recovers.
+// The caller holds the same scoped write transaction as apply/reconciliation.
+fn retry_local_recheck(db: &Connection, scope: &metadata::MetadataScope) -> Result<()> {
+    let a = &scope.account_id;
+    let pending: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM cloud_game_migrations WHERE account_id=?1
+         AND owner_key='account' AND lifecycle='self_echo_pending'
+         AND blocker='game_unsupported_local_mutation')",
+            [a],
+            |r| r.get(0),
+        )
+        .map_err(sql)?;
+    if pending {
+        recheck_reward_owners(db, scope).map_err(|error| error.0)?;
+        activate_completed(db, a).map_err(sql)?;
+    }
+    Ok(())
+}
+
+fn activate_completed(db: &Connection, a: &str) -> rusqlite::Result<()> {
+    // One accepted genesis cannot prematurely activate a multi-owner capture.
+    let complete: bool = db.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM cloud_game_migrations m
+            LEFT JOIN cloud_game_events e ON e.account_id=m.account_id AND e.event_id=m.candidate_id
+            LEFT JOIN cloud_game_apply_ledger l ON l.account_id=e.account_id AND l.event_id=e.event_id
+            WHERE m.account_id=?1 AND (m.lifecycle IN ('blocked','conflict') OR e.state IS NOT 'applied' OR l.outcome IS NOT 'applied'))
+         AND EXISTS(SELECT 1 FROM cloud_game_migrations WHERE account_id=?1 AND owner_key='account')
+         AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.account_id=?1 AND NOT EXISTS(
+            SELECT 1 FROM cloud_game_migrations m WHERE m.account_id=b.account_id AND m.owner_key=json_array(b.project_id,NULL)))
+         AND NOT EXISTS(SELECT 1 FROM stages s JOIN cloud_sync_project_bindings b ON b.project_id=s.project_id
+            WHERE b.account_id=?1 AND NOT EXISTS(SELECT 1 FROM cloud_game_migrations m
+            WHERE m.account_id=b.account_id AND m.owner_key=json_array(b.project_id,s.id)))",
+        [a], |r| r.get(0),
+    )?;
+    if complete {
+        db.execute("UPDATE cloud_game_migrations SET lifecycle='active',blocker=NULL
+            WHERE account_id=?1 AND lifecycle='self_echo_pending'
+              AND NOT EXISTS(SELECT 1 FROM cloud_game_blockers WHERE account_id=?1)
+              AND NOT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND state='waiting')",[a])?;
+    }
+    Ok(())
+}
+
+// Two offline devices can independently observe the same missed day. V2
+// uses the pre-loss streak as identity, so the server keeps only one envelope.
+// Both complete frames must validate. Only observer and observation time may
+// differ, never the parents, streak, effective loss day, or damage.
+fn same_observed_loss(frame: &[u8], peer: &Value, device: Option<&str>) -> bool {
+    if peer["version"] != 2
+        || peer["action"]["kind"] != "global_streak"
+        || peer["header"]["scope"] != "account"
+        || peer["header"]["rule"] != "native-game-v1"
+    {
+        return false;
+    }
+    let Ok(mut local) = codec::unframe(frame, false) else {
+        return false;
+    };
+    if local["header"]["device_id"] == peer["header"]["device_id"]
+        || device.is_some_and(|id| local["header"]["device_id"] != id)
+        || peer["header"]["event_id"]
+            != loss_id(
+                peer["header"]["account_id"].as_str().unwrap(),
+                &peer["action"]["before"],
+            )
+    {
+        return false;
+    }
+    local["header"]["device_id"] = peer["header"]["device_id"].clone();
+    local["header"]["updated_at"] = peer["header"]["updated_at"].clone();
+    local["action"]["writing_day"] = peer["action"]["writing_day"].clone();
+    local == *peer
 }
 
 /// Atomic native apply for both cryptographic domains. This boundary is internal
@@ -1556,23 +1896,44 @@ pub fn apply(
         if h["account_id"]!=scope.canonical_user_id{return Err("game_scope_mismatch".into())}
         let sequence=inbox_sequence(tx,a,&e,nonce,ciphertext)?;
         let prior:Option<(Vec<u8>,Option<Vec<u8>>,Option<Vec<u8>>,Option<i64>,Option<i64>)>=tx.query_row("SELECT canonical_frame,nonce,ciphertext,server_sequence,receipt_sequence FROM cloud_game_events WHERE account_id=?1 AND event_id=?2",params![a,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
-        if prior.as_ref().is_some_and(|(f,n,c,s,r)|f!=frame||n.as_ref().is_some_and(|n|n!=nonce)||c.as_ref().is_some_and(|c|c!=ciphertext)||s.is_some_and(|s|s!=sequence)||r.is_some_and(|s|s!=sequence)) {
+        let proof:Option<String>=tx.query_row("SELECT outcome FROM cloud_game_apply_ledger WHERE account_id=?1 AND event_id=?2 AND server_sequence=?3 AND nonce=?4 AND ciphertext=?5 AND canonical_frame=?6",params![a,id,sequence,nonce,ciphertext,frame],|r|r.get(0)).optional()?;
+        let observed_loss = prior.as_ref().is_some_and(|(f,_,_,s,r)| {
+            r.is_none() && (s.is_none() || *s == Some(sequence) && proof.is_some())
+                && same_observed_loss(f, &e, Some(&scope.device_id))
+        });
+        if !observed_loss && prior.as_ref().is_some_and(|(f,n,c,s,r)|f!=frame||n.as_ref().is_some_and(|n|n!=nonce)||c.as_ref().is_some_and(|c|c!=ciphertext)||s.is_some_and(|s|s!=sequence)||r.is_some_and(|s|s!=sequence)) {
             retain_blocker(tx,a,&key,id,"game_exact_replay_mismatch")?;
             return Ok((vec![],("waiting".into(),None)));
         }
-        let proof:Option<String>=tx.query_row("SELECT outcome FROM cloud_game_apply_ledger WHERE account_id=?1 AND event_id=?2 AND server_sequence=?3 AND nonce=?4 AND ciphertext=?5 AND canonical_frame=?6",params![a,id,sequence,nonce,ciphertext,frame],|r|r.get(0)).optional()?;
         if let Some(outcome)=proof{return Ok((vec![],(outcome,None)))}
-        preserve(tx,a,&e,"waiting")?;
-        tx.execute("UPDATE cloud_game_events SET nonce=?1,ciphertext=?2,server_sequence=?3 WHERE account_id=?4 AND event_id=?5",params![nonce,ciphertext,sequence,a,id])?;
+        if !observed_loss {
+            preserve(tx,a,&e,"waiting")?;
+            tx.execute("UPDATE cloud_game_events SET nonce=?1,ciphertext=?2,server_sequence=?3 WHERE account_id=?4 AND event_id=?5",params![nonce,ciphertext,sequence,a,id])?;
+        }
         let ready=(||->Result<Value>{
             dependencies(tx,a,&scope.canonical_user_id,&e)?;
             for parent in ids(&e)? {
                 let proven:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_apply_ledger l JOIN cloud_game_events e USING(account_id,event_id) WHERE l.account_id=?1 AND l.event_id=?2 AND e.owner_key=?3 AND e.state=l.outcome AND e.server_sequence=l.server_sequence AND e.nonce=l.nonce AND e.ciphertext=l.ciphertext AND e.canonical_frame=l.canonical_frame)",params![a,parent,key],|r|r.get(0)).map_err(sql)?;
-                if !proven{return Err("game_parent_unknown".into())}
+                if !proven {
+                    // A peer may have published the same deterministic loss.
+                    // Its exact encrypted proof lives in the apply ledger.
+                    let seq: Option<i64> = tx.query_row(
+                        "SELECT server_sequence FROM cloud_game_events WHERE account_id=?1 AND event_id=?2 AND owner_key=?3",
+                        params![a,parent,key], |r| r.get(0)
+                    ).optional().map_err(sql)?.flatten();
+                    if !ack_proven(tx,a,seq.ok_or("game_parent_unknown")?).map_err(sql)? {
+                        return Err("game_parent_unknown".into());
+                    }
+                }
             }
             rebuild_chain(tx,a,&key,id)
         })();
         let snapshot=match ready {Ok(v)=>v,Err(code)=>{if code=="game_storage_error"{return Err(code.into())}retain_blocker(tx,a,&key,id,&code)?;return Ok((vec![],("waiting".into(),None)))}};
+        if observed_loss {
+            // Preserve the local frame and sealed bytes verbatim. The remote
+            // envelope is recorded verbatim in cloud_game_apply_ledger below.
+            tx.execute("UPDATE cloud_game_events SET server_sequence=?1 WHERE account_id=?2 AND event_id=?3", params![sequence,a,id])?;
+        }
         if e["action"]["kind"]=="reward" {
             tx.execute_batch("SAVEPOINT game_reward_validation")?;
             let valid=reward_identity(tx,a,&e);
@@ -1586,11 +1947,27 @@ pub fn apply(
         let current_head:Option<String>=tx.query_row("SELECT head_event_id FROM cloud_game_projection WHERE account_id=?1 AND owner_key=?2",params![a,key],|r|r.get(0)).optional()?;
         let descended=match &current_head {Some(head)=>covers(tx,a,&key,head,id)?,None=>false};
         let matching=local_matches(tx,a,&e,&current)?;
-        let decision:Option<String>=tx.query_row("SELECT expected_payload_json FROM cloud_game_decisions WHERE account_id=?1 AND event_id=?2",params![a,id],|r|r.get(0)).optional()?;
+        let decision:Option<(String,String,String)>=tx.query_row(
+            "SELECT expected_payload_json,expected_tips_json,expected_local_json
+             FROM cloud_game_decisions WHERE account_id=?1 AND event_id=?2",
+            params![a,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        ).optional()?;
         // queue_resolution froze the canonical payload. Compare in that same
         // representation so an unchanged 0.0 does not conflict with its encoded 0.
-        let explicit=decision.as_ref().is_some_and(|expected| *expected==canonical(&current));
-        let conflict=next.len()>1||!matching&&!explicit;
+        let explicit=if let Some((payload,tips_json,local))=&decision {
+            *payload==canonical(&current)
+                && *tips_json==canonical(&json!(tips(tx,a,&key)?))
+                && *local==canonical(&crate::game_control::current_local(tx,a,&key)?)
+        } else {false};
+        // A new local edit, including a return to the old projection, invalidates
+        // the frozen decision. Recheck a local adoption before materializing it.
+        let recheck_local_reward = !project && own && explicit && !descended
+            && next.len()==1 && next[0]==id
+            && local_reward_decision(tx,a,&e,&current)?;
+        let stale_decision = decision.is_some()
+            && (!explicit || (e["action"]["kind"]=="adopt_local"
+                || e["action"]["kind"]=="merge" && !matching) && !recheck_local_reward);
+        let conflict=next.len()>1||!matching&&!explicit||stale_decision;
         if !matching&&!explicit {
             tx.execute("INSERT OR IGNORE INTO cloud_game_candidates VALUES(?1,?2,?3,?4,NULL,?5)",params![id,a,key,canonical(&current),text(h,"updated_at")?])?;
         }
@@ -1599,15 +1976,14 @@ pub fn apply(
             if e["version"]==2 && e["action"]["kind"]=="global_streak" {
                 value["gamer"]["last_health_recovery_at"]=json!({"__type__":"datetime","value":h["updated_at"]});
                 crate::game::append_loss_notifications(&current,&mut value,id,text(h,"updated_at")?)?;
+            } else if e["action"]["kind"] == "merge" {
+                merge::notify_loss(tx, scope, &current, &snapshot, &mut value)?;
             }
             Some(canonical(&value))
         } else {None};
         if own&&!matching&&!explicit{retain_blocker(tx,a,&key,id,"game_legacy_local_conflict")?;}
         let auth=payload.as_ref().map(|payload|crate::sqlite::OwnedRemoteApplyAuthorization{event_id:id.into(),account_id:a.clone(),project_id:h["project_id"].as_str().unwrap_or("account").into(),entity_id:"game_state".into(),operation:"upsert".into(),payload_json:Some(payload.clone()),prior_payload_json:raw}).into_iter().collect();
         let outcome=if conflict{"conflict_preserved"}else{"applied"}.to_string();
-        let recheck_local_reward = !project && own && explicit && payload.is_some()
-            && next.len()==1 && next[0]==id && e["action"]["kind"]=="resolution"
-            && local_reward_decision(tx,a,&e,&current)?;
         Ok((auth,(outcome.clone(),Some(ApplyPlan{sequence,outcome,snapshot,tips:next,payload,recheck_local_reward}))))
     },|tx,(result,plan)|->std::result::Result<String,ApplyError>{
         let Some(plan)=plan else{return Ok(result)};
@@ -1630,10 +2006,12 @@ pub fn apply(
         // A pre-decryption failure has no authenticated owner yet. Exact inbox
         // authentication above now proves the event, including that earlier row.
         tx.execute("DELETE FROM cloud_game_blockers WHERE account_id=?1 AND event_id=?2",params![a,id])?;
-        if plan.outcome=="applied" && e["action"]["kind"]=="resolution" {
+        if plan.outcome=="applied" && matches!(e["action"]["kind"].as_str(),Some("resolution"|"merge"|"adopt_local")) {
             // The authenticated resolution now proves the migration. Keep the
             // original candidate, conflict and receipt as immutable evidence.
-            tx.execute("UPDATE cloud_game_migrations SET candidate_id=?1 WHERE account_id=?2 AND owner_key=?3 AND lifecycle='conflict'",params![id,a,key])?;
+            tx.execute("UPDATE cloud_game_migrations SET candidate_id=?1 WHERE account_id=?2 AND owner_key=?3
+                        AND (lifecycle='conflict' OR (owner_key!='account' AND lifecycle='blocked'
+                          AND blocker='game_unsupported_local_mutation'))",params![id,a,key])?;
             // The immutable branch/conflict receipts remain. Only the visible
             // blocker closed by this authenticated full-tip decision is cleared.
             tx.execute("DELETE FROM cloud_game_blockers WHERE account_id=?1 AND owner_key=?2 AND code='game_noncommutative_conflict'",params![a,key])?;
@@ -1642,18 +2020,11 @@ pub fn apply(
         tx.execute("INSERT OR IGNORE INTO cloud_game_migrations VALUES(?1,?2,?3,'self_echo_pending',NULL)",params![a,key,id])?;
         tx.execute("UPDATE cloud_game_migrations SET lifecycle=?1,blocker=?2 WHERE account_id=?3 AND owner_key=?4",params![if plan.outcome=="applied"{"self_echo_pending"}else{"conflict"},if plan.outcome=="applied"{None}else{Some("game_noncommutative_conflict")},a,key])?;
         if plan.recheck_local_reward {
-            recheck_reward_owners(tx,scope,plan.sequence)?;
+            tx.execute("UPDATE cloud_game_migrations SET candidate_id=?1,blocker='game_unsupported_local_mutation'
+                        WHERE account_id=?2 AND owner_key='account'",params![id,a])?;
+            recheck_reward_owners(tx,scope)?;
         }
-        // One accepted genesis cannot prematurely activate a multi-owner capture.
-        let complete:bool=tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM cloud_game_migrations m LEFT JOIN cloud_game_events e ON e.account_id=m.account_id AND e.event_id=m.candidate_id LEFT JOIN cloud_game_apply_ledger l ON l.account_id=e.account_id AND l.event_id=e.event_id WHERE m.account_id=?1 AND (m.lifecycle IN ('blocked','conflict') OR e.state IS NOT 'applied' OR l.outcome IS NOT 'applied')) AND EXISTS(SELECT 1 FROM cloud_game_migrations WHERE account_id=?1 AND owner_key='account') AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.account_id=?1 AND NOT EXISTS(SELECT 1 FROM cloud_game_migrations m WHERE m.account_id=b.account_id AND m.owner_key=json_array(b.project_id,NULL))) AND NOT EXISTS(SELECT 1 FROM stages s JOIN cloud_sync_project_bindings b ON b.project_id=s.project_id WHERE b.account_id=?1 AND NOT EXISTS(SELECT 1 FROM cloud_game_migrations m WHERE m.account_id=b.account_id AND m.owner_key=json_array(b.project_id,s.id)))",[a],|r|r.get(0))?;
-        if complete {
-            // A different dependency can still be waiting when the decision
-            // arrives. Its own successful apply will repeat this check.
-            tx.execute("UPDATE cloud_game_migrations SET lifecycle='active',blocker=NULL
-                WHERE account_id=?1 AND lifecycle='self_echo_pending'
-                  AND NOT EXISTS(SELECT 1 FROM cloud_game_blockers WHERE account_id=?1)
-                  AND NOT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND state='waiting')",[a])?;
-        }
+        activate_completed(tx,a)?;
         Ok(plan.outcome)
     }).map_err(|error:ApplyError|error.0)
 }
@@ -1692,14 +2063,32 @@ pub fn rebuild(
 /// A single account-wide cursor consumes this exact retained proof for either
 /// Game domain. Waiting/mismatched envelopes never become prefix receipts.
 pub fn ack_proven(db: &Connection, a: &str, sequence: i64) -> rusqlite::Result<bool> {
-    let row:Option<(String,Vec<u8>,Vec<u8>,Vec<u8>,String,String)>=db.query_row("SELECT e.event_id,e.canonical_frame,l.nonce,l.ciphertext,e.scope,l.outcome FROM cloud_game_events e JOIN cloud_game_apply_ledger l USING(account_id,event_id) JOIN cloud_game_snapshots s USING(account_id,event_id) WHERE e.account_id=?1 AND e.server_sequence=?2 AND l.server_sequence=e.server_sequence AND e.state=l.outcome AND l.canonical_frame=e.canonical_frame AND l.nonce=e.nonce AND l.ciphertext=e.ciphertext AND NOT EXISTS(SELECT 1 FROM cloud_game_blockers b WHERE b.account_id=e.account_id AND b.event_id=e.event_id AND b.code<>'game_noncommutative_conflict')",params![a,sequence],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?;
-    let Some((id, frame, n, c, scope, outcome)) = row else {
+    let row: Option<(String, Vec<u8>, Vec<u8>, Vec<u8>, String, String, Option<Vec<u8>>)> = db.query_row(
+        "SELECT e.event_id,l.canonical_frame,l.nonce,l.ciphertext,e.scope,l.outcome,
+            CASE WHEN l.canonical_frame=e.canonical_frame AND l.nonce=e.nonce AND l.ciphertext=e.ciphertext
+                 THEN NULL ELSE e.canonical_frame END
+         FROM cloud_game_events e
+         JOIN cloud_game_apply_ledger l USING(account_id,event_id)
+         JOIN cloud_game_snapshots s USING(account_id,event_id)
+         WHERE e.account_id=?1 AND e.server_sequence=?2 AND l.server_sequence=e.server_sequence
+           AND e.state=l.outcome AND (e.receipt_sequence IS NULL OR
+             (e.receipt_sequence=l.server_sequence AND e.canonical_frame=l.canonical_frame
+              AND e.nonce=l.nonce AND e.ciphertext=l.ciphertext))
+           AND NOT EXISTS(SELECT 1 FROM cloud_game_blockers b WHERE b.account_id=e.account_id
+                AND b.event_id=e.event_id AND b.code<>'game_noncommutative_conflict')",
+        params![a,sequence], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))
+    ).optional()?;
+    let Some((id, frame, n, c, scope, outcome, local)) = row else {
         return Ok(false);
     };
     let Ok(e) = codec::unframe(&frame, scope == "project") else {
         return Ok(false);
     };
-    if e["header"]["event_id"] != id || inbox_sequence(db, a, &e, &n, &c).ok() != Some(sequence) {
+    if local.is_some_and(|bytes| !same_observed_loss(&bytes, &e, None)) {
+        return Ok(false);
+    }
+    if e["header"]["event_id"] != id || inbox_sequence(db, a, &e, &n, &c).ok() != Some(sequence)
+    {
         return Ok(false);
     }
     let user: Option<String> = db
@@ -1721,50 +2110,18 @@ pub fn ack_proven(db: &Connection, a: &str, sequence: i64) -> rusqlite::Result<b
 
 /// Exact full-tip CAS. Queueing never marks the decision authoritative before echo.
 /// An outer immediate transaction serializes this check with incoming branches.
-// Only repair a proven self-echo of the original account capture. Independent
-// edits, unresolved forks and absent receipts still require a human decision.
-pub fn reconcile_genesis(db: &mut Connection, scope: &metadata::MetadataScope, now: &str) -> Result<()> {
-    let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(sql)?;
-    let a=&scope.account_id;
-    let row:Option<(String,i64)>=tx.query_row(
-        "SELECT e.event_id,e.server_sequence FROM cloud_game_migrations m
-         JOIN cloud_game_events e ON e.account_id=m.account_id AND e.event_id=m.candidate_id
-         JOIN cloud_game_candidates c ON c.account_id=m.account_id AND c.candidate_id=m.candidate_id
-         WHERE m.account_id=?1 AND m.owner_key='account' AND m.lifecycle='conflict'
-         AND e.state='conflict_preserved' AND c.base_json IS NOT NULL
-         AND NOT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND owner_key='account' AND event_id<>e.event_id)",
-        [a],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(sql)?;
-    let Some((id,seq))=row else {return Ok(())};
-    let heads=tips(&tx,a,"account")?;
-    let e=event(&tx,a,&id)?;
-    if heads!=[id.clone()] || e["version"]!=18 || e["action"]["kind"]!="genesis"
-        || e["header"]["device_id"]!=scope.device_id || !ack_proven(&tx,a,seq).map_err(sql)? {
-        return Ok(());
-    }
-    let (_,current)=local_source(&tx)?;
-    if !local_matches(&tx,a,&e,&current)? ||
-        crate::game_projection::account_base(&current)?!=rebuild_chain(&tx,a,"account",&id)? {
-        return Ok(());
-    }
-    let next=metadata::new_event_id().map_err(|_|"game_storage_error")?;
-    let h=crate::game_migration::header(&tx,scope,None,None,&next,&heads,"native-game-v1",now)?;
-    let resolution=json!({"version":1,"header":h,"action":{"kind":"resolution","selected_event_id":id}});
-    queue_resolution(&tx,a,&resolution,&heads,&Value::Null)?;
-    tx.commit().map_err(sql)
-}
-
 pub fn queue_resolution(
     db: &Connection,
     account: &str,
     e: &Value,
     expected_tips: &[String],
     expected_local: &Value,
-) -> Result<()> {
+) -> Result<usize> {
     codec::validate(e)?;
     let key = owner(e);
     let h = &e["header"];
     let a = &e["action"];
-    if a["kind"] != "resolution"
+    if !matches!(a["kind"].as_str(), Some("resolution" | "merge"))
         || ids(e)? != expected_tips
         || tips(db, account, &key)? != expected_tips
     {
@@ -1785,7 +2142,7 @@ pub fn queue_resolution(
     if local != *expected_local {
         return Err("game_legacy_local_conflict".into());
     }
-    let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND owner_key=?2 AND state IN ('unsealed','sealed') AND json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.action.kind')='resolution')",params![account,key],|r|r.get(0)).map_err(sql)?;
+    let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND owner_key=?2 AND state IN ('unsealed','sealed') AND json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.action.kind') IN ('resolution','merge'))",params![account,key],|r|r.get(0)).map_err(sql)?;
     if pending {
         return Err("game_noncommutative_conflict".into());
     }
@@ -1805,10 +2162,26 @@ pub fn queue_resolution(
         return Err("game_parent_unknown".into());
     }
     // Validate the selected branch before retaining an irreversible decision.
-    rebuild_chain(db, account, &key, text(a, "selected_event_id")?)?;
+    if a["kind"] == "resolution" {
+        rebuild_chain(db, account, &key, text(a, "selected_event_id")?)?;
+    }
+    retain_decision(db, account, e, expected_tips, expected_local)
+}
+
+fn retain_decision(db: &Connection, account: &str, e: &Value, expected_tips: &[String], expected_local: &Value) -> Result<usize> {
+    let h = &e["header"];
     db.execute_batch("SAVEPOINT game_resolution").map_err(sql)?;
     let result = (|| {
-        preserve(db, account, e, "unsealed")?;
+        let archived = if e["action"]["kind"] == "merge" {
+            // Validate the combined result before anything can leave the outbox.
+            let mut proposal = e.clone();
+            let (_, count) = rebuild_verified(db, account, "account", text(h, "event_id")?, Some(&mut proposal))?;
+            preserve(db, account, &proposal, "unsealed")?;
+            count
+        } else {
+            preserve(db, account, e, "unsealed")?;
+            0
+        };
         db.execute(
             "INSERT INTO cloud_game_decisions VALUES(?1,?2,?3,?4,?5)",
             params![
@@ -1820,7 +2193,7 @@ pub fn queue_resolution(
             ],
         )
         .map_err(sql)?;
-        Ok(())
+        Ok(archived)
     })();
     if result.is_err() {
         db.execute_batch("ROLLBACK TO game_resolution")
@@ -2522,6 +2895,243 @@ mod tests {
             .unwrap();
         }
     }
+    fn branch(parent: &Value, parent_ids: &[String], revision: u64, action: Value) -> Value {
+        let id = metadata::new_event_id().unwrap();
+        let mut h = parent["header"].clone();
+        h["parents"] = json!(parent_ids);
+        h["revision"] = json!(revision);
+        h["event_id"] = json!(id);
+        h["entity_id"] = json!(format!("game:{id}"));
+        let version = if action["kind"] == "merge" { 20 } else { 1 };
+        h["rule"] = if action["kind"] == "adopt_local" {
+            json!("legacy-game-v1")
+        } else {
+            json!("native-game-v1")
+        };
+        json!({"header":h,"version":version,"action":action})
+    }
+
+    #[test]
+    fn game_merge_keeps_a_million_earned_before_a_newer_hundred_coin_snapshot() {
+        let (db, path) = setup();
+        let (mut g, _, gid) = loss_fixture();
+        // Keep level bonuses out of the arithmetic.
+        g["action"]["base"]["level"] = json!(99);
+        g["action"]["base"]["coins"] = json!("100.000000");
+        let (mut writing, mut credit) = pair();
+        for field in ["delta", "new_total"] {
+            writing["action"]["fact"][field] = json!("10000000.000000");
+        }
+        let reward = writing_reward(&writing["action"], "native-game-v1").unwrap();
+        assert_eq!(reward["coins"], "1000000.000000");
+        writing["action"]["reward"] = reward.clone();
+        credit["action"]["reward"] = reward;
+        credit["header"]["parents"] = json!([gid]);
+        let mut newer = branch(
+            &g,
+            &[gid],
+            2,
+            json!({"kind":"adopt_local","base":g["action"]["base"]}),
+        );
+        newer["header"]["updated_at"] = json!("2099-01-01T00:00:00.000000Z");
+        let mut parents = Vec::new();
+        for e in [&g, &writing, &credit, &newer] {
+            preserve(&db, ACCOUNT, e, "waiting").unwrap();
+        }
+        let selected = text(&newer["header"], "event_id").unwrap();
+        let earned = text(&credit["header"], "event_id").unwrap();
+        parents.extend([selected.to_owned(), earned.to_owned()]);
+        parents.sort();
+        let action = json!({"kind":"merge","selected_event_id":selected});
+        let joined = branch(&g, &parents, 3, action.clone());
+        let joined_id = text(&joined["header"], "event_id").unwrap();
+        preserve(&db, ACCOUNT, &joined, "waiting").unwrap();
+        let account = rebuild_chain(&db, ACCOUNT, "account", joined_id).unwrap();
+        assert_eq!(account["coins"], "1000100.000000");
+        // Even when two devices independently joined the same histories,
+        // neither the writing reward nor its side effects can run twice.
+        let other = branch(&g, &parents, 3, action);
+        preserve(&db, ACCOUNT, &other, "waiting").unwrap();
+        let mut tips = vec![
+            joined_id.to_owned(),
+            text(&other["header"], "event_id").unwrap().into(),
+        ];
+        tips.sort();
+        let final_event = branch(
+            &g,
+            &tips,
+            4,
+            json!({"kind":"merge","selected_event_id":joined_id}),
+        );
+        preserve(&db, ACCOUNT, &final_event, "waiting").unwrap();
+        assert_eq!(
+            rebuild_chain(
+                &db,
+                ACCOUNT,
+                "account",
+                text(&final_event["header"], "event_id").unwrap()
+            )
+            .unwrap(),
+            account
+        );
+
+        let mut bad = joined.clone();
+        bad["version"] = json!(1);
+        assert!(codec::validate(&bad).is_err());
+        bad = joined.clone();
+        bad["header"]["parents"] = json!([selected]);
+        assert!(codec::validate(&bad).is_err());
+        bad = joined;
+        bad["action"]["kind"] = json!("resolution");
+        assert!(codec::validate(&bad).is_err());
+        g["action"]["base"]["coins"] = json!("-1.000000");
+        assert!(codec::validate(&g).is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_loss_dedup_requires_identical_history_and_another_observer() {
+        let (_, loss, _) = loss_fixture();
+        let frame = codec::frame(&loss).unwrap();
+        let device = text(&loss["header"], "device_id").unwrap();
+        let mut peer = loss.clone();
+        peer["action"]["writing_day"] = json!("2026-10-06");
+        assert!(!same_observed_loss(&frame, &peer, Some(device)));
+        peer["header"]["device_id"] = json!(metadata::new_event_id().unwrap());
+        assert!(codec::validate(&peer).is_ok());
+        assert!(same_observed_loss(&frame, &peer, Some(device)));
+        assert!(!same_observed_loss(&frame, &peer, Some("another")));
+        peer["header"]["parents"] = json!([metadata::new_event_id().unwrap()]);
+        assert!(!same_observed_loss(&frame, &peer, Some(device)));
+    }
+    #[test]
+    fn game_merge_new_device_reward_keeps_the_existing_profile() {
+        let (db, path) = setup();
+        let (mut original, _, original_id) = loss_fixture();
+        original["action"]["base"]["coins"] = json!("1000000.000000");
+        let mut blank = original.clone();
+        let blank_id = metadata::new_event_id().unwrap();
+        blank["header"]["event_id"] = json!(blank_id);
+        blank["header"]["entity_id"] = json!(format!("game:{blank_id}"));
+        let defaults = json!({"gamer":crate::game_projection::defaults()});
+        blank["action"]["base"] = crate::game_projection::account_base(&defaults).unwrap();
+        let (writing, mut credit) = pair();
+        credit["header"]["parents"] = json!([blank_id]);
+        let credited = text(&credit["header"], "event_id").unwrap();
+        let mut tips = vec![original_id.clone(), credited.to_owned()];
+        tips.sort();
+        let mut join = branch(
+            &original, &tips, 3,
+            json!({"kind":"merge","selected_event_id":credited}),
+        );
+        join["version"] = json!(21);
+        let mut events = HashMap::new();
+        for event in [&original, &blank, &writing, &credit] {
+            preserve(&db, ACCOUNT, event, "waiting").unwrap();
+            events.insert(text(&event["header"], "event_id").unwrap().into(), event.clone());
+        }
+        merge::prefer_existing_profile(&mut join, &events).unwrap();
+        assert_eq!(join["action"]["selected_event_id"], original_id);
+        preserve(&db, ACCOUNT, &join, "waiting").unwrap();
+        let id = text(&join["header"], "event_id").unwrap();
+        let account = rebuild_chain(&db, ACCOUNT, "account", id).unwrap();
+        let earned = amount(&credit["action"]["reward"]["coins"]).unwrap();
+        assert!(earned > 0);
+        assert_eq!(amount(&account["coins"]).unwrap(), 1_000_000_000_000 + earned);
+        assert_eq!(account["global_streak"], original["action"]["base"]["global_streak"]);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_merge_restock_cannot_revive_an_archived_sale() {
+        let (db, path) = setup();
+        let (mut g, _, gid) = loss_fixture();
+        g["action"]["base"]["coins"] = json!("100.000000");
+        g["action"]["base"]["inventory"] =
+            json!([{"category":"Предметы","item_id":"Заморозка","count":1}]);
+        let trade = |coins: &str, count: u64| {
+            let mut base = g["action"]["base"].clone();
+            base["coins"] = json!(coins);
+            if count == 0 {
+                base["inventory"] = json!([]);
+            } else {
+                base["inventory"][0]["count"] = json!(count);
+            }
+            branch(&g, std::slice::from_ref(&gid), 2, json!({"kind":"adopt_local","base":base}))
+        };
+        let join = |selected: &Value, other: &Value, revision| {
+            let chosen = text(&selected["header"], "event_id").unwrap();
+            let mut ids = vec![chosen.to_owned(), text(&other["header"], "event_id").unwrap().to_owned()];
+            ids.sort();
+            let mut event = branch(&g, &ids, revision, json!({"kind":"merge","selected_event_id":chosen}));
+            event["version"] = json!(21);
+            event
+        };
+        let first = trade("120.000000", 0);
+        let second = trade("130.000000", 0);
+        let restock = trade("80.000000", 2);
+        let combined = join(&first, &second, 3);
+        let later = join(&restock, &combined, 4);
+        for e in [&g, &first, &second, &restock, &combined, &later] {
+            preserve(&db, ACCOUNT, e, "waiting").unwrap();
+        }
+        let replay = |e: &Value| {
+            rebuild_chain(&db, ACCOUNT, "account", text(&e["header"], "event_id").unwrap()).unwrap()
+        };
+        assert_eq!(replay(&combined)["coins"], "120.000000");
+        assert_eq!(replay(&later), g["action"]["base"]);
+        let mut invalid = later;
+        invalid["action"]["selected_event_id"] = json!(gid);
+        assert!(codec::validate(&invalid).is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_merge_unrelated_roots_leave_both_tips_and_no_outgoing_decision() {
+        let (db, path) = setup();
+        let (first, _, first_id) = loss_fixture();
+        let mut second = first.clone();
+        let second_id = metadata::new_event_id().unwrap();
+        second["header"]["event_id"] = json!(second_id);
+        second["header"]["entity_id"] = json!(format!("game:{second_id}"));
+        second["action"]["base"]["coins"] = json!("2.000000");
+        for e in [&first, &second] {
+            preserve(&db, ACCOUNT, e, "waiting").unwrap();
+        }
+        let mut heads = vec![first_id.clone(), second_id];
+        heads.sort();
+        set_tips(&db, "account", &heads);
+        let join = branch(
+            &first,
+            &heads,
+            2,
+            json!({"kind":"merge","selected_event_id":first_id}),
+        );
+        assert_eq!(
+            queue_resolution(&db, ACCOUNT, &join, &heads, &Value::Null).unwrap_err(),
+            "game_noncommutative_conflict"
+        );
+        assert_eq!(tips(&db, ACCOUNT, "account").unwrap(), heads);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM cloud_game_events", [], |row| row
+                .get::<_, usize>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM cloud_game_decisions", [], |row| row
+                .get::<_, usize>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn game_concurrent_spends_preserve_tips_and_resolution_uses_full_tip_cas() {
         let (db, path) = setup();
@@ -2697,6 +3307,13 @@ mod tests {
                     .unwrap(),
                 1
             );
+            // The newer spend must retain the reward or its compensation.
+            let combined = branch(g, &both, revision + 1,
+                json!({"kind":"merge","selected_event_id":spend["header"]["event_id"]}));
+            preserve(&db, ACCOUNT, &combined, "waiting").unwrap();
+            let state = rebuild_chain(&db, ACCOUNT, "account", text(&combined["header"],"event_id").unwrap()).unwrap();
+            assert_eq!(state["coins"], if compensation { "230.000000" } else { "240.000000" });
+            assert_eq!(state["experience"], if compensation { "500.000000" } else { "1000.000000" });
             drop(db);
             std::fs::remove_file(path).unwrap();
         }

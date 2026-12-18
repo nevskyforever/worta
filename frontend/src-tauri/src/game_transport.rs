@@ -31,6 +31,7 @@ pub fn pending(
          ), candidates AS (
             SELECT *, CAST(substr(canonical_frame,21) AS TEXT) AS payload
             FROM cloud_game_events WHERE account_id=?1 AND state IN ('unsealed','sealed')
+              AND receipt_sequence IS NULL
               AND ((?3=1 AND nonce IS NOT NULL) OR (?3=0 AND nonce IS NULL))
          )
          SELECT canonical_frame,nonce,ciphertext FROM candidates
@@ -261,6 +262,8 @@ mod tests {
             seal(&mut db, &scope, id, &frame, &n, &c).unwrap();
             receipt(&mut db, &scope, id, 5, true, now).unwrap();
             receipt(&mut db, &scope, id, 5, true, now).unwrap();
+            // A receipt drains this upload page, but cannot activate a projection.
+            assert!(pending(&db, &scope, true).unwrap().is_empty());
             assert_eq!(
                 db.query_row("SELECT state FROM cloud_game_events", [], |r| r
                     .get::<_, String>(0))

@@ -177,7 +177,11 @@ fn weekly(v: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn base(v: &Value, version: u64) -> Result<()> {
+// Debt is derived only by replay. A legacy snapshot cannot introduce it.
+pub(crate) fn validate_projection(v: &Value) -> Result<()> {
+    base(v, account_version(v).into(), true)
+}
+fn base(v: &Value, version: u64, signed_balance: bool) -> Result<()> {
     let mut keys = vec![
             "coins",
             "experience",
@@ -325,7 +329,7 @@ fn base(v: &Value, version: u64) -> Result<()> {
         }
     }
     exact(v, &keys)?;
-    amount(&v["coins"], false)?;
+    amount(&v["coins"], signed_balance)?;
     amount(&v["experience"], false)?;
     if !integer(&v["level"], 99)
         || v["level"] == 0
@@ -485,6 +489,7 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
+        || (matches!(e["version"].as_u64(), Some(20 | 21)) && !project && e["action"]["kind"] == "merge" && h["rule"] == "native-game-v1")
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
         || ((e["version"] == 15 || e["version"] == 16 || e["version"] == 18) && !project && matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local")))
         || (e["version"] == 14 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
@@ -563,7 +568,11 @@ pub fn validate(e: &Value) -> Result<()> {
     let kind = a["kind"].as_str().ok_or("invalid_game_payload")?;
     let genesis = kind == "genesis";
     let adoption = kind == "adopt_local";
-    let resolution = kind == "resolution";
+    let merge = kind == "merge";
+    if merge && (!matches!(e["version"].as_u64(), Some(20 | 21)) || parents.len() < 2) {
+        return bad();
+    }
+    let resolution = kind == "resolution" || merge;
     if if genesis {
         !parents.is_empty() || h["revision"] != 1
     } else {
@@ -601,7 +610,7 @@ pub fn validate(e: &Value) -> Result<()> {
         }
         (false, "genesis" | "adopt_local") => {
             exact(a, &["kind", "base"])?;
-            base(&a["base"], e["version"].as_u64().ok_or("invalid_game_payload")?)?;
+            base(&a["base"], e["version"].as_u64().ok_or("invalid_game_payload")?, false)?;
         }
         (true, "writing") => {
             exact(

@@ -22,6 +22,9 @@ import { diagnostics } from '@/diagnostics/service'
 import { ApiError } from '@/api/client'
 import { currentPlatform } from '@/platform/runtime'
 import { SQLiteNotesRepository } from '@/infrastructure/sqlite/notesRepository'
+import { TauriProgressRepository } from '@/infrastructure/tauri/progressRepository'
+import { TauriProjectMetadataRepository } from '@/infrastructure/tauri/projectMetadataRepository'
+import { documentsApi } from '@/api/documents'
 import { announceDataChange } from '@/services/dataChanges'
 import type { PendingAccountCryptoProvisioning } from '@/cloud/accountCryptoProvisioning'
 import { AccountCryptoProvisioningConflictError } from '@/cloud/accountCryptoProvisioning'
@@ -282,6 +285,169 @@ describe('desktop cloud session owner', () => {
       blocked: [], errors: [], hasRemainingWork: false },
   }
 
+  it('shares one exchange across a burst without repeating the registry, game history or all note checks', async () => {
+    const { instance, store } = await noteSetup()
+    const completed: V3Result = { ...noteCycle, cycle: { ...noteCycle.cycle, noteConflictPending: false,
+      gameWork: false, uploads: { upload_content_notes: 1 }, ack: { status: 'advanced', cursor: 1 } } }
+    vi.mocked(instance.retry).mockResolvedValue(completed)
+    vi.mocked(instance.reconcileProjects).mockClear()
+    vi.mocked(instance.preflightLocalProject).mockClear()
+    instance.resolveNoteConflicts = vi.fn()
+    instance.gameAuthority = vi.fn()
+    instance.syncPreferences = vi.fn()
+    vi.useFakeTimers()
+    for (let i = 0; i < 100; ++i) for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.status).toBe('completed')
+    expect(instance.retry).toHaveBeenCalledOnce()
+    expect(instance.reconcileProjects).not.toHaveBeenCalled()
+    expect(instance.preflightLocalProject).not.toHaveBeenCalled()
+    expect(instance.gameAuthority).not.toHaveBeenCalled()
+    expect(instance.resolveNoteConflicts).not.toHaveBeenCalled()
+    expect(instance.syncPreferences).not.toHaveBeenCalled()
+    await store.dispose()
+  })
+
+  it('invalidates inspection snapshots on an acknowledged edit and reloads them once on full sync', async () => {
+    const { instance, store } = await noteSetup()
+    const applied = { applied: 1, conflicts: 0, listed: 1, blocked: [], hasRemainingWork: false }
+    const snapshot = vi.fn().mockResolvedValue({ owners: [] })
+    instance.projectDocumentAuthority = instance.projectProgressAuthority = instance.projectMapAuthority = snapshot
+    instance.gameAuthority = vi.fn().mockResolvedValue({ owners: [{ state: 'active' }] })
+    vi.mocked(instance.retry).mockResolvedValueOnce({
+      ...noteCycle, cycle: { ...noteCycle.cycle, gameWork: true, documentApply: applied, progressApply: applied,
+        mapApply: applied, gameApply: applied, ack: { status: 'advanced', cursor: 1 } },
+    }).mockResolvedValue(noteCycle)
+    vi.useFakeTimers()
+    for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.status).toBe('completed')
+    expect(snapshot).not.toHaveBeenCalled()
+    expect(instance.gameAuthority).not.toHaveBeenCalled()
+    expect(store.documentAuthority).toEqual({})
+    expect(store.gameAuthority).toBeNull()
+    await store.syncAll()
+    expect(snapshot).toHaveBeenCalledTimes(3)
+    expect(instance.gameAuthority).toHaveBeenCalledOnce()
+    expect(store.status).toBe('completed')
+    await store.dispose()
+  })
+
+  it('handles a fresh note conflict even if the inbox snapshot was taken before it arose', async () => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValue(1)
+    const fresh = { ...noteCycle, cycle: { ...noteCycle.cycle, noteConflictPending: false } }
+    vi.mocked(instance.retry).mockResolvedValueOnce({ ...fresh, blocked: ['conflict'] }).mockResolvedValue(fresh)
+    await store.retry()
+    expect(instance.resolveNoteConflicts).toHaveBeenCalledExactlyOnceWith([PROJECT])
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('completed')
+    await store.dispose()
+  })
+
+  it('lets the main screen join an automatic exchange and waits for edits made during the final check', async () => {
+    const { instance, store } = await noteSetup()
+    const notifications = { unread: [], read: [], unread_count: 0 }
+    const reading = deferred<typeof notifications>()
+    const trailing = deferred<NoteSyncProductionResult>()
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(notifications)
+    instance.notificationHistory = vi.fn().mockReturnValueOnce(reading.promise)
+    vi.mocked(instance.retry).mockResolvedValueOnce(noteCycle).mockReturnValueOnce(trailing.promise)
+    const automatic = store.syncAll()
+    await vi.waitFor(() => expect(instance.notificationHistory).toHaveBeenCalledOnce())
+    const finished = vi.fn()
+    const manual = store.syncAll().then(finished)
+    for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    reading.resolve(notifications)
+    await vi.waitFor(() => expect(instance.retry).toHaveBeenCalledTimes(2))
+    expect(store.syncingAll).toBe(true)
+    expect(finished).not.toHaveBeenCalled()
+    trailing.resolve(noteCycle)
+    await Promise.all([manual, automatic])
+    expect(instance.notificationHistory).toHaveBeenCalledOnce()
+    expect(finished).toHaveBeenCalledOnce()
+    expect(store.status).toBe('completed')
+    local.mockRestore()
+    await store.dispose()
+  })
+
+  it('drains another full page of automatic note decisions without asking for another sync', async () => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValueOnce(8).mockResolvedValueOnce(3)
+    vi.mocked(instance.retry).mockResolvedValue(noteCycle)
+    await store.retry()
+    expect(instance.resolveNoteConflicts).toHaveBeenCalledTimes(2)
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    expect(store.status).toBe('completed')
+    await store.dispose()
+  })
+
+  it('continues a productive map upload with another blocked family and journals only counts', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    const record = vi.spyOn(diagnostics, 'record')
+    const blocked = ['stage_dependency_missing:SECRET']
+    vi.mocked(instance.retry).mockResolvedValueOnce({
+      ...noteCycle, blocked, hasRemainingWork: true,
+      cycle: { ...noteCycle.cycle, blocked, uploads: { upload_maps: 8, upload_game: 3 },
+        uploadPending: true, hasRemainingWork: true, pulled: [] },
+    }).mockResolvedValueOnce({ ...noteCycle, blocked, hasRemainingWork: true })
+    for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('blocked')
+    const uploads = record.mock.calls.filter(call => call[2] === 'upload_result').map(call => call[4])
+    expect(uploads).toContainEqual({ count: 11, retry: true })
+    expect(uploads).toContainEqual({ target_type: 'v3_upload_game', count: 3 })
+    expect(uploads).toContainEqual({ target_type: 'v3_upload_maps', count: 8 })
+    expect(JSON.stringify(record.mock.calls)).not.toContain('SECRET')
+    record.mockRestore()
+    await store.dispose()
+  })
+
+  it('retries offline settings on reconnect without syncing a local-only project, and cancels on lock', async () => {
+    const instance = runtime()
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await store.login('account', 'password')
+    await store.unlock('key')
+    vi.useFakeTimers()
+    const offline = new ApiError(0, 'network_error', 'offline')
+    instance.syncPreferences = vi.fn().mockRejectedValueOnce(offline).mockResolvedValueOnce(true).mockRejectedValueOnce(offline)
+    await store.syncPreferences()
+    expect(store.preferenceState).toBe('error')
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.preferenceState).toBe('idle')
+    expect(instance.syncPreferences).toHaveBeenCalledTimes(2)
+    await store.syncPreferences()
+    await store.lock()
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.syncPreferences).toHaveBeenCalledTimes(3)
+    expect(instance.retry).not.toHaveBeenCalled()
+    await store.dispose()
+  })
+
+  it('serializes a second settings save and waits until it is confirmed', async () => {
+    const { instance, store } = await noteSetup()
+    const first = deferred<boolean>()
+    const second = deferred<boolean>()
+    instance.syncPreferences = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const sent = vi.fn()
+    const initial = store.syncPreferences()
+    const newer = store.syncPreferences().then(sent)
+    expect(instance.syncPreferences).toHaveBeenCalledOnce()
+    first.resolve(true)
+    await vi.waitFor(() => expect(instance.syncPreferences).toHaveBeenCalledTimes(2))
+    expect(sent).not.toHaveBeenCalled()
+    second.resolve(true)
+    await Promise.all([initial, newer])
+    expect(sent).toHaveBeenCalledOnce()
+    await store.dispose()
+  })
+
   function blockedDocumentBatch(applied: number, more = true, blocked: string[] = [], conflicts = 0): V3Result {
     const blockers = ['stage_dependency_missing', ...blocked]
     return {
@@ -352,13 +518,26 @@ describe('desktop cloud session owner', () => {
     const { instance, store } = await noteSetup()
     const resolve = vi.fn().mockResolvedValueOnce(2).mockResolvedValue(0)
     instance.resolveNoteConflicts = resolve
-    vi.mocked(instance.retry).mockResolvedValueOnce({ ...noteCycle, blocked: ['conflict'], hasRemainingWork: true })
+    vi.mocked(instance.retry).mockResolvedValueOnce({ ...noteCycle, cycle: {...noteCycle.cycle, queuedResolutions: 1}, blocked: ['conflict'], hasRemainingWork: true })
       .mockResolvedValue(noteCycle)
     await store.syncAll()
     expect(resolve).toHaveBeenCalledExactlyOnceWith([PROJECT])
     expect(instance.retry).toHaveBeenCalledTimes(2)
     expect(store.status).toBe('completed')
     expect(store.incompleteSync).toBe(false)
+    await store.dispose()
+  })
+
+  it('sends dependent decisions after verified echoes without any note conflict', async () => {
+    const { instance, store } = await noteSetup()
+    const queued = { ...noteCycle, cycle: {...noteCycle.cycle, queuedResolutions: 1}, hasRemainingWork: true }
+    vi.mocked(instance.retry).mockResolvedValueOnce(queued).mockResolvedValueOnce(queued).mockResolvedValueOnce(noteCycle)
+    await store.retry()
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    expect(store.status).toBe('completed')
+    vi.mocked(instance.retry).mockResolvedValueOnce(queued).mockRejectedValueOnce(new Error('offline'))
+    await expect(store.retry()).rejects.toThrow('offline')
+    expect(store.status).toBe('retryable_error')
     await store.dispose()
   })
 
@@ -524,6 +703,40 @@ describe('desktop cloud session owner', () => {
     await vi.advanceTimersByTimeAsync(600_000)
     expect(instance.retry).toHaveBeenCalledTimes(3)
     await store.dispose()
+  })
+
+  it('resumes immediately when the network returns, retaining the deferred note deadline', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    // Nothing else to pull or drain. The deferred note alone keeps work pending.
+    const deferredNote: V3Result = {
+      ...noteCycle, hasRemainingWork: true,
+      cycle: { ...noteCycle.cycle, hasRemainingWork: true, deferredUpload: true,
+        pulled: [{ committed_cursor: 1, new_events: 0, replayed_events: 0, has_more: false }] },
+    }
+    vi.mocked(instance.retry)
+      .mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
+      .mockResolvedValueOnce(deferredNote)
+      .mockResolvedValueOnce(deferredNote)
+      .mockResolvedValueOnce(noteCycle)
+    await expect(store.retry()).rejects.toBeDefined()
+    window.dispatchEvent(new Event('online'))
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('remaining_work')
+    await vi.advanceTimersByTimeAsync(60_000)
+    for (const listener of bridge.listeners) listener({ payload: { accountWrite: true } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    expect(store.status).toBe('remaining_work')
+    await vi.advanceTimersByTimeAsync(240_000)
+    expect(instance.retry).toHaveBeenCalledTimes(4)
+    expect(store.status).toBe('completed')
+    await store.dispose()
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.retry).toHaveBeenCalledTimes(4)
   })
 
   it('backs off returned network stage failures without parallel cycles or extra attempts on saves', async () => {
@@ -1237,6 +1450,132 @@ describe('desktop cloud session owner', () => {
     expect(cycleCalls.find(c=>c[2]==='ack_result')?.[4]).toEqual({status:'no_progress'})
     expect(cycleCalls.find(c=>c[2]==='blocker')?.[4]).toEqual({status:'blocked',error_code:'stage_dependency_missing'})
     expect(JSON.stringify(calls)).not.toContain('SECRET');expect(JSON.stringify(calls)).not.toContain('private-user');expect(store.status).toBe('blocked');record.mockRestore()
+  })
+
+  it('uploads successful game changes immediately, without starting cycles for previews or rejected purchases', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    const item = { category: 'Парфюм', item_id: 'First Dance', count: 1 }
+    bridge.invoke.mockResolvedValueOnce({ ok: true, result: { total: 14 } })
+      .mockResolvedValueOnce({ ok: true, result: null })
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue({ ok: true, result: { amount: 14 } })
+    await gameApi.previewBankProduct({ product_type: 'deposit', amount: 12, days: 7, allow_interest_withdrawal: false })
+    await gameApi.processBankEvents()
+    await expect(gameApi.buyItem(item)).rejects.toThrow('unavailable')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).not.toHaveBeenCalled()
+    await gameApi.buyItem(item)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledOnce()
+    await gameApi.processBankEvents()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    await store.dispose()
+  })
+
+  it('coalesces game, document and progress writes after the final full-sync inspection', async () => {
+    const { instance, store } = await noteSetup()
+    const pending = deferred<Awaited<ReturnType<NonNullable<CloudSessionRuntime['gameAuthority']>>>>()
+    instance.gameAuthority = vi.fn().mockReturnValueOnce(pending.promise)
+    const sync = store.syncAll()
+    await vi.waitFor(() => expect(instance.gameAuthority).toHaveBeenCalledOnce())
+    bridge.invoke.mockResolvedValue({ ok: true })
+    await gameApi.buyItem({ category: 'Парфюм', item_id: 'First Dance', count: 1 })
+    await documentsApi.recordProgress({ projectId: PROJECT }, { type: 'doc' })
+    await new TauriProgressRepository().add({ kind: 'manual', projectId: PROJECT, newTotal: 50 })
+    expect(instance.retry).toHaveBeenCalledOnce()
+    pending.resolve({ owners: [], rewards: [], blockers: [] })
+    await sync
+    await vi.waitFor(() => expect(instance.retry).toHaveBeenCalledTimes(2))
+    expect(store.syncingAll).toBe(false)
+    await store.dispose()
+  })
+
+  it('keeps an account change when a different project becomes the only active one during a cycle', async () => {
+    const { instance, store } = await noteSetup()
+    const other = { ...bootstrapRecord(), project_id: 'other' }
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(registry({ local: [bootstrapRecord('paused'), other] }))
+    const active = deferred<NoteSyncProductionResult>()
+    vi.mocked(instance.retry).mockReturnValueOnce(active.promise)
+    const sync = store.retry()
+    await vi.waitFor(() => expect(instance.retry).toHaveBeenCalledOnce())
+    bridge.invoke.mockResolvedValue({ ok: true })
+    await gameApi.buyItem({ category: 'Парфюм', item_id: 'First Dance', count: 1 })
+    active.resolve(EMPTY_CYCLE)
+    await sync
+    await vi.waitFor(() => expect(instance.retry).toHaveBeenCalledTimes(2))
+    await store.dispose()
+  })
+
+  it('stops a manual exchange on an idle queue with remaining work without claiming success', async () => {
+    const { instance, store } = await noteSetup()
+    vi.mocked(instance.retry).mockResolvedValue({
+      ...noteCycle, hasRemainingWork: true,
+      cycle: { ...noteCycle.cycle, hasRemainingWork: true, pulled: [], ack: { status: 'no_progress', cursor: 0 } },
+    })
+    await store.syncAll()
+    expect(instance.retry).toHaveBeenCalledOnce()
+    expect(store.status).toBe('remaining_work')
+    expect(store.incompleteSync).toBe(true)
+    await store.dispose()
+  })
+
+  it('continues a productive background exchange and stops on a stalled or blocked queue', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    const more = { ...noteCycle, hasRemainingWork: true, cycle: { ...noteCycle.cycle, hasRemainingWork: true } }
+    vi.mocked(instance.retry).mockResolvedValueOnce(more)
+      .mockResolvedValueOnce({ ...more, cycle: { ...more.cycle, pulled: [] } })
+      .mockResolvedValueOnce({ ...more, blocked: ['stage_dependency_missing'] })
+    bridge.invoke.mockResolvedValue({})
+    await new TauriProjectMetadataRepository().updateMetadata(PROJECT, { name: 'Updated' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('remaining_work')
+    await new TauriProgressRepository().add({ kind: 'manual', projectId: PROJECT, newTotal: 42 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    expect(store.status).toBe('blocked')
+    await store.dispose()
+  })
+
+  it('keeps writes made during a manual retry that supersedes a recovery timer', async () => {
+    const { instance, store, repository } = await noteSetup()
+    vi.useFakeTimers()
+    const manual = deferred<NoteSyncProductionResult>()
+    vi.mocked(instance.retry).mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
+      .mockReturnValueOnce(manual.promise).mockResolvedValue(EMPTY_CYCLE)
+    await expect(store.retry()).rejects.toBeDefined()
+    bridge.invoke.mockResolvedValue({ id: 'n', content: 'saved' })
+    await repository.update({ projectId: PROJECT }, 'n', { content: 'before' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledOnce()
+    const retry = store.retry()
+    await vi.advanceTimersByTimeAsync(0)
+    await repository.update({ projectId: PROJECT }, 'n', { content: 'during' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    manual.resolve(EMPTY_CYCLE)
+    await retry
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    await store.dispose()
+  })
+
+  it('backs off a timed-out upload and cancels recovery on lock', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    vi.mocked(instance.retry).mockResolvedValue({ ...EMPTY_CYCLE, errors: [{ stage: 'upload_game', code: 'request_timeout' }] })
+    await store.retry()
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    await store.lock()
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    await store.dispose()
   })
 
 })
