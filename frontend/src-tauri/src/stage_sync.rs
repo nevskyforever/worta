@@ -788,30 +788,30 @@ fn write_stage(tx: &Transaction<'_>, e: &Event) -> Result<(), Error> {
         )
         .optional()?;
     let is_new = existing.is_none();
-    let mut payload: Value = existing
-        .map(|s| serde_json::from_str(&s))
-        .transpose()
-        .map_err(|_| Error::Invalid)?
-        .unwrap_or(json!({"id":h.entity_id}));
-    let o = payload.as_object_mut().ok_or(Error::Invalid)?;
-    if is_new {
-        // A newly imported Stage has no local Progress history. Initialize the
-        // empty local read model so its separate Progress genesis can attach.
-        // Existing totals/history remain owned by Progress and are preserved.
-        o.insert("total".into(), json!(0));
-        o.insert("progress_entries".into(), json!([]));
-    }
-    for k in FIELDS {
-        o.insert(k.to_string(), s[*k].clone());
-    }
-    // D, not an independent portable authority.
+    // Only a new Stage needs an empty Progress projection. Re-encoding an
+    // existing payload can change numeric spelling or object order inside
+    // guarded Progress and Map JSON, even on a simple Stage rename.
+    let base = existing.unwrap_or_else(|| {
+        json!({"id": h.entity_id, "total": 0, "progress_entries": []}).to_string()
+    });
     let parent_name: String = tx.query_row(
         "SELECT name FROM projects WHERE id=?1",
         [&h.project_id],
         |r| r.get(0),
     )?;
-    o.insert("parent_project_name".into(), json!(parent_name));
-    tx.execute("INSERT INTO stages(id,project_id,name,goal,infinite,unit,status,created_at,updated_at,payload_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET name=excluded.name,goal=excluded.goal,infinite=excluded.infinite,unit=excluded.unit,status=excluded.status,created_at=excluded.created_at,updated_at=excluded.updated_at,payload_json=excluded.payload_json",params![h.entity_id,h.project_id,s["name"].as_str(),s["goal"].as_f64(),s["infinite"].as_bool(),s["unit"].as_str(),s["status"].as_str(),s["created_at"].as_str(),h.updated_at,payload.to_string()])?;
+    // Paths come solely from the portable Stage schema. The JSON operator
+    // preserves booleans and explicit nulls (e.g. clearing a deadline).
+    let fields = FIELDS
+        .iter()
+        .map(|key| format!("'$.{key}', ?2 -> '$.{key}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let payload: String = tx.query_row(
+        &format!("SELECT json_set(?1, {fields}, '$.parent_project_name', ?3) WHERE json_type(?1)='object'"),
+        params![base, s.to_string(), parent_name],
+        |r| r.get(0),
+    ).optional()?.ok_or(Error::Invalid)?;
+    tx.execute("INSERT INTO stages(id,project_id,name,goal,infinite,unit,status,created_at,updated_at,payload_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET name=excluded.name,goal=excluded.goal,infinite=excluded.infinite,unit=excluded.unit,status=excluded.status,created_at=excluded.created_at,updated_at=excluded.updated_at,payload_json=excluded.payload_json",params![h.entity_id,h.project_id,s["name"].as_str(),s["goal"].as_f64(),s["infinite"].as_bool(),s["unit"].as_str(),s["status"].as_str(),s["created_at"].as_str(),h.updated_at,payload])?;
     if is_new {
         // Compatibility placement only, never an authenticated order authority.
         // A received Stage-order permutation replaces it in its own transaction.
@@ -1792,6 +1792,7 @@ pub(crate) fn reader_blocker(
             reason,
             "invalid_stage_frame"
                 | "structural_authentication_failed"
+                | "structural_apply_failed"
                 | "structural_scope_mismatch"
         )
     {
@@ -2222,6 +2223,77 @@ mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn stage_sync_remote_edit_preserves_guarded_progress_and_map_json() {
+        let (mut db, path) = database();
+        metadata_active(&mut db);
+        let first = event(101);
+        assert_eq!(apply_event(&mut db, &first, 2), "applied");
+        // Field order and numeric spellings belong to the other writers.
+        db.execute(
+            "UPDATE stages SET payload_json=json_set(payload_json,
+                '$.progress_entries',json(?1),'$.mindmap',json(?2),'$.total',42)
+             WHERE id='S1'",
+            params![r#"[{"value":42.00,"id":"entry"}]"#, r#"{"z":1,"a":2}"#],
+        )
+        .unwrap();
+        db.execute("INSERT INTO cloud_progress_migrations VALUES(?1,'project','progress','S1','active','candidate',NULL)", [ACCOUNT]).unwrap();
+        db.execute("INSERT INTO cloud_map_migrations VALUES(?1,'project','map','S1','active','candidate',NULL)", [ACCOUNT]).unwrap();
+        let mut next = update(&first, 102, "Stage revision");
+        next.stage["deadline"] = Value::Null;
+        next.stage["auto_freeze"] = json!(false);
+        inbox(&db, &next, 3);
+        reader_blocker(
+            &db,
+            ACCOUNT,
+            &next.header.event_id,
+            "structural_authentication_failed",
+        )
+        .unwrap();
+        let bytes = frame(&next).unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                apply_received(
+                    &mut db,
+                    ACCOUNT,
+                    &next.header.event_id,
+                    &bytes,
+                    &[0; 24],
+                    &[0; 16]
+                )
+                .unwrap(),
+                "applied"
+            );
+        }
+        let preserved: bool = db
+            .query_row(
+                "SELECT name='Stage revision' AND json_type(payload_json,'$.deadline')='null'
+             AND json_type(payload_json,'$.auto_freeze')='false'
+             AND json_extract(payload_json,'$.total')=42
+             AND json_extract(payload_json,'$.progress_entries')=?1
+             AND json_extract(payload_json,'$.mindmap')=?2 FROM stages WHERE id='S1'",
+                params![r#"[{"value":42.00,"id":"entry"}]"#, r#"{"z":1,"a":2}"#],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(preserved);
+        assert_eq!(ack(&mut db), 3);
+        assert!(db
+            .execute(
+                "UPDATE stages SET payload_json=json_set(payload_json,'$.total',43)",
+                []
+            )
+            .is_err());
+        assert!(db
+            .execute(
+                "UPDATE stages SET payload_json=json_set(payload_json,'$.mindmap',json('{}'))",
+                []
+            )
+            .is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn stage_sync_tombstone_preserves_children_and_blocks_order_removal() {
         let (mut db, path) = database();

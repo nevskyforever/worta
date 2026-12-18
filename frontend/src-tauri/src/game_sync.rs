@@ -1317,6 +1317,7 @@ struct ApplyPlan {
     snapshot: Value,
     tips: Vec<String>,
     payload: Option<String>,
+    recheck_local_reward: bool,
 }
 fn retain_blocker(db: &Connection, a: &str, key: &str, id: &str, code: &str) -> Result<()> {
     db.execute("INSERT INTO cloud_game_blockers VALUES(?1,?2,?3,?4) ON CONFLICT(account_id,owner_key,event_id) DO UPDATE SET code=excluded.code",params![a,key,id,code]).map_err(sql)?;
@@ -1397,6 +1398,141 @@ fn local_matches(db: &Connection, a: &str, e: &Value, current: &Value) -> Result
     };
     Ok(actual == baseline)
 }
+// A local-only reward can trip the compatibility trigger for every owner.
+// Only the originating device can settle that divergence, after an explicit
+// choice of the still-current account history. Automatic genesis reconciliation
+// has no previous account projection and must never qualify.
+fn local_reward_decision(
+    db: &Connection,
+    a: &str,
+    e: &Value,
+    current: &Value,
+) -> std::result::Result<bool, ApplyError> {
+    let parents = ids(e)?;
+    if parents.len() != 1
+        || e["action"]["selected_event_id"] != parents[0]
+        || tips(db, a, "account")? != parents
+    {
+        return Ok(false);
+    }
+    let last: Option<(String, String, String, String, f64)> = db
+        .query_row(
+            "SELECT u.prior_payload_json,u.payload_json,w.event_id,w.project_id,w.delta_symbols
+         FROM cloud_game_local_mutations u
+         JOIN cloud_game_decisions d USING(account_id)
+         JOIN cloud_game_projection p ON p.account_id=u.account_id AND p.owner_key='account'
+         JOIN cloud_game_migrations m ON m.account_id=u.account_id AND m.owner_key='account'
+         JOIN cloud_game_blockers b ON b.account_id=u.account_id AND b.owner_key='account'
+         JOIN json_each(u.payload_json,'$.notifications.new') n
+         JOIN domain_events w ON CASE WHEN n.type='object' THEN json_extract(n.value,'$.fields.notification_id') END
+             ='progress-reward:'||w.event_id||':0'
+         WHERE u.account_id=?1 AND d.event_id=?2 AND d.expected_tips_json=?3
+           AND u.mutation_id=(SELECT max(mutation_id) FROM cloud_game_local_mutations WHERE account_id=?1)
+           AND w.event_type='ProgressAdded' AND w.consumer='game' AND w.status='processed' AND w.delta_symbols>0
+           AND NOT EXISTS(SELECT 1 FROM json_each(u.prior_payload_json,'$.notifications.new') old
+             WHERE CASE WHEN old.type='object' THEN json_extract(old.value,'$.fields.notification_id') END
+               =json_extract(n.value,'$.fields.notification_id'))
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings WHERE project_id=w.project_id)
+           AND NOT EXISTS(SELECT 1 FROM cloud_game_sources WHERE account_id=?1 AND source_key=w.event_id)
+           AND d.expected_local_json=p.snapshot_json AND m.lifecycle='conflict'
+           AND b.event_id='' AND b.code='game_unsupported_local_mutation'
+           AND NOT EXISTS(SELECT 1 FROM cloud_game_local_restrictions)",
+            params![
+                a,
+                text(&e["header"], "event_id")?,
+                canonical(&json!(parents))
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let Some((before, last, id, project, delta)) = last else {
+        return Ok(false);
+    };
+    let Ok(before) = serde_json::from_str::<Value>(&before) else {
+        return Ok(false);
+    };
+    let Ok(source) = serde_json::from_str::<Value>(&last) else {
+        return Ok(false);
+    };
+    if !crate::game::matches_local_writing_reward(before, &source, &id, &project, delta) {
+        return Ok(false);
+    }
+    let Ok(expected) = crate::game_projection::account_base(&source) else {
+        return Ok(false);
+    };
+    Ok(crate::game_projection::account_base(current).is_ok_and(|actual| actual == expected))
+}
+
+// Keep all local mutation evidence. Lift the shared marker only if the
+// independent project histories still agree with their authenticated heads.
+fn recheck_reward_owners(
+    db: &Connection,
+    scope: &metadata::MetadataScope,
+    sequence: i64,
+) -> std::result::Result<(), ApplyError> {
+    let a = &scope.account_id;
+    if !ack_proven(db, a, sequence)? {
+        return Ok(());
+    }
+    let (_, current) = local_source(db)?;
+    let mut statement = db.prepare(
+        "SELECT owner_key FROM cloud_game_migrations
+         WHERE account_id=?1 AND owner_key!='account' AND lifecycle='blocked'
+           AND blocker='game_unsupported_local_mutation' LIMIT 4097",
+    )?;
+    let owners = statement
+        .query_map([a], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if owners.len() > 4096 {
+        return Ok(());
+    }
+    for key in owners {
+        let heads = tips(db, a, &key)?;
+        let [head] = heads.as_slice() else {
+            return Ok(());
+        };
+        let record: Option<(i64, String)> = db.query_row(
+            "SELECT e.server_sequence,p.snapshot_json FROM cloud_game_events e
+             JOIN cloud_game_projection p ON p.account_id=e.account_id AND p.owner_key=e.owner_key
+               AND p.head_event_id=e.event_id AND p.generation=e.revision
+             JOIN cloud_game_snapshots s USING(account_id,event_id)
+             JOIN cloud_sync_project_bindings b ON b.account_id=e.account_id AND b.project_id=e.project_id
+             WHERE e.account_id=?1 AND e.owner_key=?2 AND e.event_id=?3 AND e.scope='project'
+               AND e.state='applied' AND e.server_sequence IS NOT NULL AND p.snapshot_json=s.snapshot_json",
+            params![a, key, head], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        let Some((seq, snapshot)) = record else {
+            return Ok(());
+        };
+        if !ack_proven(db, a, seq)? {
+            return Ok(());
+        }
+        let prior = event(db, a, head)?;
+        if owner(&prior) != key || !local_matches(db, a, &prior, &current)? {
+            return Ok(());
+        }
+        let verified = dependencies(db, a, &scope.canonical_user_id, &prior)
+            .and_then(|_| rebuild_chain(db, a, &key, head));
+        match verified {
+            Ok(value) if canonical(&value) == snapshot => {}
+            Err(error) if error == "game_storage_error" => return Err(error.into()),
+            _ => return Ok(()),
+        }
+    }
+    db.execute(
+        "DELETE FROM cloud_game_blockers WHERE account_id=?1 AND owner_key='account'
+                AND event_id='' AND code='game_unsupported_local_mutation'",
+        [a],
+    )?;
+    db.execute(
+        "UPDATE cloud_game_migrations SET lifecycle='self_echo_pending', blocker=NULL
+                WHERE account_id=?1 AND owner_key!='account' AND lifecycle='blocked'
+                  AND blocker='game_unsupported_local_mutation'",
+        [a],
+    )?;
+    Ok(())
+}
+
 /// Atomic native apply for both cryptographic domains. This boundary is internal
 /// until the paired production readers and capability declaration are activated.
 pub fn apply(
@@ -1451,7 +1587,9 @@ pub fn apply(
         let descended=match &current_head {Some(head)=>covers(tx,a,&key,head,id)?,None=>false};
         let matching=local_matches(tx,a,&e,&current)?;
         let decision:Option<String>=tx.query_row("SELECT expected_payload_json FROM cloud_game_decisions WHERE account_id=?1 AND event_id=?2",params![a,id],|r|r.get(0)).optional()?;
-        let explicit=decision.as_ref().is_some_and(|v|serde_json::from_str::<Value>(v).ok().as_ref()==Some(&current));
+        // queue_resolution froze the canonical payload. Compare in that same
+        // representation so an unchanged 0.0 does not conflict with its encoded 0.
+        let explicit=decision.as_ref().is_some_and(|expected| *expected==canonical(&current));
         let conflict=next.len()>1||!matching&&!explicit;
         if !matching&&!explicit {
             tx.execute("INSERT OR IGNORE INTO cloud_game_candidates VALUES(?1,?2,?3,?4,NULL,?5)",params![id,a,key,canonical(&current),text(h,"updated_at")?])?;
@@ -1467,7 +1605,10 @@ pub fn apply(
         if own&&!matching&&!explicit{retain_blocker(tx,a,&key,id,"game_legacy_local_conflict")?;}
         let auth=payload.as_ref().map(|payload|crate::sqlite::OwnedRemoteApplyAuthorization{event_id:id.into(),account_id:a.clone(),project_id:h["project_id"].as_str().unwrap_or("account").into(),entity_id:"game_state".into(),operation:"upsert".into(),payload_json:Some(payload.clone()),prior_payload_json:raw}).into_iter().collect();
         let outcome=if conflict{"conflict_preserved"}else{"applied"}.to_string();
-        Ok((auth,(outcome.clone(),Some(ApplyPlan{sequence,outcome,snapshot,tips:next,payload}))))
+        let recheck_local_reward = !project && own && explicit && payload.is_some()
+            && next.len()==1 && next[0]==id && e["action"]["kind"]=="resolution"
+            && local_reward_decision(tx,a,&e,&current)?;
+        Ok((auth,(outcome.clone(),Some(ApplyPlan{sequence,outcome,snapshot,tips:next,payload,recheck_local_reward}))))
     },|tx,(result,plan)|->std::result::Result<String,ApplyError>{
         let Some(plan)=plan else{return Ok(result)};
         if e["action"]["kind"]=="reward"{reward_identity(tx,a,&e)?;}
@@ -1500,9 +1641,19 @@ pub fn apply(
         if plan.outcome=="conflict_preserved"{retain_blocker(tx,a,&key,id,"game_noncommutative_conflict")?;}
         tx.execute("INSERT OR IGNORE INTO cloud_game_migrations VALUES(?1,?2,?3,'self_echo_pending',NULL)",params![a,key,id])?;
         tx.execute("UPDATE cloud_game_migrations SET lifecycle=?1,blocker=?2 WHERE account_id=?3 AND owner_key=?4",params![if plan.outcome=="applied"{"self_echo_pending"}else{"conflict"},if plan.outcome=="applied"{None}else{Some("game_noncommutative_conflict")},a,key])?;
+        if plan.recheck_local_reward {
+            recheck_reward_owners(tx,scope,plan.sequence)?;
+        }
         // One accepted genesis cannot prematurely activate a multi-owner capture.
         let complete:bool=tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM cloud_game_migrations m LEFT JOIN cloud_game_events e ON e.account_id=m.account_id AND e.event_id=m.candidate_id LEFT JOIN cloud_game_apply_ledger l ON l.account_id=e.account_id AND l.event_id=e.event_id WHERE m.account_id=?1 AND (m.lifecycle IN ('blocked','conflict') OR e.state IS NOT 'applied' OR l.outcome IS NOT 'applied')) AND EXISTS(SELECT 1 FROM cloud_game_migrations WHERE account_id=?1 AND owner_key='account') AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.account_id=?1 AND NOT EXISTS(SELECT 1 FROM cloud_game_migrations m WHERE m.account_id=b.account_id AND m.owner_key=json_array(b.project_id,NULL))) AND NOT EXISTS(SELECT 1 FROM stages s JOIN cloud_sync_project_bindings b ON b.project_id=s.project_id WHERE b.account_id=?1 AND NOT EXISTS(SELECT 1 FROM cloud_game_migrations m WHERE m.account_id=b.account_id AND m.owner_key=json_array(b.project_id,s.id)))",[a],|r|r.get(0))?;
-        if complete {tx.execute("UPDATE cloud_game_migrations SET lifecycle='active',blocker=NULL WHERE account_id=?1 AND lifecycle='self_echo_pending'",[a])?;}
+        if complete {
+            // A different dependency can still be waiting when the decision
+            // arrives. Its own successful apply will repeat this check.
+            tx.execute("UPDATE cloud_game_migrations SET lifecycle='active',blocker=NULL
+                WHERE account_id=?1 AND lifecycle='self_echo_pending'
+                  AND NOT EXISTS(SELECT 1 FROM cloud_game_blockers WHERE account_id=?1)
+                  AND NOT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND state='waiting')",[a])?;
+        }
         Ok(plan.outcome)
     }).map_err(|error:ApplyError|error.0)
 }
