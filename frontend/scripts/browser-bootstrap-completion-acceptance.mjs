@@ -1,8 +1,8 @@
 /** C21.1.12: intercept existing production completion endpoint, never a real backend. */
 import assert from 'node:assert/strict'
-export async function acceptBootstrapCompletion({page,scope,users,cases,expectCode,tab,reopenProfile}) {
+export async function acceptBootstrapCompletion({page,scope,users,cases,expectCode,expectWriterBusyDuringRequest,reopenProfile}) {
   const stamp='2026-10-13T00:00:00.000000Z'
-  let mode='ok',held,holdRelease
+  let mode='ok',held,holdResponse
   const installRoute=async()=>page.route('**/api/**',async route=>{
     const req=route.request(),path=new URL(req.url()).pathname
     assert.equal(req.method(),'POST');assert.match(path,/^\/api\/v1\/cloud\/projects\/[^/]+\/bootstrap\/complete$/)
@@ -13,7 +13,7 @@ export async function acceptBootstrapCompletion({page,scope,users,cases,expectCo
     if(mode==='server'){await route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({detail:{code:'fixture_failure',message:'PRIVATE_SERVER_FAILURE'}})});return}
     if(mode==='lost'){await route.abort('failed');return}
     if(mode==='timeout'){held=route;return}
-    if(mode==='hold'){held=route;await new Promise(resolve=>{holdRelease=resolve})}
+    if(mode==='hold') await holdResponse()
     if(mode==='wrong')response.project.bootstrap_id='00000000-0000-4000-8000-000000000000'
     if(mode==='low')response.current_cursor=0
     if(mode==='malformed')response.project.extra='unexpected'
@@ -77,7 +77,12 @@ export async function acceptBootstrapCompletion({page,scope,users,cases,expectCo
   cases.push('server success/local quota retains completing; renderer reload and exact already-active server replay safely commit original proof')
   const lifecycle=await create('lifecycle-completion',['lifecycle-completion-note']);await accept(lifecycle,550);const lifecycleCompleting=await mark(lifecycle)
   for(const testMode of ['keylock','logout','close']){mode=testMode;saved=await snapshot();const result=await page.evaluate(async({scope,b})=>{try{await completion.completeRemote(scope,b);return'bad'}catch(e){return e.code}},{scope,b:lifecycleCompleting});assert.equal(result,'closed');assert.deepEqual(await snapshot(),saved);if(testMode==='close')await page.evaluate(async()=>{globalThis.session=await c21.openBrowserPersistence(users[0])});await page.evaluate(async scope=>{await meta.keys.dispose();globalThis.meta=await c21.metadataFixture(session,scope)},scope);await bind()}
-  mode='hold';const inFlight=remote(lifecycleCompleting);while(!holdRelease)await new Promise(r=>setTimeout(r,10));const competing=await tab();await expectCode(competing,'c21.openBrowserPersistence(users[0])','writer_busy');await competing.close();holdRelease();await inFlight;mode='ok'
+  mode='hold'
+  await expectWriterBusyDuringRequest(hold => {
+    holdResponse = hold
+    return remote(lifecycleCompleting)
+  })
+  mode='ok'
   cases.push('logout/key revocation/session close before response commit retain completing; second real tab cannot acquire writer or race active proof while HTTP awaits outside IDB')
   const final=await snapshot();assert.equal(JSON.stringify(final).includes('PRIVATE_'),false)
   const reopen=async()=>{await page.evaluate(async({scope,users})=>{globalThis.users=users;globalThis.scopeA=scope;globalThis.session=await c21.openBrowserPersistence(users[0]);globalThis.meta=await c21.metadataFixture(session,scope)},{scope,users});await bind();await installRoute()}

@@ -38,19 +38,20 @@ try {
   const routes = ['/projects', `/projects/${projectId}`, '/texts', '/maps', '/notes', `/notes/${projectId}`, `/maps/${projectId}`, '/game', '/integrations', '/help', '/settings']
   for (const route of routes) {
     await page.goto(origin + route)
+    await expect(page).toHaveURL(origin + route)
     await page.waitForLoadState('networkidle')
     await expect(page.locator('.app-shell')).toBeVisible()
     await expect(page.locator('ion-router-outlet .ion-page').last()).toBeVisible()
+    if (route === '/integrations') {
+      await expect(page.locator('#local-sync-unavailable-title')).toBeVisible()
+    }
+    if (route === '/settings') {
+      await expect(page.locator('#platform-title')).toBeVisible()
+      await expect(page.locator('#diagnostics-title')).toHaveCount(0)
+    }
     console.log(`route ${route}: rendered`)
-    await page.waitForTimeout(300)
     assert.equal(await page.locator('html').getAttribute('data-unhandled-rejection'), null)
   }
-  await page.goto(origin + '/integrations')
-  await page.waitForLoadState('networkidle')
-  await expect(page.locator('#local-sync-unavailable-title')).toBeVisible()
-  await page.goto(origin + '/settings')
-  await page.waitForLoadState('networkidle')
-  await expect(page.locator('#diagnostics-title')).toHaveCount(0)
   console.log('native feature restrictions: checked')
   await page.goto(origin + '/admin/login')
   await expect(page.locator('input').first()).toBeVisible()
