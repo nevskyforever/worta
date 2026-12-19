@@ -4,6 +4,7 @@ import { encryptedSyncV3Api as sync } from './encryptedSyncV3'
 const device = '123e4567-e89b-42d3-a456-426614174003'
 const field = { field: 'body.account.merge_events', type: 'extra_forbidden', message: 'Extra inputs are not permitted' }
 const reconcileField = { ...field, field: 'body.account.reconcile_events' }
+const freezeField = { ...field, field: 'body.account.auto_freeze_events' }
 const invalid = (fields: unknown, status = 422, code = 'invalid_request') =>
   new Response(JSON.stringify({ detail: { code, fields } }), { status })
 const success = () => new Response(null, { status: 204 })
@@ -11,8 +12,8 @@ const mockFetch = () => vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Erro
 
 afterEach(() => { vi.restoreAllMocks() })
 
-describe('account game merge compatibility', () => {
-  it('declares merge support with one PUT on an updated server', async () => {
+describe('account game reader compatibility', () => {
+  it('declares merge and auto-freeze support with one PUT on an updated server', async () => {
     const fetch = mockFetch().mockResolvedValueOnce(success())
     await sync.gameReaderCapabilities('token', device)
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -21,15 +22,17 @@ describe('account game merge compatibility', () => {
     expect(options?.method).toBe('PUT')
     expect(JSON.parse(String(options?.body))).toMatchObject({
       device_id: device, project: { codec_id: 12 },
-      account: { codec_id: 13, savings_events: true, merge_events: true, reconcile_events: true },
+      account: { codec_id: 13, savings_events: true, merge_events: true, reconcile_events: true, auto_freeze_events: true },
     })
   })
 
   it.each([
-    { fields: [reconcileField], keepMerge: true },
-    { fields: [field, reconcileField], keepMerge: false },
-    { fields: [reconcileField, field], keepMerge: false },
-  ])('omits only the unsupported reader fields and probes again next cycle ($fields)', async ({ fields, keepMerge }) => {
+    [freezeField],
+    [reconcileField, freezeField],
+    [freezeField, reconcileField],
+    [field, reconcileField, freezeField],
+    [freezeField, reconcileField, field],
+  ])('omits only the unsupported reader fields and probes again next cycle %#', async (...fields) => {
     const fetch = mockFetch().mockResolvedValueOnce(invalid(fields))
       .mockResolvedValueOnce(success()).mockResolvedValueOnce(success())
     await sync.gameReaderCapabilities('token', device)
@@ -38,9 +41,8 @@ describe('account game merge compatibility', () => {
     expect(retry![0]).toBe(first![0])
     expect(retry![1]?.method).toBe('PUT')
     const current = JSON.parse(String(first![1]?.body))
-    expect(current.account).toMatchObject({ merge_events: true, reconcile_events: true })
-    delete current.account.reconcile_events
-    if (!keepMerge) delete current.account.merge_events
+    expect(current.account).toMatchObject({ merge_events: true, reconcile_events: true, auto_freeze_events: true })
+    for (const { field } of fields) delete current.account[field.slice('body.account.'.length)]
     expect(JSON.parse(String(retry![1]?.body))).toEqual(current)
     await sync.gameReaderCapabilities('token', device)
     expect(fetch.mock.calls[2]![1]?.body).toBe(first![1]?.body)
@@ -50,10 +52,11 @@ describe('account game merge compatibility', () => {
     const fetch = mockFetch()
     for (const response of [
       new Response(null, { status: 422 }), invalid(undefined), invalid(null), invalid([]), invalid([null]),
-      invalid([field]), invalid([reconcileField, reconcileField]), invalid([field, field, reconcileField]),
-      invalid([reconcileField, { ...field, field: 'body.project.merge_events' }]),
-      invalid([{ ...reconcileField, type: 'bool_type' }]), invalid([reconcileField, { ...field, type: 'bool_type' }]),
-      invalid([reconcileField], 401), invalid([reconcileField], 422, 'other'),
+      invalid([field]), invalid([reconcileField]), invalid([field, freezeField]), invalid([freezeField, freezeField]),
+      invalid([freezeField, reconcileField, reconcileField]), invalid([field, field, reconcileField, freezeField]),
+      invalid([freezeField, { ...field, field: 'body.project.merge_events' }]),
+      invalid([{ ...freezeField, type: 'bool_type' }]), invalid([freezeField, { ...reconcileField, type: 'bool_type' }]),
+      invalid([freezeField], 401), invalid([freezeField], 422, 'other'),
     ]) {
       fetch.mockClear().mockResolvedValueOnce(response)
       await expect(sync.gameReaderCapabilities('token', device)).rejects.toMatchObject({ status: response.status })
@@ -62,13 +65,13 @@ describe('account game merge compatibility', () => {
   })
 
   it('propagates a failed legacy declaration without further retries', async () => {
-    const fetch = mockFetch().mockResolvedValueOnce(invalid([reconcileField])).mockResolvedValueOnce(invalid([field]))
+    const fetch = mockFetch().mockResolvedValueOnce(invalid([freezeField])).mockResolvedValueOnce(invalid([reconcileField]))
     await expect(sync.gameReaderCapabilities('token', device)).rejects.toMatchObject({ code: 'invalid_request' })
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
-  it.each([20, 21] as const)('never retries the version-%i gate or account push as another version', async version => {
-    const fetch = mockFetch().mockResolvedValueOnce(invalid([reconcileField])).mockResolvedValueOnce(invalid([reconcileField]))
+  it.each([20, 21, 22] as const)('never retries the version-%i gate or account push as another version', async version => {
+    const fetch = mockFetch().mockResolvedValueOnce(invalid([freezeField])).mockResolvedValueOnce(invalid([freezeField]))
     await expect(sync.gameReaderGate('token', version)).rejects.toMatchObject({ status: 422 })
     const eventId = '123e4567-e89b-42d3-a456-426614174010'
     await expect(sync.pushAccount('token', device, [{

@@ -6,6 +6,8 @@ import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { gameActionId, transitionGame, type ProjectGameState } from '@/cloud/gameProjectTransition'
 import { localStreakView, priorDayProgress, streakGrowth, type StreakPlan } from './streakGrowth'
 import type { AccountGameBase, AccountGameEvent, ProjectGameEvent, StreakBase } from '@/cloud/gameCodec'
+import type { OnlineGame } from './onlineGame'
+import { coveredByPlan, samePlan, type PlanWrite } from './cumulativePlan'
 import type { BrowserProjectProgress } from './progressApply'
 import type { WebStructure } from './webStructure'
 import { OnlineGameHistory } from './onlineGameHistory'
@@ -14,9 +16,14 @@ export interface OnlineProjectGame {
   event: ProjectGameEvent
   state: ProjectGameState
   displayStreak?: StreakBase
+  writes?: PlanWrite[]
   history: ProjectGameEvent[]
   resolutionPending?: true
 }
+
+type CalendarDay = { day: string; frozen: boolean; head: string }
+type Calendar = ReadonlyMap<string, CalendarDay[]>
+type ProjectView = { progressHeads: ProgressEvent[]; progress: BrowserProjectProgress[]; games: OnlineProjectGame[] }
 
 function reject(): never { throw new Error('unsupported_progress_history') }
 
@@ -32,6 +39,9 @@ export class OnlineProgress {
   // Desktop. Later writes and changes of plan cannot justify an earlier bonus.
   private previous = new Map<string, bigint>()
   private plans = new Map<string, { settings: StreakPlan; streak: StreakBase; sequence: number }>()
+  // Keep calendar days on their account branch, outside the immutable project
+  // snapshots used to check rewards. The selected parent survives a merge.
+  private readonly calendars = new WeakMap<OnlineGame, Calendar>()
   actions = new Map<string, ProjectGameEvent>()
 
   // Capture the stage at delivery time. Counting children before replay allows
@@ -116,14 +126,12 @@ export class OnlineProgress {
       const state = a.kind === 'adopt_local'
         ? { streak: structuredClone(a.base), completion_claimed: a.completion_claimed }
         : transitionGame(event, prior?.state) as ProjectGameState
-      let displayStreak = prior?.displayStreak
       if (a.kind === 'writing') {
         const previous = this.previous.get(a.progress_event_id)
         if (previous === undefined) reject()
-        displayStreak = localStreakView(displayStreak ?? state.streak, settings, a.fact, previous)
         this.plans.set(h.event_id, { settings: { ...settings }, streak: state.streak, sequence })
       }
-      return { event, state, displayStreak }
+      return { event, state }
     })
     this.projectGames.set(key, history)
     this.actions.set(h.event_id, event)
@@ -140,23 +148,112 @@ export class OnlineProgress {
       canonical(expected.after) !== canonical(action.after) || canonical(expected.reward) !== canonical(action.reward)) reject()
   }
 
-  view(project: string) {
-    const progress: BrowserProjectProgress[] = []
+  // Follow the referenced owner branch, even when a later writing event has
+  // already arrived. A decision only carries the selected project's history.
+  private series(head: ProjectGameEvent, days: CalendarDay[] = []) {
+    const history: ProjectGameEvent[] = []
+    const ids = new Set<string>()
+    let node: ProjectGameEvent | undefined = head
+    let streak: StreakBase | undefined
+    while (node) {
+      history.push(node)
+      ids.add(node.header.event_id)
+      const action = node.action
+      if (action.kind === 'genesis' || action.kind === 'adopt_local') {
+        streak = action.base
+        break
+      }
+      node = this.actions.get(action.kind === 'resolution' ? action.selected_event_id : node.header.parents[0]!)
+    }
+    if (!streak) reject()
+    const credits = days.filter(row => ids.has(row.head)).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0)
+    const writes: PlanWrite[] = []
+    let index = 0
+    // A genuine writing day takes precedence over a freeze for the same date.
+    function through(base: StreakBase, until?: string) {
+      let rows: StreakBase['history'] | undefined
+      while (index < credits.length && (!until || credits[index]!.day < until)) {
+        const { day, frozen } = credits[index++]!
+        const last = (rows ?? base.history).at(-1)
+        if (!base.enabled || !last || Date.parse(day) - Date.parse(last.day) !== 86_400_000) continue
+        rows ??= [...base.history]
+        rows.push({ day, frozen })
+      }
+      return rows ? { ...base, history: rows, maximum: Math.max(base.maximum, rows.length),
+        freezes: rows.filter(row => row.frozen).length, lost_day: null, lost_length: 0 } : base
+    }
+    let anchor: PlanWrite | undefined
+    for (const {header, action} of history.reverse()) {
+      if (action.kind !== 'writing') continue
+      const plan = this.plans.get(header.event_id)
+      const previous = this.previous.get(action.progress_event_id)
+      if (!plan || previous === undefined) reject()
+      const write = { settings: plan.settings, fact: action.fact, previous }
+      writes.push(write)
+      // The first balance and the current fact suffice. Avoid scanning every
+      // preceding entry again for each day of a long project.
+      if (!anchor || !samePlan(anchor.settings, plan.settings)) anchor = write
+      streak = through(streak, action.fact.writing_day)
+      if (coveredByPlan([anchor, write], action.fact.writing_day)) {
+        streak = localStreakView(streak, plan.settings, action.fact, previous)
+      }
+    }
+    return { history, writes, displayStreak: through(streak) }
+  }
+
+  applyAccount(event: AccountGameEvent, previous: OnlineGame | undefined, next: OnlineGame) {
+    const prior = previous && this.calendars.get(previous)
+    const {action} = event
+    if (action.kind !== 'auto_freeze' && action.kind !== 'planned_day') {
+      if (prior) this.calendars.set(next, prior)
+      return
+    }
+    const calendar = new Map(prior)
+    const day = action.writing_day
+    for (const {stage_id, project_event_id} of action.targets) {
+      const source = this.actions.get(project_event_id)
+      if (!source || source.header.account_id !== event.header.account_id
+        || source.header.project_id !== action.project_id || source.header.stage_id !== stage_id) reject()
+      const key = canonical([action.project_id, stage_id])
+      const days = prior?.get(key) ?? []
+      const { displayStreak, writes } = this.series(source, days)
+      const last = displayStreak.history.at(-1)
+      if (!displayStreak.enabled || !last || Date.parse(day) - Date.parse(last.day) !== 86_400_000
+        || (action.kind === 'planned_day' && !coveredByPlan(writes, day))) reject()
+      calendar.set(key, [...days, { day, frozen: action.kind === 'auto_freeze', head: project_event_id }])
+    }
+    this.calendars.set(next, calendar)
+  }
+
+  projectViews(account?: OnlineGame) {
+    const calendar = account && this.calendars.get(account)
+    const projects = new Map<string, ProjectView>()
+    function project(id: string) {
+      const view = projects.get(id) ?? { progressHeads: [], progress: [], games: [] }
+      projects.set(id, view)
+      return view
+    }
     for (const tips of this.chains.values()) {
       if (tips.size !== 1) reject()
       const chain = tips.values().next().value!
       if (chain.migration) reject()
-      if (chain.project_id === project) progress.push(chain)
+      const view = project(chain.project_id)
+      view.progressHeads.push(this.sources.get(chain.event_id)!)
+      view.progress.push(chain)
     }
-    return {
-      progressHeads: progress.map(chain => this.sources.get(chain.event_id)!),
-      progress,
-      games: [...this.projectGames.values()].flatMap(history => {
-        const selected = history.view()
-        if (!selected || selected.value.event.header.project_id !== project) return []
-        return [{ ...selected.value, ...(selected.pending ? { resolutionPending: true as const } : {}),
-          history: [...selected.lineage].reverse().map(id => this.actions.get(id)!) }]
-      }),
+    for (const [key, history] of this.projectGames) {
+      const selected = history.view()
+      if (!selected) continue
+      const { event } = selected.value
+      project(event.header.project_id).games.push({
+        ...selected.value, ...this.series(event, calendar?.get(key)),
+        ...(selected.pending ? { resolutionPending: true as const } : {}),
+      })
     }
+    return projects
+  }
+
+  view(project: string) {
+    return this.projectViews().get(project) ?? { progressHeads: [], progress: [], games: [] }
   }
 }

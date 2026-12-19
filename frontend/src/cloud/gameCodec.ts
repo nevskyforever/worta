@@ -10,7 +10,7 @@ import { progressMicros, type ProgressFact } from './progressCodec'
 
 /** Frozen C18.5.06 frames; migration and reader activation belong to the runtime. */
 export const GAME_CODEC = { project: 12, account: 13 } as const
-export const GAME_LIMITS = { frameBytes: 1024 * 1024, parents: 64, inventory: 512, claims: 4096, days: 4096 } as const
+export const GAME_LIMITS = { frameBytes: 1024 * 1024, parents: 64, inventory: 512, claims: 4096, days: 4096, freezeTargets: 512 } as const
 export type GameRule = 'legacy-game-v1' | 'native-game-v1' | 'python-game-v1'
 export interface StreakBase {
   history: Array<{ day: string; frozen: boolean }>
@@ -64,7 +64,10 @@ export type ProjectGameAction =
   | { kind: 'freeze'; writing_day: string; account_action_id: string; before: StreakBase; after: StreakBase }
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
+export type AutoFreezeTarget = { stage_id: string | null; project_event_id: string }
 export type AccountGameAction =
+  | { kind: 'auto_freeze'; writing_day: string; project_id: string; targets: AutoFreezeTarget[]; before_count: number; after_count: number }
+  | { kind: 'planned_day'; writing_day: string; project_id: string; targets: AutoFreezeTarget[] }
   | (CreativeRequest & {success:boolean;resolved_at:string})
   | DailyRequest
   | SessionEvent
@@ -84,7 +87,7 @@ export type AccountGameAction =
   | { kind: 'resolution'; selected_event_id: string }
   | { kind: 'merge'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -109,6 +112,38 @@ function heads(v: unknown, nonempty = false): asserts v is string[] {
   if (!Array.isArray(v) || v.length > GAME_LIMITS.parents || nonempty && !v.length || v.some((s, i) => !uuid(s) || i > 0 && String(v[i - 1]) >= String(s))) fail()
 }
 function reward(v: unknown, signed = false) { const r = exact(v, ['coins', 'experience']); amount(r.coins, signed); amount(r.experience, signed) }
+// Native global_freeze_after never awards a bonus or changes the global maximum.
+export function freezeAfter(before: StreakBase, writingDay: string): StreakBase | undefined {
+  const last = before.history.at(-1)
+  if (!before.enabled || !last || !day(writingDay) || Date.parse(writingDay) - Date.parse(last.day) !== 86_400_000) return
+  if (before.history.length >= GAME_LIMITS.days) fail('game_resource_limit')
+  return {
+    ...before, history: [...before.history, { day: writingDay, frozen: true }],
+    freezes: before.history.filter(entry => entry.frozen).length + 1,
+  }
+}
+
+function validateCalendarDay(a: Record<string, unknown>, id: string, parent: string) {
+  const paid = a.kind === 'auto_freeze'
+  exact(a, ['kind', 'writing_day', 'project_id', 'targets', ...(paid ? ['before_count', 'after_count'] : [])])
+  if (paid && (!integer(a.before_count, 10000) || a.before_count < 1 || a.after_count !== a.before_count - 1)) fail()
+  if (!day(a.writing_day) || !identity(a.project_id)
+    || !Array.isArray(a.targets) || !a.targets.length || a.targets.length > GAME_LIMITS.freezeTargets) fail()
+  const seen = new Set([id, parent])
+  let previous = ''
+  for (const target of a.targets) {
+    const { stage_id, project_event_id } = exact(target, ['stage_id', 'project_event_id'])
+    if (!uuid(project_event_id) || seen.has(project_event_id)) fail()
+    seen.add(project_event_id)
+    if (stage_id === null) {
+      if (a.targets.length !== 1) fail()
+    } else {
+      if (!identity(stage_id) || stage_id <= previous) fail()
+      previous = stage_id
+    }
+  }
+}
+
 export function streakLossAfter(before: StreakBase, writingDay: string): StreakBase | undefined {
   const last = before.history.at(-1)?.day
   if (!last || !before.enabled || !day(writingDay) || (before.lost_day && before.lost_day >= last)) return
@@ -325,7 +360,8 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14 || e.version === 15 || e.version === 16 || e.version === 18 || e.version === 19) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
-    (e.version === 20 || e.version === 21) && (e.action as Record<string, unknown>)?.kind === 'merge'
+    e.version === 22 && ['auto_freeze','planned_day'].includes(String((e.action as Record<string, unknown>)?.kind))
+    || (e.version === 20 || e.version === 21) && (e.action as Record<string, unknown>)?.kind === 'merge'
     || e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
     || (e.version === 4 || e.version === 15 || e.version === 16 || e.version === 17) && (e.action as Record<string, unknown>)?.kind === 'inventory'
       && (e.action as Record<string, unknown>).operation === 'use'
@@ -377,6 +413,10 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   } else {
     switch (a.kind) {
       case 'genesis': case 'adopt_local': exact(a, ['kind', 'base']); base(a.base, e.version); break
+      case 'auto_freeze': case 'planned_day':
+        if (e.version !== 22) fail()
+        validateCalendarDay(a, h.event_id, h.parents[0]!)
+        break
       case 'reward': exact(a, ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']); if (!identity(a.project_id) || !uuid(a.project_action_id) || a.reward_id !== `reward:${a.project_action_id}`) fail(); reward(a.reward); break
       case 'challenge_focus':
         exact(a,['kind'])

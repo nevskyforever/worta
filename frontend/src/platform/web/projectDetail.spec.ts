@@ -138,3 +138,22 @@ it('carries forward an anchored target, finishes on deadline and omits completed
   expect(view(25).today_goal).toBe(1000)
   expect(view(25, 'завершен').today_goal).toBeNull()
 })
+
+it.each(['активен', 'active'])('carries surplus through a stage day without entries and reports proven freezes (%s)', status => {
+  const active = { ...settings, personal_goal: 50, status, deadline: null, streak_enabled: true }
+  const base = { enabled: true, maximum: 0, freezes: 0, history: [] }
+  const games = [{
+    event: { header: { stage_id: 'a' } }, state: { streak: base },
+    displayStreak: { ...base, maximum: 2, freezes: 1, history: [
+      { day, frozen: false }, { day: '2026-11-24', frozen: true },
+    ] },
+    writes: [{ settings: active, previous: 0n,
+      fact: { writing_day: day, new_total: '200.000000', delta: '100.000000' } }],
+  }] as unknown as Parameters<typeof projectDetail>[0]['games']
+  const data = { ...snapshot, stages: [{ id: 'a', name: 'a', settings: active }], games }
+  const view = projectDetail(data, false, new Date(2026, 10, 24))
+  expect(view.project.stages[0]).toMatchObject({ added_today: 0, today_goal: 200, total: 200, plan_daily_goal: 50 })
+  expect(view.statistics('a')?.metrics).toMatchObject({ freezes_used: 1 })
+  const edited = { ...data, stages: [{ ...data.stages[0]!, settings: { ...active, personal_goal: 100 } }] }
+  expect(projectDetail(edited, false, new Date(2026, 10, 24)).project.stages[0]?.today_goal).toBe(300)
+})

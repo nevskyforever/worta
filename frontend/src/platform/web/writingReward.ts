@@ -1,4 +1,5 @@
 import { priorDayProgress, streakGrowth } from './streakGrowth'
+import { coveredByPlan } from './cumulativePlan'
 import { canonical } from '@/cloud/projectMetadataCodec'
 import { completionReward, gameActionId, transitionGame, writingCoefficients, writingReward } from '@/cloud/gameProjectTransition'
 import { frameGameEvent, type AccountGameEvent, type AccountGameBase, type ProjectGameEvent } from '@/cloud/gameCodec'
@@ -90,7 +91,13 @@ export async function planWriting(read: BrowserCloudProjectRead, progress: Progr
   const credits = [credit]
   let state = transitionGame(credit, account.state, source) as AccountGameBase
   const entries = read.progress?.find(chain => chain.stage_id === stage_id)?.entries ?? []
-  const growth = trackGlobalStreak && settings && 'streak' in owner && streakGrowth(settings, fact, priorDayProgress(entries, fact.writing_day), owner.streak, state)
+  const previous = priorDayProgress(entries, fact.writing_day)
+  const writes = read.games?.find(row => row.event.header.stage_id === stage_id)?.writes ?? []
+  // A full daily increment may still fall short of the cumulative target.
+  // Apply this check on authoring only to keep existing v1 rewards readable.
+  const growth = trackGlobalStreak && settings && 'streak' in owner
+    && coveredByPlan([...writes, { settings, fact, previous }], fact.writing_day)
+    && streakGrowth(settings, fact, previous, owner.streak, state)
   if (growth) {
     const refs = [id]
     const streakId = await gameActionId(account_id, 'global_streak', [fact.writing_day, refs])

@@ -19,8 +19,11 @@ import { sealProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/pro
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
 import games from '@/cloud/__fixtures__/gameCodecV1.json'
 import type { AccountGameEvent } from '@/cloud/gameCodec'
-import { sealCredit } from './writingReward'
-import { inventoryTrade } from './onlineGame'
+import { planWriting, sealAction, sealCredit } from './writingReward'
+import { sealWorkspaceProgress, workspaceProgress } from './workspaceProgress'
+import { createGameProfile, inventoryTrade } from './onlineGame'
+import { nextAutoFreeze } from './autoFreezeWriter'
+import { gameActionId } from '@/cloud/gameProjectTransition'
 import { readBrowserCatalog, readBrowserCloudProject, readDesktopNotificationFeed, type HistoryHints } from './cloudRead'
 const base = vectors[0]!.event as ProjectMetadataEvent
 let amk: AccountMasterKey, active: boolean
@@ -32,7 +35,7 @@ async function item(event: ProjectMetadataEvent, seq: number): Promise<V3PullIte
     entity_id: event.header.entity_id, entity_type: 'project_metadata', operation: event.header.operation === 'delete' ? 'delete' : 'upsert',
     revision: event.header.revision, updated_at: event.header.updated_at, deleted_at: event.deleted_at, server_sequence: seq }, object: await sealProjectMetadataEvent(amk, event) }
 }
-const read = (delivery?: 'recovery', proposedName?: {name:string; exceptId?:string}) => readBrowserCloudProject({ delivery, proposedName, auth, deviceId: base.header.device_id, projectId: 'project', signal: new AbortController().signal,
+const read = (delivery?: 'recovery', proposedName?: {name:string; exceptId?:string}, deviceId = base.header.device_id) => readBrowserCloudProject({ delivery, proposedName, auth, deviceId, projectId: 'project', signal: new AbortController().signal,
   current: () => active, lease: { localAccountId: 'local', canonicalUserId: base.header.account_id, authEpoch: auth.requireContext().authEpoch,
     keyEpoch: 1, keyContextId: 'key', isCurrent: () => active, use: async fn => fn(amk) } })
 const feed = () => readDesktopNotificationFeed({ auth, deviceId: base.header.device_id, projectId: base.header.project_id,
@@ -50,6 +53,118 @@ beforeEach(async () => {
     origin_device_id: base.header.device_id, state: 'active', initial_event_count: 0, initial_max_server_sequence: 0 }] }))
   vi.spyOn(encryptedSyncV3Api, 'pull').mockImplementation(async () => ({ protocol_version: 3, encrypted_sync_version: 3, items: structuredClone(rows), next_cursor: high, has_more: false }))
 })
+function webHistory() {
+  vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({current_cursor: high, projects: [{
+    project_id: 'project', bootstrap_id: base.header.bootstrap_id, origin_device_id: base.header.device_id,
+    state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
+  }]}))
+  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: high, has_more: false,
+    items: rows.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  }))
+}
+
+it('replays an earned day and a paid day against their exact owner without crediting a second reward', async () => {
+  webHistory()
+  const {account_id, device_id} = base.header
+  const genesis = createGameProfile(account_id, device_id)
+  if (genesis.action.kind !== 'genesis') throw Error('fixture')
+  genesis.action.base.inventory = [{category: 'Предметы', item_id: 'Заморозка', count: 2}]
+  async function push(value: AccountGameEvent) {
+    const {event, object} = await sealCredit(amk, value)
+    rows.push({event: {...event, device_id, server_sequence: ++high}, object})
+  }
+  await push(genesis)
+  const initial = await read('recovery')
+  async function write(current: typeof initial, total: number, day: string) {
+    const progress = workspaceProgress(current, device_id, null, {total}, crypto.randomUUID())
+    progress.entries[0]!.writing_day = day
+    const batch = (await planWriting(current, progress))!
+    for (const value of [...batch.facts, ...batch.actions]) {
+      const {event, object} = await ('action' in value ? sealAction(amk, value) : sealWorkspaceProgress(amk, value))
+      rows.push({event: {...event, device_id, server_sequence: ++high}, object})
+    }
+    for (const credit of batch.credits) await push(credit)
+    return read('recovery')
+  }
+  const writing = await write(initial, 200, '2026-10-05')
+  const planned = (await nextAutoFreeze(writing, device_id, '2026-10-08'))!
+  expect(planned.action).toMatchObject({kind: 'planned_day', writing_day: '2026-10-06'})
+  await push(planned)
+  const earned = await read('recovery')
+  const before = writing.game!.state
+  expect(earned.game!.state).toEqual({ ...before, global_streak: { ...before.global_streak, maximum: 2,
+    history: [...before.global_streak.history, { day: '2026-10-06', frozen: false }] } })
+  const paid = (await nextAutoFreeze(earned, device_id, '2026-10-08'))!
+  if (paid.action.kind !== 'auto_freeze') throw Error('fixture')
+  const { writing_day, project_id, targets } = paid.action
+  expect(writing_day).toBe('2026-10-07')
+
+  const forgedId = crypto.randomUUID()
+  await push({ ...paid, header: { ...paid.header, event_id: forgedId, entity_id: 'game:' + forgedId } })
+  await expect(read('recovery')).rejects.toMatchObject({code: 'unsupported_history_family'})
+  rows.pop()
+  high--
+
+  // Keep the correct deterministic ID on forged proofs to test owner and plan verification too.
+  for (const action of [{ ...paid.action, project_id: 'foreign' }, { ...paid.action, after_count: 0, before_count: 1 },
+    { ...paid.action, targets: [{ stage_id: null, project_event_id: crypto.randomUUID() }] },
+    { kind: 'planned_day' as const, writing_day, project_id, targets }]) {
+    const event_id = await gameActionId(account_id, action.kind, [paid.header.parents[0], writing_day, action.project_id, action.targets])
+    await push({ ...paid, action, header: { ...paid.header, event_id, entity_id: 'game:' + event_id } })
+    await expect(read('recovery')).rejects.toThrow()
+    rows.pop()
+    high--
+  }
+  await push(paid)
+  const frozen = await read('recovery')
+  const expected = [...earned.game!.state.global_streak.history, { day: writing_day, frozen: true }]
+  expect(frozen.game!.state).toEqual({ ...earned.game!.state, inventory: [{ ...before.inventory[0], count: 1 }],
+    global_streak: { ...earned.game!.state.global_streak, history: expected, freezes: 1 } })
+  expect(frozen.games![0]!.displayStreak).toMatchObject({ history: expected, maximum: 3, freezes: 1 })
+  expect(frozen.games![0]!.state.streak.history).toEqual([])
+  expect(await nextAutoFreeze(frozen, device_id, '2026-10-08')).toBeUndefined()
+
+  // A Desktop-only account has no Web bootstrap. It needs the verified
+  // online calendar too, without gaining permission to append Web events.
+  const nativeRegistry = { current_cursor: high, projects: [{ project_id: 'project', bootstrap_id: base.header.bootstrap_id,
+    origin_device_id: device_id, state: 'active' as const, initial_event_count: 0, initial_max_server_sequence: 0 }] }
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValueOnce(nativeRegistry).mockResolvedValueOnce(nativeRegistry)
+  const native = await read('recovery', undefined, crypto.randomUUID())
+  expect(native).toMatchObject({ nativeBootstrap: true, materials: { notes: [] }, ready: false,
+    writerAuthorized: false, declarationAllowed: false })
+  expect(native.game).toEqual(frozen.game)
+  expect(native.games).toEqual(frozen.games)
+  expect(native.planHead).toBeUndefined()
+  expect(native.autoFreezeProjects).toBeUndefined()
+
+  // A later sync can deliver actual writing on the frozen day. It wins
+  // for the project display, without undoing the verified account debit.
+  const updated = await write(frozen, 310, writing_day)
+  expect(updated.games![0]!.displayStreak).toMatchObject({ maximum: 3, freezes: 0,
+    history: [...earned.game!.state.global_streak.history, { day: writing_day, frozen: false }] })
+  expect(updated.game!.state.inventory).toEqual(frozen.game!.state.inventory)
+  rows.splice(frozen.cursor)
+  high = frozen.cursor
+
+  // Selecting a sibling must also discard the day from the owner's display.
+  const sibling = inventoryTrade(earned.game!, device_id, 0, 'buy')
+  await push(sibling)
+  const event_id = crypto.randomUUID()
+  const merge: AccountGameEvent = { version: 21, header: { ...sibling.header, event_id, entity_id: 'game:' + event_id,
+    revision: sibling.header.revision + 1, parents: [paid.header.event_id, sibling.header.event_id].sort() },
+    action: { kind: 'merge', selected_event_id: sibling.header.event_id } }
+  await push({ ...merge, version: 20 })
+  await expect(read('recovery')).rejects.toThrow()
+  rows.pop()
+  high--
+  await push(merge)
+  const merged = await read('recovery')
+  expect(merged.games![0]!.displayStreak).toEqual(earned.games![0]!.displayStreak)
+  expect(merged.game!.state.inventory).toContainEqual(before.inventory[0])
+})
+
 it.each([1, 20] as const)('authenticates both branches and waits for a verified v%i decision before writing', async version => {
   const genesis = structuredClone(games.examples.find(row => row.name === 'account-genesis')!.event) as AccountGameEvent
   const {account_id, device_id} = base.header
@@ -67,15 +182,7 @@ it.each([1, 20] as const)('authenticates both branches and waits for a verified 
   await push(genesis)
   await push(recent)
   await push(stale)
-  vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({current_cursor: high, projects: [{
-    project_id: 'project', bootstrap_id: base.header.bootstrap_id, origin_device_id: device_id,
-    state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
-  }]}))
-  vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async () => JSON.stringify({
-    protocol_version: 3, encrypted_sync_version: 3, next_cursor: high, has_more: false,
-    items: rows.map(({event, object}) => ({event, object: {...object,
-      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
-  }))
+  webHistory()
   const preview = (await read('recovery')).game!
   expect(preview).toMatchObject({head:recent.header, state:{coins:'221.000000'}, resolutionPending:true})
   expect(() => inventoryTrade(preview, device_id, 0, 'buy')).toThrow('unsupported_game_history')

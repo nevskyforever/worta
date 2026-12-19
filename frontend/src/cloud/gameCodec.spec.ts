@@ -7,6 +7,39 @@ import { decryptAccountObject, encryptAccountObject } from '@/crypto/accountObje
 
 const examples = fixture.examples.map(v => ({ ...v, event: v.event as GameEvent }))
 describe('Game codec cross-language contract', () => {
+  it('restricts grouped calendar days to v22 with distinct, ordered owner proofs', () => {
+    const root = examples.find(item => item.name === 'account-genesis')!.event.header
+    if (root.scope !== 'account') throw Error('fixture')
+    const id = crypto.randomUUID()
+    const header = { ...root, rule: 'native-game-v1' as const, event_id: id, entity_id: 'game:' + id,
+      revision: 2, parents: [root.event_id] }
+    // UTF-16 order differs from scalar order for this pair, as in Desktop.
+    const first = { stage_id: '😀', project_event_id: crypto.randomUUID() }
+    const second = { stage_id: '\ue000', project_event_id: crypto.randomUUID() }
+    const action = { kind: 'auto_freeze' as const, writing_day: '2027-01-03', project_id: 'p',
+      targets: [first, second], before_count: 2, after_count: 1 }
+    const event = { version: 22 as const, header, action }
+    expect(unframeGameEvent(frameGameEvent(event), 'account')).toEqual(event)
+    const planned = { ...event, action: { kind: 'planned_day' as const, writing_day: action.writing_day,
+      project_id: 'p', targets: [{ ...first, stage_id: null }] } }
+    expect(unframeGameEvent(frameGameEvent(planned), 'account')).toEqual(planned)
+    for (const value of [event, planned]) {
+      expect(() => validateGameEvent({ ...value, version: 1 })).toThrow()
+      expect(() => validateGameEvent({ ...value, header: { ...header, rule: 'python-game-v1' } })).toThrow()
+      for (const targets of [[], [second, first], [first, { ...second, stage_id: first.stage_id }],
+        [first, { ...second, project_event_id: first.project_event_id }], [{ ...first, stage_id: null }, second],
+        [{ ...first, project_event_id: id }], [{ ...first, project_event_id: root.event_id }],
+        [{ ...first, extra: 1 }], Array.from({ length: 513 }, (_, i) =>
+          ({ stage_id: String(1000 + i), project_event_id: crypto.randomUUID() }))]) {
+        expect(() => validateGameEvent({ ...value, action: { ...value.action, targets } })).toThrow()
+      }
+    }
+    for (const patch of [{ writing_day: '2027-02-29' }, { kind: 'planned_day' }, { after_count: 0 },
+      { before_count: 0, after_count: -1 }, { project_id: null }]) {
+      expect(() => validateGameEvent({ ...event, action: { ...action, ...patch } })).toThrow()
+    }
+  })
+
   it('preserves authenticated legacy bonuses and rejects downgrades and invalid effect data', () => {
     const source = examples.find(item => item.name === 'account-genesis')!.event
     if (source.action.kind !== 'genesis') throw new Error('genesis')

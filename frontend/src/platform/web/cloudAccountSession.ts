@@ -2,6 +2,7 @@ import { cachedTransport, clearReadCache } from './verifiedReadCache'
 import { BrowserDiagnostics } from '@/diagnostics/browser'
 import { Diagnostics } from '@/diagnostics/service'
 import { writingDate } from './writingDay'
+import { calendarAvailable, nextAutoFreeze } from './autoFreezeWriter'
 import { readPreferences, writePreferences } from '@/cloud/sharedPreferences'
 import type { PreferenceSnapshot } from './webPreferences'
 import { catalogEditUnchanged, sealCatalogEdit, type CatalogEdit } from './webCatalog'
@@ -392,7 +393,7 @@ export class BrowserCloudAccountSession {
     return this.commitAccountGame(current, event, active)
   }
 
-  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 19 = 3) {
+  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 19 | 22 = 3) {
     const { request, scope } = this.unlockedSync(signal)
     // A browser joining an existing Desktop workspace can be an unregistered writer.
     const check = () => request(token => encryptedSyncV3Api.gameReaderGate(token, version))
@@ -423,15 +424,34 @@ export class BrowserCloudAccountSession {
   }
 
   async refreshGameDay(projectId: string | null, cursor: number, signal: AbortSignal) {
-    const { request, scope, signal: active } = this.unlockedSync(signal)
-    const current = await this.readGameSource(projectId, active)
+    const { request, scope, signal: active, check } = this.unlockedSync(signal)
+    let current = await this.readGameSource(projectId, active)
     if (!current.game || (current.projectId !== null && !current.planHead) || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
       throw new BrowserCloudReadError('server_changed')
     const settings = await this.preferences(active)
-    if (settings.values.global_streak === false || settings.values.game_mode === false) return current
-    const event = await missedWritingDay(current.game, scope.deviceId, writingDate(new Date(), settings.values.start_day_time))
-    return event ? this.commitAccountGame(current, event, active) : current
+    if (settings.values.global_streak === false) return current
+    const gameMode = settings.values.game_mode !== false
+    const today = writingDate(new Date(), settings.values.start_day_time)
+    let calendarReady = false
+    // Each step changes the parent, balance and possibly several owners.
+    // Always use the verified server response to decide the following step.
+    while (current.game && !active.aborted) {
+      if (!calendarAvailable(current)) return current
+      const event = await nextAutoFreeze(current, scope.deviceId, today, gameMode)
+        ?? (gameMode ? await missedWritingDay(current.game, scope.deviceId, today) : undefined)
+      if (!event) break
+      if (current.cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('server_changed')
+      if (event.version === 22 && !calendarReady) {
+        calendarReady = await this.gameActionWriteReady(active, 22).catch(() => false)
+        // Older devices cannot read this action yet. Preserve the verified
+        // view and do not replace a covered day with a loss.
+        if (!calendarReady) { check(); return current }
+      }
+      current = await this.commitAccountGame(current, event, active)
+      if (event.version === 2) break
+    }
+    return current
   }
 
   private async commitAccountGame(current: BrowserCloudProjectRead | EmptyCatalogRead, event: AccountGameEvent, signal: AbortSignal) {
@@ -448,7 +468,7 @@ export class BrowserCloudAccountSession {
       await request(token => encryptedSyncV3Api.tradeGame(token, scope.deviceId, { object, event: {
         canonical_user_id: h.account_id, event_id: h.event_id, entity_type: 'account_game', entity_id: h.entity_id,
         updated_at: h.updated_at, scope: 'account', revision: h.revision, operation: 'upsert', deleted_at: null,
-      } }, cursor, current.projectId === null ? current.catalogEpoch : current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 19 || event.version === 17 || event.version === 16 || event.version === 15 ? event.version : undefined))
+      } }, cursor, current.projectId === null ? current.catalogEpoch : current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 19 || event.version === 17 || event.version === 16 || event.version === 15 || event.version === 22 ? event.version : undefined))
     } finally { frame.fill(0) }
     const verified = await this.readGameSource(projectId, active)
     check()

@@ -89,10 +89,10 @@ describe('paired Game production runtime',()=>{
     expect(push.mock.calls[0]![2][0]!.object.crypto_version).toBe(scope==='project'?1:2)
     expect(invoke).toHaveBeenCalledWith('game_sync_command',expect.objectContaining({request:expect.objectContaining({action:'receipt',server_sequence:5,duplicate:true})}))
   })
-  it.each([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21])('checks reader support before uploading sealed v%i actions and requesting a receipt', async version => {
+  it.each([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22])('checks reader support before uploading sealed v%i actions and requesting a receipt', async version => {
     const {runtime, gate} = await setup()
     const base = genesis('account')
-    const event = {...base, version, action: version >= 20 ? {kind:'merge',selected_event_id:base.header.event_id} : version === 19 ? {kind:'bank',operation:'process',tenths:0,days:0,flag:false,at:'2026-12-13T00:00:00Z'} : version === 18 ? base.action : version === 17 ? {kind:'inventory',operation:'use',category:'Предметы',item_id:'Жетон новой цели',count:1,before_count:1,after_count:0,coins_delta:'0.000000',unit_price:'0.000000'} : version === 16 ? {kind:'inventory',operation:'use',category:'Зелья',item_id:'Часовое зелье познания',result:'2026-12-13T10:00:00Z',before_count:1,after_count:0,count:1,unit_price:'0.000000',coins_delta:'0.000000'} : version === 15 ? {kind:'inventory',operation:'use',category:'Предметы',item_id:'Нить ритуала',before_count:1,after_count:0,count:1,unit_price:'0.000000',coins_delta:'0.000000'} : version === 14 ? {kind:'creative',choice:'safe',success:true,resolved_at:'2026-12-13T10:00:00Z'} : version === 13 ? {kind:'daily',id:'symbols:normal'} : version === 12 ? {kind:'specialization',activate:true,id:'editor',at:'2026-12-13T10:00:00Z'} : version === 11 ? {kind:'session_cancel'} : version === 10 ? {kind:'weekly',key:'symbols',week_start:'2026-12-07'} : version === 9
+    const event = {...base, version, action: version === 22 ? {kind:'auto_freeze'} : version >= 20 ? {kind:'merge',selected_event_id:base.header.event_id} : version === 19 ? {kind:'bank',operation:'process',tenths:0,days:0,flag:false,at:'2026-12-13T00:00:00Z'} : version === 18 ? base.action : version === 17 ? {kind:'inventory',operation:'use',category:'Предметы',item_id:'Жетон новой цели',count:1,before_count:1,after_count:0,coins_delta:'0.000000',unit_price:'0.000000'} : version === 16 ? {kind:'inventory',operation:'use',category:'Зелья',item_id:'Часовое зелье познания',result:'2026-12-13T10:00:00Z',before_count:1,after_count:0,count:1,unit_price:'0.000000',coins_delta:'0.000000'} : version === 15 ? {kind:'inventory',operation:'use',category:'Предметы',item_id:'Нить ритуала',before_count:1,after_count:0,count:1,unit_price:'0.000000',coins_delta:'0.000000'} : version === 14 ? {kind:'creative',choice:'safe',success:true,resolved_at:'2026-12-13T10:00:00Z'} : version === 13 ? {kind:'daily',id:'symbols:normal'} : version === 12 ? {kind:'specialization',activate:true,id:'editor',at:'2026-12-13T10:00:00Z'} : version === 11 ? {kind:'session_cancel'} : version === 10 ? {kind:'weekly',key:'symbols',week_start:'2026-12-07'} : version === 9
       ? {kind:'bank',operation:'repay',tenths:0,days:0,flag:false,at:'2026-12-13T00:00:00Z'}
       : version === 8
       ? {kind:'quest',id:'reach_level_2',start:false,started_at:null}
@@ -114,6 +114,38 @@ describe('paired Game production runtime',()=>{
     await expect(runtime.uploadGame('a', DEVICE)).rejects.toThrow('lost_response')
     expect(push.mock.calls[0]?.[3]).toBe(version)
     expect(invoke).not.toHaveBeenCalledWith('game_sync_command', expect.objectContaining({request:expect.objectContaining({action:'receipt'})}))
+  })
+  it('keeps a sealed v22 parent and its successor pending on a legacy server', async () => {
+    const { runtime, gate } = await setup()
+    const second = structuredClone(fixture.examples.find(e => e.name === 'inventory-buy')!.event)
+    const id = crypto.randomUUID()
+    const first = { version: 22, header: { ...second.header, event_id: id, entity_id: 'game:' + id },
+      action: { kind: 'planned_day', project_id: 'p', writing_day: '2026-10-02',
+        targets: [{ stage_id: null, project_event_id: genesis('project').header.event_id }] } }
+    second.header.parents = [first.header.event_id]
+    second.header.revision++
+    const rows = [
+      { event: first, nonce: [1], ciphertext: [2] },
+      { event: second, nonce: [3], ciphertext: [4] },
+    ]
+    vi.mocked(invoke).mockImplementation(async (_, args) =>
+      (args as { request: { action: string } }).request.action === 'pending' ? rows : null)
+    const push = vi.spyOn(encryptedSyncV3Api, 'pushAccount')
+    gate.mockImplementation(async (_, version) => {
+      if (version === 22) throw new Error('web_game_parameters_invalid')
+      return { ready: true, missing_devices: 0 }
+    })
+    await expect(runtime.uploadGame('a', DEVICE)).rejects.toThrow('web_game_parameters_invalid')
+    expect(push).not.toHaveBeenCalled()
+    expect(invoke).toHaveBeenCalledOnce()
+    gate.mockResolvedValue({ ready: true, missing_devices: 0 })
+    for (const [i, { event }] of rows.entries()) {
+      push.mockResolvedValueOnce({ protocol_version: 3, encrypted_sync_version: 3, current_cursor: i + 1,
+        results: [{ event_id: event.header.event_id, server_sequence: i + 1, duplicate: false }] })
+    }
+    expect(await runtime.uploadGame('a', DEVICE)).toBe(2)
+    expect(push.mock.calls.map(call => call[3])).toEqual([22, undefined])
+    expect(push.mock.calls[0]![2][0]!.object.ciphertext).toEqual(Uint8Array.of(2))
   })
   it('decrypts and authenticates both reader domains without routing Game to catalogs',async()=>{
     const {runtime}=await setup();const rows:Array<Record<string,string|number|number[]|null>>=[]
