@@ -1,5 +1,5 @@
 name: worta Desktop 6.0 beta
-run-name: worta 6.0 beta 7 · ${{ github.ref_name }} · ${{ github.sha }}
+run-name: worta 6.0 beta 8 · ${{ github.ref_name }} · ${{ github.sha }}
 
 on:
   workflow_dispatch:
@@ -38,7 +38,7 @@ jobs:
       - name: Check version and sync clients
         working-directory: frontend
         run: |
-          node -e "if (require('./src-tauri/tauri.conf.json').version !== '6.0.7') process.exit(1)"
+          node -e "if (require('./src-tauri/tauri.conf.json').version !== '6.0.8') process.exit(1)"
           npm ci
           npm run typecheck
           npm test -- src/cloud/ src/stores/cloudSession.spec.ts src/pages/ProjectsPage.spec.ts src/components/settings/
@@ -47,8 +47,8 @@ jobs:
         env:
           SSH_UPLOAD_PRIVATE_KEY: ${{ secrets.SSH_UPLOAD_PRIVATE_KEY }}
         run: |
-          test "$(git cat-file -t refs/tags/v6.0.0-beta.7)" = tag
-          test "$(git rev-parse 'refs/tags/v6.0.0-beta.7^{commit}')" = "$GITHUB_SHA"
+          test "$(git cat-file -t refs/tags/v6.0.0-beta.8)" = tag
+          test "$(git rev-parse 'refs/tags/v6.0.0-beta.8^{commit}')" = "$GITHUB_SHA"
           bash scripts/desktop-beta-host.sh before
 
   package:
@@ -105,7 +105,7 @@ jobs:
           const ext = '.exe'
           const files = fs.readdirSync(dir).filter(name => name.endsWith(ext))
           if (files.length !== 1) throw Error('Expected one installer')
-          const name = 'worta-6.0.0-beta.7-' + process.env.PLATFORM + ext
+          const name = 'worta-6.0.0-beta.8-' + process.env.PLATFORM + ext
           fs.mkdirSync('beta-output')
           const path = 'beta-output/' + name
           fs.copyFileSync(dir + '/' + files[0], path)
@@ -125,7 +125,7 @@ jobs:
           [[ -n "$TAURI_UPDATER_PUBLIC_KEY" ]] || { echo 'Updater public key is required.' >&2; exit 1; }
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           cargo run --quiet --locked --manifest-path ../scripts/verify-tauri-signature/Cargo.toml -- \
-            "beta-output/worta-6.0.0-beta.7-windows-x64.exe" "$version"
+            "beta-output/worta-6.0.0-beta.8-windows-x64.exe" "$version"
       - name: Upload verified installer to private hosting staging directory
         working-directory: .
         shell: bash

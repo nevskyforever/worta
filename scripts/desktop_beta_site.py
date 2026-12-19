@@ -13,18 +13,18 @@ INSTALLERS = {
     'macos-arm64.zip': 'macOS Apple Silicon',
     'macos-intel.zip': 'macOS Intel',
 }
-PREFIX = 'worta-6.0.0-beta.7-'
-HEADING = '<h2 id="beta-downloads">worta 6.0 beta 7</h2>'
+PREFIX = 'worta-6.0.0-beta.8-'
+HEADING = '<h2 id="beta-downloads">worta 6.0 beta 8</h2>'
 
 
-PREVIOUS_HEADING = '<h2 id="beta-downloads">worta 6.0 beta 6</h2>'
-NOTES = """Обновление 6.0 beta 7
+PREVIOUS_HEADING = '<h2 id="beta-downloads">worta 6.0 beta 7</h2>'
+NOTES = """Обновление 6.0 beta 8
 
-В облачных проектах снова видна цель на сегодня. Стрик этапа продлевается при выполнении плана, а автозаморозка защищает серию при пропуске дня. Для синхронизации этих изменений обновите приложение на всех устройствах.
-
-Если вы написали больше дневной нормы, запас текста теперь сохраняет стрик проекта или этапа и глобальный стрик за каждый день, на который его хватило. Даже если вы несколько дней не открывали приложение, заморозки за эти дни не расходуются.
-
-Описание обновления можно прокручивать в окне по центру экрана. Кнопки остаются под рукой."""
+- Исправлены ошибки синхронизации, из-за которых для отправки изменений иногда требовалась повторная синхронизация.
+- Исправлены ошибки сохранения текста и добавления записей прогресса в облачных проектах.
+- Улучшена защита несохранённого текста при закрытии редактора.
+- Исправлена работа с привязанными файлами Word.
+- Исправлен расчёт глобального стрика для случаев, когда дневная цель была выполнена заранее, но предыдущая версия приложения ошибочно прервала серию."""
 
 
 def render(page: str, release: str) -> str:
@@ -88,7 +88,7 @@ def publish(root: Path, release: str, action: str) -> None:
             raise ValueError('Missing installer')
         updated = render(current, release)
         base = f'https://worta.ru/app/beta/{release}/{PREFIX}'
-        common = dict(version='6.0.7', notes=NOTES)
+        common = dict(version='6.0.8', notes=NOTES)
         windows = dict(common, pub_date=datetime.now(timezone.utc).isoformat(),
                        platforms={'windows-x86_64': {
                            'url': base + 'windows-x64.exe',
