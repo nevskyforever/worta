@@ -1,6 +1,7 @@
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { safeError } from '@/diagnostics/events'
 import { diagnostics } from '@/diagnostics/service'
+import { SQLiteProjectReadRepository } from '@/infrastructure/sqlite/projectReadRepository'
 import { desktopCloudEnabled } from '@/platform/desktopCloud'
 import { isWorkspaceWindow } from '@/platform/workspaceWindows'
 import type { ProgressResult, Project } from '@/types/api'
@@ -47,6 +48,18 @@ export async function announceProgressWrite(needsGame: boolean): Promise<void> {
 
 export async function afterProgressWrite<T extends ProgressResult | Project>(result: T): Promise<T> {
   await announceProgressWrite(!('game' in result && result.game))
+  if (!('project' in result) || result.game || result.added_symbols <= 0
+    || !desktopCloudEnabled() || window.__TAURI_INTERNALS__ === undefined) return result
+  const { project } = result
+  if (!project.progress_heads && !project.stages.some(stage => stage.progress_heads)) return result
+
+  // The write returned its snapshot before the cloud writing event updated the displayed streak.
+  try {
+    const refreshed = await new SQLiteProjectReadRepository().getProject(project.id)
+    if (refreshed) return { ...result, project: refreshed }
+  } catch (error) {
+    diagnostics.record('projects', 'load', 'failed', undefined, safeError(error), 'warning')
+  }
   return result
 }
 

@@ -208,6 +208,24 @@ it('binds combined map owners to ordered parents and verifies every receipt', as
   } finally { fetch.mockRestore() }
 })
 
+it.each([undefined, 22] as const)('keeps the Web account freeze version and pinned snapshot on rejection (%s)', async version => {
+  const item = {
+    event: { event_id: EVENT, canonical_user_id: DEVICE, scope: 'account' as const, entity_id: `game:${EVENT}`,
+      entity_type: 'account_game' as const, operation: 'upsert' as const, revision: 2, updated_at: NOW, deleted_at: null },
+    object: { ...object, crypto_version: 2 as const, aad_version: 2 as const },
+  }
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, {status: 422}))
+  try {
+    await expect(encryptedSyncV3Api.tradeGame('token', DEVICE, item, 3, 2, DEVICE, new AbortController().signal, version))
+      .rejects.toMatchObject({ status: 422 })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const query = new URL(String(fetch.mock.calls[0]?.[0]), 'https://test.invalid').searchParams
+    expect(Object.fromEntries(query)).toEqual({
+      web_game_version: String(version ?? 1), expected_cursor: '3', expected_epoch: '2', game_parent: DEVICE,
+    })
+  } finally { fetch.mockRestore() }
+})
+
 it('accepts cursor zero only for the first account game event and checks its receipt', async () => {
   const item = {
     event: { event_id: EVENT, canonical_user_id: DEVICE, scope: 'account' as const, entity_id: `game:${EVENT}`,

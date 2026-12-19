@@ -350,7 +350,7 @@ def test_project_lookup_upgrade_preserves_long_ids_and_cursor_index(migrated_dat
             assert db.execute(history).all() == before
 
 
-@pytest.mark.parametrize('previous', ['game_savings', 'sync_project_lookup', 'merge_sync_game', 'admin_activity', 'game_merge_events'])
+@pytest.mark.parametrize('previous', ['game_savings', 'sync_project_lookup', 'merge_sync_game', 'admin_activity', 'game_merge_events', 'game_reconcile_events'])
 def test_merge_both_sync_histories(migrated_database, previous):
     config = AlembicConfig(str(ROOT / 'alembic.ini'))
     command.downgrade(config, 'game_loss_v2')
@@ -361,8 +361,8 @@ def test_merge_both_sync_histories(migrated_database, previous):
     command.upgrade(config, 'head')
     command.upgrade(config, 'head')
     with migrated_database.connect() as db:
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_reconcile_events'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_auto_freeze_events'
         assert db.scalar(text('SELECT server_sequence FROM sync_events WHERE event_id=:event'), {'event': EVENT_ID}) == 1
         assert db.scalar(text("SELECT to_regclass('public.ix_sync_events_project_type')")) is not None
         columns = {col['name'] for col in inspect(db).get_columns('sync_devices')}
-        assert {'account_game_savings_events', 'account_game_merge_events', 'account_game_reconcile_events'} <= columns
+        assert {'account_game_savings_events', 'account_game_merge_events', 'account_game_reconcile_events', 'account_game_auto_freeze_events'} <= columns

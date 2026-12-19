@@ -46,6 +46,7 @@ export interface BrowserCloudProjectRead {
   readonly game?: OnlineGame
   readonly notifications?: GameNotification[]
   readonly games?: OnlineProjectGame[]
+  readonly autoFreezeProjects?: {projectId: string; metadata: ProjectMetadata; structure?: WebStructure; games: OnlineProjectGame[]; progress: BrowserProjectProgress[]}[]
   readonly progressHeads?: ProgressEvent[]
   readonly progress?: BrowserProjectProgress[]
   readonly kind: 'metadata_only' | 'structure' | 'materials'
@@ -326,6 +327,9 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
         source = activity.actions.get(a.project_action_id)
         if (!source || event.header.event_id !== await gameActionId(context.userId, 'reward', a.project_action_id))
           fail('unsupported_history_family')
+      } else if (a.kind === 'auto_freeze' || a.kind === 'planned_day') {
+        if (event.header.event_id !== await gameActionId(context.userId, a.kind,
+          [event.header.parents[0], a.writing_day, a.project_id, a.targets])) fail('unsupported_history_family')
       } else if (a.kind === 'freeze') {
         if (a.project_id !== null || a.project_action_id !== null || !a.before || !a.after
           || event.header.event_id !== await gameActionId(context.userId, 'global_freeze', [a.writing_day,a.before,a.before_count]))
@@ -340,7 +344,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
           || event.header.event_id !== await gameActionId(context.userId, 'global_streak', [a.writing_day,a.project_action_ids]))
           fail('unsupported_history_family')
       }
-      const {previous, value: game} = appendOnlineGame(accountHistory, event, descriptor, context.userId, source)
+      const {previous, value: game} = appendOnlineGame(accountHistory, event, descriptor, context.userId, source, activity)
       const priorState = previous?.state
       if (a.kind === 'global_streak' && event.version === 1) {
         if (!priorState || !source) fail('unsupported_history_family')
@@ -412,12 +416,23 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     const catalog = linearAccount ? readCatalog(catalogEvents, histories) : undefined
     const feed = notifications.filter(item => item.tag !== 'game' || selected?.lineage.has(item.id))
       .reverse().sort((a,b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+    const projectGames = activity.projectViews(selected?.value)
+    // The single-origin Desktop importer cannot represent account calendar
+    // transitions. Show the verified online replay without opening a Web
+    // write path or treating a native project as an empty Web bootstrap.
+    const nativeCalendar = linearAccount && !notificationOnly && accountEvents.some(({event}) => event.version === 22)
+    const autoFreezeProjects = game && !batch && !notificationOnly && canPreview
+      ? [...projectGames].map(([projectId, { games, progress }]) => {
+          const metadata = snapshots.get(projectId)?.metadata
+          if (!metadata || !linear(projectId)) fail('metadata_missing')
+          return { projectId, metadata, structure: structures.get(projectId), games, progress }
+        }) : undefined
     const projectView = (projectId: string): BrowserCloudProjectRead => {
       const selected = select(projectId)
       const snapshot = snapshots.get(projectId)
       if (!snapshot?.metadata) fail('metadata_missing')
       // Account rewards may arrive before the corresponding project action.
-      const activityView = activity.view(projectId)
+      const activityView = projectGames.get(projectId) ?? { progressHeads: [], progress: [], games: [] }
       const native = selected.initial_event_count === 0 || desktopNotes.has(projectId)
       const preview = input.delivery === 'recovery' && (hasWeb || multiDevice || (linearAccount && desktopNotes.size > 0)
         || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId) && canPreview
@@ -436,13 +451,14 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
         ...(contents && (linearAccount || preview) ? { documentIndex: contents.documents.map(({ id, stage_id }) => ({
           id, stage_id, updated_at: contents.heads.find(head => head.entity_type === 'document' && head.entity_id === id)?.updated_at ?? null,
         })) } : {}),
-        ...(preview ? { game, ...activityView, materials: contents ?? emptyMaterials(),
+        ...(preview || native && nativeCalendar ? { game, ...activityView, materials: contents ?? emptyMaterials(),
           // A native reservation may be published years after the actual creation.
           ...(native ? { nativeBootstrap: true as const }
             : { createdAt: histories.get(projectId)![0]!.header.updated_at }),
-          ...(!contents && !structure ? {empty: true as const} : {}),
         } : {}),
         ...(preview ? {
+          autoFreezeProjects,
+          ...(!contents && !structure ? {empty: true as const} : {}),
           planHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
         } : {}),
         ready: false, declarationAllowed: false, writerAuthorized: false }

@@ -90,7 +90,8 @@ export function accountDelta(event: AccountGameEvent, before: AccountGameBase, a
   return { header, claims, bytes, change: {
     kind: action.kind,
     coins, experience, inspiration: diff('inspiration'), health: levels ? 0n : diff('health'),
-    incompatible: existing.size > 0 || levels < 0,
+    // Calendar days are bound to the exact selected account and project histories.
+    incompatible: action.kind === 'auto_freeze' || action.kind === 'planned_day' || existing.size > 0 || levels < 0,
     levelsEnabled: action.kind === 'adopt_local' || action.kind === 'session_finish',
     skills, points: after.available_skill_points - before.available_skill_points - 2 * levels,
     inventory, patches,

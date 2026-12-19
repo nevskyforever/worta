@@ -6,7 +6,7 @@ import { canonical } from './projectMetadataCodec'
 import { progressMicros } from './progressCodec'
 import { perfumeBonus, perfumePrices, writingPerfumes } from './perfumes'
 import { changeGameAmount, formatGameMicros } from './gameBalance'
-import { validateAccountProjection, validateGameEvent, type GameEvent, type ProjectGameEvent, type AccountGameBase, type StreakBase, type GameReward } from './gameCodec'
+import { freezeAfter, GAME_LIMITS, validateAccountProjection, validateGameEvent, type GameEvent, type ProjectGameEvent, type AccountGameBase, type StreakBase, type GameReward } from './gameCodec'
 export interface ProjectGameState { streak: StreakBase; completion_claimed: boolean }
 export type GameState = ProjectGameState | AccountGameBase
 function fail():never { throw new Error('game_invalid_rule') }
@@ -178,24 +178,29 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     }
     return account
   }
-  if (a.kind === 'freeze' && 'project_id' in a) {
-    if(e.header.rule!=='native-game-v1'||a.project_id!==null||a.before===null||a.after===null)fail()
+  if (a.kind === 'planned_day') {
+    const account = state as AccountGameBase
+    const streak = account.global_streak
+    const last = streak.history.at(-1)?.day
+    if (!streak.enabled || last && last >= a.writing_day) return account
+    if (last && Date.parse(a.writing_day) - Date.parse(last) !== 86_400_000 || streak.history.length >= GAME_LIMITS.days) fail()
+    streak.history.push({ day: a.writing_day, frozen: false })
+    streak.maximum = Math.max(streak.maximum, streak.history.length)
+    streak.lost_day = null
+    streak.lost_length = 0
+    return account
+  }
+  if (a.kind === 'auto_freeze' || a.kind === 'freeze' && 'project_id' in a) {
     const account=state as AccountGameBase
-    if(canonical(account.global_streak)!==canonical(a.before))fail()
-    // Match game_codec::global_freeze_after before spending the item.
-    const history = a.before.history
-    const last = history.at(-1)
-    if (!a.before.enabled || !last || Date.parse(a.writing_day) - Date.parse(last.day) !== 86_400_000) fail()
-    const expected = {
-      ...a.before,
-      history: [...history, { day: a.writing_day, frozen: true }],
-      freezes: history.filter(entry => entry.frozen).length + 1,
+    const expected = freezeAfter(account.global_streak, a.writing_day)
+    if (a.kind === 'freeze') {
+      if (e.header.rule !== 'native-game-v1' || a.project_id !== null || !expected
+        || canonical(account.global_streak) !== canonical(a.before) || canonical(a.after) !== canonical(expected)) fail()
     }
-    if (canonical(a.after) !== canonical(expected)) fail()
     const index=account.inventory.findIndex(item=>item.category==='Предметы'&&item.item_id==='Заморозка')
     if(index<0||account.inventory[index]!.count!==a.before_count)fail()
     if(a.after_count===0)account.inventory.splice(index,1);else account.inventory[index]!.count=a.after_count
-    account.global_streak=structuredClone(a.after)
+    if (expected) account.global_streak = expected
     return account
   }
   if (a.kind==='creative') {

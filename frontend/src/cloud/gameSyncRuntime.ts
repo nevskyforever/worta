@@ -105,7 +105,10 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
       if(h.account_id!==context.userId||h.device_id!==device||!row.nonce||!row.ciphertext)throw new GameSyncError('game_scope_mismatch')
       // Recheck the paired gate before EACH request, including its account half.
       await this.gameGate(account,device);this.assertCurrent(context)
-      const version = row.event.version === 21 || row.event.version === 20 || row.event.version === 19 || row.event.version === 18 || row.event.version === 17 || row.event.version === 16 || row.event.version === 15 || row.event.version === 14 || row.event.version === 13 || row.event.version === 12 || row.event.version === 11 || row.event.version === 10 || row.event.version === 9 || row.event.version === 8 || row.event.version === 7 || row.event.version === 6 || row.event.version === 5 || row.event.version === 4 || row.event.version === 3 ? row.event.version : undefined
+      // Versions 1 and 2 use the base reader gate. Never publish a newer
+      // account action as an unversioned event, even on an older server.
+      const version = row.event.version === 1 || row.event.version === 2 ? undefined : row.event.version
+      if (version && h.scope !== 'account') throw new GameSyncError('game_scope_mismatch')
       if (version) {
         const gate = await this.auth.authorized(t => encryptedSyncV3Api.gameReaderGate(t, version))
         this.assertCurrent(context)

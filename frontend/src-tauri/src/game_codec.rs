@@ -431,6 +431,52 @@ pub fn global_freeze_after(before: &Value, writing_day: &str) -> Result<Value> {
     Ok(after)
 }
 
+fn project_day(action: &Value, header: &Value) -> Result<()> {
+    if action["kind"] == "auto_freeze" {
+        exact(action, &[
+            "kind", "writing_day", "project_id", "targets", "before_count", "after_count",
+        ])?;
+        if !integer(&action["before_count"], 10_000)
+            || action["before_count"] == 0
+            || action["after_count"].as_u64() != Some(action["before_count"].as_u64().unwrap() - 1)
+        {
+            return bad();
+        }
+    } else {
+        exact(action, &["kind", "writing_day", "project_id", "targets"])?;
+    }
+    let targets = action["targets"].as_array().ok_or("invalid_game_payload")?;
+    if !id(&action["project_id"])
+        || !day(&action["writing_day"])
+        || targets.is_empty()
+        || targets.len() > 512
+    {
+        return bad();
+    }
+    let mut previous = "";
+    let mut sources = std::collections::HashSet::new();
+    for target in targets {
+        exact(target, &["stage_id", "project_event_id"])?;
+        let source = &target["project_event_id"];
+        if !uuid(source)
+            || *source == header["event_id"]
+            || *source == header["parents"][0]
+            || !sources.insert(source.as_str().unwrap())
+        {
+            return bad();
+        }
+        if target["stage_id"].is_null() && targets.len() == 1 {
+            continue;
+        }
+        let stage = target["stage_id"].as_str().ok_or("invalid_game_payload")?;
+        if !id(&target["stage_id"]) || stage.encode_utf16().cmp(previous.encode_utf16()).is_le() {
+            return bad();
+        }
+        previous = stage;
+    }
+    Ok(())
+}
+
 pub fn loss_after(before: &Value, writing_day: &str) -> Result<Value> {
     streak(before)?;
     let history = before["history"].as_array().ok_or("invalid_game_payload")?;
@@ -489,6 +535,9 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
+        || (e["version"] == 22 && !project
+            && matches!(e["action"]["kind"].as_str(), Some("auto_freeze" | "planned_day"))
+            && h["rule"] == "native-game-v1")
         || (matches!(e["version"].as_u64(), Some(20 | 21)) && !project && e["action"]["kind"] == "merge" && h["rule"] == "native-game-v1")
         || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
         || ((e["version"] == 15 || e["version"] == 16 || e["version"] == 18) && !project && matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local")))
@@ -857,6 +906,7 @@ pub fn validate(e: &Value) -> Result<()> {
             amount(&a["unit_price"], false)?;
             amount(&a["coins_delta"], true)?;
         }
+        (false, "auto_freeze" | "planned_day") if e["version"] == 22 => project_day(a, h)?,
         (false, "freeze") => {
             exact(
                 a,

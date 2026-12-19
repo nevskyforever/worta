@@ -7,6 +7,7 @@ import { diagnostics } from '@/diagnostics/service'
 import { SQLiteNotesRepository } from '@/infrastructure/sqlite/notesRepository'
 import { TauriProgressRepository } from '@/infrastructure/tauri/progressRepository'
 import { initializePlatformRuntime } from '@/platform/runtime'
+import { projectFixture } from '@/test/fixtures'
 import { onLocalNoteWrite } from './localNoteWrites'
 
 const bridge = vi.hoisted(() => ({
@@ -102,6 +103,37 @@ describe('desktop write notifications', () => {
     expect(diagnostics.record).toHaveBeenLastCalledWith('game', 'progress_writer', 'failed', undefined, expect.any(Object), 'warning')
     expect(JSON.stringify(vi.mocked(diagnostics.record).mock.calls)).not.toContain('private')
     expect(JSON.stringify(bridge.emit.mock.calls)).not.toContain('private')
+  })
+
+  it('returns the updated cloud stage streak after processing manual progress', async () => {
+    const stage = projectFixture({ id: 's', parent_project_id: 'p', progress_heads: ['head'] })
+    const parent = projectFixture({ id: 'p', stages: [stage] })
+    const saved = { project: parent, added_symbols: 10, entry: { id: 'entry' }, game: null, warning: null }
+    const updated = { ...stage, streak_length: 2, max_streak: 2, streak_status: 'Go' }
+    bridge.invoke.mockResolvedValueOnce(saved).mockResolvedValueOnce({ processed: 1, failed: 0 })
+      .mockResolvedValueOnce({
+        mirror_status: 'healthy', project_order: ['p'], progress_entries: [],
+        projects: [{ ...parent, project_id: null, payload_json: JSON.stringify(parent) }],
+        stages: [{ ...stage, project_id: 'p', payload_json: JSON.stringify(updated) }],
+      })
+
+    const result = await new TauriProgressRepository().add({ kind: 'manual', projectId: 'p', stageId: 's', newTotal: stage.total })
+    expect(bridge.invoke.mock.calls.map(([cmd]) => cmd)).toEqual([
+      'add_stage_progress', 'process_game_events', 'read_sqlite_projects',
+    ])
+    expect(result).toEqual({ ...saved, project: { ...parent, stages: [updated] } })
+    expect(account).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the committed project progress if the cloud streak refresh fails', async () => {
+    const saved = { project: projectFixture({ id: 'private-project', progress_heads: ['head'] }), added_symbols: 1, game: null }
+    bridge.invoke.mockResolvedValueOnce(saved).mockResolvedValueOnce({ processed: 1, failed: 0 })
+      .mockRejectedValueOnce(new Error('private-failure'))
+    await expect(projectsApi.recordProgress(saved.project.id, { new_total: saved.project.total })).resolves.toEqual(saved)
+    expect(bridge.invoke).toHaveBeenLastCalledWith('read_sqlite_projects')
+    expect(diagnostics.record).toHaveBeenCalledWith('projects', 'load', 'failed', undefined, expect.any(Object), 'warning')
+    expect(JSON.stringify(vi.mocked(diagnostics.record).mock.calls)).not.toContain('private')
+    expect(account).toHaveBeenCalledOnce()
   })
 
   it('keeps already-settled rewards, equal-length edits and rejected imports separate', async () => {

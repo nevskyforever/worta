@@ -331,8 +331,19 @@ describe('AppShell preferences', () => {
     await flushPromises()
     const callsBeforeRefresh = vi.mocked(projectsApi.globalStreak).mock.calls.length
 
+    const refreshed = vi.fn()
+    let finish!: () => void
+    vi.mocked(projectsApi.globalStreak).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ enabled: true, length: 5, max_length: 9, status: 'Go' })
+    }))
+    window.addEventListener('nfprogress:data-changed', refreshed)
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
     await flushPromises()
+    expect(refreshed).not.toHaveBeenCalled()
+    finish()
+    await flushPromises()
+    window.removeEventListener('nfprogress:data-changed', refreshed)
+    expect(refreshed).toHaveBeenCalledWith(expect.objectContaining({ detail: 'projects' }))
 
     expect(projectsApi.today).toHaveBeenCalledTimes(2)
     expect(vi.mocked(projectsApi.globalStreak).mock.calls.length)

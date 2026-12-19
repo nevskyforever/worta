@@ -445,7 +445,8 @@ pub(crate) fn refresh_global_loss(
     day: &str,
     now: &str,
 ) -> Result<bool, String> {
-    if !GameApplicationService::enabled(connection) {
+    let game_mode = GameApplicationService::enabled(connection);
+    if !game_mode && !crate::daily_goals::setting(connection, "global_streak")? {
         return Ok(false);
     }
     let raw = connection
@@ -458,13 +459,20 @@ pub(crate) fn refresh_global_loss(
         return Ok(false);
     };
     let mut before: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    if crate::daily_goals::refresh_freezes(connection, &mut before, day)? {
+    if crate::daily_goals::portable_account(connection)? {
+        if !crate::daily_goals::settle_cloud_calendar(connection, &mut before, day, now, game_mode)? {
+            return Ok(false);
+        }
+    } else if crate::daily_goals::refresh_freezes(connection, &mut before, day)? {
         connection
             .execute(
                 "UPDATE game_state SET payload_json=?1,updated_at=?2 WHERE id=1",
                 params![before.to_string(), now],
             )
             .map_err(|e| e.to_string())?;
+    }
+    if !game_mode {
+        return Ok(false);
     }
     let streak = crate::game_projection::streak_base(&before["global_streak"], true)?;
     if streak["enabled"] != true || streak["history"].as_array().is_none_or(|h| h.is_empty()) {
@@ -739,6 +747,13 @@ pub fn process_pending_events(
                 summary.failed += 1;
             }
         }
+    }
+    // A partial addition can meet the cumulative target using yesterday's
+    // surplus without qualifying for a second full writing reward.
+    if summary.processed > 0 && crate::daily_goals::portable_account(&transaction)? {
+        let changes = transaction.total_changes();
+        refresh_global_loss(&transaction, &day, &now)?;
+        summary.calendar_changed |= transaction.total_changes() != changes;
     }
     transaction.commit().map_err(|error| error.to_string())?;
     Ok(summary)

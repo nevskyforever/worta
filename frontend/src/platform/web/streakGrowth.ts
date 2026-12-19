@@ -39,7 +39,8 @@ export function localStreakView(base: StreakBase, plan: StreakPlan, fact: Progre
   if (!base.enabled || (last && last.day >= day) || !meetsGoal(plan, fact, previous)) return base
   const history = last && days(day) - days(last.day) === 1 ? [...base.history] : []
   history.push({ day, frozen: false })
-  return { ...base, history, maximum: Math.max(base.maximum, history.length), lost_day: null, lost_length: 0 }
+  return { ...base, history, maximum: Math.max(base.maximum, history.length),
+    freezes: history.filter(entry => entry.frozen).length, lost_day: null, lost_length: 0 }
 }
 
 /** Match game_sync::growth_effect. Only the authenticated owner chain can prove a goal. */

@@ -627,7 +627,8 @@ function handleProjectShortcut(event: Event): void {
 onMounted(() => {
   window.addEventListener('nfprogress:project-shortcut', handleProjectShortcut)
   stopDataChanges = onDataChange((scope) => {
-    if (scope !== 'projects' || store.detailBusy) return
+    // A synchronized calendar event may change the stage without a Progress entry.
+    if ((scope !== 'projects' && scope !== 'game') || store.detailBusy) return
     if (detailViewActive) void refreshChangedProject()
     else pendingProjectRefresh = true
   })

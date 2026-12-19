@@ -1,4 +1,6 @@
 import { statisticsInputFor } from '@/services/statisticsAdapter'
+import { cumulativePlan } from './cumulativePlan'
+import type { StreakPlan } from './streakGrowth'
 import { projectStreakView } from './streakView'
 import { progressPercentage, remainingToGoal, todayIsoDate } from '@/core/projects/calculations'
 import { calculatePureStatistics } from '@/core/statistics/calculations'
@@ -38,7 +40,8 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
     const deadline = typeof data.deadline === 'string' ? data.deadline : null
     const daily = Number(data.personal_goal) || 0
     // Match Desktop daily_goals.rs. Calendar dates are independent of DST.
-    const status = (data.status ?? root.status ?? 'активен') as Project['status']
+    const storedStatus = data.status ?? root.status ?? 'активен'
+    const status = (storedStatus === 'active' ? 'активен' : storedStatus) as Project['status']
     let plan: number | null = null
     let target: number | null = null
     if (status === 'активен' && !unknown.includes(id)) {
@@ -52,6 +55,10 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
           : daily || Math.max(0, (goal ?? total) - baseline) / Math.max(1, days + 1)
         target = anchored ? Number(data.today_goal) + elapsed * plan : baseline + plan
         if (deadline && goal !== null) target = days <= 0 ? goal : Math.min(goal, target)
+        const proven = cumulativePlan(game?.writes ?? [], {
+          status, deadline, goal, unit, infinite, personal_goal: daily, streak_enabled: data.streak_enabled === true,
+        } as StreakPlan, day)
+        if (proven) { plan = proven.rate; target = proven.target }
       } else {
         const included = stages.filter(stage => stage.status !== 'в архиве')
         const rate = included.reduce((sum, stage) => sum + (stage.plan_daily_goal ?? 0), 0)
@@ -104,7 +111,7 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
         ...pure.metrics,
         current_streak: scope.streak_length,
         max_streak: scope.max_streak,
-        freezes_used: game.state.streak.freezes,
+        freezes_used: (game.displayStreak ?? game.state.streak).freezes,
       },
     }
   }

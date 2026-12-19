@@ -1,5 +1,7 @@
-//! Standalone Desktop's cumulative writing plan and streak updates.
-use std::collections::{HashMap, HashSet};
+//! Desktop writing plans and streak views. Only standalone projects settle here.
+mod cloud_calendar;
+pub(crate) use cloud_calendar::settle_cloud_calendar;
+use std::collections::HashMap;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -110,7 +112,9 @@ fn project_goal(entity: &mut Value, day: &str, added: f64) {
                 .filter(|rate| *rate > 0.0),
         );
 
-    let plan = if entity["status"] == "активен" && (deadline.is_some() || personal > 0.0) {
+    let plan = if matches!(entity["status"].as_str(), Some("активен" | "active"))
+        && (deadline.is_some() || personal > 0.0)
+    {
         let rate = anchor.map(|(_, rate)| rate).unwrap_or_else(|| {
             if personal > 0.0 {
                 personal
@@ -189,7 +193,10 @@ fn project_parent(entity: &mut Value, day: &str, added: f64, stages: &StageTotal
             stages.added
         },
     );
-    if entity["status"] == "активен" && !has_own_plan(entity) && stages.rate > 0.0 {
+    if matches!(entity["status"].as_str(), Some("активен" | "active"))
+        && !has_own_plan(entity)
+        && stages.rate > 0.0
+    {
         entity["today_goal"] = json!(stages.target);
         entity["plan_daily_goal"] = json!(stages.rate);
     }
@@ -225,14 +232,12 @@ pub(crate) fn game_state(db: &Connection) -> Result<Value, String> {
         .map(|state| state.unwrap_or(Value::Null))
 }
 
-pub(crate) fn overlay_streak(entity: &mut Value, state: &Value, key: &str, day: &str) {
+fn overlay_streak(entity: &mut Value, fields: &Value, day: &str) {
     let Some(payload) = entity.as_object_mut() else {
         return;
     };
     let empty = serde_json::Map::new();
-    let streak = state["project_game_state"][key]
-        .as_object()
-        .unwrap_or(&empty);
+    let streak = fields.as_object().unwrap_or(&empty);
     let status = crate::streaks::canonical_local_status(streak, day, payload);
     for field in [
         "streaks",
@@ -266,37 +271,143 @@ pub(crate) fn overlay_streak(entity: &mut Value, state: &Value, key: &str, day: 
     payload.insert("streak_status".into(), json!(status));
 }
 
+// Use the same read-only projection for command responses and the SQLite list.
+// In particular, never persist a reconstructed streak in the Game ledger.
+struct ProjectView<'a> {
+    db: &'a Connection,
+    state: Value,
+    day: WritingDay<'a>,
+    bindings: HashMap<String, String>,
+    calendars: HashMap<String, crate::game_sync::FreezeHistory>,
+}
+
+impl<'a> ProjectView<'a> {
+    fn new(db: &'a Connection, date: &'a str) -> Result<Self, String> {
+        let mut query = db
+            .prepare("SELECT project_id,account_id FROM cloud_sync_project_bindings")
+            .map_err(|e| e.to_string())?;
+        let bindings: HashMap<String, String> = query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut calendars = HashMap::new();
+        for account in bindings.values() {
+            if !calendars.contains_key(account) {
+                match crate::game_sync::FreezeHistory::current(db, account) {
+                    Ok(history) => {
+                        calendars.insert(account.clone(), history);
+                    }
+                    Err(code) if code == "game_storage_error" => return Err(code),
+                    Err(_) => continue,
+                }
+            }
+        }
+        Ok(Self {
+            db,
+            calendars,
+            state: game_state(db)?,
+            day: WritingDay::new(db, date)?,
+            bindings,
+        })
+    }
+
+    fn apply(
+        &self,
+        project_id: &str,
+        stage_id: Option<&str>,
+        entity: &mut Value,
+        rows: Option<&[Value]>,
+        stages: &StageTotals,
+    ) -> Result<(), String> {
+        let entries = rows
+            .or_else(|| entity["progress_entries"].as_array().map(Vec::as_slice))
+            .unwrap_or_default()
+            .iter()
+            .filter(|e| self.day.contains(e));
+        let unit = entity["unit"].as_str().unwrap_or("symbols");
+        let key = match stage_id {
+            Some(id) => format!("stage:{project_id}:{id}"),
+            None => format!("project:{project_id}"),
+        };
+        let mut fields = &self.state["project_game_state"][&key];
+        let display;
+        let added = if let Some(account) = self.bindings.get(project_id) {
+            // The portable plan has a deadline and a rate, but no anchor. An
+            // old standalone anchor can belong to a different plan or device.
+            let symbols = entries
+                .map(|entry| {
+                    entry["progress_fact"]["delta"]
+                        .as_str()
+                        .and_then(|v| crate::progress_codec::micros(v).ok())
+                        .unwrap_or_else(|| (number(entry, "added_symbols") * 1e6).round() as i128)
+                })
+                .sum();
+            let added = crate::progress_sync::display(symbols, unit)?;
+            entity["planning_date"] = Value::Null;
+            if let Some(heads) = crate::progress_sync::local_heads(self.db, project_id, stage_id)? {
+                entity["progress_heads"] = json!(heads);
+            }
+            if let Some(history) = self.calendars.get(account) {
+                display = match history.display(self.db, account, project_id, stage_id) {
+                    Ok(view) => view,
+                    Err(code) if code == "game_storage_error" => return Err(code),
+                    // One unresolved history must not hide the rest of the library.
+                    Err(_) => None,
+                };
+                if let Some(view) = &display {
+                    fields = &view.fields;
+                    view.plan.anchor(entity);
+                }
+            }
+            added
+        } else {
+            sum_in_unit(entries, unit)
+        };
+        project_parent(entity, self.day.date, added, stages);
+        overlay_streak(entity, fields, self.day.date);
+        Ok(())
+    }
+}
+
+pub(crate) fn project_view(
+    db: &Connection,
+    project_id: &str,
+    entity: &mut Value,
+) -> Result<(), String> {
+    let date = crate::streaks::logical_writing_day(db)?;
+    let view = ProjectView::new(db, &date)?;
+    let mut totals = StageTotals::default();
+    for stage in entity["stages"].as_array_mut().into_iter().flatten() {
+        let id = stage["id"]
+            .as_str()
+            .ok_or("progress_scope_mismatch")?
+            .to_owned();
+        view.apply(project_id, Some(&id), stage, None, &StageTotals::default())?;
+        totals.include(stage);
+    }
+    view.apply(project_id, None, entity, None, &totals)
+}
+
 pub(crate) fn project_rows(
     db: &Connection,
     projects: &mut [crate::SqliteEntityRow],
     stages: &mut [crate::SqliteEntityRow],
     progress: &[crate::SqliteProgressRow],
 ) -> Result<(), String> {
-    let mut query = db
-        .prepare("SELECT project_id FROM cloud_sync_project_bindings")
-        .map_err(|e| e.to_string())?;
-    let bound = query
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<HashSet<_>, _>>()
-        .map_err(|e| e.to_string())?;
     let date = crate::streaks::logical_writing_day(db)?;
-    let day = WritingDay::new(db, &date)?;
-    let state = game_state(db)?;
-    let mut entries = HashMap::<&str, Vec<Value>>::new();
-    for entry in progress
-        .iter()
-        .filter(|entry| !bound.contains(&entry.project_id))
-    {
+    let view = ProjectView::new(db, &date)?;
+    let mut entries = HashMap::<(&str, Option<&str>), Vec<Value>>::new();
+    for entry in progress {
         let mut value = serde_json::from_str::<Value>(&entry.payload_json)
             .ok()
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
         value["added_symbols"] = json!(entry.added_symbols.or(value["added_symbols"].as_f64()));
         value["created_at"] = json!(entry.created_at.as_deref().or(value["created_at"].as_str()));
-        if day.contains(&value) {
+        if view.day.contains(&value) {
             entries
-                .entry(entry.stage_id.as_deref().unwrap_or(&entry.project_id))
+                .entry((&entry.project_id, entry.stage_id.as_deref()))
                 .or_default()
                 .push(value);
         }
@@ -307,38 +418,30 @@ pub(crate) fn project_rows(
         let Some(parent) = row.project_id.as_deref() else {
             continue;
         };
-        if bound.contains(parent) {
-            continue;
-        }
         let mut stage: Value =
             serde_json::from_str(&row.payload_json).map_err(|e| e.to_string())?;
-        let added = sum_in_unit(entries.remove(row.id.as_str()).iter().flatten(), &row.unit);
-        project_goal(&mut stage, day.date, added);
-        overlay_streak(
+        let today = entries.remove(&(parent, Some(&row.id))).unwrap_or_default();
+        view.apply(
+            parent,
+            Some(&row.id),
             &mut stage,
-            &state,
-            &format!("stage:{parent}:{}", row.id),
-            day.date,
-        );
+            Some(&today),
+            &empty_totals,
+        )?;
         totals.entry(parent).or_default().include(&stage);
         row.payload_json = stage.to_string();
     }
-    for row in projects.iter_mut().filter(|row| !bound.contains(&row.id)) {
+    for row in projects {
         let mut project: Value =
             serde_json::from_str(&row.payload_json).map_err(|e| e.to_string())?;
-        let added = sum_in_unit(entries.remove(row.id.as_str()).iter().flatten(), &row.unit);
-        project_parent(
+        let today = entries.remove(&(&row.id, None)).unwrap_or_default();
+        view.apply(
+            &row.id,
+            None,
             &mut project,
-            day.date,
-            added,
+            Some(&today),
             totals.get(row.id.as_str()).unwrap_or(&empty_totals),
-        );
-        overlay_streak(
-            &mut project,
-            &state,
-            &format!("project:{}", row.id),
-            day.date,
-        );
+        )?;
         row.payload_json = project.to_string();
     }
     Ok(())
@@ -410,7 +513,7 @@ fn record(
     let before = state.clone();
     let portable_account = portable_account(db)?;
     let game_mode = !portable_account && setting(db, "game_mode")?;
-    if game_mode {
+    if !portable_account {
         refresh_freezes(db, &mut state, day)?;
     }
     let mut global = global_fields(&state);
@@ -546,91 +649,8 @@ pub(crate) fn portable_account(db: &Connection) -> Result<bool, String> {
     .map_err(|error| error.to_string())
 }
 
-pub(crate) fn refresh_freezes(
-    db: &Connection,
-    state: &mut Value,
-    day: &str,
-) -> Result<bool, String> {
-    if freeze_count(&state["gamer"]) == 0 || !setting(db, "global_streak")? || portable_account(db)?
-    {
-        return Ok(false);
-    }
-    let mut global = global_fields(state);
-    let mut changed = false;
-    // A parent with its own enabled plan owns the series. Otherwise each
-    // active stage with a plan owns its own series.
-    let mut query = db.prepare(
-        "SELECT p.id, NULL, p.payload_json, p.payload_json FROM projects p
-         WHERE p.status='активен' AND p.infinite=0 AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.project_id=p.id)
-         UNION ALL
-         SELECT p.id, s.id, s.payload_json, p.payload_json FROM stages s JOIN projects p ON p.id=s.project_id
-         WHERE p.status='активен' AND s.status='активен' AND s.infinite=0 AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.project_id=p.id)
-         ORDER BY 1, 2"
-    ).map_err(|e| e.to_string())?;
-    let candidates = query
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })
-        .map_err(|e| e.to_string())?;
-    for candidate in candidates {
-        let (project_id, stage_id, raw, parent) = candidate.map_err(|e| e.to_string())?;
-        let entity: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        let parent: Value = serde_json::from_str(&parent).map_err(|e| e.to_string())?;
-        if entity["auto_freeze"] == false
-            || entity["streak_enabled"] == false
-            || !has_own_plan(&entity)
-            || (stage_id.is_some() && parent["streak_enabled"] != false && has_own_plan(&parent))
-        {
-            continue;
-        }
-        let key = stage_id.map_or_else(
-            || format!("project:{project_id}"),
-            |stage| format!("stage:{project_id}:{stage}"),
-        );
-        let mut fields = state["project_game_state"][&key].clone();
-        if fields["streak_status"] == "Off" || !fields["streaks"].is_array() {
-            continue;
-        }
-        let first = streak_summary(fields.get("streaks")).0;
-        let count = fill_gap(&mut fields["streaks"], &mut state["gamer"], day);
-        if count == 0 {
-            continue;
-        }
-        fields["freezes"] = json!(fields["freezes"].as_u64().unwrap_or(0) + u64::from(count));
-        fields["streak_status"] = json!("Freeze");
-        fields["max_streak"] = json!(fields["max_streak"]
-            .as_u64()
-            .unwrap_or(0)
-            .max(streak_summary(fields.get("streaks")).1 as u64));
-        state["project_game_state"][&key] = fields;
-        changed = true;
-
-        if first == streak_summary(global.get("global_streaks")).0 {
-            if let Some(history) = global["global_streaks"].as_array_mut() {
-                history.extend((0..count).map(|_| json!("freeze")));
-            }
-        }
-    }
-    if fill_gap(&mut global["global_streaks"], &mut state["gamer"], day) > 0 {
-        changed = true;
-    }
-    if changed {
-        let length = streak_summary(global.get("global_streaks")).1 as u64;
-        if length > 0 {
-            global["max_global_streak"] = json!(global["max_global_streak"]
-                .as_u64()
-                .unwrap_or(0)
-                .max(length));
-            state["global_streak"] = global;
-        }
-    }
-    Ok(changed)
-}
+mod calendar;
+pub(crate) use calendar::refresh_freezes;
 
 fn freeze_count(gamer: &Value) -> u64 {
     let items = &gamer["items"]["Предметы"];
@@ -649,36 +669,6 @@ pub(crate) fn setting(db: &Connection, key: &str) -> Result<bool, String> {
     .optional()
     .map(|value| value.as_deref() == Some("true"))
     .map_err(|error| error.to_string())
-}
-
-fn fill_gap(history: &mut Value, gamer: &mut Value, day: &str) -> u32 {
-    let (Some(last), _, _) = streak_summary(Some(history)) else {
-        return 0;
-    };
-    let missed = date_days(day).unwrap_or(last) - last - 1;
-    let Some(items) = gamer
-        .get_mut("items")
-        .and_then(|items| items.get_mut("Предметы"))
-        .and_then(Value::as_object_mut)
-    else {
-        return 0;
-    };
-    let key = if items.get("Заморозка").and_then(Value::as_u64).unwrap_or(0) > 0 {
-        "Заморозка"
-    } else {
-        "❄️Заморозка"
-    };
-    let count = items.get(key).and_then(Value::as_u64).unwrap_or(0);
-    if missed <= 0 || missed as u64 > count || missed > 10_000 {
-        return 0;
-    }
-    if let Some(history) = history.as_array_mut() {
-        for _ in 0..missed {
-            history.push(json!("freeze"));
-        }
-        items.insert(key.into(), json!(count - missed as u64));
-    }
-    missed as u32
 }
 
 pub(crate) fn complete(fields: &mut Value, global: bool, day: &str) -> Option<(usize, usize)> {

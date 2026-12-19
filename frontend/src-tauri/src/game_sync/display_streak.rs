@@ -1,0 +1,433 @@
+//! Rebuild the series without mutating a protocol snapshot or replaying rewards.
+//! Only the selected project history and its matching account debits count.
+use super::*;
+use crate::{game_projection, progress_sync, streaks::date_days};
+
+pub(crate) struct ProjectSeries {
+    pub(crate) head: String,
+    pub(crate) fields: Value,
+    pub(crate) plan: CumulativePlan,
+}
+
+/// Use the balance at the start of the first writing day under the current
+/// settings. Portable metadata deliberately carries no mutable plan cache.
+#[derive(Default)]
+pub(crate) struct CumulativePlan {
+    settings: Value,
+    start: i64,
+    baseline: f64,
+    rate: f64,
+    totals: BTreeMap<i64, f64>,
+}
+
+impl CumulativePlan {
+    fn matches(&self, entity: &Value) -> bool {
+        !self.settings.is_null()
+            && entity["infinite"] != true
+            && matches!(entity["status"].as_str(), Some("активен" | "active"))
+            && self.settings["unit"] == entity["unit"]
+            && self.settings["deadline"] == entity["deadline"]
+            && ["personal_goal", "goal"].iter().all(|k| {
+                self.settings[k].as_f64().unwrap_or(0.0) == entity[k].as_f64().unwrap_or(0.0)
+            })
+    }
+    fn observe(&mut self, settings: &Value, day: i64, total: i128, added: i128) -> Result<()> {
+        let factor = crate::unit_factor(text(settings, "unit")?).ok_or("game_invalid_rule")?;
+        if !self.matches(settings) {
+            self.settings = settings.clone();
+            self.totals.clear();
+            self.start = day;
+            self.baseline = ((total - added) as f64 / 1e6 / factor).max(0.0);
+            self.rate = settings["personal_goal"].as_f64().unwrap_or(0.0);
+            if self.rate <= 0.0 {
+                let end = settings["deadline"]
+                    .as_str()
+                    .and_then(date_days)
+                    .unwrap_or(day);
+                self.rate = (settings["goal"].as_f64().unwrap_or(0.0) - self.baseline).max(0.0)
+                    / (end - day + 1).max(1) as f64;
+            }
+        }
+        self.totals.insert(day, total as f64 / 1e6 / factor);
+        Ok(())
+    }
+    fn target(&self, day: i64) -> f64 {
+        let target = self.baseline + (day - self.start + 1) as f64 * self.rate;
+        if let Some(end) = self.settings["deadline"].as_str().and_then(date_days) {
+            let goal = self.settings["goal"].as_f64().unwrap_or(0.0);
+            if day >= end {
+                goal
+            } else {
+                target.min(goal)
+            }
+        } else {
+            target
+        }
+    }
+    pub(crate) fn anchor(&self, entity: &mut Value) {
+        if self.matches(entity) && self.rate > 0.0 {
+            entity["planning_date"] = json!(crate::streaks::date_from_days(self.start));
+            entity["plan_daily_goal"] = json!(self.rate);
+            entity["today_goal"] = json!(self.target(self.start));
+        }
+    }
+    fn covered(&self, day: i64) -> bool {
+        let target = self.target(day);
+        self.start <= day
+            && self.settings["deadline"]
+                .as_str()
+                .and_then(date_days)
+                .is_none_or(|end| day <= end)
+            && target > 0.0
+            && self
+                .totals
+                .range(..=day)
+                .next_back()
+                .is_some_and(|(_, volume)| *volume + 1e-9 >= target)
+    }
+    pub(crate) fn earned(&self, entity: &Value, day: i64) -> bool {
+        self.matches(entity)
+            && self.covered(day)
+            && entity["total"].as_f64().unwrap_or_default() + 1e-9 >= self.target(day)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct FreezeHistory {
+    // Owner -> missed day -> Game head that proved the right to continue.
+    days: HashMap<String, BTreeMap<String, (String, bool)>>,
+}
+
+fn current_head(db: &Connection, account: &str, key: &str) -> Result<Option<String>> {
+    db.prepare_cached(
+        "SELECT p.head_event_id FROM cloud_game_projection p
+         JOIN cloud_game_tips t USING(account_id,owner_key)
+         WHERE p.account_id=?1 AND p.owner_key=?2 AND t.event_id=p.head_event_id
+         AND NOT EXISTS (SELECT 1 FROM cloud_game_tips other WHERE other.account_id=p.account_id
+             AND other.owner_key=p.owner_key AND other.event_id<>p.head_event_id)",
+    )
+    .map_err(sql)?
+    .query_row(params![account, key], |r| r.get(0))
+    .optional()
+    .map_err(sql)
+}
+
+// A waiting event or a receipt alone cannot establish a day. Desktop can also
+// display a locally committed write before upload. A concurrent auto-freeze
+// outside the selected baseline is never applied by reconciliation.
+fn selected_history(
+    db: &Connection,
+    account: &str,
+    key: &str,
+    head: &str,
+    local: bool,
+    mut visit: impl FnMut(Value) -> Result<()>,
+) -> Result<HashSet<String>> {
+    let mut query = db
+        .prepare_cached(
+            "SELECT e.canonical_frame, b.canonical_user_id,
+            CASE WHEN l.event_id IS NULL THEN e.server_sequence END
+         FROM cloud_game_events e
+         JOIN cloud_account_bindings b ON b.local_account_id=e.account_id
+         LEFT JOIN cloud_game_apply_ledger l ON l.account_id=e.account_id
+           AND l.event_id=e.event_id AND l.outcome=e.state
+           AND l.server_sequence=e.server_sequence AND l.canonical_frame=e.canonical_frame
+           AND l.nonce=e.nonce AND l.ciphertext=e.ciphertext
+         WHERE e.account_id=?1 AND e.owner_key=?2 AND e.event_id=?3
+         AND (l.event_id IS NOT NULL OR (e.scope='account' AND e.state IN ('applied','conflict_preserved')
+                AND e.server_sequence IS NOT NULL)
+           OR (?4 AND e.state IN ('unsealed','sealed') AND (e.scope='account' OR EXISTS (
+              SELECT 1 FROM cloud_sync_outbox o WHERE o.account_id=e.account_id
+              AND o.event_id=e.event_id AND o.entity_type='project_game'
+              AND o.lifecycle IN ('unsealed','sealed','accepted')))))",
+        )
+        .map_err(sql)?;
+    let mut id = head.to_owned();
+    let mut bytes = 0;
+    let mut seen = HashSet::new();
+    loop {
+        if seen.len() >= MAX_ANCESTRY || !seen.insert(id.clone()) {
+            return Err("game_resource_limit".into());
+        }
+        let (frame, user, peer): (Vec<u8>, String, Option<i64>) = query
+            .query_row(params![account, key, id, local], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()
+            .map_err(sql)?
+            .ok_or(if key == "account" {
+                "game_parent_unknown"
+            } else {
+                "game_dependency_project_action_missing"
+            })?;
+        if let Some(sequence) = peer {
+            if !ack_proven(db, account, sequence).map_err(sql)? {
+                return Err("game_parent_unknown".into());
+            }
+        }
+        bytes += frame.len();
+        if bytes > MAX_HISTORY_BYTES {
+            return Err("game_resource_limit".into());
+        }
+        let event = codec::unframe(&frame, key != "account")?;
+        let h = &event["header"];
+        if h["account_id"] != user || h["event_id"] != id || owner(&event) != key {
+            return Err("game_scope_mismatch".into());
+        }
+        let action = &event["action"];
+        match action["kind"].as_str() {
+            Some("genesis" | "adopt_local") => {
+                visit(event)?;
+                return Ok(seen);
+            }
+            Some("resolution" | "merge") => id = text(action, "selected_event_id")?.to_owned(),
+            _ => {
+                id = h["parents"][0]
+                    .as_str()
+                    .ok_or("game_parent_unknown")?
+                    .to_owned()
+            }
+        }
+        visit(event)?;
+    }
+}
+
+impl FreezeHistory {
+    pub(crate) fn current(db: &Connection, account: &str) -> Result<Self> {
+        let Some(head) = current_head(db, account, "account")? else {
+            return Ok(Self::default());
+        };
+        Self::at(db, account, &head, true)
+    }
+
+    fn at(db: &Connection, account: &str, head: &str, local: bool) -> Result<Self> {
+        let mut history = Self::default();
+        // Pre-v22 accounts need no walk of the (often long) account graph.
+        let any: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cloud_game_events WHERE account_id=?1 AND scope='account'
+             AND (instr(canonical_frame, CAST(?2 AS BLOB))>0 OR instr(canonical_frame, CAST(?3 AS BLOB))>0))",
+            params![account,r#""kind":"auto_freeze""#,r#""kind":"planned_day""#],
+            |r|r.get(0),
+        ).map_err(sql)?;
+        if any {
+            selected_history(db, account, "account", head, local, |event| {
+                let a = &event["action"];
+                if a["kind"] == "auto_freeze" || a["kind"] == "planned_day" {
+                    let day = text(a, "writing_day")?;
+                    for target in a["targets"].as_array().ok_or("invalid_game_payload")? {
+                        let key = canonical(&json!([a["project_id"], target["stage_id"]]));
+                        let head = text(target, "project_event_id")?;
+                        history.days.entry(key).or_default().insert(
+                            day.to_string(),
+                            (head.to_string(), a["kind"] == "auto_freeze"),
+                        );
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(history)
+    }
+
+    pub(crate) fn display(
+        &self,
+        db: &Connection,
+        account: &str,
+        project: &str,
+        stage: Option<&str>,
+    ) -> Result<Option<ProjectSeries>> {
+        let key = canonical(&json!([project, stage]));
+        let Some(head) = current_head(db, account, &key)? else {
+            return Ok(None);
+        };
+        let (base, plan) = self.series(db, account, project, stage, &head, true)?;
+        Ok(Some(ProjectSeries {
+            head,
+            fields: game_projection::streak_fields(&base, false)?,
+            plan,
+        }))
+    }
+
+    fn series(
+        &self,
+        db: &Connection,
+        account: &str,
+        project: &str,
+        stage: Option<&str>,
+        head: &str,
+        local: bool,
+    ) -> Result<(Value, CumulativePlan)> {
+        let key = canonical(&json!([project, stage]));
+        let mut writes = Vec::new();
+        let mut base = Value::Null;
+        let seen = selected_history(db, account, &key, head, local, |event| {
+            let action = &event["action"];
+            match action["kind"].as_str() {
+                Some("genesis" | "adopt_local") => base = action["base"].clone(),
+                Some("writing") => writes.push(event),
+                Some("completion" | "resolution") => {}
+                _ => return Err("game_unsupported_local_mutation".into()),
+            }
+            Ok(())
+        })?;
+        let mut cumulative = CumulativePlan::default();
+        let mut freezes = self
+            .days
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .filter(|(_, (id, _))| seen.contains(id))
+            .map(|(day, (_, frozen))| (day.as_str(), *frozen))
+            .peekable();
+        let added = day_totals(db, account, project, stage, &writes)?;
+        let mut previous = None;
+        for event in writes.iter().rev() {
+            let h = &event["header"];
+            let fact = &event["action"]["fact"];
+            let day = text(fact, "writing_day")?;
+            while let Some((missed, frozen)) = freezes.next_if(|(missed, _)| *missed < day) {
+                extend(&mut base, missed, frozen)?;
+            }
+            let revision = (&h["metadata_event_id"], &h["stage_event_ids"]);
+            if previous.as_ref().is_none_or(|(key, _)| *key != revision) {
+                previous = Some((revision, writing_plan(db, account, h)?));
+            }
+            let Some((_, Some(plan))) = &previous else {
+                cumulative = CumulativePlan::default();
+                continue;
+            };
+            let total = amount(&fact["new_total"])?;
+            let delta = added
+                .get(text(fact, "entry_id")?)
+                .ok_or("game_dependency_progress_missing")?
+                .1;
+            let days = date_days(day).ok_or("invalid_game_payload")?;
+            cumulative.observe(&plan.settings, days, total, delta)?;
+            if base["enabled"] != true || last_day(&base).is_some_and(|last| last >= day) {
+                continue;
+            }
+            // A stage without a plan cannot prove the aggregate parent goal.
+            if plan.settings["personal_goal"].as_f64().unwrap_or(0.0) <= 0.0
+                && !plan.settings["deadline"].is_string()
+            {
+                continue;
+            }
+            if plan.reached(days, total as f64 / 1e6, delta as f64 / 1e6)? {
+                extend(&mut base, day, false)?;
+            }
+        }
+        for (missed, frozen) in freezes {
+            extend(&mut base, missed, frozen)?;
+        }
+        Ok((base, cumulative))
+    }
+}
+
+fn last_day(base: &Value) -> Option<&str> {
+    base["history"].as_array()?.last()?["day"].as_str()
+}
+
+/// The account debit and the days it buys are one event. Verify against
+/// the referenced tips, never against a newer local plan or mutable total.
+pub(crate) fn validate_calendar_day(
+    db: &Connection,
+    account: &str,
+    event: &Value,
+    local: bool,
+) -> Result<()> {
+    let a = &event["action"];
+    let project = text(a, "project_id")?;
+    let day = text(a, "writing_day")?;
+    let previous = event["header"]["parents"][0]
+        .as_str()
+        .ok_or("game_parent_unknown")?;
+    let freezes = FreezeHistory::at(db, account, previous, local)?;
+    for target in a["targets"].as_array().ok_or("invalid_game_payload")? {
+        let stage = target["stage_id"].as_str();
+        let head = text(target, "project_event_id")?;
+        let (series, plan) = freezes.series(db, account, project, stage, head, local)?;
+        if series["enabled"] != true
+            || (a["kind"] == "planned_day"
+                && !plan.covered(date_days(day).ok_or("invalid_game_payload")?))
+            || last_day(&series).and_then(date_days).map(|d| d + 1) != date_days(day)
+        {
+            return Err("game_invalid_rule".into());
+        }
+    }
+    Ok(())
+}
+
+// One pass over Progress normally covers the whole Game history. A later
+// correction/tombstone replaces suffix IDs. For those facts use the original
+// introducing revision, never the edited total. Include negative changes too.
+fn day_totals(
+    db: &Connection,
+    account: &str,
+    project: &str,
+    stage: Option<&str>,
+    writes: &[Value],
+) -> Result<HashMap<String, (progress_codec::Fact, i128)>> {
+    let scope = progress_codec::scope_id(stage);
+    let mut totals = HashMap::new();
+    for e in writes {
+        let action = &e["action"];
+        let fact: progress_codec::Fact =
+            serde_json::from_value(action["fact"].clone()).map_err(|_| "invalid_game_payload")?;
+        if action["progress_entity_id"] != scope {
+            return Err("game_scope_mismatch".into());
+        }
+        if !totals.contains_key(&fact.entry_id) {
+            let chain = progress_sync::chain(
+                db,
+                account,
+                project,
+                &scope,
+                text(action, "progress_event_id")?,
+            )?;
+            if !chain.migration_complete() || chain.entries.last() != Some(&fact) {
+                return Err("game_dependency_progress_missing".into());
+            }
+            let mut days = HashMap::<String, i128>::new();
+            for entry in chain.entries {
+                let added = days.entry(entry.writing_day.clone()).or_default();
+                *added += progress_codec::delta_symbols(&entry)?;
+                totals
+                    .entry(entry.entry_id.clone())
+                    .or_insert((entry, *added));
+            }
+        }
+        if totals
+            .get(&fact.entry_id)
+            .is_none_or(|(entry, _)| entry != &fact)
+        {
+            return Err("game_dependency_progress_missing".into());
+        }
+    }
+    Ok(totals)
+}
+
+fn extend(base: &mut Value, day: &str, frozen: bool) -> Result<()> {
+    let days = date_days(day).ok_or("invalid_game_payload")?;
+    let last = last_day(base).and_then(date_days);
+    if last.is_some_and(|d| d >= days) || (frozen && last != Some(days - 1)) {
+        return Ok(());
+    }
+    let history = base["history"]
+        .as_array_mut()
+        .ok_or("invalid_game_payload")?;
+    if last != Some(days - 1) {
+        history.clear();
+    }
+    history.push(json!({"day":day,"frozen":frozen}));
+    let length = history.len() as u64;
+    base["maximum"] = json!(base["maximum"].as_u64().unwrap_or(0).max(length));
+    if length == 1 {
+        base["freezes"] = json!(0);
+    }
+    if frozen {
+        base["freezes"] = json!(base["freezes"].as_u64().unwrap_or_default() + 1);
+    }
+    base["lost_day"] = Value::Null;
+    base["lost_length"] = json!(0);
+    Ok(())
+}

@@ -28,6 +28,7 @@ import type { StageEdit } from '@/platform/web/stageAuthor'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { MaterialEdit } from '@/platform/web/materialAuthor'
 import { presentProgress, type ProgressSettings } from '@/platform/web/progressView'
+import { needsAutoFreeze } from '@/platform/web/autoFreezeWriter'
 import { streakLossAfter } from '@/cloud/gameCodec'
 import BrowserGameShop from './BrowserGameShop.vue'
 import FriendlyStatus from './FriendlyStatus.vue'
@@ -882,8 +883,9 @@ async function open(): Promise<void> {
 }
 async function settleWritingDay(read: BrowserCloudProjectRead | EmptyCatalogRead, signal: AbortSignal) {
   const streak = read.game?.state.global_streak
-  if (signal.aborted || !gameEnabled.value || !streakEnabled.value || !gameWritable.value || !(showProject.value || props.gameOnly)
-    || (read.projectId !== null && !read.planHead) || !streak || !streakLossAfter(streak, planningDay.value)) return
+  if (signal.aborted || !streakEnabled.value || !gameWritable.value || !(showProject.value || props.gameOnly)
+    || (read.projectId !== null && !read.planHead) || !streak
+    || (!needsAutoFreeze(read, planningDay.value, gameEnabled.value) && (!gameEnabled.value || !streakLossAfter(streak, planningDay.value)))) return
   const updated = await props.session.refreshGameDay(read.projectId, read.cursor, signal)
   if (signal.aborted || props.session.status !== 'unlocked') return
   displayGame(updated)
@@ -1038,6 +1040,7 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
           }
         }
         emit('updated', updated)
+        if ('total' in action && needsAutoFreeze(updated, planningDay.value, gameEnabled.value)) pendingDayChange.value = true
       }
       return
     }

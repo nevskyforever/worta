@@ -8,6 +8,7 @@ import { accountDelta, mergeGame, type AccountMerge } from '@/cloud/gameMerge'
 import { gameActionId, transitionGame } from '@/cloud/gameProjectTransition'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { OnlineGameHistory } from './onlineGameHistory'
+import type { OnlineProgress } from './onlineProgress'
 
 export interface OnlineGame {
   head: AccountGameEvent['header']
@@ -73,19 +74,23 @@ export function shopOffer(state: AccountGameBase, index: number) {
 export function applyOnlineGame(previous: OnlineGame | undefined, event: AccountGameEvent,
   descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent): OnlineGame {
   const h = event.header
-  if (previous?.resolutionPending || h.parents.length > 1 || h.revision !== (previous?.head.revision ?? 0) + 1
+  if (event.action.kind === 'auto_freeze' || event.action.kind === 'planned_day' || previous?.resolutionPending || h.parents.length > 1 || h.revision !== (previous?.head.revision ?? 0) + 1
     || h.parents[0] !== previous?.head.event_id || (previous ? event.action.kind === 'genesis' : event.action.kind !== 'genesis'))
     throw new Error('unsupported_game_history')
   return accountProjection(previous, event, descriptor, user, source)
 }
 
 export function appendOnlineGame(history: OnlineGameHistory<OnlineGame>, event: AccountGameEvent,
-  descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent) {
-  return history.append(event, descriptor.server_sequence, (previous, merge) =>
-    event.action.kind === 'resolution' || event.action.kind === 'merge' || event.action.kind === 'adopt_local'
+  descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent, activity?: OnlineProgress) {
+  const grouped = event.action.kind === 'auto_freeze' || event.action.kind === 'planned_day'
+  if (grouped && !activity) throw new Error('unsupported_game_history')
+  return history.append(event, descriptor.server_sequence, (previous, merge) => {
+    const next = grouped || event.action.kind === 'resolution' || event.action.kind === 'merge' || event.action.kind === 'adopt_local'
       ? accountProjection(previous, event, descriptor, user, source, merge)
-      : applyOnlineGame(previous, event, descriptor, user, source),
-    (before, after) => accountDelta(event, before.state, after.state, source))
+      : applyOnlineGame(previous, event, descriptor, user, source)
+    activity?.applyAccount(event, previous, next)
+    return next
+  }, (before, after) => accountDelta(event, before.state, after.state, source))
 }
 
 function accountProjection(previous: OnlineGame | undefined, event: AccountGameEvent,
@@ -102,7 +107,7 @@ function accountProjection(previous: OnlineGame | undefined, event: AccountGameE
     return { head: h, state: mergeGame(previous.state, merge, event.version === 21) }
   if (event.action.kind === 'adopt_local' && !previous)
     return { head: h, state: structuredClone(event.action.base) }
-  if (previous && !['resolution','creative','challenge_focus','daily','specialization','session_start','session_cancel','session_finish','session_spark','weekly','bank','quest', 'award', 'creative_surge', 'skill', 'inventory', 'reward', 'global_streak', 'freeze'].includes(event.action.kind)) throw new Error('unsupported_game_history')
+  if (previous && !['resolution','creative','challenge_focus','daily','specialization','session_start','session_cancel','session_finish','session_spark','weekly','bank','quest', 'award', 'creative_surge', 'skill', 'inventory', 'reward', 'global_streak', 'freeze', 'auto_freeze', 'planned_day'].includes(event.action.kind)) throw new Error('unsupported_game_history')
   return { head: h, state: transitionGame(event, previous?.state, source) as AccountGameBase }
 }
 

@@ -665,7 +665,7 @@ pub fn source(db: &Connection, p: &str, s: Option<&str>) -> Result<Value> {
     }
     Ok(json!({"chain":c,"unit":unit,"entity_payload":payload}))
 }
-fn display(symbols: i128, unit: &str) -> Result<f64> {
+pub(crate) fn display(symbols: i128, unit: &str) -> Result<f64> {
     let n = symbols as f64 / 1_000_000.0 / codec::factor(unit)? as f64;
     Ok(match unit {
         "symbols" => n,

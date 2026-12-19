@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 mod automatic;
+mod display_streak;
+pub(crate) use display_streak::{validate_calendar_day, FreezeHistory};
 mod merge;
 pub use automatic::reconcile_latest;
 type Result<T> = std::result::Result<T, String>;
@@ -59,6 +61,25 @@ pub fn stable_action_id(account: &str, kind: &str, source: &Value) -> String {
 }
 pub fn loss_id(account: &str, before: &Value) -> String {
     stable_action_id(account, "global_streak_loss", before)
+}
+
+fn calendar_action_id(e: &Value) -> Option<String> {
+    let h = &e["header"];
+    let a = &e["action"];
+    let user = h["account_id"].as_str()?;
+    if h["scope"] != "account" || h["rule"] != "native-game-v1" {
+        return None;
+    }
+    match (e["version"].as_u64()?, a["kind"].as_str()?) {
+        (2, "global_streak") => Some(loss_id(user, &a["before"])),
+        (1, "freeze") if a["project_id"].is_null() => Some(stable_action_id(
+            user, "global_freeze", &json!([a["writing_day"], a["before"], a["before_count"]]),
+        )),
+        (22, kind @ ("auto_freeze" | "planned_day")) => Some(stable_action_id(
+            user, kind, &json!([h["parents"][0], a["writing_day"], a["project_id"], a["targets"]]),
+        )),
+        _ => None,
+    }
 }
 pub fn tips(db: &Connection, account: &str, key: &str) -> Result<Vec<String>> {
     let mut q = db.prepare("SELECT event_id FROM cloud_game_tips WHERE account_id=?1 AND owner_key=?2 ORDER BY event_id").map_err(sql)?;
@@ -161,40 +182,128 @@ pub fn loss_health(state: &mut Value, length: u64) -> Result<()> {
     }
     Ok(())
 }
+// A writing action is tied to the plan in effect at that revision. The
+// display and global reward use the same threshold, but separate histories.
+struct WritingPlan {
+    settings: Value,
+    aggregate_only: bool,
+}
+
+fn writing_plan(db: &Connection, account: &str, h: &Value) -> Result<Option<WritingPlan>> {
+    let raw: String = db.prepare_cached(
+        "SELECT payload_json FROM cloud_sync_metadata_events WHERE account_id=?1 AND event_id=?2 AND project_id=?3",
+    ).map_err(sql)?.query_row(params![account,text(h,"metadata_event_id")?,text(h,"project_id")?],|r|r.get(0)).map_err(sql)?;
+    let project: Value = serde_json::from_str(&raw).map_err(|_| "invalid_game_payload")?;
+    let aggregate_plan = project["personal_goal"].as_f64().unwrap_or(0.0) > 0.0
+        || project["deadline"].as_str().is_some();
+    let settings = if let Some(stage) = h["stage_id"].as_str() {
+        if project["stages_enabled"] != true {
+            return Ok(None);
+        }
+        let refs = h["stage_event_ids"]
+            .as_array()
+            .ok_or("invalid_game_payload")?;
+        if refs.len() != 1 {
+            return Err("game_stage_authority_unresolved".into());
+        }
+        let bytes:Vec<u8>=db.query_row("SELECT canonical_frame FROM cloud_sync_structural_events WHERE account_id=?1 AND project_id=?2 AND entity_id=?3 AND event_id=?4",params![account,text(h,"project_id")?,stage,refs[0].as_str()],|r|r.get(0)).map_err(sql)?;
+        crate::stage_sync::unframe(&bytes)
+            .map_err(|_| "game_stage_authority_unresolved")?
+            .stage
+    } else {
+        project
+    };
+    if settings["infinite"] == true
+        || settings["streak_enabled"] == false
+        || !matches!(settings["status"].as_str(), Some("active" | "активен"))
+    {
+        return Ok(None);
+    }
+    Ok(Some(WritingPlan {
+        settings,
+        aggregate_only: h["stage_id"].is_string() && aggregate_plan,
+    }))
+}
+
+impl WritingPlan {
+    fn reached(&self, days: i64, total: f64, added: f64) -> Result<bool> {
+        let settings = &self.settings;
+        let aggregate_plan = self.aggregate_only;
+        let base = total - added;
+        let factor = match settings["unit"].as_str() {
+            Some("symbols") => 1.0,
+            Some("A4") => 1800.0,
+            Some("author_list") => 40000.0,
+            Some("ficbook_pages") => 4500.0,
+            _ => return Err("game_invalid_rule".into()),
+        };
+        let personal = settings["personal_goal"].as_f64().unwrap_or(0.0) * factor;
+        let deadline = settings["deadline"]
+            .as_str()
+            .and_then(crate::streaks::date_days);
+        let goal = settings["goal"].as_f64().unwrap_or(0.0) * factor;
+        if personal == 0.0 && deadline.is_none() && aggregate_plan {
+            // The aggregate root needs all contributing Stage facts. A single
+            // writing action cannot certify that full group threshold.
+            return Err("game_unsupported_local_mutation".into());
+        }
+        let target = if let Some(end) = deadline {
+            if days >= end {
+                goal
+            } else if personal > 0.0 {
+                (base + personal).min(goal)
+            } else {
+                base + (goal - base).max(0.0) / (end - days + 1) as f64
+            }
+        } else if personal > 0.0 {
+            base + personal
+        } else {
+            return Ok(false);
+        };
+        Ok(target > 0.0 && total >= target)
+    }
+}
+
 /// Recompute eligibility from the exact introducing Progress chain and its
 /// structural references. No current mutable total is an authority.
-pub fn growth_effect(db:&Connection,account:&str,source:&Value,before:&Value)->Result<Option<(Value,Value)>> {
-    let h=&source["header"];let a=&source["action"];
-    if h["scope"]!="project"||a["kind"]!="writing"||h["rule"]!="native-game-v1"{return Err("game_scope_mismatch".into());}
-    let raw:String=db.query_row("SELECT payload_json FROM cloud_sync_metadata_events WHERE account_id=?1 AND event_id=?2",params![account,text(h,"metadata_event_id")?],|r|r.get(0)).map_err(sql)?;
-    let project:Value=serde_json::from_str(&raw).map_err(|_|"invalid_game_payload")?;
-    let aggregate_plan=project["personal_goal"].as_f64().unwrap_or(0.0)>0.0||project["deadline"].as_str().is_some();
-    let settings=if let Some(stage)=h["stage_id"].as_str(){
-        if project["stages_enabled"]!=true{return Ok(None);}
-        let refs=h["stage_event_ids"].as_array().ok_or("invalid_game_payload")?;
-        if refs.len()!=1{return Err("game_stage_authority_unresolved".into());}
-        let bytes:Vec<u8>=db.query_row("SELECT canonical_frame FROM cloud_sync_structural_events WHERE account_id=?1 AND project_id=?2 AND entity_id=?3 AND event_id=?4",params![account,text(h,"project_id")?,stage,refs[0].as_str()],|r|r.get(0)).map_err(sql)?;
-        crate::stage_sync::unframe(&bytes).map_err(|_|"game_stage_authority_unresolved")?.stage
-    }else{project};
-    if settings["infinite"]==true||settings["streak_enabled"]==false||!matches!(settings["status"].as_str(),Some("active"|"активен")){return Ok(None);}
-    let day=text(&a["fact"],"writing_day")?;
-    let days=crate::streaks::date_days(day).ok_or("invalid_game_payload")?;
-    let chain=crate::progress_sync::chain(db,account,text(h,"project_id")?,text(a,"progress_entity_id")?,text(a,"progress_event_id")?)?;
-    if !chain.migration_complete(){return Err("game_dependency_progress_missing".into());}
-    let total=chain.total()? as f64/1e6;
-    let added=chain.entries.iter().filter(|v|v.writing_day==day).try_fold(0i128,|sum,v|Ok::<_,String>(sum+crate::progress_codec::micros(&v.delta)?))? as f64/1e6;
-    let base=total-added;
-    let factor=match settings["unit"].as_str(){Some("symbols")=>1.0,Some("A4")=>1800.0,Some("author_list")=>40000.0,Some("ficbook_pages")=>4500.0,_=>return Err("game_invalid_rule".into())};
-    let personal=settings["personal_goal"].as_f64().unwrap_or(0.0)*factor;
-    let deadline=settings["deadline"].as_str().and_then(crate::streaks::date_days);
-    let goal=settings["goal"].as_f64().unwrap_or(0.0)*factor;
-    if h["stage_id"].is_string()&&personal==0.0&&deadline.is_none()&&aggregate_plan {
-        // The aggregate root needs all contributing Stage facts. A single
-        // writing action cannot certify that full group threshold.
-        return Err("game_unsupported_local_mutation".into());
+pub fn growth_effect(
+    db: &Connection,
+    account: &str,
+    source: &Value,
+    before: &Value,
+) -> Result<Option<(Value, Value)>> {
+    let h = &source["header"];
+    let a = &source["action"];
+    if h["scope"] != "project" || a["kind"] != "writing" || h["rule"] != "native-game-v1" {
+        return Err("game_scope_mismatch".into());
     }
-    let target=if let Some(end)=deadline{if days>=end{goal}else if personal>0.0{(base+personal).min(goal)}else{base+(goal-base).max(0.0)/(end-days+1) as f64}}else if personal>0.0{base+personal}else{return Ok(None)};
-    if target<=0.0||total<target{return Ok(None);}
+    let Some(plan) = writing_plan(db, account, h)? else {
+        return Ok(None);
+    };
+    let day = text(&a["fact"], "writing_day")?;
+    let days = crate::streaks::date_days(day).ok_or("invalid_game_payload")?;
+    let chain = crate::progress_sync::chain(
+        db,
+        account,
+        text(h, "project_id")?,
+        text(a, "progress_entity_id")?,
+        text(a, "progress_event_id")?,
+    )?;
+    if !chain.migration_complete() {
+        return Err("game_dependency_progress_missing".into());
+    }
+    let total = chain.total()? as f64 / 1e6;
+    let added = chain
+        .entries
+        .iter()
+        .filter(|v| v.writing_day == day)
+        .try_fold(0i128, |sum, v| {
+            Ok::<_, String>(sum + crate::progress_codec::micros(&v.delta)?)
+        })? as f64
+        / 1e6;
+    if !plan.reached(days, total, added)? {
+        return Ok(None);
+    }
     let project_state=rebuild_chain(db,account,&owner(source),text(h,"event_id")?)?;
     if project_state["streak"]["enabled"]!=true{return Ok(None);}
     let mut after=before["global_streak"].clone();
@@ -255,6 +364,11 @@ fn verify_effect(e: &Value) -> Result<()> {
     let a = &e["action"];
     let h = &e["header"];
     match a["kind"].as_str() {
+        Some("auto_freeze" | "planned_day") => {
+            if calendar_action_id(e).as_deref() != Some(text(h, "event_id")?) {
+                return Err("game_reward_duplicate_mismatch".into());
+            }
+        }
         Some("writing") => {
             if a["reward"] != writing_reward(a, text(h, "rule")?)? {
                 return Err("game_invalid_rule".into());
@@ -394,6 +508,9 @@ pub fn dependencies(db: &Connection, account: &str, user: &str, e: &Value) -> Re
                 }
             }
         }
+    } else if matches!(a["kind"].as_str(), Some("auto_freeze" | "planned_day")) {
+        verify_effect(e)?;
+        return validate_calendar_day(db, account, e, false);
     } else if a["kind"] == "reward" {
         let source_id = text(a, "project_action_id")?;
         let source =
@@ -523,6 +640,24 @@ fn completion_claim(source: &Value) -> Result<Value> {
         Some(stage) => format!("stage:{project}:{stage}"),
         None => format!("project:{project}"),
     }))
+}
+
+// The codec verifies after_count == before_count - 1. Always compare against
+// the actual inventory of the causal parent, including during replay.
+fn consume_freeze(state: &mut Value, action: &Value) -> Result<()> {
+    let items = state["inventory"].as_array_mut().ok_or("invalid_game_payload")?;
+    let index = items.iter()
+        .position(|v| v["category"] == "Предметы" && v["item_id"] == "Заморозка")
+        .ok_or("game_invalid_rule")?;
+    if items[index]["count"] != action["before_count"] {
+        return Err("game_invalid_rule".into());
+    }
+    if action["after_count"] == 0 {
+        items.remove(index);
+    } else {
+        items[index]["count"] = action["after_count"].clone();
+    }
+    Ok(())
 }
 
 fn transition_checked(
@@ -682,14 +817,38 @@ fn transition_checked(
                 }
                 apply_levels(&mut state)?;
             }
+            "auto_freeze" | "planned_day" => {
+                let day = text(a, "writing_day")?;
+                let current = crate::streaks::date_days(day).ok_or("invalid_game_payload")?;
+                let streak = &mut state["global_streak"];
+                let last = streak["history"].as_array().and_then(|rows| rows.last())
+                    .and_then(|row| row["day"].as_str()).and_then(crate::streaks::date_days);
+                if kind == "auto_freeze" {
+                    // One item covers the project's eligible stages for one day.
+                    // The global history shares that protection only when adjacent.
+                    if streak["enabled"] == true && last == Some(current - 1) {
+                        *streak = codec::global_freeze_after(streak, day)?;
+                    }
+                    consume_freeze(&mut state, a)?;
+                } else if streak["enabled"] == true && last.is_none_or(|d| d < current) {
+                    // Work done in advance protects the day without a second
+                    // reward. An earlier gap requires its own freeze or loss.
+                    if last.is_some_and(|d| d != current - 1) {
+                        return Err("game_invalid_rule".into());
+                    }
+                    let history = streak["history"].as_array_mut().ok_or("invalid_game_payload")?;
+                    history.push(json!({"day":day,"frozen":false}));
+                    let length = history.len() as u64;
+                    streak["maximum"] = json!(streak["maximum"].as_u64().unwrap_or(0).max(length));
+                    streak["lost_day"] = Value::Null;
+                    streak["lost_length"] = json!(0);
+                }
+            }
             "freeze" if a["project_id"].is_null() => {
                 if h["rule"]!="native-game-v1" || state["global_streak"]!=a["before"] {return Err("game_invalid_rule".into());}
                 let after=codec::global_freeze_after(&state["global_streak"],text(a,"writing_day")?)?;
                 if after!=a["after"] {return Err("game_invalid_rule".into());}
-                let items=state["inventory"].as_array_mut().ok_or("invalid_game_payload")?;
-                let index=items.iter().position(|v|v["category"]=="Предметы"&&v["item_id"]=="Заморозка").ok_or("game_invalid_rule")?;
-                if items[index]["count"]!=a["before_count"] {return Err("game_invalid_rule".into());}
-                if a["after_count"]==0 {items.remove(index);}else{items[index]["count"]=a["after_count"].clone();}
+                consume_freeze(&mut state, a)?;
                 state["global_streak"]=after;
             }
             "global_streak" if e["version"]==1 => {
@@ -1842,34 +2001,29 @@ fn activate_completed(db: &Connection, a: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-// Two offline devices can independently observe the same missed day. V2
-// uses the pre-loss streak as identity, so the server keeps only one envelope.
-// Both complete frames must validate. Only observer and observation time may
-// differ, never the parents, streak, effective loss day, or damage.
-fn same_observed_loss(frame: &[u8], peer: &Value, device: Option<&str>) -> bool {
-    if peer["version"] != 2
-        || peer["action"]["kind"] != "global_streak"
-        || peer["header"]["scope"] != "account"
-        || peer["header"]["rule"] != "native-game-v1"
-    {
+// Offline devices can independently observe the same loss or missed day.
+// The peer has already been unframed. Preserve both exact envelopes and
+// accept only a different observer of the same deterministic transition.
+fn same_calendar_action(frame: &[u8], peer: &Value, device: Option<&str>) -> bool {
+    let Some(id) = calendar_action_id(peer) else {
         return false;
-    }
+    };
     let Ok(mut local) = codec::unframe(frame, false) else {
         return false;
     };
     if local["header"]["device_id"] == peer["header"]["device_id"]
         || device.is_some_and(|id| local["header"]["device_id"] != id)
-        || peer["header"]["event_id"]
-            != loss_id(
-                peer["header"]["account_id"].as_str().unwrap(),
-                &peer["action"]["before"],
-            )
+        || peer["header"]["event_id"] != id
     {
         return false;
     }
     local["header"]["device_id"] = peer["header"]["device_id"].clone();
     local["header"]["updated_at"] = peer["header"]["updated_at"].clone();
-    local["action"]["writing_day"] = peer["action"]["writing_day"].clone();
+    // V2 loss records the observation date. For a freeze the writing day
+    // itself is protected and must be identical on both devices.
+    if peer["version"] == 2 {
+        local["action"]["writing_day"] = peer["action"]["writing_day"].clone();
+    }
     local == *peer
 }
 
@@ -1897,16 +2051,16 @@ pub fn apply(
         let sequence=inbox_sequence(tx,a,&e,nonce,ciphertext)?;
         let prior:Option<(Vec<u8>,Option<Vec<u8>>,Option<Vec<u8>>,Option<i64>,Option<i64>)>=tx.query_row("SELECT canonical_frame,nonce,ciphertext,server_sequence,receipt_sequence FROM cloud_game_events WHERE account_id=?1 AND event_id=?2",params![a,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
         let proof:Option<String>=tx.query_row("SELECT outcome FROM cloud_game_apply_ledger WHERE account_id=?1 AND event_id=?2 AND server_sequence=?3 AND nonce=?4 AND ciphertext=?5 AND canonical_frame=?6",params![a,id,sequence,nonce,ciphertext,frame],|r|r.get(0)).optional()?;
-        let observed_loss = prior.as_ref().is_some_and(|(f,_,_,s,r)| {
+        let shared_calendar_action = prior.as_ref().is_some_and(|(f,_,_,s,r)| {
             r.is_none() && (s.is_none() || *s == Some(sequence) && proof.is_some())
-                && same_observed_loss(f, &e, Some(&scope.device_id))
+                && same_calendar_action(f, &e, Some(&scope.device_id))
         });
-        if !observed_loss && prior.as_ref().is_some_and(|(f,n,c,s,r)|f!=frame||n.as_ref().is_some_and(|n|n!=nonce)||c.as_ref().is_some_and(|c|c!=ciphertext)||s.is_some_and(|s|s!=sequence)||r.is_some_and(|s|s!=sequence)) {
+        if !shared_calendar_action && prior.as_ref().is_some_and(|(f,n,c,s,r)|f!=frame||n.as_ref().is_some_and(|n|n!=nonce)||c.as_ref().is_some_and(|c|c!=ciphertext)||s.is_some_and(|s|s!=sequence)||r.is_some_and(|s|s!=sequence)) {
             retain_blocker(tx,a,&key,id,"game_exact_replay_mismatch")?;
             return Ok((vec![],("waiting".into(),None)));
         }
         if let Some(outcome)=proof{return Ok((vec![],(outcome,None)))}
-        if !observed_loss {
+        if !shared_calendar_action {
             preserve(tx,a,&e,"waiting")?;
             tx.execute("UPDATE cloud_game_events SET nonce=?1,ciphertext=?2,server_sequence=?3 WHERE account_id=?4 AND event_id=?5",params![nonce,ciphertext,sequence,a,id])?;
         }
@@ -1915,7 +2069,7 @@ pub fn apply(
             for parent in ids(&e)? {
                 let proven:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_apply_ledger l JOIN cloud_game_events e USING(account_id,event_id) WHERE l.account_id=?1 AND l.event_id=?2 AND e.owner_key=?3 AND e.state=l.outcome AND e.server_sequence=l.server_sequence AND e.nonce=l.nonce AND e.ciphertext=l.ciphertext AND e.canonical_frame=l.canonical_frame)",params![a,parent,key],|r|r.get(0)).map_err(sql)?;
                 if !proven {
-                    // A peer may have published the same deterministic loss.
+                    // A peer may have published the same calendar action.
                     // Its exact encrypted proof lives in the apply ledger.
                     let seq: Option<i64> = tx.query_row(
                         "SELECT server_sequence FROM cloud_game_events WHERE account_id=?1 AND event_id=?2 AND owner_key=?3",
@@ -1929,7 +2083,7 @@ pub fn apply(
             rebuild_chain(tx,a,&key,id)
         })();
         let snapshot=match ready {Ok(v)=>v,Err(code)=>{if code=="game_storage_error"{return Err(code.into())}retain_blocker(tx,a,&key,id,&code)?;return Ok((vec![],("waiting".into(),None)))}};
-        if observed_loss {
+        if shared_calendar_action {
             // Preserve the local frame and sealed bytes verbatim. The remote
             // envelope is recorded verbatim in cloud_game_apply_ledger below.
             tx.execute("UPDATE cloud_game_events SET server_sequence=?1 WHERE account_id=?2 AND event_id=?3", params![sequence,a,id])?;
@@ -2084,7 +2238,7 @@ pub fn ack_proven(db: &Connection, a: &str, sequence: i64) -> rusqlite::Result<b
     let Ok(e) = codec::unframe(&frame, scope == "project") else {
         return Ok(false);
     };
-    if local.is_some_and(|bytes| !same_observed_loss(&bytes, &e, None)) {
+    if local.is_some_and(|bytes| !same_calendar_action(&bytes, &e, None)) {
         return Ok(false);
     }
     if e["header"]["event_id"] != id || inbox_sequence(db, a, &e, &n, &c).ok() != Some(sequence)
@@ -2990,6 +3144,181 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    fn freeze_fixture(grouped: bool) -> (Value, Value, String) {
+        let (mut genesis, mut event, parent) = loss_fixture();
+        genesis["action"]["base"]["inventory"] =
+            json!([{"category":"Предметы","item_id":"Заморозка","count":2}]);
+        let before = &genesis["action"]["base"]["global_streak"];
+        let day = "2026-10-04";
+        event["version"] = json!(if grouped { 22 } else { 1 });
+        event["action"] = if grouped {
+            json!({"kind":"auto_freeze","writing_day":day,"project_id":"p",
+                "targets":[
+                    {"stage_id":"😀","project_event_id":metadata::new_event_id().unwrap()},
+                    {"stage_id":"\u{e000}","project_event_id":metadata::new_event_id().unwrap()}
+                ],"before_count":2,"after_count":1})
+        } else {
+            json!({"kind":"freeze","writing_day":day,"project_id":null,"project_action_id":null,
+                "before_count":2,"after_count":1,"before":before,
+                "after":codec::global_freeze_after(before,day).unwrap()})
+        };
+        let id = calendar_action_id(&event).unwrap();
+        event["header"]["event_id"] = json!(id);
+        event["header"]["entity_id"] = json!(format!("game:{id}"));
+        (genesis, event, parent)
+    }
+
+    #[test]
+    fn auto_freeze_requires_sorted_distinct_targets_and_an_account_parent() {
+        let (_, event, parent) = freeze_fixture(true);
+        let frame = codec::frame(&event).unwrap();
+        assert_eq!(codec::unframe(&frame, false).unwrap(), event);
+        assert!(codec::unframe(&frame, true).is_err());
+        let targets = &event["action"]["targets"];
+        let mut single = event.clone();
+        single["action"]["targets"] = json!([{"stage_id":null,
+            "project_event_id":targets[0]["project_event_id"]}]);
+        assert!(codec::validate(&single).is_ok());
+        for (path, value) in [
+            ("/version", json!(1)),
+            ("/header/rule", json!("python-game-v1")),
+            ("/header/parents", json!([])),
+            ("/action/writing_day", json!("2026-02-31")),
+            ("/action/project_id", json!("")),
+            ("/action/after_count", json!(2)),
+            ("/action/before_count", json!(0)),
+            ("/action/targets", json!([])),
+            ("/action/targets", json!([targets[1], targets[0]])),
+            ("/action/targets/0/stage_id", Value::Null),
+            ("/action/targets/1/stage_id", targets[0]["stage_id"].clone()),
+            ("/action/targets/0/project_event_id", json!(parent)),
+            ("/action/targets/0/project_event_id", targets[1]["project_event_id"].clone()),
+        ] {
+            let mut bad = event.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert!(codec::validate(&bad).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn auto_freeze_spends_once_and_only_extends_an_adjacent_global_history() {
+        let (genesis, event, parent) = freeze_fixture(true);
+        let base = &genesis["action"]["base"];
+        let apply = |event: &Value, state: &Value| {
+            transition(event, &BTreeMap::from([(parent.clone(), state.clone())]))
+        };
+        let mut expected = base.clone();
+        expected["inventory"][0]["count"] = json!(1);
+        expected["global_streak"] =
+            codec::global_freeze_after(&base["global_streak"], "2026-10-04").unwrap();
+        assert_eq!(apply(&event, base).unwrap(), expected);
+        assert!(apply(&event, &expected).is_err());
+        for history in [json!([]), json!([{"day":"2026-10-02","frozen":false}]),
+            json!([{"day":"2026-10-04","frozen":false}])] {
+            let mut state = base.clone();
+            state["global_streak"]["history"] = history;
+            let next = apply(&event, &state).unwrap();
+            state["inventory"][0]["count"] = json!(1);
+            assert_eq!(next, state);
+        }
+        let mut forged = event.clone();
+        forged["action"]["targets"][0]["project_event_id"] = json!(metadata::new_event_id().unwrap());
+        assert!(apply(&forged, base).is_err());
+        let (db, path) = setup();
+        let user = text(&event["header"], "account_id").unwrap();
+        assert!(dependencies(&db, ACCOUNT, user, &event).is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn planned_day_preserves_the_series_without_spending_or_granting_a_bonus() {
+        let (genesis, mut event, parent) = freeze_fixture(true);
+        event["action"]["kind"] = json!("planned_day");
+        assert!(codec::validate(&event).is_err());
+        let action = event["action"].as_object_mut().unwrap();
+        action.remove("before_count");
+        action.remove("after_count");
+        let id = calendar_action_id(&event).unwrap();
+        event["header"]["event_id"] = json!(id);
+        event["header"]["entity_id"] = json!(format!("game:{id}"));
+        let frame = codec::frame(&event).unwrap();
+        assert_eq!(codec::unframe(&frame, false).unwrap(), event);
+        let mut peer = event.clone();
+        peer["header"]["device_id"] = json!(metadata::new_event_id().unwrap());
+        assert!(same_calendar_action(&frame, &peer, None));
+        let apply = |state: &Value| transition(&event, &BTreeMap::from([(parent.clone(), state.clone())]));
+        let mut state = genesis["action"]["base"].clone();
+        let mut expected = state.clone();
+        expected["global_streak"]["history"].as_array_mut().unwrap()
+            .push(json!({"day":"2026-10-04","frozen":false}));
+        expected["global_streak"]["maximum"] = json!(4);
+        assert_eq!(apply(&state).unwrap(), expected);
+        assert_eq!(apply(&expected).unwrap(), expected);
+        state["global_streak"]["history"].as_array_mut().unwrap().pop();
+        assert!(apply(&state).is_err());
+        state["global_streak"]["history"] = json!([]);
+        state["global_streak"]["lost_day"] = json!("2026-10-02");
+        state["global_streak"]["lost_length"] = json!(2);
+        let restarted = apply(&state).unwrap();
+        assert_eq!(restarted["global_streak"]["history"], json!([{"day":"2026-10-04","frozen":false}]));
+        assert!(restarted["global_streak"]["lost_day"].is_null());
+        assert_eq!(restarted["global_streak"]["lost_length"], 0);
+    }
+
+    #[test]
+    fn auto_freeze_merge_keeps_only_the_selected_charge() {
+        let (db, path) = setup();
+        let (genesis, event, parent) = freeze_fixture(true);
+        let mut other = event.clone();
+        other["action"]["targets"][0]["project_event_id"] = json!(metadata::new_event_id().unwrap());
+        let other_id = calendar_action_id(&other).unwrap();
+        other["header"]["event_id"] = json!(other_id);
+        other["header"]["entity_id"] = json!(format!("game:{other_id}"));
+        let selected = text(&event["header"], "event_id").unwrap();
+        let mut heads = vec![other_id, selected.to_owned()];
+        heads.sort();
+        let action = json!({"kind":"merge","selected_event_id":selected});
+        let strict = branch(&genesis, &heads, 3, action.clone());
+        let mut reconcile = branch(&genesis, &heads, 3, action);
+        reconcile["version"] = json!(21);
+        for node in [&genesis, &event, &other, &strict, &reconcile] {
+            preserve(&db, ACCOUNT, node, "waiting").unwrap();
+        }
+        let replay = |node: &Value| {
+            rebuild_verified(&db, ACCOUNT, "account", text(&node["header"], "event_id").unwrap(), None)
+        };
+        assert!(replay(&strict).is_err());
+        let (account, archived) = replay(&reconcile).unwrap();
+        let states = BTreeMap::from([(parent, genesis["action"]["base"].clone())]);
+        assert_eq!(account, transition(&event, &states).unwrap());
+        assert_eq!(archived, 1);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn auto_freeze_dedup_requires_the_same_day_targets_and_inventory() {
+        for grouped in [false, true] {
+            let (_, event, _) = freeze_fixture(grouped);
+            let frame = codec::frame(&event).unwrap();
+            let device = text(&event["header"], "device_id").unwrap();
+            let mut peer = event.clone();
+            peer["header"]["updated_at"] = json!("2026-10-06T14:00:00.000000Z");
+            assert!(!same_calendar_action(&frame, &peer, Some(device)));
+            peer["header"]["device_id"] = json!(metadata::new_event_id().unwrap());
+            assert!(codec::validate(&peer).is_ok());
+            assert!(same_calendar_action(&frame, &peer, Some(device)));
+            assert!(!same_calendar_action(&frame, &peer, Some("foreign")));
+            let mut wrong_day = peer.clone();
+            wrong_day["action"]["writing_day"] = json!("2026-10-05");
+            assert!(!same_calendar_action(&frame, &wrong_day, Some(device)));
+            peer["action"]["before_count"] = json!(3);
+            peer["action"]["after_count"] = json!(2);
+            assert!(!same_calendar_action(&frame, &peer, Some(device)));
+        }
+    }
+
     #[test]
     fn game_loss_dedup_requires_identical_history_and_another_observer() {
         let (_, loss, _) = loss_fixture();
@@ -2997,13 +3326,13 @@ mod tests {
         let device = text(&loss["header"], "device_id").unwrap();
         let mut peer = loss.clone();
         peer["action"]["writing_day"] = json!("2026-10-06");
-        assert!(!same_observed_loss(&frame, &peer, Some(device)));
+        assert!(!same_calendar_action(&frame, &peer, Some(device)));
         peer["header"]["device_id"] = json!(metadata::new_event_id().unwrap());
         assert!(codec::validate(&peer).is_ok());
-        assert!(same_observed_loss(&frame, &peer, Some(device)));
-        assert!(!same_observed_loss(&frame, &peer, Some("another")));
+        assert!(same_calendar_action(&frame, &peer, Some(device)));
+        assert!(!same_calendar_action(&frame, &peer, Some("another")));
         peer["header"]["parents"] = json!([metadata::new_event_id().unwrap()]);
-        assert!(!same_observed_loss(&frame, &peer, Some(device)));
+        assert!(!same_calendar_action(&frame, &peer, Some(device)));
     }
     #[test]
     fn game_merge_new_device_reward_keeps_the_existing_profile() {
