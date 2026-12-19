@@ -13,18 +13,18 @@ INSTALLERS = {
     'macos-arm64.zip': 'macOS Apple Silicon',
     'macos-intel.zip': 'macOS Intel',
 }
-PREFIX = 'worta-6.0.0-beta.6-'
-HEADING = '<h2 id="beta-downloads">worta 6.0 beta 6</h2>'
+PREFIX = 'worta-6.0.0-beta.7-'
+HEADING = '<h2 id="beta-downloads">worta 6.0 beta 7</h2>'
 
 
-PREVIOUS_HEADING = '<h2 id="beta-downloads">worta 6.0 beta 5</h2>'
-NOTES = """Обновление 6.0 beta 6
+PREVIOUS_HEADING = '<h2 id="beta-downloads">worta 6.0 beta 6</h2>'
+NOTES = """Обновление 6.0 beta 7
 
-Сохранённые изменения быстрее отправляются в облако. Если вы работали на нескольких устройствах, worta автоматически выбирает свежие данные. При запуске синхронизации с главного экрана снова виден прогресс.
+В облачных проектах снова видна цель на сегодня. Стрик этапа продлевается при выполнении плана, а автозаморозка защищает серию при пропуске дня. Для синхронизации этих изменений обновите приложение на всех устройствах.
 
-Игровые действия с разных устройств теперь объединяются автоматически. Заработанные монеты и покупки учитываются один раз. После одновременных покупок баланс может уйти в минус. Новые начисления погасят долг.
+Если вы написали больше дневной нормы, запас текста теперь сохраняет стрик проекта или этапа и глобальный стрик за каждый день, на который его хватило. Даже если вы несколько дней не открывали приложение, заморозки за эти дни не расходуются.
 
-Чтобы объединять игровую историю, обновите приложение на всех устройствах."""
+Описание обновления можно прокручивать в окне по центру экрана. Кнопки остаются под рукой."""
 
 
 def render(page: str, release: str) -> str:
@@ -88,7 +88,7 @@ def publish(root: Path, release: str, action: str) -> None:
             raise ValueError('Missing installer')
         updated = render(current, release)
         base = f'https://worta.ru/app/beta/{release}/{PREFIX}'
-        common = dict(version='6.0.6', notes=NOTES)
+        common = dict(version='6.0.7', notes=NOTES)
         windows = dict(common, pub_date=datetime.now(timezone.utc).isoformat(),
                        platforms={'windows-x86_64': {
                            'url': base + 'windows-x64.exe',
