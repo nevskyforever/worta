@@ -318,6 +318,37 @@ mod tests {
     }
 
     #[test]
+    fn full_daily_increment_still_has_to_cover_yesterdays_shortfall() {
+        let (db, _) = fixture(0);
+        db.execute_batch(r#"
+            UPDATE settings SET value_json='false' WHERE key='game_mode';
+            CREATE TABLE game_state(id INTEGER,payload_json TEXT,updated_at TEXT);
+            INSERT INTO game_state VALUES(1,'{}',NULL);
+            UPDATE projects SET payload_json='{"status":"активен","unit":"symbols","goal":1000,"personal_goal":100,"streak_enabled":true}';
+        "#).unwrap();
+        for (day, total, added, length) in [
+            ("2026-12-01", 50, 50, 0),
+            ("2026-12-02", 150, 100, 0),
+            ("2026-12-02", 200, 150, 1),
+        ] {
+            let entries = json!([{"writing_day":day,"added_symbols":added}]);
+            db.execute(
+                "UPDATE projects SET payload_json=json_set(payload_json,'$.total',?1,'$.progress_entries',json(?2))",
+                params![total, entries.to_string()],
+            )
+            .unwrap();
+            record_from_storage(&db, "p", None, day, day, true).unwrap();
+            let state = game_state(&db).unwrap();
+            let local = &state["project_game_state"]["project:p"];
+            assert_eq!(streak_summary(local.get("streaks")).1, length);
+            assert_eq!(
+                streak_summary(state["global_streak"].get("global_streaks")).1,
+                length
+            );
+        }
+    }
+
+    #[test]
     fn advance_covers_today_without_an_item_or_a_second_reward() {
         let (db, mut state) = fixture(0);
         stage(&db, &mut state, "s", 300, false);

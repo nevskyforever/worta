@@ -116,6 +116,9 @@ fn capture_growth(
     let base=game_sync::rebuild_chain(db,&scope.account_id,"account",&parents[0])?;
     if base!=game_projection::account_base(before)?{return Err("game_legacy_local_conflict".into());}
     let Some((after,reward))=game_sync::growth_effect(db,&scope.account_id,source,&base)? else{return Ok(None)};
+    if !game_sync::FreezeHistory::writing_covered(db, &scope.account_id, source)? {
+        return Ok(None);
+    }
     let day=source["action"]["fact"]["writing_day"].clone();let refs=json!([source["header"]["event_id"]]);
     let id=game_sync::stable_action_id(&scope.canonical_user_id,"global_streak",&json!([day,refs]));
     let e=json!({"version":1,"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,"action":{"kind":"global_streak","writing_day":day,"project_action_ids":refs,"before":base["global_streak"],"after":after,"reward":reward}});
@@ -991,6 +994,63 @@ mod tests {
             );
             assert_eq!(crate::daily_goals::game_state(&reopened).unwrap(), state);
         });
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn synced_streak_waits_for_the_displayed_cumulative_target() {
+        let (mut db, path, scope, _) = seed_with_source(false, None, 100.0);
+        db.execute_batch("INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true')").unwrap();
+        let root = activate_progress(&mut db, &path, &scope);
+        let yesterday: String = db
+            .query_row(
+                "SELECT strftime('%Y-%m-%dT%H:%M:%f000Z','now','localtime','start of day','-12 hours','utc')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let entry = json!({"id":"first","new_total":50,"new_total_symbols":50,
+            "added_symbols":50,"created_at":yesterday});
+        let tx = db.transaction().unwrap();
+        assert!(
+            crate::progress_sync::normal(&tx, "P1", None, &entry, Some(&[root]), &yesterday)
+                .unwrap()
+        );
+        tx.execute("INSERT INTO domain_events(event_id,event_type,project_id,progress_id,delta_symbols,context_json,created_at)
+            VALUES('first-write','ProgressAdded','P1','first',50,'{}',?1)", [&yesterday]).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            crate::game::process_pending_events(&mut db, 100)
+                .unwrap()
+                .processed,
+            1
+        );
+        for (total, length) in [(150.0, 0), (200.0, 1)] {
+            let heads = crate::progress_sync::local_heads(&db, "P1", None).unwrap();
+            crate::with_test_sqlite_root(path.parent().unwrap(), || {
+                crate::add_progress_sqlite("P1".into(), None, total, heads).unwrap();
+            });
+            assert_eq!(
+                crate::game::process_pending_events(&mut db, 100)
+                    .unwrap()
+                    .processed,
+                1
+            );
+            let project = crate::with_test_sqlite_root(path.parent().unwrap(), || {
+                crate::project_payload(&mut db, "P1").unwrap()
+            });
+            assert_eq!(project["today_goal"], 200.0);
+            assert_eq!(project["streak_length"], length);
+            let state = crate::daily_goals::game_state(&db).unwrap();
+            assert_eq!(
+                state["global_streak"]["global_streaks"]
+                    .as_array()
+                    .map_or(0, Vec::len),
+                length
+            );
+        }
+        drop(db);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
     }

@@ -5,7 +5,7 @@ import type { StreakPlan } from './streakGrowth'
 export type PlanWrite = { settings: StreakPlan; fact: ProgressFact; previous: bigint }
 const days = (day: string) => Date.parse(day + 'T00:00:00Z') / 86400000
 const active = (p: StreakPlan) => !p.infinite && ['активен', 'active'].includes(p.status)
-const samePlan = (a: StreakPlan, b: StreakPlan) => active(a) && active(b)
+export const samePlan = (a: StreakPlan, b: StreakPlan) => active(a) && active(b)
   && a.unit === b.unit && a.goal === b.goal && a.deadline === b.deadline && a.personal_goal === b.personal_goal
 
 // The first writing under the current plan proves its starting balance.

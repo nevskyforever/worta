@@ -193,6 +193,22 @@ fn selected_history(
 }
 
 impl FreezeHistory {
+    // Restrict newly issued rewards to the same target shown in the UI.
+    // Verification of existing v1 rewards must retain its original rule.
+    pub(crate) fn writing_covered(db: &Connection, account: &str, source: &Value) -> Result<bool> {
+        let h = &source["header"];
+        let (_, plan) = Self::default().series(
+            db,
+            account,
+            text(h, "project_id")?,
+            h["stage_id"].as_str(),
+            text(h, "event_id")?,
+            true,
+        )?;
+        let day = text(&source["action"]["fact"], "writing_day")?;
+        Ok(plan.covered(date_days(day).ok_or("invalid_game_payload")?))
+    }
+
     pub(crate) fn current(db: &Connection, account: &str) -> Result<Self> {
         let Some(head) = current_head(db, account, "account")? else {
             return Ok(Self::default());
@@ -312,7 +328,9 @@ impl FreezeHistory {
             {
                 continue;
             }
-            if plan.reached(days, total as f64 / 1e6, delta as f64 / 1e6)? {
+            if cumulative.covered(days)
+                && plan.reached(days, total as f64 / 1e6, delta as f64 / 1e6)?
+            {
                 extend(&mut base, day, false)?;
             }
         }

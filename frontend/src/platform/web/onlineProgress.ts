@@ -7,7 +7,7 @@ import { gameActionId, transitionGame, type ProjectGameState } from '@/cloud/gam
 import { localStreakView, priorDayProgress, streakGrowth, type StreakPlan } from './streakGrowth'
 import type { AccountGameBase, AccountGameEvent, ProjectGameEvent, StreakBase } from '@/cloud/gameCodec'
 import type { OnlineGame } from './onlineGame'
-import { coveredByPlan, type PlanWrite } from './cumulativePlan'
+import { coveredByPlan, samePlan, type PlanWrite } from './cumulativePlan'
 import type { BrowserProjectProgress } from './progressApply'
 import type { WebStructure } from './webStructure'
 import { OnlineGameHistory } from './onlineGameHistory'
@@ -182,13 +182,21 @@ export class OnlineProgress {
       return rows ? { ...base, history: rows, maximum: Math.max(base.maximum, rows.length),
         freezes: rows.filter(row => row.frozen).length, lost_day: null, lost_length: 0 } : base
     }
+    let anchor: PlanWrite | undefined
     for (const {header, action} of history.reverse()) {
       if (action.kind !== 'writing') continue
       const plan = this.plans.get(header.event_id)
       const previous = this.previous.get(action.progress_event_id)
       if (!plan || previous === undefined) reject()
-      writes.push({ settings: plan.settings, fact: action.fact, previous })
-      streak = localStreakView(through(streak, action.fact.writing_day), plan.settings, action.fact, previous)
+      const write = { settings: plan.settings, fact: action.fact, previous }
+      writes.push(write)
+      // The first balance and the current fact suffice. Avoid scanning every
+      // preceding entry again for each day of a long project.
+      if (!anchor || !samePlan(anchor.settings, plan.settings)) anchor = write
+      streak = through(streak, action.fact.writing_day)
+      if (coveredByPlan([anchor, write], action.fact.writing_day)) {
+        streak = localStreakView(streak, plan.settings, action.fact, previous)
+      }
     }
     return { history, writes, displayStreak: through(streak) }
   }
