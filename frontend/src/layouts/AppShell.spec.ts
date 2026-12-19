@@ -24,6 +24,13 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: routerMock.push }),
 }))
 
+vi.mock('@/platform/runtime', async importOriginal => ({
+  ...await importOriginal<typeof import('@/platform/runtime')>(),
+  currentPlatform: () => 'tauri',
+}))
+
+vi.mock('@/search/desktop', () => ({ loadDesktopSearch: async () => ({ entries: [] }) }))
+
 vi.mock('@/composables/useNetworkStatus', () => ({
   useNetworkStatus: () => ({ online: ref(true) }),
 }))
@@ -117,6 +124,34 @@ describe('AppShell preferences', () => {
     })
     vi.mocked(contentApi.locale).mockReset()
     vi.mocked(contentApi.locale).mockResolvedValue({})
+  })
+
+  it.each([false, true])('opens the same search from the sidebar, bottom bar and keyboard (cloud %s)', async cloud => {
+    const { wrapper } = mountShell(cloud)
+    const field = document.createElement('input')
+    document.body.append(field)
+    try {
+      const load = vi.fn().mockResolvedValue({ entries: [] })
+      if (cloud) await wrapper.setProps({ cloudSearch: load })
+      const press = (key: string, target: EventTarget = window) => target.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, shiftKey: true, code: 'KeyF', key }))
+      expect(press('А', field)).toBe(true)
+      expect(press('А')).toBe(false)
+      await vi.waitFor(() => expect(wrapper.find('dialog.global-search').exists()).toBe(true))
+      expect(press('Escape')).toBe(false)
+      await flushPromises()
+      expect(wrapper.find('dialog.global-search').exists()).toBe(false)
+      for (const selector of ['.sidebar-search', '.mobile-search']) {
+        await wrapper.get(selector).trigger('click')
+        await flushPromises()
+        expect(wrapper.get('dialog.global-search').attributes('aria-label')).toBe('Глобальный поиск')
+        await wrapper.get('dialog.global-search .close').trigger('click')
+      }
+      expect(load).toHaveBeenCalledTimes(cloud ? 3 : 0)
+      await wrapper.setProps({ locked: true })
+      expect(press('F')).toBe(true)
+      expect(wrapper.find('.sidebar-search, .mobile-search, dialog.global-search').exists()).toBe(false)
+    } finally { field.remove(); wrapper.unmount() }
   })
 
   it('handles Russian project accelerators without overriding Latin layouts or editing', () => {

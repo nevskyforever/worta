@@ -37,10 +37,11 @@ const previous = views?.get(viewKey) ?? (storageKey ? readEditorViewState(storag
 const zoom = ref(previous?.zoom ?? 100)
 const typewriter = ref(previous?.typewriterMode ?? false)
 const editor = shallowRef<InstanceType<typeof NFDocumentEditor> | null>(null)
+const searchFocused = ref(false)
 if (previous) watch(() => editor.value?.getEditor() ?? null, async instance => {
   if (!instance) return
   await nextTick()
-  if (disposed) return
+  if (disposed || searchFocused.value) return
   await editor.value?.setSelection(previous.selection)
   // Tiptap commands.focus() defers focus to the next frame and can steal it
   // back from the toolbar when the user has already pressed Shift+Tab.
@@ -50,7 +51,7 @@ if (previous) watch(() => editor.value?.getEditor() ?? null, async instance => {
   // Wait for that layout before assigning scrollTop, which otherwise clamps to zero.
   const restore = (remaining: number) => {
     const viewport = editor.value?.getScrollContainer()
-    if (disposed || !viewport || instance.isDestroyed || revision !== 0) return
+    if (disposed || searchFocused.value || !viewport || instance.isDestroyed || revision !== 0) return
     if (remaining > 0 && viewport.scrollHeight - viewport.clientHeight < previous.scrollTop) {
       requestAnimationFrame(() => restore(remaining - 1))
       return
@@ -171,6 +172,7 @@ onBeforeUnmount(() => {
       <button v-if="failed && changed" class="nf-button" type="button" @click="flush">{{ t('Повторить') }}</button>
     </template>
     <NFDocumentEditor ref="editor" cloud :language="locale.language" class="document-editor-view__custom-editor" :initial-content="content"
+      :search-scope="initial" @search-match="searchFocused = true"
       :translate="t" :zoom="zoom" :typewriter-mode="typewriter" @update="update" />
   </DocumentEditorFrame>
 </template>

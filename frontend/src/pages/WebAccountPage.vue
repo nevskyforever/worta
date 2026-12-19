@@ -14,6 +14,7 @@ import FriendlyStatus from '@/components/settings/FriendlyStatus.vue'
 import CloudAccountActions from '@/components/settings/CloudAccountActions.vue'
 import BrowserCloudAccountCard from '@/components/settings/BrowserCloudAccountCard.vue'
 import { webAccountSession } from '@/platform/web/webAccountSession'
+import { webSearchNavigationKey } from '@/search/navigation'
 
 const HelpPage = defineAsyncComponent(() => import('./HelpPage.vue'))
 const route = useRoute()
@@ -113,25 +114,37 @@ type Card = InstanceType<typeof BrowserCloudAccountCard>
 const positions = new Map<string, { path: string; location: ReturnType<Card['locationInSection']> }>()
 const projects = '/cloud'
 const remembered = new Set([projects, '/cloud?section=maps', '/cloud?section=notes'])
-async function navigate(home: string) {
+async function navigate(home: string, result?: NonNullable<ReturnType<Card['locationInSection']>>) {
   const card = accountCard.value
-  if (!card || !unlocked.value) return
+  if (!card || !unlocked.value) return false
   const path = route.fullPath
   const origin = card.projectResource ? projects : path
   const prior = card.locationInSection()
-  const target = origin === home ? undefined : positions.get(home)
+  const target = origin === home || result ? undefined : positions.get(home)
   const destination = target?.path ?? home
   if (destination === path) {
-    if (!await canLeave()) return
-  } else if (await router.push(destination)) return
-  if (!unlocked.value || card !== accountCard.value || route.fullPath !== destination) return
+    // Two search results can share the same URL. Keep Back and the save guard
+    // working exactly as when opening a project from its section.
+    if (!await (result ? checkpoint() : canLeave())) return false
+  } else if (await router.push(destination)) return false
+  if (!unlocked.value || card !== accountCard.value || route.fullPath !== destination) return false
   if (remembered.has(origin)) {
     if (prior && origin !== home) positions.set(origin, { path, location: prior })
     else positions.delete(origin)
   }
   if (remembered.has(home) || home === '/cloud?section=texts')
-    await card.restoreSection(target?.location ?? null, home === projects)
+    await card.restoreSection(result ?? target?.location ?? null, home === projects)
+  if (result && card.locationInSection()?.id !== result.id) throw new Error('project_unavailable')
+  return true
 }
+
+provide(webSearchNavigationKey, async ({ kind, projectId, stageId, documentId }) => {
+  if (kind === 'document' && !documentId) throw new Error('document_unavailable')
+  const section = kind === 'document' ? 'texts' : kind === 'note' ? 'notes' : kind === 'map' ? 'maps' : ''
+  return navigate(section ? `/cloud?section=${section}` : projects, {
+    id: projectId, stage: stageId ?? undefined, document: documentId ?? undefined,
+  })
+})
 
 function syncRoute(status: typeof session.status): void {
   unlocked.value = status === 'unlocked'
@@ -144,7 +157,9 @@ function syncRoute(status: typeof session.status): void {
 </script>
 
 <template>
-  <AppShell cloud-workspace :project-open="accountCard?.projectOpen" :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="route.name !== 'web-workspace'" @cloud-navigate="navigate" @new-project="accountCard?.newProject()">
+  <AppShell cloud-workspace :cloud-search="accountCard?.loadSearch"
+    :search-loading="accountCard?.refreshingProjects || accountCard?.selectionLoading"
+    :project-open="accountCard?.projectOpen" :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="!unlocked || route.name !== 'web-workspace'" @cloud-navigate="navigate" @new-project="accountCard?.newProject()">
     <template #account>
       <section v-if="accountCard" class="cloud-sync-card" aria-labelledby="web-account-heading">
         <div class="settings-card__heading"><h2 id="web-account-heading">{{ t('Облачная синхронизация') }}</h2></div>

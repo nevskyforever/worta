@@ -1,5 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { shallowRef } from 'vue'
+import { searchResourceKey } from '@/search/navigation'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { documentsApi } from '@/api/documents'
@@ -78,14 +80,16 @@ type CustomEditorExpose = {
   setContent: (content: TiptapDocument | string, emitUpdate?: boolean) => void
 }
 
-function mountEditor(project = projectFixture(), document = documentFixture, stageId?: string) {
+function mountEditor(project = projectFixture(), document = documentFixture, stageId?: string, matchedText?: string) {
   vi.mocked(projectsApi.get).mockResolvedValue(project)
   vi.mocked(documentsApi.get).mockResolvedValue(document)
   vi.mocked(documentsApi.save).mockResolvedValue(document)
   vi.mocked(documentsApi.writeDocxContent).mockResolvedValue(document)
   return mount(DocumentEditorView, {
     props: { scope: { projectId: 'project-id', ...(stageId ? { stageId } : {}) }, title: 'Текст' },
-    global: { plugins: [createPinia()] },
+    global: { plugins: [createPinia()], provide: matchedText ? {
+      [searchResourceKey]: { focus: shallowRef({ projectId: 'project-id', stageId, kind: 'document', matchedText }) },
+    } : {} },
   })
 }
 
@@ -287,6 +291,21 @@ describe('DocumentEditorView custom editor integration', () => {
     expect(api.getScrollContainer()?.scrollTop).toBe(37)
     expect(wrapper.getComponent(NFDocumentEditor).props('zoom')).toBe(100)
     expect(wrapper.getComponent(NFDocumentEditor).props('typewriterMode')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('prioritizes a global search selection over the remembered position while preserving zoom', async () => {
+    window.localStorage.setItem('nfprogress:document-position:project-id:project',
+      JSON.stringify({ selection: 2, scrollTop: 83, zoom: 170 }))
+    const wrapper = mountEditor(projectFixture(), documentFixture, undefined, 'текст')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(100)
+    const editor = wrapper.getComponent(NFDocumentEditor)
+    const api = editor.vm as unknown as CustomEditorExpose
+    expect(api.getSelection()).toBe(10)
+    expect(editor.props('zoom')).toBe(170)
+    expect(api.getScrollContainer()?.scrollTop).toBe(0)
+    expect(documentsApi.save).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import type { Editor } from '@tiptap/core'
 import type { TiptapDocument } from '@/types/documents'
 import { createDocumentEditorExtensions } from './editorExtensions'
 import type { SupportedLanguage } from '@/types/api'
+import { documentMatch } from '@/search/documentMatch'
+import { searchResourceKey } from '@/search/navigation'
 import { useWritingKeyboard } from './useWritingKeyboard'
 import NFEditorToolbar from './NFEditorToolbar.vue'
 import { calculateEditorPageGeometry, TYPEWRITER_RATIO } from './editorGeometry'
@@ -17,10 +19,12 @@ const props = defineProps<{
   readOnly?: boolean
   cloud?: boolean
   language?: SupportedLanguage
+  searchScope?: { projectId: string; stageId?: string | null }
 }>()
 const emit = defineEmits<{
   update: [content: TiptapDocument]
   ready: [editor: Editor]
+  searchMatch: []
 }>()
 const viewport = ref<HTMLElement | null>(null)
 const contentLayer = ref<HTMLElement | null>(null)
@@ -74,6 +78,25 @@ const editor = useEditor({
     })
   },
 })
+
+const resource = inject(searchResourceKey, null)
+if (resource) watch([resource.focus, editor], ([target, instance]) => {
+  const scope = props.searchScope
+  if (!instance || !scope || target?.kind !== 'document' || !target.matchedText
+    || target.projectId !== scope.projectId || (target.stageId ?? null) !== (scope.stageId ?? null)) return
+  resource.focus.value = null
+  const selection = documentMatch(instance.state.doc, target.matchedText)
+  if (!selection) return
+  emit('searchMatch')
+  instance.commands.setTextSelection(selection)
+  // Wait for the dialog to close and the scaled viewport to be laid out.
+  window.requestAnimationFrame(() => {
+    if (instance.isDestroyed || !instance.view.dom.isConnected
+      || instance.state.selection.from !== selection.from || instance.state.selection.to !== selection.to) return
+    instance.view.focus()
+    instance.commands.scrollIntoView()
+  })
+}, { flush: 'post' })
 
 function updateLayoutMetrics(): void {
   const container = viewport.value

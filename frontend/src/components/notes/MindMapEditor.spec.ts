@@ -37,8 +37,8 @@ it('persists undo during a delayed cloud save and leaves the next edit focused',
   })
   try {
     const frame = wrapper.find('iframe')
-    let events = [{ type: 'ready', payload: '' }]
-    const getDataString = vi.fn((_finishEditing = true): string | null => JSON.stringify(initial))
+    const events = [{ type: 'ready', payload: '' }]
+    const getDataString = vi.fn<() => string | null>(() => JSON.stringify(initial))
     const takeEvents = () => JSON.stringify(events.splice(0))
     Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
       nfprogressMindMap: { initialize: vi.fn(), getDataString, takeEvents },
@@ -65,6 +65,44 @@ it('persists undo during a delayed cloud save and leaves the next edit focused',
     wrapper.unmount()
     vi.useRealTimers()
   }
+})
+
+it.each([true, false])('waits for the Desktop map write before opening a search result (existing map %s)', async existing => {
+  const map = mindMapFixture(existing ? {} : { data: null })
+  const changed = { nodeData: { id: 'root-id', topic: 'Draft', children: [] } }
+  const payload = JSON.stringify(changed)
+  const persist = vi.fn(async () => ({ ...map, data: { ...changed, normalized: true } })).mockRejectedValueOnce(new Error('save'))
+  const wrapper = mount(MindMapEditor, {
+    props: { map, persist, importXMind: vi.fn(), focusNodeId: 'root-id' },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  try {
+    const frame = wrapper.find('iframe')
+    const events = [{ type: 'ready', payload: '' }]
+    let rendered = JSON.stringify({ ...map.data, defaults: true })
+    const bridge = {
+      initialize: vi.fn(), getDataString: () => rendered,
+      takeEvents: () => JSON.stringify(events.splice(0)),
+      saveNow: () => events.push({ type: 'save', payload: rendered }),
+      focusNode: vi.fn(),
+    }
+    let afterCenter!: () => void
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+      nfprogressMindMap: bridge, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      requestAnimationFrame: (cb: () => void) => { afterCenter = cb },
+    } })
+    await frame.trigger('load')
+    expect(bridge.focusNode).not.toHaveBeenCalled()
+    afterCenter()
+    expect(bridge.focusNode).toHaveBeenCalledWith('root-id')
+    expect(await wrapper.vm.saveBeforeSwitch()).toBe(true)
+    expect(persist).not.toHaveBeenCalled()
+    rendered = payload
+    expect(await wrapper.vm.saveBeforeSwitch()).toBe(false)
+    expect(await wrapper.vm.saveBeforeSwitch()).toBe(true)
+    expect(await wrapper.vm.saveBeforeSwitch()).toBe(true)
+  } finally { wrapper.unmount() }
+  expect(persist).toHaveBeenCalledTimes(2)
 })
 
 it('keeps a rejected autosave visible when the tab switch flushed the same edit', async () => {

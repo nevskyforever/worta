@@ -1,5 +1,8 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick, shallowRef } from 'vue'
+import { searchResourceKey } from '@/search/navigation'
+import type { SearchTarget } from '@/search/types'
 import type { Editor } from '@tiptap/core'
 import type { TiptapDocument } from '@/types/documents'
 import NFDocumentEditor from './NFDocumentEditor.vue'
@@ -30,6 +33,40 @@ type EditorExpose = {
 }
 
 describe('NFDocumentEditor core', () => {
+  it('selects only the requested stage match across marks, whitespace and blocks without editing', async () => {
+    const focus = shallowRef<SearchTarget | null>(null)
+    const scope = { projectId: 'p', stageId: 's' }
+    const wrapper = mount(NFDocumentEditor, {
+      props: {
+        searchScope: scope, readOnly: true,
+        initialContent: { type: 'doc', content: [
+          { type: 'paragraph', content: [
+            { type: 'text', text: 'Три   шага до ма' },
+            { type: 'text', marks: [{ type: 'bold' }], text: 'яка' },
+            { type: 'hardBreak' }, { type: 'text', text: 'над\t  скалой' },
+          ] },
+          { type: 'paragraph', content: [{ type: 'text', text: 'в тумане' }] },
+        ] },
+      },
+      global: { provide: { [searchResourceKey]: { focus } } },
+    })
+    const editor = (wrapper.vm as unknown as EditorExpose).getEditor()!
+    const target = { ...scope, kind: 'document' as const, title: 'Глава', matchedText: 'маяка над скалой в ту' }
+    focus.value = { ...target, stageId: 'other' }
+    await nextTick()
+    expect(editor.state.selection.empty).toBe(true)
+    focus.value = target
+    await nextTick()
+    const { from, to } = editor.state.selection
+    expect(editor.state.doc.textBetween(from, to, ' ', ' ')).toBe('маяка над\t  скалой в ту')
+    expect(focus.value).toBeNull()
+    expect(wrapper.emitted('searchMatch')).toHaveLength(1)
+    expect(wrapper.emitted('update')).toBeUndefined()
+    focus.value = { ...target, matchedText: 'Удалённая фраза' }
+    await nextTick()
+    expect(editor.state.selection).toMatchObject({ from, to })
+  })
+
   it('preserves persisted tabs and paragraph line heights without Word sync', () => {
     const persistedDocument: TiptapDocument = {
       type: 'doc',

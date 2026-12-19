@@ -71,6 +71,7 @@ let closeInProgress = false
 let externalImportInProgress = false
 let positionRestoreTimer: number | undefined
 let hasRestoredEditorPosition = false
+const searchFocused = ref(false)
 const linked = computed(() => Boolean(documentState.value?.docx_path))
 const showWordBindingPanel = computed(() => canLinkWord && linked.value && [
   'conflict', 'external_changed', 'word_changed', 'missing_external',
@@ -129,11 +130,12 @@ function saveEditorPosition(): void {
 }
 async function restoreEditorPosition(): Promise<boolean> {
   const saved = initialEditorViewState
-  if (!saved) return true
+  if (!saved || searchFocused.value) return true
   const editor = editorRef.value?.getEditor()
   if (!editor) return false
 
   await nextTick()
+  if (searchFocused.value) return true
   const position = Math.min(saved.selection, Math.max(1, editor.state.doc.content.size))
   editor.commands.setTextSelection(position)
   editor.commands.focus()
@@ -143,7 +145,7 @@ async function restoreEditorPosition(): Promise<boolean> {
     window.requestAnimationFrame(() => resolve())
   }))
   const scrollContainer = editorScrollContainer()
-  if (scrollContainer) scrollContainer.scrollTop = saved.scrollTop
+  if (scrollContainer && !searchFocused.value) scrollContainer.scrollTop = saved.scrollTop
   return true
 }
 function scheduleEditorPositionRestore(force = false): void {
@@ -463,6 +465,8 @@ onBeforeRouteUpdate((to, from) => {
         <NFDocumentEditor
           v-if="documentState"
           ref="editorRef"
+          :search-scope="scope"
+          @search-match="searchFocused = true"
           class="document-editor-view__custom-editor"
           :initial-content="content"
           :translate="t"

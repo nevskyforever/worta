@@ -52,6 +52,7 @@ mod project_metadata_sync;
 mod sync_work;
 #[allow(dead_code)]
 mod project_repository;
+mod search;
 mod sqlite;
 mod stage_sync;
 mod streaks;
@@ -205,6 +206,17 @@ fn process_pending_game_events() -> Result<game::ProcessSummary, String> {
         return Err("Игра ещё не переведена в SQLite authoritative storage.".to_string());
     }
     game::process_pending_events(&mut connection, 100)
+}
+
+#[tauri::command]
+async fn load_search_snapshot(startup: State<'_, StartupStatus>) -> Result<search::Snapshot, String> {
+    if startup.error.is_some() {
+        return Err("search_storage_unavailable".into());
+    }
+    let path = sqlite_data_root()?.join("nfprogress.db");
+    tauri::async_runtime::spawn_blocking(move || search::read(&path))
+        .await
+        .map_err(|_| "search_storage_unavailable".to_string())?
 }
 
 #[tauri::command]
@@ -7803,6 +7815,7 @@ pub fn run() {
             request_profile_transfer,
             take_profile_transfer_result,
             process_game_events,
+            load_search_snapshot,
             list_documents,
             get_document,
             save_document,

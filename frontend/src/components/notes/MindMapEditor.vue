@@ -53,6 +53,8 @@ let saveTask: Promise<void> | undefined
 let initialized = false
 let renderedHeads = props.map.expected_heads ? JSON.parse(JSON.stringify(props.map.expected_heads)) as JsonObject : undefined
 let lastSavedSerialized = props.map.data ? JSON.stringify(props.map.data) : ''
+let desktopRendered: string | null = null
+let flushingSearch = false
 const persistenceScope: NotesScope = {
   projectId: props.map.project_id,
   stageId: props.map.stage_id,
@@ -108,6 +110,7 @@ function iframeLoaded(): void {
     // The renderer fills defaults during initialization. Opening a blank cloud
     // map must not publish these as a user edit.
     if (props.cloud) lastSavedSerialized = JSON.stringify(parseMindMapData(bridge.getDataString()))
+    else if (!props.map.read_only) desktopRendered = bridge.getDataString(false)
     initialized = true
     frame.value?.contentWindow?.addEventListener('keydown', handleFrameKeydown, true)
     pollTimer = window.setInterval(pollEvents, 150)
@@ -140,7 +143,10 @@ function pollEvents(): void {
       statusMessage.value = props.map.read_only
         ? t('Карта доступна только для просмотра.')
         : t('Карта готова.')
-      if (props.focusNodeId) bridge.focusNode(props.focusNodeId)
+      // The iframe centers its canvas in the first animation frame.
+      if (props.focusNodeId) frame.value?.contentWindow?.requestAnimationFrame(() => {
+        if (props.focusNodeId) bridge.focusNode(props.focusNodeId)
+      })
     } else if (event.type === 'changed') {
       emit('changed', true)
       statusMessage.value = t('Есть несохранённые изменения.')
@@ -185,7 +191,8 @@ async function flushSaves(): Promise<void> {
     while (pendingData) {
       const current = pendingData
       pendingData = null
-      if (JSON.stringify(current) === lastSavedSerialized) {
+      const serialized = JSON.stringify(current)
+      if (serialized === lastSavedSerialized) {
         if (!errorMessage.value) showSaveStatus()
         continue
       }
@@ -194,7 +201,8 @@ async function flushSaves(): Promise<void> {
         const result = props.cloud && props.map.combined
           ? await props.persist(current, persistenceScope, renderedHeads, parseMindMapData(lastSavedSerialized) ?? undefined)
           : await props.persist(current, persistenceScope, renderedHeads)
-        lastSavedSerialized = JSON.stringify(props.cloud ? current : result.data ?? current)
+        if (!props.cloud) desktopRendered = serialized
+        lastSavedSerialized = props.cloud || flushingSearch || !result.data ? serialized : JSON.stringify(result.data)
         renderedHeads = result.expected_heads ? JSON.parse(JSON.stringify(result.expected_heads)) as JsonObject : undefined
         emit('saved', result)
         errorMessage.value = null
@@ -202,7 +210,7 @@ async function flushSaves(): Promise<void> {
       } catch (reason) {
         // A tab switch may flush the same edit while autosave is in flight.
         // Keep a failed save visible until an explicit retry or a newer edit.
-        if (props.cloud && JSON.stringify(pendingData) === JSON.stringify(current)) pendingData = null
+        if ((props.cloud || flushingSearch) && JSON.stringify(pendingData) === serialized) pendingData = null
         const code=typeof reason==='string'?reason:reason instanceof Error?reason.message:''
         if(code.startsWith('map_')){const status=presentStatus('error',code);errorMessage.value=`${t(status.description)} ${t(status.action)}`}
         else errorMessage.value = apiErrorMessage(reason)
@@ -223,13 +231,18 @@ function saveNow(): void {
 }
 
 async function saveBeforeSwitch(): Promise<boolean> {
-  if (!props.cloud || props.map.read_only || !initialized) return true
-  // Flush the iframe debounce before switching tabs. Keep the editor mounted
-  // if the server rejects the update or the writer has already edited again.
-  saveNow()
-  await saveTask
-  if (saving.value || errorMessage.value) return false
-  return mindMapBridge(frame.value)?.getDataString(false) === lastSavedSerialized
+  if (props.map.read_only || !initialized) return true
+  // Only global search explicitly flushes the Desktop editor. Compare the
+  // rendered snapshot so iframe defaults and SQLite key order don't cause a
+  // write on selection or a duplicate write on unmount.
+  flushingSearch = !props.cloud
+  if (flushingSearch && desktopRendered) lastSavedSerialized = desktopRendered
+  try {
+    saveNow()
+    await saveTask
+    if (saving.value || errorMessage.value) return false
+    return mindMapBridge(frame.value)?.getDataString(false) === lastSavedSerialized
+  } finally { flushingSearch = false }
 }
 
 function hasUserNodes(): boolean {

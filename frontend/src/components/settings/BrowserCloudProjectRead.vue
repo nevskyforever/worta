@@ -3,7 +3,7 @@ import type { EmptyCatalogRead } from '@/platform/web/cloudRead'
 import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
 import { phoneLayout, useLayoutQuery } from '@/composables/useLayoutQuery'
 import { progressStageId } from '@/core/projects/calculations'
-import { inject, nextTick, shallowRef } from 'vue'
+import { inject, nextTick, shallowRef, toRaw } from 'vue'
 import { webProjectSyncKey } from './projectSync'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { todayIsoDate } from '@/utils/projectPlanning'
@@ -205,7 +205,12 @@ async function beforeNavigation() {
   if (notes && (!await notes.savePendingMap() || notes !== notesPage.value)) return false
   return canLeave()
 }
-defineExpose({ canLeave, beforeNavigation, fromHub, selectedStage, selectedDocument, focusBack: () => projectBack.value?.focus() })
+function searchRecovery() {
+  if (!props.workspace || props.session.status !== 'unlocked' || result.value?.planHead || !recovery.value) return null
+  const { cursor, project, stages, documents, notes, maps } = toRaw(recovery.value)
+  return { cursor, project, stages, documents, notes, maps }
+}
+defineExpose({ canLeave, beforeNavigation, fromHub, selectedStage, selectedDocument, searchRecovery, focusBack: () => projectBack.value?.focus() })
 function warnUnsaved(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = true }
 }
@@ -1264,7 +1269,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </section>
       <section v-if="!inlineDocument && showTexts && activeDocument" class="cloud-reader__panel" data-testid="cloud-document-read">
         <h5>{{ activeDocument.title }}</h5>
-        <NFDocumentEditor v-if="workspace && documentForReading" :key="activeDocument.id" :initial-content="documentForReading" :translate="t" read-only />
+        <NFDocumentEditor v-if="workspace && documentForReading" :key="activeDocument.id" :initial-content="documentForReading"
+          :search-scope="{ projectId, stageId: selectedStage }" :translate="t" read-only />
         <p v-else data-testid="cloud-document-text" style="white-space: pre-wrap">{{ documentText(activeDocument.content_json) }}</p>
       </section>
       <section v-if="!workspace && projectMap" data-testid="cloud-map-read">

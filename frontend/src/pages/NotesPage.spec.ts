@@ -1,8 +1,11 @@
 import { createPinia } from 'pinia'
+import { shallowRef } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { notesApi } from '@/api/notes'
+import { searchResourceKey } from '@/search/navigation'
+import type { SearchTarget } from '@/search/types'
 import { mindMapFixture, noteFixture } from '@/test/noteFixtures'
 
 import NotesPage from './NotesPage.vue'
@@ -42,6 +45,38 @@ describe('NotesPage', () => {
       context: { hasStages: false, stages: [] },
     })
     vi.mocked(notesApi.mindMap).mockResolvedValue(mindMapFixture())
+  })
+
+  it('reveals an archived search result after loading and focuses a node in the same workspace', async () => {
+    const archived = noteFixture({ archived: true })
+    const locked = noteFixture({ id: 'locked', read_only: true })
+    vi.mocked(notesApi.mindMap).mockResolvedValue(mindMapFixture({ notes: [archived, locked] }))
+    const focus = shallowRef<SearchTarget | null>({
+      kind: 'note', projectId: archived.project_id, noteId: archived.id, title: archived.title,
+    })
+    const wrapper = mount(NotesPage, {
+      global: {
+        plugins: [createPinia()],
+        provide: { [searchResourceKey]: { focus } },
+        stubs: { IonIcon: true, IonSpinner: true, RouterLink: true, MindMapEditor: true, NoteEditorDialog: true },
+      },
+    })
+    try {
+      await flushPromises()
+      const dialog = wrapper.getComponent({ name: 'NoteEditorDialog' })
+      expect(dialog.props('note')).toEqual(archived)
+      expect(focus.value).toBeNull()
+      dialog.vm.$emit('close')
+      dialog.vm.$emit('dismissed')
+      focus.value = { kind: 'note', projectId: locked.project_id, noteId: locked.id, title: locked.title }
+      await flushPromises()
+      expect(dialog.props('open')).toBe(false)
+      expect(wrapper.get('.search-focus').text()).toContain(locked.title)
+      focus.value = { kind: 'map', projectId: locked.project_id, nodeId: 'root-id', title: 'Дом у моря' }
+      await flushPromises()
+      expect(wrapper.getComponent({ name: 'MindMapEditor' }).props('focusNodeId')).toBe('root-id')
+      expect(focus.value).toBeNull()
+    } finally { wrapper.unmount() }
   })
 
   it('loads real note and mind-map endpoints as one responsive workspace', async () => {

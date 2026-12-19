@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { shortcutKey } from "@/utils/shortcutKey"
 import { webSettingsKey } from "@/platform/web/webSettingsAdapter"
-import { inject, defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { inject, defineAsyncComponent, computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useLayoutQuery, webBottomNavigation } from '@/composables/useLayoutQuery'
 import { useRoute, useRouter } from 'vue-router'
 import { IonIcon, IonRouterOutlet } from '@ionic/vue'
@@ -16,9 +16,13 @@ import {
   gitBranchOutline,
   helpCircleOutline,
   settingsOutline,
+  searchOutline,
   sparklesOutline,
 } from 'ionicons/icons'
 
+import { currentPlatform } from '@/platform/runtime'
+import { useSearchNavigation } from '@/search/navigation'
+import type { SearchLoader } from '@/search/types'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { apiErrorMessage } from '@/api/client'
 import { settingsApi } from '@/api/settings'
@@ -39,16 +43,37 @@ import {
 import type { GlobalStreakSummary, SupportedLanguage } from '@/types/api'
 import type { GameState } from '@/types/game'
 
+const GlobalSearch = defineAsyncComponent(() => import('@/search/GlobalSearch.vue'))
 const CloudSettings = defineAsyncComponent(() => import('@/pages/SettingsPage.vue'))
 const cloudSettings = inject(webSettingsKey,null)
-const props = defineProps<{ cloudWorkspace?: boolean; locked?: boolean; projectResource?: boolean; projectOpen?: boolean; cloudStreak?: GlobalStreakSummary | null }>()
+const props = defineProps<{
+  cloudSearch?: SearchLoader
+  searchLoading?: boolean
+  cloudWorkspace?: boolean
+  locked?: boolean
+  projectResource?: boolean
+  projectOpen?: boolean
+  cloudStreak?: GlobalStreakSummary | null
+}>()
 const emit = defineEmits<{ cloudNavigate: [home: string]; newProject: [] }>()
 const { online } = useNetworkStatus()
+const searchOpen = ref(false)
+const canSearch = computed(() => !props.locked && (props.cloudWorkspace || currentPlatform() === 'tauri'))
+const openResult = useSearchNavigation()
+const loadSearch: SearchLoader = async (signal, retry) => {
+  if (props.cloudWorkspace) {
+    if (!props.cloudSearch || !online.value) throw new Error('unavailable')
+    return props.cloudSearch(signal, retry)
+  }
+  return (await import('@/search/desktop')).loadDesktopSearch(signal)
+}
+watch(canSearch, enabled => { if (!enabled) searchOpen.value = false })
 const route = useRoute()
 const router = useRouter()
 const theme = useThemeStore()
 const locale = useLocaleStore()
 const t = locale.translate
+const searchModifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
 const appIcon = '/icons/icon-192.webp'
 const startupError = props.cloudWorkspace ? '' : window.__NFPROGRESS_RUNTIME__?.startupError ?? ''
 const savingPreference = ref(false)
@@ -209,8 +234,23 @@ function isTypingTarget(target: EventTarget | null): boolean {
     || (target instanceof HTMLElement && target.isContentEditable)
 }
 
+function handleSearchKey(event: KeyboardEvent): void {
+  if (!canSearch.value || event.defaultPrevented || event.isComposing) return
+  if (searchOpen.value && event.key === 'Escape') {
+    // The document and notes editors also handle Escape in the capture phase.
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    searchOpen.value = false
+    return
+  }
+  if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || shortcutKey(event) !== 'f'
+    || isTypingTarget(event.target) || document.querySelector('ion-modal.show-modal, dialog[open], [role="dialog"][aria-modal="true"]')) return
+  event.preventDefault()
+  searchOpen.value = true
+}
+
 function handleShortcut(event: KeyboardEvent): void {
-  if (isTypingTarget(event.target) || props.locked) return
+  if (searchOpen.value || isTypingTarget(event.target) || props.locked) return
   if (props.cloudWorkspace && document.querySelector('ion-modal.show-modal, dialog[open], [role="dialog"][aria-modal="true"]')) return
   const key = shortcutKey(event)
   if (!key) return
@@ -313,6 +353,7 @@ async function refreshWritingDay(): Promise<void> {
   }
 }
 
+onBeforeMount(() => window.addEventListener('keydown', handleSearchKey, true))
 onMounted(() => {
   window.addEventListener('keydown', handleShortcut)
   if (props.cloudWorkspace) return
@@ -327,6 +368,7 @@ onMounted(() => {
   })
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleSearchKey, true)
   window.removeEventListener('keydown', handleShortcut)
   if (writingDayTimer !== undefined) window.clearInterval(writingDayTimer)
   sidebarAnimationToken += 1
@@ -437,6 +479,14 @@ watchEffect(() => {
         </button>
       </div>
 
+      <button v-if="canSearch" class="sidebar-search" type="button" aria-haspopup="dialog"
+        :aria-label="t('Глобальный поиск')" :title="t('Глобальный поиск') + ' (Ctrl/⌘ + Shift + F)'"
+        aria-keyshortcuts="Control+Shift+F Meta+Shift+F" @click="searchOpen = true">
+        <IonIcon :icon="searchOutline" aria-hidden="true" />
+        <span>{{ t('Поиск') }}</span>
+        <span class="search-hint">⇧ {{ searchModifier }} F</span>
+      </button>
+
       <StreakBadge
         v-if="sidebarStreak?.enabled"
         class="sidebar-global-streak"
@@ -514,7 +564,12 @@ watchEffect(() => {
       <slot v-else><IonRouterOutlet :key="routerOutletKey" /></slot>
     </main>
 
-    <nav v-if="!locked" class="mobile-navigation" :aria-label="t('Основная навигация')">
+    <nav v-if="!locked" class="mobile-navigation" :class="{ 'with-search': canSearch }" :aria-label="t('Основная навигация')">
+      <button v-if="canSearch" class="mobile-navigation-link mobile-search" type="button" aria-haspopup="dialog"
+        :aria-label="t('Глобальный поиск')" @click="searchOpen = true">
+        <IonIcon :icon="searchOutline" aria-hidden="true" />
+        <span>{{ t('Поиск') }}</span>
+      </button>
       <RouterLink
         v-for="item in navigationItems"
         :key="item.to"
@@ -531,6 +586,8 @@ watchEffect(() => {
         <span>{{ t(item.mobileLabel) }}</span>
       </RouterLink>
     </nav>
+    <GlobalSearch v-if="canSearch && searchOpen" :load="loadSearch" :open-result="openResult"
+      :loading="searchLoading" :offline="cloudWorkspace && !online" @close="searchOpen = false" />
     <DeveloperModeDialog
       v-if="!cloudWorkspace"
       :open="developerDialogOpen"
@@ -547,7 +604,33 @@ watchEffect(() => {
 .app-shell--cloud .app-main { overflow: auto; }
 .app-shell--locked { display: block; }
 .app-shell--locked .app-main { height: 100dvh; }
-.app-shell--cloud .mobile-navigation { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.app-shell--bottom .mobile-navigation.with-search { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.mobile-search, .sidebar-search { border: none; background: transparent; cursor: pointer; }
+.mobile-search { padding: 0; }
+.sidebar { overflow-y: auto; }
+.sidebar-search {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--nf-space-3);
+  padding: .8rem;
+  margin-top: var(--nf-space-4);
+  border-radius: var(--nf-radius-sm);
+  background: var(--nf-color-surface-muted);
+  color: var(--nf-color-text-muted);
+  font-weight: 650;
+}
+.sidebar-search ion-icon { flex: none; font-size: 1.25rem; }
+.sidebar-search:hover { background: var(--nf-color-primary-soft); color: var(--nf-color-primary); }
+.app-shell--sidebar-collapsed .sidebar-search span { display: none; }
+.search-hint { margin-left: auto; font-size: .75rem; white-space: nowrap; }
+.sidebar-search + .primary-navigation { margin-top: var(--nf-space-3); }
+@media (max-width: 35rem) {
+  .mobile-navigation.with-search { padding-inline: max(.25rem, env(safe-area-inset-left)) max(.25rem, env(safe-area-inset-right)); }
+  .mobile-navigation.with-search :deep(.mobile-navigation-link > span) {
+    max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+}
 :deep(.sidebar-global-streak) {
   width: 100%;
   margin-top: var(--nf-space-4);
