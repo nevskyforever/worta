@@ -17,9 +17,11 @@ export function useDocumentSync(scope: DocumentScope) {
   const documentState = ref<ProjectDocument | null>(null)
   const content = ref<TiptapDocument>({ type: 'doc', content: [{ type: 'paragraph' }] })
   const status = ref('')
+  const bindingWarning = ref(false)
   let saveTimer: number | undefined
   let watchTimer: number | undefined
   let localRevision = 0
+  let savedRevision: number | undefined
   let initialLoadComplete = false
   let persistenceQueue: Promise<void> = Promise.resolve()
 
@@ -37,12 +39,22 @@ export function useDocumentSync(scope: DocumentScope) {
     persistenceQueue = queued.then(() => undefined, () => undefined)
     return queued
   }
+  async function pollLinkedWord() {
+    try {
+      documentState.value = await documentsApi.pollBinding(scope)
+      bindingWarning.value = false
+    } catch {
+      // The local document is already durable. A missing Word source
+      // must not trap the writer in the editor after a successful save.
+      bindingWarning.value = true
+    }
+  }
   async function writeLinkedWord(next = content.value) {
     const linked = documentState.value
     if (!linked?.docx_path || ['external_proposal','external_import_pending','external_write_pending'].includes(linked.sync_state)) return
     if (linked.expected_heads !== undefined) {
       if (currentPlatform() === 'tauri' && linked.sync_state === 'local_changed') {
-        documentState.value = await documentsApi.pollBinding(scope)
+        await pollLinkedWord()
       }
       return
     }
@@ -53,6 +65,7 @@ export function useDocumentSync(scope: DocumentScope) {
   function save(announce = true, requestedContent?: TiptapDocument, writeWord = true): Promise<void> {
     window.clearTimeout(saveTimer)
     saveTimer = undefined
+    const requestedRevision = localRevision
     const requestedSnapshot = requestedContent ? copyContent(requestedContent) : undefined
     const pendingSnapshot = requestedSnapshot ?? content.value
     if (!initialLoadComplete && localRevision === 0 && !hasText(pendingSnapshot)) {
@@ -63,8 +76,10 @@ export function useDocumentSync(scope: DocumentScope) {
       // explicit save passes its own snapshot, captured from the editor when
       // the user initiated the action.
       const snapshot = requestedSnapshot ?? copyContent(content.value)
+      const revision = requestedSnapshot ? requestedRevision : localRevision
       documentState.value = await (documentState.value?.expected_heads===undefined?documentsApi.save(scope,snapshot):documentsApi.save(scope,snapshot,documentState.value.expected_heads))
       if (writeWord) await writeLinkedWord(snapshot)
+      savedRevision = revision
       if (announce) announceDataChange('projects')
       status.value = documentState.value?.sync_state === 'external_proposal'
         ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
@@ -76,10 +91,12 @@ export function useDocumentSync(scope: DocumentScope) {
     // Unlike a regular autosave, an explicit record must use the exact draft
     // visible when the user pressed the button.
     const snapshot = copyContent(requestedContent)
+    const revision = localRevision
     return enqueuePersistence(async () => {
       const result = await (documentState.value?.expected_heads===undefined?documentsApi.recordProgress(scope,snapshot):documentsApi.recordProgress(scope,snapshot,documentState.value.expected_heads))
       if (result.document) documentState.value = result.document
       await writeLinkedWord(snapshot)
+      savedRevision = revision
       status.value = documentState.value?.sync_state === 'external_proposal'
         ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
       return result
@@ -89,10 +106,13 @@ export function useDocumentSync(scope: DocumentScope) {
     localRevision += 1
     content.value = next
   }
+  function hasUnsavedChanges(): boolean {
+    return localRevision > (savedRevision ?? 0)
+  }
   function scheduleSave(next: TiptapDocument) {
     setContent(next)
     window.clearTimeout(saveTimer)
-    saveTimer = window.setTimeout(() => void save().catch(() => { status.value = 'Не удалось сохранить' }), 700)
+    saveTimer = window.setTimeout(() => void save().catch(() => { status.value = 'Не удалось сохранить текст. Изменения остались в редакторе.' }), 700)
   }
   async function checkExternal(): Promise<ExternalDocumentChange | undefined> {
     if (!documentState.value?.docx_path) return
@@ -100,11 +120,10 @@ export function useDocumentSync(scope: DocumentScope) {
       await enqueuePersistence(async () => {
         if (!documentState.value?.docx_path) return
         const previous = documentState.value.sync_state
-        try { documentState.value = await documentsApi.pollBinding(scope) }
-        catch { status.value = 'Локальный источник требует повторной проверки'; return }
+        await pollLinkedWord()
         const next = documentState.value.sync_state
         if (next === 'external_proposal' && next !== previous) status.value = 'Word отличается от WORTA. Выберите действие.'
-        if (next === 'synced' && next !== previous) status.value = 'Сохранено'
+        if (next === 'synced' && next !== previous && !hasUnsavedChanges()) status.value = 'Сохранено'
       })
       return // Native durable proposal is resolved only by an explicit button.
     }
@@ -130,6 +149,7 @@ export function useDocumentSync(scope: DocumentScope) {
   }
   async function link(path: string) {
     documentState.value = await documentsApi.link(scope, path)
+    bindingWarning.value = false
     status.value = documentState.value.sync_state === 'synced' ? 'Файл Word связан' : 'Word отличается от WORTA. Выберите действие.'
   }
   async function createLinkedWord(path: string, snapshot: TiptapDocument) {
@@ -146,6 +166,7 @@ export function useDocumentSync(scope: DocumentScope) {
     }
     return enqueuePersistence(async () => {
       documentState.value = await documentsApi.resolveExternal(scope, choice)
+      bindingWarning.value = false
       if (choice === 'import') { setContent(copyContent(documentState.value.content)); announceDataChange('projects') }
       status.value = choice === 'unlink' ? 'Файл Word не подключён на этом устройстве'
         : documentState.value.sync_state === 'external_proposal' ? 'Word отличается от WORTA. Выберите действие.'
@@ -170,7 +191,7 @@ export function useDocumentSync(scope: DocumentScope) {
   onBeforeUnmount(() => {
     window.clearTimeout(saveTimer)
     window.clearInterval(watchTimer)
-    void save().catch(() => { status.value = 'Не удалось сохранить' })
+    if (savedRevision !== localRevision) void save().catch(() => { status.value = 'Не удалось сохранить' })
   })
-  return { content, documentState, status, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, writeLinkedWord, checkExternal, acknowledgeExternal, downloadWordCopy }
+  return { content, documentState, status, bindingWarning, hasUnsavedChanges, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, writeLinkedWord, checkExternal, acknowledgeExternal, downloadWordCopy }
 }

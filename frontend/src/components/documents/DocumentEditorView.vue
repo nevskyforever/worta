@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Editor } from '@tiptap/core'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { pickDesktopWordFile, pickDesktopWordSavePath } from '@/platform/files'
 import { currentPlatform } from '@/platform/runtime'
 import { useDocumentSync, type ConflictChoice } from '@/composables/useDocumentSync'
@@ -90,12 +90,16 @@ const canLinkWord = currentPlatform() === 'tauri'
 const saving = ref(false)
 const recording = ref(false)
 const processing = computed(() => saving.value || recording.value)
-const { content, documentState, status, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, checkExternal, acknowledgeExternal, downloadWordCopy } = useDocumentSync(props.scope)
+const { content, documentState, status, bindingWarning, hasUnsavedChanges, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, checkExternal, acknowledgeExternal, downloadWordCopy } = useDocumentSync(props.scope)
+const editorStatus = computed(() => bindingWarning.value
+  ? [t(status.value), t('Локальный источник требует повторной проверки')].filter(Boolean).join(' · ')
+  : t(status.value))
 let externalTimer: number | undefined
 let stopCloseListener: (() => void) | undefined
 let stopProjectDataChanges: (() => void) | undefined
 let projectLoadSequence = 0
 let closeInProgress = false
+let disposed = false
 let externalImportInProgress = false
 let positionSaveTimer: number | undefined
 let positionRestoreTimer: number | undefined
@@ -296,16 +300,16 @@ function chooseExternalVersion(): Promise<ConflictChoice> {
   showConflict.value = true
   return new Promise<ConflictChoice>((resolve) => { pendingConflictResolve.value = resolve })
 }
-async function recordTextProgress(force = false, snapshot = captureEditorContent()): Promise<boolean> {
-  if (recording.value || !hasRecordableDocument.value || (!force && !canRecordText.value)) return false
+async function recordTextProgress(snapshot: TiptapDocument): Promise<void> {
   recording.value = true
   try {
     const result = await saveAndRecord(snapshot)
+    // Saving can change the document even when rounding produced no entry.
+    announceDataChange('projects')
     if (!result.progress) {
       status.value = t('Документ не изменился. Текущий объём уже актуален.')
-      return false
+      return
     }
-    announceDataChange('projects')
     const progress = result.progress
     const entity = props.scope.stageId
       ? progress.project.stages.find((stage) => stage.id === props.scope.stageId) ?? projectEntity.value
@@ -322,49 +326,50 @@ async function recordTextProgress(force = false, snapshot = captureEditorContent
     }
     if (progress.warning) notifications.warning(progress.warning)
     status.value = t('Запись прогресса добавлена.')
-    return true
-  } catch (error) {
-    status.value = t(error instanceof Error ? error.message : 'Не удалось сохранить')
-    return false
   } finally {
     recording.value = false
   }
 }
-let flushPromise: Promise<void> | null = null
-async function flushAndRecord(recordProgress = false): Promise<void> {
+let flushPromise: Promise<boolean> | null = null
+async function flushAndRecord(recordProgress = false): Promise<boolean> {
   if (flushPromise) return flushPromise
   const operation = (async () => {
     const snapshot = captureEditorContent()
     try {
-      if (recordProgress) {
-        const recorded = await recordTextProgress(true, snapshot)
-        // The document itself may have changed even when rounding/duplicate
-        // protection correctly produced no progress entry. Keep project counters
-        // and cached detail views in sync with that saved content as well.
-        if (!recorded) announceDataChange('projects')
-        return
-      }
-      saving.value = true
-      try {
+      if (recordProgress) await recordTextProgress(snapshot)
+      else {
+        saving.value = true
         await save(true, snapshot)
-      } catch (error) {
-        status.value = t(error instanceof Error ? error.message : 'Не удалось сохранить')
-      } finally {
-        saving.value = false
       }
+      return true
+    } catch {
+      status.value = 'Не удалось сохранить текст. Изменения остались в редакторе.'
+      return false
     } finally {
+      saving.value = false
       await nextTick()
       repairEditorSnapshot(snapshot)
     }
   })()
   flushPromise = operation
   try {
-    await operation
+    return await operation
   } finally {
     if (flushPromise === operation) flushPromise = null
   }
 }
-function onRecordClick(): void { void flushAndRecord(true) }
+function onRecordClick(): void {
+  if (!processing.value && hasRecordableDocument.value) void flushAndRecord(true)
+}
+async function saveBeforeLeaving(): Promise<boolean> {
+  saveEditorPosition()
+  if (flushPromise && !await flushPromise) return false
+  // A new edit can arrive while a previous snapshot is being saved.
+  while (!disposed && hasUnsavedChanges()) {
+    if (!await flushAndRecord()) return false
+  }
+  return !disposed
+}
 function closeEditor() {
   if (props.scope.stageId) {
     void router.push({ name: 'stage-detail', params: { projectId: props.scope.projectId, stageId: props.scope.stageId } })
@@ -491,24 +496,29 @@ onMounted(() => {
   })
   if (window.__TAURI_INTERNALS__) {
     void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
-      stopCloseListener = await getCurrentWindow().onCloseRequested(async (event) => {
+      if (disposed) return
+      const editorWindow = getCurrentWindow()
+      const unlisten = await editorWindow.onCloseRequested(async (event) => {
+        if (disposed) return
         event.preventDefault()
         if (closeInProgress) return
         closeInProgress = true
         try {
-          saveEditorPosition()
-          await flushAndRecord()
-        } finally {
-          const removeCloseListener = stopCloseListener
+          if (!await saveBeforeLeaving()) return
+          await editorWindow.destroy()
+          stopCloseListener?.()
           stopCloseListener = undefined
-          removeCloseListener?.()
-          await getCurrentWindow().destroy()
+        } finally {
+          closeInProgress = false
         }
       })
+      if (disposed) unlisten()
+      else stopCloseListener = unlisten
     })
   }
 })
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('keydown', handleEscape, true)
   window.removeEventListener('pagehide', saveEditorPosition)
   document.removeEventListener('selectionchange', handleEditorSelectionChange)
@@ -521,7 +531,11 @@ onBeforeUnmount(() => {
   stopProjectDataChanges?.()
   stopCloseListener?.()
 })
-onBeforeRouteLeave(async () => { saveEditorPosition(); await flushAndRecord() })
+onBeforeRouteLeave(saveBeforeLeaving)
+onBeforeRouteUpdate((to, from) => {
+  if (to.params.projectId !== from.params.projectId || to.params.stageId !== from.params.stageId)
+    return saveBeforeLeaving()
+})
 </script>
 
 <template>
@@ -532,7 +546,7 @@ onBeforeRouteLeave(async () => { saveEditorPosition(); await flushAndRecord() })
         <div><p class="document-editor-view__eyebrow">Текст</p><h1>{{ title }}</h1></div>
       </div>
       <div class="document-editor-view__actions">
-        <span aria-live="polite">{{ status }}</span>
+        <span aria-live="polite">{{ editorStatus }}</span>
         <button class="nf-button" type="button" :disabled="processing || !canRecordText" @click="onRecordClick">
           {{ processing ? t('Сохраняем…') : t('Добавить запись') }}
         </button>
