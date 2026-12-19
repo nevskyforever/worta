@@ -205,7 +205,9 @@ TRANSLATION_OVERRIDES = {
 <h2>Global search</h2>
 <p>Select the magnifying glass in the main menu or press Ctrl+Shift+F (Command+Shift+F on Mac). Enter part of a title, a tag or a phrase. Search ignores case and treats the Russian letters e and ë as equivalent.</p>
 <p>Search covers document titles and text, note titles, tags and content, map titles, nodes and notes, and project and stage names. Choose a section below the search field to narrow the results.</p>
-<p>Click a result or use the up and down arrows and press Enter. Press Escape to close search.</p>
+<p>Each match in a document’s text appears as a separate result with a number and a short excerpt. Matches follow the order of the text. For example, “2 / 5” means the second of five matches in that document’s text. A match in the title appears separately.</p>
+<p>Click a result or select it with the up and down arrows and press Enter. When you select an excerpt, the document opens at that passage with the selected match highlighted.</p>
+<p>Click “Show more” to see the next results. Press Escape to close search.</p>
 <p>Search uses the materials saved when you open it. The web version requires a server connection. Your query stays on your device.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
@@ -576,7 +578,9 @@ TRANSLATION_OVERRIDES = {
 <h2>Búsqueda global</h2>
 <p>Pulsa la lupa del menú principal o usa Ctrl+Shift+F (Command+Shift+F en Mac). Escribe parte de un título, una etiqueta o una frase. La búsqueda ignora las mayúsculas y trata las letras rusas e y ë como equivalentes.</p>
 <p>Busca en los títulos y el contenido de los textos, en los títulos, etiquetas y contenido de las notas, en los nombres, nodos y notas de los mapas y en los nombres de proyectos y etapas. Para acotar los resultados, selecciona una sección bajo el campo de búsqueda.</p>
-<p>Pulsa un resultado o selecciónalo con las flechas arriba y abajo y pulsa Intro. Escape cierra la búsqueda.</p>
+<p>Cada coincidencia en el texto de un documento aparece por separado, con un número y un fragmento de texto. Las coincidencias siguen el orden del texto. Por ejemplo, «2 / 5» indica la segunda de cinco coincidencias en el texto de ese documento. La coincidencia en el título aparece aparte.</p>
+<p>Pulsa un resultado o selecciónalo con las flechas arriba y abajo y pulsa Intro. Si eliges un fragmento, el documento se abre en ese punto y se resalta la coincidencia elegida.</p>
+<p>Pulsa «Mostrar más» para ver los siguientes resultados. Escape cierra la búsqueda.</p>
 <p>La búsqueda usa los materiales guardados al abrirla. La versión web requiere conexión con el servidor. La consulta permanece en tu dispositivo.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
@@ -948,7 +952,9 @@ TRANSLATION_OVERRIDES = {
 <h2>Globale Suche</h2>
 <p>Klicke im Hauptmenü auf die Lupe oder drücke Ctrl+Shift+F (auf dem Mac Command+Shift+F). Gib einen Teil eines Titels, ein Schlagwort oder eine Wortgruppe ein. Die Suche ignoriert die Großschreibung und behandelt die russischen Buchstaben e und ë gleich.</p>
 <p>Die Suche umfasst Titel und Inhalt von Texten, Titel, Schlagwörter und Inhalt von Notizen, Namen, Knoten und Notizen von Mindmaps sowie Projekt- und Etappennamen. Wähle unter dem Suchfeld einen Bereich, um die Suche einzugrenzen.</p>
-<p>Klicke auf ein Ergebnis oder wähle es mit den Pfeiltasten nach oben und unten aus und drücke die Eingabetaste. Escape schließt die Suche.</p>
+<p>Jeder Treffer im Dokumenttext erscheint einzeln mit einer Nummer und einem Textausschnitt. Die Reihenfolge entspricht der im Text. „2 / 5“ steht zum Beispiel für den zweiten von fünf Treffern im Text dieses Dokuments. Ein Treffer im Titel erscheint separat.</p>
+<p>Klicke auf ein Ergebnis oder wähle es mit den Pfeiltasten nach oben und unten aus und drücke die Eingabetaste. Wenn du einen Textausschnitt auswählst, öffnet sich das Dokument an dieser Stelle und der ausgewählte Treffer wird hervorgehoben.</p>
+<p>Klicke auf „Mehr anzeigen“, um weitere Ergebnisse zu sehen. Escape schließt die Suche.</p>
 <p>Die Suche verwendet die beim Öffnen gespeicherten Inhalte. Die Webversion benötigt eine Serververbindung. Deine Suchanfrage bleibt auf deinem Gerät.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
@@ -1321,7 +1327,9 @@ TRANSLATION_OVERRIDES = {
 <h2>Recherche globale</h2>
 <p>Cliquez sur la loupe du menu principal ou appuyez sur Ctrl+Shift+F (Command+Shift+F sur Mac). Saisissez une partie du titre, une étiquette ou une expression. La recherche ignore la casse et traite les lettres russes e et ë comme équivalentes.</p>
 <p>La recherche porte sur les titres et le contenu des textes, les titres, les étiquettes et le contenu des notes, les noms, les nœuds et les notes des cartes ainsi que les noms des projets et des étapes. Pour limiter la recherche, choisissez une section sous le champ de saisie.</p>
-<p>Cliquez sur un résultat ou sélectionnez-le avec les flèches haut et bas et appuyez sur Entrée. Échap ferme la recherche.</p>
+<p>Chaque occurrence dans le texte d’un document apparaît séparément, avec un numéro et un extrait. Les occurrences suivent l’ordre du texte. Par exemple, « 2 / 5 » désigne la deuxième des cinq occurrences dans le texte de ce document. Un résultat dans le titre apparaît à part.</p>
+<p>Cliquez sur un résultat ou sélectionnez-le avec les flèches haut et bas et appuyez sur Entrée. Si vous choisissez un extrait, le document s’ouvre à cet endroit et l’occurrence choisie est surlignée.</p>
+<p>Cliquez sur « Afficher plus » pour voir les résultats suivants. Échap ferme la recherche.</p>
 <p>La recherche utilise les contenus enregistrés au moment de son ouverture. La version web nécessite une connexion au serveur. Votre requête reste sur votre appareil.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
@@ -1695,7 +1703,9 @@ TRANSLATION_OVERRIDES = {
 <h2>Pesquisa global</h2>
 <p>Clique na lupa do menu principal ou pressione Ctrl+Shift+F (Command+Shift+F no Mac). Digite parte de um título, uma tag ou uma frase. A pesquisa ignora diferenças entre maiúsculas e minúsculas e trata as letras russas e e ë como equivalentes.</p>
 <p>A pesquisa inclui títulos e conteúdo dos textos, títulos, tags e conteúdo das notas, nomes, nós e notas dos mapas e nomes de projetos e etapas. Escolha uma seção abaixo do campo de pesquisa para restringir os resultados.</p>
-<p>Clique em um resultado ou selecione-o com as setas para cima e para baixo e pressione Enter. Escape fecha a pesquisa.</p>
+<p>Cada ocorrência no texto de um documento aparece separadamente, com um número e um trecho do texto. As ocorrências seguem a ordem do texto. Por exemplo, “2 / 5” indica a segunda de cinco ocorrências no texto desse documento. Uma ocorrência no título aparece à parte.</p>
+<p>Clique em um resultado ou selecione-o com as setas para cima e para baixo e pressione Enter. Ao escolher um trecho, o documento é aberto nesse ponto e a ocorrência escolhida fica destacada.</p>
+<p>Clique em “Mostrar mais” para ver os próximos resultados. Escape fecha a pesquisa.</p>
 <p>A pesquisa usa os materiais salvos no momento em que é aberta. A versão web exige conexão com o servidor. A consulta permanece no seu dispositivo.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>

@@ -49,6 +49,34 @@ it('loads once, handles fast typing, marks literal text safely and supports keyb
   expect(load.mock.calls[0]?.[0].aborted).toBe(true)
 })
 
+it('opens the selected occurrence even when the title matches and identical phrases span multiple pages', async () => {
+  const { wrapper, openResult } = setup(async () => ({
+    entries: [{ ...scope, kind: 'document', title: 'Маяк', body: 'маяк '.repeat(42) }],
+  }))
+  try {
+    await wrapper.get('input').setValue('маяк')
+    await settle()
+    expect(wrapper.get('[role="status"]').text()).toContain('43')
+    const first = wrapper.findAll('.hit')
+    expect(first).toHaveLength(40)
+    expect(first[0]!.get('strong mark').text()).toBe('Маяк')
+    expect(first[0]!.find('.occurrence').exists()).toBe(false)
+    expect(first[1]!.get('.occurrence').text()).toBe('1 / 42')
+    expect(first[39]!.get('.occurrence').text()).toBe('39 / 42')
+    await wrapper.get('.more').trigger('click')
+    const hits = wrapper.findAll('.hit')
+    expect(hits).toHaveLength(43)
+    expect(wrapper.find('.more').exists()).toBe(false)
+    expect(hits[42]!.get('.snippet mark').text()).toBe('маяк')
+    expect(hits[42]!.get('.occurrence').text()).toBe('42 / 42')
+    await hits[42]!.trigger('click')
+    expect(openResult).toHaveBeenCalledExactlyOnceWith({
+      projectId: 'p', kind: 'document', title: 'Маяк', matchedText: 'маяк', matchedOffset: 205,
+    })
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  } finally { wrapper.unmount() }
+})
+
 it('filters by category, reports blocked navigation and shows the remaining matches on request', async () => {
   const { wrapper, openResult } = setup(async () => ({
     entries: [...snapshot.entries, ...Array.from({ length: 42 }, (_, i) => ({

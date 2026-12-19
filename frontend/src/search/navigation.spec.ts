@@ -36,7 +36,7 @@ describe('global search navigation', () => {
       resource.beforeOpen = beforeOpen
       return () => {
         const target = resource.focus.value
-        if (target) targets.push(target.nodeId ?? target.noteId ?? target.matchedText ?? '')
+        if (target) targets.push(target.nodeId ?? target.noteId ?? String(target.matchedText) + '@' + target.matchedOffset)
         return null
       }
     })
@@ -49,7 +49,8 @@ describe('global search navigation', () => {
         [{ ...project, kind: 'project' }, '/projects/private-project'],
         [{ ...stage, kind: 'stage' }, '/projects/private-project/stages/draft'],
         [{ ...project, kind: 'document' }, '/projects/private-project/document?title=Private'],
-        [{ ...stage, kind: 'document', matchedText: 'secret' }, '/projects/private-project/stages/draft/document?title=Private'],
+        [{ ...stage, kind: 'document', matchedText: 'secret', matchedOffset: 6 }, '/projects/private-project/stages/draft/document?title=Private'],
+        [{ ...stage, kind: 'document', matchedText: 'secret', matchedOffset: 0 }, '/projects/private-project/stages/draft/document?title=Private'],
         [{ ...project, kind: 'note', noteId: 'card' }, '/notes/private-project'],
         [{ ...stage, kind: 'map', nodeId: 'first' }, '/maps/private-project?stageId=draft'],
         [{ ...stage, kind: 'map', nodeId: 'second' }, '/maps/private-project?stageId=draft'],
@@ -57,7 +58,7 @@ describe('global search navigation', () => {
         expect(await open(result)).toBe(true)
         expect(router.currentRoute.value.fullPath).toBe(path)
       }
-      expect(targets).toEqual(['secret', 'card', 'first', 'second'])
+      expect(targets).toEqual(['secret@6', 'secret@0', 'card', 'first', 'second'])
       beforeOpen.mockResolvedValueOnce(false)
       expect(await open({ ...project, kind: 'project' })).toBe(false)
       expect(router.currentRoute.value.name).toBe('global-project-map')
@@ -67,12 +68,12 @@ describe('global search navigation', () => {
   it('selects the Web match without saving a change or retaining the phrase in the editor preferences', async () => {
     const views = new Map([[JSON.stringify([null, stage.projectId, stage.stageId]),
       { selection: 2, zoom: 140, scrollTop: 0, typewriterMode: false }]])
-    const focus = shallowRef({ ...stage, kind: 'document', matchedText: 'маяк' })
+    const focus = shallowRef({ ...stage, kind: 'document', matchedText: 'маяк', matchedOffset: 11 })
     const persist = vi.fn()
     const wrapper = mount(BrowserDocumentEditor, {
       props: {
         initial: { ...stage, cursor: 1, eventId: 'event', kind: 'document', content: {
-          type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Старый маяк' }] }],
+          type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Старый маякмаяк' }] }],
         } },
         title: stage.title, entity: projectFixture(), persist, exists: true, recordable: true, busy: false, failed: false,
       },
@@ -81,13 +82,13 @@ describe('global search navigation', () => {
     try {
       await flushPromises()
       const editor = wrapper.getComponent(NFDocumentEditor)
-      expect(editor.vm.getSelection()).toBe(8)
+      expect(editor.vm.getSelection()).toBe(12)
       expect(editor.props('zoom')).toBe(140)
       expect(focus.value).toBeNull()
       expect(wrapper.emitted('dirty')).toBeUndefined()
       expect(persist).not.toHaveBeenCalled()
     } finally { wrapper.unmount() }
-    expect([...views.values()]).toEqual([{ selection: 8, zoom: 140, scrollTop: 0, typewriterMode: false }])
+    expect([...views.values()]).toEqual([{ selection: 12, zoom: 140, scrollTop: 0, typewriterMode: false }])
   })
 
   it('keeps Web identifiers out of routes and runs the guard even within one section', async () => {
@@ -117,7 +118,7 @@ describe('global search navigation', () => {
       for (const [result, path] of [
         [{ ...project, kind: 'project' }, '/cloud'],
         [{ ...stage, kind: 'stage' }, '/cloud'],
-        [{ ...stage, kind: 'document', documentId: 'manuscript', matchedText: 'secret' }, '/cloud?section=texts'],
+        [{ ...stage, kind: 'document', documentId: 'manuscript', matchedText: 'secret', matchedOffset: 7 }, '/cloud?section=texts'],
         [{ ...stage, kind: 'note', noteId: 'card' }, '/cloud?section=notes'],
         [{ ...stage, kind: 'map', nodeId: 'node' }, '/cloud?section=maps'],
       ] as const) {

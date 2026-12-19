@@ -16,6 +16,8 @@ export interface SearchTarget {
   nodeId?: string | null
   title: string
   matchedText?: string
+  /** UTF-16 offset in the document after trimming and collapsing whitespace. */
+  matchedOffset?: number
 }
 
 export interface SearchEntry extends SearchScope, SearchTarget {

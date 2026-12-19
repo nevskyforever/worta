@@ -12,6 +12,7 @@ export interface SearchHit {
   context: string
   heading: Excerpt
   snippet?: Excerpt
+  occurrence?: { number: number; total: number }
 }
 export interface SearchResults {
   hits: SearchHit[]
@@ -46,42 +47,76 @@ function prepare({ projectName, stageName, body = '', tags = [], ...target }: Se
   return { target, context, title, text, labels, name: fold(title), content: fold(text), tags: fold(labels) }
 }
 
-// Each row yields at most one hit. Rank in a single pass and only format visible rows.
+type Row = ReturnType<typeof prepare>
+type MatchGroup = { row: Row; field: 'title' | 'tags' | 'body'; offset: number; count: number }
+
+// Keep one position and a count per document, even for very common queries.
+// Subsequent pages can reuse the counts without rescanning the whole library.
+function findMatches(rows: Row[], needle: string, kind: SearchKind | null) {
+  const exact: MatchGroup[] = [], prefixes: MatchGroup[] = [], titles: MatchGroup[] = []
+  const tags: MatchGroup[] = [], bodies: MatchGroup[] = []
+  let total = 0
+  for (const row of rows) {
+    if (kind && row.target.kind !== kind) continue
+    const document = row.target.kind === 'document'
+    const title = row.name.indexOf(needle)
+    if (title >= 0) {
+      const bucket = title > 0 ? titles : row.name.length === needle.length ? exact : prefixes
+      bucket.push({ row, field: 'title', offset: title, count: 1 })
+      total++
+      if (!document) continue
+    }
+    const tag = row.tags.indexOf(needle)
+    if (tag >= 0) {
+      tags.push({ row, field: 'tags', offset: tag, count: 1 })
+      total++
+      if (!document) continue
+    }
+
+    const offset = row.content.indexOf(needle)
+    if (offset < 0) continue
+    let count = 1
+    if (document) {
+      // Advance by one so that overlapping occurrences are selectable too.
+      let next = row.content.indexOf(needle, offset + 1)
+      while (next >= 0) {
+        count++
+        next = row.content.indexOf(needle, next + 1)
+      }
+    }
+    bodies.push({ row, field: 'body', offset, count })
+    total += count
+  }
+  return { needle, kind, total, groups: [...exact, ...prefixes, ...titles, ...tags, ...bodies] }
+}
+
 export function createSearchIndex(entries: SearchEntry[]) {
   const rows = entries.map(prepare)
+  let matches: ReturnType<typeof findMatches> | undefined
   return ({ text, kind, limit }: SearchQuery): SearchResults => {
     const needle = fold(clean(text))
     if (!needle) return { hits: [], total: 0 }
-    const buckets: Array<Array<{ row: ReturnType<typeof prepare>; offset: number }>> = [[], [], [], [], []]
-    let total = 0
-    for (const row of rows) {
-      if (kind && row.target.kind !== kind) continue
-      let offset = row.name.indexOf(needle)
-      let rank = offset > 0 ? 2 : row.name.length === needle.length ? 0 : 1
-      if (offset < 0) {
-        rank = 3
-        offset = row.tags.indexOf(needle)
-      }
-      if (offset < 0) {
-        rank = 4
-        offset = row.content.indexOf(needle)
-      }
-      if (offset < 0) continue
-      total++
-      const bucket = buckets[rank]!
-      if (bucket.length < limit) bucket.push({ row, offset })
-    }
+    if (matches?.needle !== needle || matches.kind !== kind) matches = findMatches(rows, needle, kind)
 
     const hits: SearchHit[] = []
-    for (const [rank, bucket] of buckets.entries()) {
-      for (const { row, offset } of bucket) {
-        if (hits.length >= limit) break
-        const heading = rank < 3 ? excerpt(row.title, offset, needle.length) : excerpt(row.title, 0, 0)
-        const snippet = rank >= 3 ? excerpt(rank === 3 ? row.labels : row.text, offset, needle.length) : undefined
-        const target = row.target.kind === 'document' && snippet ? { ...row.target, matchedText: snippet[1] } : row.target
-        hits.push({ target, context: row.context, heading, snippet })
+    for (const group of matches.groups) {
+      if (hits.length >= limit) break
+      const { row, field, count } = group
+      let offset = group.offset
+      const heading = field === 'title' ? excerpt(row.title, offset, needle.length) : excerpt(row.title, 0, 0)
+      for (let number = 1; number <= count && hits.length < limit; number++) {
+        if (number > 1) offset = row.content.indexOf(needle, offset + 1)
+        const hit: SearchHit = { target: row.target, context: row.context, heading }
+        if (field !== 'title') {
+          hit.snippet = excerpt(field === 'tags' ? row.labels : row.text, offset, needle.length)
+          if (field === 'body' && row.target.kind === 'document') {
+            hit.target = { ...row.target, matchedText: hit.snippet[1], matchedOffset: offset }
+            hit.occurrence = { number, total: count }
+          }
+        }
+        hits.push(hit)
       }
     }
-    return { hits, total }
+    return { hits, total: matches.total }
   }
 }

@@ -3,7 +3,7 @@ import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import type { SearchTarget } from './types'
 
 type OpenResult = (target: SearchTarget) => Promise<boolean>
-type ResourceFocus = Pick<SearchTarget, 'kind' | 'projectId' | 'stageId' | 'noteId' | 'nodeId' | 'matchedText'>
+type ResourceFocus = Pick<SearchTarget, 'kind' | 'projectId' | 'stageId' | 'noteId' | 'nodeId' | 'matchedText' | 'matchedOffset'>
 type SearchResource = {
   focus: ShallowRef<ResourceFocus | null>
   beforeOpen?: () => Promise<boolean>
@@ -40,7 +40,7 @@ export function useSearchNavigation(): OpenResult {
   watch(() => router.currentRoute?.value, () => { focus.value = null }, { flush: 'sync' })
 
   return async target => {
-    const { kind, projectId, stageId, noteId, nodeId, matchedText } = target
+    const { kind, projectId, stageId, noteId, nodeId, matchedText, matchedOffset } = target
     if (openWeb) {
       if (!await openWeb(target)) return false
     } else {
@@ -51,7 +51,7 @@ export function useSearchNavigation(): OpenResult {
       if (route.fullPath !== path) return false
     }
     focus.value = kind === 'note' || kind === 'map' || (kind === 'document' && matchedText)
-      ? { kind, projectId, stageId, noteId, nodeId, matchedText } : null
+      ? { kind, projectId, stageId, noteId, nodeId, matchedText, matchedOffset } : null
     return true
   }
 }

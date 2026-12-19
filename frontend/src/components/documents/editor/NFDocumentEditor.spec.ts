@@ -1,6 +1,8 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, shallowRef } from 'vue'
+import { createSearchIndex } from '@/search/engine'
+import { documentEntry } from '@/search/materials'
 import { searchResourceKey } from '@/search/navigation'
 import type { SearchTarget } from '@/search/types'
 import type { Editor } from '@tiptap/core'
@@ -33,6 +35,33 @@ type EditorExpose = {
 }
 
 describe('NFDocumentEditor core', () => {
+  it('selects every indexed repeat in the same open document in any order', async () => {
+    const focus = shallowRef<SearchTarget | null>(null)
+    const scope = { projectId: 'p', projectName: 'Книга' }
+    const initialContent: TiptapDocument = {
+      type: 'doc',
+      content: Array.from({ length: 60 }, () => ({
+        type: 'paragraph', content: [{ type: 'text', text: 'Ёлка' }],
+      })),
+    }
+    const search = createSearchIndex([documentEntry(scope, { id: 'd', title: 'Глава', content_json: initialContent })])
+    const { hits } = search({ text: 'елка', kind: 'document', limit: 60 })
+    expect(hits).toHaveLength(60)
+    const wrapper = mount(NFDocumentEditor, {
+      props: { searchScope: scope, initialContent },
+      global: { provide: { [searchResourceKey]: { focus } } },
+    })
+    const editor = (wrapper.vm as unknown as EditorExpose).getEditor()!
+    for (const index of [59, 0, 40, 39, 59]) {
+      focus.value = hits[index]!.target
+      await nextTick()
+      // Each paragraph occupies four text positions and two block boundaries.
+      expect(editor.state.selection).toMatchObject({ from: 6 * index + 1, to: 6 * index + 5 })
+      expect(focus.value).toBeNull()
+    }
+    expect(wrapper.emitted('update')).toBeUndefined()
+  })
+
   it('selects only the requested stage match across marks, whitespace and blocks without editing', async () => {
     const focus = shallowRef<SearchTarget | null>(null)
     const scope = { projectId: 'p', stageId: 's' }
@@ -41,7 +70,7 @@ describe('NFDocumentEditor core', () => {
         searchScope: scope, readOnly: true,
         initialContent: { type: 'doc', content: [
           { type: 'paragraph', content: [
-            { type: 'text', text: 'Три   шага до ма' },
+            { type: 'text', text: ' \t 📝 маяка над скалой в тумане. Три   шага до ма' },
             { type: 'text', marks: [{ type: 'bold' }], text: 'яка' },
             { type: 'hardBreak' }, { type: 'text', text: 'над\t  скалой' },
           ] },
@@ -51,7 +80,8 @@ describe('NFDocumentEditor core', () => {
       global: { provide: { [searchResourceKey]: { focus } } },
     })
     const editor = (wrapper.vm as unknown as EditorExpose).getEditor()!
-    const target = { ...scope, kind: 'document' as const, title: 'Глава', matchedText: 'маяка над скалой в ту' }
+    const target = { ...scope, kind: 'document' as const, title: 'Глава', matchedText: 'маяка над скалой в ту',
+      matchedOffset: '📝 маяка над скалой в тумане. Три шага до '.length }
     focus.value = { ...target, stageId: 'other' }
     await nextTick()
     expect(editor.state.selection.empty).toBe(true)
@@ -62,9 +92,15 @@ describe('NFDocumentEditor core', () => {
     expect(focus.value).toBeNull()
     expect(wrapper.emitted('searchMatch')).toHaveLength(1)
     expect(wrapper.emitted('update')).toBeUndefined()
-    focus.value = { ...target, matchedText: 'Удалённая фраза' }
+    for (const matchedOffset of [0, -1, target.matchedOffset - 1, 2000, NaN]) {
+      focus.value = { ...target, matchedOffset }
+      await nextTick()
+      expect(editor.state.selection).toMatchObject({ from, to })
+    }
+    expect(wrapper.emitted('searchMatch')).toHaveLength(1)
+    focus.value = { ...target, matchedOffset: 0, matchedText: '📝' }
     await nextTick()
-    expect(editor.state.selection).toMatchObject({ from, to })
+    expect(editor.state.selection).toMatchObject({ from: 4, to: 6 })
   })
 
   it('preserves persisted tabs and paragraph line heights without Word sync', () => {

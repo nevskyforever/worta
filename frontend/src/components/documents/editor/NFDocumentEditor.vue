@@ -85,7 +85,7 @@ if (resource) watch([resource.focus, editor], ([target, instance]) => {
   if (!instance || !scope || target?.kind !== 'document' || !target.matchedText
     || target.projectId !== scope.projectId || (target.stageId ?? null) !== (scope.stageId ?? null)) return
   resource.focus.value = null
-  const selection = documentMatch(instance.state.doc, target.matchedText)
+  const selection = documentMatch(instance.state.doc, target.matchedText, target.matchedOffset)
   if (!selection) return
   emit('searchMatch')
   instance.commands.setTextSelection(selection)

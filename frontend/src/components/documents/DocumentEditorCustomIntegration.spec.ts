@@ -80,15 +80,16 @@ type CustomEditorExpose = {
   setContent: (content: TiptapDocument | string, emitUpdate?: boolean) => void
 }
 
-function mountEditor(project = projectFixture(), document = documentFixture, stageId?: string, matchedText?: string) {
+function mountEditor(project = projectFixture(), document = documentFixture, stageId?: string,
+  match?: { matchedText: string; matchedOffset: number }) {
   vi.mocked(projectsApi.get).mockResolvedValue(project)
   vi.mocked(documentsApi.get).mockResolvedValue(document)
   vi.mocked(documentsApi.save).mockResolvedValue(document)
   vi.mocked(documentsApi.writeDocxContent).mockResolvedValue(document)
   return mount(DocumentEditorView, {
     props: { scope: { projectId: 'project-id', ...(stageId ? { stageId } : {}) }, title: 'Текст' },
-    global: { plugins: [createPinia()], provide: matchedText ? {
-      [searchResourceKey]: { focus: shallowRef({ projectId: 'project-id', stageId, kind: 'document', matchedText }) },
+    global: { plugins: [createPinia()], provide: match ? {
+      [searchResourceKey]: { focus: shallowRef({ projectId: 'project-id', stageId, kind: 'document', ...match }) },
     } : {} },
   })
 }
@@ -297,12 +298,14 @@ describe('DocumentEditorView custom editor integration', () => {
   it('prioritizes a global search selection over the remembered position while preserving zoom', async () => {
     window.localStorage.setItem('nfprogress:document-position:project-id:project',
       JSON.stringify({ selection: 2, scrollTop: 83, zoom: 170 }))
-    const wrapper = mountEditor(projectFixture(), documentFixture, undefined, 'текст')
+    const wrapper = mountEditor(projectFixture(), { ...documentFixture, content: {
+      type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Елка   Ёлка Ёлка' }] }],
+    } }, undefined, { matchedText: 'Ёлка', matchedOffset: 10 })
     await flushPromises()
     await vi.advanceTimersByTimeAsync(100)
     const editor = wrapper.getComponent(NFDocumentEditor)
     const api = editor.vm as unknown as CustomEditorExpose
-    expect(api.getSelection()).toBe(10)
+    expect(api.getSelection()).toBe(13)
     expect(editor.props('zoom')).toBe(170)
     expect(api.getScrollContainer()?.scrollTop).toBe(0)
     expect(documentsApi.save).not.toHaveBeenCalled()

@@ -2,7 +2,7 @@ import type { Node } from '@tiptap/pm/model'
 
 // Search collapses whitespace. Recover the exact ProseMirror selection from
 // the live document, even across formatting marks, hard breaks and paragraphs.
-export function documentMatch(doc: Node, phrase: string) {
+export function documentMatch(doc: Node, phrase: string, matchedOffset?: number) {
   const spans: { end: number; delta: number }[] = []
   let source = ''
   let previousEnd = 0
@@ -15,8 +15,13 @@ export function documentMatch(doc: Node, phrase: string) {
     previousEnd = pos + node.nodeSize
   })
 
-  let start = source.replace(/\s+/gu, ' ').indexOf(phrase)
-  if (start < 0 || !phrase) return null
+  const collapsed = source.replace(/\s+/gu, ' ')
+  const normalized = collapsed.trim()
+  const index = matchedOffset === undefined ? normalized.indexOf(phrase) : matchedOffset
+  // An edit may have shifted the hit since indexing. Never silently jump to a
+  // different occurrence. Both the index and ProseMirror count UTF-16 units.
+  if (!phrase || !Number.isSafeInteger(index) || index < 0 || !normalized.startsWith(phrase, index)) return null
+  let start = index + (collapsed.startsWith(' ') ? 1 : 0)
   let end = start + phrase.length
   for (const gap of source.matchAll(/\s{2,}/gu)) {
     if (gap.index >= end) break

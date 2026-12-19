@@ -27,11 +27,48 @@ describe('global search index', () => {
     expect(hits[0]?.heading).toEqual(['', 'ЁЖИК', ''])
     expect(hits[3]?.snippet?.[1]).toBe('ёжик')
     expect(hits[4]?.snippet).toEqual([expect.stringMatching(/^…/), 'Ёжик', ' в тумане'])
-    expect(hits[4]?.target).toEqual({ kind: 'document', projectId: 'p', title: 'Глава', matchedText: 'Ёжик' })
+    expect(hits[4]?.target).toEqual({
+      kind: 'document', projectId: 'p', title: 'Глава', matchedText: 'Ёжик', matchedOffset: 246,
+    })
     expect(search({ ...query, limit: 1 })).toEqual({ hits: [hits[0]], total: 5 })
     expect(search({ ...query, kind: 'note' }).hits).toEqual([hits[3]])
     expect(search({ ...query, text: '#ЕЖИК' }).total).toBe(1)
     expect(search({ ...query, text: '   ' }).total).toBe(0)
+  })
+
+  it('numbers body matches per document independently of the title and keeps notes and maps unique', () => {
+    const search = createSearchIndex([
+      { ...scope, kind: 'document', title: 'Ёжик', body: '  Ёжик\t 📝   ежик\nЕЖИК  ' },
+      { ...scope, kind: 'document', stageId: 's', title: 'Глава', body: 'Видишь? ёжик' },
+      { ...scope, kind: 'note', title: 'План', body: 'ёжик, ежик', tags: ['Ёжик'] },
+      { ...scope, kind: 'map', title: 'Карта', body: 'ёжик, ежик' },
+    ])
+    const { hits, total } = search({ ...query, kind: 'document' })
+    expect(total).toBe(5)
+    expect(hits[0]?.heading).toEqual(['', 'Ёжик', ''])
+    expect(hits[0]?.snippet).toBeUndefined()
+    expect(hits[0]?.target.matchedOffset).toBeUndefined()
+    expect(hits.slice(1).map(hit => [hit.target.matchedOffset, hit.target.matchedText, hit.occurrence])).toEqual([
+      [0, 'Ёжик', { number: 1, total: 3 }],
+      [8, 'ежик', { number: 2, total: 3 }],
+      [13, 'ЕЖИК', { number: 3, total: 3 }],
+      [8, 'ёжик', { number: 1, total: 1 }],
+    ])
+    expect(hits[2]?.snippet).toEqual(['Ёжик 📝 ', 'ежик', ' ЕЖИК'])
+    expect(search(query).total).toBe(7)
+  })
+
+  it('includes overlapping matches and keeps offsets in order as the limit increases', () => {
+    const search = createSearchIndex([{ ...scope, kind: 'document', title: 'Глава', body: 'банана '.repeat(60) }])
+    const first = search({ ...query, text: 'ана' })
+    expect(first.total).toBe(120)
+    expect(first.hits).toHaveLength(40)
+    const all = search({ ...query, text: 'АНА', limit: 120 })
+    expect(all.hits.slice(0, 40)).toEqual(first.hits)
+    expect(all.hits.map(hit => hit.target.matchedOffset)).toEqual(
+      Array.from({ length: 60 }, (_, i) => [7 * i + 1, 7 * i + 3]).flat(),
+    )
+    expect(search({ ...query, text: 'банан' }).total).toBe(60)
   })
 
   it('searches visible words and checklist items, never serialized fields, marks, URLs or HTML', () => {

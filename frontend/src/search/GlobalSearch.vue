@@ -159,10 +159,13 @@ onBeforeUnmount(() => {
           @mousedown.prevent @click="select(hit)">
           <IonIcon :icon="categories[hit.target.kind].icon" aria-hidden="true" />
           <span>
-            <small>{{ t(categories[hit.target.kind].label) }}<template v-if="hit.context"> · {{ hit.context }}</template></small>
+            <small>
+              {{ t(categories[hit.target.kind].label) }}<template v-if="hit.context"> · {{ hit.context }}</template>
+              <span v-if="hit.occurrence" class="occurrence">{{ hit.occurrence.number }} / {{ hit.occurrence.total }}</span>
+            </small>
             <strong v-if="hit.target.title">{{ hit.heading[0] }}<mark>{{ hit.heading[1] }}</mark>{{ hit.heading[2] }}</strong>
             <strong v-else>{{ t('Без названия') }}</strong>
-            <span v-if="hit.snippet">{{ hit.snippet[0] }}<mark>{{ hit.snippet[1] }}</mark>{{ hit.snippet[2] }}</span>
+            <span v-if="hit.snippet" class="snippet">{{ hit.snippet[0] }}<mark>{{ hit.snippet[1] }}</mark>{{ hit.snippet[2] }}</span>
           </span>
         </button>
       </div>
@@ -221,7 +224,8 @@ p { margin: .85rem .75rem .45rem; }
 .hit ion-icon { margin-top: .15rem; }
 .hit > span { display: grid; gap: .18rem; }
 .hit small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.hit span span { font-size: .9rem; }
+.occurrence { margin-left: .4rem; color: var(--nf-color-primary); font-variant-numeric: tabular-nums; }
+.snippet { font-size: .9rem; }
 mark { background: color-mix(in srgb, var(--nf-color-warning) 32%, transparent); color: inherit; }
 .more { align-self: center; margin-top: .4rem; }
 @media (max-width: 35rem), (max-height: 32rem) {
