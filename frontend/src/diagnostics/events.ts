@@ -27,8 +27,14 @@ export function sanitizeContext(value: unknown): DiagnosticEvent['context'] {
 export function safeError(error: unknown): DiagnosticEvent['context'] {
   // Never copy messages, stacks, HTTP details or arbitrary error objects.
   const value = error && typeof error === 'object' ? error as { code?: unknown; name?: unknown } : {}
+  // Native commands can reject with a bare machine code. Match the entire
+  // value against the allowlist so paths, identifiers and content never pass.
+  const reason = error instanceof Error ? error.message : error
+  const allowedReason = typeof reason === 'string' && codes.has(reason)
+    && (reason.startsWith('document_') || reason.startsWith('progress_') || reason.startsWith('content_note_')
+      || ['metadata_import_resource_limit', 'metadata_import_continuation_required', 'stale_note_resolution', 'unresolved_note_conflict'].includes(reason))
   const machineCode = typeof value.code === 'string' && codes.has(value.code) ? value.code
-    : error instanceof Error && (['metadata_import_resource_limit', 'metadata_import_continuation_required'].includes(error.message) || codes.has(error.message) && (error.message.startsWith('document_') || error.message.startsWith('content_note_') || ['stale_note_resolution', 'unresolved_note_conflict'].includes(error.message))) ? error.message : 'unknown_error'
+    : allowedReason ? reason : 'unknown_error'
   return sanitizeContext({ error_code: machineCode,
     error_class: error instanceof Error && codes.has(error.name) ? error.name : 'Error' })
 }

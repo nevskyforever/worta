@@ -1080,6 +1080,47 @@ mod tests {
         });
         let initial = crate::daily_goals::game_state(&db).unwrap();
         let initial_heads = game_sync::tips(&db, "local", "account").unwrap();
+        // Simulate the pre-calendar writer marking a loss before the upgrade.
+        // The next two planned days have no Progress records of their own.
+        {
+            let tx = db.transaction().unwrap();
+            let day = date_from_days(first + 2);
+            let now = format!("{day}T06:00:00.000000Z");
+            let lost = capture_loss(&tx, &initial, &day, &now).unwrap().unwrap();
+            tx.execute(
+                "UPDATE game_state SET payload_json=?1,updated_at=?2 WHERE id=1",
+                params![lost.to_string(), now],
+            )
+            .unwrap();
+            let display = |state: &Value| {
+                game_sync::display_global_streak(&tx, &state["global_streak"]).unwrap()
+            };
+            assert!(display(&lost).is_none());
+            for (offset, length, stock) in [(2, 3, 2), (4, 4, 1), (4, 4, 1)] {
+                let day = date_from_days(first + offset);
+                let now = format!("{day}T12:00:00.000000Z");
+                assert!(!crate::game::refresh_global_loss(&tx, &day, &now).unwrap());
+                let state = crate::daily_goals::game_state(&tx).unwrap();
+                let raw = state["global_streak"]["global_streaks"].as_array().unwrap();
+                assert_eq!(raw.len(), length - 1);
+                let global = display(&state).unwrap();
+                let stage = game_sync::FreezeHistory::current(&tx, "local")
+                    .unwrap()
+                    .display(&tx, "local", "P1", Some("S1"))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(global["global_streaks"], stage.fields["streaks"]);
+                assert_eq!(global["max_global_streak"], length);
+                assert_eq!(state["gamer"]["items"]["Предметы"]["Заморозка"], stock);
+                assert_eq!(state["gamer"]["coins"], lost["gamer"]["coins"]);
+                assert_eq!(crate::daily_goals::game_state(&tx).unwrap(), state);
+            }
+            let day = date_from_days(first + 7);
+            let now = format!("{day}T12:00:00.000000Z");
+            assert!(crate::game::refresh_global_loss(&tx, &day, &now).unwrap());
+            assert!(display(&crate::daily_goals::game_state(&tx).unwrap()).is_none());
+            tx.rollback().unwrap();
+        }
         let settle = |db: &mut Connection, offset: i64, commit: bool| {
             let tx = db.transaction().unwrap();
             let day = date_from_days(first + offset);

@@ -1,5 +1,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { documentsApi } from '@/api/documents'
+import { safeError } from '@/diagnostics/events'
+import { diagnostics } from '@/diagnostics/service'
 import { currentPlatform } from '@/platform/runtime'
 import { announceDataChange } from '@/services/dataChanges'
 import { blobToBase64, exportDocx, importDocx } from '@/services/documentDocx'
@@ -13,13 +15,47 @@ export type ExternalDocumentChange = {
   hash: string
 }
 
+function errorCode(error: unknown) {
+  return error instanceof Error ? error.message : error
+}
+
+export function documentSaveFailure(error: unknown): string {
+  switch (errorCode(error)) {
+    case 'document_stale_heads':
+    case 'document_conflict':
+      return 'Текст изменился в другом сеансе. Текущие изменения остались в редакторе.'
+    case 'document_resource_limit':
+    case 'document_unsupported_structure':
+      return 'Формат или размер текста не поддерживается. Изменения остались в редакторе.'
+    default:
+      return 'Не удалось сохранить текст. Изменения остались в редакторе.'
+  }
+}
+
+// An acknowledged local write changes the authenticated tips without changing
+// the editor's base document. Never rebase an edit over a different snapshot.
+function onlyTipsAdvanced(previous: ProjectDocument, next: ProjectDocument): boolean {
+  if (!previous.document_id || previous.document_id !== next.document_id
+    || previous.revision !== next.revision
+    || previous.project_id !== next.project_id || previous.stage_id !== next.stage_id) return false
+  const before = previous.expected_heads as Record<string, unknown> | undefined
+  const after = next.expected_heads as Record<string, unknown> | undefined
+  if (!before?.document || !after?.document || before.document_id !== previous.document_id
+    || !Array.isArray(before.tips) || before.tips.length > 1
+    || !Array.isArray(after.tips) || after.tips.length !== 1
+    || typeof after.tips[0] !== 'string' || !after.tips[0] || before.tips[0] === after.tips[0]) return false
+  return JSON.stringify({ ...before, tips: after.tips }) === JSON.stringify(after)
+}
+
 export function useDocumentSync(scope: DocumentScope) {
   const documentState = ref<ProjectDocument | null>(null)
   const content = ref<TiptapDocument>({ type: 'doc', content: [{ type: 'paragraph' }] })
   const status = ref('')
+  const bindingWarning = ref(false)
   let saveTimer: number | undefined
   let watchTimer: number | undefined
   let localRevision = 0
+  let savedRevision: number | undefined
   let initialLoadComplete = false
   let persistenceQueue: Promise<void> = Promise.resolve()
 
@@ -37,12 +73,46 @@ export function useDocumentSync(scope: DocumentScope) {
     persistenceQueue = queued.then(() => undefined, () => undefined)
     return queued
   }
+  async function persist<T>(operation: 'save' | 'progress_writer', write: (heads: unknown) => Promise<T>): Promise<T> {
+    const previous = documentState.value
+    try {
+      try {
+        return await write(previous?.expected_heads)
+      } catch (error) {
+        if (errorCode(error) !== 'document_stale_heads' || !previous?.expected_heads
+          || currentPlatform() !== 'tauri') throw error
+        const fresh = await documentsApi.get(scope)
+        if (!onlyTipsAdvanced(previous, fresh)) throw error
+        // Retry once with a fresh CAS. A concurrent change can still reject it.
+        return await write(fresh.expected_heads)
+      }
+    } catch (error) {
+      diagnostics.record('documents', operation, 'failed', undefined, safeError(error), 'error')
+      throw error
+    }
+  }
+  async function pollLinkedWord(): Promise<void> {
+    const previous = documentState.value
+    if (!previous?.docx_path) return
+    try {
+      const next = await documentsApi.pollBinding(scope)
+      // The poll reports binding metadata, not an instruction to replace the
+      // editor's base with a concurrent edit from another device.
+      if (JSON.stringify(previous.expected_heads) !== JSON.stringify(next.expected_heads)
+        && !onlyTipsAdvanced(previous, next)) throw new Error('document_stale_heads')
+      documentState.value = next
+      bindingWarning.value = false
+    } catch (error) {
+      // The local write already committed. Word may only follow it after ACK.
+      bindingWarning.value = errorCode(error) !== 'external_authority_pending'
+    }
+  }
   async function writeLinkedWord(next = content.value) {
     const linked = documentState.value
     if (!linked?.docx_path || ['external_proposal','external_import_pending','external_write_pending'].includes(linked.sync_state)) return
     if (linked.expected_heads !== undefined) {
       if (currentPlatform() === 'tauri' && linked.sync_state === 'local_changed') {
-        documentState.value = await documentsApi.pollBinding(scope)
+        await pollLinkedWord()
       }
       return
     }
@@ -54,6 +124,7 @@ export function useDocumentSync(scope: DocumentScope) {
     window.clearTimeout(saveTimer)
     saveTimer = undefined
     const requestedSnapshot = requestedContent ? copyContent(requestedContent) : undefined
+    const requestedRevision = localRevision
     const pendingSnapshot = requestedSnapshot ?? content.value
     if (!initialLoadComplete && localRevision === 0 && !hasText(pendingSnapshot)) {
       return Promise.resolve()
@@ -63,8 +134,11 @@ export function useDocumentSync(scope: DocumentScope) {
       // explicit save passes its own snapshot, captured from the editor when
       // the user initiated the action.
       const snapshot = requestedSnapshot ?? copyContent(content.value)
-      documentState.value = await (documentState.value?.expected_heads===undefined?documentsApi.save(scope,snapshot):documentsApi.save(scope,snapshot,documentState.value.expected_heads))
+      const revision = requestedSnapshot ? requestedRevision : localRevision
+      documentState.value = await persist('save', heads => heads === undefined
+        ? documentsApi.save(scope, snapshot) : documentsApi.save(scope, snapshot, heads))
       if (writeWord) await writeLinkedWord(snapshot)
+      savedRevision = revision
       if (announce) announceDataChange('projects')
       status.value = documentState.value?.sync_state === 'external_proposal'
         ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
@@ -76,10 +150,13 @@ export function useDocumentSync(scope: DocumentScope) {
     // Unlike a regular autosave, an explicit record must use the exact draft
     // visible when the user pressed the button.
     const snapshot = copyContent(requestedContent)
+    const revision = localRevision
     return enqueuePersistence(async () => {
-      const result = await (documentState.value?.expected_heads===undefined?documentsApi.recordProgress(scope,snapshot):documentsApi.recordProgress(scope,snapshot,documentState.value.expected_heads))
+      const result = await persist('progress_writer', heads => heads === undefined
+        ? documentsApi.recordProgress(scope, snapshot) : documentsApi.recordProgress(scope, snapshot, heads))
       if (result.document) documentState.value = result.document
       await writeLinkedWord(snapshot)
+      savedRevision = revision
       status.value = documentState.value?.sync_state === 'external_proposal'
         ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
       return result
@@ -89,10 +166,13 @@ export function useDocumentSync(scope: DocumentScope) {
     localRevision += 1
     content.value = next
   }
+  function hasUnsavedChanges(): boolean {
+    return localRevision > (savedRevision ?? 0)
+  }
   function scheduleSave(next: TiptapDocument) {
     setContent(next)
     window.clearTimeout(saveTimer)
-    saveTimer = window.setTimeout(() => void save().catch(() => { status.value = 'Не удалось сохранить' }), 700)
+    saveTimer = window.setTimeout(() => void save().catch(error => { status.value = documentSaveFailure(error) }), 700)
   }
   async function checkExternal(): Promise<ExternalDocumentChange | undefined> {
     if (!documentState.value?.docx_path) return
@@ -100,11 +180,10 @@ export function useDocumentSync(scope: DocumentScope) {
       await enqueuePersistence(async () => {
         if (!documentState.value?.docx_path) return
         const previous = documentState.value.sync_state
-        try { documentState.value = await documentsApi.pollBinding(scope) }
-        catch { status.value = 'Локальный источник требует повторной проверки'; return }
+        await pollLinkedWord()
         const next = documentState.value.sync_state
         if (next === 'external_proposal' && next !== previous) status.value = 'Word отличается от WORTA. Выберите действие.'
-        if (next === 'synced' && next !== previous) status.value = 'Сохранено'
+        if (next === 'synced' && next !== previous && !hasUnsavedChanges()) status.value = 'Сохранено'
       })
       return // Native durable proposal is resolved only by an explicit button.
     }
@@ -146,6 +225,7 @@ export function useDocumentSync(scope: DocumentScope) {
     }
     return enqueuePersistence(async () => {
       documentState.value = await documentsApi.resolveExternal(scope, choice)
+      bindingWarning.value = false
       if (choice === 'import') { setContent(copyContent(documentState.value.content)); announceDataChange('projects') }
       status.value = choice === 'unlink' ? 'Файл Word не подключён на этом устройстве'
         : documentState.value.sync_state === 'external_proposal' ? 'Word отличается от WORTA. Выберите действие.'
@@ -170,7 +250,7 @@ export function useDocumentSync(scope: DocumentScope) {
   onBeforeUnmount(() => {
     window.clearTimeout(saveTimer)
     window.clearInterval(watchTimer)
-    void save().catch(() => { status.value = 'Не удалось сохранить' })
+    if (savedRevision !== localRevision) void save().catch(() => { status.value = 'Не удалось сохранить' })
   })
-  return { content, documentState, status, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, writeLinkedWord, checkExternal, acknowledgeExternal, downloadWordCopy }
+  return { content, documentState, status, bindingWarning, hasUnsavedChanges, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, writeLinkedWord, checkExternal, acknowledgeExternal, downloadWordCopy }
 }

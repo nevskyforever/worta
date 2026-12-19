@@ -169,7 +169,8 @@ const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDat
 const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode !== false)
 const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const globalStreak = computed(() => {
-  const streak = (gameSource.value ? cloudProjectMetadata.value[gameSource.value] : emptyCatalog.value)?.game?.state.global_streak
+  const game = (gameSource.value ? cloudProjectMetadata.value[gameSource.value] : emptyCatalog.value)?.game
+  const streak = game?.displayStreak ?? game?.state.global_streak
   if (!streak) return null
   return { enabled: streakEnabled.value && streak.enabled, ...streakView(streak, planningDay.value) }
 })

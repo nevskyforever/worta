@@ -192,6 +192,80 @@ fn selected_history(
     }
 }
 
+/// Older clients could record a loss before learning that the following day
+/// was already covered. Rejoin only an adjacent, proved planned day on the
+/// selected account path. Never rewrite a signed snapshot or replay rewards.
+pub(crate) fn display_global_streak(db: &Connection, fields: &Value) -> Result<Option<Value>> {
+    if fields["global_streak_status"] == "Off" || fields["global_streaks"][0].is_null() {
+        return Ok(None);
+    }
+    let active: Option<(String, String)> = db
+        .query_row(
+            "SELECT account_id,json_extract(p.snapshot_json,'$.global_streak')
+             FROM cloud_game_migrations m JOIN cloud_game_projection p USING(account_id,owner_key)
+             WHERE owner_key='account' AND lifecycle='active'
+             AND EXISTS (SELECT 1 FROM cloud_game_events e WHERE e.account_id=m.account_id
+               AND e.scope='account' AND instr(e.canonical_frame, CAST(?1 AS BLOB))>0)",
+            [r#""kind":"planned_day""#],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(sql)?;
+    let Some((account, snapshot)) = active else {
+        return Ok(None);
+    };
+    let Some(head) = current_head(db, &account, "account")? else {
+        return Ok(None);
+    };
+    let mut base = game_projection::streak_base(fields, true)?;
+    if base != serde_json::from_str::<Value>(&snapshot).map_err(|_| "invalid_game_payload")? {
+        return Ok(None);
+    }
+    let mut first = base["history"][0]["day"].as_str().and_then(date_days);
+    let mut proved = false;
+    let mut prefix = Vec::new();
+    selected_history(db, &account, "account", &head, true, |event| {
+        let Some(day) = first else { return Ok(()) };
+        let a = &event["action"];
+        match a["kind"].as_str() {
+            Some("global_streak") if event["version"] == 2 => {
+                if !proved || last_day(&a["before"]).and_then(date_days) != Some(day - 1) {
+                    first = None;
+                    return Ok(());
+                }
+                let history = a["before"]["history"]
+                    .as_array()
+                    .ok_or("invalid_game_payload")?;
+                prefix.extend(history.iter().rev().cloned());
+                first = history[0]["day"].as_str().and_then(date_days);
+                proved = false;
+            }
+            Some("planned_day" | "global_streak")
+                if a["writing_day"].as_str().and_then(date_days) == Some(day) =>
+            {
+                proved = a["kind"] == "planned_day";
+            }
+            _ => {}
+        }
+        Ok(())
+    })?;
+    if prefix.is_empty() {
+        return Ok(None);
+    }
+    prefix.reverse();
+    prefix.append(
+        base["history"]
+            .as_array_mut()
+            .ok_or("invalid_game_payload")?,
+    );
+    base["maximum"] = json!(base["maximum"]
+        .as_u64()
+        .unwrap_or(0)
+        .max(prefix.len() as u64));
+    base["history"] = Value::Array(prefix);
+    game_projection::streak_fields(&base, true).map(Some)
+}
+
 impl FreezeHistory {
     // Restrict newly issued rewards to the same target shown in the UI.
     // Verification of existing v1 rewards must retain its original rule.

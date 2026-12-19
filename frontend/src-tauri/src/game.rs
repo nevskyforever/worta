@@ -3072,6 +3072,7 @@ fn weekly_challenge_projection(gamer: &Map<String, Value>) -> Value {
 }
 
 fn project_state(
+    connection: Option<&Connection>,
     root: &Value,
     now: &str,
     effects_now: &str,
@@ -3094,8 +3095,13 @@ fn project_state(
     };
     let inventory = catalog_state(gamer, true);
     let notifications = notifications_state(root_object);
-    let global = root_object
-        .get("global_streak")
+    // Only the view may join a historical series. Commands and their
+    // before/after checks always use the original portable account state.
+    let restored = connection.and_then(|db| {
+        crate::game_sync::display_global_streak(db, &root["global_streak"]).ok().flatten()
+    });
+    let global = restored.as_ref()
+        .or_else(|| root_object.get("global_streak"))
         .and_then(Value::as_object)
         .or_else(|| root_object.get("game").and_then(Value::as_object));
     let global_status = global
@@ -3368,7 +3374,7 @@ impl GameApplicationService {
             .map_err(|error| GameError::Database(error.to_string()))?;
         let logical_day =
             crate::streaks::logical_writing_day(connection).map_err(GameError::Database)?;
-        let state = project_state(&state, &now, &effects_now, &logical_day, enabled)?;
+        let state = project_state(Some(connection), &state, &now, &effects_now, &logical_day, enabled)?;
         let messages = message.clone().into_iter().collect::<Vec<_>>();
         Ok(GameCommandResponse {
             ok: true,
@@ -3400,6 +3406,7 @@ impl GameApplicationService {
             crate::streaks::logical_writing_day(&connection).map_err(GameError::Database)?;
         let enabled = Self::enabled(&connection);
         project_state(
+            Some(&connection),
             &Self::load(&connection)?,
             &now,
             &effects_now,
@@ -4059,7 +4066,7 @@ pub(crate) fn settle_local_progress(
         .map_err(|e| e.to_string())?;
     let local_now = GameApplicationService::local_now(&savepoint).map_err(|e| e.to_string())?;
     let day = crate::streaks::logical_writing_day(&savepoint)?;
-    let view = project_state(&state, &now, &local_now, &day, true).map_err(|e| e.to_string())?;
+    let view = project_state(Some(&savepoint), &state, &now, &local_now, &day, true).map_err(|e| e.to_string())?;
     savepoint
         .execute(
             "UPDATE game_state SET schema_version=?1,payload_json=?2,updated_at=?3 WHERE id=1",
@@ -4971,7 +4978,7 @@ impl GameApplicationService {
             .ok_or_else(||GameError::PrerequisiteMissing("Сначала опубликуйте игровой прогресс.".into()))?;
         tx.execute("UPDATE game_state SET payload_json=?1,updated_at=?2 WHERE id=1",params![after.to_string(),now]).map_err(|e|GameError::Database(e.to_string()))?;
         tx.commit().map_err(|e|GameError::Database(e.to_string()))?;
-        let state=project_state(&after,&now,&now,&day,true)?;
+        let state=project_state(Some(connection),&after,&now,&now,&day,true)?;
         Ok(GameCommandResponse{ok:true,message:Some("Глобальный стрик заморожен!".into()),messages:vec!["Глобальный стрик заморожен!".into()],result:Some(json!({"target":"global","date":day})),state})
     }
 
@@ -5877,7 +5884,7 @@ mod tests {
         state["gamer"]["health"] = json!(0);
         state["gamer"]["items"] = json!({"Парфюм":{"Lavender Margins":2}});
         let now = "2026-12-17T10:00:00Z";
-        let view = project_state(&state, now, "2026-12-17T10:00:00", "2026-12-17", true).unwrap();
+        let view = project_state(None, &state, now, "2026-12-17T10:00:00", "2026-12-17", true).unwrap();
         assert_eq!(view["profile"]["coins"], -1125.325);
         assert_eq!(view["profile"]["health"], 0.0);
 
@@ -6245,6 +6252,7 @@ mod tests {
             .all(|definition| !definition.description.is_empty()));
 
         let state = project_state(
+            None,
             &json!({
                 "gamer": {
                     "level": 40,

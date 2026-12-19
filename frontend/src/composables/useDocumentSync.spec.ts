@@ -3,6 +3,7 @@ import { defineComponent } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { documentsApi } from '@/api/documents'
+import { diagnostics } from '@/diagnostics/service'
 import { currentPlatform } from '@/platform/runtime'
 import { blobToBase64, exportDocx, importDocx } from '@/services/documentDocx'
 import type { ProjectDocument, TiptapDocument } from '@/types/documents'
@@ -26,6 +27,7 @@ vi.mock('@/api/documents', () => ({
 }))
 
 vi.mock('@/services/dataChanges', () => ({ announceDataChange: vi.fn() }))
+vi.mock('@/diagnostics/service', () => ({ diagnostics: { record: vi.fn() } }))
 vi.mock('@/platform/runtime', () => ({ currentPlatform: vi.fn(() => 'web') }))
 vi.mock('@/services/documentDocx', () => ({
   blobToBase64: vi.fn(),
@@ -57,10 +59,108 @@ function documentResponse(content = emptyDocument): ProjectDocument {
   }
 }
 
+const stageScope = { projectId: 'project-id', stageId: 'stage-id' }
+function connectedDocument(tips: string[], content = editedDocument): ProjectDocument {
+  const document = { id: 'doc', project_id: stageScope.projectId, stage_id: stageScope.stageId, content_json: content }
+  return {
+    ...documentResponse(content), document_id: document.id, stage_id: stageScope.stageId, revision: 1,
+    expected_heads: { document_id: document.id, document, tips },
+  }
+}
+
+async function openStage(loaded: ProjectDocument) {
+  vi.mocked(currentPlatform).mockReturnValue('tauri')
+  vi.mocked(documentsApi.get).mockResolvedValueOnce(loaded)
+  const wrapper = mount(defineComponent({
+    setup() { return { sync: useDocumentSync(stageScope) } },
+    template: '<div />',
+  }))
+  await flushPromises()
+  return wrapper
+}
+
 describe('useDocumentSync', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(currentPlatform).mockReturnValue('web')
+  })
+
+  it('retries the same autosave and explicit progress snapshot after a tips-only self echo', async () => {
+    const base = connectedDocument(['a'])
+    const acknowledged = connectedDocument(['b'])
+    const saved = connectedDocument(['b'], emptyDocument)
+    const fresh = connectedDocument(['c'], emptyDocument)
+    const wrapper = await openStage(base)
+    const { sync } = wrapper.vm
+    vi.mocked(documentsApi.get).mockResolvedValueOnce(acknowledged).mockResolvedValueOnce(fresh)
+    vi.mocked(documentsApi.save).mockRejectedValueOnce('document_stale_heads').mockResolvedValueOnce(saved)
+    sync.setContent(emptyDocument)
+    await sync.save()
+    expect(documentsApi.save).toHaveBeenNthCalledWith(1, stageScope, emptyDocument, base.expected_heads)
+    expect(documentsApi.save).toHaveBeenNthCalledWith(2, stageScope, emptyDocument, acknowledged.expected_heads)
+    vi.mocked(documentsApi.recordProgress)
+      .mockRejectedValueOnce(new Error('document_stale_heads'))
+      .mockResolvedValueOnce({ changed: true, symbols: 11, document: connectedDocument(['c']), progress: null })
+    sync.setContent(editedDocument)
+    await sync.saveAndRecord()
+    expect(documentsApi.recordProgress).toHaveBeenNthCalledWith(1, stageScope, editedDocument, saved.expected_heads)
+    expect(documentsApi.recordProgress).toHaveBeenNthCalledWith(2, stageScope, editedDocument, fresh.expected_heads)
+    expect(sync.hasUnsavedChanges()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    connectedDocument(['b'], emptyDocument),
+    connectedDocument(['b', 'c']),
+    { ...connectedDocument(['b']), revision: 2 },
+    { ...connectedDocument(['b']), stage_id: 'another-stage' },
+  ])('does not retarget a pending edit onto a different document, stage or conflict', async fresh => {
+    const base = connectedDocument(['a'])
+    const wrapper = await openStage(base)
+    const { sync } = wrapper.vm
+    vi.mocked(documentsApi.get).mockResolvedValueOnce(fresh)
+    vi.mocked(documentsApi.recordProgress).mockRejectedValueOnce('document_stale_heads')
+    sync.setContent(emptyDocument)
+    await expect(sync.saveAndRecord()).rejects.toBe('document_stale_heads')
+    expect(documentsApi.recordProgress).toHaveBeenCalledOnce()
+    expect(sync.documentState.value?.expected_heads).toEqual(base.expected_heads)
+    expect(sync.hasUnsavedChanges()).toBe(true)
+    expect(diagnostics.record).toHaveBeenCalledWith('documents', 'progress_writer', 'failed', undefined, expect.any(Object), 'error')
+    vi.mocked(documentsApi.save).mockResolvedValueOnce(base)
+    wrapper.unmount()
+    await flushPromises()
+  })
+
+  it('keeps a successful save and progress entry while Word waits for cloud authority', async () => {
+    const linked = { ...connectedDocument(['a']), docx_path: '/word.docx', sync_state: 'local_changed' }
+    const wrapper = await openStage(linked)
+    const { sync } = wrapper.vm
+    vi.mocked(documentsApi.pollBinding).mockRejectedValueOnce('external_authority_pending')
+      .mockRejectedValueOnce(new Error('external_authority_pending'))
+    vi.mocked(documentsApi.save).mockResolvedValueOnce(linked)
+    vi.mocked(documentsApi.recordProgress).mockResolvedValueOnce({ changed: true, symbols: 11, document: linked, progress: null })
+    await sync.save()
+    expect(sync.status.value).toBe('Сохранено')
+    expect((await sync.saveAndRecord()).changed).toBe(true)
+    expect(sync.status.value).toBe('Сохранено')
+    expect(sync.bindingWarning.value).toBe(false)
+    expect(documentsApi.pollBinding).toHaveBeenCalledTimes(2)
+    expect(documentsApi.recordProgress).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('never adopts a concurrent remote edit through a Word poll', async () => {
+    const linked = { ...connectedDocument(['a']), docx_path: '/word.docx' }
+    const wrapper = await openStage(linked)
+    const { sync } = wrapper.vm
+    vi.mocked(documentsApi.pollBinding).mockResolvedValueOnce(connectedDocument(['b'], emptyDocument))
+    await sync.checkExternal()
+    expect(sync.bindingWarning.value).toBe(true)
+    expect(sync.documentState.value?.expected_heads).toEqual(linked.expected_heads)
+    expect(sync.content.value).toEqual(editedDocument)
+    vi.mocked(documentsApi.save).mockResolvedValueOnce(linked)
+    wrapper.unmount()
+    await flushPromises()
   })
 
   it('reattaches an existing file without writing or importing', async () => {

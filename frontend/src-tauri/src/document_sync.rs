@@ -810,7 +810,15 @@ pub(crate) fn apply(
   let auth=plan.as_ref().map(|plan|sqlite::OwnedRemoteApplyAuthorization{event_id:h.event_id.clone(),account_id:a.clone(),project_id:h.project_id.clone(),entity_id:h.entity_id.clone(),operation:"upsert".into(),payload_json:Some(plan.to_string()),prior_payload_json:Some(src.to_string())}).into_iter().collect();
   Ok((auth,Some(ApplyPlan{event:e.clone(),seq,nonce:nonce.to_vec(),ciphertext:ciphertext.to_vec(),outcome:if conflict{"conflict_preserved"}else{"applied"}.into(),projection:plan,new_tips,own})))
  },|tx,plan|->Result<String>{let a=&scope.account_id;let Some(plan)=plan else{let outcome:Option<String>=tx.query_row("SELECT outcome FROM cloud_document_apply_ledger WHERE account_id=?1 AND event_id=?2",params![a,e.header.event_id],|r|r.get(0)).optional()?;return Ok(outcome.unwrap_or("waiting".into()))};let h=&plan.event.header;
-  if let Some(projection)=&plan.projection{write_projection(tx,&h.project_id,&h.entity_id,&projection["document"],&h.updated_at)?;tx.execute("DELETE FROM cloud_sync_remote_apply_authorizations WHERE event_id=?1",[&h.event_id])?;}
+  if let Some(projection) = &plan.projection {
+   // Acknowledging the exact local draft only advances its authenticated
+   // heads. Rewriting it would create a spurious revision and invalidate
+   // any outstanding Word comparison.
+   if !plan.own || source(tx,&h.project_id,&h.entity_id)? != projection["document"] {
+    write_projection(tx,&h.project_id,&h.entity_id,&projection["document"],&h.updated_at)?;
+   }
+   tx.execute("DELETE FROM cloud_sync_remote_apply_authorizations WHERE event_id=?1",[&h.event_id])?;
+  }
   tx.execute("DELETE FROM cloud_document_tips WHERE account_id=?1 AND project_id=?2 AND entity_id=?3",params![a,h.project_id,h.entity_id])?;for tip in &plan.new_tips{tx.execute("INSERT INTO cloud_document_tips VALUES(?1,?2,?3,?4)",params![a,h.project_id,h.entity_id,tip])?;}
   // A concurrent self echo can be preserved as a branch. Its exact draft
   // has still been delivered. Keeping it would block the peer's full-tip
@@ -1334,6 +1342,68 @@ mod tests {
         }
         e
     }
+    #[test]
+    fn self_echo_preserves_editor_revision_and_word_comparison() {
+        let (db, path) = seed(false);
+        drop(db);
+        let root = fixture();
+        let id = &root.header.entity_id;
+        assert_eq!(receive(&path, &root, 2), "applied");
+        let local = child(&root, "update", "local");
+        let mut db = sqlite::open_database(&path).unwrap();
+        let tx = db.transaction().unwrap();
+        draft(&tx, A, "P1", id, &local.document, &local.header.updated_at).unwrap();
+        write_projection(&tx, "P1", id, &local.document, NOW).unwrap();
+        queue(&tx, A, &local).unwrap();
+        tx.execute("INSERT INTO document_bindings(id,document_id,binding_type,external_path,sync_state,payload_json) VALUES('b',?1,'word','test.docx','external_proposal','{}')",[id]).unwrap();
+        tx.commit().unwrap();
+        let before = expected(&db, "P1", id).unwrap();
+        let revision = |db: &Connection| {
+            db.query_row("SELECT revision FROM documents WHERE id=?1", [id], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        let initial_revision = revision(&db);
+        seal(
+            &mut db,
+            A,
+            &local.header.event_id,
+            &codec::encode(&local).unwrap(),
+            &[1; 24],
+            &[2; 32],
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(receive(&path, &local, 3), "applied");
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert!(ack_proven(&db, A, 3).unwrap());
+        assert_eq!(revision(&db), initial_revision);
+        assert_eq!(
+            db.query_row(
+                "SELECT sync_state FROM document_bindings WHERE document_id=?1",
+                [id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "external_proposal"
+        );
+        let after = expected(&db, "P1", id).unwrap();
+        assert_eq!(after["document"], before["document"]);
+        assert_ne!(after["tips"], before["tips"]);
+        let tx = db.transaction().unwrap();
+        assert_eq!(
+            normal(&tx, "P1", id, local.document.clone(), Some(&before), NOW)
+                .unwrap_err()
+                .to_string(),
+            "document_stale_heads"
+        );
+        assert!(normal(&tx, "P1", id, local.document.clone(), Some(&after), NOW).unwrap());
+        drop(tx);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn concurrent_document_echo_retires_only_the_draft_that_was_delivered() {
         for edited_again in [false, true] {

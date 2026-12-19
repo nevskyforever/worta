@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 mod automatic;
 mod display_streak;
-pub(crate) use display_streak::{validate_calendar_day, FreezeHistory};
+pub(crate) use display_streak::{display_global_streak, validate_calendar_day, FreezeHistory};
 mod merge;
 pub use automatic::reconcile_latest;
 type Result<T> = std::result::Result<T, String>;

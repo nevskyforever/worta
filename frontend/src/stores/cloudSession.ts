@@ -544,7 +544,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     if (username.value !== null) status.value = hasProvisionedKey.value ? 'key_locked' : 'provisioning'
   }
 
-  function applyCycle(result: NoteSyncProductionResult, epoch: number): void {
+  function applyCycle(result: NoteSyncProductionResult, epoch: number, recovery = false): void {
     if (!current(epoch)) return
     const cycle = result.transport_version === 3 ? result.cycle : undefined
     const healthy = !!cycle && !result.errors.length && !cycle.errors.length && !cycle.noteApply?.errors.length
@@ -565,6 +565,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     if (writeFlight?.epoch === epoch) writeFlight.more = more
     if (fullSync?.epoch === epoch) fullSync.more = cycle
       ? more : result.hasRemainingWork && !result.errors.length && !result.blocked.length
+    // A standalone recovery has no loop of its own. An echo can release
+    // another draft without a new local save, so resume the bounded drain.
+    else if (recovery && more && writeFlight?.epoch !== epoch) queueLocalWrite(null)
     blockedEventCodes.value = result.blocked.map(code => technicalCode(code) === 'unknown_error' ? 'blocked' : technicalCode(code))
     blockedEvents.value = result.blocked.map(() => 'Есть зашифрованное событие, требующее отдельного безопасного решения.')
     hasRemainingWork.value = result.hasRemainingWork
@@ -645,8 +648,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     startCycle(syncingAll.value)
     status.value = 'syncing'
     errorMessage.value = null
-    let promise!: Promise<void>
-    promise = Promise.resolve().then(async () => {
+    const promise: Promise<void> = Promise.resolve().then(async () => {
       try {
         if (previousProject) await previousProject.catch(() => undefined)
         if (!current(epoch)) return
@@ -721,7 +723,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
         if (fullNotePage && checkNotes && result.transport_version === 3)
           result = { ...result, hasRemainingWork: true, cycle: { ...result.cycle, hasRemainingWork: true } }
-        applyCycle(result, epoch)
+        applyCycle(result, epoch, requiredRecovery === recoveryGeneration)
         if (current(epoch) && recoveryToken === recoveryGeneration) {
           if (result.blocked.length === 0 && result.errors.length > 0
             && result.errors.every(error => error.code === 'network_error' || error.code === 'request_timeout')) {
@@ -756,8 +758,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     if (unlocked) return Promise.resolve()
     busy.value = true
     errorMessage.value = null
-    let promise!: Promise<void>
-    promise = (async () => { try {
+    const promise: Promise<void> = (async () => { try {
       const result = await diagnostics.run('encryption', 'unlock', () => trust && rememberedLogin.value
         ? requireRuntime().unlock(encryptionPassword, trust) : requireRuntime().unlock(encryptionPassword))
       if (!current(epoch)) return
@@ -779,10 +780,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
       }
       throw error
-    } finally {
+    } })().finally(() => {
       if (unlockFlight?.promise === promise) unlockFlight = null
       if (current(epoch)) busy.value = false
-    } })()
+    })
     unlockFlight = { epoch, promise }
     return promise
   }
@@ -907,8 +908,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     busy.value = true
     errorMessage.value = null
     const report: CloudProjectBootstrapReporter = stage => setProjectStage(projectId, stage, epoch)
-    let promise!: Promise<void>
-    promise = Promise.resolve().then(async () => {
+    const promise: Promise<void> = Promise.resolve().then(async () => {
       try {
         if (previousSync) await previousSync.catch(() => undefined)
         if (!current(epoch)) return
@@ -1477,16 +1477,20 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         check()
         useNotificationsStore().setGameHistory(result)
       })
+      // Saves can arrive during the final inspection, notifications or
+      // settings exchange. Only a new save starts this extra budget, but a
+      // productive echo can require another pass without a new save event.
       check()
-      // The final inspection and notification pull can outlive a new save.
-      // Keep the manual progress indicator until its upload has completed.
-      for (let pass = 0; pendingWrites.size && pass < 4 && canRunCycle.value && !recoveringNetwork; pass++) {
-        if (!takeConnectedWrites()) break
+      for (let pass = 0; ; pass++) {
+        if (preferenceFlight) {
+          await preferenceFlight.promise
+          check()
+        }
+        if (pass >= 4 || !canRunCycle.value || recoveringNetwork) break
+        if (!takeConnectedWrites() && (pass === 0 || !sync.more)) break
         await retry()
         check()
       }
-      if (preferenceFlight) await preferenceFlight.promise
-      check()
       if (preferenceState.value === 'error' && !incompleteSync.value) pendingPhase('Настройки')
       if (pendingWrites.size) incompleteSync.value = true
       if (failure) throw failure

@@ -539,26 +539,27 @@ pub fn get_document(scope: DocumentScope) -> Result<Value, String> {
 pub fn save_document(command: DocumentSaveCommand) -> Result<Value, String> {
     validate_content(&command.content)?;
     let (mut connection, _) = open()?;
-    let (_, payload) = validate_scope(
-        &connection,
-        &command.project_id,
-        command.stage_id.as_deref(),
-    )?;
+    let tx = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| error.to_string())?;
+    let document = save_document_in_transaction(&tx, command)?;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(document)
+}
+
+fn save_document_in_transaction(
+    tx: &rusqlite::Transaction<'_>,
+    command: DocumentSaveCommand,
+) -> Result<Value, String> {
+    let (_, payload) = validate_scope(tx, &command.project_id, command.stage_id.as_deref())?;
     let scope = scope_key(&command.project_id, command.stage_id.as_deref());
-    let document_id = document_id_for_scope(
-        &connection,
-        &command.project_id,
-        command.stage_id.as_deref(),
-    )?;
+    let document_id = document_id_for_scope(tx, &command.project_id, command.stage_id.as_deref())?;
     let timestamp = now();
     let title = payload
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or("Текст");
-    let tx = connection
-        .transaction()
-        .map_err(|error| error.to_string())?;
-    let mut canonical = crate::document_sync::source(&tx, &command.project_id, &document_id)
+    let mut canonical = crate::document_sync::source(tx, &command.project_id, &document_id)
         .map_err(|e| e.to_string())?;
     if canonical.is_null() {
         canonical = serde_json::json!({"id":document_id,"project_id":command.project_id,"stage_id":command.stage_id,"title":title,"content_json":command.content,"content_format":"tiptap-json/v1","created_at":crate::document_sync::timestamp(&timestamp).map_err(|e|e.to_string())?,"extensions":{}})
@@ -570,7 +571,7 @@ pub fn save_document(command: DocumentSaveCommand) -> Result<Value, String> {
             serde_json::json!(crate::document_sync::timestamp(created).map_err(|e| e.to_string())?);
     }
     if crate::document_sync::normal(
-        &tx,
+        tx,
         &command.project_id,
         &document_id,
         canonical,
@@ -579,9 +580,8 @@ pub fn save_document(command: DocumentSaveCommand) -> Result<Value, String> {
     )
     .map_err(|e| e.to_string())?
     {
-        let document = document_row(&tx, &command.project_id, command.stage_id.as_deref())?
+        let document = document_row(tx, &command.project_id, command.stage_id.as_deref())?
             .ok_or_else(|| "document_missing".to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
         return Ok(document);
     }
     let changed = tx.execute(
@@ -594,36 +594,38 @@ pub fn save_document(command: DocumentSaveCommand) -> Result<Value, String> {
             [&document_id],
         ).map_err(|error| error.to_string())?;
     }
-    let document = document_row(&tx, &command.project_id, command.stage_id.as_deref())?
+    let document = document_row(tx, &command.project_id, command.stage_id.as_deref())?
         .ok_or_else(|| "Документ не сохранён.".to_string())?;
-    tx.commit().map_err(|error| error.to_string())?;
     Ok(document)
 }
 
 pub fn record_document_progress(command: DocumentProgressCommand) -> Result<Value, String> {
+    if let Some(content) = &command.content {
+        validate_content(content)?;
+    }
     let (mut connection, _) = open()?;
-    let (_, payload) = validate_scope(
-        &connection,
-        &command.project_id,
-        command.stage_id.as_deref(),
-    )?;
+    // The editor and the progress writer must see the same revision. A
+    // failed append must not leave the editor holding stale document heads.
+    let mut tx = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let (_, payload) = validate_scope(&tx, &command.project_id, command.stage_id.as_deref())?;
     if matches!(payload["status"].as_str(), Some("в архиве" | "завершен")) {
         return Err("Архивные и завершённые сущности доступны только для просмотра.".to_string());
     }
     let document = if let Some(content) = command.content {
-        save_document(DocumentSaveCommand {
-            project_id: command.project_id.clone(),
-            stage_id: command.stage_id.clone(),
-            content,
-            expected_heads: command.expected_heads,
-        })?
-    } else {
-        document_row(
-            &connection,
-            &command.project_id,
-            command.stage_id.as_deref(),
+        save_document_in_transaction(
+            &tx,
+            DocumentSaveCommand {
+                project_id: command.project_id.clone(),
+                stage_id: command.stage_id.clone(),
+                content,
+                expected_heads: command.expected_heads,
+            },
         )?
-        .ok_or_else(|| "Сначала добавьте текст в документ.".to_string())?
+    } else {
+        document_row(&tx, &command.project_id, command.stage_id.as_deref())?
+            .ok_or_else(|| "Сначала добавьте текст в документ.".to_string())?
     };
     let symbol_count = document.get("symbols").and_then(Value::as_u64).unwrap_or(0);
     let total = normalize_total(
@@ -635,6 +637,7 @@ pub fn record_document_progress(command: DocumentProgressCommand) -> Result<Valu
     )?;
     let previous = payload.get("total").and_then(Value::as_f64).unwrap_or(0.0);
     if (total - previous).abs() < 0.009 {
+        tx.commit().map_err(|e| e.to_string())?;
         return Ok(
             serde_json::json!({"changed":false,"symbols":symbol_count,"progress":null,"document":document}),
         );
@@ -648,8 +651,8 @@ pub fn record_document_progress(command: DocumentProgressCommand) -> Result<Valu
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let source_key = format!("local-document:{document_id}:{revision}");
-    let (project, entry, feedback) = record_document_or_sync_progress(
-        &mut connection,
+    let (entry, feedback) = record_progress_in_transaction(
+        &mut tx,
         &command.project_id,
         command.stage_id.as_deref(),
         total,
@@ -659,6 +662,8 @@ pub fn record_document_progress(command: DocumentProgressCommand) -> Result<Valu
         Some(revision),
         None,
     )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    let project = crate::project_payload(&mut connection, &command.project_id)?;
     Ok(serde_json::json!({
         "changed": !entry.is_null(),
         "symbols": symbol_count,
@@ -1849,7 +1854,6 @@ fn record_source_total(
         total,
         hash,
         &now(),
-        None,
         None,
         legacy_id,
     )?;
@@ -3683,12 +3687,32 @@ mod tests {
                 stage_id: None,
                 path: word.to_string_lossy().into_owned(),
             })?;
+            // Simulate a rejected append. Both editor content and binding
+            // evidence must remain retryable after the transaction rolls back.
+            let (db, _) = open()?;
+            db.execute_batch("CREATE TRIGGER reject_progress BEFORE INSERT ON progress_entries BEGIN SELECT RAISE(ABORT,'reject progress'); END;").unwrap();
+            let failed = record_document_progress(DocumentProgressCommand {
+                project_id: "p".into(),
+                stage_id: None,
+                content: Some(edited.clone()),
+                expected_heads: None,
+            });
+            assert!(failed.unwrap_err().contains("reject progress"));
+            assert_eq!(document_row(&db, "p", None)?.unwrap()["content"], initial);
+            db.execute_batch("DROP TRIGGER reject_progress;").unwrap();
+            drop(db);
             let saved = save_document(DocumentSaveCommand {
                 project_id: "p".into(),
                 stage_id: None,
                 content: edited.clone(),
                 expected_heads: None,
             })?;
+            let proposal = resolve_external_binding(ExternalDecisionCommand {
+                project_id: "p".into(),
+                stage_id: None,
+                choice: "compare".into(),
+            })?;
+            assert_eq!(proposal["sync_state"], "external_proposal");
             let recorded = record_document_progress(DocumentProgressCommand {
                 project_id: "p".into(),
                 stage_id: None,
@@ -3708,6 +3732,11 @@ mod tests {
                 stage_id: None,
                 expected_heads: None,
             })?;
+            assert_eq!(reopened["sync_state"], "external_proposal");
+            assert_eq!(
+                reopened["last_external_hash"],
+                proposal["last_external_hash"]
+            );
             assert_eq!(reopened["content"], edited);
             assert_eq!(
                 symbols(&parse_docx(&fs::read(&word).map_err(|e| e.to_string())?)?.0),
@@ -4159,7 +4188,6 @@ fn record_sync_progress(
         created_at,
         proposal,
         None,
-        None,
     )
 }
 
@@ -4171,7 +4199,6 @@ fn record_document_or_sync_progress(
     source_hash: &str,
     created_at: &str,
     proposal: Option<&Value>,
-    document_revision: Option<i64>,
     legacy_binding_id: Option<&str>,
 ) -> Result<
     (
@@ -4184,11 +4211,47 @@ fn record_document_or_sync_progress(
     let mut tx = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
+    let (entry, feedback) = record_progress_in_transaction(
+        &mut tx,
+        project_id,
+        stage_id,
+        total,
+        source_hash,
+        created_at,
+        proposal,
+        None,
+        legacy_binding_id,
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok((
+        crate::project_payload(connection, project_id)?,
+        entry,
+        feedback,
+    ))
+}
+
+fn record_progress_in_transaction(
+    tx: &mut rusqlite::Transaction<'_>,
+    project_id: &str,
+    stage_id: Option<&str>,
+    total: f64,
+    source_hash: &str,
+    created_at: &str,
+    proposal: Option<&Value>,
+    document_revision: Option<i64>,
+    legacy_binding_id: Option<&str>,
+) -> Result<
+    (
+        Value,
+        Result<Option<crate::game::GameCommandResponse>, String>,
+    ),
+    String,
+> {
     if let Some(proposal) = proposal {
-        external_reattach::assert_progress_proposal(&tx, project_id, stage_id, proposal)?;
+        external_reattach::assert_progress_proposal(tx, project_id, stage_id, proposal)?;
     }
-    let document_id = document_id_for_scope(&tx, project_id, stage_id)?;
-    let local_progress = proposal.is_none() && crate::daily_goals::local_project(&tx, project_id)?;
+    let document_id = document_id_for_scope(tx, project_id, stage_id)?;
+    let local_progress = proposal.is_none() && crate::daily_goals::local_project(tx, project_id)?;
     if let Some(revision) = document_revision {
         let current: i64 = tx
             .query_row(
@@ -4223,15 +4286,16 @@ fn record_document_or_sync_progress(
     let standalone_scrivener = local_progress
         && document_revision.is_none()
         && binding_type.as_deref() == Some("scrivener");
-    if !standalone_scrivener && proposal.is_none() && last.as_deref() == Some(source_hash) {
-        tx.commit().map_err(|e| e.to_string())?;
-        return Ok((
-            crate::project_payload(connection, project_id)?,
-            Value::Null,
-            Ok(None),
-        ));
+    // Editor progress does not verify Word bytes. Never use a document
+    // revision as an external file hash or dismiss a pending comparison.
+    if document_revision.is_none()
+        && !standalone_scrivener
+        && proposal.is_none()
+        && last.as_deref() == Some(source_hash)
+    {
+        return Ok((Value::Null, Ok(None)));
     }
-    let (entity_id, payload, _) = project_entity(&tx, project_id, stage_id)?;
+    let (entity_id, payload, _) = project_entity(tx, project_id, stage_id)?;
     let previous = payload.get("total").and_then(Value::as_f64).unwrap_or(0.0);
     let unit = payload
         .get("unit")
@@ -4247,16 +4311,11 @@ fn record_document_or_sync_progress(
     let delta = (total - previous) * factor;
     if delta.abs() < 0.009 {
         if let Some(id) = legacy_binding_id {
-            update_legacy_sync_hash(&tx, id, source_hash)?;
-        } else if proposal.is_none() {
+            update_legacy_sync_hash(tx, id, source_hash)?;
+        } else if proposal.is_none() && document_revision.is_none() {
             tx.execute("UPDATE document_bindings SET last_external_hash=?,last_synced_at=?,sync_state='synced' WHERE document_id=?",params![source_hash,now(),document_id]).map_err(|e|e.to_string())?;
         }
-        tx.commit().map_err(|e| e.to_string())?;
-        return Ok((
-            crate::project_payload(connection, project_id)?,
-            Value::Null,
-            Ok(None),
-        ));
+        return Ok((Value::Null, Ok(None)));
     }
     let entry_id = crate::new_note_id()?;
     let goal = payload.get("goal").and_then(Value::as_f64).unwrap_or(0.0);
@@ -4268,7 +4327,7 @@ fn record_document_or_sync_progress(
     };
     let mut entry = serde_json::json!({"id":entry_id,"new_total":total,"new_total_symbols":total*factor,"added":total-previous,"added_symbols":delta,"added_progress":added_progress,"created_at":created_at});
     let day = local_progress
-        .then(|| crate::streaks::logical_writing_day_at(&tx, created_at))
+        .then(|| crate::streaks::logical_writing_day_at(tx, created_at))
         .transpose()?;
     if let Some(day) = &day {
         entry["writing_day"] = serde_json::json!(day);
@@ -4301,9 +4360,9 @@ fn record_document_or_sync_progress(
     } else {
         "projects"
     };
-    let heads = crate::progress_sync::local_heads(&tx, project_id, stage_id)?;
+    let heads = crate::progress_sync::local_heads(tx, project_id, stage_id)?;
     let handled = crate::progress_sync::normal(
-        &tx,
+        tx,
         project_id,
         stage_id,
         &entry,
@@ -4330,13 +4389,13 @@ fn record_document_or_sync_progress(
         )
         .map_err(|e| e.to_string())?;
         if stage_id.is_some() {
-            crate::refresh_project_totals_in_transaction(&tx, project_id)?
+            crate::refresh_project_totals_in_transaction(tx, project_id)?
         }
     }
     let local_day = day.filter(|_| !handled);
     let rewards = if let Some(day) = &local_day {
         crate::daily_goals::record_from_storage(
-            &tx,
+            tx,
             project_id,
             stage_id,
             day,
@@ -4349,21 +4408,16 @@ fn record_document_or_sync_progress(
     let event_id = format!("sync-progress:{document_id}:{source_hash}");
     tx.execute("INSERT OR IGNORE INTO domain_events(event_id,event_type,project_id,stage_id,progress_id,delta_symbols,context_json,created_at) VALUES(?,'ProgressAdded',?,?,?,?,?,?)",params![event_id,project_id,stage_id,entry_id,delta,serde_json::json!({"source":"trusted_document_sync","version":1,"key":format!("document:{}:{}",project_id,stage_id.unwrap_or("project"))}).to_string(),created_at]).map_err(|e|e.to_string())?;
     let feedback = if local_day.is_some() {
-        crate::game::settle_local_progress(&mut tx, &event_id, project_id, delta, rewards)
+        crate::game::settle_local_progress(tx, &event_id, project_id, delta, rewards)
     } else {
         Ok(None)
     };
     if let Some(id) = legacy_binding_id {
-        update_legacy_sync_hash(&tx, id, source_hash)?;
-    } else if proposal.is_none() {
+        update_legacy_sync_hash(tx, id, source_hash)?;
+    } else if proposal.is_none() && document_revision.is_none() {
         tx.execute("UPDATE document_bindings SET last_external_hash=?,last_synced_at=?,last_synced_revision=(SELECT revision FROM documents WHERE id=?),sync_state='synced',expected_external_hash=? WHERE document_id=?",params![source_hash,now(),document_id,source_hash,document_id]).map_err(|e|e.to_string())?;
     }
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok((
-        crate::project_payload(connection, project_id)?,
-        entry,
-        feedback,
-    ))
+    Ok((entry, feedback))
 }
 
 #[derive(Deserialize)]

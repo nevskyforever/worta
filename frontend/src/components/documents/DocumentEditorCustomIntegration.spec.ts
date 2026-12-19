@@ -13,12 +13,15 @@ import NFDocumentEditor from './editor/NFDocumentEditor.vue'
 import DocumentEditorView from './DocumentEditorView.vue'
 
 const { onBeforeRouteLeave } = vi.hoisted(() => ({ onBeforeRouteLeave: vi.fn() }))
+const desktopWindow = vi.hoisted(() => ({ onCloseRequested: vi.fn(), destroy: vi.fn() }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => desktopWindow }))
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 const positionStorage = new Map<string, string>()
 
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave,
+  onBeforeRouteUpdate: vi.fn(),
   useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock('@/api/projects', () => ({ projectsApi: { get: vi.fn() } }))
@@ -72,7 +75,7 @@ type CustomEditorExpose = {
   getJSON: () => TiptapDocument
   getSelection: () => number | null
   getScrollContainer: () => HTMLElement | null
-  setContent: (content: TiptapDocument, emitUpdate?: boolean) => void
+  setContent: (content: TiptapDocument | string, emitUpdate?: boolean) => void
 }
 
 function mountEditor(project = projectFixture(), document = documentFixture, stageId?: string) {
@@ -180,8 +183,54 @@ describe('DocumentEditorView custom editor integration', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('keeps the editor and draft on a failed leave, then saves edits made during the retry', async () => {
+    const wrapper = mountEditor()
+    await flushPromises()
+    const api = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
+    const leave = onBeforeRouteLeave.mock.lastCall![0]
+    api.setContent('<p>Первая правка</p>', true)
+    vi.mocked(documentsApi.save).mockRejectedValueOnce('document_stale_heads')
+    expect(await leave()).toBe(false)
+    expect(wrapper.text()).toContain('Текст изменился в другом сеансе. Текущие изменения остались в редакторе.')
+    expect(JSON.stringify(api.getJSON())).toContain('Первая правка')
+
+    let finish!: (document: ProjectDocument) => void
+    vi.mocked(documentsApi.save).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const leaving = leave()
+    await flushPromises()
+    api.setContent('<p>Новая правка</p>', true)
+    finish(documentFixture)
+    expect(await leaving).toBe(true)
+    expect(JSON.stringify(vi.mocked(documentsApi.save).mock.lastCall?.[1])).toContain('Новая правка')
+    wrapper.unmount()
+    await flushPromises()
+    expect(documentsApi.save).toHaveBeenCalledTimes(3)
+  })
+
+  it('blocks native window destruction until the visible draft is saved', async () => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    const unlisten = vi.fn()
+    desktopWindow.onCloseRequested.mockResolvedValueOnce(unlisten)
+    const wrapper = mountEditor()
+    await flushPromises()
+    const close = desktopWindow.onCloseRequested.mock.lastCall![0]
+    const event = { preventDefault: vi.fn() }
+    const api = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
+    api.setContent('<p>Новый текст</p>', true)
+    vi.mocked(documentsApi.save).mockRejectedValueOnce('document_stale_heads')
+    await close(event)
+    expect(event.preventDefault).toHaveBeenCalled()
+    expect(unlisten).not.toHaveBeenCalled()
+    expect(desktopWindow.destroy).not.toHaveBeenCalled()
+    await close(event)
+    expect(unlisten).toHaveBeenCalledOnce()
+    expect(desktopWindow.destroy).toHaveBeenCalledOnce()
+    wrapper.unmount()
   })
 
   it('offers Word linking in the header and shows the panel only when the file needs attention', async () => {

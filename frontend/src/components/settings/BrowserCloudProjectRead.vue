@@ -298,7 +298,11 @@ function displayWebProject(read: BrowserCloudProjectRead) {
 }
 const emptyGame = shallowRef<EmptyCatalogRead | null>(null)
 const gameSource = computed(() => emptyGame.value ?? result.value)
-const accountGame = computed(() => emptyGame.value?.game?.state ?? recovery.value?.accountGame)
+const accountGame = computed(() => {
+  const state = emptyGame.value?.game?.state ?? recovery.value?.accountGame
+  const streak = gameSource.value?.game?.displayStreak
+  return state && streak ? { ...state, global_streak: streak } : state
+})
 function displayGame(read: EmptyCatalogRead | BrowserCloudProjectRead) {
   if (read.projectId === null) {
     emptyGame.value = read

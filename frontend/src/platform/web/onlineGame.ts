@@ -13,6 +13,8 @@ import type { OnlineProgress } from './onlineProgress'
 export interface OnlineGame {
   head: AccountGameEvent['header']
   state: AccountGameBase
+  // Display only. Never used as the input of an account transition.
+  displayStreak?: AccountGameBase['global_streak']
   resolutionPending?: true
 }
 

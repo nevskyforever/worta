@@ -56,6 +56,14 @@ describe('support diagnostic privacy and orchestration', () => {
     expect(safeError(new Error(secret)).error_code).toBe('unknown_error')
     expect(safeError({code: secret, message: secret})).toEqual({error_code: 'unknown_error', error_class: 'Error'})
   })
+  it('keeps only exact allowlisted document and progress rejections from native commands', () => {
+    for (const code of ['document_stale_heads', 'progress_expected_head_stale', 'progress_histories_diverged']) {
+      expect(safeError(code).error_code).toBe(code)
+      expect(safeError(new Error(code)).error_code).toBe(code)
+      expect(safeError(code + ':' + secret).error_code).toBe('unknown_error')
+      expect(safeError(new Error(code + ':' + secret)).error_code).toBe('unknown_error')
+    }
+  })
   it('bounds batches, excludes debug, and tolerates unavailable storage without changing business outcome', async () => {
     vi.useFakeTimers(); const h = adapter()
     h.service.record('application', 'runtime_start', 'started', undefined, {}, 'debug')

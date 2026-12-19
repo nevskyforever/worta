@@ -285,6 +285,13 @@ describe('desktop cloud session owner', () => {
       blocked: [], errors: [], hasRemainingWork: false },
   }
 
+  const documentEchoWithNewerDraft: V3Result = {
+    ...noteCycle, hasRemainingWork: true,
+    cycle: { ...noteCycle.cycle, hasRemainingWork: true, uploadPending: true, uploads: { upload_documents: 1 },
+      documentApply: { applied: 1, listed: 1, conflicts: 0, blocked: [], hasRemainingWork: false },
+      ack: { status: 'advanced', cursor: 1 } },
+  }
+
   it('shares one exchange across a burst without repeating the registry, game history or all note checks', async () => {
     const { instance, store } = await noteSetup()
     const completed: V3Result = { ...noteCycle, cycle: { ...noteCycle.cycle, noteConflictPending: false,
@@ -371,6 +378,24 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('uploads a draft released by an echo during the final full-sync check without another save', async () => {
+    const { instance, store } = await noteSetup()
+    const notifications = { unread: [], read: [], unread_count: 0 }
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(notifications)
+    instance.notificationHistory = vi.fn(async () => {
+      for (const listener of bridge.listeners) listener({ payload: PROJECT })
+      return notifications
+    })
+    vi.mocked(instance.retry).mockResolvedValueOnce(noteCycle)
+      .mockResolvedValueOnce(documentEchoWithNewerDraft).mockResolvedValueOnce(noteCycle)
+    await store.syncAll()
+    local.mockRestore()
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    expect(store.status).toBe('completed')
+    expect(store.incompleteSync).toBe(false)
+    await store.dispose()
+  })
+
   it('drains another full page of automatic note decisions without asking for another sync', async () => {
     const { instance, store } = await noteSetup()
     instance.resolveNoteConflicts = vi.fn().mockResolvedValueOnce(8).mockResolvedValueOnce(3)
@@ -445,6 +470,28 @@ describe('desktop cloud session owner', () => {
     second.resolve(true)
     await Promise.all([initial, newer])
     expect(sent).toHaveBeenCalledOnce()
+    await store.dispose()
+  })
+
+  it('includes edits made while waiting for the last preference save in the full sync', async () => {
+    const { instance, store } = await noteSetup()
+    const settings = deferred<boolean>()
+    const notifications = { unread: [], read: [], unread_count: 0 }
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(notifications)
+    instance.syncPreferences = vi.fn().mockResolvedValueOnce(false).mockReturnValueOnce(settings.promise)
+    instance.notificationHistory = vi.fn(async () => {
+      void store.syncPreferences()
+      return notifications
+    })
+    const sync = store.syncAll()
+    await vi.waitFor(() => expect(instance.syncPreferences).toHaveBeenCalledTimes(2))
+    for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    settings.resolve(true)
+    await sync
+    local.mockRestore()
+    expect(store.incompleteSync).toBe(false)
+    expect(store.status).toBe('completed')
+    expect(instance.retry).toHaveBeenCalledTimes(2)
     await store.dispose()
   })
 
@@ -702,6 +749,20 @@ describe('desktop cloud session owner', () => {
     expect(localText).toBe('saved offline')
     await vi.advanceTimersByTimeAsync(600_000)
     expect(instance.retry).toHaveBeenCalledTimes(3)
+    await store.dispose()
+  })
+
+  it('continues a productive document queue after a network recovery without another save', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    vi.mocked(instance.retry).mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
+      .mockResolvedValueOnce(documentEchoWithNewerDraft).mockResolvedValueOnce(noteCycle)
+    for (const listener of bridge.listeners) listener({ payload: PROJECT })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.status).toBe('retryable_error')
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.retry).toHaveBeenCalledTimes(3)
+    expect(store.status).toBe('completed')
     await store.dispose()
   })
 

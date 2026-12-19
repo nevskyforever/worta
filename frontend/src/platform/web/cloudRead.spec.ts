@@ -21,7 +21,7 @@ import games from '@/cloud/__fixtures__/gameCodecV1.json'
 import type { AccountGameEvent } from '@/cloud/gameCodec'
 import { planWriting, sealAction, sealCredit } from './writingReward'
 import { sealWorkspaceProgress, workspaceProgress } from './workspaceProgress'
-import { createGameProfile, inventoryTrade } from './onlineGame'
+import { createGameProfile, inventoryTrade, missedWritingDay } from './onlineGame'
 import { nextAutoFreeze } from './autoFreezeWriter'
 import { gameActionId } from '@/cloud/gameProjectTransition'
 import { readBrowserCatalog, readBrowserCloudProject, readDesktopNotificationFeed } from './cloudRead'
@@ -65,7 +65,7 @@ function webHistory() {
   }))
 }
 
-it('replays an earned day and a paid day against their exact owner without crediting a second reward', async () => {
+async function calendarHistory(total = 200) {
   webHistory()
   const {account_id, device_id} = base.header
   const genesis = createGameProfile(account_id, device_id)
@@ -88,7 +88,37 @@ it('replays an earned day and a paid day against their exact owner without credi
     for (const credit of batch.credits) await push(credit)
     return read('recovery')
   }
-  const writing = await write(initial, 200, '2026-10-05')
+  const writing = await write(initial, total, '2026-10-05')
+  return { writing, push, write, account_id, device_id }
+}
+
+it('joins the days covered after a legacy loss without changing balances or hiding a later real gap', async () => {
+  const { writing, push, device_id } = await calendarHistory(300)
+  await push((await missedWritingDay(writing.game!, device_id, '2026-10-07'))!)
+  const lost = await read('recovery')
+  expect(lost.game!.displayStreak).toBeUndefined()
+  let current = lost
+  for (const [today, length] of [['2026-10-06', 2], ['2026-10-07', 3], ['2026-10-09', 4]] as const) {
+    const event = (await nextAutoFreeze(current, device_id, today))!
+    expect(event.action.kind).toBe(length === 4 ? 'auto_freeze' : 'planned_day')
+    await push(event)
+    current = await read('recovery')
+    expect(current.game!.displayStreak!.history).toHaveLength(length)
+    expect(current.game!.displayStreak!.history).toEqual(current.games![0]!.displayStreak!.history)
+    expect(current.game!.displayStreak!.maximum).toBe(length)
+    expect(current.game!.state.global_streak.history).toHaveLength(length - 1)
+    expect(current.game!.state.coins).toBe(lost.game!.state.coins)
+    expect(current.game!.state.experience).toBe(lost.game!.state.experience)
+  }
+  expect(current.game!.displayStreak!.freezes).toBe(1)
+  await push((await missedWritingDay(current.game!, device_id, '2026-10-12'))!)
+  const broken = await read('recovery')
+  expect(broken.game!.state.global_streak.history).toEqual([])
+  expect(broken.game!.displayStreak).toBeUndefined()
+})
+
+it('replays an earned day and a paid day against their exact owner without crediting a second reward', async () => {
+  const { writing, push, write, account_id, device_id } = await calendarHistory()
   const planned = (await nextAutoFreeze(writing, device_id, '2026-10-08'))!
   expect(planned.action).toMatchObject({kind: 'planned_day', writing_day: '2026-10-06'})
   await push(planned)

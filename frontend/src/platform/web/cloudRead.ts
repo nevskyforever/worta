@@ -4,6 +4,7 @@ import type { CatalogEvent } from '@/cloud/accountCatalogCodec'
 import type { GameNotification } from '@/types/game'
 import { REPLAY_LIMITS } from './replayRecords'
 import { appendOnlineGame, type OnlineGame } from './onlineGame'
+import { recoveredGlobalStreak } from './streakView'
 import { OnlineGameHistory } from './onlineGameHistory'
 import { OnlineProgress, type OnlineProjectGame } from './onlineProgress'
 import type { ProgressEvent } from '@/cloud/progressCodec'
@@ -367,6 +368,10 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     }
     const selected = accountHistory.view()
     const game = selected?.pending ? { ...selected.value, resolutionPending: true as const } : selected?.value
+    if (game) {
+      const restored = recoveredGlobalStreak(game, accountEvents)
+      if (restored) game.displayStreak = restored
+    }
     const { mode: afterMode, registry: final } = await readSyncState(request, signal)
     const after = validated(final)
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
