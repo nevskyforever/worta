@@ -187,7 +187,7 @@
   }
 
   function displayRelease(text) {
-    return text.replace(/\b(?:WORTA|Worta|NFProgress)\b/g, 'worta').replace(/\b6\.0\.10\b/g, '6.0')
+    return text.replace(/\b(?:WORTA|Worta|NFProgress)\b/g, 'worta').replace(/\b6\.0\.1[01]\b/g, '6.0')
   }
 
   async function loadDesktopReleases() {

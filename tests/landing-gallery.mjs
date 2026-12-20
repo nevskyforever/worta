@@ -155,8 +155,8 @@ test('Стабильные загрузки появляются только п
 })
 
 test('Кнопки сохраняют полную версию файла, посетитель видит 6.0', async t => {
-  const stable = desktopReleases('6.0.10')
-  const page = await visit(t, { releases: stable, message: 'Выберите установщик WORTA 6.0.10 для своей платформы.' })
+  const stable = desktopReleases('6.0.11')
+  const page = await visit(t, { releases: stable, message: 'Выберите установщик WORTA 6.0.11 для своей платформы.' })
   await expect(page.locator('#download-note')).toHaveText('Выберите установщик worta 6.0 для своей платформы.')
   await expect(page.locator('.download-button')).toHaveCount(3)
   for (const { platform, url } of stable) {
@@ -172,9 +172,9 @@ test('Кнопки сохраняют полную версию файла, по
 })
 
 test('Установщики на проверке и недоступные файлы не имеют ссылок', async t => {
-  const stable = desktopReleases('6.0.10')
+  const stable = desktopReleases('6.0.11')
   const page = await visit(t, { releases: [
-    { platform: 'windows', status: 'preparing', version: '6.0.10' },
+    { platform: 'windows', status: 'preparing', version: '6.0.11' },
     { platform: 'macos-arm', status: 'unavailable' },
     stable[2],
   ] })
@@ -185,9 +185,9 @@ test('Установщики на проверке и недоступные ф�
 })
 
 test('Бета-версии не попадают в список стабильных загрузок', async t => {
-  for (const version of ['6.0.9', '6.0.0-beta.9', '6.0.10']) {
+  for (const version of ['6.0.9', '6.0.0-beta.9', '6.0.11']) {
     const entries = desktopReleases(version)
-    if (version === '6.0.10') entries[0].url = entries[0].url.replace('/app/', '/app/beta/')
+    if (version === '6.0.11') entries[0].url = entries[0].url.replace('/app/', '/app/beta/')
     const page = await visit(t, { releases: entries })
     await expect(page.locator('#download-note')).toContainText('Не удалось загрузить')
     await expect(page.locator('.download-button')).toHaveCount(0)
