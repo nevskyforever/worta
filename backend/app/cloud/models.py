@@ -211,6 +211,7 @@ class SyncDevice(Base):
     document_codec_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
     document_reader_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
     document_compression_zero: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
+    document_delta_v1: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
     progress_frame_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
     progress_codec_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
     progress_reader_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text('0'))
@@ -256,6 +257,7 @@ class SyncUserState(Base):
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
     compression_id1_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
+    document_delta_v1_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
     current_sequence: Mapped[int] = mapped_column(BIGINT, nullable=False, default=0, server_default=text('0'))
     writer_transport_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text('1'))
     cutover_epoch: Mapped[int] = mapped_column(BIGINT, nullable=False, default=0, server_default=text('0'))

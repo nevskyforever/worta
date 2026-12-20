@@ -151,6 +151,7 @@ backend_checks() {
     tests/test_cloud_c18_compression_gate.py \
     tests/test_cloud_c18_game_gate.py \
     tests/test_cloud_c18_map_gate.py \
+    tests/test_cloud_document_delta.py \
     tests/test_cloud_c18_document_gate.py \
     tests/test_cloud_c18_progress_gate.py \
     tests/test_cloud_postgresql_foundation.py \

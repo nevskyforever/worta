@@ -1,11 +1,10 @@
 // Offline size experiment. Run with node after installing the frontend dependencies.
-// The patch representation is private to this benchmark. No server, profile or saved keys.
+// Exercise the production Web/Desktop selector with explicit simulated grants. No server, profile or saved keys.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { isDeepStrictEqual } from 'node:util'
 
 const root = new URL('../../frontend/', import.meta.url)
 const require = createRequire(new URL('package.json', root))
@@ -18,76 +17,12 @@ const vite = await createServer({
 })
 const load = name => vite.ssrLoadModule('/src/' + name + '.ts')
 const { frameDocumentEvent, unframeDocumentEvent } = await load('cloud/documentCodec')
-const { canonical } = await load('cloud/projectMetadataCodec')
-const { compressCanonicalFrame, compressForFrame, decompressBounded, COMPRESSION_LIMITS } = await load('cloud/frameCompression')
+const { selectMaterialFrame } = await load('cloud/materialFrame')
+const { openDocumentFrame, isDocumentDelta } = await load('cloud/documentDelta')
+const allow = async () => ({ compression_id1: true, document_delta_v1: true })
+const { compressCanonicalFrame } = await load('cloud/frameCompression')
 const { generateAccountMasterKey, encryptObjectBytes, decryptObjectBytes } = await load('crypto/index')
 const key = await generateAccountMasterKey()
-
-// Keep unchanged leading and trailing blocks. A block can include arbitrary Tiptap marks.
-// Everything outside the block list (including parent, dependencies and revision) travels
-// in the patch. Non-linear history, deletions and unsupported shapes use a full frame.
-function follows(a, b) {
-  return a?.document && b.document && b.header.operation === 'update'
-    && b.header.parents.length === 1 && b.header.parents[0] === a.header.event_id
-    && b.header.revision === a.header.revision + 1
-    && ['account_id', 'project_id', 'stage_id', 'entity_id'].every(k => a.header[k] === b.header[k])
-}
-
-function patch(previous, event) {
-  if (!follows(previous, event)) return null
-  const before = previous.document.content_json.content
-  const { content, ...rootAttrs } = event.document.content_json
-  if (!Array.isArray(before) || !Array.isArray(content)) return null
-  let start = 0, tail = 0
-  const limit = Math.min(before.length, content.length)
-  while (start < limit && isDeepStrictEqual(before[start], content[start])) start++
-  while (tail < limit - start && isDeepStrictEqual(before.at(-1 - tail), content.at(-1 - tail))) tail++
-  if (!start && !tail) return null
-  const doc = { ...event.document, content_json: rootAttrs }
-  const body = Buffer.from(canonical({
-    event: { ...event, document: doc }, start, tail, insert: content.slice(start, content.length - tail),
-  }))
-  if (body.length > COMPRESSION_LIMITS.bytes) return null
-  // Model the existing document compression policy and 20-byte header cost.
-  // Deliberately separate magic prevents accidental use as a real sync frame.
-  const { algorithm, payload } = compressForFrame(body, 10)
-  const prefix = Buffer.alloc(20)
-  prefix.write('BENCH-D1')
-  prefix[11] = algorithm
-  prefix.writeUInt32BE(body.length, 12)
-  prefix.writeUInt32BE(payload.length, 16)
-  return Buffer.concat([prefix, payload])
-}
-
-function restore(previous, opened) {
-  const bytes = Buffer.from(opened)
-  assert.equal(bytes.subarray(0, 8).toString(), 'BENCH-D1')
-  assert.equal(bytes.readUInt32BE(16), bytes.length - 20)
-  const body = decompressBounded(bytes[11], bytes.subarray(20), bytes.readUInt32BE(12), COMPRESSION_LIMITS.bytes)
-  const { event, start, tail, insert } = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
-  assert.ok(follows(previous, event), 'wrong or missing parent')
-  const before = previous.document.content_json.content
-  assert.ok([start, tail].every(n => Number.isSafeInteger(n) && n >= 0))
-  assert.ok(start + tail <= before.length && Array.isArray(insert))
-  event.document.content_json.content = [...before.slice(0, start), ...insert, ...before.slice(before.length - tail)]
-  return event
-}
-
-// A checkpoint every K versions bounds a linear chain to K-1 patches.
-function totals(rows, interval) {
-  let bytes = 0, depth = 0, patches = 0
-  for (const { full, delta } of rows) {
-    if (depth < interval - 1 && delta !== null && delta < full * 0.8) {
-      bytes += delta
-      patches++
-      depth++
-    } else {
-      bytes += full
-      depth = 0
-    }
-  }
-  return { bytes, patches }
-}
 
 async function measure(events) {
   const rows = []
@@ -97,37 +32,35 @@ async function measure(events) {
     const context = { userId: h.account_id, projectId: h.project_id, entityId: h.entity_id, entityType: 'document' }
     const raw = await frameDocumentEvent(event)
     const compressed = compressCanonicalFrame(raw)
-    const diff = patch(previous, event)
+    const selected = await selectMaterialFrame(raw, allow, async () => previous)
     const seal = data => encryptObjectBytes(key, context, data)
     const open = envelope => decryptObjectBytes(key, context, envelope)
     const baseline = await seal(raw)
     const full = await seal(compressed)
-    const candidate = diff && await seal(diff)
-    const row = { web: baseline.ciphertext.length, full: full.ciphertext.length, delta: candidate?.ciphertext.length ?? null }
+    const candidate = await seal(selected)
+    const row = { web: baseline.ciphertext.length, full: full.ciphertext.length, selected: candidate.ciphertext.length, delta: isDocumentDelta(selected) }
     rows.push(row)
     // Verify both possible representations against the full canonical bytes. The next
     // patch is applied to the reconstructed parent, never to the source input.
     const snapshot = await unframeDocumentEvent(await open(full))
     assert.deepEqual(await frameDocumentEvent(snapshot), raw)
-    if (candidate) {
-      const opened = await open(candidate)
-      const rebuilt = restore(previous, opened)
-      assert.deepEqual(await frameDocumentEvent(rebuilt), raw)
-      if (!checkedInvalid) {
-        assert.throws(() => restore(null, opened), /missing parent/)
-        assert.throws(() => restore(rebuilt, opened), /wrong or missing parent/)
-        assert.throws(() => restore(previous, opened.subarray(0, -1)))
-        candidate.ciphertext[0] ^= 1
-        await assert.rejects(open(candidate), { code: 'decrypt_failed' })
-        checkedInvalid = true
-      }
-      previous = rebuilt
-    } else previous = snapshot
+    const opened = await open(candidate)
+    const rebuilt = await openDocumentFrame(opened, async () => previous)
+    assert.deepEqual(await frameDocumentEvent(rebuilt), raw)
+    if (row.delta && !checkedInvalid) {
+      await assert.rejects(openDocumentFrame(opened, async () => undefined), { code: 'document_parent_unknown' })
+      await assert.rejects(openDocumentFrame(opened, async () => ({ ...previous, eventId: h.event_id })),
+        { code: 'document_parent_invalid' })
+      await assert.rejects(openDocumentFrame(opened.subarray(0, -1), async () => previous))
+      candidate.ciphertext[0] ^= 1
+      await assert.rejects(open(candidate), { code: 'decrypt_failed' })
+      checkedInvalid = true
+    }
+    previous = { document: rebuilt.document, eventId: h.event_id, revision: h.revision, bootstrapId: h.bootstrap_id }
   }
-  const web = rows.reduce((n, r) => n + r.web, 0)
-  const intervals = [16, 32, 64, 128]
-  return { versions: rows.length, web, compressed: totals(rows, 1).bytes,
-    checkpoints: Object.fromEntries(intervals.map(k => [k, totals(rows, k)])), first: rows[0], last: rows.at(-1) }
+  const total = field => rows.reduce((n, r) => n + r[field], 0)
+  return { versions: rows.length, web: total('web'), compressed: total('full'),
+    optimized: total('selected'), patches: rows.filter(r => r.delta).length, first: rows[0], last: rows.at(-1) }
 }
 
 // Stable identifiers and a repeatable, varied word stream. Never use repeated short
@@ -205,7 +138,7 @@ async function materials() {
       const raw = nodes ? await frameMapEvent(event) : frameContentNote(event)
       const context = { userId: nodes ? h.account_id : event.account_id, projectId: h.project_id,
         entityId: h.entity_id, entityType: kind }
-      const envelope = await encryptObjectBytes(key, context, compressCanonicalFrame(raw))
+      const envelope = await encryptObjectBytes(key, context, await selectMaterialFrame(raw, allow))
       const opened = await decryptObjectBytes(key, context, envelope)
       assert.deepEqual(nodes ? await unframeMapEvent(opened) : unframeContentNote(opened), event)
       web += (await encryptObjectBytes(key, context, raw)).ciphertext.length
@@ -219,21 +152,20 @@ async function materials() {
 try {
   console.log(JSON.stringify({ materials: await materials() }))
   const growth = await measure(grow())
-  assert.equal(growth.checkpoints[64].patches, 147)
-  assert.ok(growth.checkpoints[64].bytes < growth.compressed && growth.compressed < growth.web)
+  assert.equal(growth.patches, 147)
+  assert.ok(growth.optimized < growth.compressed && growth.compressed < growth.web)
   const rewrite = await measure([version(blocks(prose(40000, 1)), 1), version(blocks(prose(40000, 2)), 2)])
-  assert.equal(rewrite.checkpoints[64].patches, 0)
+  assert.equal(rewrite.patches, 0)
   const mixed = blocks(prose(40000, 3))
   const scattered = structuredClone(mixed)
   scattered[1] = blocks(prose(250, 4))[0]
   scattered[scattered.length - 2] = blocks(prose(250, 5))[0]
   const wide = await measure([version(mixed, 1), version(scattered, 2)])
-  assert.ok(wide.last.delta > 0)
-  assert.equal(wide.checkpoints[64].patches, 0)
+  assert.equal(wide.patches, 0)
   const changed = structuredClone(mixed)
   changed[2].content = [{ type: 'text', text: 'Текст 📝 漢字', marks: [{ type: 'italic' }] }]
   const formatted = await measure([version(mixed, 1), version(changed, 2), version(changed.slice(1), 3)])
-  assert.equal(formatted.checkpoints[64].patches, 2)
+  assert.equal(formatted.patches, 2)
   console.log(JSON.stringify({ growth, rewrite, wide, formatted }))
   for (const [length, changes, width] of [[10000, 1, 250], [100000, 10, 250], [500000, 64, 250], [1000000, 10, 250],
     [1000000, 1, 100], [1000000, 1, 500]]) {

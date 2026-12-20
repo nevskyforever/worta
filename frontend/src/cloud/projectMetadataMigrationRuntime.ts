@@ -1,5 +1,7 @@
 import { encryptObjectBytes } from '@/crypto'
 import { selectWriterFrame, compressionBlocker } from './frameCompression'
+import { syncApi } from '@/api/sync'
+import { DOCUMENT_READER_SUPPORT, NOTE_READER_SUPPORT, MAP_READER_SUPPORT, PROGRESS_READER_SUPPORT } from './materialReaders'
 import { SQLiteProjectCoverRepository, type ProjectCoverRepository } from '@/infrastructure/sqlite/projectCoverRepository'
 import { encryptedCoversApi } from '@/api/encryptedCovers'
 import { encryptProjectCover, createProjectCoverBlobId } from './projectCoverCrypto'
@@ -87,23 +89,60 @@ export class ProjectMetadataMigrationRuntime {
     }
   }
 
-  protected async compressionFrame(accountId: string, deviceId: string, canonical: Uint8Array): Promise<Uint8Array> {
-    if (!this.api.compressionWriter || !this.api.compressionReaderCapabilities) return canonical
-    const {context}=await this.scope(accountId,deviceId)
-    return selectWriterFrame(canonical, async()=>{
-      try {
-        if (!await this.advertiseCompression(accountId,deviceId)) return false
-        const gate=await this.auth.authorized(token=>this.api.compressionWriter(token,deviceId))
+  // The initial import can precede the first sync cycle on a new Desktop.
+  // Its pull is account-wide and needs the same readers as ordinary sync.
+  protected async declareHistoryReaders(accountId: string, deviceId: string) {
+    const { scope, context } = await this.scope(accountId, deviceId)
+    await this.auth.authorized(t => syncApi.registerDevice(t, deviceId))
+    this.assertCurrent(context)
+    await this.auth.authorized(t => this.api.noteReaderCapabilities(t, deviceId, NOTE_READER_SUPPORT))
+    this.assertCurrent(context)
+    await this.auth.authorized(t => this.api.mapReaderCapabilities(t, deviceId, MAP_READER_SUPPORT))
+    this.assertCurrent(context)
+    await this.auth.authorized(t => this.api.documentReaderCapabilities(t, deviceId, DOCUMENT_READER_SUPPORT))
+    this.assertCurrent(context)
+    await this.advertiseDocumentDelta(accountId, deviceId)
+    this.assertCurrent(context)
+    await this.auth.authorized(t => this.api.progressReaderCapabilities(t, deviceId, PROGRESS_READER_SUPPORT))
+    this.assertCurrent(context)
+    return scope
+  }
+
+  protected async advertiseDocumentDelta(accountId: string, deviceId: string) {
+    const { context } = await this.scope(accountId, deviceId)
+    if (!await this.advertiseCompression(accountId, deviceId) || !this.api.documentDeltaReader) return
+    try {
+      await this.auth.authorized(t => this.api.documentDeltaReader(t, deviceId))
+    } catch (error) {
+      // A server without this capability can continue using v1.
+      if (error instanceof StaleAuthContextError) throw error
+    }
+    this.assertCurrent(context)
+  }
+
+  protected async materialAdmission(accountId: string, deviceId: string, delta: boolean) {
+    const denied = { compression_id1: false, document_delta_v1: false }
+    const { context } = await this.scope(accountId, deviceId)
+    if (!await this.advertiseCompression(accountId, deviceId)) return denied
+    try {
+      if (delta && this.api.materialWriter) {
+        const gate = await this.auth.authorized(t => this.api.materialWriter(t, deviceId, false, true))
         this.assertCurrent(context)
-        return gate.value.ready===true && gate.value.missing_devices===0
-      } catch(error) {
-        // Capability unavailable/unknown is never authorization for ID1.
-        // Authentication epoch changes remain hard failures.
-        if (error instanceof StaleAuthContextError) throw error
-        this.assertCurrent(context)
-        return false
+        return gate.value
       }
-    })
+      if (!this.api.compressionWriter) return denied
+      const { value } = await this.auth.authorized(t => this.api.compressionWriter(t, deviceId))
+      this.assertCurrent(context)
+      return { compression_id1: value.ready === true && value.missing_devices === 0, document_delta_v1: false }
+    } catch (error) {
+      if (error instanceof StaleAuthContextError) throw error
+      this.assertCurrent(context)
+      return denied
+    }
+  }
+
+  protected async compressionFrame(accountId: string, deviceId: string, canonical: Uint8Array): Promise<Uint8Array> {
+    return selectWriterFrame(canonical, async () => (await this.materialAdmission(accountId, deviceId, false)).compression_id1)
   }
 
   /** Separate explicit preparation of the frozen mode-2 prerequisite. */
@@ -150,8 +189,8 @@ export class ProjectMetadataMigrationRuntime {
     if (!descriptor?.bootstrap_id || descriptor.state !== 'active') throw new TypeError('metadata_import_lineage')
     if (!Number.isSafeInteger(this.importPageSize) || this.importPageSize < 1 || this.importPageSize > 200) throw new TypeError('metadata_import_page_limit')
     const bootstrapId = descriptor.bootstrap_id
-    await this.advertiseCompression(accountId,deviceId)
-    const { scope } = await this.scope(accountId, deviceId)
+    const scope = await this.declareHistoryReaders(accountId, deviceId)
+    this.assertCurrent(context)
     let progress = await this.native.readImport(scope, projectId, bootstrapId)
     this.assertCurrent(context)
     if (progress.state === 'blocked') throw new TypeError(progress.blocker ?? 'metadata_import_blocked')

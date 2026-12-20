@@ -29,6 +29,7 @@ import { canRenameFolder, rebaseMaterial, rebaseProject, rebaseStage } from './w
 import { sealWebOrder, sealWebStage } from './webStructure'
 import type { StageEdit } from './stageAuthor'
 import { sealWebMaterial, type MaterialEdit } from './materialAuthor'
+import { declareWebMaterialFormats, webMaterialAdmission } from './materialAdmission'
 import type { BrowserProjectGame } from './gameApply'
 import type { AccountGameBase } from '@/cloud/gameCodec'
 import type { OnlineProjectGame } from './onlineProgress'
@@ -36,7 +37,7 @@ import { presentProgress, type BrowserProgressView, type ProgressSettings } from
 import type { BrowserProjectMap } from './mapApply'
 import type { PortableDocument } from '@/cloud/documentCodec'
 import { readReplayStages, type ReplayStageView } from './replayStageView'
-import { UnconfirmedNoteEcho, replaySame } from './replayRecords'
+import { REPLAY_LIMITS, UnconfirmedNoteEcho, replaySame } from './replayRecords'
 import type { ReplayMetadataResult, ReplayStructuralResult, ReplayInitialNoteResult, ReplayOrderedContentResult } from './replayMetadata'
 import type { ReplaySourceSeedResult } from './replaySourceSeed'
 import { accountCryptoApi, type AccountCryptoTransport, type AccountCryptoProvisioningTransport } from '@/api/accountCrypto'
@@ -116,6 +117,7 @@ export class BrowserCloudAccountSession {
   private controller: AbortController | null = null
   private opening: Promise<void> | null = null
   private generation = 0
+  private formatDeclarationGeneration?: number
   private everUnlocked = false
   private disposed = false
   private legalStatus: LegalDocumentStatus | null = null
@@ -261,7 +263,7 @@ export class BrowserCloudAccountSession {
       current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context),
     }, async storage => {
       await storage.importRecoveryProject(projectId, this.auth, bindings, keys, 'recovery')
-      for (let i = 0; i <= ONLINE_EVENT_LIMIT; i++) {
+      for (let i = 0; i <= REPLAY_LIMITS.events; i++) {
         const result = await storage.recoverV10(this.auth, bindings, keys, 'recovery')
         if (result.blocker && result.blocker.kind !== 'budget_exhausted') {
           const blocked = (await storage.read()).rows.find(row => row.server_sequence === result.blocker!.sequence)
@@ -269,7 +271,7 @@ export class BrowserCloudAccountSession {
           throw new BrowserCloudReadError('unsupported_history')
         }
         if (!result.more) break
-        if (i === ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
+        if (i === REPLAY_LIMITS.events) throw new BrowserCloudReadError('history_limit')
       }
       const snapshot = await storage.read()
       if (!snapshot.manifest || snapshot.manifest.applied_cursor !== snapshot.manifest.receive_cursor)
@@ -872,11 +874,19 @@ export class BrowserCloudAccountSession {
   async materialCapabilities(signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
     const check = () => operation.request(token => encryptedSyncV3Api.materialCapabilities(token, operation.signal))
-    const gate = await check()
-    if (!gate.stage || (gate.document && gate.map)) return gate
+    let gate = await check()
+    if (!gate.stage) return gate
     try {
-      await declareMaterialReaders(operation.scope, operation.request)
-      return await check()
+      if (!gate.document || !gate.map) {
+        await declareMaterialReaders(operation.scope, operation.request)
+        gate = await check()
+      }
+      if (gate.document && this.formatDeclarationGeneration !== this.generation) {
+        await declareWebMaterialFormats(operation.scope.deviceId, operation.request, operation.signal)
+        operation.check()
+        this.formatDeclarationGeneration = this.generation
+      }
+      return gate
     } catch (error) {
       operation.check()
       if (error instanceof ApiError && error.code === 'sync_device_not_registered') return gate
@@ -1024,6 +1034,7 @@ export class BrowserCloudAccountSession {
       || edits.some(edit => !capabilities[edit.kind])) throw new BrowserCloudReadError('server_changed')
     let missingReceipt: ApiError | undefined
     const batch: Awaited<ReturnType<typeof sealWebMaterial>>[] = []
+    const admit = webMaterialAdmission(operation.scope.deviceId, operation.request, operation.signal)
     const noteIds = new Set(edits.flatMap(edit => edit.kind === 'note' ? [edit.noteId] : []))
     try {
       for (const edit of edits) {
@@ -1037,7 +1048,7 @@ export class BrowserCloudAccountSession {
             noteIds.add(id)
           }
         }
-        batch.push(await operation.lease.use(amk => sealWebMaterial(operation.scope, current, edit, amk)))
+        batch.push(await operation.lease.use(amk => sealWebMaterial(operation.scope, current, edit, amk, admit)))
       }
       const pin = { cursor, epoch: current.planHead.epoch,
         parentId: batch.length === 1 ? batch[0]!.parentId : null,

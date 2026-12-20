@@ -98,7 +98,7 @@ BEGIN
                                   FROM unnest(tables) t) || ' IN ACCESS EXCLUSIVE MODE NOWAIT';
     END IF;
     SELECT version_num INTO STRICT revision FROM public.alembic_version;
-    IF revision NOT IN ('work_positions','storage_quota')
+    IF revision NOT IN ('work_positions','storage_quota','document_delta')
        OR ARRAY(SELECT relname::text FROM pg_class WHERE relnamespace='public'::regnamespace
                 AND relkind NOT IN ('i','S') ORDER BY 1) <> tables
        OR ARRAY(SELECT relname::text FROM pg_class WHERE relnamespace='public'::regnamespace

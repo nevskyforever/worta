@@ -189,6 +189,8 @@ it.each(['upload', 'reference'])('distinguishes quota rejection of the project f
   const f = await setup()
   const session = await createSession(f)
   vi.mocked(encryptedSyncV3Api.materialCapabilities).mockResolvedValue({stage: true, document: true, note: true, map: true})
+  vi.spyOn(encryptedSyncV3Api, 'compressionReaderCapabilities').mockResolvedValue(undefined)
+  vi.spyOn(encryptedSyncV3Api, 'documentDeltaReader').mockResolvedValue(undefined)
   vi.spyOn(encryptedSyncV3Api, 'webProgressWriteReady').mockResolvedValue(true)
   const registry: CloudProjectBootstrapListResponse = {current_cursor: 0, projects: []}
   vi.spyOn(cloudProjectsApi, 'listBootstraps').mockImplementation(async () => structuredClone(registry))

@@ -287,7 +287,7 @@ def test_storage_upgrade_and_safe_downgrade(cloud_client):
         with pytest.raises(RuntimeError, match='lose custom storage quotas'):
             command.downgrade(config, 'work_positions')
         with engine.begin() as db:
-            assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'storage_quota'
+            assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'document_delta'
             assert db.scalar(text(f'SELECT {field} FROM {table}')) == 0
             db.execute(text(f'UPDATE {table} SET {field}=DEFAULT'))
     command.downgrade(config, 'work_positions')

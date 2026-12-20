@@ -849,33 +849,41 @@ fn parent_revision(db: &Connection, a: &str, e: &codec::Event) -> Result<i64> {
     }
     Ok(max)
 }
-fn covered(db: &Connection, a: &str, descendant: &str, ancestor: &str) -> Result<bool> {
-    let mut pending = vec![descendant.to_string()];
-    let mut seen = HashSet::new();
-    while let Some(id) = pending.pop() {
-        if id == ancestor {
-            return Ok(true);
-        }
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        if seen.len() > 4096 {
-            return fail("map_causal_proof_limit");
-        }
-        let raw: Option<String> = db
-            .query_row(
-                "SELECT parents_json FROM cloud_map_events WHERE account_id=?1 AND event_id=?2",
-                params![a, id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(raw) = raw {
-            let parents: Vec<String> =
-                serde_json::from_str(&raw).map_err(|_| Error::Code("map_parent_invalid".into()))?;
-            pending.extend(parents)
-        }
+// parent_revision admits only previously applied or conflict-preserved
+// parents. Therefore an existing tip can be covered only by a direct edge:
+// an intermediate descendant would already have removed it from the tips.
+// Parent lists are sorted and bounded by the codec. Never traverse a whole
+// branch (including unrelated edits) to advance the current frontier.
+fn advance_tips(
+    db: &Connection,
+    a: &str,
+    h: &codec::Header,
+    mut tips: Vec<String>,
+) -> Result<Vec<String>> {
+    let raw: String = db.query_row(
+        "SELECT parents_json FROM cloud_map_events
+         WHERE account_id=?1 AND event_id=?2 AND project_id=?3 AND entity_id=?4
+           AND stage_id IS ?5 AND revision=?6",
+        params![
+            a,
+            h.event_id,
+            h.project_id,
+            h.entity_id,
+            h.stage_id,
+            h.revision
+        ],
+        |r| r.get(0),
+    )?;
+    let stored: Vec<String> =
+        serde_json::from_str(&raw).map_err(|_| Error::Code("map_parent_invalid".into()))?;
+    if stored != h.parents {
+        return fail("map_parent_invalid");
     }
-    Ok(false)
+    tips.retain(|tip| h.parents.binary_search(tip).is_err());
+    tips.push(h.event_id.clone());
+    tips.sort();
+    tips.dedup();
+    Ok(tips)
 }
 struct ApplyPlan {
     event: codec::Event,
@@ -930,7 +938,7 @@ pub(crate) fn apply(
   }
   let conflict=old!=h.parents || (!own&&!unchanged&&!decision_matches) || (decision.is_some()&&!decision_matches);
   if !unchanged && (!own||conflict) {tx.execute("INSERT OR IGNORE INTO cloud_map_local_candidates VALUES(?1,?2,?3,?4,?5)",params![a,h.event_id,h.project_id,h.entity_id,src.to_string()])?;}
-  let mut new_tips=Vec::new();for tip in old{if !covered(tx,a,&h.event_id,&tip)?{new_tips.push(tip)}}new_tips.push(h.event_id.clone());new_tips.sort();new_tips.dedup();
+  let new_tips=advance_tips(tx,a,h,old)?;
   let plan=if conflict || own&&decision.is_none()&&local.as_ref().is_ok_and(|local|local!=&e.map){None}else{match projection(tx,&h.project_id,h.stage_id.as_deref(),&e.map,&h.updated_at){Ok(p)=>Some(p),Err(blocker)=>{tx.execute("UPDATE cloud_map_events SET state='waiting',blocker=?1 WHERE account_id=?2 AND event_id=?3",params![blocker.to_string(),a,h.event_id])?;tx.execute("UPDATE cloud_sync_inbox SET state='orphan',error_code=?1 WHERE account_id=?2 AND event_id=?3",params![blocker.to_string(),a,h.event_id])?;return Ok((vec![],None))}}};
   let auth=plan.as_ref().map(|plan|sqlite::OwnedRemoteApplyAuthorization{event_id:h.event_id.clone(),account_id:a.clone(),project_id:h.project_id.clone(),entity_id:h.entity_id.clone(),operation:"upsert".into(),payload_json:Some(plan.encoded.clone()),prior_payload_json:Some(src.to_string())}).into_iter().collect();
   Ok((auth,Some(ApplyPlan{event:e.clone(),seq,nonce:nonce.to_vec(),ciphertext:ciphertext.to_vec(),outcome:if conflict{"conflict_preserved"}else{"applied"}.into(),projection:plan,new_tips,own})))
@@ -1835,6 +1843,67 @@ mod tests {
             )
             .unwrap();
         assert_eq!(parse(&saved).unwrap(), local);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn map_history_keeps_offline_branch_across_4096_versions() {
+        fn child(parent: &codec::Event) -> codec::Event {
+            let mut event = parent.clone();
+            let h = &mut event.header;
+            h.event_id = metadata::new_event_id().unwrap();
+            h.parents = vec![parent.header.event_id.clone()];
+            h.operation = "update".into();
+            h.revision += 1;
+            h.generation = h.revision;
+            event
+        }
+        let (mut db, path) = seed(false);
+        let mut last = fixture();
+        let mut delayed = child(&last);
+        delayed.map["data"]["nodeData"]["topic"] = json!("Offline");
+        let tx = db.transaction().unwrap();
+        for seq in 2..=4098 {
+            store(
+                &tx,
+                A,
+                &last,
+                &codec::encode(&last).unwrap(),
+                "applied",
+                Some(seq),
+            )
+            .unwrap();
+            if seq < 4098 {
+                last = child(&last);
+            }
+        }
+        tx.execute(
+            "INSERT INTO cloud_map_tips VALUES(?1,'P1','project-map',?2)",
+            params![A, last.header.event_id],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        let active = child(&last);
+        let continued = child(&active);
+        assert_eq!(receive(&path, &active, 4099), "applied");
+        assert_eq!(receive(&path, &delayed, 4100), "conflict_preserved");
+        assert_eq!(receive(&path, &continued, 4101), "conflict_preserved");
+        let db = sqlite::open_database(&path).unwrap();
+        let mut altered = continued.header.clone();
+        altered.parents = vec![delayed.header.event_id.clone()];
+        let mut heads = vec![continued.header.event_id, delayed.header.event_id];
+        heads.sort();
+        assert_eq!(tips(&db, A, "P1", "project-map").unwrap(), heads);
+        assert_eq!(current(&db, "P1", None, NOW).unwrap(), active.map);
+        assert!(ack_proven(&db, A, 4101).unwrap());
+        assert_eq!(
+            advance_tips(&db, A, &altered, heads)
+                .unwrap_err()
+                .to_string(),
+            "map_parent_invalid"
+        );
         drop(db);
         std::fs::remove_file(path).unwrap();
     }

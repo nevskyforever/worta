@@ -2,7 +2,9 @@ import { cachedTransport, clearReadCache } from './verifiedReadCache'
 import { readCatalog, type WebCatalog } from './webCatalog'
 import type { CatalogEvent } from '@/cloud/accountCatalogCodec'
 import type { GameNotification } from '@/types/game'
-import { REPLAY_LIMITS } from './replayRecords'
+import { REPLAY_LIMITS, prepareReplayPage, replaySame, type ReplayAnchor } from './replayRecords'
+import { MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES } from '@/api/encryptedSync'
+import type { BrowserOutboxRecord, BrowserSyncScope, BrowserUploadReceipt } from './syncDurability'
 import { appendOnlineGame, type OnlineGame } from './onlineGame'
 import { recoveredGlobalStreak } from './streakView'
 import { OnlineGameHistory } from './onlineGameHistory'
@@ -37,7 +39,69 @@ export class FolderRevisionConflict extends BrowserCloudReadError {
   get snapshot() { return this.#snapshot }
 }
 
-export const ONLINE_EVENT_LIMIT = REPLAY_LIMITS.events
+// V3 server_sequence is a safe wire integer. The separate, durable replay
+// inventory has a size limit, but online reads never copy pages into it.
+export const ONLINE_EVENT_LIMIT = Number.MAX_SAFE_INTEGER
+const ONLINE_PAGE_SIZE = 100
+const MAX_RETAINED_CHARS = 64 * 1024 * 1024
+
+// Bound the serialized working set, including decoded data (a compressed
+// object may be tiny). Replaced material snapshots no longer count. This
+// estimate is in UTF-16 code units, not a limit on historical wire bytes.
+class HistoryBudget {
+  private readonly heads = new Map<string, number>()
+  private retained = 0
+
+  keep(value: unknown, owner?: string) {
+    const size = JSON.stringify(value).length
+    if (owner !== undefined) {
+      this.retained -= this.heads.get(owner) ?? 0
+      this.heads.set(owner, size)
+    }
+    this.retained += size
+    if (this.retained > MAX_RETAINED_CHARS) fail('history_limit')
+  }
+}
+
+// Only used when a native account would otherwise need the bounded legacy
+// importer. Never replace local edits, authorize a writer or advance its ACK.
+async function checkNativeReplay(scope: BrowserSyncScope, signal: AbortSignal, current: () => boolean,
+  anchor: ReplayAnchor, ids: ReadonlyMap<string, number>, load: (cursor: number, limit: number) => Promise<string>) {
+  try {
+    const { openBrowserReplayStorage, REPLAY_DATABASE_NAME } = await import('./replayStorage')
+    if (globalThis.indexedDB?.databases && !(await indexedDB.databases()).some(db => db.name === REPLAY_DATABASE_NAME)) return
+    const storage = await openBrowserReplayStorage(scope, signal, current)
+    try {
+      const previous = await storage.read()
+      const { manifest, rows, author, noteHistory } = previous
+      if (manifest && (!replaySame(manifest.anchor.transport, anchor.transport)
+        || manifest.anchor.registry.current_cursor > anchor.registry.current_cursor
+        || !replaySame(manifest.anchor.registry.projects, anchor.registry.projects))) fail('server_changed')
+      if (rows.some(row => ids.get(row.event_id) !== row.server_sequence)
+        || author?.intents.length || noteHistory?.some(record => record.record_kind === 'group')
+        || (author?.out as BrowserOutboxRecord[] | undefined)?.some(row => row.state !== 'accepted' || !ids.has(row.event_id))
+        || (author?.receipts as BrowserUploadReceipt[] | undefined)?.some(row => ids.get(row.event_id) !== row.server_sequence))
+        fail('unsupported_history')
+      // Check the whole retained prefix under the legacy writer lease, just
+      // as recovery does. This comparison is bounded by the old inventory.
+      let offset = 0
+      while (manifest && offset < manifest.receive_cursor) {
+        const limit = Math.min(REPLAY_LIMITS.page, manifest.receive_cursor - offset)
+        const { page } = prepareReplayPage(await load(offset, limit), offset, scope, anchor)
+        if (!page.items.length || page.next_cursor > manifest.receive_cursor) fail('history_incomplete')
+        for (const [index, item] of page.items.entries()) {
+          const prior = rows[offset + index]
+          if (!prior || !replaySame(JSON.parse(prior.wire_item), item)) fail('server_changed')
+        }
+        offset = page.next_cursor
+      }
+      if (!replaySame(await storage.read(), previous)) fail('server_changed')
+    } finally { await storage.close() }
+  } catch (error) {
+    if (error instanceof BrowserCloudReadError || error instanceof ApiError) throw error
+    fail('unsupported_history')
+  }
+}
 export interface BrowserCloudProjectRead {
   readonly resourceDates?: ReturnType<typeof resourceDates>
   readonly createdAt?: string
@@ -150,8 +214,6 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       if (!batch.some(id => bindings.get(id)?.state === 'active')) fail('project_not_authorized')
     } else if (projectId !== null) select(projectId)
     else if (registry.projects.length || !input.delivery) fail('project_not_authorized')
-    // Bound memory and full-account history work before fetching ciphertext.
-    if (registry.current_cursor > ONLINE_EVENT_LIMIT) fail('history_limit')
     const desktopNotes = new Map<string, { count: number; last: number }>()
     const initialSequenceMatches = (id: string) => {
       const row = bindings.get(id)
@@ -175,25 +237,35 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     const accountEvents: {event: AccountGameEvent; descriptor: AccountDescriptor}[] = []
     const tips = new Map<string, Set<string>>()
     const histories = new Map<string, ProjectMetadataEvent[]>()
-    const ids = new Set<string>()
-    let cursor = 0, bytes = 0
+    const ids = new Map<string, number>()
+    const budget = new HistoryBudget()
+    // Reserve room for a full next upload before routing native saves to
+    // the legacy inventory. Its rows include base64 and escaped descriptors.
+    let legacyBytes = REPLAY_LIMITS.controlReserveBytes + Math.ceil(MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES * 4 / 3)
+    const encoder = new TextEncoder()
+    let cursor = 0
+    const recovery = (offset: number, limit: number) => request(token => encryptedSyncV3Api.recoveryRaw(
+      token, offset, limit, registry.current_cursor, mode.cutover_epoch, signal))
     await lease.use(async amk => {
       let more = true
       while (more) {
-        const fetchPage = () => request(token => encryptedSyncV3Api.recoveryRaw(token, cursor, 100,
-          registry.current_cursor, mode.cutover_epoch, signal))
+        check()
+        const fetchPage = () => recovery(cursor, ONLINE_PAGE_SIZE)
         const page = input.delivery === 'recovery'
           ? parseV3Pull(JSON.parse(await (input.cacheTransport
-            ? cachedTransport(amk, ['history', context.userId, mode.cutover_epoch, registry.current_cursor, cursor, 100], signal, fetchPage)
-            : fetchPage())), cursor, 100)
-          : await request(token => encryptedSyncV3Api.pull(token, deviceId, cursor, 100, signal))
-        check()
+            ? cachedTransport(amk, ['history', context.userId, mode.cutover_epoch, registry.current_cursor, cursor, ONLINE_PAGE_SIZE], signal, fetchPage)
+            : fetchPage())), cursor, ONLINE_PAGE_SIZE)
+          : await request(token => encryptedSyncV3Api.pull(token, deviceId, cursor, ONLINE_PAGE_SIZE, signal))
         try {
+          check()
+          if (page.has_more && !page.items.length) fail('history_incomplete')
           for (const item of page.items) {
             if (item.event.server_sequence !== cursor + 1 || ids.has(item.event.event_id)) fail('history_gap_or_duplicate')
             if (item.event.server_sequence > registry.current_cursor) fail('server_changed')
-            bytes += item.object.ciphertext.length
-            if (bytes > REPLAY_LIMITS.ciphertextBytes) fail('history_limit')
+            ids.set(item.event.event_id, item.event.server_sequence)
+            budget.keep(item.event.event_id)
+            if (legacyBytes <= REPLAY_LIMITS.inventoryBytes)
+              legacyBytes += Math.ceil(item.object.ciphertext.length * 4 / 3) + 2 * JSON.stringify(item.event).length + 512
             // Fail the account read before selecting any project's projection.
             if (isAccountItem(item)) {
               const d = item.event
@@ -201,9 +273,9 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               const event = await openBrowserCanonicalObject(amk, { accountId: context.userId, projectId: null,
                 entityId: d.entity_id, entityType: d.entity_type, eventId: d.event_id }, item.object) as AccountGameEvent | CatalogEvent
               check()
+              budget.keep([event, d])
               if (d.entity_type === 'account_game') accountEvents.push({event: event as AccountGameEvent, descriptor: d})
               else catalogEvents.push({event: event as CatalogEvent, descriptor: d})
-              ids.add(d.event_id)
               cursor = d.server_sequence
               continue
             }
@@ -223,9 +295,10 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               const view = materials.get(e.project_id) ?? emptyMaterials()
               await appendInitialDesktopNote(amk, view, context.userId, e, item.object)
               check()
+              budget.keep([view.notes.at(-1), e])
               desktopNotes.set(e.project_id, { count, last: e.server_sequence })
               materials.set(e.project_id, view)
-              ids.add(e.event_id); cursor = e.server_sequence
+              cursor = e.server_sequence
               continue
             }
             if (e.entity_type !== 'project_metadata') {
@@ -238,6 +311,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               if (e.entity_type === 'project_game' || e.entity_type === 'progress') {
                 const event = await openBrowserCanonicalObject(amk, {accountId: context.userId, projectId: e.project_id,
                   entityId: e.entity_id, entityType: e.entity_type, eventId: e.event_id}, item.object) as ProjectGameEvent | ProgressEvent
+                budget.keep([event, e])
                 activityEvents.push(activity.prepare(event, e, metadata, structures.get(e.project_id)))
                 if ('entries' in event && (event.header.operation === 'append'
                   || event.header.operation === 'genesis' && event.entries.length === 1 && Number(event.base_total) === 0)) {
@@ -248,21 +322,37 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
                 if (e.entity_type === 'stage' && !metadata.metadata.stages_enabled) fail('unsupported_history_family')
                 const structure = structures.get(e.project_id) ?? { stages: [], order: null }
                 await appendWebStage(amk, structure, metadata.header, e, item.object)
+                budget.keep(e.entity_type === 'stage_order' ? structure.order
+                  : structure.stages.find(stage => stage.header.entity_id === e.entity_id),
+                  JSON.stringify([e.project_id, e.entity_type, e.entity_id]))
                 structures.set(e.project_id, structure)
               } else {
                 if (!['document', 'map', 'note'].includes(e.entity_type)) fail('unsupported_history_family')
                 const view = materials.get(e.project_id) ?? emptyMaterials()
                 await appendWebMaterial(amk, view, metadata.header, structures.get(e.project_id), e, item.object,
                   noteHistories?.get(e.project_id))
+                const tips = noteHistories?.get(e.project_id)?.notes.get(e.entity_id)?.tips
+                const live = e.entity_type === 'document' ? view.documents.find(doc => doc.id === e.entity_id)
+                  : e.entity_type === 'map' ? view.maps.find(map => map.event_id === e.event_id)
+                    : tips?.get(e.event_id)
+                // A legacy ledger retains the full encrypted projection in
+                // addition to the wire. Tiny deltas can restore large books.
+                if (legacyBytes <= REPLAY_LIMITS.inventoryBytes && live && e.entity_type !== 'note') {
+                  legacyBytes += Math.ceil(encoder.encode(JSON.stringify(live)).length * 4 / 3)
+                }
+                // Charge unresolved note branches independently until the scan finishes.
+                budget.keep([live, e], e.entity_type === 'note' && tips && tips.size > 1
+                  ? undefined : JSON.stringify([e.project_id, e.entity_type, e.entity_id]))
                 materials.set(e.project_id, view)
               }
               check()
-              ids.add(e.event_id); cursor = e.server_sequence
+              cursor = e.server_sequence
               continue
             }
             const event = await openBrowserCanonicalObject(amk, { accountId: context.userId,
               projectId: e.project_id, entityId: e.entity_id, entityType: e.entity_type, eventId: e.event_id }, item.object) as ProjectMetadataEvent
             check()
+            budget.keep(event)
             const h = event.header
             if (h.bootstrap_id !== binding.bootstrap_id || h.device_id !== e.device_id || h.revision !== e.revision
               || h.updated_at !== canonicalizeSyncTimestamp(e.updated_at)
@@ -282,7 +372,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               noteHistories.set(e.project_id, proof)
             }
             if (!firstSequences.has(e.project_id)) firstSequences.set(e.project_id, e.server_sequence)
-            ids.add(e.event_id); cursor = e.server_sequence
+            cursor = e.server_sequence
           }
           if (page.next_cursor !== cursor || page.has_more && cursor >= registry.current_cursor) fail('server_changed')
           more = page.has_more
@@ -375,6 +465,17 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       const restored = recoveredGlobalStreak(game, accountEvents)
       if (restored) game.displayStreak = restored
     }
+    // A native-only account normally goes through the legacy owner. Switch
+    // before its next write could exceed that inventory; no prefix is imported
+    // or discarded. The checks below still gate each online projection.
+    const streamNative = input.delivery === 'recovery' && !notificationOnly && registry.projects.length > 0
+      && registry.projects.every(row => row.initial_event_count === 0)
+      && (cursor + REPLAY_LIMITS.page > REPLAY_LIMITS.events || legacyBytes > REPLAY_LIMITS.inventoryBytes)
+    if (streamNative) {
+      check()
+      await checkNativeReplay({ accountId: lease.localAccountId, canonicalUserId: context.userId, deviceId },
+        signal, () => current() && auth.isCurrent(context) && lease.isCurrent(), { registry, transport: mode }, ids, recovery)
+    }
     const { mode: afterMode, registry: final } = await readSyncState(request, signal)
     const after = validated(final)
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
@@ -409,15 +510,15 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     // single-origin native importer cannot consume it (including self echoes).
     // Only use the online projection for authenticated, unbranched updates.
     // This never applies a native receipt, declares a reader or advances ACK.
-    const multiDevice = linearAccount && registry.projects.some(row => histories.get(row.project_id)!.some(
-      event => event.header.device_id !== row.origin_device_id))
-      && [...histories.values()].every(chain => chain.every(({header}, index) => {
+    const orderedUpdates = linearAccount && [...histories.values()].every(chain => chain.every(({header}, index) => {
         if (!index) return true
         const prior = chain[index - 1]!.header
         return header.operation === 'update' && header.parent_event_ids.length === 1
           && header.parent_event_ids[0] === prior.event_id && header.revision === prior.revision + 1
           && header.generation === prior.generation + 1
       }))
+    const multiDevice = orderedUpdates && registry.projects.some(row => histories.get(row.project_id)!.some(
+      event => event.header.device_id !== row.origin_device_id))
     const canPreview = linearAccount || registry.projects.every(row => linear(row.project_id) || (
       row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
       && !histories.has(row.project_id)))
@@ -443,6 +544,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       const activityView = projectGames.get(projectId) ?? { progressHeads: [], progress: [], games: [] }
       const native = selected.initial_event_count === 0 || desktopNotes.has(projectId)
       const preview = input.delivery === 'recovery' && (hasWeb || multiDevice || (linearAccount && desktopNotes.size > 0)
+        || (streamNative && orderedUpdates && !nativeCalendar)
         || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId) && canPreview
       const structure = structures.get(projectId)
       const contents = materials.get(projectId)
@@ -493,6 +595,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       // Keep the Web reader's public errors unchanged and drop HTTP details.
       if (notificationOnly) throw new ApiError(error.status, error.code, '')
       if (error.status === 0 && error.code === 'network_error') fail('connection_failed')
+      if (error.code === 'document_delta_reader_required') fail('document_reader_required')
       const gates = ['sync_device_not_registered', 'sync_transport_mode_incompatible', 'compression_reader_required',
         'content_note_reader_required', 'map_reader_required', 'document_reader_required', 'progress_reader_required']
       fail(gates.includes(error.code) ? error.code : error.status === 401 || error.status === 403 ? 'authorization_required' : 'server_rejected')

@@ -3136,8 +3136,8 @@ mod tests {
             35
         );
         db.execute(
-            "UPDATE cloud_sync_metadata_imports SET event_count=3200 WHERE account_id=?1",
-            [ACCOUNT],
+            "UPDATE cloud_sync_metadata_imports SET payload_bytes=?2 WHERE account_id=?1",
+            params![ACCOUNT, IMPORT_HISTORY_BYTES],
         )
         .unwrap();
         let blocked =
@@ -3158,6 +3158,118 @@ mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+
+    #[test]
+    fn project_metadata_import_resumes_old_counter_block_and_crosses_4096() {
+        let (mut db, path) = database();
+        let id = |seq: i64| format!("123e4567-e89b-42d3-a456-{seq:012}");
+        let page = |from: i64, to: i64| MetadataImportPage {
+            expected_cursor: from,
+            next_cursor: to,
+            has_more: to < 4097,
+            page_events: (to - from) as usize,
+            page_identity: format!("{to:064x}"),
+            events: (from + 1..=to)
+                .map(|seq| MetadataImportEvent {
+                    server_sequence: seq,
+                    plaintext: if seq == 1 {
+                        event(&id(seq), DEVICE, "First")
+                    } else {
+                        causal_event(
+                            &id(seq),
+                            DEVICE,
+                            &format!("Version {seq}"),
+                            "update",
+                            &[id(seq - 1)],
+                            seq,
+                            seq,
+                        )
+                    },
+                })
+                .collect(),
+        };
+        for from in (0..3200).step_by(200) {
+            let progress = commit_metadata_import_page(
+                &mut db,
+                ACCOUNT,
+                USER,
+                "project",
+                BOOT,
+                &page(from, from + 200),
+            )
+            .unwrap();
+            assert_eq!(progress.event_count, from + 200);
+        }
+        // A pre-upgrade client rejected the next page without advancing its
+        // cursor or recording any of that page's events.
+        db.execute("UPDATE cloud_sync_metadata_imports SET state='blocked',blocker='metadata_import_resource_limit' WHERE account_id=?1",
+            [ACCOUNT]).unwrap();
+        drop(db);
+        let mut db = sqlite::open_database(&path).unwrap();
+        let prior = read_metadata_import(&mut db, ACCOUNT, "project", BOOT).unwrap();
+        assert_eq!(prior.cursor, 3200);
+        assert_eq!(prior.state, "running");
+        assert!(prior.head.is_none() && prior.blocker.is_none());
+        let mut broken = page(3200, 3400);
+        broken.events[1].plaintext =
+            causal_event(&id(3202), DEVICE, "Bad", "update", &[id(5000)], 3202, 3202);
+        assert!(
+            commit_metadata_import_page(&mut db, ACCOUNT, USER, "project", BOOT, &broken).is_err()
+        );
+        let prior = read_metadata_import(&mut db, ACCOUNT, "project", BOOT).unwrap();
+        assert_eq!((prior.cursor, prior.event_count), (3200, 3200));
+        assert_eq!(prior.tips, vec![id(3200)]);
+        db.execute("UPDATE cloud_sync_metadata_imports SET payload_bytes=payload_bytes+1 WHERE account_id=?1", [ACCOUNT]).unwrap();
+        assert!(read_metadata_import(&mut db, ACCOUNT, "project", BOOT).is_err());
+        db.execute("UPDATE cloud_sync_metadata_imports SET payload_bytes=payload_bytes-1 WHERE account_id=?1", [ACCOUNT]).unwrap();
+        for from in (3200..4096).step_by(200) {
+            let to = (from + 200).min(4096);
+            let progress = commit_metadata_import_page(
+                &mut db,
+                ACCOUNT,
+                USER,
+                "project",
+                BOOT,
+                &page(from, to),
+            )
+            .unwrap();
+            assert_eq!((progress.cursor, progress.event_count), (to, to));
+            assert!(progress.head.is_none() && progress.blocker.is_none());
+        }
+        // Opening this unchanged database in a previous client can repeat
+        // its old count refusal after the field has already saturated.
+        db.execute("UPDATE cloud_sync_metadata_imports SET state='blocked',blocker='metadata_import_resource_limit' WHERE account_id=?1 AND event_count=3200",
+            [ACCOUNT]).unwrap();
+        drop(db);
+        let mut db = sqlite::open_database(&path).unwrap();
+        let tail = page(4096, 4097);
+        for _ in 0..2 {
+            let complete =
+                commit_metadata_import_page(&mut db, ACCOUNT, USER, "project", BOOT, &tail)
+                    .unwrap();
+            assert_eq!(complete.state, "complete");
+            assert_eq!((complete.cursor, complete.event_count), (4097, 4097));
+            assert_eq!(complete.head, Some(id(4097)));
+            assert_eq!(complete.metadata.unwrap()["name"], "Version 4097");
+        }
+        assert_eq!(
+            db.query_row(
+                "SELECT COUNT(*) FROM cloud_sync_metadata_import_events",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            4097
+        );
+        let mut changed = tail;
+        changed.page_identity = "f".repeat(64);
+        assert!(
+            commit_metadata_import_page(&mut db, ACCOUNT, USER, "project", BOOT, &changed).is_err()
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn project_metadata_acceptance_all_fields_peer_apply_rollback_and_restart() {
         let (mut db, path) = database_with_contents(true);
@@ -3663,11 +3775,14 @@ fn invalidate_stale_decisions(
     Ok(())
 }
 
-// Keep the old 16*200 event budget, now independent of account-history page count.
-// The aggregate canonical payload budget equals the existing 16 MiB v3 batch budget.
+// Schema 027 caps the progress counter at 3200, not the immutable event
+// table. Keep that field readable by older clients. Once it saturates,
+// derive the exact i64 count from the retained rows, without a migration.
 const IMPORT_PAGE_EVENTS: usize = 200;
-const IMPORT_HISTORY_EVENTS: i64 = 3200;
+const IMPORT_COUNTER_MAX: i64 = 3200;
 const IMPORT_HISTORY_BYTES: i64 = 16 * 1024 * 1024;
+const IMPORT_BYTE_BLOCKER: &str = "metadata_import_byte_limit";
+const IMPORT_RESOURCE_BLOCKER: &str = "metadata_import_resource_limit";
 #[derive(Deserialize, Serialize)]
 pub(crate) struct MetadataImportEvent {
     pub server_sequence: i64,
@@ -3702,15 +3817,45 @@ pub(crate) fn read_metadata_import(
         return Err(MetadataError::Invalid);
     }
     connection.execute("INSERT INTO cloud_sync_metadata_imports(account_id,project_id,bootstrap_id) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",params![account,project,bootstrap])?;
-    let row:(String,i64,String,Option<String>,i64)=connection.query_row("SELECT bootstrap_id,cursor,state,blocker,event_count FROM cloud_sync_metadata_imports WHERE account_id=?1 AND project_id=?2",params![account,project],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
-    if row.0 != bootstrap {
+    let (stored_bootstrap,cursor,mut state,mut blocker,count,size):(String,i64,String,Option<String>,i64,i64)=connection.query_row("SELECT bootstrap_id,cursor,state,blocker,event_count,payload_bytes FROM cloud_sync_metadata_imports WHERE account_id=?1 AND project_id=?2",params![account,project],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
+    if stored_bootstrap != bootstrap {
         return Err(MetadataError::Scope);
+    }
+    // Older builds used one blocker for both budgets. Only the last page
+    // before counter saturation could have hit the count limit. Recheck
+    // its immutable prefix, then allow an authenticated page retry. Keep
+    // the stored blocker until that transaction actually succeeds.
+    let retry_counter = state == "blocked"
+        && blocker.as_deref() == Some(IMPORT_RESOURCE_BLOCKER)
+        && count > IMPORT_COUNTER_MAX - IMPORT_PAGE_EVENTS as i64
+        && size < IMPORT_HISTORY_BYTES;
+    let event_count = if count == IMPORT_COUNTER_MAX || retry_counter {
+        let (actual, bytes, last): (i64, i64, i64) = connection.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(length(canonical_payload)),0), COALESCE(MAX(server_sequence),0)
+             FROM cloud_sync_metadata_import_events WHERE account_id=?1 AND project_id=?2",
+            params![account, project],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        if actual.min(IMPORT_COUNTER_MAX) != count || bytes != size || last > cursor {
+            return Err(MetadataError::Invalid);
+        }
+        actual
+    } else {
+        count
+    };
+    if retry_counter {
+        state = "running".into();
+        blocker = None;
+    } else if blocker.as_deref() == Some(IMPORT_BYTE_BLOCKER) {
+        // Keep the existing public error while distinguishing future byte
+        // refusals from retryable legacy counter refusals on disk.
+        blocker = Some(IMPORT_RESOURCE_BLOCKER.into());
     }
     let mut query=connection.prepare("SELECT event_id FROM cloud_sync_metadata_import_tips WHERE account_id=?1 AND project_id=?2 ORDER BY event_id")?;
     let tips = query
         .query_map(params![account, project], |r| r.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
-    let head = if row.2 == "complete" && tips.len() == 1 {
+    let head = if state == "complete" && tips.len() == 1 {
         Some(tips[0].clone())
     } else {
         None
@@ -3727,10 +3872,10 @@ pub(crate) fn read_metadata_import(
         None
     };
     Ok(MetadataImportProgress {
-        cursor: row.1,
-        state: row.2,
-        blocker: row.3,
-        event_count: row.4,
+        cursor,
+        state,
+        blocker,
+        event_count,
         metadata,
         head,
         tips,
@@ -3756,9 +3901,9 @@ pub(crate) fn commit_metadata_import_page(
     {
         return Err(MetadataError::Invalid);
     }
-    read_metadata_import(connection, account, project, bootstrap)?;
+    let prior = read_metadata_import(connection, account, project, bootstrap)?;
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let (cursor,state,count,size):(i64,String,i64,i64)=tx.query_row("SELECT cursor,state,event_count,payload_bytes FROM cloud_sync_metadata_imports WHERE account_id=?1 AND project_id=?2",params![account,project],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+    let (cursor,state,count,size,blocker):(i64,String,i64,i64,Option<String>)=tx.query_row("SELECT cursor,state,event_count,payload_bytes,blocker FROM cloud_sync_metadata_imports WHERE account_id=?1 AND project_id=?2",params![account,project],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
     let previous:Option<(i64,String,bool)>=tx.query_row("SELECT next_cursor,page_identity,has_more FROM cloud_sync_metadata_import_pages WHERE account_id=?1 AND project_id=?2 AND expected_cursor=?3",params![account,project,page.expected_cursor],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
     if let Some((next, identity, more)) = previous {
         if next != page.next_cursor || identity != page.page_identity || more != page.has_more {
@@ -3767,14 +3912,17 @@ pub(crate) fn commit_metadata_import_page(
         tx.commit()?;
         return read_metadata_import(connection, account, project, bootstrap);
     }
-    if cursor != page.expected_cursor || state == "blocked" {
+    let retry_counter = prior.state == "running"
+        && prior.cursor == cursor
+        && prior.event_count.min(IMPORT_COUNTER_MAX) == count
+        && blocker.as_deref() == Some(IMPORT_RESOURCE_BLOCKER)
+        && (page.has_more || count + page.events.len() as i64 > IMPORT_COUNTER_MAX);
+    if cursor != page.expected_cursor || (state == "blocked" && !retry_counter) {
         return Err(MetadataError::Conflict);
     }
     let bytes: i64 = page.events.iter().map(|e| e.plaintext.len() as i64).sum();
-    if count + page.events.len() as i64 > IMPORT_HISTORY_EVENTS
-        || size + bytes > IMPORT_HISTORY_BYTES
-    {
-        tx.execute("UPDATE cloud_sync_metadata_imports SET state='blocked',blocker='metadata_import_resource_limit' WHERE account_id=?1 AND project_id=?2",params![account,project])?;
+    if bytes > IMPORT_HISTORY_BYTES - size {
+        tx.execute("UPDATE cloud_sync_metadata_imports SET state='blocked',blocker=?3 WHERE account_id=?1 AND project_id=?2",params![account,project,IMPORT_BYTE_BLOCKER])?;
         tx.commit()?;
         return read_metadata_import(connection, account, project, bootstrap);
     }
@@ -3848,7 +3996,7 @@ pub(crate) fn commit_metadata_import_page(
             ],
         )?;
     }
-    tx.execute("UPDATE cloud_sync_metadata_imports SET cursor=?3,state=?4,event_count=event_count+?5,payload_bytes=payload_bytes+?6 WHERE account_id=?1 AND project_id=?2",params![account,project,page.next_cursor,if page.has_more {"running"} else {"complete"},page.events.len() as i64,bytes])?;
+    tx.execute("UPDATE cloud_sync_metadata_imports SET cursor=?3,state=?4,event_count=MIN(event_count+?5,?7),payload_bytes=payload_bytes+?6,blocker=NULL WHERE account_id=?1 AND project_id=?2",params![account,project,page.next_cursor,if page.has_more {"running"} else {"complete"},page.events.len() as i64,bytes,IMPORT_COUNTER_MAX])?;
     tx.commit()?;
     read_metadata_import(connection, account, project, bootstrap)
 }

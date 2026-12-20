@@ -1018,3 +1018,22 @@ class CompressionReaderCapability(BaseModel):
 class CompressionWriterRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     device_id: UUID
+
+
+class DocumentDeltaReaderCapability(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    device_id: UUID
+    document_delta_v1: bool = Field(strict=True)
+
+
+class MaterialWriterRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    device_id: UUID
+    scoped_web: bool = Field(strict=True)
+    document_delta_v1: bool = Field(strict=True)
+
+
+class MaterialWriterGate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    compression_id1: bool
+    document_delta_v1: bool

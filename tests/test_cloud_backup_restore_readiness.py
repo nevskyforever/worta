@@ -20,10 +20,12 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import RuntimeConfig
 from backend.app.cloud.legal_documents import DEFAULT_LEGAL_DOCUMENT_REGISTRY
-from backend.app.cloud.models import EncryptedObject, SyncEvent, UserDocumentAcceptance
+from backend.app.cloud.models import EncryptedObject, SyncEvent, SyncUserState, UserDocumentAcceptance
 from backend.app.main import create_app
 from backend.app.cloud.tokens import utc_now
 from test_cloud_auth import AUTH_SECRET, create_user, login
+from test_cloud_c18_cover_gate import mode3
+from test_cloud_document_delta import ACCEPT, SYNC, VERSION, _authorize, _delta, _support
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,9 +90,12 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
         version = next(item for item in DEFAULT_LEGAL_DOCUMENT_REGISTRY.current('ru')
                        if item.document_type == 'beta_terms')
         with Session(source_engine) as session:
-            event_id = uuid4()
+            event_id, device_id = uuid4(), uuid4()
+            session.add(SyncUserState(user_id=user_id, current_sequence=1))
+            session.execute(text('INSERT INTO user_limit_overrides(user_id,storage_quota_bytes_override) '
+                                 'VALUES (:user,1234567)'), {'user': user_id})
             session.add(SyncEvent(
-                user_id=user_id, event_id=event_id, device_id=uuid4(),
+                user_id=user_id, event_id=event_id, device_id=device_id,
                 project_id='restore-project', entity_id='restore-note', entity_type='note',
                 operation='upsert', revision=1, updated_at=utc_now(), server_sequence=1,
             ))
@@ -128,6 +133,13 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
                 'X-WORTA-Nonce': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'}
             assert client.put(route, content=ciphertext, headers=upload_headers).status_code == 200
             assert client.get(route, headers=headers).content == ciphertext
+            device = str(device_id)
+            mode3(client, headers, [device])
+            _support(client, headers, device)
+            assert _delta(client, headers, device).status_code == 204
+            assert _authorize(client, headers, device).json()['document_delta_v1'] is True
+            usage = client.get('/api/v1/account/storage', headers=headers).json()
+            assert usage['quota_bytes'] == 1234567
 
         # No writer runs between the database dump and filesystem snapshot.
         archive = tmp_path / 'database.dump'
@@ -155,7 +167,7 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
                 assert connection.scalar(text('SELECT id FROM users')) == user_id
                 assert connection.scalar(text('SELECT count(*) FROM encrypted_blobs')) == 1
                 assert connection.scalar(text('SELECT count(*) FROM encrypted_objects')) == 1
-                assert connection.scalar(text('SELECT version_num FROM alembic_version')) == 'storage_quota'
+                assert connection.scalar(text('SELECT version_num FROM alembic_version')) == 'document_delta'
                 restored_encrypted = connection.execute(text(
                     'SELECT user_id,event_id,crypto_version,aad_version,nonce,ciphertext,stored_at '
                     'FROM encrypted_objects WHERE user_id=:user_id'), {'user_id': user_id}).one()
@@ -214,6 +226,12 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
             token = login(client).json()['access_token']
             headers = {'Authorization': f'Bearer {token}'}
             assert client.get(route, headers=headers).content == ciphertext
+            assert client.get('/api/v1/account/storage', headers=headers).json() == usage
+            params = dict(VERSION, device_id=device, since=0)
+            old = client.get(SYNC + '/pull', headers=headers, params=params)
+            assert old.status_code == 409 and old.json()['detail']['code'] == 'document_delta_reader_required'
+            page = client.get(SYNC + '/pull', headers={**headers, **ACCEPT}, params=params)
+            assert page.status_code == 200 and page.json()['next_cursor'] == 1
             target_blob = restored_blobs / relative_blob
             target_blob.unlink()
             missing = client.get(route, headers=headers)

@@ -12,6 +12,11 @@ const exact = (value: unknown, names: readonly string[]): boolean => typeof valu
 const safe = (value: unknown, minimum: number): value is number => Number.isSafeInteger(value) && (value as number) >= minimum
 const mapId = (value: string): boolean => value === 'project-map' || /^stage-map-[0-9a-f]{64}$/.test(value)
 const headers = (token: string) => new Headers({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' })
+function historyHeaders(token: string) {
+  const result = headers(token)
+  result.set('Accept', 'application/json; worta-document-delta=1')
+  return result
+}
 
 export interface V3Descriptor {
   event_id: string; device_id: string; server_sequence: number; project_id: string; entity_id: string
@@ -155,10 +160,26 @@ export function encodeAccountPush(deviceId:string,items:readonly AccountPushItem
 async function requestV3Pull(token: string, deviceId: string, since: number, limit: number, signal?: AbortSignal): Promise<unknown> {
   if (!UUID.test(deviceId) || !safe(since, 0) || !safe(limit, 1) || limit > 500) fail()
   const query = new URLSearchParams({ device_id: deviceId, since: String(since), limit: String(limit), protocol_version: '3', encrypted_sync_version: '3' })
-  return apiRequest<unknown>(`/api/v3/sync/encrypted/pull?${query}`, { headers: headers(token), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
+  return apiRequest<unknown>(`/api/v3/sync/encrypted/pull?${query}`, { headers: historyHeaders(token), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
 }
 
 export const encryptedSyncV3Api = {
+  documentDeltaReader: (token: string, deviceId: string, signal?: AbortSignal): Promise<void> => {
+    if (!UUID.test(deviceId)) fail()
+    return apiRequest('/api/v3/sync/encrypted/document-delta-reader-capabilities', {
+      method: 'PUT', headers: headers(token), body: { device_id: deviceId, document_delta_v1: true }, signal,
+    })
+  },
+  async materialWriter(token: string, deviceId: string, scopedWeb: boolean, delta: boolean, signal?: AbortSignal) {
+    if (!UUID.test(deviceId)) fail()
+    const gate = await apiRequest<{ compression_id1: boolean; document_delta_v1: boolean }>('/api/v3/sync/encrypted/material-writer', {
+      method: 'POST', headers: headers(token), signal,
+      body: { device_id: deviceId, scoped_web: scopedWeb, document_delta_v1: delta },
+    })
+    if (!exact(gate, ['compression_id1', 'document_delta_v1']) || typeof gate.compression_id1 !== 'boolean'
+      || typeof gate.document_delta_v1 !== 'boolean' || gate.document_delta_v1 && (!gate.compression_id1 || !delta)) fail()
+    return gate
+  },
   compressionReaderCapabilities: (token: string, deviceId: string): Promise<void> => apiRequest('/api/v3/sync/encrypted/compression-reader-capabilities', {method:'PUT', headers:headers(token), body:{device_id:deviceId, compression_id1:true}}),
   compressionWriter: (token: string, deviceId: string): Promise<{ready:boolean;missing_devices:number}> => apiRequest<unknown>('/api/v3/sync/encrypted/compression-writer', {method:'POST', headers:headers(token), body:{device_id:deviceId}}).then(value => {
     if (!exact(value,['ready','missing_devices'])) fail()
@@ -478,7 +499,7 @@ export const encryptedSyncV3Api = {
     let value: unknown
     for (let attempt = 0; ; attempt++) {
       try {
-        value = await apiRequest<unknown>(`/api/v3/recovery/encrypted/history?${query}`, { headers: headers(token), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
+        value = await apiRequest<unknown>(`/api/v3/recovery/encrypted/history?${query}`, { headers: historyHeaders(token), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
         break
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 429 || attempt >= 5) throw error
@@ -505,6 +526,6 @@ export const encryptedSyncV3Api = {
   },
   ack: (token: string, deviceId: string, cursor: number): Promise<void> => {
     if (!UUID.test(deviceId) || !safe(cursor, 0)) fail()
-    return apiRequest<void>('/api/v3/sync/encrypted/ack', { method: 'POST', headers: headers(token), body: { protocol_version: 3, encrypted_sync_version: 3, device_id: deviceId, cursor } })
+    return apiRequest<void>('/api/v3/sync/encrypted/ack', { method: 'POST', headers: historyHeaders(token), body: { protocol_version: 3, encrypted_sync_version: 3, device_id: deviceId, cursor } })
   },
 }

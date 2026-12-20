@@ -39,7 +39,17 @@ export async function prepareDocumentEvent(scope: BrowserSyncScope, input: Docum
   let event: DocumentEvent
   try {
     event = await openBrowserCanonicalObject(amk, { accountId: scope.canonicalUserId, projectId: descriptor.project_id,
-      entityId: descriptor.entity_id, entityType: 'document', eventId: descriptor.event_id }, { ...wire.object, nonce, ciphertext }) as DocumentEvent
+      entityId: descriptor.entity_id, entityType: 'document', eventId: descriptor.event_id }, { ...wire.object, nonce, ciphertext },
+    async header => {
+      const row = inventory.rows.find(value => {
+        const r = value as DocumentGenesisInput & { event_id: string; state: string }
+        return r.state === 'document_proven' && r.event_id === header.parents[0] && r.server_sequence < input.server_sequence
+      }) as DocumentGenesisInput | undefined
+      if (!row) reject()
+      const parent = await prepareDocumentEvent(scope, row, inventory, amk, current, preparedChain)
+      const { event: { header: h }, projection: document } = inspectPreparedDocumentGenesis(parent, scope, inventory)
+      return { eventId: h.event_id, document, revision: h.revision, bootstrapId: h.bootstrap_id }
+    }) as DocumentEvent
   } finally { nonce.fill(0); ciphertext.fill(0) }
   const h = event.header
   if (h.account_id !== scope.canonicalUserId || h.device_id !== descriptor.device_id || h.project_id !== descriptor.project_id

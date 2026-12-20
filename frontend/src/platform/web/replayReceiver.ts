@@ -22,6 +22,7 @@ import { openBrowserCanonicalObject } from './canonicalReaders'
 import { decodeBase64Url } from '@/api/base64url'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { DocumentEvent } from '@/cloud/documentCodec'
+import type { DocumentParent } from '@/cloud/documentDelta'
 import type { ContentNoteEvent } from '@/cloud/contentNoteCodec'
 
 export interface BrowserAccountReceiveResult {
@@ -54,14 +55,29 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
   }
   // This is receipt validation, never an owner outcome. Dependencies/proofs are
   // checked by the existing owners only after all pages have been received.
+  const documentParents = new Map<string, DocumentParent>()
+  const projectionEncoder = new TextEncoder()
+  let documentBytes = 0
   const authenticateCanonicalWires = (items: ReturnType<typeof prepareReplayPage>['page']['items']) => lease.use(async amk => {
     for (const item of items) if (['document', 'map', 'progress', 'project_game', 'account_game'].includes((item.event as V3Descriptor).entity_type)) {
       const event = item.event as V3Descriptor
       const object = item.object as { crypto_version: 1; aad_version: 1; nonce: string; ciphertext: string }
       const nonce = decodeBase64Url(object.nonce), ciphertext = decodeBase64Url(object.ciphertext)
       try {
-        await openBrowserCanonicalObject(amk, { accountId: scope.canonicalUserId, projectId: String(event.entity_type) === 'account_game' ? null : event.project_id,
-          entityId: event.entity_id, entityType: event.entity_type, eventId: event.event_id }, { ...object, nonce, ciphertext })
+        const key = JSON.stringify([event.project_id, event.entity_id])
+        const decoded = await openBrowserCanonicalObject(amk, { accountId: scope.canonicalUserId, projectId: String(event.entity_type) === 'account_game' ? null : event.project_id,
+          entityId: event.entity_id, entityType: event.entity_type, eventId: event.event_id }, { ...object, nonce, ciphertext },
+        async () => documentParents.get(key))
+        if (event.entity_type === 'document') {
+          const { header, document } = decoded as DocumentEvent
+          // A legacy ledger also stores each full encrypted projection.
+          // Bound expanded data during receipt, before keeping any new page.
+          documentBytes += projectionEncoder.encode(JSON.stringify(document)).length
+          if (documentBytes > REPLAY_LIMITS.inventoryBytes) fail('history_limit')
+          if (document) documentParents.set(key, { document, revision: header.revision,
+            eventId: header.event_id, bootstrapId: header.bootstrap_id })
+          else documentParents.delete(key)
+        }
       } finally { nonce.fill(0); ciphertext.fill(0) }
       check()
     }
@@ -100,6 +116,8 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
             const retained = previous.rows[item.event.server_sequence! - 1]
             if (!retained || !replaySame(JSON.parse(retained.wire_item), item)) fail('retained_wire_mismatch')
           }
+          if (prior.phase === 'receiving' || prior.applied_cursor !== prior.receive_cursor)
+            await authenticateCanonicalWires(page.items.filter(item => (item.event as V3Descriptor).entity_type === 'document'))
           offset = page.next_cursor
         }
         if (!replaySame(await readAnchor(), anchor) || !replaySame(await storage.read(), previous)) fail('server_changed')
@@ -124,6 +142,7 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
             }
           }
           let documentHead: DocumentEvent['header'] | undefined
+          let documentBase: DocumentParent | undefined
           for (const item of page.items) {
             const event = item.event as V3Descriptor & { scope?: string }
             if ('scope' in event && String(event.entity_type) !== 'account_game' || event.device_id === scope.deviceId && !['progress', 'document', 'map', 'stage', 'stage_order', 'note'].includes(event.entity_type)) fail('unsupported_history_family')
@@ -173,13 +192,17 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
                 await authenticateReplayDocuments(scope, previous, amk, current)
                 if (event.revision < 2) fail('unsupported_history_family')
                 const token = await prepareDocumentEvent(scope, {server_sequence:event.server_sequence!,wire_item:JSON.stringify(item)}, inventory, amk, current)
-                documentHead = inspectPreparedDocumentGenesis(token, scope, inventory).event.header
+                const plan = inspectPreparedDocumentGenesis(token, scope, inventory)
+                documentHead = plan.event.header
+                documentBase = { document: plan.projection, eventId: documentHead.event_id,
+                  revision: documentHead.revision, bootstrapId: documentHead.bootstrap_id }
               } else {
                 const object = item.object as { crypto_version: 1; aad_version: 1; nonce: string; ciphertext: string }
                 const nonce = decodeBase64Url(object.nonce), ciphertext = decodeBase64Url(object.ciphertext)
                 try {
                   const decoded = await openBrowserCanonicalObject(amk, { accountId: scope.canonicalUserId, projectId: event.project_id,
-                    entityId: event.entity_id, entityType: 'document', eventId: event.event_id }, { ...object, nonce, ciphertext }) as DocumentEvent
+                    entityId: event.entity_id, entityType: 'document', eventId: event.event_id }, { ...object, nonce, ciphertext },
+                  async () => documentBase) as DocumentEvent
                   const h = decoded.header
                   if (h.account_id !== scope.canonicalUserId || h.project_id !== event.project_id || h.entity_id !== event.entity_id
                     || h.event_id !== event.event_id || h.device_id !== event.device_id || h.revision !== event.revision
@@ -188,6 +211,8 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
                     || h.bootstrap_id !== documentHead.bootstrap_id || h.parents.length !== 1 || h.parents[0] !== documentHead.event_id
                     || h.revision !== documentHead.revision + 1 || h.generation !== documentHead.generation + 1) fail('invalid_history')
                   documentHead = h
+                  documentBase = decoded.document ? { document: decoded.document, eventId: h.event_id,
+                    revision: h.revision, bootstrapId: h.bootstrap_id } : undefined
                 } finally { nonce.fill(0); ciphertext.fill(0) }
               }
               continue
@@ -281,6 +306,8 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
         await storage.stageRecoveryExtension(previous, anchor, raw, server); check()
       }
     }
+    documentParents.clear()
+    documentBytes = 0
     let snapshot = await storage.start(anchor)
     const retained = snapshot.manifest!.receive_cursor
     const ids = new Set<string>()
@@ -304,6 +331,8 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
           const row = snapshot.rows[item.event.server_sequence! - 1]
           if (!row || !replaySame(JSON.parse(row.wire_item), item)) fail('retained_wire_mismatch')
         }
+        if (input.delivery === 'recovery' && retained < anchor.registry.current_cursor)
+          await authenticateCanonicalWires(page.items.filter(item => (item.event as V3Descriptor).entity_type === 'document'))
       } else if (page.items.length) {
         // Reject damaged Document/Map ciphertext before retaining a new page. Owners
         // still authenticate dependencies and issue proofs only after reception.
@@ -322,6 +351,7 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
     if (error instanceof ApiResponseTooLargeError) fail('history_limit')
     if (error instanceof ApiError) {
       if (error.status === 0 && error.code === 'network_error') fail('connection_failed')
+      if (error.code === 'document_delta_reader_required') fail('document_reader_required')
       const gates = ['sync_device_not_registered', 'sync_transport_mode_incompatible', 'compression_reader_required',
         'content_note_reader_required', 'map_reader_required', 'document_reader_required', 'progress_reader_required']
       fail(gates.includes(error.code) ? error.code : error.status === 401 || error.status === 403 ? 'authorization_required' : 'server_rejected')

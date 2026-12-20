@@ -126,9 +126,19 @@ def _check_http(engine, tmp_path: Path):
         params = dict(device_id=device, since=0, protocol_version=3, encrypted_sync_version=3)
         assert len(client.get(SYNC + '/pull', headers=headers, params=params).json()['items']) == 1
         assert client.get('/api/v1/account/storage', headers=headers).json()['used_bytes'] >= 2088
+        for capability, flag in [('compression', 'compression_id1'), ('document-delta', 'document_delta_v1')]:
+            response = client.put(f'{SYNC}/{capability}-reader-capabilities', headers=headers,
+                                  json={'device_id': device, flag: True})
+            assert response.status_code == 204
+        ready = client.post(SYNC + '/material-writer', headers=headers,
+                            json=dict(device_id=device, scoped_web=False, document_delta_v1=True))
+        assert ready.json() == dict(compression_id1=True, document_delta_v1=True)
+        assert client.get(SYNC + '/pull', headers=headers, params=params).status_code == 409
     with TestClient(create_app(config)) as restarted:
         assert restarted.get('/ready').status_code == 200
         assert restarted.get(PATH + event, headers=headers).json() == _envelope()
+        capable = {**headers, 'Accept': 'application/json; worta-document-delta=1'}
+        assert len(restarted.get(SYNC + '/pull', headers=capable, params=params).json()['items']) == 1
 
 
 def test_runtime_grants_rollback_and_quota_upgrade(isolated_cluster, monkeypatch, tmp_path):
@@ -154,6 +164,19 @@ def test_runtime_grants_rollback_and_quota_upgrade(isolated_cluster, monkeypatch
 
     def plan():
         return re.search(r'target=([a-f0-9]{64})', run()).group(1)
+
+    def migrate_to(revision):
+        psql('GRANT CONNECT ON DATABASE worta_stage TO worta_stage_migrate; '
+             'GRANT CREATE ON SCHEMA public TO worta_stage_migrate; ALTER ROLE worta_stage_migrate LOGIN')
+        try:
+            monkeypatch.setenv('NFPROGRESS_DATABASE_URL',
+                               db_url('worta_stage_migrate').render_as_string(hide_password=False))
+            command.upgrade(config, revision)
+            command.upgrade(config, revision)
+        finally:
+            psql('ALTER ROLE worta_stage_migrate NOLOGIN; '
+                 'REVOKE CREATE ON SCHEMA public FROM worta_stage_migrate; '
+                 'REVOKE CONNECT ON DATABASE worta_stage FROM worta_stage_migrate')
 
     before = _acl(psql)
     target = plan()
@@ -185,23 +208,18 @@ def test_runtime_grants_rollback_and_quota_upgrade(isolated_cluster, monkeypatch
         assert 'restricted=f' in run('rollback', target)
         assert _acl(psql) == before
         run('apply', target)
-        psql('GRANT CONNECT ON DATABASE worta_stage TO worta_stage_migrate; '
-             'GRANT CREATE ON SCHEMA public TO worta_stage_migrate; ALTER ROLE worta_stage_migrate LOGIN')
-        try:
-            monkeypatch.setenv('NFPROGRESS_DATABASE_URL',
-                               db_url('worta_stage_migrate').render_as_string(hide_password=False))
-            command.upgrade(config, 'storage_quota')
-            command.upgrade(config, 'storage_quota')
-        finally:
-            psql('ALTER ROLE worta_stage_migrate NOLOGIN; '
-                 'REVOKE CREATE ON SCHEMA public FROM worta_stage_migrate; '
-                 'REVOKE CONNECT ON DATABASE worta_stage FROM worta_stage_migrate')
+        migrate_to('storage_quota')
         assert 'Target mismatch' in run('apply', target, success=False)
         assert 'Incorrect runtime' in run('verify', success=False)
         target = plan()
         assert 'restricted=t old_lock_grant=f' in run('apply', target)
         run('apply', target)
-        run('verify')
+        assert 'revision=storage_quota restricted=t old_lock_grant=f' in run('verify')
+        migrate_to('head')
+        for action in ('plan', 'verify'):
+            assert 'revision=document_delta restricted=t old_lock_grant=f' in run(action)
+        assert 'Target mismatch' in run('apply', target, success=False)
+        target = plan()
         _check_http(app, tmp_path)
         _check_denials(app)
         with app.connect() as conn:

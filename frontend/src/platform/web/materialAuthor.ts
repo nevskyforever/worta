@@ -7,6 +7,7 @@ import type { NoteSyncRecord } from '@/cloud/noteSyncCodec'
 import { encodeV3NotePush, encodeV3DocumentPush, encodeV3MapPush, type V3MetadataPushItem } from '@/api/encryptedSyncV3'
 import { decodeBase64Url } from '@/api/base64url'
 import { frameDocumentEvent, type PortableDocument } from '@/cloud/documentCodec'
+import { selectMaterialFrame, type MaterialAdmission } from '@/cloud/materialFrame'
 import { frameMapEvent, mapEntityId, type MapHeader } from '@/cloud/mapCodec'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { encryptObjectBytes, type AccountMasterKey } from '@/crypto'
@@ -37,7 +38,7 @@ export function decodeMaterial(raw: string, scope: BrowserSyncScope): V3Metadata
 }
 
 export async function sealMaterial(scope: BrowserSyncScope, snapshot: ReplaySnapshot, edit: MaterialEdit,
-  amk: AccountMasterKey, current: () => boolean) {
+  amk: AccountMasterKey, current: () => boolean, admit?: MaterialAdmission) {
   const { projectId, stageId, kind, cursor } = edit
   const manifest = snapshot.manifest
   if (!current() || !manifest || manifest.phase !== 'received' || manifest.receive_cursor !== cursor
@@ -82,11 +83,11 @@ export async function sealMaterial(scope: BrowserSyncScope, snapshot: ReplaySnap
     || map && map.event_id !== prior?.event_id || !current()) stale()
   const revision = prior ? JSON.parse(prior.wire_item).event.revision + 1 : 1
   return encodeMaterial(scope, edit, amk, metadata.bootstrap_id, metadata.tip_event_ids[0]!,
-    stage?.tip_event_ids[0], entityId, revision, prior, document, map, note)
+    stage?.tip_event_ids[0], entityId, revision, prior, document, map, note, admit)
 }
 
 export async function sealWebMaterial(scope: BrowserSyncScope, read: BrowserCloudProjectRead, edit: MaterialEdit,
-  amk: AccountMasterKey) {
+  amk: AccountMasterKey, admit?: MaterialAdmission) {
   const { materials, planHead } = read
   if (!materials || !planHead || read.projectId !== edit.projectId || edit.cursor !== read.cursor) stale()
   const stage = read.structure?.stages.find(entry => entry.header.entity_id === edit.stageId)
@@ -120,13 +121,14 @@ export async function sealWebMaterial(scope: BrowserSyncScope, read: BrowserClou
     }
   }
   const raw = await encodeMaterial(scope, edit, amk, planHead.header.bootstrap_id, planHead.header.event_id,
-    stage?.header.event_id, entityId, (prior?.revision ?? 0) + 1, prior, doc, map, note)
+    stage?.header.event_id, entityId, (prior?.revision ?? 0) + 1, prior, doc, map, note, admit)
   return { item: decodeMaterial(raw, scope), parentId: prior?.event_id ?? null }
 }
 
 async function encodeMaterial(scope: BrowserSyncScope, edit: MaterialEdit, amk: AccountMasterKey,
   bootstrapId: string, metadataId: string, stageEventId: string | undefined, entityId: string, revision: number,
-  prior?: { event_id: string }, document?: PortableDocument, map?: BrowserProjectMap, note?: NoteSyncRecord) {
+  prior?: { event_id: string }, document?: PortableDocument, map?: BrowserProjectMap, note?: NoteSyncRecord,
+  admit?: MaterialAdmission) {
   const { projectId, stageId, kind, eventId } = edit
   const header: MapHeader = {
     account_id: scope.canonicalUserId, device_id: scope.deviceId, project_id: projectId, stage_id: stageId,
@@ -160,12 +162,15 @@ async function encodeMaterial(scope: BrowserSyncScope, edit: MaterialEdit, amk: 
       title: edit.title, content_json: edit.content, content_format: 'tiptap-json/v1', extensions: {},
       created_at: document ? document.created_at : header.updated_at } })
     : await frameMapEvent({ ...base, map: { data: edit.data, annotations: edit.annotations ?? await mapAnnotationsForSave(edit.data, map?.annotations) } })
+  let selected = frame
   try {
-    const object = await encryptObjectBytes(amk, { userId: scope.canonicalUserId, projectId, entityId, entityType: kind }, frame)
+    if (admit) selected = await selectMaterialFrame(frame, admit, async () =>
+      prior && document ? { document, eventId: prior.event_id, revision: revision - 1, bootstrapId } : undefined)
+    const object = await encryptObjectBytes(amk, { userId: scope.canonicalUserId, projectId, entityId, entityType: kind }, selected)
     try {
       const item: V3MetadataPushItem = { event: { event_id: eventId, entity_id: entityId, project_id: projectId,
         revision, entity_type: kind, operation: 'event', updated_at: header.updated_at, deleted_at: null }, object }
       return (kind === 'document' ? encodeV3DocumentPush : kind === 'note' ? encodeV3NotePush : encodeV3MapPush)(scope.deviceId, [item])
     } finally { object.nonce.fill(0); object.ciphertext.fill(0) }
-  } finally { frame.fill(0) }
+  } finally { selected.fill(0); frame.fill(0) }
 }

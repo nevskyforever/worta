@@ -1,6 +1,9 @@
 // @vitest-environment node
-import { expect, it } from 'vitest'
-import { generateAccountMasterKey } from '@/crypto'
+import { expect, it, vi } from 'vitest'
+import { decryptObjectBytes, generateAccountMasterKey } from '@/crypto'
+import { ApiError } from '@/api/client'
+import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
+import { webMaterialAdmission } from './materialAdmission'
 import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
 import type { BrowserCloudProjectRead } from './cloudRead'
@@ -18,6 +21,53 @@ const cases: MaterialEdit[] = [
   {kind: 'document', projectId, stageId: null, cursor: 1, eventId: crypto.randomUUID(),
     title: 'Private', content: {type:'doc', content:[{type:'paragraph'}]}},
 ]
+
+it.each(cases)('compresses $kind only for an admitted writer and reopens the authenticated material', async edit => {
+  const amk = await generateAccountMasterKey()
+  const materials = emptyMaterials()
+  const read: BrowserCloudProjectRead = { kind: 'metadata_only', cursor: 1, projectId, metadata: metadata!,
+    planHead: { header, epoch: 2 }, materials, ready: false, declarationAllowed: false, writerAuthorized: false }
+  const text = 'Несколько строк с пробелами и оформлением 📜. '.repeat(60)
+  const large = edit.kind === 'document' ? { ...edit, content: { type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text }] }] } }
+    : edit.kind === 'map' ? { ...edit, data: { nodeData: { id: 'root', topic: 'Private',
+      children: Array.from({ length: 60 }, (_, i) => ({ id: 'id' + i, topic: 'Узел ' + i, children: [] })) } } }
+    : { ...edit, content: text }
+  const { item } = await sealWebMaterial(scope, read, large, amk,
+    async () => ({ compression_id1: true, document_delta_v1: false }))
+  const raw = await decryptObjectBytes(amk, { userId: scope.canonicalUserId, projectId,
+    entityId: item.event.entity_id, entityType: edit.kind }, item.object)
+  expect(raw[11]).toBe(1)
+  const wire = { ...item.event, device_id: scope.deviceId, server_sequence: 2 }
+  await appendWebMaterial(amk, materials, header, undefined, wire, item.object)
+  expect(materials.heads).toEqual([wire])
+  expect(JSON.stringify(materials)).toContain(edit.kind === 'map' ? 'Узел 59' : text)
+})
+
+it('scopes format grants to a batch, preserves unregistered sessions and stays compatible with older servers', async () => {
+  const denied = { compression_id1: false, document_delta_v1: false }
+  const granted = { compression_id1: true, document_delta_v1: true }
+  const writer = vi.spyOn(encryptedSyncV3Api, 'materialWriter').mockResolvedValueOnce(denied)
+    .mockResolvedValueOnce(granted).mockResolvedValueOnce(denied)
+    .mockRejectedValueOnce(new ApiError(404, 'missing_route', 'Older server'))
+    .mockRejectedValueOnce(new ApiError(401, 'unauthorized', 'Expired'))
+  const compression = vi.spyOn(encryptedSyncV3Api, 'compressionReaderCapabilities').mockResolvedValueOnce()
+    .mockRejectedValueOnce(new ApiError(409, 'sync_device_not_registered', 'Unregistered'))
+  const reader = vi.spyOn(encryptedSyncV3Api, 'documentDeltaReader').mockResolvedValueOnce()
+  const signal = new AbortController().signal
+  const batch = () => webMaterialAdmission(scope.deviceId, send => send('token'), signal)
+  try {
+    const admit = batch()
+    expect(await Promise.all([admit(true), admit(true)])).toEqual([granted, granted])
+    expect(writer).toHaveBeenCalledTimes(2)
+    expect(writer).toHaveBeenCalledWith('token', scope.deviceId, true, true, signal)
+    expect(await batch()(true)).toEqual(denied)
+    expect(await batch()(false)).toEqual(denied)
+    await expect(batch()(true)).rejects.toMatchObject({ status: 401 })
+    expect(compression).toHaveBeenCalledTimes(2)
+    expect(reader).toHaveBeenCalledTimes(1)
+  } finally { writer.mockRestore(); compression.mockRestore(); reader.mockRestore() }
+})
 
 it.each(cases)('checks dependencies, identity and the exact parent for $kind', async edit => {
   const amk = await generateAccountMasterKey()

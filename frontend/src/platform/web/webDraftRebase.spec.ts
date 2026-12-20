@@ -28,6 +28,7 @@ afterEach(() => vi.restoreAllMocks())
 
 async function setup() {
   const amk = await generateAccountMasterKey()
+  vi.spyOn(encryptedSyncV3Api, 'materialWriter').mockResolvedValue({ compression_id1: true, document_delta_v1: false })
   const session = new BrowserCloudAccountSession()
   const abort = new AbortController()
   const signal = abort.signal

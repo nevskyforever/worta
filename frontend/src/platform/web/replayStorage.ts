@@ -1,6 +1,7 @@
 import { inspectPendingNote, unresolvedPublications, type PendingNote } from './pendingNote'
 import { planStage, stageBody, checkStageBody, type StageEdit } from './stageAuthor'
 import { decodeMaterial, sealMaterial, type MaterialEdit } from './materialAuthor'
+import { webMaterialAdmission } from './materialAdmission'
 import type { MapEvent } from '@/cloud/mapCodec'
 import type { DocumentEvent } from '@/cloud/documentCodec'
 import { decodeBase64Url } from '@/api/base64url'
@@ -257,7 +258,13 @@ class BrowserReplayStorage {
         throw new BrowserPersistenceError('stale_authority')
     }
     if (!pending.length) {
-      const bodies = await lease.use(amk => Promise.all(edits.map(e => sealMaterial(this.scope, snapshot, e, amk, current))))
+      const admit = webMaterialAdmission(this.scope.deviceId, async send => {
+        if (!current()) throw new BrowserPersistenceError('closed')
+        const result = await auth.authorized(send)
+        if (!current()) throw new BrowserPersistenceError('closed')
+        return result.value
+      }, this.signal)
+      const bodies = await lease.use(amk => Promise.all(edits.map(e => sealMaterial(this.scope, snapshot, e, amk, current, admit))))
       const queue = new BrowserSyncDurability(this.publicationTransaction(snapshot, current))
       pending = (await queue.enqueue(this.scope, bodies)).map(value => value.item)
     }
@@ -274,7 +281,14 @@ class BrowserReplayStorage {
       const parentId = await lease.use(async amk => {
         const event = await openBrowserCanonicalObject(amk, { accountId: this.scope.canonicalUserId,
           projectId: edit.projectId, entityId: wire.event.entity_id, entityType: edit.kind, eventId: edit.eventId },
-        wire.object) as DocumentEvent | MapEvent | import('@/cloud/contentNoteCodec').ContentNoteEvent
+        wire.object, async h => {
+          const row = staged.rows.find(row => row.event_id === h.parents[0] && row.state === 'document_proven')
+          if (!row) throw new BrowserPersistenceError('stale_authority')
+          const inventory = documentPreparationInventory(staged)
+          const token = await prepareDocumentEvent(this.scope, row, inventory, amk, current)
+          const { event, projection } = inspectPreparedDocumentGenesis(token, this.scope, inventory)
+          return { document: projection, eventId: event.header.event_id, revision: event.header.revision, bootstrapId: event.header.bootstrap_id }
+        }) as DocumentEvent | MapEvent | import('@/cloud/contentNoteCodec').ContentNoteEvent
         if ('event' in event || edit.kind === 'note') {
           if (!('event' in event) || edit.kind !== 'note' || event.event.version !== 1
             || event.device_id !== this.scope.deviceId || event.event.note.id !== edit.noteId || event.event.note.stage_id !== edit.stageId

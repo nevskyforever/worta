@@ -6,6 +6,7 @@ import { unframeCatalogEvent } from '@/cloud/accountCatalogCodec'
 import { unframeContentNote } from '@/cloud/contentNoteCodec'
 import { unframeMapEvent } from '@/cloud/mapCodec'
 import { unframeDocumentEvent } from '@/cloud/documentCodec'
+import { isDocumentDelta, openDocumentFrame, type ResolveDocumentParent } from '@/cloud/documentDelta'
 import { unframeProgressEvent } from '@/cloud/progressCodec'
 import { unframeGameEvent } from '@/cloud/gameCodec'
 
@@ -28,7 +29,8 @@ export const BROWSER_CANONICAL_READERS = Object.freeze(entries.map(([id, family,
 export interface BrowserCanonicalContext { accountId: string; projectId: string | null; entityId: string; entityType: string; eventId: string }
 const fail = (): never => { throw new TypeError('browser_canonical_reader_rejected') }
 /** Read-only canonical surface. The frame is never inspected or decompressed before AEAD succeeds. */
-export async function openBrowserCanonicalObject(amk: AccountMasterKey, input: BrowserCanonicalContext, envelope: ObjectCryptoEnvelope | AccountObjectEnvelope): Promise<unknown> {
+export async function openBrowserCanonicalObject(amk: AccountMasterKey, input: BrowserCanonicalContext, envelope: ObjectCryptoEnvelope | AccountObjectEnvelope,
+  resolveDocument?: ResolveDocumentParent): Promise<unknown> {
   const context = { ...input }, account = ['folder','folder_order','folder_membership','project_order','account_game'].includes(context.entityType)
   if (account !== (context.projectId === null) || envelope.ciphertext.length > 8 * 1024 * 1024 + 16) fail()
   const sealed = { ...envelope, nonce: envelope.nonce.slice(), ciphertext: envelope.ciphertext.slice() }
@@ -40,8 +42,11 @@ export async function openBrowserCanonicalObject(amk: AccountMasterKey, input: B
     if (frame.length < 20) fail()
     const entry = entries.find(([id]) => id === frame![9])
     if (!entry) return fail()
-    if (entry[1] !== context.entityType || !(entry[2] as readonly number[]).includes(frame[10]!)) fail()
-    const result = await entry[3](frame)
+    // Delta frames are not standalone canonical readers. They require a
+    // separately authenticated parent supplied by the owning history.
+    const delta = isDocumentDelta(frame)
+    if (entry[1] !== context.entityType || !delta && !(entry[2] as readonly number[]).includes(frame[10]!)) fail()
+    const result = delta ? await openDocumentFrame(frame, resolveDocument) : await entry[3](frame)
     // Owning decoder validates the schema. Bind authenticated data to the external event reference too.
     const note = entry[0] === 8 ? result as ReturnType<typeof unframeContentNote> : null
     const h = (note ? note.event.header : (result as { header: Record<string, unknown> }).header) as unknown as Record<string, unknown>

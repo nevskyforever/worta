@@ -5,7 +5,10 @@ import { encryptObjectBytes } from '@/crypto'
 import { encodeNoteSyncResolutionV2 } from '@/cloud/noteSyncResolutionV2Codec'
 import { encodeNoteSyncPlaintext } from '@/cloud/noteSyncCodec'
 import { BrowserCloudAccountSession } from './cloudAccountSession'
+import { readCloudWorkspaceProject } from './cloudWorkspaceReader'
+import * as replay from './replayStorage'
 import { sealWebMaterial } from './materialAuthor'
+import { appendWebMaterial, emptyMaterials } from './webMaterials'
 import { sealWebStage } from './webStructure'
 import { sealStructuralEvent } from '@/cloud/stageCodec'
 import { encodeBase64Url } from '@/api/base64url'
@@ -341,6 +344,164 @@ it('authenticates a resolved fork and updates beyond the second page', async () 
   await expect(read()).rejects.toThrow()
 })
 
+function pagedRecovery(maxItems = 100) {
+  return vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async (_token, since, limit, cursor, epoch) => {
+    expect([cursor, epoch]).toEqual([high, 2])
+    expect(limit).toBeLessThanOrEqual(100)
+    const next = Math.min(since + Math.min(limit, maxItems), high)
+    return JSON.stringify({ protocol_version: 3, encrypted_sync_version: 3, next_cursor: next, has_more: next < high,
+      items: rows.slice(since, next).map(({ event, object }) => ({ event, object: { ...object,
+        nonce: encodeBase64Url(object.nonce), ciphertext: Buffer.from(object.ciphertext).toString('base64url') } })) })
+  })
+}
+
+function priorReplay() {
+  const snapshot: replay.ReplaySnapshot = { manifest: null, rows: [], bindings: [], owners: [] }
+  const close = vi.fn(async () => {})
+  const open = vi.spyOn(replay, 'openBrowserReplayStorage').mockResolvedValue({
+    read: async () => structuredClone(snapshot), close,
+  } as unknown as replay.ReplayStorage)
+  return { snapshot, open, close }
+}
+
+it('reconstructs compact Desktop edits across pages without exhausting the legacy projection inventory', async () => {
+  const { open } = priorReplay()
+  const history = pagedRecovery(2)
+  const scope = { accountId: 'local', canonicalUserId: base.header.account_id, deviceId: base.header.device_id }
+  const materials = emptyMaterials()
+  const large = { type: 'paragraph', content: [{ type: 'text', text: 'a'.repeat(900000) }] }
+  for (let revision = 1; revision <= 10; revision++) {
+    const { item } = await sealWebMaterial(scope, {
+      kind: 'materials', cursor: high, projectId: 'project', metadata: base.metadata!,
+      planHead: { header: base.header, epoch: 2 }, materials,
+      ready: false, writerAuthorized: false, declarationAllowed: false,
+    }, {
+      kind: 'document', eventId: crypto.randomUUID(), projectId: 'project', cursor: high, stageId: null,
+      title: 'Book', content: { type: 'doc', content: [large,
+        { type: 'paragraph', content: [{ type: 'text', text: 'Правка ' + revision }] }] },
+    }, amk, async () => ({ compression_id1: true, document_delta_v1: true }))
+    const event = { ...item.event, device_id: scope.deviceId, server_sequence: ++high }
+    if (revision > 1) expect(item.object.ciphertext.length).toBeLessThan(2048)
+    await appendWebMaterial(amk, materials, base.header, undefined, event, item.object)
+    rows.push({ event, object: item.object })
+  }
+  const browser = crypto.randomUUID()
+  const result = await read('recovery', undefined, browser)
+  expect(result.materials?.documents).toEqual(materials.documents)
+  expect(result.planHead?.header).toEqual(base.header)
+  expect(open).toHaveBeenCalledOnce()
+  expect(history).toHaveBeenCalledTimes(6)
+  rows[2]!.object.ciphertext[0]! ^= 1
+  await expect(read('recovery', undefined, browser)).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+}, 20000)
+
+it('opens a native account at 4096 and verifies an online Web save at 4097, including the last page', async () => {
+  for (let seq = 2; seq <= 4096; seq++) {
+    const event = structuredClone(base)
+    event.header = { ...base.header, event_id: crypto.randomUUID(), revision: seq, generation: seq,
+      operation: 'update', parent_event_ids: [rows.at(-1)!.event.event_id] }
+    event.metadata!.name = 'Version ' + seq
+    rows.push(await item(event, seq))
+  }
+  high = rows.length
+  const { snapshot, open, close } = priorReplay()
+  const history = pagedRecovery()
+  const signal = new AbortController().signal
+  const scope = { accountId: 'local', canonicalUserId: base.header.account_id, deviceId: crypto.randomUUID() }
+  const { event, object } = rows[0]!
+  const wire = JSON.stringify({ event, object: { ...object,
+    nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext) } })
+  snapshot.manifest = { record_version: 6, contract_version: 6, metadata_cursor: 0, applied_cursor: 0,
+    source_seeds: [], account_id: scope.accountId, canonical_user_id: scope.canonicalUserId,
+    device_id: scope.deviceId, generation: crypto.randomUUID(), receive_cursor: 1,
+    ciphertext_bytes: object.ciphertext.length, phase: 'received', revision: 1,
+    anchor: { registry: { current_cursor: 1, projects: [{ project_id: 'project', bootstrap_id: base.header.bootstrap_id,
+      origin_device_id: base.header.device_id, state: 'active', initial_event_count: 0, initial_max_server_sequence: 0 }] },
+      transport: { supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 2 } } }
+  snapshot.rows.push({ record_version: 1, protocol_version: 3, account_id: scope.accountId, device_id: scope.deviceId,
+    event_id: event.event_id, server_sequence: 1, wire_item: wire, state: 'received' })
+  const prior = structuredClone(snapshot)
+  const session = new BrowserCloudAccountSession({ auth })
+  const legacy = vi.spyOn(session, 'readRecoveryProject')
+  Object.assign(session, {
+    unlockedSync: () => ({ scope, signal, check: () => signal.throwIfAborted(),
+      lease: { use: (fn: (value: AccountMasterKey) => unknown) => fn(amk) },
+      request: (send: (token: string) => Promise<unknown>) => send('test') }),
+    readCloudProject: () => read('recovery', undefined, scope.deviceId),
+  })
+  const workspace = await readCloudWorkspaceProject(session, 'project', signal)
+  expect(workspace).toMatchObject({ kind: 'webProject', metadata: { cursor: 4096, nativeBootstrap: true,
+    metadata: { name: 'Version 4096' }, planHead: { header: { revision: 4096 } }, writerAuthorized: false } })
+  expect(legacy).not.toHaveBeenCalled()
+  expect(history).toHaveBeenCalledTimes(42) // 41 streamed pages and one retained prefix check.
+  const gate = vi.spyOn(encryptedSyncV3Api, 'materialCapabilities').mockResolvedValue({
+    stage: true, note: true, document: true, map: true,
+  })
+  vi.spyOn(encryptedSyncV3Api, 'compressionReaderCapabilities')
+    .mockRejectedValue(new ApiError(409, 'sync_device_not_registered', 'Unregistered'))
+  const upload = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, device, items, pin) => {
+    expect(pin).toMatchObject({ cursor: 4096, epoch: 2, parentId: null })
+    const { event, object } = items[0]!
+    rows.push({ event: { ...event, device_id: device, server_sequence: ++high }, object: structuredClone(object) })
+    return { protocol_version: 3, encrypted_sync_version: 3, results: [], current_cursor: high }
+  })
+  const edit = { kind: 'note' as const, projectId: 'project', stageId: null, create: true, cursor: high,
+    eventId: crypto.randomUUID(), noteId: crypto.randomUUID(), title: 'After', content: '4097', tags: [], pinned: false, checklist: [] }
+  const verified = await session.saveWebMaterial(edit, signal)
+  expect(verified).toMatchObject({ cursor: 4097, nativeBootstrap: true, ready: false, writerAuthorized: false,
+    declarationAllowed: false, materials: { notes: [{ content: '4097' }], heads: [{ event_id: edit.eventId }] } })
+  expect(gate).toHaveBeenCalledOnce()
+  expect(upload).toHaveBeenCalledOnce()
+  expect(open).toHaveBeenCalledTimes(3)
+  expect(close).toHaveBeenCalledTimes(3)
+  expect(snapshot).toEqual(prior)
+  snapshot.rows[0]!.wire_item = JSON.stringify({ event, object: null })
+  await expect(read('recovery', undefined, scope.deviceId)).rejects.toMatchObject({ code: 'server_changed' })
+  snapshot.rows[0]!.wire_item = wire
+  snapshot.author = { out: [{ state: 'sealed', event_id: edit.eventId }], intents: [], receipts: [] }
+  await expect(read('recovery', undefined, scope.deviceId)).rejects.toMatchObject({ code: 'unsupported_history' })
+  expect(close).toHaveBeenCalledTimes(5)
+  delete snapshot.author
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue({ current_cursor: high, projects: [{
+    project_id: 'project', bootstrap_id: base.header.bootstrap_id, origin_device_id: base.header.device_id,
+    state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
+  }] })
+  await expect(read('recovery')).resolves.toMatchObject({ cursor: 4097, materials: { notes: [{ content: '4097' }] } })
+  expect(open).toHaveBeenCalledTimes(5)
+  rows.at(-1)!.object.ciphertext[0]! ^= 1
+  await expect(read('recovery', undefined, scope.deviceId)).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  rows[100]!.event.event_id = rows[0]!.event.event_id
+  await expect(read('recovery', undefined, scope.deviceId)).rejects.toMatchObject({ code: 'history_gap_or_duplicate' })
+}, 60000)
+
+it('discards superseded note text across pages beyond 32 MiB of authenticated native history', async () => {
+  const h = base.header
+  const note = { id: 'n', project_id: h.project_id, stage_id: null, source_type: 'project' as const, source_map_id: null,
+    source_node_id: null, title: '', content: '', content_format: 'plain' as const, color: '', tags: [], pinned: false,
+    archived: false, metadata: {}, checklist: [], sort_order: 0, created_at: h.updated_at, updated_at: h.updated_at }
+  const header = { project_id: h.project_id, entity_id: note.id, entity_type: 'note' as const, updated_at: h.updated_at }
+  for (let revision = 1; revision <= 128; revision++) {
+    const event_id = crypto.randomUUID()
+    const frame = frameContentNote({ version: 1, account_id: h.account_id, device_id: h.device_id,
+      dependencies: { bootstrap_id: h.bootstrap_id, metadata_event_id: h.event_id, stage_event_ids: [] },
+      event: { version: 1, mutation: revision === 1 ? 'create' : 'update',
+        note: { ...note, content: 'x'.repeat(256 * 1024) + revision },
+        header: { ...header, event_id, operation: 'upsert', revision, deleted_at: null,
+          parent_event_id: revision === 1 ? null : rows.at(-1)!.event.event_id } } })
+    const object = await encryptObjectBytes(amk, { userId: h.account_id, projectId: h.project_id, entityId: note.id, entityType: 'note' }, frame)
+    rows.push({ event: { ...header, event_id, revision, device_id: h.device_id,
+      operation: 'event', deleted_at: null, server_sequence: ++high }, object })
+  }
+  expect(rows.reduce((bytes, row) => bytes + row.object.ciphertext.length, 0)).toBeGreaterThan(32 * 1024 * 1024)
+  const history = pagedRecovery(10)
+  priorReplay()
+  const result = await read('recovery', undefined, crypto.randomUUID())
+  expect(history).toHaveBeenCalledTimes(13)
+  expect(result.planHead?.header.event_id).toBe(h.event_id)
+  expect(result.materials?.notes).toHaveLength(1)
+  expect(result.materials?.notes[0]!.content).toBe('x'.repeat(256 * 1024) + '128')
+}, 60000)
+
 it('opens verified Web metadata beside an unpublished native project and a Desktop empty order', async () => {
   const h = base.header
   const order = { ...h, entity_type: 'stage_order' as const, entity_id: 'stage_order', operation: 'create' as const,
@@ -652,6 +813,8 @@ it.each(['ordinary', 'changed before save', 'changed during upload'])(
     const gate = vi.spyOn(encryptedSyncV3Api, 'materialCapabilities').mockResolvedValue({
       stage:true, note:true, document:true, map:true,
     })
+    const compression = vi.spyOn(encryptedSyncV3Api, 'compressionReaderCapabilities').mockResolvedValue(undefined)
+    const delta = vi.spyOn(encryptedSyncV3Api, 'documentDeltaReader').mockResolvedValue(undefined)
     const upload = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, __, items, pin) => {
       if (mode === 'changed during upload' && high === baseline.cursor) {
         commit(remote)
@@ -670,6 +833,8 @@ it.each(['ordinary', 'changed before save', 'changed during upload'])(
     const reads = attempts + 1
     expect(upload).toHaveBeenCalledTimes(attempts)
     expect(gate).toHaveBeenCalledTimes(attempts)
+    expect(compression).toHaveBeenCalledOnce()
+    expect(delta).toHaveBeenCalledOnce()
     expect(history).toHaveBeenCalledTimes(reads)
     expect(registry).toHaveBeenCalledTimes(2 * reads)
     expect(encryptedSyncV2Api.capabilities).toHaveBeenCalledTimes(2 * reads)

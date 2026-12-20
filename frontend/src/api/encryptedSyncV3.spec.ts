@@ -10,6 +10,42 @@ const descriptor = { event_id: EVENT, device_id: DEVICE, server_sequence: 1, pro
   entity_type: 'project_metadata' as const, operation: 'upsert' as const, revision: 1, updated_at: NOW, deleted_at: null }
 
 describe('mode-3 metadata transport boundary', () => {
+  it('explicitly advertises the delta reader on pull, recovery and ACK, including after a downgrade on the same device', async () => {
+    const empty = { next_cursor: 0, items: [], has_more: false }
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ ...empty, protocol_version: 3, encrypted_sync_version: 3 }))
+      .mockResolvedValueOnce(Response.json({ ...empty, current_cursor: 0, cutover_epoch: 2, delivery_version: 1, writer_transport_version: 3 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    try {
+      await encryptedSyncV3Api.pullRaw('token', DEVICE, 0)
+      await encryptedSyncV3Api.recoveryRaw('token', 0, 100, 0, 2)
+      await encryptedSyncV3Api.ack('token', DEVICE, 0)
+      await encryptedSyncV3Api.documentDeltaReader('token', DEVICE)
+      const accept = fetch.mock.calls.map(([, options]) => new Headers(options?.headers).get('Accept'))
+      expect(accept).toEqual([...Array(3).fill('application/json; worta-document-delta=1'), 'application/json'])
+      expect(fetch.mock.calls[3]![1]?.body).toBe(JSON.stringify({ device_id: DEVICE, document_delta_v1: true }))
+    } finally { fetch.mockRestore() }
+  })
+
+  it('does not infer reader readiness from malformed or unsolicited format decisions', async () => {
+    const granted = { compression_id1: true, document_delta_v1: true }
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    try {
+      for (const invalid of [{}, { ...granted, extra: true }, { ...granted, compression_id1: false },
+        { ...granted, document_delta_v1: 1 }, { ...granted, compression_id1: 'true' }]) {
+        fetch.mockResolvedValueOnce(Response.json(invalid))
+        await expect(encryptedSyncV3Api.materialWriter('token', DEVICE, true, true)).rejects.toThrow('invalid_encrypted_sync_v3')
+      }
+      fetch.mockResolvedValueOnce(Response.json(granted)).mockResolvedValueOnce(Response.json(granted))
+      await expect(encryptedSyncV3Api.materialWriter('token', DEVICE, true, false)).rejects.toThrow('invalid_encrypted_sync_v3')
+      await expect(encryptedSyncV3Api.materialWriter('token', DEVICE, true, true)).resolves.toEqual(granted)
+      expect(JSON.parse(String(fetch.mock.calls.at(-1)![1]?.body))).toEqual({
+        device_id: DEVICE, scoped_web: true, document_delta_v1: true,
+      })
+    } finally { fetch.mockRestore() }
+  })
+
   it('resends the exact sealed Progress body and verifies the receipt identity', async () => {
     const raw = encodeV3ProgressPush(DEVICE, [{ event: { event_id: EVENT, project_id: 'project',
       entity_id: 'project', entity_type: 'progress', operation: 'event', revision: 2, updated_at: NOW, deleted_at: null }, object }])

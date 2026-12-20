@@ -26,7 +26,8 @@ from .schemas import AccountEncryptedPushItem, V3EncryptedSyncPushItem
 from .schemas import (CompressionReaderCapability, CompressionWriterRequest,ProjectCoverReaderCapabilities, ObjectEnvelopeDto, SyncPushResult, V3EncryptedSyncPushRequest,
                       V3EncryptedSyncPushResponse, V3EncryptedSyncPullItem,
                       V3EncryptedSyncPullResponse, V3EncryptedSyncAckRequest,
-                      DocumentReaderCapabilities,
+                      DocumentReaderCapabilities, DocumentDeltaReaderCapability,
+                      MaterialWriterRequest, MaterialWriterGate,
     GameReaderCapabilities, ProgressReaderCapabilities, WebGameWriteGate, WebDocumentWriteGate, WebProgressWriteGate, MapReaderCapabilities, ContentNoteReaderCapabilities, ContentNoteCapabilityGate, V3ReaderReadyRequest, V3CutoverRequest, V3CutoverResponse, V3SyncPullEvent,
                       encode_canonical_base64url, AccountEncryptedPushRequest, AccountSyncPullEvent)
 from .services import SyncProtocolError, SyncService
@@ -396,8 +397,15 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
     )
 
 
+def _accepts_document_delta(request: Request) -> bool:
+    # Opt-in also works with servers predating the format. A wildcard or a
+    # second Accept field cannot stand in for explicit reader support.
+    return request.headers.getlist('accept') == ['application/json; worta-document-delta=1']
+
+
 @router.get('/pull', response_model=V3EncryptedSyncPullResponse)
-def encrypted_pull(device_id: UUID, since: int = Query(ge=0, le=9_007_199_254_740_991),
+def encrypted_pull(request: Request, response: Response, device_id: UUID,
+                   since: int = Query(ge=0, le=9_007_199_254_740_991),
                    limit: int = Query(default=200, ge=1, le=500),
                    protocol_version: int = Query(...), encrypted_sync_version: int = Query(...),
                    current: AuthenticatedUser = Depends(get_current_accepted_user),
@@ -406,10 +414,11 @@ def encrypted_pull(device_id: UUID, since: int = Query(ge=0, le=9_007_199_254_74
         raise _error(SyncProtocolError('encrypted_sync_version_unsupported', 'Unsupported encrypted sync version.', 422))
     try:
         rows, next_cursor, has_more, _ = SyncService().pull_encrypted_v3(
-            session, current.user.id, device_id, since, limit,
+            session, current.user.id, device_id, since, limit, accepts_delta=_accepts_document_delta(request),
         )
     except SyncProtocolError as error:
         raise _error(error) from None
+    response.headers.add_vary_header('Accept')
     return V3EncryptedSyncPullResponse(items=_v3_pull_items(rows, current.user.id), next_cursor=next_cursor, has_more=has_more)
 
 
@@ -465,8 +474,13 @@ def recovery_history(request: Request, response: Response,
         raise _error(SyncProtocolError('recovery_parameters_invalid', 'Invalid recovery parameters.', 422))
 
     def state():
-        return session.execute(select(SyncUserState.current_sequence, SyncUserState.writer_transport_version,
-                                      SyncUserState.cutover_epoch).where(SyncUserState.user_id == current.user.id)).one_or_none()
+        row = session.execute(select(SyncUserState.current_sequence, SyncUserState.writer_transport_version,
+                                     SyncUserState.cutover_epoch, SyncUserState.document_delta_v1_required)
+                              .where(SyncUserState.user_id == current.user.id)).one_or_none()
+        if row is not None and row.document_delta_v1_required and not _accepts_document_delta(request):
+            raise _error(SyncProtocolError('document_delta_reader_required',
+                                           'This history requires a document delta reader.'))
+        return row[:3] if row is not None else None
 
     expected = (expected_cursor, 3, expected_epoch)
     service = SyncService()
@@ -515,17 +529,19 @@ def recovery_history(request: Request, response: Response,
     except SyncProtocolError as error:
         raise _error(error) from None
     response.headers['Cache-Control'] = 'no-store'
+    response.headers.add_vary_header('Accept')
     response.headers.add_vary_header(_RECOVERY_CHALLENGE)
     response.headers.add_vary_header(_RECOVERY_STATE)
     return {'state': snapshot, 'page': page} if snapshot is not None else page
 
 
 @router.post('/ack', status_code=status.HTTP_204_NO_CONTENT)
-def ack(request: V3EncryptedSyncAckRequest,
+def ack(request: V3EncryptedSyncAckRequest, http_request: Request,
         current: AuthenticatedUser = Depends(get_current_accepted_user),
         session: Session = Depends(get_cloud_session)) -> None:
     try:
-        SyncService().ack(session, current.user.id, request.device_id, request.cursor, transport_version=3)
+        SyncService().ack(session, current.user.id, request.device_id, request.cursor, transport_version=3,
+                          accepts_delta=_accepts_document_delta(http_request))
     except SyncProtocolError as error:
         raise _error(error) from None
 
@@ -743,6 +759,27 @@ def compression_reader(request: CompressionReaderCapability,
         SyncService().declare_compression_reader(session, current.user.id, request)
     except SyncProtocolError as error:
         raise _error(error) from None
+
+
+@router.put('/document-delta-reader-capabilities', status_code=status.HTTP_204_NO_CONTENT)
+def document_delta_reader(request: DocumentDeltaReaderCapability,
+                          current: AuthenticatedUser = Depends(get_current_accepted_user),
+                          session: Session = Depends(get_cloud_session)) -> None:
+    try:
+        SyncService().declare_document_delta_reader(session, current.user.id, request)
+    except SyncProtocolError as error:
+        raise _error(error) from None
+
+
+@router.post('/material-writer', response_model=MaterialWriterGate)
+def material_writer(request: MaterialWriterRequest,
+                    current: AuthenticatedUser = Depends(get_current_accepted_user),
+                    session: Session = Depends(get_cloud_session)) -> MaterialWriterGate:
+    try:
+        compression, delta = SyncService().authorize_material_seal(session, current.user.id, request)
+    except SyncProtocolError as error:
+        raise _error(error) from None
+    return MaterialWriterGate(compression_id1=compression, document_delta_v1=delta)
 
 
 @router.get('/compression-reader-capabilities', response_model=ContentNoteCapabilityGate)

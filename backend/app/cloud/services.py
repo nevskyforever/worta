@@ -22,7 +22,8 @@ from .repositories import (AuthRepository, CloudProjectRepository, GlobalLimitsR
                            normalize_username)
 from .schemas import (ENCRYPTED_SYNC_VERSION, MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES,
                       MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, SYNC_MAX_WIRE_INTEGER, SYNC_PROTOCOL_VERSION,
-                      AdminUserStorageResponse, EncryptedSyncPushItem, SyncEventEnvelope, V2EncryptedSyncPushItem,
+                      AdminUserStorageResponse, DocumentDeltaReaderCapability, MaterialWriterRequest,
+                      EncryptedSyncPushItem, SyncEventEnvelope, V2EncryptedSyncPushItem,
                       V2SyncEventEnvelope, decode_canonical_base64url, is_map_entity_id)
 from .storage import StorageBudget, account_storage
 from .tokens import (ACCESS_TOKEN_LIFETIME, EMAIL_VERIFICATION_TOKEN_LIFETIME,
@@ -639,6 +640,54 @@ class SyncService:
         except Exception:
             session.rollback()
             raise
+
+    def declare_document_delta_reader(self, session: Session, user_id: object,
+                                      request: DocumentDeltaReaderCapability) -> None:
+        session.commit()
+        with session.begin():
+            self._sync.ensure_user_state(session, user_id, lock=True)
+            device = self._registered_device(session, user_id, request.device_id)
+            if request.document_delta_v1 and not (self.document_reader_ready(device) and device.compression_id1):
+                raise SyncProtocolError('document_delta_prerequisites_required',
+                                        'Declare the document and compression readers first.')
+            device.document_delta_v1 = request.document_delta_v1
+            device.last_seen_at = utc_now()
+
+    @classmethod
+    def _delta_reader_ready(cls, device: SyncDevice) -> bool:
+        return device.document_delta_v1 and device.compression_id1 and cls.document_reader_ready(device)
+
+    def authorize_material_seal(self, session: Session, user_id: object,
+                                request: MaterialWriterRequest) -> tuple[bool, bool]:
+        """Only grants a frame format. The actual upload still needs its usual write checks."""
+        session.commit()
+        with session.begin():
+            # Registration and reader declarations take this same lock. Scoped Web
+            # authors never create devices, advertise readers or acquire pull/ACK rights here.
+            state = self._sync.user_state(session, user_id, lock=True)
+            if not request.scoped_web:
+                self._registered_device(session, user_id, request.device_id)
+            if state is None or state.writer_transport_version != 3:
+                return False, False
+            ready, _ = self.compression_gate(session, user_id)
+            if not ready:
+                return False, False
+            state.compression_id1_required = True
+            if not request.document_delta_v1:
+                return True, False
+            devices = session.scalars(select(SyncDevice).where(SyncDevice.user_id == user_id)).all()
+            delta = bool(devices) and all(self._delta_reader_ready(device) for device in devices)
+            if delta:
+                state.document_delta_v1_required = True
+            return True, delta
+
+    @classmethod
+    def _require_delta_reader(cls, state: SyncUserState, device: SyncDevice, accepts_delta: bool) -> None:
+        # A previous installation on the same device may have declared support.
+        # Require evidence from the executable serving this request as well.
+        if state.document_delta_v1_required and not (accepts_delta and cls._delta_reader_ready(device)):
+            raise SyncProtocolError('document_delta_reader_required',
+                                    'This history requires a document delta reader.')
 
     @classmethod
     def progress_reader_ready(cls, device) -> bool:
@@ -1395,6 +1444,9 @@ class SyncService:
         has_more = len(events) > limit
         visible = events[:limit]
         next_cursor = visible[-1].server_sequence if visible else since
+        if next_cursor > state.current_sequence:
+            session.refresh(state)
+            self._require_transport_mode(state, transport_version)
         return visible, next_cursor, has_more, state.current_sequence
 
     @staticmethod
@@ -1438,13 +1490,15 @@ class SyncService:
             if ciphertext_total > MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES:
                 raise cls._encrypted_pull_inconsistent()
 
-    def pull_encrypted(self, session: Session, user_id: object, device_id: object, since: int, limit: int, *, transport_version: int = 1):
+    def pull_encrypted(self, session: Session, user_id: object, device_id: object, since: int, limit: int, *,
+                       transport_version: int = 1, accepts_delta: bool = False):
         device = self._sync.get_device(session, user_id, device_id)
         if device is None:
             raise SyncProtocolError('sync_device_not_registered', 'Sync device is not registered.')
         state = self._sync.ensure_user_state(session, user_id)
         self.require_compression_reader(state, device)
         self._require_transport_mode(state, transport_version)
+        self._require_delta_reader(state, device, accepts_delta)
         if since > state.current_sequence:
             raise SyncProtocolError('sync_cursor_invalid', 'Cursor is beyond the current server sequence.', 422)
         if transport_version == 3 and not self.content_note_reader_ready(device):
@@ -1468,6 +1522,14 @@ class SyncService:
             if emitted is not None:
                 raise SyncProtocolError('progress_reader_required', 'This device must support progress readers.', 409)
         visible, next_cursor, has_more = self._materialize_encrypted_page(session, user_id, since, limit)
+        # READ COMMITTED may observe a new admission and upload between the
+        # barrier check and descriptor query. Never emit such a page unchecked.
+        if next_cursor > state.current_sequence:
+            session.refresh(state)
+            self._require_transport_mode(state, transport_version)
+            session.refresh(device)
+            self.require_compression_reader(state, device)
+            self._require_delta_reader(state, device, accepts_delta)
         return visible, next_cursor, has_more, state.current_sequence
 
     def _materialize_encrypted_page(self, session: Session, user_id: object, since: int, limit: int):
@@ -1522,9 +1584,10 @@ class SyncService:
                 )
         return rows, next_cursor, has_more, high_water
 
-    def pull_encrypted_v3(self, session: Session, user_id: object, device_id: object, since: int, limit: int):
+    def pull_encrypted_v3(self, session: Session, user_id: object, device_id: object, since: int, limit: int, *,
+                          accepts_delta: bool = False):
         rows, next_cursor, has_more, high_water = self.pull_encrypted(
-            session, user_id, device_id, since, limit, transport_version=3,
+            session, user_id, device_id, since, limit, transport_version=3, accepts_delta=accepts_delta,
         )
         self._validate_v3_encrypted_rows(rows)
         return rows, next_cursor, has_more, high_water
@@ -1550,7 +1613,9 @@ class SyncService:
                     'encrypted_sync_event_incomplete',
                     'V3 encrypted pull encountered an event without a supported opaque object.', 409,
                 )
-    def ack(self, session: Session, user_id: object, device_id: object, cursor: int, *, transport_version: int = 1) -> int:
+
+    def ack(self, session: Session, user_id: object, device_id: object, cursor: int, *,
+            transport_version: int = 1, accepts_delta: bool = False) -> int:
         try:
             session.commit()
             with session.begin():
@@ -1558,6 +1623,7 @@ class SyncService:
                 device = self._registered_device(session, user_id, device_id)
                 self.require_compression_reader(state, device)
                 self._require_transport_mode(state, transport_version)
+                self._require_delta_reader(state, device, accepts_delta)
                 if cursor > state.current_sequence:
                     raise SyncProtocolError('sync_cursor_invalid', 'Cursor is beyond the current server sequence.', 422)
                 if cursor > device.last_ack_sequence:

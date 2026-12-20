@@ -194,7 +194,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     ...requestOptions
   } = options
   const headers = new Headers(suppliedHeaders)
-  headers.set('Accept', 'application/json')
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
 
   let body: BodyInit | undefined
   if (jsonBody !== undefined && rawBody !== undefined) {

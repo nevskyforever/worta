@@ -3086,6 +3086,17 @@ fn document_sync_command(
             View { project_id } => document_sync::view(&db, &scope, &project_id),
             Reconcile => document_sync::reconcile(&mut db, &scope),
             Begin { project_id, now } => document_sync::begin(&mut db, &scope, &project_id, &now),
+            ParentFrame {
+                project_id,
+                entity_id,
+                event_id,
+            } => Ok(serde_json::json!(document_sync::parent_frame(
+                &db,
+                &scope,
+                &project_id,
+                &entity_id,
+                &event_id,
+            )?)),
             Pending { sealed, now } => {
                 document_sync::advance(&mut db, &scope.account_id, &now)?;
                 Ok(serde_json::json!(document_sync::pending(
@@ -3144,6 +3155,8 @@ fn document_sync_command(
                             | "document_unsupported_extension"
                             | "document_unsupported_structure"
                             | "document_scope_mismatch"
+                            | "document_parent_unknown"
+                            | "document_parent_invalid"
                     )
                 {
                     return Err(document_sync::Error::from(

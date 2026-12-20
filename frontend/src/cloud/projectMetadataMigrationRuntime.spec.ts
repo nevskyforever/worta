@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { syncApi } from '@/api/sync'
 import { generateAccountMasterKey, type AccountMasterKey } from '@/crypto'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
 import { ProjectMetadataMigrationRuntime, metadataImportSnapshot } from './projectMetadataMigrationRuntime'
@@ -25,6 +26,7 @@ const event = (): ProjectMetadataEvent => ({
 describe('explicit metadata migration runtime', () => {
   let amk: AccountMasterKey
   beforeAll(async () => { amk = await generateAccountMasterKey() })
+  afterEach(() => vi.restoreAllMocks())
   async function setup(pageSize = 200) {
     const auth = new NormalUserAuthRuntime({
       login: vi.fn().mockResolvedValue({ access_token: 'token', refresh_token: 'refresh', access_expires_in: 60 }),
@@ -55,6 +57,8 @@ describe('explicit metadata migration runtime', () => {
     const inbox = { readPullState: vi.fn(async () => ({ pull_cursor: 0, ack_cursor: 0 })) }
     const ack = { prepare: vi.fn(async () => ({ current_ack_cursor: 0, candidate_cursor: 1 })), commit: vi.fn(async () => 'advanced') }
     const api = { readerReady: vi.fn(async () => {}), cutover: vi.fn(async () => ({ writer_transport_version: 3, cutover_epoch: 2 })),
+      noteReaderCapabilities: vi.fn(), mapReaderCapabilities: vi.fn(), documentReaderCapabilities: vi.fn(),
+      progressReaderCapabilities: vi.fn(), compressionReaderCapabilities: vi.fn(), documentDeltaReader: vi.fn(),
       pushMetadata: vi.fn<(_token: string, _device: string, items: V3MetadataPushItem[]) => Promise<{ protocol_version: number; encrypted_sync_version: number; results: { event_id: string; server_sequence: number; duplicate: boolean }[]; current_cursor: number }>>(async () => ({ protocol_version: 3, encrypted_sync_version: 3, results: [{ event_id: EVENT, server_sequence: 1, duplicate: false }], current_cursor: 1 })),
       pull: vi.fn<typeof encryptedSyncV3Api.pull>(async () => ({ protocol_version: 3, encrypted_sync_version: 3, items: [], next_cursor: 0, has_more: false })),
       ack: vi.fn(async () => {}),
@@ -157,6 +161,7 @@ describe('explicit metadata migration runtime', () => {
 
   it('continues beyond sixteen pages using durable progress and resumes after a lost persistence response', async () => {
     const h = await setup(1)
+    const register = vi.spyOn(syncApi, 'registerDevice').mockResolvedValue({protocol_version:1, device_id:DEVICE, last_ack_cursor:0})
     const boot = event().header.bootstrap_id
     const descriptors = vi.spyOn((await import('@/api/cloudProjects')).cloudProjectsApi, 'listBootstraps')
       .mockResolvedValue({ projects: [{ project_id: PROJECT, bootstrap_id: boot, state: 'active' }], current_cursor: 35 } as never)
@@ -186,6 +191,13 @@ describe('explicit metadata migration runtime', () => {
     h.api.pull.mockImplementation(async (_token, _device, since) => ({ protocol_version: 3, encrypted_sync_version: 3,
       items: wire.slice(since, since + 1), next_cursor: Math.min(since + 1, 35), has_more: since + 1 < 35 }) as never)
     await expect(h.runtime.importSnapshot('local', DEVICE, PROJECT)).rejects.toThrow('lost_response_after_commit')
+    expect(register).toHaveBeenCalledWith('token', DEVICE)
+    for (const advertise of [h.api.noteReaderCapabilities, h.api.mapReaderCapabilities,
+      h.api.documentReaderCapabilities, h.api.compressionReaderCapabilities, h.api.documentDeltaReader,
+      h.api.progressReaderCapabilities]) {
+      expect(register).toHaveBeenCalledBefore(advertise)
+      expect(advertise).toHaveBeenCalledBefore(h.api.pull)
+    }
     expect(cursor).toBe(5)
     await expect(h.runtime.importSnapshot('local', DEVICE, PROJECT)).rejects.toThrow('metadata_import_continuation_required')
     expect(cursor).toBe(21)
@@ -198,6 +210,7 @@ describe('explicit metadata migration runtime', () => {
 
   it('blocks a nonadvancing page or exhausted resource status without inventing import authority', async () => {
     const h = await setup()
+    vi.spyOn(syncApi, 'registerDevice').mockResolvedValue({protocol_version:1, device_id:DEVICE, last_ack_cursor:0})
     const boot = event().header.bootstrap_id
     const descriptors = vi.spyOn((await import('@/api/cloudProjects')).cloudProjectsApi, 'listBootstraps')
       .mockResolvedValue({ projects: [{ project_id: PROJECT, bootstrap_id: boot, state: 'active' }] } as never)

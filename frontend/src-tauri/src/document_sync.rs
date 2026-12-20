@@ -3,7 +3,6 @@ use crate::{document_codec as codec, project_metadata_sync as metadata, sqlite};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashSet;
 #[derive(Debug)]
 pub(crate) enum Error {
     Code(String),
@@ -261,33 +260,41 @@ fn parent_revision(db: &Connection, a: &str, e: &codec::Event) -> Result<i64> {
     }
     Ok(max)
 }
-fn covered(db: &Connection, a: &str, descendant: &str, ancestor: &str) -> Result<bool> {
-    let mut pending = vec![descendant.to_string()];
-    let mut seen = HashSet::new();
-    while let Some(id) = pending.pop() {
-        if id == ancestor {
-            return Ok(true);
-        }
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        if seen.len() > 4096 {
-            return fail("document_causal_proof_limit");
-        }
-        let raw: Option<String> = db
-            .query_row(
-                "SELECT parents_json FROM cloud_document_events WHERE account_id=?1 AND event_id=?2",
-                params![a, id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(raw) = raw {
-            let parents: Vec<String> = serde_json::from_str(&raw)
-                .map_err(|_| Error::Code("document_parent_invalid".into()))?;
-            pending.extend(parents)
-        }
+// parent_revision admits only previously applied or conflict-preserved
+// parents. Therefore an existing tip can be covered only by a direct edge:
+// an intermediate descendant would already have removed it from the tips.
+// Parent lists are sorted and bounded by the codec. Never traverse a whole
+// branch (including unrelated edits) to advance the current frontier.
+fn advance_tips(
+    db: &Connection,
+    a: &str,
+    h: &codec::Header,
+    mut tips: Vec<String>,
+) -> Result<Vec<String>> {
+    let raw: String = db.query_row(
+        "SELECT parents_json FROM cloud_document_events
+         WHERE account_id=?1 AND event_id=?2 AND project_id=?3 AND entity_id=?4
+           AND stage_id IS ?5 AND revision=?6",
+        params![
+            a,
+            h.event_id,
+            h.project_id,
+            h.entity_id,
+            h.stage_id,
+            h.revision
+        ],
+        |r| r.get(0),
+    )?;
+    let stored: Vec<String> =
+        serde_json::from_str(&raw).map_err(|_| Error::Code("document_parent_invalid".into()))?;
+    if stored != h.parents {
+        return fail("document_parent_invalid");
     }
-    Ok(false)
+    tips.retain(|tip| h.parents.binary_search(tip).is_err());
+    tips.push(h.event_id.clone());
+    tips.sort();
+    tips.dedup();
+    Ok(tips)
 }
 struct ApplyPlan {
     event: codec::Event,
@@ -805,7 +812,7 @@ pub(crate) fn apply(
   }
   let conflict=old!=h.parents || (!own&&!unchanged&&!decision_matches) || (decision.is_some()&&!decision_matches);
   if !unchanged && (!own||conflict) {tx.execute("INSERT OR IGNORE INTO cloud_document_local_candidates VALUES(?1,?2,?3,?4,?5)",params![a,h.event_id,h.project_id,h.entity_id,src.to_string()])?;}
-  let mut new_tips=Vec::new();for tip in old{if !covered(tx,a,&h.event_id,&tip)?{new_tips.push(tip)}}new_tips.push(h.event_id.clone());new_tips.sort();new_tips.dedup();
+  let new_tips=advance_tips(tx,a,h,old)?;
   let plan=if conflict || own&&decision.is_none()&&local.as_ref().is_ok_and(|local|local!=&e.document){None}else{match projection(tx,&h.project_id,&h.entity_id,&e.document){Ok(p)=>Some(p),Err(blocker)=>{tx.execute("UPDATE cloud_document_events SET state='waiting',blocker=?1 WHERE account_id=?2 AND event_id=?3",params![blocker.to_string(),a,h.event_id])?;tx.execute("UPDATE cloud_sync_inbox SET state='orphan',error_code=?1 WHERE account_id=?2 AND event_id=?3",params![blocker.to_string(),a,h.event_id])?;return Ok((vec![],None))}}};
   let auth=plan.as_ref().map(|plan|sqlite::OwnedRemoteApplyAuthorization{event_id:h.event_id.clone(),account_id:a.clone(),project_id:h.project_id.clone(),entity_id:h.entity_id.clone(),operation:"upsert".into(),payload_json:Some(plan.to_string()),prior_payload_json:Some(src.to_string())}).into_iter().collect();
   Ok((auth,Some(ApplyPlan{event:e.clone(),seq,nonce:nonce.to_vec(),ciphertext:ciphertext.to_vec(),outcome:if conflict{"conflict_preserved"}else{"applied"}.into(),projection:plan,new_tips,own})))
@@ -906,6 +913,57 @@ pub(crate) fn assert_project_scope(
         return fail("document_scope_mismatch");
     }
     Ok(())
+}
+
+// Delta decoding in the shared client needs the exact authenticated parent, never
+// the current editor contents or an unconfirmed local draft. Read everything in
+// one snapshot so account changes cannot race the ledger and dependency checks.
+pub(crate) fn parent_frame(
+    db: &Connection,
+    scope: &metadata::MetadataScope,
+    project_id: &str,
+    entity_id: &str,
+    event_id: &str,
+) -> Result<Option<Vec<u8>>> {
+    let tx = db.unchecked_transaction()?;
+    assert_project_scope(&tx, scope, project_id)?;
+    let account = &scope.account_id;
+    let row = tx
+        .query_row(
+            "SELECT e.canonical_frame, e.revision, e.stage_id, e.server_sequence
+             FROM cloud_document_events e
+             JOIN cloud_sync_project_bootstraps b USING(account_id, project_id)
+             WHERE e.account_id=?1 AND e.project_id=?2 AND e.entity_id=?3 AND e.event_id=?4
+               AND b.phase!='paused' AND e.state IN ('applied','conflict_preserved')",
+            params![account, project_id, entity_id, event_id],
+            |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((frame, revision, stage_id, seq)) = row else {
+        return Ok(None);
+    };
+    let event = codec::decode(&frame)?;
+    let h = &event.header;
+    if frame[11] != 0
+        || h.account_id != scope.canonical_user_id
+        || h.project_id != project_id
+        || h.entity_id != entity_id
+        || h.event_id != event_id
+        || h.stage_id != stage_id
+        || h.revision != revision
+        || !ack_proven(&tx, account, seq)?
+    {
+        return fail("document_parent_invalid");
+    }
+    codec::dependencies_ready(&tx, account, &scope.canonical_user_id, &h.device_id, &event)?;
+    Ok((event.mutation == "upsert").then_some(frame))
 }
 
 pub(crate) fn decide(
@@ -1021,6 +1079,11 @@ pub(crate) enum Request {
     Pending {
         sealed: bool,
         now: String,
+    },
+    ParentFrame {
+        project_id: String,
+        entity_id: String,
+        event_id: String,
     },
     Seal {
         event_id: String,
@@ -1298,6 +1361,10 @@ mod tests {
         drop(privileged);
         let db = sqlite::open_database(&path).unwrap();
         assert_eq!(
+            parent_frame(&db, &scope(), "P1", &e.header.entity_id, &e.header.event_id).unwrap(),
+            None
+        );
+        assert_eq!(
             db.query_row("SELECT count(*) FROM cloud_document_events", [], |r| r
                 .get::<_, i64>(0))
                 .unwrap(),
@@ -1319,6 +1386,10 @@ mod tests {
         drop(privileged);
         let db = sqlite::open_database(&path).unwrap();
         assert!(ack_proven(&db, A, 2).unwrap());
+        assert_eq!(
+            parent_frame(&db, &scope(), "P1", &e.header.entity_id, &e.header.event_id).unwrap(),
+            Some(frame)
+        );
         assert!(db
             .execute("UPDATE documents SET title='unauthorized'", [])
             .is_err());
@@ -1342,6 +1413,145 @@ mod tests {
         }
         e
     }
+
+    #[test]
+    fn parent_frame_requires_exact_scope_and_applied_history_after_restart() {
+        let (db, path) = seed(false);
+        let root = fixture();
+        let h = &root.header;
+        let lookup = |db: &Connection, event_id: &str| {
+            parent_frame(db, &scope(), &h.project_id, &h.entity_id, event_id)
+        };
+        inbox(&db, &root, 2);
+        assert_eq!(lookup(&db, &h.event_id).unwrap(), None);
+        drop(db);
+        assert_eq!(receive(&path, &root, 2), "applied");
+        let edit = child(&root, "update", "changed");
+        assert_eq!(receive(&path, &edit, 3), "applied");
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(
+            lookup(&db, &h.event_id).unwrap(),
+            Some(codec::encode(&root).unwrap())
+        );
+        assert_eq!(
+            lookup(&db, &edit.header.event_id).unwrap(),
+            Some(codec::encode(&edit).unwrap())
+        );
+        assert!(parent_frame(&db, &scope(), "other", &h.entity_id, &h.event_id).is_err());
+        assert_eq!(
+            parent_frame(&db, &scope(), "P1", "other", &h.event_id).unwrap(),
+            None
+        );
+        let mut wrong = scope();
+        wrong.device_id = metadata::new_event_id().unwrap();
+        assert!(parent_frame(&db, &wrong, "P1", &h.entity_id, &h.event_id).is_err());
+        wrong = scope();
+        wrong.canonical_user_id = metadata::new_event_id().unwrap();
+        assert!(parent_frame(&db, &wrong, "P1", &h.entity_id, &h.event_id).is_err());
+
+        // Even a valid canonical frame is not a trusted base until applied.
+        let draft = child(&edit, "update", "local");
+        let tx = db.transaction().unwrap();
+        queue(&tx, A, &draft).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(lookup(&db, &draft.header.event_id).unwrap(), None);
+        let tx = db.transaction().unwrap();
+        tx.execute(
+            "UPDATE cloud_document_events SET state='applied',server_sequence=4 WHERE event_id=?1",
+            [&draft.header.event_id],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            lookup(&db, &draft.header.event_id).unwrap_err().to_string(),
+            "document_parent_invalid"
+        );
+        assert!(!ack_proven(&db, A, 4).unwrap());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn document_history_keeps_parallel_tips_after_4096_versions() {
+        let (mut db, path) = seed(false);
+        let mut last = fixture();
+        let delayed = child(&last, "update", "offline change to the original");
+        // Seed the already-retained prefix in one transaction. Exercise the normal
+        // inbox, authenticated apply and ledger at and beyond the old boundary.
+        let tx = db.transaction().unwrap();
+        for seq in 2..=4096 {
+            store(
+                &tx,
+                A,
+                &last,
+                &codec::encode(&last).unwrap(),
+                "applied",
+                Some(seq),
+            )
+            .unwrap();
+            if seq < 4096 {
+                last = child(&last, "update", "history");
+            }
+        }
+        let id = &last.header.entity_id;
+        tx.execute(
+            "INSERT INTO cloud_document_tips VALUES(?1,'P1',?2,?3)",
+            params![A, id, last.header.event_id],
+        )
+        .unwrap();
+        let fork = child(&last, "update", "checkpoint");
+        inbox(&tx, &fork, 4097);
+        tx.commit().unwrap();
+        assert_eq!(
+            received(&db, A, 4096, 8).unwrap()[0]["event_id"],
+            fork.header.event_id
+        );
+        drop(db);
+        assert_eq!(receive(&path, &fork, 4097), "applied");
+        let left = child(&fork, "update", "left");
+        let right = child(&fork, "update", "right");
+        let next = child(&right, "update", "right again");
+        assert_eq!(receive(&path, &left, 4098), "applied");
+        assert_eq!(receive(&path, &right, 4099), "conflict_preserved");
+        assert_eq!(receive(&path, &next, 4100), "conflict_preserved");
+        let db = sqlite::open_database(&path).unwrap();
+        let mut heads = vec![left.header.event_id.clone(), next.header.event_id.clone()];
+        heads.sort();
+        assert_eq!(tips(&db, A, "P1", id).unwrap(), heads);
+        for e in [&fork, &left, &right, &next] {
+            assert_eq!(
+                parent_frame(&db, &scope(), "P1", id, &e.header.event_id).unwrap(),
+                Some(codec::encode(e).unwrap())
+            );
+        }
+        drop(db);
+        // A device can return with an edit based on the very first snapshot.
+        // Advancing the long branch must keep that stale sibling and the local one.
+        assert_eq!(receive(&path, &delayed, 4101), "conflict_preserved");
+        let continued = child(&next, "update", "right continued");
+        assert_eq!(receive(&path, &continued, 4102), "conflict_preserved");
+        let db = sqlite::open_database(&path).unwrap();
+        let mut heads = vec![
+            left.header.event_id.clone(),
+            continued.header.event_id.clone(),
+            delayed.header.event_id.clone(),
+        ];
+        heads.sort();
+        assert_eq!(tips(&db, A, "P1", id).unwrap(), heads);
+        assert_eq!(current(&db, "P1", id).unwrap(), left.document);
+        assert!(ack_proven(&db, A, 4102).unwrap());
+        let mut altered = continued.header.clone();
+        altered.parents = vec![delayed.header.event_id.clone()];
+        assert_eq!(
+            advance_tips(&db, A, &altered, heads)
+                .unwrap_err()
+                .to_string(),
+            "document_parent_invalid"
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn self_echo_preserves_editor_revision_and_word_comparison() {
         let (db, path) = seed(false);

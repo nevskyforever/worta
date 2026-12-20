@@ -1,14 +1,11 @@
 import { compressionBlocker } from './frameCompression'
 import {invoke} from '@tauri-apps/api/core'
 import {encryptedSyncV3Api} from '@/api/encryptedSyncV3'
-import {syncApi} from '@/api/sync'
 import {decryptObjectBytes,encryptObjectBytes} from '@/crypto'
 import {KeyNotProvisionedError} from '@/auth/keyContext'
 import {StaleAuthContextError} from '@/auth/userAuth'
 import {diagnostics} from '@/diagnostics/service'
 import {ProjectMetadataMigrationRuntime} from './projectMetadataMigrationRuntime'
-import {NOTE_READER_SUPPORT} from './contentNoteRuntime'
-import {DOCUMENT_READER_SUPPORT, MAP_READER_SUPPORT} from './materialReaders'
 import {unframeProgressEvent,type ProgressEvent} from './progressCodec'
 import type {ProgressChain} from './progressTransition'
 export type {ProgressChain} from './progressTransition'
@@ -22,11 +19,11 @@ interface Pending{event:ProgressEvent;frame:number[];nonce:number[]|null;ciphert
 interface Incoming{event_id:string;server_sequence:number;source_device_id:string;project_id:string;entity_id:string;revision:number;updated_at:string;nonce:number[];ciphertext:number[]}
 export class ProgressSyncError extends Error{constructor(readonly code:string){super(code)}}
 const now=()=>canonicalizeSyncTimestamp(new Date().toISOString())
-export const PROGRESS_READER_SUPPORT={frame_version:1,codec_id:11,codec_version:1,reader_version:1,compression_zero:true} as const
+export { PROGRESS_READER_SUPPORT } from './materialReaders'
 const native=<T>(scope:MetadataScope,request:unknown):Promise<T>=>invoke<T>('progress_sync_command',{scope,request})
 /** Capability advertising never captures data. Only beginProgress is publication consent. */
 export class ProgressSyncRuntime extends ProjectMetadataMigrationRuntime{
- async declareSupport(account:string,device:string){const {scope,context}=await this.scope(account,device);await this.auth.authorized(t=>syncApi.registerDevice(t,device));this.assertCurrent(context);await this.auth.authorized(t=>encryptedSyncV3Api.noteReaderCapabilities(t,device,NOTE_READER_SUPPORT));this.assertCurrent(context);await this.auth.authorized(t=>encryptedSyncV3Api.mapReaderCapabilities(t,device,MAP_READER_SUPPORT));this.assertCurrent(context);await this.auth.authorized(t=>encryptedSyncV3Api.documentReaderCapabilities(t,device,DOCUMENT_READER_SUPPORT));this.assertCurrent(context);await this.auth.authorized(t=>encryptedSyncV3Api.progressReaderCapabilities(t,device,PROGRESS_READER_SUPPORT));this.assertCurrent(context);return scope}
+ async declareSupport(account:string,device:string){ return this.declareHistoryReaders(account,device) }
  private async gate(account:string,device:string){await this.requireMode3(account,device);const {scope,context}=await this.scope(account,device);const gate=await this.auth.authorized(t=>encryptedSyncV3Api.progressReaderGate(t));this.assertCurrent(context);if(!gate.value.ready)throw new ProgressSyncError('progress_readers_not_ready');return {scope,context}}
  async viewProgress(account:string,device:string,project:string):Promise<ProgressAuthorityView>{const {scope,context}=await this.scope(account,device);const view=await native<ProgressAuthorityView>(scope,{action:'view',project_id:project});this.assertCurrent(context);return view}
  async beginProgress(account:string,device:string,project:string):Promise<ProgressAuthorityView>{await this.declareSupport(account,device);const {scope,context}=await this.gate(account,device);const view=await native<ProgressAuthorityView>(scope,{action:'begin',project_id:project,now:now()});this.assertCurrent(context);diagnostics.record('migrations','progress_migration','succeeded',undefined,{count:view.owners.length});return view}

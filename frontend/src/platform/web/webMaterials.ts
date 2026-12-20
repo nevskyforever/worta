@@ -166,7 +166,11 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
   }
   const timestamp = canonicalizeSyncTimestamp(wire.updated_at)
   const openFrame = () => openBrowserCanonicalObject(amk, { accountId: metadata.account_id,
-    projectId: wire.project_id, entityId: wire.entity_id, entityType: kind, eventId: wire.event_id }, object)
+    projectId: wire.project_id, entityId: wire.entity_id, entityType: kind, eventId: wire.event_id }, object, async () => {
+    const document = view.documents.find(doc => doc.id === wire.entity_id)
+    if (!document || !prior) return
+    return { document, eventId: prior.event_id, revision: prior.revision, bootstrapId: metadata.bootstrap_id }
+  })
   if (legacy) {
     const event = await openLegacyNote(amk, metadata.account_id, wire, object)
     verifyNote(history, event, prior, view.notes.find(note => note.id === wire.entity_id))

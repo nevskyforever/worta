@@ -5,9 +5,12 @@ import type { AuthoritativeKeyContextLease } from '@/auth/keyContext'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { ApiError } from '@/api/client'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
-import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
+import { encryptedSyncV3Api, type V3MetadataPushItem } from '@/api/encryptedSyncV3'
 import { encodeBase64Url } from '@/api/base64url'
-import { generateAccountMasterKey } from '@/crypto'
+import { decryptObjectBytes, generateAccountMasterKey } from '@/crypto'
+import { sealWebMaterial } from './materialAuthor'
+import { appendWebMaterial, emptyMaterials } from './webMaterials'
+import type { BrowserCloudProjectRead } from './cloudRead'
 import { sealProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
 import type { BrowserReceivedInboxRecord } from './syncDurability'
@@ -78,6 +81,57 @@ beforeEach(async () => {
 })
 
 describe('Online-Only ciphertext receiver, without apply proofs', () => {
+  it('reopens the retained v1 parent before accepting a v2 document on the next recovery page', async () => {
+    const key = await generateAccountMasterKey()
+    try {
+      const peer = { ...scope, deviceId: crypto.randomUUID() }
+      const metadata = structuredClone(base)
+      const h = metadata.header
+      h.bootstrap_id = anchor.registry.projects.find(p => p.project_id === h.project_id)!.bootstrap_id!
+      h.device_id = peer.deviceId
+      const materials = emptyMaterials()
+      const read: BrowserCloudProjectRead = { kind: 'materials', cursor: 1, projectId: h.project_id, metadata: metadata.metadata!,
+        planHead: { header: h, epoch: 2 }, materials, ready: false, declarationAllowed: false, writerAuthorized: false }
+      const edit = { kind: 'document' as const, projectId: h.project_id, stageId: null, cursor: 1,
+        eventId: crypto.randomUUID(), title: 'До правки', content: { type: 'doc', content: Array.from({ length: 128 },
+          (_, i) => ({ type: 'paragraph', content: [{ type: 'text', text: `Параграф ${i} — ${i ** 4}.` }] })) } }
+      const first = await sealWebMaterial(peer, read, edit, key)
+      await appendWebMaterial(key, materials, h, undefined,
+        { ...first.item.event, device_id: peer.deviceId, server_sequence: 2 }, first.item.object)
+      const update = await sealWebMaterial(peer, { ...read, cursor: 2 },
+        { ...edit, cursor: 2, eventId: crypto.randomUUID(), title: 'После правки' }, key,
+        async () => ({ compression_id1: true, document_delta_v1: true }))
+      const transport = await decryptObjectBytes(key, { userId: scope.canonicalUserId, projectId: h.project_id,
+        entityId: first.item.event.entity_id, entityType: 'document' }, update.item.object)
+      expect([...transport.slice(9, 11)]).toEqual([10, 2])
+      transport.fill(0)
+      const wire = ({ event, object }: V3MetadataPushItem, server_sequence: number) => ({
+        event: { ...event, device_id: peer.deviceId, server_sequence },
+        object: { ...object, nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext) },
+      })
+      const prefix = [wire({ event: { event_id: h.event_id, entity_id: h.entity_id, project_id: h.project_id,
+        entity_type: 'project_metadata', operation: 'upsert', revision: 1, updated_at: h.updated_at, deleted_at: null },
+        object: await sealProjectMetadataEvent(key, metadata) }, 1), wire(first.item, 2)]
+      const valid = wire(update.item, 3)
+      update.item.object.ciphertext[0]! ^= 1
+      const damaged = wire(update.item, 3)
+      const recovery = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw')
+        .mockResolvedValueOnce(wirePage(prefix, 2, true)).mockResolvedValueOnce(wirePage([damaged], 3, false))
+        .mockResolvedValueOnce(wirePage(prefix, 2, true)).mockResolvedValueOnce(wirePage([valid], 3, false))
+      const input = { auth, scope, signal: controller.signal, current: () => active, openStorage, delivery: 'recovery' as const,
+        lease: { ...lease, use: operation => operation(key) } satisfies AuthoritativeKeyContextLease }
+      await expect(receiveBrowserAccountHistory(input)).rejects.toThrow()
+      expect(state.manifest).toMatchObject({ phase: 'receiving', receive_cursor: 2 })
+      expect(store.commitPage).toHaveBeenCalledTimes(1)
+      expect(store.finish).not.toHaveBeenCalled()
+      state = structuredClone(state)
+      await expect(receiveBrowserAccountHistory(input)).resolves.toMatchObject({ events: 3, ownerProofs: 0, ready: false })
+      expect(recovery.mock.calls.map(call => call[1])).toEqual([0, 2, 0, 2])
+      expect(store.commitPage).toHaveBeenCalledTimes(2)
+      expect(state.rows.map(row => JSON.parse(row.wire_item))).toEqual([...prefix, valid])
+    } finally { key.fill(0) }
+  })
+
   it('uses the explicit recovery delivery with the pinned snapshot and no ordinary pull', async () => {
     const recovery = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async (_token, since, limit, cursor, epoch) => {
       expect(cursor).toBe(3); expect(epoch).toBe(2)
