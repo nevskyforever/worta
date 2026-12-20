@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from ..dependencies import (AuthenticatedUser, get_authentication_service,
                             get_cloud_session, get_current_accepted_user,
                             get_current_user, get_email_sender)
+from .aggregate_usage import MODE as USAGE_MODE, current_usage
 from .email import EmailDeliveryError, EmailSender, OutgoingEmail
 from .invitations import InvitationError, PrivateInvitationService
 from .legal_documents import (DEFAULT_LEGAL_DOCUMENT_REGISTRY, DocumentConfirmation,
@@ -385,7 +386,10 @@ def legal_document_status(request: Request, response: Response,
     except LegalDocumentError as error:
         raise HTTPException(error.status_code, detail={'code': error.code}) from None
     response.headers['Cache-Control'] = 'private, no-store'
-    return _legal_response(documents, missing)
+    status = _legal_response(documents, missing)
+    if not missing and not current.session.admin_mode and current_usage(request) is not None:
+        status.activity_mode = USAGE_MODE
+    return status
 
 
 @router.post('/legal/documents/accept', response_model=LegalDocumentStatusResponse)
@@ -403,7 +407,10 @@ def accept_legal_documents(payload: AuthenticatedLegalAcceptRequest, request: Re
         raise HTTPException(error.status_code, detail={'code': error.code}) from None
     documents, missing = service.status(session, current.user.id, payload.language)
     response.headers['Cache-Control'] = 'private, no-store'
-    return _legal_response(documents, missing)
+    status = _legal_response(documents, missing)
+    if not missing and not current.session.admin_mode and current_usage(request) is not None:
+        status.activity_mode = USAGE_MODE
+    return status
 
 
 @router.get('/account/crypto', response_model=CurrentUserCryptoResponse)

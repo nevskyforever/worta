@@ -274,7 +274,9 @@ def test_release_is_pinned_and_drafts_are_never_returned():
     assert [doc.document_type for doc in configured_registry(None).current('ru')] == ['beta_terms']
     with pytest.raises(ValueError):
         configured_registry('0' * 64)
-    assert len(configured_registry(review_digest()).current('en')) == 5
+    assert {doc.document_id for doc in configured_registry(review_digest()).current('en')} == {
+        'wotra.user_agreement', 'wotra.privacy_policy', 'wotra.personal_data_consent', 'wotra.beta_terms',
+    }
 
 
 def test_public_registration_checks_exact_version_before_creating_a_pending_account(cloud_client):
@@ -283,7 +285,9 @@ def test_public_registration_checks_exact_version_before_creating_a_pending_acco
     public = client.get('/api/v1/legal/documents/public?language=de')
     assert public.status_code == 200 and public.headers['cache-control'] == 'no-store'
     docs = public.json()['documents']
-    assert len(docs) == 5 and all(not doc['accepted'] and doc['language'] == 'ru' for doc in docs)
+    assert len(docs) == 4 and all(not doc['accepted'] and doc['language'] == 'ru' for doc in docs)
+    assert all(doc['document_id'] != 'wotra.activity_consent' for doc in docs)
+    assert public.json().get('activity_mode') is None
     confirmations = _registration_documents(client)
     assert {doc['document_id'] for doc in confirmations} == {
         'wotra.user_agreement', 'wotra.beta_terms', 'wotra.personal_data_consent',
