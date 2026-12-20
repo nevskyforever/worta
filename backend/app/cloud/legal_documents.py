@@ -162,7 +162,7 @@ def _review_set() -> tuple[LegalDocumentVersion, ...]:
             raise ValueError('Missing legal text.')
         return LegalDocumentVersion(
             document_id=f'wotra.{kind}', document_type=kind,
-            revision='2026-12-20.5', language='ru', title=title, content=body,
+            revision='2026-12-20.6', language='ru', title=title, content=body,
             mandatory=required, requires_explicit_acceptance=kind != 'privacy_policy',
             approved=False,
         )

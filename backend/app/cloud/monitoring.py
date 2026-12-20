@@ -199,7 +199,7 @@ def overview(request: Request, span: str = '24h', admin: AuthenticatedUser = Dep
     }
     if usage is not None:
         try:
-            usage_report = usage.report(now, duration, bucket, active)
+            usage_report = usage.report(now, duration, bucket)
         except OSError:
             # The operator module stops on audit failure. Preserve host metrics.
             usage_report['activity_enabled'] = False

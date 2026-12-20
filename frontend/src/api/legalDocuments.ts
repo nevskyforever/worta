@@ -16,7 +16,7 @@ export interface LegalDocument {
 }
 
 export interface LegalDocumentStatus {
-  activity_mode?: 'aggregate_v1' | null
+  activity_mode?: 'aggregate_v2' | null
   documents: LegalDocument[]
   missing_required_document_ids: string[]
 }

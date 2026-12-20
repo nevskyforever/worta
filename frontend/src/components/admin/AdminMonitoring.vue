@@ -51,22 +51,30 @@ const trendLabels = computed(()=>series.value[0]?.values.map((_,i)=>time(report.
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
-function isEstimate(value: unknown): value is number | null {
-  return value === null || (isCount(value) && value >= 5 && value % 5 === 0)
+function isSample(value: unknown): value is number | null {
+  return value === null || isCount(value)
 }
 const activity = computed(() => {
   const r = report.value
-  // Older servers use the same fields for exact per-account counts.
-  if (r?.activity_mode !== 'aggregate_v1' || r.activity_enabled !== true
+  // v1 rounded counts and suppressed small groups. It cannot supply exact totals.
+  if (r?.activity_mode !== 'aggregate_v2' || r.activity_enabled !== true
     || typeof r.activity_partial !== 'boolean' || !isCount(r.activity_until)
     || !isCount(r.timestamp) || !isCount(r.start) || r.start >= r.timestamp
     || r.activity_until !== Math.floor(r.timestamp / 300) * 300
-    || !isCount(r.bucket) || !r.bucket || !isEstimate(r.unique) || !isEstimate(r.recent)
+    || !isCount(r.bucket) || !r.bucket || !isSample(r.unique) || !isSample(r.recent)
     || !Array.isArray(r.activity) || r.activity.length !== (r.timestamp - r.start) / r.bucket
-    || !r.activity.every(isEstimate) || !Array.isArray(r.last_hour)
-    || r.last_hour.length !== 12 || !r.last_hour.every(isEstimate)) return null
-  return { ...r, start: r.activity_until - (r.timestamp - r.start) }
+    || !r.activity.every(isSample) || !Array.isArray(r.last_hour)
+    || r.last_hour.length !== 12 || !r.last_hour.every(isSample)) return null
+  const incomplete = r.activity_partial || r.activity.includes(null)
+  return {
+    start: r.activity_until - (r.timestamp - r.start), until: r.activity_until,
+    incomplete, unique: r.unique, recent: r.recent,
+    activity: r.activity, last_hour: r.last_hour,
+  }
 })
+function sparkScale(values: (number | null)[]) {
+  return Math.max(1, ...values.map(value => value ?? 0))
+}
 const registrationCurve = computed(() => {
   const r = report.value
   if (!r || !Array.isArray(r.registrations)) return []
@@ -108,13 +116,17 @@ const status=computed(()=>{
 const kpis=computed(()=>{
   const r=report.value,s=w.value,a=activity.value
   return [
-    {name:s.total, color:'blue',icon:peopleOutline,value:fmt(r?.total),note:r?'+'+fmt(r.new)+' '+s.new:'',spark:registrationCurve.value,
+    {name:s.total, color:'blue',icon:peopleOutline,value:fmt(r?.total),note:r?'+'+fmt(r.new)+' '+s.new:'',spark:registrationCurve.value,scale:undefined,
       detail:r?[s.enabled+' · '+fmt(r.enabled),s.waiting+' · '+fmt(r.waiting),s.blocked+' · '+fmt(r.blocked)].join('    '):''},
     ...(a ? [
-      {name:s.active+' '+period(span.value),color:'purple',icon:personOutline,value:fmt(a.unique),note:s.estimate,spark:a.activity,detail:s.activity},
-      {name:s.now,color:'teal',icon:pulseOutline,value:fmt(a.recent),note:s.estimate,spark:a.last_hour,detail:s.activity},
+      {name:s.active+' '+period(span.value),color:'purple',icon:personOutline,value:fmt(a.unique),
+        note:a.incomplete?(a.unique==null?s.incomplete:s.observed):a.unique==null?s.unknown:s.through+' '+time(a.until),
+        spark:a.activity,scale:sparkScale(a.activity),detail:s.activity},
+      {name:s.now,color:'teal',icon:pulseOutline,value:fmt(a.recent),
+        note:a.recent==null?s.unknown:time(a.until-300)+' – '+time(a.until),
+        spark:a.last_hour,scale:sparkScale(a.last_hour),detail:s.activity},
     ] : []),
-    {name:s.latency,color:'amber',icon:timeOutline,value:api.value?.latency==null?'—':fmt(api.value.latency)+' '+s.ms,note:s.p95,spark:api.value?.latencies?.map(v=>Math.round(v[1])),detail:s.time},
+    {name:s.latency,color:'amber',icon:timeOutline,value:api.value?.latency==null?'—':fmt(api.value.latency)+' '+s.ms,note:s.p95,spark:api.value?.latencies?.map(v=>Math.round(v[1])),scale:undefined,detail:s.time},
   ]
 })
 const errors=computed(()=>{
@@ -212,7 +224,15 @@ onBeforeUnmount(() => {
       <button v-for="(k,i) in kpis" :key="k.name" class="box kpi" :style="{'--tone':'var(--'+k.color+')'}" :aria-expanded="selected===i" @click="selected=selected===i?-1:i">
         <span class="k-label"><IonIcon :icon="k.icon" />{{ k.name }}</span>
         <span class="w-between k-value"><b>{{ k.value }}</b>
-          <MetricChart v-if="k.spark?.some(v => v !== null)" :title="k.name" :series="[{ name:k.name,color:k.color,values:k.spark }]" :labels="k.spark.map((_,i)=>String(i))" small />
+          <template v-if="k.spark?.some(v => v !== null)">
+            <span v-if="k.scale" class="activity-spark" aria-hidden="true">
+              <span v-for="(value,j) in k.spark" :key="j">
+                <i v-if="value === 0" class="zero" />
+                <i v-else-if="value != null" :style="{height:100*value/k.scale+'%'}" />
+              </span>
+            </span>
+            <MetricChart v-else :title="k.name" :series="[{ name:k.name,color:k.color,values:k.spark }]" :labels="k.spark.map((_,i)=>String(i))" small />
+          </template>
         </span>
         <span class="muted">{{ k.note }}</span>
       </button>
@@ -235,9 +255,14 @@ onBeforeUnmount(() => {
       </section>
       <section class="box usage">
         <div class="w-between"><h2>{{ bars.name }}</h2><span v-if="report" class="muted">{{ report.bucket===300?'5 '+w.minute:report.bucket===3600?period('1h'):'1 '+w.day }}</span></div>
-        <MetricChart v-if="bars.values.some(v => v !== null)" :key="bars.name" :series="[bars]" :labels="barLabels" :title="bars.name" bar/>
+        <div v-if="bars.values.some(v => v !== null)" class="usage-plot">
+          <MetricChart :key="bars.name" :series="[bars]" :labels="barLabels" :title="bars.name" bar/>
+          <div v-if="activity" class="zero-markers" aria-hidden="true">
+            <span v-for="(value,i) in bars.values" :key="i"><i v-if="value === 0" class="zero" /></span>
+          </div>
+        </div>
         <div v-else class="nodata">{{ busy?'…':w.unknown }}</div>
-        <p v-if="activity?.activity_partial" class="muted">{{ w.warming }}</p>
+        <p v-if="activity?.incomplete" class="muted">{{ w.incomplete }} · {{ w.observed }}</p>
         <p v-if="activity" class="muted">{{ w.activity }}</p>
       </section>
       <section class="box services">
@@ -274,6 +299,11 @@ onBeforeUnmount(() => {
 .metrics .kpi .k-value{width:100%;gap:3px;flex-wrap:nowrap}
 .k-value b{font-size:clamp(22px,3vw,32px);letter-spacing:-.04em;overflow-wrap:anywhere}
 .k-value .chart{flex-shrink:1}
+.activity-spark{display:flex;width:42%;height:34px;min-width:0;color:var(--tone)}
+.activity-spark span,.zero-markers span{display:flex;flex:1;align-items:flex-end;justify-content:center;min-width:0}
+.activity-spark i{width:74%;min-height:4px;border-radius:2px 2px 0 0;background:currentColor}
+.activity-spark .zero,.zero-markers .zero{width:5px;height:5px;max-width:90%;min-height:0;border-radius:50%;background:currentColor}
+.activity-spark .zero{width:3px;height:3px}
 .metrics .muted,.nodata{font-size:12px;color:var(--sub);font-weight:400}
 .metric-panels{grid-template-columns:minmax(0,1.72fr) minmax(285px,1fr)}
 .resources,.services{display:flex;flex-direction:column;justify-content:space-between;gap:16px}
@@ -284,7 +314,10 @@ onBeforeUnmount(() => {
 .metrics .legend button{color:var(--sub);font-size:12px;min-height:24px}
 .legend i{width:9px;height:9px;border-radius:50%}
 .legend button[aria-pressed=false]{text-decoration:line-through;opacity:.65}
-.usage .chart{height:155px;margin-top:12px}
+.usage-plot{position:relative;margin-top:12px}
+.usage .chart{height:155px}
+/* MetricChart's category slots start 41px from the left and end 20px from the right. */
+.zero-markers{display:flex;position:absolute;inset:auto 20px 28px 41px;color:var(--purple);pointer-events:none;transform:translateY(50%)}
 .usage p{margin:8px 0 0;line-height:1.45}
 .usage h2{overflow-wrap:anywhere}
 .nodata{display:grid;place-items:center;min-height:145px}
