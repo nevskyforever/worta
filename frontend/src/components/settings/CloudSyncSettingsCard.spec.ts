@@ -2,11 +2,15 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/platform/runtime', () => ({ currentPlatform: vi.fn(() => 'tauri') }))
+vi.mock('@/platform/runtime', () => ({ currentPlatform: vi.fn(() => 'tauri'), openExternalUrl: vi.fn() }))
 vi.mock('@/platform/desktopCloud', () => ({ desktopCloudEnabled: () => true }))
 vi.mock('@/services/localNoteWrites', () => ({ onLocalNoteWrite: vi.fn().mockResolvedValue(() => {}) }))
 
 import type { CurrentUserCryptoRecord } from '@/api/accountCrypto'
+import { ApiError } from '@/api/client'
+import { confirmationFor, type LegalDocument } from '@/api/legalDocuments'
+import { openExternalUrl } from '@/platform/runtime'
+import { useLocaleStore } from '@/stores/locale'
 import type { NoteSyncOrchestratorResult } from '@/cloud/noteSyncOrchestrator'
 import {
   configureCloudSessionProjectLoaderForTests,
@@ -31,10 +35,17 @@ const REGISTRY = { readyForCycle: true, readyForNormalCycle: true, reasons: [], 
 const PROJECT = '123e4567-e89b-42d3-a456-426614174010'
 const DEVICE = '123e4567-e89b-42d3-a456-426614174001'
 const TOKEN = '123e4567-e89b-42d3-a456-426614174020'
+const AGREEMENT: LegalDocument = {
+  document_id: 'wotra.user_agreement', document_type: 'user_agreement', title: 'Соглашение', content: 'Текст соглашения',
+  revision: '1', language: 'ru', content_checksum: '1'.repeat(64), mandatory: true,
+  requires_explicit_acceptance: true, accepted: true,
+}
 
 function runtime(): CloudSessionRuntime {
   return {
     login: vi.fn().mockResolvedValue({ context: { username: 'normal-user' } }),
+    beginLegalReview: vi.fn().mockResolvedValue({ documents: [AGREEMENT], missing_required_document_ids: [] }),
+    acceptLegalDocuments: vi.fn(),
     cryptoRecord: vi.fn().mockResolvedValue(RECORD),
     beginCryptoProvisioning: vi.fn(), submitCryptoProvisioning: vi.fn(), reconcileCryptoProvisioning: vi.fn(),
     unlock: vi.fn().mockResolvedValue({ identity: {}, registry: REGISTRY }),
@@ -52,6 +63,57 @@ describe('CloudSyncSettingsCard', () => {
     setActivePinia(createPinia())
     configureCloudSessionRuntimeFactoryForTests(null)
     configureCloudSessionProjectLoaderForTests(async () => [])
+  })
+
+  it('opens the public policy before sign-in and resets every checkbox on a revision change', async () => {
+    const instance = runtime()
+    const consent: LegalDocument = { ...AGREEMENT, document_id: 'wotra.personal_data_consent', accepted: false,
+      document_type: 'personal_data_consent', title: 'Согласие', content: 'Отдельный текст согласия', content_checksum: '2'.repeat(64) }
+    const policy: LegalDocument = { ...AGREEMENT, document_id: 'wotra.privacy_policy', document_type: 'privacy_policy',
+      title: 'Политика', content: 'Полная политика\nПоследний абзац', mandatory: false, requires_explicit_acceptance: false }
+    const updated = { ...consent, revision: '2', content: 'Новый текст согласия', content_checksum: '3'.repeat(64) }
+    vi.mocked(instance.beginLegalReview)
+      .mockResolvedValueOnce({ documents: [policy, AGREEMENT, consent], missing_required_document_ids: [consent.document_id] })
+      .mockResolvedValueOnce({ documents: [policy, AGREEMENT, updated], missing_required_document_ids: [consent.document_id] })
+    vi.mocked(instance.acceptLegalDocuments)
+      .mockRejectedValueOnce(new ApiError(409, 'legal_document_version_changed', 'private detail'))
+      .mockResolvedValueOnce({ documents: [policy, AGREEMENT, { ...updated, accepted: true }], missing_required_document_ids: [] })
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const pinia = createPinia()
+    useLocaleStore(pinia).language = 'ru'
+    const cloud = useCloudSessionStore(pinia)
+    cloud.initialize()
+    const wrapper = mount(CloudSyncSettingsCard, {
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+    })
+    await wrapper.get('a[href$="/legal/index.html"]').trigger('click')
+    expect(openExternalUrl).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/[^/]+\/legal\/index\.html$/))
+    await cloud.login('user', 'test')
+    expect(wrapper.text()).toContain('Последний абзац')
+    expect(wrapper.text()).toContain('Отдельный текст согласия')
+    expect(wrapper.find('input[type=password]').exists()).toBe(false)
+    const fields = () => wrapper.findAll<HTMLInputElement>('input[type=checkbox]')
+    expect(fields()).toHaveLength(2)
+    expect(fields().every(field => !field.element.checked)).toBe(true)
+    await fields()[0]!.setValue(true)
+    expect(wrapper.get<HTMLButtonElement>('button[type=submit]').element.disabled).toBe(true)
+    await wrapper.get('form').trigger('submit')
+    expect(instance.acceptLegalDocuments).not.toHaveBeenCalled()
+    await fields()[1]!.setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Редакция условий изменилась')
+    expect(wrapper.text()).toContain('Новый текст согласия')
+    expect(wrapper.text()).not.toContain('private detail')
+    expect(fields().every(field => !field.element.checked)).toBe(true)
+    expect(instance.cryptoRecord).not.toHaveBeenCalled()
+    for (const field of fields()) await field.setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(instance.acceptLegalDocuments).toHaveBeenLastCalledWith('ru', [confirmationFor(AGREEMENT), confirmationFor(updated)])
+    expect(cloud.status).toBe('key_locked')
+    expect(wrapper.find('input[type=password]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('shows unlock separately from a bounded cycle and never labels it as fully synced', async () => {

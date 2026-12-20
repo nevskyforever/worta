@@ -57,6 +57,8 @@ it('shows every required document before activation and keeps the token out of s
   const wrapper = mount(InvitationPage, { global: { plugins: [pinia] } })
   await flushPromises()
   expect(window.location.hash).toBe('')
+  expect(wrapper.get('a[href="/legal/index.html"]').attributes('rel')).toBe('noopener noreferrer')
+  expect(wrapper.html().indexOf('href="/legal/index.html"')).toBeLessThan(wrapper.html().indexOf('<input'))
   expect(api.documents).toHaveBeenCalledWith('iv1.synthetic.secret', 'ru')
   expect(wrapper.text()).toContain('Закрытое тестирование WORTA')
   expect(wrapper.text()).toContain('повреждение или потеря данных')
@@ -161,6 +163,28 @@ it('preserves assigned names in old invitations and does not check them again', 
   expect(username.element.value).toBe('Writer')
   expect(api.available).not.toHaveBeenCalled()
   wrapper.unmount()
+})
+
+it('keeps a proposed login local until confirmation and cancels pending checks on withdrawal', async () => {
+  api.documents.mockResolvedValueOnce({ ...current, username: null })
+  const wrapper = mount(InvitationPage, { global: { plugins: [ruPinia()] } })
+  await flushPromises()
+  vi.useFakeTimers()
+  try {
+    const name = wrapper.get('[name=username]')
+    await name.setValue('Writer')
+    const checks = wrapper.findAll('input[type=checkbox]')
+    await checks[0]!.setValue(true)
+    await vi.advanceTimersByTimeAsync(450)
+    expect(api.available).not.toHaveBeenCalled()
+    await checks[1]!.setValue(true)
+    await vi.advanceTimersByTimeAsync(450)
+    expect(api.available).toHaveBeenCalledOnce()
+    await name.setValue('Draft')
+    await checks[0]!.setValue(false)
+    await vi.advanceTimersByTimeAsync(450)
+    expect(api.available).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers(); wrapper.unmount() }
 })
 
 it('checks the chosen login and requires an authenticator code for an administrator', async () => {

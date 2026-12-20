@@ -2,6 +2,7 @@ import { ProjectMetadataMigrationRuntime } from './projectMetadataMigrationRunti
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
+import { legalDocumentsApi, type LegalDocumentStatus } from '@/api/legalDocuments'
 import { KeyNotProvisionedError } from '@/auth/keyContext'
 import { NormalUserAuthRuntime, StaleAuthContextError } from '@/auth/userAuth'
 import { CloudIdentityUnavailableError, NoteSyncRuntime, NoteSyncRuntimeDisposedError } from './noteSyncRuntime'
@@ -73,6 +74,30 @@ function harness() {
 }
 
 describe('headless normal-user Notes sync runtime', () => {
+  it('sends legal requests under the current identity and rejects a late response from another session', async () => {
+    const h = harness()
+    const submitted = deferred<LegalDocumentStatus>()
+    const response = { documents: [], missing_required_document_ids: [] }
+    const status = vi.spyOn(legalDocumentsApi, 'status').mockResolvedValue(response)
+    const accept = vi.spyOn(legalDocumentsApi, 'accept').mockReturnValue(submitted.promise)
+    try {
+      await expect(h.runtime.beginLegalReview('en')).rejects.toThrow()
+      expect(status).not.toHaveBeenCalled()
+      await h.runtime.login('user', 'account-password')
+      await expect(h.runtime.beginLegalReview('en')).resolves.toEqual(response)
+      expect(status).toHaveBeenCalledExactlyOnceWith('token', 'en')
+      const documents = [{ document_id: 'beta', revision: '1', content_checksum: 'a'.repeat(64), language: 'ru' as const }]
+      const confirmation = h.runtime.acceptLegalDocuments('en', documents)
+      expect(accept).toHaveBeenCalledExactlyOnceWith('token', 'en', documents)
+      await h.runtime.logout()
+      submitted.resolve(response)
+      await expect(confirmation).rejects.toBeInstanceOf(StaleAuthContextError)
+    } finally {
+      status.mockRestore()
+      accept.mockRestore()
+    }
+  })
+
   it('does not provision, unlock, or sync before normal-user login', async () => {
     const h = harness()
     await expect(h.runtime.retry()).rejects.toThrow()

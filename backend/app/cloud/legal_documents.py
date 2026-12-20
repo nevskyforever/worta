@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+import json
+from pathlib import Path
+from dataclasses import dataclass, replace
 from typing import Literal, Sequence
 from uuid import UUID
 
@@ -65,28 +67,9 @@ BETA_WARNING_RU = """Вы участвуете в закрытом тестир�
 Перед продолжением ознакомьтесь с условиями тестирования и подтвердите их принятие"""
 
 
-# The owner supplied and approved this exact private-beta warning in
-# LEGAL.ACCEPTANCE.01. The other supported document types intentionally have no
-# approved production text yet; the obsolete nfprogress agreement is not reused.
+# The previous, approved beta warning remains the only legacy document.
+# A legal release is opt-in. The publication digest covers even checkbox flags.
 DEFAULT_LEGAL_DOCUMENTS: tuple[LegalDocumentVersion, ...] = (
-    LegalDocumentVersion(
-        document_id='wotra.user_agreement', document_type='user_agreement',
-        revision='draft-unapproved-1', language='ru', title='Пользовательское соглашение WORTA',
-        content='DRAFT — текст не утверждён владельцем и не доступен для принятия.',
-        mandatory=False, requires_explicit_acceptance=True, approved=False,
-    ),
-    LegalDocumentVersion(
-        document_id='wotra.privacy_policy', document_type='privacy_policy',
-        revision='draft-unapproved-1', language='ru', title='Политика конфиденциальности WORTA',
-        content='DRAFT — текст не утверждён владельцем и не доступен пользователям.',
-        mandatory=False, requires_explicit_acceptance=False, approved=False,
-    ),
-    LegalDocumentVersion(
-        document_id='wotra.personal_data_consent', document_type='personal_data_consent',
-        revision='draft-unapproved-1', language='ru', title='Согласие на обработку персональных данных',
-        content='DRAFT — применимость и текст не утверждены владельцем.',
-        mandatory=False, requires_explicit_acceptance=True, approved=False,
-    ),
     LegalDocumentVersion(
         document_id='wotra.beta_terms',
         document_type='beta_terms',
@@ -167,6 +150,51 @@ class LegalDocumentRegistry:
 
 
 DEFAULT_LEGAL_DOCUMENT_REGISTRY = LegalDocumentRegistry()
+
+
+def _review_set() -> tuple[LegalDocumentVersion, ...]:
+    folder = Path(__file__).with_name('documents')
+
+    def version(filename: str, kind: DocumentType, title: str, *,
+                required: bool = True, doc_id: str | None = None) -> LegalDocumentVersion:
+        body = (folder / f'{filename}.ru.txt').read_text(encoding='utf-8').strip()
+        if not body:
+            raise ValueError('Missing legal text.')
+        return LegalDocumentVersion(
+            document_id=doc_id or f'wotra.{kind}', document_type=kind,
+            revision='2026-12-20.1', language='ru', title=title, content=body,
+            mandatory=required, requires_explicit_acceptance=kind != 'privacy_policy',
+            approved=False,
+        )
+
+    return (
+        version('privacy', 'privacy_policy', 'Политика обработки персональных данных worta', required=False),
+        version('agreement', 'user_agreement', 'Пользовательское соглашение облачного сервиса worta'),
+        version('consent', 'personal_data_consent', 'Согласие на обработку персональных данных при тестировании'),
+        version('beta', 'beta_terms', 'Условия закрытого тестирования worta'),
+        version('activity', 'personal_data_consent', 'Добровольное согласие на статистику активности в веб-версии',
+                required=False, doc_id='wotra.activity_consent'),
+    )
+
+
+REVIEW_DOCUMENTS = _review_set()
+
+
+def review_digest() -> str:
+    fields = [(doc.document_id, doc.document_type, doc.revision, doc.language, doc.title,
+               doc.mandatory, doc.requires_explicit_acceptance, doc.content_checksum)
+              for doc in REVIEW_DOCUMENTS]
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def configured_registry(approved_digest: str | None) -> LegalDocumentRegistry:
+    if approved_digest is None:
+        return DEFAULT_LEGAL_DOCUMENT_REGISTRY
+    if approved_digest != review_digest():
+        raise ValueError('Configured legal release does not match the reviewed documents.')
+    return LegalDocumentRegistry((*DEFAULT_LEGAL_DOCUMENTS, *(
+        replace(doc, approved=True) for doc in REVIEW_DOCUMENTS
+    )))
 
 
 class LegalAcceptanceService:

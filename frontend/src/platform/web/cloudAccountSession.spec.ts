@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { LegalDocumentStatus } from '@/api/legalDocuments'
+import { confirmationFor, type LegalDocument, type LegalDocumentStatus } from '@/api/legalDocuments'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import { ApiError } from '@/api/client'
@@ -32,6 +32,117 @@ function authRuntime(): NormalUserAuthRuntime {
   }
   return new NormalUserAuthRuntime(transport)
 }
+
+describe('optional foreground activity consent', () => {
+  const consent: LegalDocument = {
+    ...document, document_id: 'wotra.activity_consent', document_type: 'personal_data_consent',
+    mandatory: false, accepted: true, revision: 'activity-1', content: 'Optional statistics.',
+  }
+
+  async function unlocked(optional?: LegalDocument) {
+    const auth = authRuntime()
+    await auth.login('writer', 'password')
+    const session = new BrowserCloudAccountSession({ auth })
+    const keys = { leaseForAccount: () => ({ isCurrent: () => true }), dispose: vi.fn() }
+    Object.assign(session, {
+      legalStatus: { documents: [{ ...document, accepted: true }, ...(optional ? [optional] : [])], missing_required_document_ids: [] },
+      identity: { local_account_id: 'local-account', device_id: 'test-device' }, keys,
+    })
+    return { session, auth, keys }
+  }
+
+  it('requires a published optional consent with the right type and explicit action', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+    try {
+      for (const invalid of [undefined, { ...consent, mandatory: true }, { ...consent, requires_explicit_acceptance: false },
+        { ...consent, document_type: 'privacy_policy' as const }, { ...consent, content: ' ' }]) {
+        const { session } = await unlocked(invalid)
+        expect(session.activityDocument).toBeNull()
+        expect(session.enableActivity(consent)).toBeNull()
+        await session.recordActivity()
+        await session.dispose()
+      }
+      expect(fetch).not.toHaveBeenCalled()
+    } finally { fetch.mockRestore() }
+  })
+
+  it('sends exact evidence only while selected and revokes the choice on lock and account change', async () => {
+    const { session, auth, keys } = await unlocked(consent)
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+    try {
+      expect(session.activityDocument?.accepted).toBe(true)
+      await session.recordActivity()
+      expect(fetch).not.toHaveBeenCalled()
+      expect(session.enableActivity({ ...consent, revision: 'old' })).toBeNull()
+      const selected = session.enableActivity(session.activityDocument!)!
+      await session.recordActivity()
+      expect(fetch).toHaveBeenCalledTimes(1)
+      const [url, options] = fetch.mock.calls[0]!
+      expect(url).toMatch(/\/api\/v1\/account\/activity$/)
+      expect(options?.method).toBe('POST')
+      expect(JSON.parse(String(options?.body))).toEqual({ consent: confirmationFor(consent) })
+      session.disableActivity()
+      expect(selected.aborted).toBe(true)
+      await session.recordActivity()
+      const beforeLock = session.enableActivity(session.activityDocument!)!
+      await session.lock()
+      expect(beforeLock.aborted).toBe(true)
+      expect(session.activityDocument).toBeNull()
+      Object.assign(session, { keys })
+      await session.recordActivity()
+      const beforeChange = session.enableActivity(session.activityDocument!)!
+      await auth.login('another', 'password')
+      expect(beforeChange.aborted).toBe(true)
+      expect(session.activityDocument).toBeNull()
+      await session.recordActivity()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally {
+      fetch.mockRestore()
+      await session.dispose()
+    }
+  })
+
+  it('keeps the one-minute limit when the checkbox is toggled off and back on', async () => {
+    const { session } = await unlocked(consent)
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 204 }))
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+    try {
+      session.enableActivity(consent)
+      await session.recordActivity()
+      session.disableActivity()
+      session.enableActivity(consent)
+      clock.mockReturnValue(59_999)
+      await session.recordActivity()
+      expect(fetch).toHaveBeenCalledTimes(1)
+      clock.mockReturnValue(60_000)
+      await session.recordActivity()
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      clock.mockRestore()
+      fetch.mockRestore()
+      await session.dispose()
+    }
+  })
+
+  it('stops on a superseded version and never sends another report for the stale document', async () => {
+    const { session } = await unlocked(consent)
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({ detail: { code: 'legal_document_version_changed' } }), { status: 409 },
+    ))
+    try {
+      const selected = session.enableActivity(consent)!
+      await expect(session.recordActivity()).rejects.toMatchObject({ status: 409 })
+      expect(selected.aborted).toBe(true)
+      expect(session.enableActivity(consent)).toBeNull()
+      await session.recordActivity()
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(session.status).toBe('unlocked')
+    } finally {
+      fetch.mockRestore()
+      await session.dispose()
+    }
+  })
+})
 
 describe('browser cloud legal gate', () => {
   it('checks current documents after login and opens protected storage only after acceptance', async () => {

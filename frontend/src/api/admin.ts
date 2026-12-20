@@ -5,6 +5,19 @@ export interface AdminTokens { access_token: string; refresh_token: string; acce
 export type AdminLevel = 1 | 2 | 3
 export type AccountStatus = 'pending' | 'active' | 'blocked' | 'rejected'
 export interface AdminAccess { user_id: string; is_owner: boolean; admin_level: AdminLevel; pending_invitations: number }
+export interface ContactState { read: boolean; answered: boolean; folder: 'inbox' | 'spam' | 'trash'; can_manage: boolean }
+export type ContactFolder = ContactState['folder'] | 'read' | 'answered'
+export type ContactAction = 'read' | 'spam' | 'trash' | 'restore'
+export interface ContactHeader extends ContactState { uid: string; sender: string; subject: string; date: string; size: number }
+export interface ContactInbox { uidvalidity: string; total: number; messages: ContactHeader[] }
+export interface ContactReply { recipient: string; subject: string; signature: string; confirmation: string }
+export interface ContactMessage extends ContactHeader {
+  text: string
+  truncated: boolean
+  reply: ContactReply | null
+  replies: Array<{ text: string; date: string }>
+  copy_missing: boolean
+}
 export interface AdminUser {
   id: string
   username: string
@@ -44,6 +57,7 @@ export interface AccountMe { id: string; username: string; email: string; email_
 let tokens: AdminTokens | null = null
 let refreshInFlight: Promise<void> | null = null
 let generation = 0
+let lifetime = new AbortController()
 let sessionInvalidated: (() => void) | null = null
 
 export function onAdminSessionInvalidated(callback: (() => void) | null): void {
@@ -54,6 +68,8 @@ function clearSession(): void {
   generation++
   tokens = null
   refreshInFlight = null
+  lifetime.abort()
+  lifetime = new AbortController()
 }
 
 function requireCurrent(expected: number): void {
@@ -72,7 +88,9 @@ function invalidate(expected: number): void {
   sessionInvalidated?.()
 }
 
-export async function authorized<T>(path: string, options: Parameters<typeof apiRequest<T>>[1] = {}): Promise<T> {
+export async function authorized<T>(path: string,
+  { retryAfterRefresh = true, ...options }: Parameters<typeof apiRequest<T>>[1] & { retryAfterRefresh?: boolean } = {},
+): Promise<T> {
   if (!tokens) return Promise.reject(new Error('Административная сессия не открыта.'))
   const expected = generation
   const request = async () => {
@@ -84,7 +102,7 @@ export async function authorized<T>(path: string, options: Parameters<typeof api
   try {
     return await request()
   } catch (error) {
-    if (!(error instanceof ApiError) || error.status !== 401 || error.code !== 'invalid_token') throw error
+    if (!retryAfterRefresh || !(error instanceof ApiError) || error.status !== 401 || error.code !== 'invalid_token') throw error
     requireCurrent(expected)
     await adminSession.refresh()
     return request()
@@ -112,6 +130,7 @@ async function refreshOnce(): Promise<void> {
 
 export const adminSession = {
   active: () => tokens !== null,
+  lifetime: () => lifetime.signal,
   clear: clearSession,
   async login(username: string, password: string): Promise<AccountMe> {
     clearSession()
@@ -149,6 +168,18 @@ export const adminSession = {
 
 export const adminApi = {
   access: () => authorized<AdminAccess>('/api/v1/admin/access'),
+  contactInbox: (folder: ContactFolder, offset: number, limit: number, signal: AbortSignal) =>
+    authorized<ContactInbox>(`/api/v1/admin/contact/inbox?folder=${folder}&offset=${offset}&limit=${limit}`, { signal }),
+  contactMessage: (uid: string, uidvalidity: string, signal: AbortSignal) =>
+    authorized<ContactMessage>(`/api/v1/admin/contact/inbox/${encodeURIComponent(uid)}?${new URLSearchParams({ uidvalidity })}`, { signal }),
+  contactState: (uid: string, uidvalidity: string, action: ContactAction, signal: AbortSignal) =>
+    authorized<ContactState>(`/api/v1/admin/contact/inbox/${encodeURIComponent(uid)}/state?${new URLSearchParams({ uidvalidity })}`, {
+      method: 'POST', body: { action }, signal, retryAfterRefresh: false,
+    }),
+  contactReply: (uid: string, uidvalidity: string, text: string, confirmation: string, signal: AbortSignal) =>
+    authorized<{ code: string }>(`/api/v1/admin/contact/inbox/${encodeURIComponent(uid)}/reply?${new URLSearchParams({ uidvalidity })}`, {
+      method: 'POST', body: { text, confirmation }, signal, retryAfterRefresh: false,
+    }),
   users: (query = '') => authorized<AdminUsers>(`/api/v1/admin/users${query ? `?${query}` : ''}`),
   invitations: (offset = 0) => authorized<AdminInvitation[]>(`/api/v1/admin/invitations?offset=${offset}`),
   issueInvitation: (email: string, admin_level: AdminLevel | null) =>

@@ -44,11 +44,12 @@ export async function bundledHelp(language: SupportedLanguage): Promise<HelpSect
 }
 
 export async function bundledAgreement(language: SupportedLanguage): Promise<AgreementContent> {
-  const values = await bundledLocale(language)
-  const source = Object.keys(values).find((key) => key.startsWith('<!DOCTYPE HTML')) ?? ''
+  const source = language === 'ru'
+    ? await import('./desktopAgreement.ru.html?raw')
+    : await import('./desktopAgreement.en.html?raw')
   return {
-    id: 'd6157bbe87d88dc1',
+    id: 'worta-desktop-2026-12-20.1',
     language,
-    html: language === 'ru' ? source : values[source] ?? source,
+    html: source.default,
   }
 }

@@ -12,13 +12,16 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user, get_current_admin
-from .models import User, UserActivity
+from .legal_documents import DEFAULT_LEGAL_DOCUMENT_REGISTRY
+from .models import User, UserActivity, UserDocumentAcceptance
+from .schemas import LegalDocumentConfirmation
 
 router = APIRouter()
 # Period, chart step, distinct-account bucket (s).
@@ -80,14 +83,36 @@ def scrape(request: Request) -> Response:
                                                         'Cache-Control': 'no-store'})
 
 
+class ActivityRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    consent: LegalDocumentConfirmation
+
+
 @router.post('/api/v1/account/activity', status_code=204)
-def record_activity(current: AuthenticatedUser = Depends(get_current_accepted_user),
+def record_activity(payload: ActivityRequest, request: Request,
+                    current: AuthenticatedUser = Depends(get_current_accepted_user),
                     session: Session = Depends(get_cloud_session)) -> Response:
     if current.session.admin_mode:
         raise HTTPException(403)
+    consent = payload.consent
+    registry = getattr(request.app.state, 'legal_document_registry', DEFAULT_LEGAL_DOCUMENT_REGISTRY)
+    version = next((item for item in registry.current(consent.language)
+                    if item.document_id == 'wotra.activity_consent'), None)
+    if (version is None or version.mandatory or not version.requires_explicit_acceptance
+            or version.document_type != 'personal_data_consent' or not version.content.strip()
+            or version.document_id != consent.document_id or version.language != consent.language
+            or version.revision != consent.revision or version.content_checksum != consent.content_checksum):
+        raise HTTPException(409, detail={'code': 'legal_document_version_changed'})
+    # Evidence is historical. Each request still requires the exact current
+    # opt-in, independent of the mandatory documents for workspace access.
+    session.execute(insert(UserDocumentAcceptance).values(
+        user_id=current.user.id, document_id=version.document_id, document_type=version.document_type,
+        revision=version.revision, content_checksum=version.content_checksum, language=version.language,
+        acceptance_method='authenticated_confirmation',
+    ).on_conflict_do_nothing(constraint='uq_user_document_acceptance_exact'))
     now = int(time.time())
     minute = now // 60
-    # The server clock and the authenticated account are the only inputs.
+    # Identity and time always come from the server.
     statement = insert(UserActivity).values(user_id=current.user.id, minute=minute, seen_at=now)
     session.execute(statement.on_conflict_do_update(
         index_elements=[UserActivity.minute, UserActivity.user_id],

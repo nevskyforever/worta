@@ -5,18 +5,21 @@ import { ApiError } from '@/api/client'
 import { invitationApi, type InvitationDetails, type InvitationProof } from '@/api/invitations'
 import TotpChallenge from '@/components/TotpChallenge.vue'
 import { totpCopy } from '@/components/totpCopy'
-import { confirmationFor, type LegalDocument } from '@/api/legalDocuments'
+import { canConfirmDocuments, confirmationFor, type LegalDocument } from '@/api/legalDocuments'
+import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
+import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
+import { cloudLegalCopy } from '@/components/agreement/cloudLegalCopy'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
 
-type Copy = { title: string; detail: string; loading: string; password: string; confirm: string; accept: string; submit: string; invalid: string; mismatch: string; required: string; stale: string; failed: string; done: string; revision: string; documentLanguage: string; retry: string }
+type Copy = { title: string; detail: string; loading: string; password: string; confirm: string; submit: string; invalid: string; mismatch: string; failed: string; done: string; retry: string }
 const copy: Record<SupportedLanguage, Copy> = {
-  ru: { title: 'Приглашение в worta', detail: 'До активации ознакомьтесь с условиями использования и подтвердите каждую обязательную редакцию.', loading: 'Загружаем действующие условия…', password: 'Новый пароль (не менее 15 символов)', confirm: 'Повторите пароль', accept: 'Я ознакомился(-ась) и принимаю эту редакцию', submit: 'Принять условия и активировать аккаунт', invalid: 'Ссылка недействительна или срок её действия истёк.', mismatch: 'Пароли не совпадают.', required: 'Подтвердите каждый обязательный документ.', stale: 'Редакция условий изменилась. Ознакомьтесь с обновлённым текстом и подтвердите его заново.', failed: 'Не удалось принять приглашение. Данные не изменены. Повторите попытку.', done: 'Условия приняты, пароль создан. Аккаунт готов к входу в worta.', revision: 'Редакция', documentLanguage: 'Язык документа', retry: 'Повторить загрузку' },
-  en: { title: 'worta invitation', detail: 'Before activation, review the terms of use and confirm every required version.', loading: 'Loading current terms…', password: 'New password (at least 15 characters)', confirm: 'Repeat password', accept: 'I have read and accept this version', submit: 'Accept terms and activate account', invalid: 'This link is invalid or has expired.', mismatch: 'Passwords do not match.', required: 'Confirm every required document.', stale: 'The terms changed. Review the updated text and confirm it again.', failed: 'Could not accept the invitation. Nothing was changed; try again.', done: 'Terms accepted and password set. The account can now sign in to the test Web client.', revision: 'Revision', documentLanguage: 'Document language', retry: 'Try loading again' },
-  es: { title: 'Invitación a worta', detail: 'Antes de activar la cuenta, revisa las condiciones de uso y confirma cada versión obligatoria.', loading: 'Cargando las condiciones vigentes…', password: 'Nueva contraseña (al menos 15 caracteres)', confirm: 'Repite la contraseña', accept: 'He leído y acepto esta versión', submit: 'Aceptar y activar la cuenta', invalid: 'Este enlace no es válido o ha caducado.', mismatch: 'Las contraseñas no coinciden.', required: 'Confirma todos los documentos obligatorios.', stale: 'Las condiciones han cambiado. Revisa el texto actualizado y confírmalo de nuevo.', failed: 'No se pudo aceptar la invitación. No se modificó nada; inténtalo de nuevo.', done: 'Condiciones aceptadas y contraseña establecida. Ya puedes entrar en el cliente Web de prueba.', revision: 'Revisión', documentLanguage: 'Idioma del documento', retry: 'Volver a cargar' },
-  de: { title: 'worta-Einladung', detail: 'Lies vor der Aktivierung die Nutzungsbedingungen und bestätige jede erforderliche Fassung.', loading: 'Aktuelle Bedingungen werden geladen…', password: 'Neues Passwort (mindestens 15 Zeichen)', confirm: 'Passwort wiederholen', accept: 'Ich habe diese Fassung gelesen und akzeptiere sie', submit: 'Bedingungen akzeptieren und Konto aktivieren', invalid: 'Dieser Link ist ungültig oder abgelaufen.', mismatch: 'Die Passwörter stimmen nicht überein.', required: 'Bestätige jedes erforderliche Dokument.', stale: 'Die Bedingungen wurden geändert. Lies den aktualisierten Text und bestätige ihn erneut.', failed: 'Die Einladung konnte nicht angenommen werden. Es wurde nichts geändert; versuche es erneut.', done: 'Bedingungen akzeptiert und Passwort festgelegt. Das Konto kann sich jetzt im Test-Webclient anmelden.', revision: 'Fassung', documentLanguage: 'Dokumentsprache', retry: 'Erneut laden' },
-  fr: { title: 'Invitation worta', detail: 'Avant l’activation, consultez les conditions d’utilisation et confirmez chaque version obligatoire.', loading: 'Chargement des conditions en vigueur…', password: 'Nouveau mot de passe (15 caractères minimum)', confirm: 'Répétez le mot de passe', accept: 'J’ai lu et j’accepte cette version', submit: 'Accepter et activer le compte', invalid: 'Ce lien est invalide ou a expiré.', mismatch: 'Les mots de passe ne correspondent pas.', required: 'Confirmez chaque document obligatoire.', stale: 'Les conditions ont changé. Consultez le texte mis à jour et confirmez-le à nouveau.', failed: 'Impossible d’accepter l’invitation. Aucune donnée n’a été modifiée ; réessayez.', done: 'Conditions acceptées et mot de passe défini. Le compte peut se connecter au client Web de test.', revision: 'Version', documentLanguage: 'Langue du document', retry: 'Recharger' },
-  pt_BR: { title: 'Convite para worta', detail: 'Antes da ativação, leia os termos de uso e confirme cada versão obrigatória.', loading: 'Carregando os termos atuais…', password: 'Nova senha (pelo menos 15 caracteres)', confirm: 'Repita a senha', accept: 'Li e aceito esta versão', submit: 'Aceitar e ativar a conta', invalid: 'Este link é inválido ou expirou.', mismatch: 'As senhas não coincidem.', required: 'Confirme todos os documentos obrigatórios.', stale: 'Os termos mudaram. Leia o texto atualizado e confirme novamente.', failed: 'Não foi possível aceitar o convite. Nada foi alterado; tente novamente.', done: 'Termos aceitos e senha definida. A conta já pode entrar no cliente Web de teste.', revision: 'Revisão', documentLanguage: 'Idioma do documento', retry: 'Carregar novamente' },
+  ru: { title: 'Приглашение в worta', detail: 'До активации ознакомьтесь с условиями использования и подтвердите каждую обязательную редакцию.', loading: 'Загружаем действующие условия…', password: 'Новый пароль (не менее 15 символов)', confirm: 'Повторите пароль', submit: 'Принять условия и активировать аккаунт', invalid: 'Ссылка недействительна или срок её действия истёк.', mismatch: 'Пароли не совпадают.', failed: 'Не удалось принять приглашение. Данные не изменены. Повторите попытку.', done: 'Условия приняты, пароль создан. Аккаунт готов к входу в worta.', retry: 'Повторить загрузку' },
+  en: { title: 'worta invitation', detail: 'Before activation, review the terms of use and confirm every required version.', loading: 'Loading current terms…', password: 'New password (at least 15 characters)', confirm: 'Repeat password', submit: 'Accept terms and activate account', invalid: 'This link is invalid or has expired.', mismatch: 'Passwords do not match.', failed: 'Could not accept the invitation. Nothing was changed; try again.', done: 'Terms accepted and password set. The account can now sign in to the test Web client.', retry: 'Try loading again' },
+  es: { title: 'Invitación a worta', detail: 'Antes de activar la cuenta, revisa las condiciones de uso y confirma cada versión obligatoria.', loading: 'Cargando las condiciones vigentes…', password: 'Nueva contraseña (al menos 15 caracteres)', confirm: 'Repite la contraseña', submit: 'Aceptar y activar la cuenta', invalid: 'Este enlace no es válido o ha caducado.', mismatch: 'Las contraseñas no coinciden.', failed: 'No se pudo aceptar la invitación. No se modificó nada; inténtalo de nuevo.', done: 'Condiciones aceptadas y contraseña establecida. Ya puedes entrar en el cliente Web de prueba.', retry: 'Volver a cargar' },
+  de: { title: 'worta-Einladung', detail: 'Lies vor der Aktivierung die Nutzungsbedingungen und bestätige jede erforderliche Fassung.', loading: 'Aktuelle Bedingungen werden geladen…', password: 'Neues Passwort (mindestens 15 Zeichen)', confirm: 'Passwort wiederholen', submit: 'Bedingungen akzeptieren und Konto aktivieren', invalid: 'Dieser Link ist ungültig oder abgelaufen.', mismatch: 'Die Passwörter stimmen nicht überein.', failed: 'Die Einladung konnte nicht angenommen werden. Es wurde nichts geändert; versuche es erneut.', done: 'Bedingungen akzeptiert und Passwort festgelegt. Das Konto kann sich jetzt im Test-Webclient anmelden.', retry: 'Erneut laden' },
+  fr: { title: 'Invitation worta', detail: 'Avant l’activation, consultez les conditions d’utilisation et confirmez chaque version obligatoire.', loading: 'Chargement des conditions en vigueur…', password: 'Nouveau mot de passe (15 caractères minimum)', confirm: 'Répétez le mot de passe', submit: 'Accepter et activer le compte', invalid: 'Ce lien est invalide ou a expiré.', mismatch: 'Les mots de passe ne correspondent pas.', failed: 'Impossible d’accepter l’invitation. Aucune donnée n’a été modifiée ; réessayez.', done: 'Conditions acceptées et mot de passe défini. Le compte peut se connecter au client Web de test.', retry: 'Recharger' },
+  pt_BR: { title: 'Convite para worta', detail: 'Antes da ativação, leia os termos de uso e confirme cada versão obrigatória.', loading: 'Carregando os termos atuais…', password: 'Nova senha (pelo menos 15 caracteres)', confirm: 'Repita a senha', submit: 'Aceitar e ativar a conta', invalid: 'Este link é inválido ou expirou.', mismatch: 'As senhas não coincidem.', failed: 'Não foi possível aceitar o convite. Nada foi alterado; tente novamente.', done: 'Termos aceitos e senha definida. A conta já pode entrar no cliente Web de teste.', retry: 'Carregar novamente' },
 }
 
 const locale = useLocaleStore()
@@ -29,6 +32,7 @@ const invitationLabels = {
   pt_BR: { welcome: 'Boas-vindas ao worta', create: 'Crie sua conta', username: 'Nome de usuário', choose: 'Escolha um nome de usuário para entrar no worta.', fixed: 'Seu convite já inclui um nome de usuário.', taken: 'Este nome não está disponível. Escolha outro.', free: 'Nome de usuário disponível', checking: 'Verificando o nome…', capacity: 'Não há vagas. Fale com um administrador.', next: 'Aguarde o próximo código no aplicativo antes de entrar.' },
 } satisfies Record<SupportedLanguage, Record<string, string>>
 const labels = computed(() => invitationLabels[locale.language])
+const legal = computed(() => cloudLegalCopy[locale.language])
 const otpWords = computed(() => totpCopy[locale.language])
 const email = ref('')
 const username = ref('')
@@ -51,12 +55,15 @@ const documents = ref<LegalDocument[]>([])
 const confirmed = ref<Record<string, boolean>>({})
 const error = ref('')
 let invitationToken: string | null = null
+const mandatory = computed(() => documents.value.filter(document => document.mandatory))
+const allConfirmed = computed(() => mandatory.value.length > 0
+  && mandatory.value.every(document => confirmed.value[document.document_id] === true))
 
-// Only an active invitation can query a login. Availability is a hint, and
-// the server rechecks the claim under its namespace lock during acceptance.
-watch([username, chooseName], ([name, choose], _, cleanup) => {
+// Keep the draft username in the form until the required documents are confirmed.
+// The server rechecks availability when the invitation is accepted.
+watch([username, chooseName, allConfirmed], ([name, choose, checked], _, cleanup) => {
   availability.value = null
-  if (!choose || !name.trim()) return
+  if (!checked || !choose || !name.trim()) return
   let current = true
   const timer = setTimeout(async () => {
     if (!invitationToken || busy.value) return
@@ -71,21 +78,22 @@ watch([username, chooseName], ([name, choose], _, cleanup) => {
   cleanup(() => { current = false; clearTimeout(timer) })
 })
 
-const mandatory = computed(() => documents.value.filter(document => document.mandatory))
-const allConfirmed = computed(() => mandatory.value.length > 0
-  && mandatory.value.every(document => confirmed.value[document.document_id] === true))
-
 async function loadDocuments(stale = false): Promise<void> {
   if (!invitationToken) return
   loading.value = true
   loadFailed.value = false
-  error.value = stale ? words.value.stale : ''
+  error.value = stale ? legal.value.stale : ''
   confirmed.value = {}
   documents.value = []
   totp.value = null
   try {
     const status = await invitationApi.documents(invitationToken, locale.language)
     if (!invitationToken) return
+    if (!canConfirmDocuments(status.documents)) {
+      loadFailed.value = true
+      error.value = legal.value.unavailable
+      return
+    }
     if (status.admin_level && (!status.totp?.challenge || !status.totp.uri)) {
       loadFailed.value = true
       error.value = otpWords.value.totp_unavailable
@@ -130,7 +138,7 @@ onBeforeUnmount(() => {
 
 async function submit(): Promise<void> {
   if (busy.value || !invitationToken || !ready.value || !passwordInput.value || !confirmInput.value) return
-  if (!allConfirmed.value) { error.value = words.value.required; return }
+  if (!allConfirmed.value) { error.value = legal.value.required; return }
   const password = passwordInput.value.value
   const confirmation = confirmInput.value.value
   passwordInput.value.value = ''
@@ -206,6 +214,7 @@ async function submit(): Promise<void> {
           </svg>
       </aside>
       <div class="invite-form">
+        <PublicLegalLink v-if="!complete" />
         <p v-if="loading" role="status">{{ words.loading }}</p>
         <div v-else-if="complete" role="status">
           <h2>{{ username }}</h2>
@@ -243,17 +252,7 @@ async function submit(): Promise<void> {
             <TotpChallenge v-model="code" :uri="totp.uri" :disabled="busy" />
           </section>
           <p class="invite-hint">{{ words.detail }}</p>
-          <article v-for="document in documents" :key="`${document.document_id}:${document.revision}:${document.language}`" class="legal-document">
-            <details>
-              <summary>{{ document.title }}</summary>
-              <p class="legal-document__meta">{{ words.revision }} · {{ document.revision }} · {{ words.documentLanguage }} · {{ document.language }}</p>
-              <div class="legal-document__content">{{ document.content }}</div>
-            </details>
-            <label v-if="document.mandatory" class="legal-document__confirmation">
-              <input v-model="confirmed[document.document_id]" type="checkbox" :disabled="busy" />
-              {{ words.accept }}
-            </label>
-          </article>
+          <CloudLegalDocuments v-model="confirmed" :documents="documents" :disabled="busy" collapsed />
           <p v-if="error" role="alert">{{ error }}</p>
           <button class="nf-button" type="submit" :disabled="busy || !allConfirmed || !ready">
             {{ words.submit }}
@@ -289,7 +288,7 @@ async function submit(): Promise<void> {
 .invite-recipient svg { flex: none; }
 .invite-mountains { width: 100%; height: auto; position: absolute; bottom: 0; right: 0; z-index: -1; }
 .invite-form { align-self: center; min-width: 0; padding: 2rem clamp(1.5rem, 4vw, 2.7rem); overflow-wrap: anywhere; }
-.invite-form form { display: grid; gap: .95rem; grid-template-columns: minmax(0, 1fr); }
+.invite-form form { display: grid; gap: .95rem; grid-template-columns: minmax(0, 1fr); margin-top: 1rem; }
 .invite-form label { display: grid; gap: .45rem; min-width: 0; font-size: .875rem; font-weight: 560; }
 .invite-form input:not([type="checkbox"]) {
   width: 100%; min-width: 0; min-height: 2.65rem; padding: .6rem .8rem; box-sizing: border-box;
@@ -301,7 +300,7 @@ async function submit(): Promise<void> {
 .invite-form h3 { font-size: 1.1rem; margin: 0 0 .65rem; }
 .invite-form .nf-button { min-height: 2.75rem; white-space: normal; text-align: center; }
 .invite-factor { border-block: 1px solid var(--nf-color-border); padding: 1rem 0; }
-.invite-hint, .invite-brand p, .legal-document__meta, #invitation-name-state {
+.invite-hint, .invite-brand p, #invitation-name-state {
   color: var(--nf-color-text-muted); font-size: .875rem; line-height: 1.5;
 }
 .invite-hint, #invitation-name-state, [role="alert"] { margin: 0; }
@@ -309,11 +308,6 @@ async function submit(): Promise<void> {
 #invitation-name-state:empty { display: none; }
 #invitation-name-state.free { color: var(--nf-color-success, #16866c); }
 #invitation-name-state.taken, [role="alert"] { color: var(--nf-color-danger, #bf4141); }
-.legal-document summary { color: var(--nf-color-primary); cursor: pointer; font-size: .9rem; font-weight: 550; }
-.legal-document__meta { font-size: .8rem; }
-.legal-document__content { white-space: pre-line; font-size: .9rem; line-height: 1.55; }
-.invite-form .legal-document__confirmation { grid-template-columns: auto 1fr; align-items: start; margin-top: .75rem; font-weight: 400; }
-.legal-document__confirmation input { margin: 0; width: 1.1rem; height: 1.1rem; accent-color: var(--nf-color-primary); }
 @media (max-width: 740px) {
   .invitation-page { padding-block: 1rem; }
   .invite-panel { grid-template-columns: minmax(0, 1fr); }

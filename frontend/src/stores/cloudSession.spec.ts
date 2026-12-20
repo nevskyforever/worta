@@ -20,6 +20,8 @@ vi.mock('@tauri-apps/api/event', () => ({
 import type { CurrentUserCryptoRecord } from '@/api/accountCrypto'
 import { diagnostics } from '@/diagnostics/service'
 import { ApiError } from '@/api/client'
+import { confirmationFor, type LegalDocument } from '@/api/legalDocuments'
+import { useLocaleStore } from './locale'
 import { currentPlatform } from '@/platform/runtime'
 import { SQLiteNotesRepository } from '@/infrastructure/sqlite/notesRepository'
 import { TauriProgressRepository } from '@/infrastructure/tauri/progressRepository'
@@ -59,6 +61,13 @@ const READY_REGISTRY = { readyForCycle: true, readyForNormalCycle: true, reasons
 const PROJECT = '123e4567-e89b-42d3-a456-426614174010'
 const DEVICE = '123e4567-e89b-42d3-a456-426614174001'
 const TOKEN = '123e4567-e89b-42d3-a456-426614174020'
+const TERMS: LegalDocument = {
+  document_id: 'wotra.beta_terms', document_type: 'beta_terms', title: 'Условия', content: 'Текст условий',
+  revision: 'beta1', language: 'ru', content_checksum: 'a'.repeat(64), mandatory: true,
+  requires_explicit_acceptance: true, accepted: true,
+}
+const ACCEPTED = { documents: [TERMS], missing_required_document_ids: [] }
+const MISSING = { documents: [{ ...TERMS, accepted: false }], missing_required_document_ids: [TERMS.document_id] }
 
 function bootstrapRecord(phase: CloudProjectBootstrapRecord['phase'] = 'ready', mode: CloudProjectBootstrapRecord['mode'] = 'upload_existing'): CloudProjectBootstrapRecord {
   return {
@@ -98,6 +107,8 @@ function runtime(record: CurrentUserCryptoRecord = PROVISIONED): CloudSessionRun
   const prepared = pending()
   return {
     login: vi.fn().mockResolvedValue({ context: { username: 'normal-user' } }),
+    beginLegalReview: vi.fn().mockResolvedValue(ACCEPTED),
+    acceptLegalDocuments: vi.fn().mockResolvedValue(ACCEPTED),
     cryptoRecord: vi.fn().mockResolvedValue(record),
     beginCryptoProvisioning: vi.fn().mockResolvedValue(prepared),
     submitCryptoProvisioning: vi.fn().mockResolvedValue(PROVISIONED),
@@ -188,6 +199,108 @@ describe('desktop cloud session owner', () => {
     await expect(store.login('writer@example.test', 'wrong')).rejects.toBeInstanceOf(ApiError)
     expect(store.status).toBe('logged_out')
     expect(store.errorMessage).toBe('Неверный логин, адрес электронной почты или пароль.')
+    await store.dispose()
+  })
+
+  it('defers trusted unlock, admin access and all cloud data until explicit server confirmation', async () => {
+    const instance = runtime()
+    instance.restoreDesktop = vi.fn().mockResolvedValue({ context: { username: 'writer', canAdminister: true } })
+    instance.syncPreferences = vi.fn().mockResolvedValue(false)
+    vi.mocked(instance.beginLegalReview).mockResolvedValueOnce(MISSING)
+    const submitted = deferred<typeof ACCEPTED>()
+    vi.mocked(instance.acceptLegalDocuments).mockReturnValueOnce(submitted.promise)
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    useLocaleStore().language = 'de'
+    const store = useCloudSessionStore()
+    store.initialize()
+    await vi.waitFor(() => expect(store.status).toBe('legal_required'))
+    expect(instance.beginLegalReview).toHaveBeenCalledExactlyOnceWith('de')
+    expect(store.authenticated).toBe(false)
+    expect(store.canAdminister).toBe(false)
+    await store.syncAll()
+    await store.syncPreferences()
+    await expect(store.unlock('password')).rejects.toThrow()
+    await expect(store.prepareProvisioning('password')).rejects.toThrow()
+    await store.acceptLegalDocuments({})
+    expect(instance.acceptLegalDocuments).not.toHaveBeenCalled()
+    const response = store.acceptLegalDocuments({ [TERMS.document_id]: true })
+    expect(instance.acceptLegalDocuments).toHaveBeenCalledExactlyOnceWith('de', [confirmationFor(TERMS)])
+    expect(instance.cryptoRecord).not.toHaveBeenCalled()
+    expect(instance.unlock).not.toHaveBeenCalled()
+    expect(instance.retry).not.toHaveBeenCalled()
+    expect(instance.syncPreferences).not.toHaveBeenCalled()
+    submitted.resolve(ACCEPTED)
+    await response
+    expect(instance.unlock).toHaveBeenCalledExactlyOnceWith('', 'restore')
+    expect(store.status).toBe('ready')
+    expect(store.canAdminister).toBe(true)
+    expect(store.legalDocuments).toEqual([])
+    await store.dispose()
+  })
+
+  it('fails closed on missing status and an ambiguous POST, then rechecks without replaying acceptance', async () => {
+    const instance = runtime(UNPROVISIONED)
+    vi.mocked(instance.beginLegalReview)
+      .mockResolvedValueOnce({ documents: [], missing_required_document_ids: [] })
+      .mockResolvedValueOnce({ ...MISSING, missing_required_document_ids: [] })
+      .mockResolvedValueOnce(MISSING)
+    vi.mocked(instance.acceptLegalDocuments).mockRejectedValueOnce(new ApiError(0, 'network_error', 'private data'))
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await store.login('writer', 'password')
+    expect(store.status).toBe('legal_required')
+    expect(store.legalDocuments).toEqual([])
+    await store.refreshLegalDocuments()
+    expect(store.status).toBe('legal_required')
+    await store.refreshLegalDocuments()
+    expect(store.legalDocuments).toEqual(MISSING.documents)
+    await store.acceptLegalDocuments({ [TERMS.document_id]: true })
+    expect(instance.cryptoRecord).not.toHaveBeenCalled()
+    expect(store.status).toBe('legal_required')
+    expect(store.errorMessage).not.toContain('private data')
+    await store.refreshLegalDocuments()
+    expect(store.status).toBe('provisioning')
+    expect(instance.acceptLegalDocuments).toHaveBeenCalledTimes(1)
+    await store.dispose()
+  })
+
+  it('interrupts active sync and rechecks the server if terms change while unlocked', async () => {
+    const instance = runtime()
+    vi.mocked(instance.beginLegalReview).mockResolvedValueOnce(ACCEPTED).mockResolvedValueOnce(MISSING)
+    vi.mocked(instance.retry).mockRejectedValueOnce(new ApiError(451, 'legal_acceptance_required', 'private'))
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await store.login('writer', 'password')
+    await store.unlock('key')
+    await expect(store.retry()).rejects.toBeInstanceOf(ApiError)
+    expect(store.status).toBe('legal_required')
+    expect(store.authenticated).toBe(false)
+    expect(store.canRunCycle).toBe(false)
+    expect(store.legalDocuments).toEqual(MISSING.documents)
+    await store.acceptLegalDocuments({ [TERMS.document_id]: true })
+    expect(store.status).toBe('key_locked')
+    expect(instance.unlock).toHaveBeenCalledTimes(1)
+    await store.dispose()
+  })
+
+  it('discards late legal confirmations after logout', async () => {
+    const instance = runtime()
+    vi.mocked(instance.beginLegalReview).mockResolvedValueOnce(MISSING)
+    const submitted = deferred<typeof ACCEPTED>()
+    vi.mocked(instance.acceptLegalDocuments).mockReturnValueOnce(submitted.promise)
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore()
+    store.initialize()
+    await store.login('writer', 'password')
+    const response = store.acceptLegalDocuments({ [TERMS.document_id]: true })
+    await store.logout()
+    submitted.resolve(ACCEPTED)
+    await response
+    expect(store.status).toBe('logged_out')
+    expect(store.legalDocuments).toEqual([])
+    expect(instance.cryptoRecord).not.toHaveBeenCalled()
     await store.dispose()
   })
 

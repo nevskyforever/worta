@@ -69,6 +69,8 @@ it('checks legal status at login and gates the encrypted account until explicit 
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'
   const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [pinia] } })
+  expect(wrapper.get('a[href="/legal/index.html"]').text()).toContain('Политика обработки')
+  expect(wrapper.html().indexOf('href="/legal/index.html"')).toBeLessThan(wrapper.html().indexOf('<input'))
   await wrapper.get('input[autocomplete="username"]').setValue('one')
   await wrapper.get('input[autocomplete="current-password"]').setValue('account-pass')
   await wrapper.get('form').trigger('submit')
