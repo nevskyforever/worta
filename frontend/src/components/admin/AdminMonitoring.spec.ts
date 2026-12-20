@@ -22,9 +22,9 @@ const snapshot = {
   api: { latency: 42, requests: 154, errors: 0, coverage: 2880 },
 }
 const enabled = {
-  ...snapshot, activity_enabled: true, activity_mode: 'aggregate_v1',
-  activity_until: until, activity_partial: false, unique: 10, recent: 5,
-  activity: [5, ...Array(22).fill(null), 10], last_hour: [...Array(11).fill(null), 5],
+  ...snapshot, activity_enabled: true, activity_mode: 'aggregate_v2',
+  activity_until: until, activity_partial: false, unique: 7, recent: 1,
+  activity: [6, ...Array(22).fill(0), 2], last_hour: [1, ...Array(10).fill(0), 1],
 }
 const disabled = {
   ...snapshot, activity_enabled: false, activity_mode: null,
@@ -56,15 +56,16 @@ it.each([
   ['disabled with stale counts', { ...enabled, activity_enabled: false }],
   ['older server with historical counts', { ...snapshot, unique: 6, recent: 2, activity: [6], last_hour: [2] }],
   ['older server with the flag enabled', { ...enabled, activity_mode: undefined }],
+  ['previous server with rounded estimates', { ...enabled, activity_mode: 'aggregate_v1', unique: 10, recent: 5 }],
   ['unrecognized mode', { ...enabled, activity_mode: 'legacy' }],
   ['non-boolean flag', { ...enabled, activity_enabled: 'true' }],
   ['missing partial flag', { ...enabled, activity_partial: undefined }],
   ['missing count', { ...enabled, unique: undefined }],
-  ['small group', { ...enabled, recent: 4 }],
-  ['zero count', { ...enabled, unique: 0 }],
-  ['unrounded count', { ...enabled, unique: 7 }],
-  ['small sample', { ...enabled, activity: [1, ...enabled.activity.slice(1)] }],
-  ['unrounded sample', { ...enabled, last_hour: [6, ...enabled.last_hour.slice(1)] }],
+  ['negative count', { ...enabled, recent: -1 }],
+  ['fractional count', { ...enabled, unique: 1.5 }],
+  ['unsafe count', { ...enabled, unique: Number.MAX_SAFE_INTEGER + 1 }],
+  ['non-numeric sample', { ...enabled, activity: ['1', ...enabled.activity.slice(1)] }],
+  ['negative sample', { ...enabled, last_hour: [-1, ...enabled.last_hour.slice(1)] }],
   ['fractional sample', { ...enabled, activity: [5.5, ...enabled.activity.slice(1)] }],
   ['truncated period', { ...enabled, activity: enabled.activity.slice(1) }],
   ['truncated hour', { ...enabled, last_hour: enabled.last_hour.slice(1) }],
@@ -89,36 +90,88 @@ it.each([
   expect(panel.get('.usage .chart').attributes('data-start')).toBe(clock(start, locale.localeTag))
 })
 
-it('labels rounded estimates in each locale and uses the completed interval for activity only', async () => {
+it('shows exact counts in each locale and uses the completed interval for activity only', async () => {
   request.mockResolvedValueOnce(enabled)
   const { panel, locale } = setup()
   await flushPromises()
-  expect(panel.findAll('.kpi .k-value b').map(item => item.text())).toEqual(['10', '10', '5', '42 мс'])
+  expect(panel.findAll('.kpi .k-value b').map(item => item.text())).toEqual(['10', '7', '1', '42 мс'])
   const chart = panel.get('.usage .chart')
   expect(chart.attributes('data-values')).toBe(JSON.stringify(enabled.activity))
   expect(chart.attributes('data-start')).toBe(clock(until - 86400, locale.localeTag))
   expect(chart.attributes('data-end')).toBe(clock(until - 3600, locale.localeTag))
-  expect(panel.get('.usage').text()).not.toContain(words.warming)
-  expect(panel.findAll('.kpi .chart')[2]!.attributes('data-values')).toBe(JSON.stringify(enabled.last_hour))
+  expect(panel.get('.usage').text()).not.toContain(words.incomplete)
+  expect(panel.findAll('.kpi .activity-spark')[1]!.findAll('.zero')).toHaveLength(10)
   for (const { code } of SUPPORTED_LANGUAGES) {
     locale.language = code
     await flushPromises()
     const copy = monitorWords(code)
     const cards = panel.findAll('.kpi').slice(1, 3)
-    for (const card of cards) {
-      expect(card.text()).toContain(copy.estimate)
-      expect(card.text()).not.toContain('%')
-    }
+    expect(cards[0]!.text()).toContain(copy.through + ' ' + clock(until, locale.localeTag))
+    expect(cards[1]!.text()).toContain(clock(until - 300, locale.localeTag) + ' – ' + clock(until, locale.localeTag))
+    for (const card of cards) expect(card.text()).not.toContain('%')
     expect(panel.get('.usage').text()).toContain(copy.activity)
     expect(panel.get('.usage h2').text()).toBe(copy.users)
     if (code !== 'ru') {
-      expect(copy.estimate).not.toBe(words.estimate)
+      expect(copy.through).not.toBe(words.through)
+      expect(copy.incomplete).not.toBe(words.incomplete)
+      expect(copy.observed).not.toBe(words.observed)
+      expect(copy.users).not.toBe(words.users)
       expect(copy.activity).not.toBe(words.activity)
     }
   }
 })
 
-it('marks a partial history and never substitutes zero for suppressed samples or totals', async () => {
+it('shows true zero totals and baseline markers even when the entire period is quiet', async () => {
+  request.mockResolvedValueOnce({
+    ...enabled, unique: 0, recent: 0, activity: Array(24).fill(0), last_hour: Array(12).fill(0),
+  })
+  const { panel } = setup()
+  await flushPromises()
+  expect(panel.findAll('.kpi .k-value b').map(item => item.text())).toEqual(['10', '0', '0', '42 мс'])
+  expect(panel.findAll('.usage .zero')).toHaveLength(24)
+  expect(panel.findAll('.activity-spark .zero')).toHaveLength(36)
+  expect(panel.get('.usage').text()).not.toContain(words.incomplete)
+  expect(panel.find('.usage .nodata').exists()).toBe(false)
+})
+
+it.each([0, 1])('keeps a single %i visible next to gaps without inventing a total', async (count) => {
+  const series = [...Array(11).fill(null), count]
+  request.mockResolvedValueOnce({
+    ...enabled, activity_partial: true, unique: null, recent: count,
+    activity: [...Array(12).fill(null), ...series], last_hour: series,
+  })
+  const { panel } = setup()
+  await flushPromises()
+  expect(panel.findAll('.kpi .k-value b').map(item => item.text())).toEqual(['10', '—', String(count), '42 мс'])
+  expect(panel.findAll('.kpi')[1]!.text()).toContain(words.incomplete)
+  const sparks = panel.findAll('.activity-spark')
+  expect(sparks.map(spark => spark.findAll('span').length)).toEqual([24, 12])
+  for (const spark of sparks) {
+    expect(spark.findAll('i')).toHaveLength(1)
+    if (count === 0) expect(spark.get('span:last-child i').classes()).toContain('zero')
+    else expect(spark.get('span:last-child i').attributes('style')).toContain('height: 100%')
+  }
+  const usage = panel.get('.usage')
+  expect(usage.get('.chart').attributes('data-values')).toBe(JSON.stringify([...Array(23).fill(null), count]))
+  expect(usage.findAll('.zero')).toHaveLength(count === 0 ? 1 : 0)
+  expect(usage.text()).toContain(words.incomplete)
+})
+
+it.each([0, 1])('shows %i from the first observed five minutes within the partial day', async (count) => {
+  request.mockResolvedValueOnce({
+    ...enabled, activity_partial: true, unique: count, recent: count,
+    activity: [...Array(23).fill(null), count], last_hour: [...Array(11).fill(null), count],
+  })
+  const { panel } = setup()
+  await flushPromises()
+  expect(panel.findAll('.kpi .k-value b').map(item => item.text())).toEqual(['10', String(count), String(count), '42 мс'])
+  expect(panel.findAll('.kpi')[1]!.text()).toContain(words.observed)
+  expect(panel.get('.usage').text()).toContain(words.incomplete)
+  expect(panel.get('.usage').text()).toContain(words.observed)
+  expect(panel.find('.usage .chart').exists()).toBe(true)
+})
+
+it('marks a partial history and never substitutes zero for unknown samples or totals', async () => {
   request.mockResolvedValueOnce({
     ...enabled, activity_partial: true, unique: null, recent: null,
     activity: Array(24).fill(null), last_hour: Array(12).fill(null),
@@ -127,17 +180,17 @@ it('marks a partial history and never substitutes zero for suppressed samples or
   await flushPromises()
   expect(panel.findAll('.kpi .k-value b').map(item => item.text())).toEqual(['10', '—', '—', '42 мс'])
   for (const card of panel.findAll('.kpi').slice(1, 3)) {
-    expect(card.find('.chart').exists()).toBe(false)
+    expect(card.find('.activity-spark').exists()).toBe(false)
   }
   const usage = panel.get('.usage')
   expect(usage.get('h2').text()).toBe(words.users)
   expect(usage.find('.chart').exists()).toBe(false)
   expect(usage.get('.nodata').text()).toBe(words.unknown)
-  expect(usage.text()).toContain(words.warming)
+  expect(usage.text()).toContain(words.incomplete)
   expect(usage.text()).toContain(words.activity)
 })
 
-it('removes activity details on disable and preserves gaps after re-enabling estimates', async () => {
+it('removes activity details on disable and preserves gaps after re-enabling counts', async () => {
   request.mockResolvedValueOnce(enabled).mockResolvedValueOnce(disabled)
     .mockResolvedValueOnce({ ...enabled, recent: null, last_hour: Array(12).fill(null) })
   const { panel } = setup()

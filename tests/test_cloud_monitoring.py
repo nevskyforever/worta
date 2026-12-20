@@ -1,4 +1,6 @@
 """Only aggregates cross the admin endpoint. No user-supplied identity or time."""
+import sys
+from types import SimpleNamespace
 from unittest.mock import Mock
 from datetime import datetime, timezone
 
@@ -44,8 +46,8 @@ def test_foreground_activity_and_monitoring_access(cloud_client, monkeypatch):
     state.legal_document_registry = configured_registry(review_digest())
     # The HTTP boundary is tested independently from the restricted processor.
     service = state.aggregate_usage = Mock(registry=state.legal_document_registry, available=True)
-    service.report.side_effect = lambda now, duration, bucket, population: dict(
-        activity_mode='aggregate_v1', activity_enabled=True, activity_partial=True,
+    service.report.side_effect = lambda now, duration, bucket: dict(
+        activity_mode='aggregate_v2', activity_enabled=True, activity_partial=True,
         activity_until=now // 300 * 300, unique=None, recent=None,
         activity=[None] * (duration // bucket), last_hour=[None] * 12)
     assert client.post(path, headers=headers, json={}).status_code == 451
@@ -53,8 +55,8 @@ def test_foreground_activity_and_monitoring_access(cloud_client, monkeypatch):
     accepted = client.post('/api/v1/legal/documents/accept', headers=headers, json={
         'language': 'ru', 'documents': _registration_documents(client),
     })
-    assert accepted.json()['activity_mode'] == 'aggregate_v1'
-    assert client.get(status, headers=headers).json()['activity_mode'] == 'aggregate_v1'
+    assert accepted.json()['activity_mode'] == 'aggregate_v2'
+    assert client.get(status, headers=headers).json()['activity_mode'] == 'aggregate_v2'
     for field in ('user_id', 'seen_at', 'consent', 'text'):
         assert client.post(path, headers=headers, json={field: 7}).status_code == 422
     assert client.post(path + '?uid=7', headers=headers, json={}).status_code == 409
@@ -72,7 +74,7 @@ def test_foreground_activity_and_monitoring_access(cloud_client, monkeypatch):
         response = client.get(url, params={'span': span}, headers=admin)
         assert response.status_code == 200 and 'no-store' in response.headers['cache-control']
         values = response.json()
-        assert values['activity_mode'] == 'aggregate_v1' and values['activity_enabled']
+        assert values['activity_mode'] == 'aggregate_v2' and values['activity_enabled']
         assert values['total'] == values['registrations'][-1] == 2
         assert values['recent'] is values['unique'] is None
         assert values['activity_partial'] and values['activity_until'] == values['timestamp'] // 300 * 300
@@ -99,6 +101,14 @@ def test_aggregate_requires_independent_approval_and_exact_release():
     for registry, digest in ((configured_registry(None), review_digest()), (release, '0' * 64), (release, '')):
         with pytest.raises(ValueError):
             aggregate_usage.configured_usage(registry, digest)
+
+
+def test_previous_statistics_processor_cannot_be_enabled(monkeypatch):
+    legacy = SimpleNamespace(AggregateUsage=Mock(), MODE='aggregate_v1')
+    monkeypatch.setitem(sys.modules, 'backend.app.cloud._usage_private', legacy)
+    with pytest.raises(ValueError, match='version mismatch'):
+        aggregate_usage.configured_usage(configured_registry(review_digest()), review_digest())
+    legacy.AggregateUsage.assert_not_called()
 
 
 def test_collect_no_metrics_after_scrape_failure(monkeypatch):

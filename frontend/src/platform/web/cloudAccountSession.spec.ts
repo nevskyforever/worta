@@ -40,10 +40,12 @@ describe('aggregate foreground activity', () => {
   }
   const accepted = { ...document, accepted: true }
   const current: LegalDocumentStatus = {
-    activity_mode: 'aggregate_v1', documents: [accepted, policy], missing_required_document_ids: [],
+    activity_mode: 'aggregate_v2', documents: [accepted, policy], missing_required_document_ids: [],
   }
 
-  async function unlocked(legalStatus: LegalDocumentStatus = current) {
+  type ServerStatus = Omit<LegalDocumentStatus, 'activity_mode'> & { activity_mode?: string | null }
+
+  async function unlocked(legalStatus: ServerStatus = current) {
     const auth = authRuntime()
     await auth.login('writer', 'password')
     const session = new BrowserCloudAccountSession({ auth })
@@ -56,8 +58,8 @@ describe('aggregate foreground activity', () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
     try {
       const legacy = { documents: current.documents, missing_required_document_ids: [] }
-      const invalid: LegalDocumentStatus[] = [
-        legacy, { ...current, activity_mode: null },
+      const invalid: ServerStatus[] = [
+        legacy, { ...current, activity_mode: null }, { ...current, activity_mode: 'aggregate_v1' },
         { ...current, missing_required_document_ids: [document.document_id] },
         { ...current, documents: [document, policy] }, { ...current, documents: [accepted] },
         { ...current, documents: [policy] }, { ...current, documents: [accepted, policy, policy] },
@@ -98,6 +100,7 @@ describe('aggregate foreground activity', () => {
   it('keeps the one-minute limit across visibility changes and ignores superseded listeners', async () => {
     const { session } = await unlocked()
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 204 }))
+    const wall = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-20T12:01:00Z'))
     const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
     try {
       const previous = session.startActivity()!
@@ -114,7 +117,68 @@ describe('aggregate foreground activity', () => {
       await session.recordActivity(next)
       expect(fetch).toHaveBeenCalledTimes(2)
     } finally {
+      wall.mockRestore()
       clock.mockRestore()
+      fetch.mockRestore()
+      await session.dispose()
+    }
+  })
+
+  it('does not apply the previous account rate limit to the next user in the tab', async () => {
+    const { session, auth, keys } = await unlocked()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 204 }))
+    const wall = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-20T12:01:00Z'))
+    try {
+      await session.recordActivity(session.startActivity()!)
+      await auth.login('another', 'password')
+      Object.assign(session, { legalStatus: current, identity: { local_account_id: 'another', device_id: 'test-device' }, keys })
+      await session.recordActivity(session.startActivity()!)
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      wall.mockRestore()
+      fetch.mockRestore()
+      await session.dispose()
+    }
+  })
+
+  it('counts input on both sides of a five-minute UTC boundary, then throttles within the new interval', async () => {
+    const { session } = await unlocked()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 204 }))
+    const start = Date.parse('2026-12-20T12:04:59Z')
+    const wall = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+    try {
+      const signal = session.startActivity()!
+      for (const [elapsed, reports] of [[0, 1], [999, 1], [2_000, 2], [61_999, 2], [62_000, 3]] as const) {
+        wall.mockReturnValue(start + elapsed)
+        clock.mockReturnValue(elapsed)
+        await session.recordActivity(signal)
+        expect(fetch).toHaveBeenCalledTimes(reports)
+      }
+    } finally {
+      wall.mockRestore()
+      clock.mockRestore()
+      fetch.mockRestore()
+      await session.dispose()
+    }
+  })
+
+  it('requires fresh input when a token renewal runs past the five-minute boundary', async () => {
+    const { session, auth } = await unlocked()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+    const wall = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-20T12:04:59Z'))
+    vi.spyOn(auth, 'authorized').mockImplementationOnce(async request => {
+      wall.mockReturnValue(Date.parse('2026-12-20T12:05:00Z'))
+      return { context: auth.requireContext(), value: await request('renewed') }
+    })
+    try {
+      const signal = session.startActivity()!
+      await session.recordActivity(signal)
+      expect(fetch).not.toHaveBeenCalled()
+      await session.recordActivity(signal)
+      expect(fetch).toHaveBeenCalledOnce()
+    } finally {
+      wall.mockRestore()
       fetch.mockRestore()
       await session.dispose()
     }

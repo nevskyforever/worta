@@ -78,6 +78,9 @@ import { withReceivedBrowserAccountHistory, receiveBrowserAccountHistory, type B
 type BrowserStorage = Awaited<ReturnType<typeof openBrowserPersistence>>
 type BrowserIdentity = { readonly local_account_id: string; readonly device_id: string }
 
+// Align with the server's UTC five-minute windows, independently of local time zones.
+function activityInterval() { return Math.floor(Date.now() / 300_000) }
+
 export interface BrowserLocalNoteRepository {
   /** Account/device scope derived from the authenticated, unlocked Web session. */
   readonly scope: BrowserSyncScope
@@ -116,7 +119,7 @@ export class BrowserCloudAccountSession {
   private legalStatus: LegalDocumentStatus | null = null
   private activity: { legal: LegalDocumentStatus; controller: AbortController } | null = null
   private rejectedActivityStatus: LegalDocumentStatus | null = null
-  private lastActivityAt = -Infinity
+  private lastActivity: { interval: number; at: number } | null = null
   private readonly revocations = new EventTarget()
   private remembered = false
   private closeTab() { return this.remembered ? this.auth.detach() : this.auth.logout() }
@@ -375,7 +378,7 @@ export class BrowserCloudAccountSession {
 
   get aggregateActivityAvailable(): boolean {
     const legal = this.legalStatus
-    return legal?.activity_mode === 'aggregate_v1' && legal !== this.rejectedActivityStatus
+    return legal?.activity_mode === 'aggregate_v2' && legal !== this.rejectedActivityStatus
       && Array.isArray(legal.missing_required_document_ids) && !legal.missing_required_document_ids.length
       && this.status === 'unlocked' && canConfirmDocuments(legal.documents)
       && legal.documents.every(item => !item.mandatory || item.accepted === true)
@@ -398,19 +401,21 @@ export class BrowserCloudAccountSession {
 
   async recordActivity(signal: AbortSignal): Promise<void> {
     const active = this.activity
+    if (!active || active.controller.signal !== signal || signal.aborted) return
+    const interval = activityInterval()
     const now = performance.now()
-    if (!active || active.controller.signal !== signal || signal.aborted || now - this.lastActivityAt < 60_000) return
+    if (this.lastActivity?.interval === interval && now - this.lastActivity.at < 60_000) return
     const current = () => this.activity === active && active.legal === this.legalStatus
       && this.aggregateActivityAvailable && document.visibilityState === 'visible'
     if (!current()) return
-    // Keep the limit in memory across visibility changes and lock/unlock cycles.
-    this.lastActivityAt = now
+    // A real interaction in a new interval counts even seconds after the last.
+    const attempt = { interval, at: now }
+    this.lastActivity = attempt
     try {
       await this.auth.authorized(async token => {
-        // Token renewal can outlive a tab or a newer interaction. Count the
-        // minute from actual dispatch, even if renewal took several seconds.
-        if (!current() || this.lastActivityAt !== now) return
-        this.lastActivityAt = performance.now()
+        // Never carry an old interaction into a later interval after token renewal.
+        if (!current() || this.lastActivity !== attempt || activityInterval() !== interval) return
+        attempt.at = performance.now()
         await apiRequest<void>('/api/v1/account/activity/aggregate', {
           headers: { Authorization: 'Bearer ' + token }, method: 'POST', credentials: 'omit', signal, body: {},
         })
@@ -1468,6 +1473,7 @@ export class BrowserCloudAccountSession {
       this.everUnlocked = false
       this.legalStatus = null
       this.rejectedActivityStatus = null
+      this.lastActivity = null
     }
     this.stopActivity()
     this.revocations.dispatchEvent(new Event('revoked'))
