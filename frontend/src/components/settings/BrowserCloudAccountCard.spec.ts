@@ -7,6 +7,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
 import { CryptoError } from '@/crypto'
+import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
+import { BrowserCloudReadError } from '@/platform/web/cloudRead'
 
 const fixture = vi.hoisted(() => ({
   status: 'logged_out' as 'logged_out' | 'legal_required' | 'authenticated' | 'unlocked' | 'locked',
@@ -308,20 +310,67 @@ it('searches newly confirmed native materials in the open reader and clears acce
   } finally { wrapper.unmount() }
 })
 
-it('reports incorrect credentials instead of session expiry when signing in by email', async () => {
-  fixture.login.mockImplementationOnce(() => { throw new ApiError(401, 'invalid_credentials', 'Invalid credentials.') })
+it.each([
+  [401, 'invalid_credentials', 'Неверный логин, адрес электронной почты или пароль.'],
+  [403, 'account_blocked', 'Аккаунт заблокирован.'],
+] as const)('reports %s %s when signing in by email', async (status, code, message) => {
+  fixture.login.mockImplementationOnce(() => { throw new ApiError(status, code, 'Server detail') })
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'
   const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [pinia] } })
   await wrapper.get('input[autocomplete="username"]').setValue('one@example.test')
-  await wrapper.get('input[autocomplete="current-password"]').setValue('wrong')
+  await wrapper.get('input[autocomplete="current-password"]').setValue('password')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(wrapper.text()).toContain('Неверный логин, адрес электронной почты или пароль.')
-  expect(wrapper.text()).not.toContain('Сеанс аккаунта истёк')
+  expect(wrapper.get('[role="alert"]').text()).toBe(message)
+  expect(wrapper.get('[data-status]').attributes('data-status')).toBe('logged_out')
+  expect(wrapper.get<HTMLInputElement>('input[autocomplete="current-password"]').element.value).toBe('')
   wrapper.unmount()
 })
 
+it('refreshes all tiles with one live read, never with a cached retry, and inspects just one project on demand', async () => {
+  const ids = ['one', 'two']
+  const card = (name: string) => ({ projectId: 'one', metadata: { name, unit: 'symbols', status: 'активен', goal: 100 } })
+  const batch = vi.fn()
+    .mockResolvedValueOnce(new Map([['one', card('Before')]]))
+    .mockResolvedValueOnce(new Map([['one', card('After')]]))
+    .mockRejectedValueOnce(new BrowserCloudReadError('invalid_encrypted_history'))
+  const single = vi.fn().mockResolvedValue(card('Inspected'))
+  let resolveMode!: (mode: number) => void
+  const mode = new Promise<number>(resolve => { resolveMode = resolve })
+  const session = {
+    status: 'unlocked', cloudSyncMode: () => mode, projectPauses: async () => [],
+    listCloudProjects: async () => ({cloud_project_ids: [...ids], cloud_project_count: ids.length, max_cloud_projects: 8}),
+    readCloudProject: single, readCatalogProjects: batch,
+  } as unknown as BrowserCloudAccountSession
+  const view = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'project' }, global: { plugins: [createPinia()] },
+  })
+  try {
+    await flushPromises()
+    expect(batch).toHaveBeenCalledWith(ids, expect.any(AbortSignal), 'cached-recovery')
+    await view.vm.refreshSection()
+    await flushPromises()
+    expect(batch).toHaveBeenCalledTimes(2)
+    expect(batch).toHaveBeenLastCalledWith(ids, expect.any(AbortSignal), 'recovery')
+    expect(single).not.toHaveBeenCalled()
+    expect(view.vm.accountProjects).toMatchObject([
+      { name: 'After', status: 'active' }, { name: null, status: 'blocked', error: 'project_not_authorized' },
+    ])
+    await view.vm.refreshSection()
+    await flushPromises()
+    resolveMode(3)
+    await flushPromises()
+    expect(batch).toHaveBeenCalledTimes(3)
+    expect(view.vm.accountProjects).toMatchObject(ids.map(() => ({
+      name: null, status: 'blocked', error: 'invalid_encrypted_history',
+    })))
+    await view.vm.inspectProject('one')
+    expect(single).toHaveBeenCalledExactlyOnceWith('one', expect.any(AbortSignal), 'recovery')
+    expect(view.vm.accountProjects?.[0]?.name).toBe('Inspected')
+  } finally { view.unmount() }
+
+})
 it('keeps one manual Web progress notice until the existing server read finishes, including an empty catalog', async () => {
   const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
   const pinia = createPinia()

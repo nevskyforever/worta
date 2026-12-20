@@ -15,3 +15,4 @@ pwdlib[argon2]>=0.2,<1
 PyJWT>=2.15,<3
 cryptography>=51.0.1,<52
 prometheus-client>=0.27,<0.28
+altcha==2.6.0

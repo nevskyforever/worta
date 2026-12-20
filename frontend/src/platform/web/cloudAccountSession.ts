@@ -203,11 +203,12 @@ export class BrowserCloudAccountSession {
     })
   }
 
-  async readCatalogProjects(projectIds: readonly string[], signal: AbortSignal) {
+  async readCatalogProjects(projectIds: readonly string[], signal: AbortSignal,
+    delivery: 'recovery' | 'cached-recovery' = 'cached-recovery') {
     const operation = this.unlockedSync(signal)
     return this.journal.run('sync', 'load', () => readBrowserCatalog({
       auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
-      projectIds: [...projectIds], signal: operation.signal,
+      projectIds: [...projectIds], signal: operation.signal, cacheTransport: delivery === 'cached-recovery',
       current: () => !this.disposed && operation.lease.isCurrent(),
     }))
   }

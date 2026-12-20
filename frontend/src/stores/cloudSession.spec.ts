@@ -190,15 +190,20 @@ describe('desktop cloud session owner', () => {
     }
   })
 
-  it('keeps the login error visible after clearing a rejected desktop session', async () => {
+  it.each([
+    [401, 'invalid_credentials', 'Неверный логин, адрес электронной почты или пароль.'],
+    [403, 'account_blocked', 'Аккаунт заблокирован.'],
+  ] as const)('keeps %s %s visible after clearing a rejected desktop session', async (status, code, message) => {
     const instance = runtime()
-    vi.mocked(instance.login).mockRejectedValue(new ApiError(401, 'invalid_credentials', 'Invalid credentials.'))
+    vi.mocked(instance.login).mockRejectedValue(new ApiError(status, code, 'Server detail'))
     configureCloudSessionRuntimeFactoryForTests(() => instance)
     const store = useCloudSessionStore()
     store.initialize()
-    await expect(store.login('writer@example.test', 'wrong')).rejects.toBeInstanceOf(ApiError)
+    await expect(store.login('writer@example.test', 'password')).rejects.toBeInstanceOf(ApiError)
     expect(store.status).toBe('logged_out')
-    expect(store.errorMessage).toBe('Неверный логин, адрес электронной почты или пароль.')
+    expect(store.busy).toBe(false)
+    expect(store.errorMessage).toBe(message)
+    expect(instance.cryptoRecord).not.toHaveBeenCalled()
     await store.dispose()
   })
 

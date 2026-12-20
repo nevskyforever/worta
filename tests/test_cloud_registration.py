@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from unittest.mock import Mock
 
+import altcha
 import pytest
 from alembic import command
 from alembic.config import Config as AlembicConfig
@@ -41,6 +42,20 @@ def _token(sender) -> str:
     return match.group(1)
 
 
+def _publish_registration_documents(client) -> None:
+    from backend.app.cloud.legal_documents import configured_registry, stable_digest
+    client.app.state.legal_document_registry = configured_registry(stable_digest())
+
+
+def _captcha(client) -> str:
+    response = client.get('/api/v1/auth/registration/captcha')
+    assert response.status_code == 200 and 'no-store' in response.headers['cache-control']
+    challenge = altcha.Challenge.from_dict(response.json())
+    solution = altcha.solve_challenge(challenge)
+    assert solution is not None
+    return altcha.Payload(challenge, solution).to_base64()
+
+
 def _registration_documents(client) -> list[dict]:
     response = client.get('/api/v1/legal/documents/public')
     assert response.status_code == 200
@@ -49,7 +64,9 @@ def _registration_documents(client) -> list[dict]:
 
 
 def _register(client, *, username='NewWriter', email='new@example.com', password='пароль с Unicode достаточно длинный'):
+    policy = client.get('/api/v1/auth/registration').json()
     return client.post('/api/v1/auth/register', json={
+        'captcha': _captcha(client) if policy['registration_enabled'] else None,
         'username': username, 'email': email, 'password': password,
         'documents': _registration_documents(client),
     })
@@ -124,6 +141,7 @@ def test_registration_policy_gate_avoids_hash_only_when_publicly_unavailable(mig
 
 def test_open_registration_verification_and_duplicate_contract(cloud_client):
     client, engine = cloud_client
+    _publish_registration_documents(client)
     _set_policy(engine, mode='open')
     first = _register(client)
     duplicate_username = _register(client, username=' newwriter ', email='other@example.com')
@@ -160,6 +178,7 @@ def test_open_registration_verification_and_duplicate_contract(cloud_client):
 ])
 def test_signup_policy_snapshot_survives_global_change(cloud_client, start_mode, end_mode, expected):
     client, engine = cloud_client
+    _publish_registration_documents(client)
     _set_policy(engine, mode=start_mode)
     assert _register(client, username=f'{start_mode}{end_mode}', email=f'{start_mode}-{end_mode}@example.com').status_code == 202
     raw = _token(client.app.state.email_sender)
@@ -170,6 +189,7 @@ def test_signup_policy_snapshot_survives_global_change(cloud_client, start_mode,
 
 def test_approval_and_capacity_results(cloud_client):
     client, engine = cloud_client
+    _publish_registration_documents(client)
     _set_policy(engine, mode='approval')
     _register(client, username='Approval', email='approval@example.com')
     assert client.post('/api/v1/auth/email/verify', json={'token': _token(client.app.state.email_sender)}).json()['activation'] == 'approval_required'
@@ -184,6 +204,7 @@ def test_approval_and_capacity_results(cloud_client):
 
 def test_unlimited_capacity_and_only_active_users_count_toward_limit(cloud_client):
     client, engine = cloud_client
+    _publish_registration_documents(client)
     _set_policy(engine, mode='open', max_users=None)
     for status in ('active', 'pending', 'rejected', 'blocked'):
         create_user(engine, username=f'Existing{status}', email=f'existing-{status}@example.test', status=status)
@@ -200,6 +221,7 @@ def test_unlimited_capacity_and_only_active_users_count_toward_limit(cloud_clien
 
 def test_lowering_capacity_preserves_existing_active_users_and_blocks_next_activation(cloud_client):
     client, engine = cloud_client
+    _publish_registration_documents(client)
     _set_policy(engine, mode='open', max_users=None)
     for index in range(5):
         create_user(engine, username=f'Kept{index}', email=f'kept-{index}@example.test')
@@ -214,6 +236,7 @@ def test_lowering_capacity_preserves_existing_active_users_and_blocks_next_activ
 
 def test_registration_validation_and_privilege_fields_are_rejected(cloud_client):
     client, _engine = cloud_client
+    _publish_registration_documents(client)
     _set_policy(_engine, mode='open')
     cases = [
         {'username': '   ', 'email': 'valid@example.com', 'password': 'x' * 15},
@@ -233,6 +256,7 @@ def test_registration_validation_and_privilege_fields_are_rejected(cloud_client)
 
 def test_public_resend_is_generic_and_only_delivers_to_eligible_public_pending(cloud_client):
     client, engine = cloud_client
+    _publish_registration_documents(client)
     _set_policy(engine, mode='open')
     _register(client, username='Resend', email='resend@example.com')
     sender = client.app.state.email_sender
@@ -318,6 +342,7 @@ def test_production_open_registration_fails_closed_without_smtp(migrated_databas
         auth_secret=AUTH_SECRET, public_web_url='https://app.example.test'))
     from fastapi.testclient import TestClient
     with TestClient(app) as client:
+        _publish_registration_documents(client)
         response = _register(client)
     assert response.status_code == 503 and response.json()['detail']['code'] == 'registration_unavailable'
     with Session(migrated_database) as session:
@@ -391,3 +416,52 @@ def test_public_signup_and_resend_share_bounded_attempts(cloud_client):
     assert response.status_code == 429
     assert response.headers['retry-after'] == '60'
     assert not client.app.state.email_sender.messages
+
+
+def test_public_registration_requires_stable_documents_even_if_database_is_open(cloud_client):
+    client, engine = cloud_client
+    _set_policy(engine, mode='open')
+    assert client.get('/api/v1/auth/registration').json()['mode'] == 'closed'
+    assert client.get('/api/v1/auth/registration/captcha').status_code == 403
+    assert _register(client).status_code == 403
+    assert not client.app.state.email_sender.messages
+
+
+@pytest.mark.parametrize('mode', ['open', 'approval'])
+def test_proof_checked_before_account_creation_and_email_and_consumed_once(cloud_client, mode):
+    client, engine = cloud_client
+    _publish_registration_documents(client)
+    _set_policy(engine, mode=mode)
+    body = dict(username='Writer', email='new@example.com', password='a valid private passphrase',
+                documents=_registration_documents(client))
+    url = '/api/v1/auth/register'
+    for invalid in [None, '', 'not-a-proof', 'e30=', '[]', 'ñ']:
+        response = client.post(url, json=dict(body, captcha=invalid))
+        assert response.status_code == 422 and response.json()['detail']['code'] == 'invalid_captcha'
+    with Session(engine) as session:
+        assert not session.scalar(select(func.count()).select_from(User))
+    assert not client.app.state.email_sender.messages
+    proof = _captcha(client)
+    assert client.post(url, json=dict(body, captcha=proof)).status_code == 202
+    result = client.post(url, json=dict(body, username='Other', email='other@example.com', captcha=proof))
+    assert result.status_code == 422 and result.json()['detail']['code'] == 'invalid_captcha'
+    assert len(client.app.state.email_sender.messages) == 1
+
+
+def test_captcha_expiry_and_concurrent_single_use(monkeypatch):
+    from backend.app.cloud import registration_captcha
+    captcha = registration_captcha.RegistrationCaptcha()
+
+    def proof():
+        challenge = altcha.Challenge.from_dict(captcha.issue())
+        solution = altcha.solve_challenge(challenge)
+        assert solution
+        return altcha.Payload(challenge, solution).to_base64()
+
+    payload = proof()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(captcha.consume, (payload, payload))) == [False, True]
+    expired = proof()
+    later = registration_captcha.time.time() + captcha.lifetime + 1
+    monkeypatch.setattr(registration_captcha.time, 'time', lambda: later)
+    assert not captcha.consume(expired)

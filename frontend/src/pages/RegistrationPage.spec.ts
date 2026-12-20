@@ -4,6 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { useLocaleStore } from '@/stores/locale'
 import RegistrationPage from './RegistrationPage.vue'
+import RegistrationCaptcha from '@/components/agreement/RegistrationCaptcha.vue'
+
+vi.mock('@/components/agreement/RegistrationCaptcha.vue', () => ({
+  default: { name: 'RegistrationCaptcha', emits: ['proof'], template: '<div class="captcha" />' },
+}))
 
 enableAutoUnmount(afterEach)
 
@@ -53,10 +58,14 @@ async function page(mode: 'approval' | 'open' | 'closed', link?: string, documen
     await wrapper.get('input[type=email]').setValue('demo@example.test')
     for (const field of wrapper.findAll('input[type=password]')) await field.setValue(password)
   }
+  function verifyCaptcha() {
+    wrapper.getComponent(RegistrationCaptcha).vm.$emit('proof', 'local-registration-proof')
+  }
   async function accept() {
+    verifyCaptcha()
     for (const field of wrapper.findAll('input[type=checkbox]')) await field.setValue(true)
   }
-  return { wrapper, transport, submit, fill, accept }
+  return { wrapper, transport, submit, fill, accept, verifyCaptcha }
 }
 
 it('does not expose a form or send credentials when registration is closed', async () => {
@@ -87,7 +96,7 @@ it.each(['open', 'approval'] as const)('handles the complete %s registration and
   await submit()
   expect(transport.mock.calls[2]?.[0]).toBe(registration)
   expect(JSON.parse(String(transport.mock.calls[2]?.[1]?.body))).toEqual({
-    username: 'Writer', email: 'demo@example.test', password, language: 'ru', documents: [confirmationForTerms],
+    username: 'Writer', email: 'demo@example.test', password, captcha: 'local-registration-proof', language: 'ru', documents: [confirmationForTerms],
   })
   expect(wrapper.find('input[type=password]').exists()).toBe(false)
   expect(wrapper.get('[role=status]').text()).toContain('письмо')
@@ -98,7 +107,7 @@ it.each(['open', 'approval'] as const)('handles the complete %s registration and
 })
 
 it('shows the policy for reading and requires independent confirmations before sending any credentials', async () => {
-  const { wrapper, transport, submit, fill } = await page('approval', undefined, docs([terms, policy, consent]))
+  const { wrapper, transport, submit, fill, verifyCaptcha } = await page('approval', undefined, docs([terms, policy, consent]))
   await fill()
   expect(wrapper.findAll('article')[1]!.text()).toContain(policy.content)
   expect(wrapper.findAll('article')[1]!.find('input').exists()).toBe(false)
@@ -112,6 +121,7 @@ it('shows the policy for reading and requires independent confirmations before s
   await submit()
   expect(transport).toHaveBeenCalledTimes(2)
   await checks[1]!.setValue(true)
+  verifyCaptcha()
   transport.mockResolvedValueOnce(json({ code: 'registration_request_accepted' }, 202))
   await submit()
   expect(JSON.parse(String(transport.mock.calls[2]?.[1]?.body)).documents).toEqual([
@@ -203,4 +213,26 @@ it('allows requesting a replacement link for an expired verification token', asy
   await submit()
   expect(transport.mock.calls[2]?.[0]).toBe(resend)
   expect(JSON.parse(String(transport.mock.calls[2]?.[1]?.body))).toEqual({ email: 'demo@example.test' })
+})
+
+it('requires a new local CAPTCHA after a rejected proof without discarding the form', async () => {
+  const { wrapper, transport, submit, fill, verifyCaptcha } = await page('open')
+  await fill()
+  await wrapper.get('input[type=checkbox]').setValue(true)
+  await submit()
+  expect(transport).toHaveBeenCalledTimes(2)
+  verifyCaptcha()
+  await flushPromises()
+  expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeUndefined()
+  transport.mockResolvedValueOnce(json({ detail: { code: 'invalid_captcha' } }, 422))
+  await submit()
+  expect(wrapper.get('[role=alert]').text()).toContain('проверку ещё раз')
+  expect(wrapper.get<HTMLInputElement>('input[type=email]').element.value).toBe('demo@example.test')
+  expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+  await submit()
+  expect(transport).toHaveBeenCalledTimes(3)
+  verifyCaptcha()
+  transport.mockResolvedValueOnce(json({ code: 'registration_request_accepted' }, 202))
+  await submit()
+  expect(wrapper.findComponent(RegistrationCaptcha).exists()).toBe(false)
 })

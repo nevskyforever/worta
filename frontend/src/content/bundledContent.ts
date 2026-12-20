@@ -48,7 +48,7 @@ export async function bundledAgreement(language: SupportedLanguage): Promise<Agr
     ? await import('./desktopAgreement.ru.html?raw')
     : await import('./desktopAgreement.en.html?raw')
   return {
-    id: 'worta-desktop-2026-12-20.1',
+    id: 'worta-desktop-2026-12-20.2',
     language,
     html: source.default,
   }

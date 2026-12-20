@@ -1,10 +1,10 @@
-"""Versioned server authority for WORTA account-level legal acknowledgements."""
+"""Versioned server authority for worta account-level legal acknowledgements."""
 from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Literal, Sequence
 from uuid import UUID
 
@@ -58,37 +58,61 @@ class LegalDocumentError(Exception):
         super().__init__(code)
 
 
-BETA_WARNING_RU = """Вы участвуете в закрытом тестировании worta.
-
-Приложение находится в разработке. Возможны ошибки, временная недоступность функций и сервиса, проблемы с синхронизацией, повреждение или потеря данных.
-
-Не рекомендуется хранить единственные экземпляры важных материалов в тестовой версии. Регулярно создавайте резервные копии.
-
-Перед продолжением ознакомьтесь с условиями тестирования и подтвердите их принятие"""
+# Shared with the static page builder. Array order and all metadata are part of
+# the approved digest, including the distinction between reading and accepting.
+_DOCUMENTS = Path(__file__).with_name('documents')
+_RELEASES = json.loads((_DOCUMENTS / 'releases.json').read_text(encoding='utf-8'))
 
 
-# The previous, approved beta warning remains the only legacy document.
-# A legal release is opt-in. The publication digest covers even checkbox flags.
-DEFAULT_LEGAL_DOCUMENTS: tuple[LegalDocumentVersion, ...] = (
-    LegalDocumentVersion(
-        document_id='wotra.beta_terms',
-        document_type='beta_terms',
-        revision='private-beta-warning-brand-2',
-        language='ru',
-        title='Закрытое тестирование worta',
-        content=BETA_WARNING_RU,
-        mandatory=True,
-        requires_explicit_acceptance=True,
-        approved=True,
-    ),
-)
+def _load_documents(name: str) -> tuple[LegalDocumentVersion, ...]:
+    versions = []
+    for item in _RELEASES[name]:
+        kind = item['type']
+        content = (_DOCUMENTS / f"{item['file']}.ru.txt").read_text(encoding='utf-8').strip()
+        if not content:
+            raise ValueError('Missing legal text.')
+        versions.append(LegalDocumentVersion(
+            document_id=f'wotra.{kind}', document_type=kind,
+            revision=item['revision'], language='ru', title=item['title'], content=content,
+            mandatory=kind != 'privacy_policy', requires_explicit_acceptance=kind != 'privacy_policy',
+            approved=name == 'warning',
+        ))
+    return tuple(versions)
+
+
+DEFAULT_LEGAL_DOCUMENTS = _load_documents('warning')
+BETA_WARNING_RU = DEFAULT_LEGAL_DOCUMENTS[0].content
+REVIEW_DOCUMENTS = _load_documents('review')
+CLOSED_DOCUMENTS = _load_documents('closed')
+STABLE_DOCUMENTS = _load_documents('stable')
+
+
+def _digest(documents: Sequence[LegalDocumentVersion]) -> str:
+    fields = [(doc.document_id, doc.document_type, doc.revision, doc.language, doc.title,
+               doc.mandatory, doc.requires_explicit_acceptance, doc.content_checksum)
+              for doc in documents]
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def review_digest() -> str:
+    return _digest(REVIEW_DOCUMENTS)
+
+
+def closed_digest() -> str:
+    return _digest(CLOSED_DOCUMENTS)
+
+
+def stable_digest() -> str:
+    return _digest(STABLE_DOCUMENTS)
 
 
 class LegalDocumentRegistry:
     """Immutable exact-text registry; a changed translation is a new revision."""
 
-    def __init__(self, versions: Sequence[LegalDocumentVersion] = DEFAULT_LEGAL_DOCUMENTS) -> None:
+    def __init__(self, versions: Sequence[LegalDocumentVersion] = DEFAULT_LEGAL_DOCUMENTS,
+                 *, approved_digest: str | None = None) -> None:
         self._versions = tuple(versions)
+        self._approved_digest = approved_digest
         keys: set[tuple[str, str, str]] = set()
         for version in self._versions:
             if version.document_type not in SUPPORTED_DOCUMENT_TYPES:
@@ -99,6 +123,12 @@ class LegalDocumentRegistry:
             if key in keys:
                 raise ValueError('Duplicate legal document version.')
             keys.add(key)
+
+    @property
+    def public_registration_ready(self) -> bool:
+        return (self._approved_digest == stable_digest()
+                and self._versions == tuple(replace(doc, approved=True) for doc in STABLE_DOCUMENTS)
+                and tuple(doc.document_type for doc in self._versions) == ('privacy_policy', 'user_agreement'))
 
     def current(self, preferred_language: str) -> tuple[LegalDocumentVersion, ...]:
         language = preferred_language if preferred_language in SUPPORTED_LANGUAGES else 'ru'
@@ -152,47 +182,14 @@ class LegalDocumentRegistry:
 DEFAULT_LEGAL_DOCUMENT_REGISTRY = LegalDocumentRegistry()
 
 
-def _review_set() -> tuple[LegalDocumentVersion, ...]:
-    folder = Path(__file__).with_name('documents')
-
-    def version(filename: str, kind: DocumentType, title: str, *,
-                required: bool = True) -> LegalDocumentVersion:
-        body = (folder / f'{filename}.ru.txt').read_text(encoding='utf-8').strip()
-        if not body:
-            raise ValueError('Missing legal text.')
-        return LegalDocumentVersion(
-            document_id=f'wotra.{kind}', document_type=kind,
-            revision='2026-12-20.6', language='ru', title=title, content=body,
-            mandatory=required, requires_explicit_acceptance=kind != 'privacy_policy',
-            approved=False,
-        )
-
-    return (
-        version('privacy', 'privacy_policy', 'Политика обработки персональных данных worta', required=False),
-        version('agreement', 'user_agreement', 'Пользовательское соглашение облачного сервиса worta'),
-        version('consent', 'personal_data_consent', 'Согласие на обработку персональных данных при тестировании'),
-        version('beta', 'beta_terms', 'Условия закрытого тестирования worta'),
-    )
-
-
-REVIEW_DOCUMENTS = _review_set()
-
-
-def review_digest() -> str:
-    fields = [(doc.document_id, doc.document_type, doc.revision, doc.language, doc.title,
-               doc.mandatory, doc.requires_explicit_acceptance, doc.content_checksum)
-              for doc in REVIEW_DOCUMENTS]
-    return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode('utf-8')).hexdigest()
-
-
 def configured_registry(approved_digest: str | None) -> LegalDocumentRegistry:
     if approved_digest is None:
         return DEFAULT_LEGAL_DOCUMENT_REGISTRY
-    if approved_digest != review_digest():
-        raise ValueError('Configured legal release does not match the reviewed documents.')
-    return LegalDocumentRegistry((*DEFAULT_LEGAL_DOCUMENTS, *(
-        replace(doc, approved=True) for doc in REVIEW_DOCUMENTS
-    )))
+    for documents in (CLOSED_DOCUMENTS, REVIEW_DOCUMENTS, STABLE_DOCUMENTS):
+        if approved_digest == _digest(documents):
+            return LegalDocumentRegistry(tuple(replace(doc, approved=True) for doc in documents),
+                                         approved_digest=approved_digest)
+    raise ValueError('Configured legal release does not match the reviewed documents.')
 
 
 class LegalAcceptanceService:

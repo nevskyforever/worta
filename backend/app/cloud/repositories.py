@@ -279,7 +279,7 @@ class SyncRepository:
             and_(EncryptedObject.user_id == SyncEvent.user_id, EncryptedObject.event_id == SyncEvent.event_id),
         ).where(
             SyncEvent.user_id == user_id, SyncEvent.event_id.in_(event_ids),
-        ).order_by(SyncEvent.server_sequence).execution_options(populate_existing=True)
+        ).order_by(SyncEvent.server_sequence).execution_options(populate_existing=True, worta_binary_result=True)
         return session.execute(statement).all()
 
 

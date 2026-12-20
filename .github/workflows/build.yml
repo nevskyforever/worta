@@ -690,6 +690,13 @@ jobs:
             --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          if ($env:APP_VERSION -like '6.*') {
+            # Match the macOS stable build for both Vite and the Rust session vault.
+            $env:NFPROGRESS_BUILD_PROFILE = 'production'
+            $env:VITE_API_BASE_URL = 'https://app.worta.ru'
+            $env:VITE_DESKTOP_CLOUD = '1'
+            $env:VITE_DESKTOP_BETA = '0'
+          }
           npx tauri build `
             --target x86_64-pc-windows-msvc `
             --bundles nsis `

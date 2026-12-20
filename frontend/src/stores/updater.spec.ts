@@ -142,6 +142,29 @@ describe('updater store', () => {
     expect(invoke).toHaveBeenCalledWith('fetch_update_manifest')
   })
 
+  it.each([
+    ['5.6.2', '6.0.10', 'available'],
+    ['6.0.9', '6.0.10', 'available'],
+    ['6.0.10', '6.0.9', 'current'],
+    ['6.0.10', '6.0.10', 'current'],
+  ])('compares macOS package versions %s and %s numerically', async (installed, offered, status) => {
+    vi.mocked(supportsNativeUpdates).mockReturnValue(false)
+    vi.mocked(supportsMacUpdateChecks).mockReturnValue(true)
+    vi.mocked(getVersion).mockResolvedValue(installed)
+    vi.mocked(invoke).mockResolvedValue({
+      macos_intel: {
+        version: offered,
+        url: `https://worta.ru/app/nfprogress-mac-intel-${offered}.zip`,
+        sha256: 'a'.repeat(64),
+        size: 100,
+      },
+    })
+    const updater = useUpdaterStore()
+    await updater.checkForUpdates()
+    expect(updater.status).toBe(status)
+    expect(updater.availableVersion).toBe(status === 'available' ? offered : '')
+  })
+
   it('ends a stalled macOS check after ten seconds', async () => {
     vi.useFakeTimers()
     vi.mocked(supportsNativeUpdates).mockReturnValue(false)

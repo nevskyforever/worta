@@ -180,6 +180,17 @@ jobs:
           $env:F11_VERIFY_ROOT = $source
           python -c "import os, sqlite3; from pathlib import Path; root=Path(os.environ['F11_VERIFY_ROOT']); db=sqlite3.connect(root/'nfprogress.db'); assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; assert db.execute('PRAGMA foreign_key_check').fetchall()==[]; assert db.execute('SELECT COUNT(*) FROM projects').fetchone()[0]==1; assert db.execute('SELECT COUNT(*) FROM stages').fetchone()[0]==1; assert db.execute('SELECT COUNT(*) FROM notes').fetchone()[0]==2; assert db.execute('SELECT COUNT(*) FROM documents').fetchone()[0]==2; db.close(); print('integrity_check=ok foreign_key_check=ok source_preserved=true backup_preserved=true')"
 
+      - name: Select the stable cloud profile for both 6.x qualification installers
+        shell: pwsh
+        working-directory: frontend
+        run: |
+          if ((Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version -like '6.*') {
+            'NFPROGRESS_BUILD_PROFILE=production' >> $env:GITHUB_ENV
+            'VITE_API_BASE_URL=https://app.worta.ru' >> $env:GITHUB_ENV
+            'VITE_DESKTOP_CLOUD=1' >> $env:GITHUB_ENV
+            'VITE_DESKTOP_BETA=0' >> $env:GITHUB_ENV
+          }
+
       - name: Build unsigned Tauri Windows qualification artifact
         shell: pwsh
         working-directory: frontend

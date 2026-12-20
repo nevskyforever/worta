@@ -32,6 +32,10 @@ else
   node "$ROOT_DIR/scripts/sync-tauri-versions.mjs" --frontend-dir "$FRONTEND_DIR"
 fi
 VERSION="$(node "$ROOT_DIR/scripts/sync-tauri-versions.mjs" --version-only)"
+if [[ "$VERSION" == 6.* && "${NFPROGRESS_BUILD_PROFILE:-production}" == production ]]; then
+  # Vite requests and the native session vault must use the same cloud origin.
+  export VITE_API_BASE_URL=https://app.worta.ru VITE_DESKTOP_CLOUD=1 VITE_DESKTOP_BETA=0
+fi
 OUTPUT_PATH="${2:-$BUILD_TARGET_DIR/$TARGET/release/bundle/dmg/nfprogress-$VERSION-$TARGET.dmg}"
 case "$OUTPUT_PATH" in
   /*) ;;

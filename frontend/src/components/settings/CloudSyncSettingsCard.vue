@@ -14,6 +14,7 @@ import FriendlyStatus from './FriendlyStatus.vue'
 import { encodeBase64Url } from '@/api/base64url'
 import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
 import { cloudLegalCopy } from '@/components/agreement/cloudLegalCopy'
+import { registrationWords } from '@/platform/web/registration'
 import { openExternalUrl } from '@/platform/runtime'
 import {
   useCloudSessionStore,
@@ -29,16 +30,18 @@ const canConfirm = computed(() => cloud.legalDocuments.length > 0
   && cloud.legalDocuments.every(document => !document.mandatory || confirmed.value[document.document_id] === true))
 watch(() => cloud.legalDocuments, () => { confirmed.value = {} }, { flush: 'sync' })
 
-const legalUrl = computed(() => {
+const webOrigin = computed(() => {
   const base = import.meta.env.VITE_API_BASE_URL?.trim()
   if (base) {
     try {
       const url = new URL(base)
-      if (url.protocol === 'https:') return url.origin + '/legal/index.html'
+      if (url.protocol === 'https:') return url.origin
     } catch { /* Relative development endpoints have no public document origin. */ }
   }
-  return 'https://app.worta.ru/legal/index.html'
+  return 'https://app.worta.ru'
 })
+const legalUrl = computed(() => webOrigin.value + '/legal/index.html')
+const registrationUrl = computed(() => webOrigin.value + '/register')
 
 const remember = ref(true)
 const trustDevice = ref(false)
@@ -275,6 +278,8 @@ onBeforeUnmount(() => {
         <IonSpinner v-if="cloud.busy" name="crescent" aria-hidden="true" />
         {{ cloud.busy ? t('Входим…') : t('Войти в облачный аккаунт') }}
       </button>
+      <a class="nf-button" :href="registrationUrl" rel="noopener noreferrer" target="_blank"
+        @click.prevent="openExternalUrl(registrationUrl)">{{ registrationWords(locale.language).title }}</a>
     </form>
 
     <form v-else-if="cloud.status === 'legal_required'" class="cloud-sync-card__legal"

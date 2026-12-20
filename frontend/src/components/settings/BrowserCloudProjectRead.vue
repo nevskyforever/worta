@@ -216,12 +216,17 @@ async function beforeNavigation() {
   if (notes && (!await notes.savePendingMap() || notes !== notesPage.value)) return false
   return canLeave()
 }
+const refreshDisabled = computed(() => busy.value || publishing.value || progressSaving.value || dirty.value
+  || !!planDraft.value || !!stageDraft.value || !!editing.value)
+async function refreshSection() {
+  if (!refreshDisabled.value && await beforeNavigation() && !refreshDisabled.value) await loadRecovery(true)
+}
 function searchRecovery() {
   if (!props.workspace || props.session.status !== 'unlocked' || result.value?.planHead || !recovery.value) return null
   const { cursor, project, stages, documents, notes, maps } = toRaw(recovery.value)
   return { cursor, project, stages, documents, notes, maps }
 }
-defineExpose({ canLeave, beforeNavigation, fromHub, selectedStage, selectedDocument, searchRecovery, focusBack: () => projectBack.value?.focus() })
+defineExpose({ refreshDisabled, refreshSection, canLeave, beforeNavigation, fromHub, selectedStage, selectedDocument, searchRecovery, focusBack: () => projectBack.value?.focus() })
 function warnUnsaved(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = true }
 }
@@ -941,6 +946,10 @@ function reportRecoveryFailure(cause: unknown) {
 }
 
 async function openRecovery(): Promise<void> {
+  await loadRecovery(false)
+}
+
+async function loadRecovery(live: boolean): Promise<void> {
   if (disposed) return
   emptyGame.value = null
   const priorDocument = selectedDocument.value ?? props.initialDocument ?? null, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
@@ -976,7 +985,7 @@ async function openRecovery(): Promise<void> {
       return
     }
     const opened = props.workspace
-      ? await readCloudWorkspaceProject(props.session, props.projectId, active.signal)
+      ? await readCloudWorkspaceProject(props.session, props.projectId, active.signal, live)
       : { kind: 'project' as const, project: await props.session.readRecoveryProject(props.projectId, active.signal), stageBalance: false }
     if (opened.kind === 'webProject') {
       if (!active.signal.aborted && props.session.status === 'unlocked') {

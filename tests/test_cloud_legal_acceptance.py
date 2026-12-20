@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 from sqlalchemy import func, select, text
@@ -13,10 +14,12 @@ from backend.app.cloud.legal_documents import (BETA_WARNING_RU,
                                                LegalDocumentRegistry,
                                                LegalDocumentVersion,
                                                REVIEW_DOCUMENTS,
-                                               configured_registry, review_digest)
+                                               STABLE_DOCUMENTS, closed_digest,
+                                               configured_registry, review_digest,
+                                               stable_digest)
 from backend.app.cloud.models import AdminInvitation, User, UserDocumentAcceptance
 from test_cloud_auth import cloud_client, create_user, login, migrated_database
-from test_cloud_registration import _registration_documents, _set_policy, _token
+from test_cloud_registration import _captcha, _registration_documents, _set_policy, _token
 from test_cloud_invitations import _accept_payload, _admin, _issued_token
 
 
@@ -279,34 +282,60 @@ def test_release_is_pinned_and_drafts_are_never_returned():
     }
 
 
+def test_only_the_approved_stable_release_can_open_registration():
+    # Keep both existing approvals readable with their original document IDs,
+    # checksum, revision labels and checkbox requirements.
+    assert closed_digest() == '69e4205114e118ed62c459741518a405a1df75f8b6babcf8ad3c7410f142473d'
+    assert review_digest() == 'e0e40e3a69b2214b46e84c4690fd87b96d750ebc6aebbe31fc2bb5f2f4b2e04b'
+    assert stable_digest() == '3fd2a58cf2e4712fcf0a4e25e8a6114c4b5a37b36548596126a2f3667b4890c5'
+    for approval in (None, closed_digest(), review_digest()):
+        assert not configured_registry(approval).public_registration_ready
+    assert not LegalDocumentRegistry(STABLE_DOCUMENTS).current('ru')
+    published = configured_registry(stable_digest())
+    assert published.public_registration_ready
+    privacy, agreement = published.current('ru')
+    assert not LegalDocumentRegistry((privacy, agreement)).public_registration_ready
+    for wrong in ((agreement,), (privacy, agreement, DEFAULT_LEGAL_DOCUMENTS[0]),
+                  (privacy, replace(agreement, mandatory=False)),
+                  (privacy, replace(agreement, content='changed'))):
+        assert not LegalDocumentRegistry(wrong, approved_digest=stable_digest()).public_registration_ready
+    assert 'CAPTCHA' in privacy.content and 'только по приглашению' not in agreement.content
+    assert 'запрещено хранить материалы' in agreement.content
+    assert 'не освобождают оператора' in agreement.content
+    assert 'не оформляет подписку' in agreement.content
+
+
 def test_public_registration_checks_exact_version_before_creating_a_pending_account(cloud_client):
     client, engine = cloud_client
-    client.app.state.legal_document_registry = configured_registry(review_digest())
+    client.app.state.legal_document_registry = configured_registry(closed_digest())
+    previous = _registration_documents(client)
+    assert [doc['document_id'] for doc in previous] == ['wotra.beta_terms', 'wotra.user_agreement']
+    client.app.state.legal_document_registry = configured_registry(stable_digest())
     public = client.get('/api/v1/legal/documents/public?language=de')
     assert public.status_code == 200 and public.headers['cache-control'] == 'no-store'
     docs = public.json()['documents']
-    assert len(docs) == 4 and all(not doc['accepted'] and doc['language'] == 'ru' for doc in docs)
-    assert all(doc['document_id'] != 'wotra.activity_consent' for doc in docs)
+    assert [(doc['document_type'], doc['mandatory'], doc['requires_explicit_acceptance']) for doc in docs] == [
+        ('privacy_policy', False, False), ('user_agreement', True, True),
+    ]
+    assert all(not doc['accepted'] and doc['language'] == 'ru' for doc in docs)
     assert public.json().get('activity_mode') is None
     confirmations = _registration_documents(client)
-    assert {doc['document_id'] for doc in confirmations} == {
-        'wotra.user_agreement', 'wotra.beta_terms', 'wotra.personal_data_consent',
-    }
+    assert [doc['document_id'] for doc in confirmations] == ['wotra.user_agreement']
     path = '/api/v1/auth/register'
     payload = dict(username='NewTester', email='newtester@example.com', password='a valid private passphrase')
     assert client.post(path, json=dict(payload, documents=confirmations)).status_code == 403
     _set_policy(engine, mode='open')
     assert client.post(path, json=payload).status_code == 422
-    assert client.post(path, json=dict(payload, documents=confirmations[:-1])).status_code == 409
-    assert client.post(path, json=dict(payload, documents=confirmations + confirmations[:1])).status_code == 422
-    for doc in docs:
-        if not doc['mandatory']:
-            extra = {key: doc[key] for key in confirmations[0]}
-            assert client.post(path, json=dict(payload, documents=confirmations + [extra])).status_code == 409
+    assert client.post(path, json=dict(payload, documents=confirmations * 2)).status_code == 422
+    policy = {key: docs[0][key] for key in confirmations[0]}
+    for bad in (previous, previous[-1:], confirmations + [policy],
+                [dict(confirmations[0], content_checksum='0' * 64)]):
+        response = client.post(path, json=dict(payload, documents=bad))
+        assert response.status_code == 409 and response.json()['detail']['code'] == 'legal_document_version_changed'
     with Session(engine) as session:
         assert not session.scalar(select(func.count()).select_from(User))
     assert not client.app.state.email_sender.messages
-    assert client.post(path, json=dict(payload, documents=confirmations)).status_code == 202
+    assert client.post(path, json=dict(payload, documents=confirmations, captcha=_captcha(client))).status_code == 202
     assert client.post('/api/v1/auth/email/verify', json={
         'token': _token(client.app.state.email_sender),
     }).status_code == 200
@@ -322,22 +351,58 @@ def test_public_registration_checks_exact_version_before_creating_a_pending_acco
         assert all(doc['accepted'] == doc['mandatory'] for doc in response.json()['documents'])
     assert client.get('/api/v1/account/crypto', headers=headers).status_code == 200
     with Session(engine) as session:
-        assert session.scalar(select(func.count()).select_from(UserDocumentAcceptance)) == 3
+        row = session.scalars(select(UserDocumentAcceptance)).one()
+        assert row.document_id == 'wotra.user_agreement'
+        assert row.acceptance_method == 'authenticated_confirmation'
+        assert row.content_checksum == confirmations[0]['content_checksum']
 
 
-def test_release_requires_fresh_consent_for_old_users_and_binds_an_invitation_atomically(cloud_client):
+def test_active_session_requires_stable_agreement_and_preserves_closed_acceptances(cloud_client):
+    client, engine = cloud_client
+    identity = create_user(engine, username='PriorReader', email='prior@example.test')
+    headers = _headers(client, 'PriorReader')
+    url = '/api/v1/legal/documents'
+    client.app.state.legal_document_registry = configured_registry(closed_digest())
+    previous = _registration_documents(client)
+    assert previous[-1]['revision'] == '2026-12-20.2'
+    assert client.post(url + '/accept', headers=headers, json={'documents': previous}).status_code == 200
+    crypto = '/api/v1/account/crypto'
+    assert client.get(crypto, headers=headers).status_code == 200
+
+    # This is not the first release of terms. An already authorized session
+    # must immediately satisfy today's exact agreement, with no grace bypass.
+    client.app.state.legal_document_registry = configured_registry(stable_digest())
+    assert client.get(crypto, headers=headers).status_code == 451
+    pending = client.get(url + '/status', headers=headers).json()
+    assert pending['missing_required_document_ids'] == ['wotra.user_agreement']
+    assert client.post(url + '/accept', headers=headers, json={'documents': previous}).status_code == 409
+    current = _registration_documents(client)
+    assert client.post(url + '/accept', headers=headers, json={'documents': current}).status_code == 200
+    assert client.get(crypto, headers=headers).status_code == 200
+    assert client.get(crypto, headers=_headers(client, 'PriorReader')).status_code == 200
+    with Session(engine) as session:
+        rows = session.scalars(select(UserDocumentAcceptance).where(
+            UserDocumentAcceptance.user_id == identity)).all()
+        assert len(rows) == 3
+        assert {row.content_checksum for row in rows} == {
+            item['content_checksum'] for item in previous + current
+        }
+
+
+@pytest.mark.parametrize(('digest', 'required'), [(review_digest, 3), (closed_digest, 2), (stable_digest, 1)])
+def test_release_requires_current_terms_and_binds_an_invitation_atomically(cloud_client, digest, required):
     client, engine = cloud_client
     create_user(engine, username='LegacyTester', email='oldtester@example.com')
     headers = _headers(client, 'LegacyTester')
     assert client.get('/api/v1/account/crypto', headers=headers).status_code == 200
-    client.app.state.legal_document_registry = configured_registry(review_digest())
+    client.app.state.legal_document_registry = configured_registry(digest())
     assert client.get('/api/v1/account/crypto', headers=headers).status_code == 451
     assert client.post('/api/v1/admin/invitations', headers=_admin(client, engine), json={
         'username': 'NewInvite', 'email': 'newinvite@example.com',
     }).status_code == 201
     token = _issued_token(client)
     payload = _accept_payload(client, token)
-    assert len(payload['documents']) == 3
+    assert len(payload['documents']) == required
     path = '/api/v1/auth/invitations/accept'
     stale = [*payload['documents'][:-1], dict(payload['documents'][-1], revision='previous')]
     assert client.post(path, json=dict(payload, documents=stale)).status_code == 409
@@ -347,5 +412,5 @@ def test_release_requires_fresh_consent_for_old_users_and_binds_an_invitation_at
         user = session.scalar(select(User).where(User.username_normalized == 'newinvite'))
         rows = session.scalars(select(UserDocumentAcceptance).where(
             UserDocumentAcceptance.user_id == user.id)).all()
-        assert len(rows) == 3 and all(row.acceptance_method == 'invitation' for row in rows)
+        assert len(rows) == required and all(row.acceptance_method == 'invitation' for row in rows)
         assert {row.content_checksum for row in rows} == {doc['content_checksum'] for doc in payload['documents']}

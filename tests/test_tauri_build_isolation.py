@@ -122,7 +122,7 @@ def _create_build_fixture(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
         # The fixture only needs the version helper's observable output.
         for argument in "$@"; do
           if [ "$argument" = "--version-only" ]; then
-            printf '%s\\n' 5.3.0
+            printf '%s\\n' "${TEST_PACKAGE_VERSION:-5.3.0}"
             exit 0
           fi
         done
@@ -396,6 +396,7 @@ def test_standalone_dmg_cleans_target_and_preserves_verified_output(tmp_path, mo
         #!/bin/bash
         set -eu
         printf '%s\\n' "$CARGO_TARGET_DIR" > "$TEST_TARGET_LOG"
+        printf '%s\\n' "$VITE_API_BASE_URL" "$VITE_DESKTOP_CLOUD" "$VITE_DESKTOP_BETA" > "$TEST_TARGET_LOG.env"
         mkdir -p "$CARGO_TARGET_DIR/$4/release/bundle/macos/worta.app"
         """)
     _write_executable(bin_dir / 'ditto', '#!/bin/bash\ncp -R "$1" "$2"\n')
@@ -410,12 +411,20 @@ def test_standalone_dmg_cleans_target_and_preserves_verified_output(tmp_path, mo
         """)
     target_log = tmp_path / 'target.log'
     env = os.environ | {'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
-                        'TEST_TARGET_LOG': str(target_log)}
+                        'TEST_TARGET_LOG': str(target_log), 'TEST_PACKAGE_VERSION': '6.0.10',
+                        'NFPROGRESS_BUILD_PROFILE': 'production', 'VITE_API_BASE_URL': 'https://staging.invalid',
+                        'VITE_DESKTOP_CLOUD': '0', 'VITE_DESKTOP_BETA': '1'}
     command = ['bash', str(script), 'aarch64-apple-darwin', 'output.dmg']
     subprocess.run(command, env=env, check=True, capture_output=True, timeout=15)
+    assert (tmp_path / 'target.log.env').read_text().splitlines() == ['https://app.worta.ru', '1', '0']
     output = root / 'frontend/output.dmg'
     assert output.read_text() == 'new installer'
     assert not Path(target_log.read_text().strip()).parent.exists()
+    for overrides in ({'TEST_PACKAGE_VERSION': '5.6.2'}, {'NFPROGRESS_BUILD_PROFILE': 'test'}):
+        subprocess.run(command, env=env | overrides, check=True, capture_output=True, timeout=15)
+        assert (tmp_path / 'target.log.env').read_text().splitlines() == ['https://staging.invalid', '0', '1']
+        assert output.read_text() == 'new installer'
+        assert not Path(target_log.read_text().strip()).parent.exists()
     output.write_text('previous verified installer')
     result = subprocess.run(command, env=env | {'TEST_VERIFY_FAIL': '1'},
                             capture_output=True, timeout=15)

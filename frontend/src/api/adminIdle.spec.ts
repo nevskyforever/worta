@@ -1,0 +1,72 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { adminIdle } from './adminIdle'
+import { adminApi, adminSession, onAdminSessionInvalidated } from './admin'
+
+const hour = 3600_000
+beforeEach(() => { vi.useFakeTimers() })
+afterEach(() => {
+  adminSession.clear()
+  onAdminSessionInvalidated(null)
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+it('expires at one hour even if monitoring and refresh requests succeed', async () => {
+  const expired = vi.fn()
+  onAdminSessionInvalidated(expired)
+  const tokens = { access_token: 'one', refresh_token: 'two', access_expires_in: 300 }
+  const transport = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json(tokens))
+    .mockResolvedValueOnce(Response.json({ role: 'admin', status: 'active' }))
+    .mockResolvedValueOnce(Response.json(tokens))
+    .mockResolvedValueOnce(Response.json({}))
+  await adminSession.login('Admin', 'password')
+  const lifetime = adminSession.lifetime()
+  vi.advanceTimersByTime(hour - 1)
+  await adminSession.refresh()
+  await adminApi.access()
+  window.dispatchEvent(new Event('focus'))
+  adminSession.recordInput(new Event('click'))
+  expect(adminSession.active()).toBe(true)
+  vi.advanceTimersByTime(1)
+  expect(expired).toHaveBeenCalledOnce()
+  expect(lifetime.aborted).toBe(true)
+  expect(adminSession.active()).toBe(false)
+  expect(transport).toHaveBeenCalledTimes(4)
+})
+
+it('uses the last input, coalesces bursts, and stops on sign out', async () => {
+  const controller = new AbortController()
+  const expire = vi.fn(() => controller.abort())
+  const report = vi.fn(async () => {})
+  const session = adminIdle(controller.signal, expire, report)
+  vi.advanceTimersByTime(hour - 2)
+  session.input()
+  session.input()
+  expect(report).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(report).toHaveBeenCalledTimes(2)
+  vi.advanceTimersByTime(hour - 2001)
+  expect(session.active()).toBe(true)
+  vi.advanceTimersByTime(1)
+  expect(expire).toHaveBeenCalledOnce()
+  session.input()
+  expect(report).toHaveBeenCalledTimes(2)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('never revives a sleeping tab or carries old activity into the next session', () => {
+  const controller = new AbortController()
+  const expire = vi.fn(() => controller.abort())
+  const report = vi.fn(async () => {})
+  const session = adminIdle(controller.signal, expire, report)
+  vi.setSystemTime(Date.now() + hour)
+  session.input()
+  expect(expire).toHaveBeenCalledOnce()
+  expect(report).not.toHaveBeenCalled()
+  const replacement = new AbortController()
+  adminIdle(replacement.signal, expire, report)
+  replacement.abort()
+  vi.advanceTimersByTime(hour)
+  expect(expire).toHaveBeenCalledOnce()
+})

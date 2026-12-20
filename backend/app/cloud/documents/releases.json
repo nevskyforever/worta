@@ -1,0 +1,20 @@
+{
+  "warning": [
+    {"file": "warning", "type": "beta_terms", "revision": "private-beta-warning-brand-2", "title": "Закрытое тестирование worta"}
+  ],
+  "review": [
+    {"file": "privacy", "type": "privacy_policy", "revision": "2026-12-20.6", "title": "Политика обработки персональных данных worta"},
+    {"file": "agreement", "type": "user_agreement", "revision": "2026-12-20.6", "title": "Пользовательское соглашение облачного сервиса worta"},
+    {"file": "consent", "type": "personal_data_consent", "revision": "2026-12-20.6", "title": "Согласие на обработку персональных данных при тестировании"},
+    {"file": "beta", "type": "beta_terms", "revision": "2026-12-20.6", "title": "Условия закрытого тестирования worta"}
+  ],
+  "closed": [
+    {"file": "privacy.closed", "type": "privacy_policy", "revision": "2026-12-20.1", "title": "Политика обработки персональных данных worta"},
+    {"file": "agreement.closed", "type": "user_agreement", "revision": "2026-12-20.2", "title": "Пользовательское соглашение облачного сервиса worta"},
+    {"file": "warning", "type": "beta_terms", "revision": "private-beta-warning-brand-2", "title": "Закрытое тестирование worta"}
+  ],
+  "stable": [
+    {"file": "privacy.stable", "type": "privacy_policy", "revision": "2026-12-20.7", "title": "Политика обработки персональных данных worta"},
+    {"file": "agreement.stable", "type": "user_agreement", "revision": "2026-12-20.7", "title": "Пользовательское соглашение облачного сервиса worta"}
+  ]
+}

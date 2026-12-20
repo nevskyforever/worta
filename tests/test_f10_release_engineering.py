@@ -6,6 +6,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_stable_windows_qualification_and_release_builds_use_the_same_cloud_settings():
+    import yaml
+
+    for name in ('build', 'release-qualification', 'f11-windows-qualification'):
+        workflow = yaml.safe_load((ROOT / f'.github/workflows/{name}.yml').read_text())
+        builds = [
+            '\n'.join(step.get('run', '') for step in job['steps'])
+            for job in workflow['jobs'].values()
+            if any('npx tauri build' in step.get('run', '') for step in job['steps'])
+        ]
+        assert len(builds) == 1
+        setup = builds[0].split('npx tauri build', 1)[0]
+        assert "-like '6.*'" in setup
+        for key, value in (
+            ('NFPROGRESS_BUILD_PROFILE', 'production'),
+            ('VITE_API_BASE_URL', 'https://app.worta.ru'),
+            ('VITE_DESKTOP_CLOUD', '1'),
+            ('VITE_DESKTOP_BETA', '0'),
+        ):
+            assert f"$env:{key} = '{value}'" in setup or f"'{key}={value}' >> $env:GITHUB_ENV" in setup
+
+
 def test_f10_fixture_is_documentation_only_and_has_all_target_architectures():
     fixture = json.loads(
         (ROOT / "docs/frontend-migration/examples/F10_proposed_manifest_sequence.example.json")

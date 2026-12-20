@@ -2,6 +2,7 @@
 # Prepare the local macOS prerequisites for the manual 6.0 workflow.
 set -euo pipefail
 cd "$(dirname "$0")"
+node scripts/sync-tauri-versions.mjs --check-beta
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_SHA
 check_source() {

@@ -70,7 +70,8 @@ def test_private_invitation_authorization_creation_acceptance_and_replay(cloud_c
     message = client.app.state.email_sender.messages[-1]
     assert message.recipient == payload['email']
     assert message.subject == 'Приглашение в worta'
-    assert 'закрытое тестирование worta.' in message.body
+    assert 'Вас пригласили в worta.' in message.body
+    assert 'закрытое тестирование' not in message.body
     token = _issued_token(client)
     invalid_token = token[:-1] + ('A' if token[-1] != 'A' else 'B')
     assert client.post('/api/v1/auth/invitations/documents', json={
@@ -174,7 +175,7 @@ def test_failed_invitation_delivery_revokes_token_and_allows_retry(cloud_client,
     retry = client.post('/api/v1/admin/invitations', headers=headers, json=payload)
     assert retry.status_code == 201 and retry.json()['status'] == 'pending'
     assert client.app.state.email_sender.messages[-1].body.startswith(
-        'Администратор пригласил вас в закрытое тестирование worta.')
+        'Вас пригласили в worta.')
     assert 'https://app.example.test/invite#token=iv1.' in client.app.state.email_sender.messages[-1].body
 
 
@@ -229,7 +230,9 @@ def test_existing_named_link_and_minimal_admin_rights_survive_upgrade(cloud_clie
 
 
 def test_recipient_name_is_atomic_reserved_and_rechecked_at_activation(cloud_client, monkeypatch):
+    from test_cloud_registration import _publish_registration_documents
     client, engine = cloud_client
+    _publish_registration_documents(client)
     headers = _admin(client, engine)
     with Session(engine) as session:
         owner = session.scalar(select(User.id).where(User.role == 'admin'))
@@ -277,6 +280,7 @@ def test_admin_invite_needs_separate_otp_before_it_grants_any_access(cloud_clien
     for path in ('email/verification', 'password-reset'):
         assert client.post(f'/api/v1/auth/{path}/request', json={'email': 'newadmin@example.com'}).status_code == 202
     assert len(sender.messages) == 1
+    assert 'Для входа в панель управления' in sender.messages[0].body
     assert client.get('/api/v1/admin/invitations', headers=deputy_auth).json() == []
     assert client.post(f"/api/v1/admin/invitations/{response.json()['id']}/revoke",
                        headers=deputy_auth).status_code == 404

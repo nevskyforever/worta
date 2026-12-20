@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -16,6 +17,19 @@ from .totp import invalidate_challenge
 
 if TYPE_CHECKING:
     from ..dependencies import AuthenticatedUser
+
+
+ADMIN_IDLE_TIMEOUT = timedelta(hours=1)
+
+
+def session_is_active(user: User, auth_session: AuthSession, now: datetime) -> bool:
+    """Apply the same session checks to bearer access, refresh and locked admin operations."""
+    return (auth_session.user_id == user.id and user.status == 'active'
+            and auth_session.revoked_at is None and auth_session.expires_at > now
+            and (not auth_session.admin_mode or (
+                user.role == 'admin' and auth_session.totp_verified
+                and auth_session.last_used_at > now - ADMIN_IDLE_TIMEOUT
+            )))
 
 
 def is_owner(user_id: UUID | None) -> bool:
@@ -44,11 +58,10 @@ def require_access(session: Session, admin: AuthenticatedUser, level: int = 1, *
     user = session.scalar(query)
     if user is None or level_of(user) < level or (owner_only and not is_owner(user.id)):
         raise HTTPException(403, detail={'code': 'insufficient_admin_permissions'})
-    verified = select(AuthSession.id).where(
-        AuthSession.id == admin.session.id, AuthSession.user_id == user.id,
-        AuthSession.admin_mode.is_(True), AuthSession.totp_verified.is_(True),
-        AuthSession.revoked_at.is_(None), AuthSession.expires_at > utc_now())
-    if session.scalar(verified.with_for_update() if lock else verified) is None:
+    verified = select(AuthSession).where(AuthSession.id == admin.session.id).execution_options(populate_existing=True)
+    current = session.scalar(verified.with_for_update() if lock else verified)
+    # Check the cutoff after any lock wait, before an activity request can renew it.
+    if current is None or not current.admin_mode or not session_is_active(user, current, utc_now()):
         raise HTTPException(403, detail={'code': 'insufficient_admin_permissions'})
     return user
 

@@ -7,6 +7,7 @@ type Translation = [ru: string, en: string, es: string, de: string, fr: string, 
 
 // The admin console is a standalone entry point, including before the workspace loads.
 const copy = {
+  documentsRequired: ['Для открытия регистрации опубликуйте актуальные условия и политику.', 'Publish the current terms and privacy policy to open registration.', 'Publica las condiciones y la política de privacidad vigentes para abrir el registro.', 'Veröffentlichen Sie die aktuellen Bedingungen und die Datenschutzerklärung, um die Registrierung zu öffnen.', 'Publiez les conditions et la politique de confidentialité en vigueur pour ouvrir les inscriptions.', 'Publique os termos e a política de privacidade vigentes para abrir o cadastro.'],
   title: ['Администрирование', 'Administration', 'Administración', 'Verwaltung', 'Administration', 'Administração'],
   owner: ['Владелец', 'Owner', 'Propietario', 'Inhaber', 'Propriétaire', 'Proprietário'],
   level: ['Уровень', 'Level', 'Nivel', 'Stufe', 'Niveau', 'Nível'],
@@ -193,6 +194,7 @@ type Label = keyof typeof copy
 const errorLabels: Record<string, Label> = {
   invitation_pending: 'duplicate',
   invitation_delivery_unavailable: 'delivery',
+  registration_documents_unavailable: 'documentsRequired',
   account_conflict: 'taken',
   username_reserved: 'taken',
   username_taken: 'taken',

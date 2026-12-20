@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { IonIcon } from '@ionic/vue'
 import {
@@ -61,7 +61,20 @@ async function logout() {
     await router.replace('/admin/login')
   }
 }
-onMounted(load)
+const interactions = new AbortController()
+onMounted(() => {
+  for (const event of ['pointerdown', 'pointermove', 'keydown', 'click', 'input', 'wheel', 'touchmove']) {
+    window.addEventListener(event, adminSession.recordInput, {
+      capture: true, passive: true, signal: interactions.signal,
+    })
+  }
+  adminSession.lifetime().addEventListener('abort', () => {
+    access.value = undefined
+    interactions.abort()
+  }, { once: true, signal: interactions.signal })
+  void load()
+})
+onBeforeUnmount(() => interactions.abort())
 </script>
 
 <template>

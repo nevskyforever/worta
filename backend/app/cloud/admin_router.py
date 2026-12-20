@@ -31,6 +31,15 @@ def _error(error: AdminOperationError) -> HTTPException:
     return HTTPException(error.status_code, detail={'code': error.code, 'message': error.message})
 
 
+@router.post('/activity', status_code=204)
+def activity(admin: AuthenticatedUser = Depends(get_current_admin),
+             session: Session = Depends(get_cloud_session)) -> None:
+    """Only explicit panel interaction can extend the idle deadline."""
+    require_access(session, admin, lock=True)
+    admin.session.last_used_at = utc_now()
+    session.commit()
+
+
 @router.get('/access', response_model=AdminAccessResponse)
 def access(admin: AuthenticatedUser = Depends(get_current_admin),
            session: Session = Depends(get_cloud_session)) -> AdminAccessResponse:
@@ -98,8 +107,8 @@ def create_invitation(payload: AdminInvitationCreateRequest,
     try:
         instruction = ('Вас пригласили в worta.\nВыберите логин и создайте пароль'
                        if payload.username is None else
-                       'Администратор пригласил вас в закрытое тестирование worta.\nСоздайте свой пароль')
-        second_factor = ('Для входа понадобится приложение для двухфакторной аутентификации.\n'
+                       'Вас пригласили в worta.\nСоздайте свой пароль')
+        second_factor = ('Для входа в панель управления понадобится приложение для двухфакторной аутентификации.\n'
                          if payload.admin_level is not None else '')
         sender.send(OutgoingEmail(payload.email, 'Приглашение в worta',
             f'{instruction} по ссылке из этого письма.\n{second_factor}{link}\n'
@@ -199,8 +208,10 @@ def registration(_admin: AuthenticatedUser = Depends(get_current_admin), session
 
 
 @router.patch('/registration', response_model=AdminRegistrationResponse)
-def patch_registration(payload: AdminRegistrationPatch, _admin: AuthenticatedUser = Depends(get_current_admin), session: Session = Depends(get_cloud_session)) -> AdminRegistrationResponse:
+def patch_registration(payload: AdminRegistrationPatch, request: Request, _admin: AuthenticatedUser = Depends(get_current_admin), session: Session = Depends(get_cloud_session)) -> AdminRegistrationResponse:
     actor = require_access(session, _admin, level=2, owner_only=payload.mode is not None)
+    if payload.mode in ('open', 'approval') and not request.app.state.legal_document_registry.public_registration_ready:
+        raise HTTPException(409, detail={'code': 'registration_documents_unavailable'})
     try:
         settings = AdminService(admin=_admin).update_registration(session, mode=payload.mode,
             owner_authorized=is_owner(actor.id),

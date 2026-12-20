@@ -94,14 +94,14 @@ export async function readDesktopNotificationFeed(input: Pick<ReadInput, 'auth' 
   return { notifications: view.notifications }
 }
 
-type CatalogInput = Omit<ReadInput, 'projectId' | 'stageBalance' | 'proposedName' | 'delivery' | 'cacheTransport'>
+type CatalogInput = Omit<ReadInput, 'projectId' | 'stageBalance' | 'proposedName' | 'delivery'>
   & { projectIds: readonly string[] }
 type CatalogViews = Map<string, BrowserCloudProjectRead | BrowserCloudReadError>
 
 // The history is account-wide. Decrypt it only once for a single catalog
 // render. No projection survives here for a subsequent refresh or write.
 export function readBrowserCatalog(input: CatalogInput): Promise<CatalogViews> {
-  return readVerifiedHistory({ ...input, projectId: null, delivery: 'recovery', cacheTransport: true }, false, input.projectIds)
+  return readVerifiedHistory({ ...input, projectId: null, delivery: 'recovery', cacheTransport: input.cacheTransport ?? true }, false, input.projectIds)
 }
 
 function readVerifiedHistory(input: ReadInput, notificationOnly: boolean): Promise<BrowserCloudProjectRead | EmptyCatalogRead>

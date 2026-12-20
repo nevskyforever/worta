@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user
@@ -8,9 +10,10 @@ from .schemas import (CloudProjectBootstrapCompletionRequest,
                       CloudProjectBootstrapDescriptor,
                       CloudProjectBootstrapListResponse,
                       CloudProjectBootstrapRegistrationRequest,
-                      CloudProjectBootstrapResponse, CloudProjectsResponse)
-from .services import (CloudProjectBootstrapError, CloudProjectLimitError, CloudProjectService,
-                       LimitsUnavailableError)
+                      CloudProjectBootstrapResponse, CloudProjectsResponse,
+                      CloudProjectSyncStateResponse, V2EncryptedSyncCapabilitiesResponse)
+from .services import (CloudProjectBootstrapError, CloudProjectBootstrapState,
+                       CloudProjectLimitError, CloudProjectService, LimitsUnavailableError)
 
 
 router = APIRouter(prefix='/api/v1/cloud/projects', tags=['cloud projects'])
@@ -65,16 +68,41 @@ def list_cloud_projects(current: AuthenticatedUser = Depends(get_current_accepte
         raise _limits_unavailable() from None
 
 
-@router.get('/bootstrap', response_model=CloudProjectBootstrapListResponse)
-def list_cloud_project_bootstraps(
-    current: AuthenticatedUser = Depends(get_current_accepted_user),
-    session: Session = Depends(get_cloud_session),
-) -> CloudProjectBootstrapListResponse:
-    state = CloudProjectService().list_bootstrap(session, current.user.id)
+def _bootstrap_registry(state: CloudProjectBootstrapState) -> CloudProjectBootstrapListResponse:
     return CloudProjectBootstrapListResponse(
         projects=[_bootstrap_descriptor(project) for project in state.projects],
         current_cursor=state.current_cursor,
     )
+
+
+def read_project_sync_state(session: Session, current: AuthenticatedUser) -> CloudProjectSyncStateResponse:
+    try:
+        registry, writer, epoch = CloudProjectService().list_bootstrap_with_mode(
+            session, current.user.id, current.session.id,
+        )
+    except CloudProjectBootstrapError as error:
+        raise _bootstrap_error(error) from None
+    return CloudProjectSyncStateResponse(
+        registry=_bootstrap_registry(registry),
+        mode=V2EncryptedSyncCapabilitiesResponse(writer_transport_version=writer, cutover_epoch=epoch),
+    )
+
+
+@router.get('/bootstrap', response_model=CloudProjectBootstrapListResponse | CloudProjectSyncStateResponse)
+def list_cloud_project_bootstraps(
+    request: Request,
+    response: Response,
+    sync_state: Literal['1'] | None = None,
+    current: AuthenticatedUser = Depends(get_current_accepted_user),
+    session: Session = Depends(get_cloud_session),
+) -> CloudProjectBootstrapListResponse | CloudProjectSyncStateResponse:
+    if sync_state is None:
+        return _bootstrap_registry(CloudProjectService().list_bootstrap(session, current.user.id))
+    if len(request.query_params.multi_items()) != 1:
+        raise HTTPException(status_code=422, detail={'code': 'invalid_sync_state_parameters'})
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-Worta-Recovery-State'] = '1'
+    return read_project_sync_state(session, current)
 
 
 @router.post('/{project_id}/bootstrap', response_model=CloudProjectBootstrapResponse)

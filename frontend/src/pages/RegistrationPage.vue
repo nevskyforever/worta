@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { ApiError, apiRequest } from '@/api/client'
 import { canConfirmDocuments, confirmationFor, publicLegalDocuments, type LegalDocument } from '@/api/legalDocuments'
 import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
+import RegistrationCaptcha from '@/components/agreement/RegistrationCaptcha.vue'
 import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
 import { cloudLegalCopy } from '@/components/agreement/cloudLegalCopy'
 import { useLocaleStore } from '@/stores/locale'
@@ -31,10 +32,16 @@ const allConfirmed = computed(() => mandatory.value.length > 0
 const registering = computed(() => !props.verification && !result.value && (mode.value === 'open' || mode.value === 'approval'))
 const retry = ref(0)
 const loadFailed = ref(false)
+const captcha = ref('')
+const captchaError = {
+  ru: 'Пройдите проверку ещё раз.', en: 'Please verify again.', es: 'Repite la verificación.',
+  de: 'Bitte wiederhole die Überprüfung.', fr: 'Veuillez refaire la vérification.', pt_BR: 'Faça a verificação novamente.',
+}
 
 watch([registering, () => locale.language, retry], async ([enabled, language], _, cleanup) => {
   documents.value = []
   confirmed.value = {}
+  captcha.value = ''
   loadFailed.value = false
   if (!enabled) return
   const request = new AbortController()
@@ -60,6 +67,7 @@ onBeforeUnmount(() => { controller.abort(); token = null })
 
 async function submit() {
   if (busy.value || (result.value && result.value !== 'sent' && result.value !== 'invalid')) return
+  if (registering.value && (!allConfirmed.value || !captcha.value)) return
   const w = words.value
   error.value = ''
   busy.value = true
@@ -89,18 +97,22 @@ async function submit() {
       token = null
       return
     }
-    if (!registering.value || !allConfirmed.value) return
+    if (!registering.value) return
     const secret = password.value?.value
     if (!secret || secret !== confirmation.value?.value) { error.value = w.mismatch; return }
+    const proof = captcha.value
+    captcha.value = ''
     const response = await apiRequest<{code:string}>('/api/v1/auth/register', {
       ...options, body: { username: username.value.trim(), email: email.value.trim(), password: secret,
-        language: locale.language, documents: mandatory.value.map(confirmationFor) },
+        captcha: proof, language: locale.language, documents: mandatory.value.map(confirmationFor) },
     })
     if (response.code !== 'registration_request_accepted') throw Error()
     result.value = 'sent'
   } catch (reason) {
     if (reason instanceof ApiError && reason.code === 'registration_closed') {
       mode.value = 'closed'
+    } else if (reason instanceof ApiError && reason.code === 'invalid_captcha') {
+      error.value = captchaError[locale.language]
     } else if (reason instanceof ApiError && reason.code === 'legal_document_version_changed') {
       error.value = legal.value.stale
       retry.value++
@@ -148,8 +160,10 @@ async function submit() {
             <button type="button" class="nf-button" @click="retry++">{{ words.retry }}</button>
           </template>
           <p v-else-if="!documents.length" role="status">…</p>
-          <CloudLegalDocuments v-else v-model="confirmed" :documents="documents" :disabled="busy" />
-          <button type="submit" class="nf-button" :disabled="busy || !username.trim() || !allConfirmed">{{ mode === 'approval' ? words.apply : words.submit }}</button>
+          <CloudLegalDocuments v-else v-model="confirmed" :documents="documents" :disabled="busy" collapsed />
+          <RegistrationCaptcha v-if="documents.length && !busy" :key="locale.language"
+            :language="locale.language" @proof="captcha = $event" />
+          <button type="submit" class="nf-button" :disabled="busy || !username.trim() || !allConfirmed || !captcha">{{ mode === 'approval' ? words.apply : words.submit }}</button>
         </template>
         <p v-if="error" role="alert">{{ error }}</p>
       </form>

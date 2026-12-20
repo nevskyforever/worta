@@ -19,7 +19,7 @@ from backend.app.cloud.repositories import ReservedUsernameRepository
 from backend.app.cloud.tokens import utc_now
 from backend.app.config import RuntimeConfig
 from backend.app.main import create_app
-from test_cloud_registration import _registration_documents
+from test_cloud_registration import _captcha, _publish_registration_documents, _registration_documents
 from test_cloud_auth import (AUTH_SECRET, ROOT, _database_url, cloud_client,
                              create_historical_user, create_user, login, migrated_database)
 
@@ -39,7 +39,10 @@ def _set_policy(engine, *, mode: str, max_users: int | None = None) -> None:
 
 
 def _register(client, *, username: str, email: str) -> object:
+    _publish_registration_documents(client)
+    enabled = client.get('/api/v1/auth/registration').json()['registration_enabled']
     return client.post('/api/v1/auth/register', json={
+        'captcha': _captcha(client) if enabled else None,
         'documents': _registration_documents(client),
         'username': username, 'email': email, 'password': 'valid sufficiently long password',
     })
@@ -77,7 +80,9 @@ def test_open_registration_rejects_reserved_username_without_side_effects(cloud_
 def test_reserved_username_does_not_bypass_password_validation(cloud_client):
     client, engine = cloud_client
     _set_policy(engine, mode='open')
+    _publish_registration_documents(client)
     response = client.post('/api/v1/auth/register', json={
+        'captcha': _captcha(client),
         'documents': _registration_documents(client),
         'username': 'admin', 'email': 'new@example.com', 'password': 'too short',
     })

@@ -2,10 +2,11 @@
 # Local macOS build and manual 6.0 workflow. Never update stable manifests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+node scripts/sync-tauri-versions.mjs --check-beta
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
 root=/home/n/nevskyfore/worta
-intel="worta-6.0.0-beta.8-macos-intel.zip"
-arm="worta-6.0.0-beta.8-macos-arm64.zip"
+intel="worta-6.0.0-beta.9-macos-intel.zip"
+arm="worta-6.0.0-beta.9-macos-arm64.zip"
 source_dir="$root/.mac-$GITHUB_SHA"
 if [[ "$1" == mac ]]; then
   export SSH_UPLOAD_DIR="$source_dir"
@@ -83,7 +84,7 @@ case "$1" in
     [[ "$(cat frontend/beta-output/SOURCE)" == "$GITHUB_SHA" ]]
     (cd frontend/beta-output && sha256sum -c SHA256SUMS)
     start_write
-    for file in worta-6.0.0-beta.8-windows-x64.exe{,.sig}; do
+    for file in worta-6.0.0-beta.9-windows-x64.exe{,.sig}; do
       path="frontend/beta-output/$file"
       hash=$(sha256sum "$path" | cut -d' ' -f1)
       upload_file

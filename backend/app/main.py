@@ -32,6 +32,7 @@ from .config import RuntimeConfig
 from .db import CloudDatabase, DatabaseReadiness
 from .dependencies import Services, require_session
 from .cloud.legal_documents import configured_registry
+from .cloud.registration_captcha import RegistrationCaptcha
 from .cloud.router import SignupThrottle, router as cloud_router
 from .cloud.admin_router import router as cloud_admin_router
 from .cloud.aggregate_usage import configured_usage
@@ -251,6 +252,8 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     )
     app.state.runtime_config = runtime_config
     app.state.signup_throttle = SignupThrottle()
+    app.state.captcha_throttle = SignupThrottle()
+    app.state.registration_captcha = RegistrationCaptcha()
     app.state.legal_document_registry = configured_registry(os.environ.get('WORTA_LEGAL_SET_SHA256'))
     app.state.aggregate_usage = configured_usage(
         app.state.legal_document_registry, os.environ.get('WORTA_AGGREGATE_USAGE_SHA256'))

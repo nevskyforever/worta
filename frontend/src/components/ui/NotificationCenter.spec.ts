@@ -68,6 +68,24 @@ describe('NotificationCenter', () => {
     vi.mocked(gameApi.notifications).mockResolvedValue(history)
   })
 
+  it('only offers refresh with a Web handler and prevents concurrent requests', async () => {
+    const wrapper = mountCenter()
+    expect(wrapper.find('.section-refresh').exists()).toBe(false)
+    let finish!: () => void
+    const refreshSection = vi.fn(() => new Promise<void>(resolve => { finish = resolve }))
+    await wrapper.setProps({ refreshSection })
+    const button = wrapper.get('.section-refresh')
+    expect(button.attributes('title')).toBe('Обновить')
+    await button.trigger('click')
+    expect(button.attributes('disabled')).toBeDefined()
+    await button.trigger('click')
+    expect(refreshSection).toHaveBeenCalledTimes(1)
+    finish()
+    await flushPromises()
+    expect(button.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('shows a persisted unread count and marks all events read through the API', async () => {
     vi.mocked(gameApi.markAllNotificationsRead).mockResolvedValue(emptyHistory)
     const wrapper = mountCenter()

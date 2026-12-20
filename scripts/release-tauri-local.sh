@@ -96,11 +96,8 @@ if [ "${NFPROGRESS_TAURI_RELEASE_UPLOAD:-0}" != "1" ]; then
   exit 0
 fi
 
-MANIFEST_PATH="$(mktemp "${TMPDIR:-/tmp}/nfprogress-update-manifest.XXXXXX")"
-WORTA_MANIFEST_PATH="$(mktemp "${TMPDIR:-/tmp}/worta-update-manifest.XXXXXX")"
 MANIFEST_LOCK_DIR="$ROOT_DIR/.release-tauri-manifest.lock"
-REMOTE_MANIFEST_PATH="$(mktemp "${TMPDIR:-/tmp}/nfprogress-manifest.XXXXXX")"
-REMOTE_RELEASES_PATH="$(mktemp "${TMPDIR:-/tmp}/worta-releases.XXXXXX")"
+MANIFEST_DIR=""
 
 while ! mkdir "$MANIFEST_LOCK_DIR" 2>/dev/null; do
   lock_pid=""
@@ -119,50 +116,110 @@ done
 printf '%s\n' "$$" > "$MANIFEST_LOCK_DIR/pid"
 
 cleanup_release_manifest() {
-  rm -f -- "$REMOTE_MANIFEST_PATH"
-  if [ -n "${LEGACY_DIR:-}" ]; then rm -rf -- "$LEGACY_DIR"; fi
-  if [ -n "${RELEASES_PATH:-}" ]; then rm -f -- "$RELEASES_PATH"; fi
-  rm -f -- "$MANIFEST_PATH" "$WORTA_MANIFEST_PATH" "$REMOTE_RELEASES_PATH"
+  if [ -n "$MANIFEST_DIR" ]; then rm -rf -- "$MANIFEST_DIR"; fi
   rm -f -- "$MANIFEST_LOCK_DIR/pid"
   rmdir "$MANIFEST_LOCK_DIR" 2>/dev/null || true
 }
-interrupt_release_manifest() {
-  cleanup_release_manifest
-  exit 130
-}
 trap cleanup_release_manifest EXIT
-trap interrupt_release_manifest HUP INT TERM
+trap 'exit 130' HUP INT TERM
 
-if curl --fail --location --retry 3 --silent --show-error \
-  --output "$REMOTE_MANIFEST_PATH" \
-  "https://nfproject.ru/app/update_manifest.json"; then
-  mv "$REMOTE_MANIFEST_PATH" "$MANIFEST_PATH"
-else
-  echo "Удалённый манифест недоступен; используется локальная копия."
-  if [ -f "$ROOT_DIR/update_manifest.json" ]; then
-    cp "$ROOT_DIR/update_manifest.json" "$MANIFEST_PATH"
-  else
-    printf '%s\n' '{}' > "$MANIFEST_PATH"
-  fi
-fi
+MANIFEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nfprogress-legacy-manifest.XXXXXX")"
+MANIFEST_PATH="$MANIFEST_DIR/update_manifest.json"
+WORTA_MANIFEST_PATH="$MANIFEST_DIR/update_manifest_worta.json"
+REMOTE_RELEASES_PATH="$MANIFEST_DIR/releases-current.json"
+RELEASES_PATH="$MANIFEST_DIR/releases.json"
 
-if curl --fail --location --retry 3 --silent --show-error \
-  --output "$WORTA_MANIFEST_PATH" \
-  "https://worta.ru/app/update_manifest.json"; then
-  :
-else
-  echo "Манифест worta.ru недоступен; используется манифест nfprogress.ru."
-  cp "$MANIFEST_PATH" "$WORTA_MANIFEST_PATH"
-fi
+# A partial publication must start from each site's current manifest. Never
+# replace another platform with data from the other generation or a local copy.
+fetch_manifest() {
+  curl --fail --location --retry 3 --silent --show-error --proto '=https' --max-time 60 \
+    --header 'Cache-Control: no-cache' --output "$2" "$1" || {
+    echo "Не удалось получить $1. Публикация остановлена." >&2
+    exit 1
+  }
+}
+fetch_manifest "https://nfproject.ru/app/update_manifest.json" "$MANIFEST_PATH"
+fetch_manifest "https://worta.ru/app/update_manifest.json" "$WORTA_MANIFEST_PATH"
+fetch_manifest "https://worta.ru/releases.json" "$REMOTE_RELEASES_PATH"
+
+python3 - "$MANIFEST_PATH" "$WORTA_MANIFEST_PATH" "$REMOTE_RELEASES_PATH" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+platforms = {"windows", "macos-arm", "macos-intel"}
+hosts = {"nfproject.ru", "www.nfproject.ru", "worta.ru", "www.worta.ru", "github.com"}
+
+def unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("повторяющийся ключ")
+    return result
+
+def invalid_number(_):
+    raise ValueError("недопустимое число JSON")
+
+def valid_version(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value)
+
+def valid_download(value):
+    if not isinstance(value, str) or any(c.isspace() for c in value):
+        return False
+    url = urlsplit(value)
+    return (url.scheme == "https" and url.netloc in hosts and "/beta/" not in url.path
+            and url.path.lower().endswith((".zip", ".exe", ".dmg")))
+
+def check_update(data):
+    if not valid_version(data.get("version")) or not isinstance(data.get("notes"), str):
+        raise ValueError("нет версии или описания")
+    for platform in ("windows", "macos_arm", "macos_intel"):
+        row = data.get(platform)
+        if (not isinstance(row, dict) or not valid_version(row.get("version")) or not valid_download(row.get("url"))
+                or type(row.get("size")) is not int or row["size"] <= 0
+                or not isinstance(row.get("sha256"), str) or not re.fullmatch("[0-9a-fA-F]{64}", row["sha256"])):
+            raise ValueError(f"неполные данные обновления для {platform}")
+        for key in ("version", "url"):
+            if data.get(f"{platform}_{key}", row[key]) != row[key]:
+                raise ValueError(f"несогласованные данные для {platform}")
+
+def check_catalog(data):
+    rows = data.get("releases")
+    if type(data.get("schema_version")) is not int or data["schema_version"] != 1 or not isinstance(rows, list):
+        raise ValueError("неверный формат каталога")
+    remaining = platforms.copy()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("platform") not in remaining:
+            raise ValueError("неизвестная или повторяющаяся платформа")
+        remaining.remove(row["platform"])
+        status, version, url = row.get("status"), row.get("version"), row.get("url")
+        if status not in ("available", "preparing", "unavailable"):
+            raise ValueError("неизвестный статус загрузки")
+        if (status != "unavailable" or version is not None) and not valid_version(version):
+            raise ValueError(f"неверная версия для {row['platform']}")
+        if not (valid_download(url) if status == "available" else url is None):
+            raise ValueError(f"неверная запись для {row['platform']}")
+    if remaining:
+        raise ValueError("неполный список платформ")
+
+for path, check in zip(sys.argv[1:], (check_update, check_update, check_catalog)):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_keys,
+                          parse_constant=invalid_number)
+        if not isinstance(data, dict):
+            raise ValueError("ожидался объект JSON")
+        check(data)
+    except (ValueError, TypeError) as error:
+        raise SystemExit(f"Публикация остановлена. Ошибка в {Path(path).name}: {error}")
+PY
 
 export RELEASE_NOTES="${RELEASE_NOTES:-}"
-RELEASE_BASE_URL="https://worta.ru/app" \
-RELEASE_MANIFEST_PATH="$MANIFEST_PATH" \
-  python3 "$ROOT_DIR/scripts/update-release-manifest.py" "$VERSION" "macos_${ARCH}" "$ARTIFACT_PATH"
-RELEASE_BASE_URL="https://worta.ru/app" \
-RELEASE_MANIFEST_PATH="$WORTA_MANIFEST_PATH" \
-  python3 "$ROOT_DIR/scripts/update-release-manifest.py" "$VERSION" "macos_${ARCH}" "$ARTIFACT_PATH"
-python3 - "$MANIFEST_PATH" "macos_${ARCH}" <<'PY'
+for current_manifest in "$MANIFEST_PATH" "$WORTA_MANIFEST_PATH"; do
+  RELEASE_BASE_URL="https://worta.ru/app" \
+  RELEASE_MANIFEST_PATH="$current_manifest" \
+    python3 "$ROOT_DIR/scripts/update-release-manifest.py" "$VERSION" "macos_${ARCH}" "$ARTIFACT_PATH"
+  python3 - "$current_manifest" "macos_${ARCH}" <<'PY'
 import json
 import sys
 
@@ -172,45 +229,23 @@ release = manifest.get(platform, {})
 if not isinstance(release, dict) or not release.get("sha256") or not release.get("size"):
     raise SystemExit(f"В манифесте нет sha256/size для {platform}.")
 PY
-python3 - "$WORTA_MANIFEST_PATH" "macos_${ARCH}" <<'PY'
-import json
-import sys
+done
 
-manifest_path, platform = sys.argv[1:]
-manifest = json.load(open(manifest_path, encoding="utf-8"))
-release = manifest.get(platform, {})
-if not isinstance(release, dict) or not release.get("sha256") or not release.get("size"):
-    raise SystemExit(f"В манифесте нет sha256/size для {platform}.")
-PY
+(cd "$MANIFEST_DIR" && python3 "$ROOT_DIR/scripts/create-legacy-manifest.py")
+python3 "$ROOT_DIR/scripts/create-worta-releases-manifest.py" \
+  --version "$VERSION" \
+  --source "$REMOTE_RELEASES_PATH" \
+  --platform "macos-$ARCH" \
+  --output "$RELEASES_PATH"
 
-if [ "${NFPROGRESS_TAURI_RELEASE_UPLOAD:-1}" = "1" ]; then
-  REMOTE_NAME="nfprogress-mac-${ARCH}-${VERSION}.zip"
-  LEGACY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nfprogress-legacy-manifest.XXXXXX")"
-  cp "$MANIFEST_PATH" "$LEGACY_DIR/update_manifest.json"
-  (cd "$LEGACY_DIR" && python3 "$ROOT_DIR/scripts/create-legacy-manifest.py")
+# Prepare all four files first. Both updater generations link to this archive.
+export SSH_UPLOAD_DIR="/home/n/nevskyfore/worta/public_html/app"
+"$ROOT_DIR/scripts/upload-release.sh" "$ARTIFACT_PATH" "nfprogress-mac-${ARCH}-${VERSION}.zip"
+"$ROOT_DIR/scripts/upload-release.sh" "$WORTA_MANIFEST_PATH" "update_manifest.json"
 
-  export SSH_UPLOAD_DIR="/home/n/nevskyfore/nfproject/public_html/app"
-  "$ROOT_DIR/scripts/upload-release.sh" "$MANIFEST_PATH" "update_manifest.json"
-  "$ROOT_DIR/scripts/upload-release.sh" "$LEGACY_DIR/update_manifest_legacy.json" "update_manifest_legacy.json"
+export SSH_UPLOAD_DIR="/home/n/nevskyfore/nfproject/public_html/app"
+"$ROOT_DIR/scripts/upload-release.sh" "$MANIFEST_PATH" "update_manifest.json"
+"$ROOT_DIR/scripts/upload-release.sh" "$MANIFEST_DIR/update_manifest_legacy.json" "update_manifest_legacy.json"
 
-  export SSH_UPLOAD_DIR="/home/n/nevskyfore/worta/public_html/app"
-  "$ROOT_DIR/scripts/upload-release.sh" "$ARTIFACT_PATH" "$REMOTE_NAME"
-  "$ROOT_DIR/scripts/upload-release.sh" "$WORTA_MANIFEST_PATH" "update_manifest.json"
-
-  if curl --fail --location --retry 3 --silent --show-error \
-    --output "$REMOTE_RELEASES_PATH" "https://worta.ru/releases.json"; then
-    :
-  else
-    printf '%s\n' '{"schema_version":1,"releases":[]}' > "$REMOTE_RELEASES_PATH"
-  fi
-  RELEASES_PATH="$(mktemp "${TMPDIR:-/tmp}/worta-releases-updated.XXXXXX")"
-  python3 "$ROOT_DIR/scripts/create-worta-releases-manifest.py" \
-    --version "$VERSION" \
-    --source "$REMOTE_RELEASES_PATH" \
-    --platform "$([ "$ARCH" = arm ] && echo macos-arm || echo macos-intel)" \
-    --output "$RELEASES_PATH"
-  export SSH_UPLOAD_DIR="/home/n/nevskyfore/worta/public_html"
-  "$ROOT_DIR/scripts/upload-release.sh" "$RELEASES_PATH" "releases.json"
-else
-  echo "Загрузка на хостинг отключена: NFPROGRESS_TAURI_RELEASE_UPLOAD=0"
-fi
+export SSH_UPLOAD_DIR="/home/n/nevskyfore/worta/public_html"
+"$ROOT_DIR/scripts/upload-release.sh" "$RELEASES_PATH" "releases.json"

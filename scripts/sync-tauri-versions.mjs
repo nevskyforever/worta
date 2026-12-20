@@ -55,7 +55,14 @@ const frontend = frontendArgumentIndex >= 0
   ? path.resolve(process.argv[frontendArgumentIndex + 1])
   : defaultFrontend
 
-if (!versionOnly) {
+if (process.argv.includes('--check-beta')) {
+  // The beta workflow, tag, artifact names and hosting index remain pinned to beta 9.
+  // Refuse to relabel a stable checkout before running any build or hosting action.
+  const config = JSON.parse(fs.readFileSync(path.join(frontend, 'src-tauri', 'tauri.conf.json'), 'utf8'))
+  if (version !== '6.0.9' || config.version !== version) {
+    throw new Error('The beta channel requires the 6.0.9 beta checkout.')
+  }
+} else if (!versionOnly) {
   synchronize(version, frontend)
   console.log(`Synchronized Tauri files to ${version}.`)
 }

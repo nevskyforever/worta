@@ -70,6 +70,7 @@ def get_current_user(
         authentication_service=Depends(get_authentication_service),
 ) -> AuthenticatedUser:
     """Validate JWT and re-check session/user state in PostgreSQL for every request."""
+    from .cloud.admin_access import session_is_active
     from .cloud.models import AuthSession, User
     from .cloud.tokens import TokenValidationError, utc_now
 
@@ -82,10 +83,7 @@ def get_current_user(
     auth_session = session.get(AuthSession, claims.session_id)
     user = session.get(User, claims.user_id)
     now = utc_now()
-    if (auth_session is None or user is None or auth_session.user_id != user.id
-            or auth_session.revoked_at is not None or auth_session.expires_at <= now
-            or user.status != 'active' or (auth_session.admin_mode and user.role != 'admin')
-            or (user.role == 'admin' and not auth_session.totp_verified)):
+    if auth_session is None or user is None or not session_is_active(user, auth_session, now):
         raise _invalid_access_token()
     return AuthenticatedUser(user=user, session=auth_session)
 
@@ -123,7 +121,8 @@ def get_current_accepted_user(
 
 def get_current_admin(current: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
     """C7's server-side boundary; frontend guards are only convenience."""
-    if not current.session.admin_mode or current.user.role != 'admin' or current.user.status != 'active':
+    if (not current.session.admin_mode or not current.session.totp_verified
+            or current.user.role != 'admin' or current.user.status != 'active'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
             'code': 'admin_required', 'message': 'Administrator access is required.',
         })

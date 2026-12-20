@@ -86,9 +86,14 @@ describe('CloudSyncSettingsCard', () => {
     const wrapper = mount(CloudSyncSettingsCard, {
       global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
     })
+    const signup = wrapper.get('a[href$="/register"]')
+    expect(signup.text()).toBe('Регистрация')
+    await signup.trigger('click')
+    expect(openExternalUrl).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/[^/]+\/register$/))
     await wrapper.get('a[href$="/legal/index.html"]').trigger('click')
     expect(openExternalUrl).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/[^/]+\/legal\/index\.html$/))
     await cloud.login('user', 'test')
+    expect(wrapper.find('a[href$="/register"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('Последний абзац')
     expect(wrapper.text()).toContain('Отдельный текст согласия')
     expect(wrapper.find('input[type=password]').exists()).toBe(false)

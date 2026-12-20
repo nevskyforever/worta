@@ -9,7 +9,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .admin_access import invalidate_access, locked_target, require_access
+from .admin_access import invalidate_access, locked_target, require_access, session_is_active
 from .models import (AuthRefreshToken, AuthSession, CloudProject, EmailVerificationToken, SyncDevice, SyncEvent,
                      GlobalLimits, PasswordResetToken, RegistrationSettings, SyncUserState,
                      ReservedUsername, User, UserLimitOverrides)
@@ -38,6 +38,10 @@ _DEFAULT_PASSWORDS = PasswordService()
 
 class AuthenticationError(Exception):
     """A deliberately generic public authentication failure."""
+
+
+class AccountBlockedError(AuthenticationError):
+    """Only raised for a password verified against the current account."""
 
 
 class RecoveryTokenError(Exception):
@@ -189,6 +193,33 @@ class CloudProjectService:
     def list_bootstrap(self, session: Session, user_id: object) -> CloudProjectBootstrapState:
         state = self._sync.ensure_user_state(session, user_id)
         return CloudProjectBootstrapState(self._projects.list(session, user_id), state.current_sequence)
+
+    def list_bootstrap_with_mode(self, session: Session, user_id: object,
+                                 session_id: object) -> tuple[CloudProjectBootstrapState, int, int]:
+        # A single SELECT gives the registry, cursor and transport the same PostgreSQL snapshot.
+        # Anchor it on the active session so an empty account still has a row without an INSERT.
+        rows = session.execute(
+            select(SyncUserState, CloudProject)
+            .select_from(AuthSession)
+            .join(User, User.id == AuthSession.user_id)
+            .outerjoin(SyncUserState, SyncUserState.user_id == User.id)
+            .outerjoin(CloudProject, CloudProject.user_id == User.id)
+            .where(User.id == user_id, User.status == 'active', AuthSession.id == session_id,
+                   AuthSession.admin_mode.is_(False), AuthSession.revoked_at.is_(None),
+                   AuthSession.expires_at > utc_now())
+            .order_by(CloudProject.created_at, CloudProject.project_id)
+            # Recovery may compare two reads within one session, including
+            # changes to a bootstrap that do not advance the event cursor.
+            .execution_options(populate_existing=True)
+        ).all()
+        if not rows:
+            raise CloudProjectBootstrapError('invalid_token', 'Invalid authentication token.', 401)
+        projects = [project for _, project in rows if project is not None]
+        state = rows[0][0]
+        if state is None:
+            return CloudProjectBootstrapState(projects, 0), 1, 0
+        registry = CloudProjectBootstrapState(projects, state.current_sequence)
+        return registry, state.writer_transport_version, state.cutover_epoch
 
     def register_bootstrap(self, session: Session, user_id: object, project_id: str,
                            bootstrap_id: object, device_id: object) -> CloudProjectBootstrapState:
@@ -1638,12 +1669,6 @@ class AuthenticationService:
         self._users = UserRepository()
         self._auth = AuthRepository()
 
-    @staticmethod
-    def _usable(user: User, session: AuthSession, now: datetime) -> bool:
-        return (user.status == 'active' and session.revoked_at is None and session.expires_at > now
-                and (not session.admin_mode or user.role == 'admin')
-                and (user.role != 'admin' or session.totp_verified))
-
     def login(self, session: Session, *, username: str, password: str, admin_mode: bool = False,
               browser: bool = False) -> IssuedTokens:
         user = self._users.get_for_login(session, username)
@@ -1657,12 +1682,15 @@ class AuthenticationService:
         # Serialize first enrollment, promotion and password resets after hashing.
         user = session.scalar(select(User).where(User.id == user.id).with_for_update()
                               .execution_options(populate_existing=True))
-        if (user is None or checked_hash != user.password_hash or user.status != 'active'
-                or (admin_mode and user.role != 'admin')):
+        if user is None or checked_hash != user.password_hash:
+            raise AuthenticationError()
+        if user.status == 'blocked':
+            raise AccountBlockedError()
+        if user.status != 'active' or (admin_mode and user.role != 'admin'):
             raise AuthenticationError()
         if updated_hash is not None:
             user.password_hash = updated_hash
-        if user.role == 'admin':
+        if admin_mode:
             start_login_totp(session, user, self._tokens, admin_mode=admin_mode, browser=browser)
         return self._login_session(session, user, admin_mode=False, verified=False)
 
@@ -1671,7 +1699,7 @@ class AuthenticationService:
         return self._login_session(session, user, admin_mode=admin_mode, verified=True)
 
     def _login_session(self, session: Session, user: User, *, admin_mode: bool, verified: bool) -> IssuedTokens:
-        if user.role == 'admin' and not verified:
+        if admin_mode and (user.role != 'admin' or not verified):
             raise AuthenticationError()
         now = utc_now()
         auth_session = AuthSession(user_id=user.id, admin_mode=admin_mode, totp_verified=verified,
@@ -1682,12 +1710,11 @@ class AuthenticationService:
         session.commit()
         return self._issued(user, auth_session, raw_refresh_token)
 
-    def refresh(self, session: Session, raw_token: str) -> IssuedTokens:
+    def refresh(self, session: Session, raw_token: str, *, workspace_only: bool = False) -> IssuedTokens:
         parsed = self._tokens.parse_refresh_token(raw_token)
         if parsed is None:
             raise AuthenticationError()
         token_id, secret = parsed
-        now = utc_now()
         try:
             replay_detected = False
             result: IssuedTokens | None = None
@@ -1703,6 +1730,7 @@ class AuthenticationService:
                 if (refresh is None or refresh.session_id != auth_session.id
                         or not self._tokens.verify_refresh_secret(secret, refresh.token_hash)):
                     raise AuthenticationError()
+                now = utc_now()
                 # Any previously consumed token signals replay, even if a prior
                 # rotation already revoked it. Locking serializes concurrent use.
                 if refresh.used_at is not None or refresh.replaced_by_id is not None:
@@ -1710,12 +1738,14 @@ class AuthenticationService:
                     replay_detected = True
                 else:
                     user = self._users.get_by_id(session, auth_session.user_id)
-                    if (user is None or not self._usable(user, auth_session, now)
+                    if (user is None or not session_is_active(user, auth_session, now)
+                            or (workspace_only and auth_session.admin_mode)
                             or refresh.revoked_at is not None or refresh.expires_at <= now):
                         raise AuthenticationError()
                     refresh.used_at = now
                     refresh.revoked_at = now
-                    auth_session.last_used_at = now
+                    if not auth_session.admin_mode:
+                        auth_session.last_used_at = now
                     replacement, raw_refresh_token = self._issue_refresh(session, auth_session, now)
                     refresh.replaced_by_id = replacement.id
                     session.flush()

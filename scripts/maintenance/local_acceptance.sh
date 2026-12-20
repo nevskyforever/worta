@@ -159,6 +159,7 @@ backend_checks() {
     tests/test_cloud_auth.py \
     tests/test_cloud_email_recovery.py \
     tests/test_cloud_registration.py \
+    tests/test_web_registration.py \
     tests/test_cloud_limits.py \
     tests/test_cloud_reserved_usernames.py \
     tests/test_cloud_admin.py \
@@ -166,6 +167,8 @@ backend_checks() {
     tests/test_cloud_totp.py \
     tests/test_cloud_invitations.py \
     tests/test_cloud_legal_acceptance.py \
+    tests/test_web_sync_state_http.py \
+    tests/test_web_encrypted_recovery_http.py \
     tests/test_cloud_projects.py \
     tests/test_web_cloud_read.py \
     tests/test_web_replay.py \
@@ -191,7 +194,13 @@ backend_checks() {
 frontend_checks() {
   cd "$repo_root/frontend"
   npm test -- --run \
+    scripts/publicLegal.spec.ts \
     src/api/admin.spec.ts \
+    src/api/adminIdle.spec.ts \
+    src/pages/AdminLoginPage.spec.ts \
+    src/components/agreement/CloudLegalDocuments.spec.ts \
+    src/components/settings/CloudSyncSettingsCard.spec.ts \
+    src/components/ui/NotificationCenter.spec.ts \
     src/components/admin/AdminConsole.spec.ts \
     src/components/TotpLoginDialog.spec.ts \
     src/components/settings/WebRegistrationLink.spec.ts \
@@ -199,6 +208,7 @@ frontend_checks() {
     src/pages/RegistrationPage.spec.ts \
     src/api/cloudProjects.spec.ts \
     src/platform/web/cloudRead.spec.ts \
+    src/platform/web/cloudWorkspaceReader.spec.ts \
     src/platform/web/replayReceiver.spec.ts \
     src/platform/web/replayStructural.spec.ts \
     src/platform/web/replayContentUpdate.spec.ts \

@@ -40,6 +40,8 @@ def release_catalog(
                 if isinstance(entry, dict) and entry.get('platform') in PLATFORMS
             }
 
+    # Keep the actual package version in metadata and artifact URLs for updaters.
+    label = '6.0' if version == '6.0.10' else version
     releases = []
     for platform, filename_template in PLATFORMS.items():
         if platform in selected:
@@ -49,7 +51,7 @@ def release_catalog(
                 'status': 'available',
                 'version': version,
                 'url': f'https://worta.ru/app/{filename}',
-                'message': f'Скачать WORTA {version}',
+                'message': f'Скачать worta {label}',
             }
         else:
             release = previous.get(platform, {
@@ -63,7 +65,7 @@ def release_catalog(
     return {
         'schema_version': 1,
         'releases': releases,
-        'message': f'Выберите установщик WORTA {version} для своей платформы.',
+        'message': f'Выберите установщик worta {label} для своей платформы.',
     }
 
 

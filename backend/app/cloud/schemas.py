@@ -90,6 +90,7 @@ class LegalDocumentConfirmation(BaseModel):
 
 class RegistrationRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    captcha: str | None = Field(default=None, max_length=4096, repr=False)
     language: Literal['ru', 'en', 'es', 'de', 'fr', 'pt_BR'] = 'ru'
     documents: list[LegalDocumentConfirmation] = Field(default_factory=list, max_length=8)
 
@@ -556,6 +557,12 @@ class V2EncryptedSyncCapabilitiesResponse(BaseModel):
     supported_transport_version: Literal[2] = V2_ENCRYPTED_SYNC_VERSION
     writer_transport_version: Literal[1, 2, 3]
     cutover_epoch: int = Field(ge=0, le=SYNC_MAX_WIRE_INTEGER)
+
+
+class CloudProjectSyncStateResponse(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    registry: CloudProjectBootstrapListResponse
+    mode: V2EncryptedSyncCapabilitiesResponse
 
 
 class V2EncryptedSyncCutoverRequest(BaseModel):

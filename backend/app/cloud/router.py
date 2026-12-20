@@ -32,7 +32,7 @@ from .tokens import SESSION_LIFETIME
 from .totp import InvalidTotp, TotpRequired
 from .schemas import TotpLoginRequest
 from .services import IssuedTokens
-from .services import (AccountEmailService, AuthenticationError,
+from .services import (AccountBlockedError, AccountEmailService, AuthenticationError,
                        AuthenticationService, RecoveryTokenError,
                        LimitsService, LimitsUnavailableError, RegistrationService,
                        RegistrationUnavailableError)
@@ -168,12 +168,33 @@ def registration_policy(request: Request, response: Response,
     if origin in {'https://worta.ru', 'https://www.worta.ru'}:
         response.headers['Access-Control-Allow-Origin'] = origin
         response.headers['Vary'] = 'Origin'
-    settings = _registration_service(request).public_policy(session)
+    mode = _registration_mode(request, session)
     return {
-        'mode': settings.mode,
-        'registration_enabled': settings.mode != 'closed',
-        'requires_approval': settings.mode == 'approval',
+        'mode': mode,
+        'registration_enabled': mode != 'closed',
+        'requires_approval': mode == 'approval',
     }
+
+
+def _registration_mode(request: Request, session: Session) -> str:
+    mode = _registration_service(request).public_policy(session).mode
+    if mode == 'closed' or not _legal_registry(request).public_registration_ready:
+        return 'closed'
+    return mode
+
+
+def _require_registration(request: Request, session: Session) -> None:
+    if _registration_mode(request, session) == 'closed':
+        raise HTTPException(403, detail={'code': 'registration_closed', 'message': 'Registration is closed.'})
+
+
+@router.get('/auth/registration/captcha')
+def registration_captcha(request: Request, response: Response,
+                         session: Session = Depends(get_cloud_session)) -> dict:
+    request.app.state.captcha_throttle.check(request)
+    _require_registration(request, session)
+    response.headers['Cache-Control'] = 'no-store'
+    return request.app.state.registration_captcha.issue()
 
 
 @router.post('/auth/register', status_code=status.HTTP_202_ACCEPTED)
@@ -183,14 +204,15 @@ def register(payload: RegistrationRequest, background: BackgroundTasks, request:
     config = request.app.state.runtime_config
     try:
         registration = _registration_service(request)
-        if registration.public_policy(session).mode == 'closed':
-            raise HTTPException(403, detail={'code': 'registration_closed', 'message': 'Registration is closed.'})
+        _require_registration(request, session)
         # Verify before creating even a pending account. This anonymous request
         # cannot bind a mailbox owner. Only their authenticated confirmation
         # (or the invitation transaction) can create permanent evidence.
         if not payload.documents:
             raise HTTPException(422, detail={'code': 'legal_confirmation_required'})
         _legal_registry(request).verify(_confirmations(payload), payload.language)
+        if not request.app.state.registration_captcha.consume(payload.captcha):
+            raise HTTPException(422, detail={'code': 'invalid_captcha'})
         result = registration.register(
             session, username=payload.username, email=payload.email, password=payload.password,
             email_delivery_available=config.environment != 'production' or config.email_delivery_configured,
@@ -283,6 +305,9 @@ def _login_result(payload: LoginRequest | TotpLoginRequest, session: Session,
     except InvalidTotp as error:
         raise HTTPException(429 if error.code == 'totp_limited' else 401,
                             detail={'code': error.code}) from None
+    except AccountBlockedError:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            detail={'code': 'account_blocked', 'message': 'Account is blocked.'}) from None
     except AuthenticationError:
         raise _authentication_failure() from None
 
@@ -324,7 +349,7 @@ def browser_restore(request: Request, response: Response, session: Session = Dep
     if not token:
         raise _authentication_failure()
     try:
-        return _browser_session(response, service.refresh(session, token))
+        return _browser_session(response, service.refresh(session, token, workspace_only=True))
     except AuthenticationError:
         raise _authentication_failure() from None
 

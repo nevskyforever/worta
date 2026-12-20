@@ -1,0 +1,65 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { JSDOM } from 'jsdom'
+import { expect, it } from 'vitest'
+import { publicLegalHtml, publicLegalPage } from './publicLegal'
+
+// Shared release pins are verified independently in test_cloud_legal_acceptance.py.
+const closed = '69e4205114e118ed62c459741518a405a1df75f8b6babcf8ad3c7410f142473d'
+const review = 'e0e40e3a69b2214b46e84c4690fd87b96d750ebc6aebbe31fc2bb5f2f4b2e04b'
+const stable = '3fd2a58cf2e4712fcf0a4e25e8a6114c4b5a37b36548596126a2f3667b4890c5'
+const address = 'Город тестов, <script>test()</script> & "Тестовый дом" $&'
+
+it.each([
+  { approval: undefined, files: ['warning'] },
+  { approval: closed, files: ['privacy.closed', 'agreement.closed', 'warning'] },
+  { approval: review, files: ['privacy', 'agreement', 'consent', 'beta'] },
+  { approval: stable, files: ['privacy.stable', 'agreement.stable'] },
+])('publishes the matching documents without scripts, forms or third-party assets for $files', ({ approval, files }) => {
+  const page = new JSDOM(publicLegalHtml(approval, address)).window.document
+  expect(page.querySelectorAll('script,form,iframe,img,link,object').length).toBe(0)
+  expect(page.querySelector('meta[name=referrer]')?.getAttribute('content')).toBe('no-referrer')
+  for (const link of page.querySelectorAll('a')) {
+    if (!approval && link.getAttribute('href') === '/api/v1/legal/documents/public') continue
+    expect(link.getAttribute('href')).toMatch(/^(\/|#(top|privacy|agreement|beta|consent|owner)|mailto:contact@worta\.ru)$/)
+  }
+  const articles = [...page.querySelectorAll('article')]
+  expect(articles).toHaveLength(files.length)
+  for (const [index, article] of articles.entries()) {
+    const expected = readFileSync(resolve('../backend/app/cloud/documents/' + files[index] + '.ru.txt'), 'utf8')
+      .replace(/\r\n?/g, '\n').trim()
+    const content = [...article.querySelectorAll('div > *')].map(e => e.textContent).join('\n\n')
+    expect(content).toBe(expected)
+    expect(page.querySelector('nav a[href="#' + article.id + '"]')).not.toBeNull()
+  }
+  if (approval === stable) {
+    expect(page.querySelector('nav a[href="#owner"]')).not.toBeNull()
+    expect(page.querySelector('address#owner')?.textContent).toContain(address)
+    expect(page.querySelector('#privacy time')?.textContent).toContain('2026-12-20.7')
+    expect(page.querySelector('#agreement time')?.textContent).toContain('2026-12-20.7')
+    expect(page.body.textContent).not.toMatch(/закрыт[оа-я]* тестирован|регистрация закрыта/i)
+  } else {
+    expect(page.getElementById('owner')).toBeNull()
+    expect(page.body.textContent).not.toContain(address)
+  }
+})
+
+it('requires a separate postal address only for a stable Web release', () => {
+  const env = { WORTA_LEGAL_SET_SHA256: stable }
+  for (const invalid of [undefined, '', '  \n']) {
+    expect(() => publicLegalPage('build', { ...env, WORTA_OWNER_PUBLIC_ADDRESS: invalid }))
+      .toThrow('WORTA_OWNER_PUBLIC_ADDRESS')
+  }
+  expect(publicLegalPage('serve', env)).toBeTruthy()
+  expect(publicLegalHtml(stable, address, true)).not.toContain('Город тестов')
+  for (const desktop of [{ TAURI_ENV_PLATFORM: 'windows' }, { VITE_DESKTOP_CLOUD: '1' }, { VITE_DESKTOP_CLOUD: '0' }]) {
+    expect(publicLegalPage('build', { ...env, ...desktop, WORTA_OWNER_PUBLIC_ADDRESS: address })).toBe(false)
+  }
+})
+
+it('rejects outdated or empty release approvals instead of falling back', () => {
+  for (const invalid of ['', '0'.repeat(64), stable + ' ']) {
+    expect(() => publicLegalHtml(invalid)).toThrow('does not match')
+  }
+})

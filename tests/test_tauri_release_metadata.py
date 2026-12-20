@@ -54,6 +54,9 @@ def test_runtime_package_version_matches_canonical_engine_version():
     assert config['productName'] == 'worta'
     assert config['identifier'] == 'app.nfprogress.tracker'
     assert cargo['package']['version'] == engine.version
+    lock = tomllib.loads((tauri_dir / 'Cargo.lock').read_text(encoding='utf-8'))
+    assert [entry['version'] for entry in lock['package']
+            if entry['name'] == cargo['package']['name']] == [engine.version]
     assert 'version: env!("CARGO_PKG_VERSION").to_string()' in (
         tauri_dir / 'src' / 'lib.rs'
     ).read_text(encoding='utf-8')
@@ -61,6 +64,22 @@ def test_runtime_package_version_matches_canonical_engine_version():
     assert 'https://worta.ru/app/update_manifest.json' in tauri_source
     assert 'url.starts_with("https://worta.ru/app/")' in tauri_source
     assert 'https://nfproject.ru/app/update_manifest.json' not in tauri_source
+
+
+def test_stable_cloud_desktop_keeps_package_identity_and_version_out_of_beta():
+    assert tuple(map(int, engine.version.split('.'))) > (6, 0, 9)
+    config = json.loads((ROOT / 'frontend/src-tauri/tauri.conf.json').read_text(encoding='utf-8'))
+    csp = config['app']['security']['csp'].split(';')
+    connect = next(rule.split()[1:] for rule in csp if rule.strip().startswith('connect-src '))
+    assert 'https://app.worta.ru' in connect
+    assert '*' not in connect
+    catalog = release_catalog('6.0.10')
+    assert {item['platform'] for item in catalog['releases']} == {'windows', 'macos-arm', 'macos-intel'}
+    for item in catalog['releases']:
+        assert item['version'] == '6.0.10'
+        assert '6.0.10' in item['url'] and '/beta/' not in item['url']
+        assert item['message'] == 'Скачать worta 6.0'
+    assert 'worta 6.0.11' in release_catalog('6.0.11')['message']
 
 
 def test_version_sync_can_target_an_isolated_frontend_workspace(tmp_path):

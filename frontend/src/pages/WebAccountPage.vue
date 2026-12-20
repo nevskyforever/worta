@@ -204,7 +204,8 @@ function syncRoute(status: typeof session.status): void {
   </AppShell>
   <template v-if="unlocked && route.name === 'web-workspace'">
     <Teleport :to="notificationHost || 'body'" :disabled="!notificationHost">
-      <NotificationCenter :cloud="history" />
+      <NotificationCenter :cloud="history" :refresh-section="helpOpen ? undefined : accountCard?.refreshSection"
+        :catalog-loading="accountCard?.refreshingProjects" :refresh-disabled="accountCard?.refreshDisabled" />
     </Teleport>
     <NotificationStack />
   </template>

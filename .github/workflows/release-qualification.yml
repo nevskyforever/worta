@@ -130,6 +130,12 @@ jobs:
         working-directory: frontend
         shell: pwsh
         run: |
+          if ((Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version -like '6.*') {
+            $env:NFPROGRESS_BUILD_PROFILE = 'production'
+            $env:VITE_API_BASE_URL = 'https://app.worta.ru'
+            $env:VITE_DESKTOP_CLOUD = '1'
+            $env:VITE_DESKTOP_BETA = '0'
+          }
           npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
 
       - name: Inspect Windows artifact

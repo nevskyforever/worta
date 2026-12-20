@@ -1,5 +1,6 @@
 import { ApiError, apiRequest } from './client'
 import { loginWithTotp } from './totp'
+import { adminIdle } from './adminIdle'
 
 export interface AdminTokens { access_token: string; refresh_token: string; access_expires_in: number }
 export type AdminLevel = 1 | 2 | 3
@@ -55,6 +56,7 @@ export interface AdminInvitation {
 export interface AccountMe { id: string; username: string; email: string; email_verified: boolean; role: string; status: string; created_at: string }
 
 let tokens: AdminTokens | null = null
+let idle: ReturnType<typeof adminIdle> | null = null
 let refreshInFlight: Promise<void> | null = null
 let generation = 0
 let lifetime = new AbortController()
@@ -67,6 +69,7 @@ export function onAdminSessionInvalidated(callback: (() => void) | null): void {
 function clearSession(): void {
   generation++
   tokens = null
+  idle = null
   refreshInFlight = null
   lifetime.abort()
   lifetime = new AbortController()
@@ -91,7 +94,7 @@ function invalidate(expected: number): void {
 export async function authorized<T>(path: string,
   { retryAfterRefresh = true, ...options }: Parameters<typeof apiRequest<T>>[1] & { retryAfterRefresh?: boolean } = {},
 ): Promise<T> {
-  if (!tokens) return Promise.reject(new Error('Административная сессия не открыта.'))
+  if (!tokens || !idle?.active()) return Promise.reject(new Error('Административная сессия не открыта.'))
   const expected = generation
   const request = async () => {
     requireCurrent(expected)
@@ -129,7 +132,10 @@ async function refreshOnce(): Promise<void> {
 }
 
 export const adminSession = {
-  active: () => tokens !== null,
+  active: () => tokens !== null && idle?.active() === true,
+  recordInput: (event: Event) => {
+    if (event.isTrusted && !document.hidden) idle?.input()
+  },
   lifetime: () => lifetime.signal,
   clear: clearSession,
   async login(username: string, password: string): Promise<AccountMe> {
@@ -149,6 +155,8 @@ export const adminSession = {
         throw new Error('Для этой учётной записи нет доступа администратора.')
       }
       tokens = candidate
+      idle = adminIdle(lifetime.signal, () => invalidate(expected),
+        () => authorized<void>('/api/v1/admin/activity', { method: 'POST' }))
       return account
     } catch (error) {
       void apiRequest<void>('/api/v1/auth/logout', { method: 'POST', headers }).catch(() => undefined)
@@ -156,6 +164,7 @@ export const adminSession = {
     }
   },
   async refresh(): Promise<void> {
+    if (!idle?.active()) throw new Error('Административная сессия не открыта.')
     const expected = generation
     try { await refreshOnce() } catch (error) { invalidate(expected); throw error }
   },

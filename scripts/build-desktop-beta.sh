@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../frontend"
+node ../scripts/sync-tauri-versions.mjs --check-beta
 if [[ "$BUNDLE" == dmg ]]; then
   [[ "$(uname -s)" == Darwin && -z "${GITHUB_ACTIONS:-}" ]]
   test -s dist/index.html
@@ -11,7 +12,7 @@ export BETA_CONFIG="$config"
 [[ "$NFPROGRESS_BUILD_PROFILE" == beta ]]
 if [[ "$BUNDLE" == nsis ]]; then
   printf '%s' "${TAURI_UPDATER_PUBLIC_KEY:?}" > "$config.pub"
-  python ../scripts/create-tauri-release-config.py --version 6.0.8 --public-key-file "$config.pub" --output "$config"
+  python ../scripts/create-tauri-release-config.py --version 6.0.9 --public-key-file "$config.pub" --output "$config"
   rm "$config.pub"
 fi
 node <<'JS'
@@ -19,12 +20,12 @@ const config = require('./src-tauri/tauri.conf.json')
 const productName = 'worta Beta'
 const overlay = process.env.BUNDLE === 'nsis' ? require('./' + process.env.BETA_CONFIG) : {}
 if (overlay.plugins) overlay.plugins.updater.endpoints = ['https://worta.ru/app/beta/latest.json']
-const csp = config.app.security.csp.replace('https://worta.ru;', 'https://worta.ru https://app.worta.ru;')
+const csp = config.app.security.csp
 if (!csp.includes('https://app.worta.ru')) throw Error('Missing cloud endpoint')
 require('fs').writeFileSync(process.env.BETA_CONFIG, JSON.stringify({
   ...(process.env.BUNDLE === 'dmg' ? { build: { beforeBuildCommand: '' } } : {}),
   productName, identifier: 'app.nfprogress.tracker.beta6',
-  app: { windows: config.app.windows.map(w => ({ ...w, title: 'worta 6.0 beta 8' })), security: { csp } },
+  app: { windows: config.app.windows.map(w => ({ ...w, title: 'worta 6.0 beta 9' })), security: { csp } },
   ...overlay
 }))
 JS
@@ -35,7 +36,7 @@ fi
 [[ "$BUNDLE" == dmg ]]
 platform=intel
 if [[ "$TARGET" == aarch64-* ]]; then platform=arm64; fi
-PACKAGE_NAME="worta-6.0.0-beta.8-macos-$platform"
+PACKAGE_NAME="worta-6.0.0-beta.9-macos-$platform"
 ROOT_DIR="$(cd .. && pwd)"
 STAGING_DIR="$(dirname "$config")"
 DMG_PATH="$PWD/$STAGING_DIR/$PACKAGE_NAME.dmg"
