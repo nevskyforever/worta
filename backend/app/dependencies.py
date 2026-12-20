@@ -85,7 +85,7 @@ def get_current_user(
     if (auth_session is None or user is None or auth_session.user_id != user.id
             or auth_session.revoked_at is not None or auth_session.expires_at <= now
             or user.status != 'active' or (auth_session.admin_mode and user.role != 'admin')
-            or (user.role == 'admin' and not auth_session.totp_verified)):
+            or (auth_session.admin_mode and not auth_session.totp_verified)):
         raise _invalid_access_token()
     return AuthenticatedUser(user=user, session=auth_session)
 

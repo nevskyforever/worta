@@ -1674,7 +1674,7 @@ class AuthenticationService:
     def _usable(user: User, session: AuthSession, now: datetime) -> bool:
         return (user.status == 'active' and session.revoked_at is None and session.expires_at > now
                 and (not session.admin_mode or user.role == 'admin')
-                and (user.role != 'admin' or session.totp_verified))
+                and (not session.admin_mode or session.totp_verified))
 
     def login(self, session: Session, *, username: str, password: str, admin_mode: bool = False,
               browser: bool = False) -> IssuedTokens:
@@ -1697,7 +1697,7 @@ class AuthenticationService:
             raise AuthenticationError()
         if updated_hash is not None:
             user.password_hash = updated_hash
-        if user.role == 'admin':
+        if admin_mode:
             start_login_totp(session, user, self._tokens, admin_mode=admin_mode, browser=browser)
         return self._login_session(session, user, admin_mode=False, verified=False)
 
@@ -1706,7 +1706,7 @@ class AuthenticationService:
         return self._login_session(session, user, admin_mode=admin_mode, verified=True)
 
     def _login_session(self, session: Session, user: User, *, admin_mode: bool, verified: bool) -> IssuedTokens:
-        if user.role == 'admin' and not verified:
+        if admin_mode and (user.role != 'admin' or not verified):
             raise AuthenticationError()
         now = utc_now()
         auth_session = AuthSession(user_id=user.id, admin_mode=admin_mode, totp_verified=verified,
