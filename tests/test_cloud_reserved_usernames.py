@@ -19,6 +19,7 @@ from backend.app.cloud.repositories import ReservedUsernameRepository
 from backend.app.cloud.tokens import utc_now
 from backend.app.config import RuntimeConfig
 from backend.app.main import create_app
+from test_cloud_registration import _registration_documents
 from test_cloud_auth import (AUTH_SECRET, ROOT, _database_url, cloud_client,
                              create_historical_user, create_user, login, migrated_database)
 
@@ -39,6 +40,7 @@ def _set_policy(engine, *, mode: str, max_users: int | None = None) -> None:
 
 def _register(client, *, username: str, email: str) -> object:
     return client.post('/api/v1/auth/register', json={
+        'documents': _registration_documents(client),
         'username': username, 'email': email, 'password': 'valid sufficiently long password',
     })
 
@@ -76,6 +78,7 @@ def test_reserved_username_does_not_bypass_password_validation(cloud_client):
     client, engine = cloud_client
     _set_policy(engine, mode='open')
     response = client.post('/api/v1/auth/register', json={
+        'documents': _registration_documents(client),
         'username': 'admin', 'email': 'new@example.com', 'password': 'too short',
     })
     assert response.status_code == 422

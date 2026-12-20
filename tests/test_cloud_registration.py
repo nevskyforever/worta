@@ -41,9 +41,17 @@ def _token(sender) -> str:
     return match.group(1)
 
 
+def _registration_documents(client) -> list[dict]:
+    response = client.get('/api/v1/legal/documents/public')
+    assert response.status_code == 200
+    return [{key: doc[key] for key in ('document_id', 'revision', 'content_checksum', 'language')}
+            for doc in response.json()['documents'] if doc['mandatory']]
+
+
 def _register(client, *, username='NewWriter', email='new@example.com', password='пароль с Unicode достаточно длинный'):
     return client.post('/api/v1/auth/register', json={
         'username': username, 'email': email, 'password': password,
+        'documents': _registration_documents(client),
     })
 
 
@@ -218,7 +226,9 @@ def test_registration_validation_and_privilege_fields_are_rejected(cloud_client)
         {'username': 'Valid', 'email': 'valid@example.com', 'password': 'x' * 15, 'email_verified': True},
         {'username': 'Valid', 'email': 'valid@example.com', 'password': 'x' * 15, 'registration_mode_at_signup': 'open'},
     ]
-    assert all(client.post('/api/v1/auth/register', json=payload).status_code == 422 for payload in cases)
+    confirmations = _registration_documents(client)
+    assert all(client.post('/api/v1/auth/register', json={**payload, 'documents': confirmations}).status_code == 422
+               for payload in cases)
 
 
 def test_public_resend_is_generic_and_only_delivers_to_eligible_public_pending(cloud_client):

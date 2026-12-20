@@ -4,7 +4,7 @@ import AdminPanelButton from './AdminPanelButton.vue'
 import CloudAccountActions from './CloudAccountActions.vue'
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import CloudSyncProgress from './CloudSyncProgress.vue'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
 import { cloudOutline, lockClosedOutline, syncOutline, warningOutline } from 'ionicons/icons'
 
@@ -12,6 +12,9 @@ import { MetadataImportContinuationError } from '@/cloud/projectMetadataMigratio
 import FriendlyStatus from './FriendlyStatus.vue'
 
 import { encodeBase64Url } from '@/api/base64url'
+import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
+import { cloudLegalCopy } from '@/components/agreement/cloudLegalCopy'
+import { openExternalUrl } from '@/platform/runtime'
 import {
   useCloudSessionStore,
 } from '@/stores/cloudSession'
@@ -20,6 +23,22 @@ import { useLocaleStore } from '@/stores/locale'
 const cloud = useCloudSessionStore()
 const locale = useLocaleStore()
 const t = locale.translate
+const legalCopy = computed(() => cloudLegalCopy[locale.language])
+const confirmed = ref<Record<string, boolean>>({})
+const canConfirm = computed(() => cloud.legalDocuments.length > 0
+  && cloud.legalDocuments.every(document => !document.mandatory || confirmed.value[document.document_id] === true))
+watch(() => cloud.legalDocuments, () => { confirmed.value = {} }, { flush: 'sync' })
+
+const legalUrl = computed(() => {
+  const base = import.meta.env.VITE_API_BASE_URL?.trim()
+  if (base) {
+    try {
+      const url = new URL(base)
+      if (url.protocol === 'https:') return url.origin + '/legal/index.html'
+    } catch { /* Relative development endpoints have no public document origin. */ }
+  }
+  return 'https://app.worta.ru/legal/index.html'
+})
 
 const remember = ref(true)
 const trustDevice = ref(false)
@@ -57,6 +76,15 @@ function clearProjectConfirmations(): void {
   pendingImportProjectId.value = null
   importProjectName.value = ''
 }
+
+watch(() => cloud.status, status => {
+  if (status !== 'legal_required') return
+  clearRecoveryKey()
+  clearProvisioningInputs()
+  clearProjectConfirmations()
+  trustDevice.value = false
+  unlockPassword.value = ''
+})
 
 async function signIn(): Promise<void> {
   if (cloud.busy) return
@@ -209,10 +237,13 @@ onBeforeUnmount(() => {
     <div class="settings-card__heading">
       <h2 id="cloud-sync-title">{{ t('Облачная синхронизация') }}</h2>
     </div>
+    <a class="cloud-sync-card__legal-link" :href="legalUrl" rel="noopener noreferrer" target="_blank"
+      @click.prevent="openExternalUrl(legalUrl)">{{ legalCopy.link }}</a>
 
     <div class="cloud-sync-card__status" :data-status="cloud.status" role="status">
       <IonIcon :icon="cloud.status === 'key_locked' ? lockClosedOutline : cloudOutline" aria-hidden="true" />
       <CloudSyncProgress v-if="running" />
+      <strong v-else-if="cloud.status === 'legal_required'">{{ legalCopy.review }}</strong>
       <strong v-else-if="pendingSync" class="cloud-sync-card__warning">
         {{ t('Часть изменений ещё не синхронизирована.') }}
       </strong>
@@ -244,6 +275,23 @@ onBeforeUnmount(() => {
         <IonSpinner v-if="cloud.busy" name="crescent" aria-hidden="true" />
         {{ cloud.busy ? t('Входим…') : t('Войти в облачный аккаунт') }}
       </button>
+    </form>
+
+    <form v-else-if="cloud.status === 'legal_required'" class="cloud-sync-card__legal"
+      @submit.prevent="cloud.acceptLegalDocuments(confirmed)">
+      <p v-if="cloud.legalStale" class="cloud-sync-card__warning" role="alert">{{ legalCopy.stale }}</p>
+      <CloudLegalDocuments v-model="confirmed" :documents="cloud.legalDocuments" :disabled="cloud.busy" />
+      <div class="cloud-sync-card__actions">
+        <button v-if="cloud.legalDocuments.length" class="nf-button" type="submit" :disabled="cloud.busy || !canConfirm">
+          {{ legalCopy.submit }}
+        </button>
+        <button v-else class="nf-button" type="button" :disabled="cloud.busy" @click="cloud.refreshLegalDocuments()">
+          {{ t('Проверить статус на сервере') }}
+        </button>
+        <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="logout">
+          {{ t('Выйти из аккаунта') }}
+        </button>
+      </div>
     </form>
 
     <form v-else-if="cloud.status === 'provisioning' && !hasPendingOnboarding" class="cloud-sync-card__form" @submit.prevent="prepareProvisioning">
@@ -336,6 +384,8 @@ onBeforeUnmount(() => {
 .cloud-sync-card__form label.remember { display: flex; align-items: center; gap: .5rem; }
 .cloud-sync-card__form .remember input { width: 1.15rem; height: 1.15rem; }
 .cloud-sync-card { display: grid; gap: var(--nf-space-3); }
+.cloud-sync-card__legal-link { color: var(--nf-color-primary); justify-self: start; overflow-wrap: anywhere; }
+.cloud-sync-card__legal { display: grid; min-width: 0; gap: var(--nf-space-3); }
 .cloud-sync-card__status, .cloud-sync-card__warning { display: flex; gap: var(--nf-space-2); align-items: flex-start; }
 .cloud-sync-card__status p, .cloud-sync-card__warning, .cloud-sync-card__account, .cloud-project p { margin: 0; }
 .cloud-sync-card__status { color: var(--nf-color-text-muted); }

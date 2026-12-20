@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { IonIcon } from '@ionic/vue'
 import {
+  fileTrayOutline,
   logOutOutline,
   mailOutline,
   moonOutline,
@@ -16,6 +17,7 @@ import AdminMonitoring from '@/components/admin/AdminMonitoring.vue'
 import AdminUsers from '@/components/admin/AdminUsers.vue'
 import AdminInvitations from '@/components/admin/AdminInvitations.vue'
 import AdminRegistration from '@/components/admin/AdminRegistration.vue'
+import AdminInbox from '@/components/admin/AdminInbox.vue'
 import { useAdminText } from '@/components/admin/copy'
 import '@/components/admin/admin.css'
 
@@ -23,7 +25,7 @@ const { t, errorText } = useAdminText()
 const router = useRouter()
 const access = ref<AdminAccess>()
 const error = ref('')
-const tab = ref<'monitor' | 'users' | 'invitations' | 'registration'>('monitor')
+const tab = ref<'monitor' | 'users' | 'invitations' | 'registration' | 'mail'>('monitor')
 const pending = ref<number>()
 const dark = ref(window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false)
 const tabs = computed(
@@ -33,6 +35,7 @@ const tabs = computed(
       { id: 'users', icon: peopleOutline, visible: (access.value?.admin_level ?? 0) >= 2 },
       { id: 'invitations', icon: mailOutline, visible: true },
       { id: 'registration', icon: optionsOutline, visible: (access.value?.admin_level ?? 0) >= 2 },
+      { id: 'mail', icon: fileTrayOutline, visible: access.value?.is_owner === true },
     ] as const,
 )
 
@@ -106,6 +109,7 @@ onMounted(load)
         :access="access"
         @invite="tab = 'invitations'"
       />
+      <AdminInbox v-else-if="tab === 'mail' && access.is_owner" :key="access.user_id" :access="access" />
     </template>
     <div v-else-if="error" class="ua-empty">
       <p class="ua-error" role="alert">{{ error }}</p>

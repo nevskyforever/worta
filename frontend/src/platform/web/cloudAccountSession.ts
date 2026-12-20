@@ -53,7 +53,7 @@ import { openBrowserReplayStorage } from './replayStorage'
 import type { ProgressFact } from '@/cloud/progressCodec'
 import { declareMaterialReaders, declareProgressReader, prepareInitialWebSync } from './initialWebSync'
 import { cloudProjectsApi, type CloudProjectsResponse } from '@/api/cloudProjects'
-import { legalDocumentsApi, type LegalDocument, type LegalDocumentConfirmation,
+import { canConfirmDocuments, confirmationFor, legalDocumentsApi, type LegalDocument, type LegalDocumentConfirmation,
   type LegalDocumentStatus } from '@/api/legalDocuments'
 import { AuthoritativeAccountBinding } from '@/auth/accountBinding'
 import { KeyNotProvisionedError, RuntimeKeyContext, type AuthoritativeKeyContextLease } from '@/auth/keyContext'
@@ -115,6 +115,9 @@ export class BrowserCloudAccountSession {
   private everUnlocked = false
   private disposed = false
   private legalStatus: LegalDocumentStatus | null = null
+  private activity: { document: LegalDocument; controller: AbortController } | null = null
+  private activityUnavailable = false
+  private lastActivityAt = -Infinity
   private readonly revocations = new EventTarget()
   private remembered = false
   private closeTab() { return this.remembered ? this.auth.detach() : this.auth.logout() }
@@ -376,11 +379,51 @@ export class BrowserCloudAccountSession {
   // Never send plaintext with the DOM event or retain it for another refresh.
   private progressFeed?: BrowserCloudProjectRead['notifications']
 
-  async recordActivity(signal: AbortSignal): Promise<void> {
-    if (this.status !== 'unlocked') return
-    await this.auth.authorized(token => apiRequest<void>('/api/v1/account/activity', {
-      headers: { Authorization: 'Bearer ' + token }, method: 'POST', signal,
-    }))
+  get activityDocument(): LegalDocument | null {
+    if (this.status !== 'unlocked' || this.activityUnavailable || !this.legalStatus
+      || !canConfirmDocuments(this.legalStatus.documents)) return null
+    return this.legalStatus.documents.find(item => item.document_id === 'wotra.activity_consent'
+      && item.document_type === 'personal_data_consent' && !item.mandatory
+      && item.requires_explicit_acceptance === true) ?? null
+  }
+
+  // A prior acceptance is evidence only. A fresh choice for the displayed
+  // version is required in each unlocked tab, including on trusted devices.
+  enableActivity(document: LegalDocument): AbortSignal | null {
+    this.disableActivity()
+    if (!document || document !== this.activityDocument) return null
+    this.activity = { document, controller: new AbortController() }
+    return this.activity.controller.signal
+  }
+
+  disableActivity(): void {
+    const previous = this.activity
+    this.activity = null
+    previous?.controller.abort()
+  }
+
+  async recordActivity(): Promise<void> {
+    const selected = this.activity
+    // Keep the per-tab limit across checkbox changes and lock/unlock cycles.
+    const now = performance.now()
+    if (!selected || now - this.lastActivityAt < 60_000 || selected.document !== this.activityDocument) return
+    this.lastActivityAt = now
+    try {
+      await this.auth.authorized(async token => {
+        // Token renewal may have outlived the user's selection or the tab lock.
+        if (this.activity !== selected || selected.document !== this.activityDocument) return
+        await apiRequest<void>('/api/v1/account/activity', {
+          headers: { Authorization: 'Bearer ' + token }, method: 'POST', signal: selected.controller.signal,
+          body: { consent: confirmationFor(selected.document) },
+        })
+      })
+    } catch (error) {
+      if (this.activity === selected && error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        this.activityUnavailable = true
+        this.disableActivity()
+      }
+      throw error
+    }
   }
 
   async notifications(signal: AbortSignal, mark: string[] = []): Promise<GameNotifications> {
@@ -1459,7 +1502,13 @@ export class BrowserCloudAccountSession {
     this.keys = null
     this.bindings = null
     this.storage = null
-    if (clearIdentity) { this.identity = null; this.everUnlocked = false; this.legalStatus = null }
+    if (clearIdentity) {
+      this.identity = null
+      this.everUnlocked = false
+      this.legalStatus = null
+      this.activityUnavailable = false
+    }
+    this.disableActivity()
     this.revocations.dispatchEvent(new Event('revoked'))
     await Promise.all([keys?.dispose(), storage?.close()])
   }

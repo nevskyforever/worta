@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { desktopSession, desktopTrust, forgetDesktopKey } from '@/auth/desktopSession'
 import { syncDesktopPreferences, PreferenceConflict, type PreferenceChoice } from './desktopPreferences'
 import { cloudProjectsApi } from '@/api/cloudProjects'
+import { legalDocumentsApi, type LegalDocumentConfirmation } from '@/api/legalDocuments'
+import type { SupportedLanguage } from '@/types/api'
 import {ProgressSyncRuntime,type ProgressAuthorityView,type ProgressDecision} from './progressSyncRuntime'
 import {GameSyncRuntime,type GameAuthorityView,type GameDecision,type GameCompensation} from './gameSyncRuntime'
 import {DocumentSyncRuntime,type DocumentAuthorityView,type DocumentDecision} from './documentSyncRuntime'
@@ -164,6 +166,21 @@ export class NoteSyncRuntime {
     const context = await this.auth.login(username, password, remember)
     const identity = await this.provisionFor(context)
     return { context, identity }
+  }
+
+  async beginLegalReview(language: SupportedLanguage) {
+    this.assertNotDisposed()
+    // A server-side revision can also interrupt an active exchange. Revoke
+    // in-memory leases without removing the owner's trusted-device setting.
+    const context = this.auth.requireContext()
+    await this.keys.lock()
+    this.assertCurrent(context)
+    return (await this.auth.authorized(token => legalDocumentsApi.status(token, language))).value
+  }
+
+  async acceptLegalDocuments(language: SupportedLanguage, documents: LegalDocumentConfirmation[]) {
+    this.assertNotDisposed()
+    return (await this.auth.authorized(token => legalDocumentsApi.accept(token, language, documents))).value
   }
 
   /** Reads the authenticated user's immutable E2EE bootstrap record. */

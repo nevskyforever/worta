@@ -1,5 +1,6 @@
 import { desktopNotifications } from '@/cloud/desktopNotifications'
 import { useNotificationsStore } from '@/stores/notifications'
+import { useLocaleStore } from '@/stores/locale'
 import { phaseCode, phaseJournal, startCycle, reportStage, syncActivity } from '@/cloud/syncActivity'
 import type { CoverAuthorityStatus } from '@/cloud/projectMetadataMigrationRuntime'
 import type {ProgressAuthorityView,ProgressDecision} from '@/cloud/progressSyncRuntime'
@@ -16,10 +17,12 @@ import { MetadataImportContinuationError } from '@/cloud/projectMetadataMigratio
 import { announceDataChange } from '@/services/dataChanges'
 import { onLocalNoteWrite } from '@/services/localNoteWrites'
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 
 import type { CurrentUserCryptoRecord } from '@/api/accountCrypto'
 import { ApiError } from '@/api/client'
+import { canConfirmDocuments, confirmationFor, type LegalDocument, type LegalDocumentConfirmation, type LegalDocumentStatus } from '@/api/legalDocuments'
+import type { SupportedLanguage } from '@/types/api'
 import { projectsApi } from '@/api/projects'
 import { loginErrorMessage } from '@/api/userAuth'
 import { StaleAuthContextError } from '@/auth/userAuth'
@@ -48,6 +51,7 @@ import { desktopCloudEnabled } from '@/platform/desktopCloud'
 export type CloudSessionStatus =
   | 'unavailable'
   | 'logged_out'
+  | 'legal_required'
   | 'provisioning'
   | 'key_locked'
   | 'ready'
@@ -100,6 +104,8 @@ export interface CloudSessionRuntime {
 
   restoreDesktop?(): Promise<{ context: { username: string; canAdminister?: boolean } } | null>
   login(username: string, password: string, remember?: boolean): Promise<{ context: { username: string; canAdminister?: boolean } }>
+  beginLegalReview(language: SupportedLanguage): Promise<LegalDocumentStatus>
+  acceptLegalDocuments(language: SupportedLanguage, documents: LegalDocumentConfirmation[]): Promise<LegalDocumentStatus>
   cryptoRecord(): Promise<CurrentUserCryptoRecord>
   beginCryptoProvisioning(encryptionPassword: string): Promise<PendingAccountCryptoProvisioning>
   submitCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord>
@@ -183,6 +189,10 @@ function isAuthenticationFailure(error: unknown): boolean {
   return (error instanceof ApiError && error.status === 401) || error instanceof StaleAuthContextError
 }
 
+function needsLegalReview(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 451 && error.code === 'legal_acceptance_required'
+}
+
 function statusForRecord(record: CloudProjectBootstrapRecord): CloudProjectUiStatus {
   if (record.phase === 'prepared') return 'registering'
   if (record.phase === 'registered') return 'preparing_initial_notes'
@@ -197,6 +207,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   // Runtime, key material, server bootstrap tokens and pending Recovery Key are
   // lexical-only. Pinia exposes only redacted account/project presentation data.
   let runtime: CloudSessionRuntime | null = null
+  const locale = useLocaleStore()
+  let pendingLogin: { username: string; canAdminister: boolean; remember: boolean; restoring: boolean } | null = null
+  const legalDocuments = shallowRef<readonly LegalDocument[]>([])
+  const legalStale = ref(false)
   let pending: PendingAccountCryptoProvisioning | null = null
   let syncFlight: { readonly epoch: number, readonly promise: Promise<void> } | null = null
   let projectFlight: { readonly epoch: number, readonly promise: Promise<void> } | null = null
@@ -287,6 +301,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         preferenceState.value = 'idle'
       } catch (error) {
         if (signal.aborted) return
+        if (needsLegalReview(error)) return setFailure(error)
         preferenceState.value = 'error'
         const retry = isSyncNetworkFailure(error)
         diagnostics.record('sync', 'sync_phase', 'failed', undefined,
@@ -307,6 +322,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   function resetVisibleSession(): void {
     cancelPreferences()
+    pendingLogin = null
+    legalDocuments.value = []
+    legalStale.value = false
     unlocked = false
     pendingWrites.clear()
     readyNoteProjects.clear()
@@ -341,9 +359,14 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     pending = null
   }
 
-  function requireRuntime(): CloudSessionRuntime {
+  function sessionRuntime(): CloudSessionRuntime {
     if (!desktopCloudEnabled() || runtime === null) throw new Error('Desktop cloud session is unavailable.')
     return runtime
+  }
+
+  function requireRuntime(): CloudSessionRuntime {
+    if (!authenticated.value) throw new Error('Cloud account access has not been confirmed.')
+    return sessionRuntime()
   }
 
   function current(epoch: number): boolean {
@@ -390,6 +413,18 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   function setFailure(error: unknown, epoch = lifecycleEpoch, signingIn = false): void {
     if (!current(epoch)) return
+    if (needsLegalReview(error) && username.value !== null) {
+      const account = { username: username.value, canAdminister: canAdminister.value,
+        remember: rememberedLogin.value, restoring: false }
+      lifecycleEpoch += 1
+      stopRecovery()
+      clearPending()
+      resetVisibleSession()
+      pendingLogin = account
+      status.value = 'legal_required'
+      void checkLegalAccess()
+      return
+    }
     errorMessage.value = safeErrorMessage(error)
     errorCode.value = technicalCode(error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown_error')
     hasRemainingWork.value = false
@@ -404,6 +439,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       status.value = 'logged_out'
       return
     }
+    if (pendingLogin) return
     status.value = error instanceof AccountCryptoProvisioningConflictError
       || error instanceof CloudProjectBootstrapBlockedError ? 'blocked' : 'retryable_error'
   }
@@ -428,33 +464,77 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   async function login(accountUsername: string, accountPassword: string, remember = false, restoring = false): Promise<void> {
-    cancelPreferences()
-    const activeRuntime = requireRuntime()
+    const activeRuntime = sessionRuntime()
     const epoch = ++lifecycleEpoch
     stopRecovery()
-    unlocked = false
-    pendingWrites.clear()
-    busy.value = true
-    errorMessage.value = null
     clearPending()
-    projects.value = []
-    projectCapacity.value = null
+    resetVisibleSession()
+    status.value = 'logged_out'
+    busy.value = true
     try {
       if (noteListener) await noteListener
       if (!current(epoch)) return
       const result = restoring ? await activeRuntime.restoreDesktop!()
         : remember ? await activeRuntime.login(accountUsername, accountPassword, true)
           : await activeRuntime.login(accountUsername, accountPassword)
-      if (!result) return
+      if (!result || !current(epoch)) return
+      pendingLogin = { username: result.context.username, canAdminister: result.context.canAdminister === true,
+        remember: restoring || remember, restoring }
+      await checkLegalAccess()
+    } catch (error) {
+      setFailure(error, epoch, !restoring)
+      if (current(epoch) && !authenticated.value) status.value = 'logged_out'
+      throw error
+    } finally {
+      if (current(epoch)) busy.value = false
+    }
+  }
+
+  // Keep the authenticated transport private until the server confirms the
+  // current versions. In particular, a remembered session must not unlock first.
+  async function checkLegalAccess(confirmations?: LegalDocumentConfirmation[]): Promise<void> {
+    const account = pendingLogin
+    if (!account) return
+    const epoch = lifecycleEpoch
+    const activeRuntime = sessionRuntime()
+    const language = locale.language
+    busy.value = true
+    legalStale.value = false
+    errorMessage.value = null
+    try {
+      let result: LegalDocumentStatus
+      try {
+        result = confirmations ? await activeRuntime.acceptLegalDocuments(language, confirmations)
+          : await activeRuntime.beginLegalReview(language)
+      } catch (error) {
+        if (!current(epoch)) return
+        if (!(error instanceof ApiError && error.code === 'legal_document_version_changed')) throw error
+        result = await activeRuntime.beginLegalReview(language)
+      }
       if (!current(epoch)) return
-      canAdminister.value = result.context.canAdminister === true
-      rememberedLogin.value = restoring || remember
-      username.value = result.context.username
+      const required = result.documents.filter(document => document.mandatory)
+      const missing = new Set(result.missing_required_document_ids)
+      if (!Array.isArray(result.missing_required_document_ids) || !canConfirmDocuments(result.documents)
+        || required.some(document => document.accepted !== !missing.has(document.document_id))
+        || missing.size !== required.filter(document => !document.accepted).length) {
+        throw new Error('Invalid legal document status.')
+      }
+      if (missing.size) {
+        legalDocuments.value = [...result.documents]
+        legalStale.value = !!confirmations
+        status.value = 'legal_required'
+        return
+      }
+      legalDocuments.value = []
       const record = await activeRuntime.cryptoRecord()
       if (!current(epoch)) return
+      pendingLogin = null
+      canAdminister.value = account.canAdminister
+      rememberedLogin.value = account.remember
+      username.value = account.username
       hasProvisionedKey.value = record.provisioned
       status.value = record.provisioned ? 'key_locked' : 'provisioning'
-      if (restoring && record.provisioned) {
+      if (account.restoring && record.provisioned) {
         try { await unlock('', 'restore') } catch (error) {
           // A missing or replaced device key leaves the authenticated login intact.
           if (current(epoch) && status.value === 'key_locked'
@@ -464,12 +544,29 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
       }
     } catch (error) {
-      setFailure(error, epoch, !restoring)
-      if (current(epoch) && !authenticated.value) status.value = 'logged_out'
-      throw error
+      if (!current(epoch)) return
+      if (isAuthenticationFailure(error)) return setFailure(error, epoch)
+      // Re-read the server status after an ambiguous POST. Never replay a
+      // confirmation or assume that a lost response means it was recorded.
+      legalDocuments.value = []
+      status.value = 'legal_required'
+      errorMessage.value = safeErrorMessage(error)
     } finally {
       if (current(epoch)) busy.value = false
     }
+  }
+
+  async function refreshLegalDocuments(): Promise<void> {
+    if (!busy.value && status.value === 'legal_required') await checkLegalAccess()
+  }
+
+  watch(() => locale.language, refreshLegalDocuments)
+
+  async function acceptLegalDocuments(checked: Record<string, boolean>): Promise<void> {
+    if (busy.value || status.value !== 'legal_required') return
+    const required = legalDocuments.value.filter(document => document.mandatory)
+    if (!required.length || !required.every(document => checked[document.document_id] === true)) return
+    await checkLegalAccess(required.map(confirmationFor))
   }
 
   async function prepareProvisioning(encryptionPassword: string): Promise<Uint8Array> {
@@ -645,8 +742,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     startCycle(syncingAll.value)
     status.value = 'syncing'
     errorMessage.value = null
-    let promise!: Promise<void>
-    promise = Promise.resolve().then(async () => {
+    const promise: Promise<void> = Promise.resolve().then(async () => {
       try {
         if (previousProject) await previousProject.catch(() => undefined)
         if (!current(epoch)) return
@@ -751,13 +847,13 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   function unlock(encryptionPassword: string, trust?: 'save' | 'restore'): Promise<void> {
+    if (!authenticated.value || !hasProvisionedKey.value) return Promise.reject(new Error('Cloud key is unavailable.'))
     const epoch = lifecycleEpoch
     if (unlockFlight?.epoch === epoch) return unlockFlight.promise
     if (unlocked) return Promise.resolve()
     busy.value = true
     errorMessage.value = null
-    let promise!: Promise<void>
-    promise = (async () => { try {
+    const promise: Promise<void> = (async () => { try {
       const result = await diagnostics.run('encryption', 'unlock', () => trust && rememberedLogin.value
         ? requireRuntime().unlock(encryptionPassword, trust) : requireRuntime().unlock(encryptionPassword))
       if (!current(epoch)) return
@@ -779,10 +875,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
       }
       throw error
-    } finally {
+    } })().finally(() => {
       if (unlockFlight?.promise === promise) unlockFlight = null
       if (current(epoch)) busy.value = false
-    } })()
+    })
     unlockFlight = { epoch, promise }
     return promise
   }
@@ -907,8 +1003,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     busy.value = true
     errorMessage.value = null
     const report: CloudProjectBootstrapReporter = stage => setProjectStage(projectId, stage, epoch)
-    let promise!: Promise<void>
-    promise = Promise.resolve().then(async () => {
+    const promise: Promise<void> = Promise.resolve().then(async () => {
       try {
         if (previousSync) await previousSync.catch(() => undefined)
         if (!current(epoch)) return
@@ -1153,6 +1248,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   async function prepareMetadataTransport(): Promise<void> {
     const epoch = lifecycleEpoch
     await requireRuntime().prepareMetadataTransport()
+    if (!current(epoch)) return
     const mode = await requireRuntime().metadataTransportMode()
     if (current(epoch)) metadataTransportMode.value = mode
   }
@@ -1610,6 +1706,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   return {
     supported, status, username, canAdminister, hasProvisionedKey, errorMessage, errorCode, blockedEvents, blockedEventCodes,
+    legalDocuments, legalStale, refreshLegalDocuments, acceptLegalDocuments,
     hasRemainingWork, lastCycleAt, busy, authenticated, projects, canRunCycle,
     catalogAuthority,inspectCatalog,beginCatalog,decideCatalog,
     coverAuthority,inspectCover,beginCover,coverPreview,syncSavedCover,

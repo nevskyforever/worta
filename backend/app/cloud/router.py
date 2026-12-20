@@ -90,7 +90,7 @@ def _legal_response(documents, missing) -> LegalDocumentStatusResponse:
             content=item.content,
             mandatory=item.mandatory,
             requires_explicit_acceptance=item.requires_explicit_acceptance,
-            accepted=(item.document_id, item.revision, item.content_checksum, item.language) not in missing_keys,
+            accepted=item.mandatory and (item.document_id, item.revision, item.content_checksum, item.language) not in missing_keys,
         ) for item in documents],
         missing_required_document_ids=[item.document_id for item in missing],
     )
@@ -181,12 +181,23 @@ def register(payload: RegistrationRequest, background: BackgroundTasks, request:
     request.app.state.signup_throttle.check(request)
     config = request.app.state.runtime_config
     try:
-        result = _registration_service(request).register(
+        registration = _registration_service(request)
+        if registration.public_policy(session).mode == 'closed':
+            raise HTTPException(403, detail={'code': 'registration_closed', 'message': 'Registration is closed.'})
+        # Verify before creating even a pending account. This anonymous request
+        # cannot bind a mailbox owner. Only their authenticated confirmation
+        # (or the invitation transaction) can create permanent evidence.
+        if not payload.documents:
+            raise HTTPException(422, detail={'code': 'legal_confirmation_required'})
+        _legal_registry(request).verify(_confirmations(payload), payload.language)
+        result = registration.register(
             session, username=payload.username, email=payload.email, password=payload.password,
             email_delivery_available=config.environment != 'production' or config.email_delivery_configured,
         )
     except ValueError:
         raise HTTPException(status_code=422, detail={'code': 'invalid_password', 'message': 'Invalid password.'}) from None
+    except LegalDocumentError as error:
+        raise HTTPException(error.status_code, detail={'code': error.code}) from None
     except RegistrationUnavailableError:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail={
             'code': 'registration_unavailable', 'message': 'Registration is temporarily unavailable.',
@@ -348,6 +359,18 @@ def account_me(current: AuthenticatedUser = Depends(get_current_user)) -> Accoun
     user = current.user
     return AccountResponse(can_administer=user.role == 'admin', id=user.id, username=user.username, email=user.email,
         email_verified=user.email_verified, role='admin' if current.session.admin_mode else 'user', status=user.status, created_at=user.created_at)
+
+
+@router.get('/legal/documents/public', response_model=LegalDocumentStatusResponse)
+def public_legal_documents(request: Request, response: Response,
+        language: str = Query('ru', pattern='^(ru|en|es|de|fr|pt_BR)$')) -> LegalDocumentStatusResponse:
+    """The same approved texts as the protected gate, without tokens or identity."""
+    current = _legal_registry(request).current(language)
+    required = tuple(doc for doc in current if doc.mandatory)
+    if not required:
+        raise HTTPException(503, detail={'code': 'legal_documents_unavailable'})
+    response.headers['Cache-Control'] = 'no-store'
+    return _legal_response(current, required)
 
 
 @router.get('/legal/documents/status', response_model=LegalDocumentStatusResponse)

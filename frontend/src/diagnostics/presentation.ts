@@ -35,6 +35,7 @@ progressReaders: ['Устройство нужно обновить', 'Одно 
   deletion: ['Удаление требует проверки', 'Дочерние данные сохранены. Удаление этапа и исключение из порядка пока недоступны.', 'Сохраните данные и дождитесь поддержки безопасного удаления.'],
   locked: ['Введите пароль шифрования', 'Он нужен для доступа к зашифрованным данным на этом устройстве.', 'Разблокировать'],
   loggedOut: ['Войдите в аккаунт', 'После входа можно настроить облачную синхронизацию.', 'Войти'],
+  legal: ['Подтвердите каждый обязательный документ.', 'После входа можно настроить облачную синхронизацию.', ''],
   encryption: ['Настройте защиту данных', 'Создайте пароль шифрования и сохраните ключ восстановления.', 'Настроить шифрование'],
   ready: ['Готово к синхронизации', 'Можно подключить проект или продолжить обмен изменениями.', 'Синхронизировать'],
   syncing: ['Синхронизация выполняется', 'Приложение отправляет и получает изменения.', ''],
@@ -47,7 +48,7 @@ progressReaders: ['Устройство нужно обновить', 'Одно 
   unknown: ['Не удалось завершить действие', 'Возникла ошибка. Данные не следует удалять; журнал поможет выяснить причину.', 'Повторите действие или отправьте журнал для проверки.'],
 } as const
 type Message = keyof typeof messages
-const session = { unavailable: 'unavailable', logged_out: 'loggedOut', provisioning: 'encryption', key_locked: 'locked', ready: 'ready', syncing: 'syncing', completed: 'complete', retryable_error: 'unknown', blocked: 'blocked', remaining_work: 'remaining' } satisfies Record<CloudSessionStatus, Message>
+const session = { unavailable: 'unavailable', logged_out: 'loggedOut', legal_required: 'legal', provisioning: 'encryption', key_locked: 'locked', ready: 'ready', syncing: 'syncing', completed: 'complete', retryable_error: 'unknown', blocked: 'blocked', remaining_work: 'remaining' } satisfies Record<CloudSessionStatus, Message>
 const project = { local_only: 'local', unsupported: 'format', import_available: 'ready', registering: 'pending', preparing_initial_notes: 'pending', uploading_initial_notes: 'pending', completing_registration: 'pending', pulling_remote_notes: 'waiting', remaining_work: 'remaining', initial_sync_completed: 'complete', paused: 'paused', blocked: 'blocked' } satisfies Record<CloudProjectUiStatus, Message>
 const metadata = { local_legacy_only: 'local', local_candidate_ready: 'local', local_matches_authenticated: 'active', local_differs_from_authenticated: 'different', genesis_conflict: 'conflict', metadata_conflict: 'conflict', resolution_pending: 'pending', active: 'active', blocked: 'blocked' } satisfies Record<MetadataAuthorityView['state'], Message>
 const structure = { structural_local: 'local', candidate_captured: 'pending', publication_pending: 'pending', published_self_echo_pending: 'pending', active: 'active', conflict: 'conflict', blocked: 'blocked' } satisfies Record<StructuralView['state'], Message>

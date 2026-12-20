@@ -89,8 +89,18 @@ class PasswordResetRequest(BaseModel):
     email: str = Field(min_length=1, max_length=320)
 
 
+class LegalDocumentConfirmation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    document_id: str = Field(min_length=1, max_length=128)
+    revision: str = Field(min_length=1, max_length=64)
+    content_checksum: str = Field(pattern=r'^[0-9a-f]{64}$')
+    language: Literal['ru', 'en', 'es', 'de', 'fr', 'pt_BR']
+
+
 class RegistrationRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    language: Literal['ru', 'en', 'es', 'de', 'fr', 'pt_BR'] = 'ru'
+    documents: list[LegalDocumentConfirmation] = Field(default_factory=list, max_length=8)
 
     username: str = Field(min_length=1, max_length=128)
     email: str = Field(min_length=1, max_length=320)
@@ -146,14 +156,6 @@ class AdminInvitationResponse(BaseModel):
     status: Literal['pending', 'accepted', 'revoked', 'expired']
     created_at: datetime
     expires_at: datetime
-
-
-class LegalDocumentConfirmation(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    document_id: str = Field(min_length=1, max_length=128)
-    revision: str = Field(min_length=1, max_length=64)
-    content_checksum: str = Field(pattern=r'^[0-9a-f]{64}$')
-    language: Literal['ru', 'en', 'es', 'de', 'fr', 'pt_BR']
 
 
 class LegalDocumentResponse(BaseModel):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -10,9 +11,12 @@ from backend.app.cloud.legal_documents import (BETA_WARNING_RU,
                                                LegalAcceptanceService,
                                                LegalDocumentError,
                                                LegalDocumentRegistry,
-                                               LegalDocumentVersion)
+                                               LegalDocumentVersion,
+                                               REVIEW_DOCUMENTS,
+                                               configured_registry, review_digest)
 from backend.app.cloud.models import AdminInvitation, User, UserDocumentAcceptance
 from test_cloud_auth import cloud_client, create_user, login, migrated_database
+from test_cloud_registration import _registration_documents, _set_policy, _token
 from test_cloud_invitations import _accept_payload, _admin, _issued_token
 
 
@@ -262,3 +266,82 @@ def test_unapproved_mandatory_registry_fails_closed(cloud_client):
         assert invitation is not None
         assert session.scalar(select(func.count()).select_from(UserDocumentAcceptance).where(
             UserDocumentAcceptance.user_id == invitation.user_id)) == 0
+
+
+def test_release_is_pinned_and_drafts_are_never_returned():
+    assert not any(doc.approved for doc in REVIEW_DOCUMENTS)
+    assert not LegalDocumentRegistry(REVIEW_DOCUMENTS).current('ru')
+    assert [doc.document_type for doc in configured_registry(None).current('ru')] == ['beta_terms']
+    with pytest.raises(ValueError):
+        configured_registry('0' * 64)
+    assert len(configured_registry(review_digest()).current('en')) == 5
+
+
+def test_public_registration_checks_exact_version_before_creating_a_pending_account(cloud_client):
+    client, engine = cloud_client
+    client.app.state.legal_document_registry = configured_registry(review_digest())
+    public = client.get('/api/v1/legal/documents/public?language=de')
+    assert public.status_code == 200 and public.headers['cache-control'] == 'no-store'
+    docs = public.json()['documents']
+    assert len(docs) == 5 and all(not doc['accepted'] and doc['language'] == 'ru' for doc in docs)
+    confirmations = _registration_documents(client)
+    assert {doc['document_id'] for doc in confirmations} == {
+        'wotra.user_agreement', 'wotra.beta_terms', 'wotra.personal_data_consent',
+    }
+    path = '/api/v1/auth/register'
+    payload = dict(username='NewTester', email='newtester@example.com', password='a valid private passphrase')
+    assert client.post(path, json=dict(payload, documents=confirmations)).status_code == 403
+    _set_policy(engine, mode='open')
+    assert client.post(path, json=payload).status_code == 422
+    assert client.post(path, json=dict(payload, documents=confirmations[:-1])).status_code == 409
+    assert client.post(path, json=dict(payload, documents=confirmations + confirmations[:1])).status_code == 422
+    for doc in docs:
+        if not doc['mandatory']:
+            extra = {key: doc[key] for key in confirmations[0]}
+            assert client.post(path, json=dict(payload, documents=confirmations + [extra])).status_code == 409
+    with Session(engine) as session:
+        assert not session.scalar(select(func.count()).select_from(User))
+    assert not client.app.state.email_sender.messages
+    assert client.post(path, json=dict(payload, documents=confirmations)).status_code == 202
+    assert client.post('/api/v1/auth/email/verify', json={
+        'token': _token(client.app.state.email_sender),
+    }).status_code == 200
+    with Session(engine) as session:
+        assert not session.scalar(select(func.count()).select_from(UserDocumentAcceptance))
+    headers = _headers(client, payload['username'], payload['password'])
+    assert client.get('/api/v1/account/crypto', headers=headers).status_code == 451
+    for _ in range(2):
+        response = client.post('/api/v1/legal/documents/accept', headers=headers, json={
+            'language': 'en', 'documents': confirmations,
+        })
+        assert response.status_code == 200
+        assert all(doc['accepted'] == doc['mandatory'] for doc in response.json()['documents'])
+    assert client.get('/api/v1/account/crypto', headers=headers).status_code == 200
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(UserDocumentAcceptance)) == 3
+
+
+def test_release_requires_fresh_consent_for_old_users_and_binds_an_invitation_atomically(cloud_client):
+    client, engine = cloud_client
+    create_user(engine, username='LegacyTester', email='oldtester@example.com')
+    headers = _headers(client, 'LegacyTester')
+    assert client.get('/api/v1/account/crypto', headers=headers).status_code == 200
+    client.app.state.legal_document_registry = configured_registry(review_digest())
+    assert client.get('/api/v1/account/crypto', headers=headers).status_code == 451
+    assert client.post('/api/v1/admin/invitations', headers=_admin(client, engine), json={
+        'username': 'NewInvite', 'email': 'newinvite@example.com',
+    }).status_code == 201
+    token = _issued_token(client)
+    payload = _accept_payload(client, token)
+    assert len(payload['documents']) == 3
+    path = '/api/v1/auth/invitations/accept'
+    stale = [*payload['documents'][:-1], dict(payload['documents'][-1], revision='previous')]
+    assert client.post(path, json=dict(payload, documents=stale)).status_code == 409
+    assert client.post(path, json=payload).status_code == 200
+    assert client.post(path, json=payload).status_code == 400
+    with Session(engine) as session:
+        user = session.scalar(select(User).where(User.username_normalized == 'newinvite'))
+        rows = session.scalars(select(UserDocumentAcceptance).where(
+            UserDocumentAcceptance.user_id == user.id)).all()
+        assert len(rows) == 3 and all(row.acceptance_method == 'invitation' for row in rows)
+        assert {row.content_checksum for row in rows} == {doc['content_checksum'] for doc in payload['documents']}

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { IonIcon } from '@ionic/vue'
 import { closeOutline, eyeOutline, mailOutline, sendOutline, timeOutline } from 'ionicons/icons'
+import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
 import { adminApi, type AdminAccess, type AdminInvitation, type AdminLevel } from '@/api/admin'
 import { useAdminText } from './copy'
 import AdminRoleSelect from './AdminRoleSelect.vue'
@@ -113,6 +114,7 @@ onMounted(refresh)
       <section class="w-surface ua-pad">
         <h2>{{ t('newInvite') }}</h2>
         <p class="ua-sub">{{ t('inviteHelp') }}</p>
+        <p class="ua-sub">{{ t('invitePrivacy') }} <PublicLegalLink /></p>
         <form id="ua-send" @submit.prevent="send">
           <fieldset :disabled="busy || confirmAdmin">
             <label class="ua-field"
