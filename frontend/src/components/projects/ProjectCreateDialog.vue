@@ -45,6 +45,7 @@ const validationErrors = ref<string[]>([])
 const errorSummary = ref<HTMLElement | null>(null)
 const sourceUnit = ref<UnitCode>('symbols')
 const planningUpdateInProgress = ref(false)
+const preparingCover = ref(false)
 const minimumDeadline = computed(() => props.planningDate ?? todayIsoDate())
 const calculationDate = computed(() => parsePlanningDate(props.planningDate))
 
@@ -156,6 +157,7 @@ function toggleNoDeadline(): void {
 }
 
 async function submit(): Promise<void> {
+  if (preparingCover.value || props.submitting) return
   const errors: string[] = []
   const name = form.name.trim()
   const goal = numberFrom(form.goal)
@@ -276,7 +278,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
           />
         </label>
 
-        <ProjectCoverEditor v-model="form.coverImage" :disabled="submitting" />
+        <ProjectCoverEditor v-if="open" v-model="form.coverImage" :disabled="submitting" @preparing="preparingCover = $event" />
 
         <label class="form-field" for="project-unit">
           <span>{{ t('Единица прогресса') }}</span>
@@ -398,7 +400,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
           >
             {{ t('Отмена') }}
           </button>
-          <button class="nf-button" type="submit" :disabled="submitting">
+          <button class="nf-button" type="submit" :disabled="submitting || preparingCover">
             <IonSpinner v-if="submitting" name="crescent" aria-hidden="true" />
             <span>{{ submitting ? t('Создаём…') : t('Создать проект') }}</span>
           </button>

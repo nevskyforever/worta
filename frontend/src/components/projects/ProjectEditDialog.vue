@@ -82,6 +82,7 @@ const canRecalculatePlan = computed(() => {
 })
 
 const coverEdited = ref(false)
+const preparingCover = ref(false)
 
 function fill(): void {
   const project = props.project
@@ -213,7 +214,7 @@ function toggleNoDeadline(): void {
 }
 
 async function submit(): Promise<void> {
-  if (props.submitting || paused.value || sync?.busy()) return
+  if (props.submitting || preparingCover.value || paused.value || sync?.busy()) return
   const errors: string[] = []
   const name = form.name.trim()
   const goal = numberFrom(form.goal)
@@ -368,7 +369,10 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <input id="edit-project-name" v-model="form.name" maxlength="300" autocomplete="off" />
         </label>
         <ProjectCoverEditor
+          v-if="open"
+          :key="project.id"
           v-model="form.coverImage"
+          @preparing="preparingCover = $event"
           @update:model-value="coverEdited = true"
           workspace-wide
           :disabled="submitting"
@@ -486,7 +490,7 @@ watch(() => form.recalculatePlan, updateDeadline, { flush: 'sync' })
           <button class="nf-button nf-button--secondary" type="button" :disabled="submitting" @click="requestClose">
             {{ t('Отмена') }}
           </button>
-          <button class="nf-button" type="submit" form="project-edit-form" :disabled="submitting || paused || sync?.busy()">
+          <button class="nf-button" type="submit" form="project-edit-form" :disabled="submitting || preparingCover || paused || sync?.busy()">
             <IonSpinner v-if="submitting" name="crescent" aria-hidden="true" />
             {{ submitting ? t('Сохраняем…') : t('Сохранить') }}
           </button>

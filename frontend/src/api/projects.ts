@@ -73,6 +73,7 @@ function desktopStageCreate(payload: StageCreate): Record<string, unknown> {
 function desktopEntityPatch(payload: EntityUpdate): Record<string, unknown> {
   return {
     ...((payload as ProjectUpdate).folder_id !== undefined ? { folderId: (payload as ProjectUpdate).folder_id } : {}),
+    ...((payload as ProjectUpdate).cover_image !== undefined ? { coverImage: (payload as ProjectUpdate).cover_image } : {}),
     ...(payload.name !== undefined ? { name: payload.name } : {}),
     ...(payload.goal !== undefined ? { goal: payload.goal } : {}),
     ...(payload.infinite !== undefined ? { infinite: payload.infinite } : {}),

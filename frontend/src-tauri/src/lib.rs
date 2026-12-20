@@ -4808,8 +4808,8 @@ struct EntityUpdateCommand {
     confirm_daily_goal_increase: bool,
 }
 
-// Preserve absent vs explicit null for the catalog remove-membership writer.
-fn deserialize_folder_patch<'de, D: serde::Deserializer<'de>>(
+// Both cover removal and removing a project from a folder require explicit null.
+fn deserialize_nullable_string_patch<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(d).map(Some)
@@ -4830,8 +4830,9 @@ struct ProjectUpdateCommand {
     work_method: Option<String>,
     stages_enabled: Option<bool>,
     combine_stage_mindmaps: Option<bool>,
-    cover_image: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_folder_patch")]
+    #[serde(default, deserialize_with = "deserialize_nullable_string_patch")]
+    cover_image: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_nullable_string_patch")]
     folder_id: Option<Option<String>>,
 }
 
@@ -6682,6 +6683,40 @@ mod tests {
         };
         assert_eq!(read("language"), json!("de").to_string());
         assert_eq!(read("background_synch"), "false");
+    }
+
+    #[test]
+    fn project_cover_patch_survives_reopen_replacement_and_removal() {
+        use serde_json::json;
+        let root = lifecycle_database_root("cover-patch");
+        fs::create_dir(&root).unwrap();
+        super::with_test_sqlite_root(&root, || {
+            let db = super::open_projects_database().unwrap();
+            super::initialize_fresh_desktop_database(&db, &root).unwrap();
+            drop(db);
+            let first = "data:image/jpeg;base64,/9j/2Q==";
+            let next = "data:image/jpeg;base64,/9j/4AAEAAH/2Q==";
+            let command = serde_json::from_value(json!({
+                "name":"Cover", "goal":1000, "coverImage":first
+            }))
+            .unwrap();
+            let project = super::create_project(command).unwrap();
+            let id = project["id"].as_str().unwrap();
+            assert_eq!(project["cover_image"], first);
+            for (patch, expected) in [
+                (json!({"name":"Draft"}), json!(first)),
+                (json!({"coverImage":next}), json!(next)),
+                (json!({"coverImage":null}), json!(null)),
+            ] {
+                let update = serde_json::from_value(patch).unwrap();
+                super::update_project(id.into(), update).unwrap();
+                let mut db = super::open_projects_database().unwrap();
+                let saved = super::project_payload(&mut db, id).unwrap();
+                assert_eq!(saved["cover_image"], expected);
+                assert_eq!(saved["name"], "Draft");
+            }
+        });
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
