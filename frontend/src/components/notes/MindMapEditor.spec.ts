@@ -1,8 +1,21 @@
 import {mount,flushPromises} from '@vue/test-utils'
 import {createPinia} from 'pinia'
-import {describe,it,expect,vi} from 'vitest'
+import {beforeEach,describe,it,expect,vi} from 'vitest'
 import MindMapEditor from './MindMapEditor.vue'
 import {mindMapFixture} from '@/test/noteFixtures'
+import type { MapViewport } from '@/search/mapViewport'
+import type { JsonObject, MindMapResponse } from '@/types/notes'
+
+const positions = vi.hoisted(() => ({
+  loadMapViewport: vi.fn<(map: MindMapResponse, signal: AbortSignal) => Promise<MapViewport | null>>(),
+  saveMapViewport: vi.fn<(map: MindMapResponse, view: MapViewport, previous: MindMapResponse) => Promise<void>>(),
+}))
+vi.mock('@/cloud/workPositions', () => ({ useMapViewport: () => positions }))
+beforeEach(() => {
+  positions.loadMapViewport.mockReset().mockResolvedValue(null)
+  positions.saveMapViewport.mockReset().mockResolvedValue(undefined)
+})
+
 describe('editor lifetime map CAS',()=>{
  it('keeps the originally rendered heads across a background refresh and advances them only after save',async()=>{
   vi.useFakeTimers()
@@ -37,8 +50,8 @@ it('persists undo during a delayed cloud save and leaves the next edit focused',
   })
   try {
     const frame = wrapper.find('iframe')
-    let events = [{ type: 'ready', payload: '' }]
-    const getDataString = vi.fn((_finishEditing = true): string | null => JSON.stringify(initial))
+    const events = [{ type: 'ready', payload: '' }]
+    const getDataString = vi.fn<() => string | null>(() => JSON.stringify(initial))
     const takeEvents = () => JSON.stringify(events.splice(0))
     Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
       nfprogressMindMap: { initialize: vi.fn(), getDataString, takeEvents },
@@ -65,6 +78,140 @@ it('persists undo during a delayed cloud save and leaves the next edit focused',
     wrapper.unmount()
     vi.useRealTimers()
   }
+})
+
+it.each([true, false])('waits for the Desktop map write before opening a search result (existing map %s)', async existing => {
+  const map = mindMapFixture(existing ? {} : { data: null })
+  const changed = { nodeData: { id: 'root-id', topic: 'Draft', children: [] } }
+  const payload = JSON.stringify(changed)
+  const persist = vi.fn(async () => ({ ...map, data: { ...changed, normalized: true } })).mockRejectedValueOnce(new Error('save'))
+  const wrapper = mount(MindMapEditor, {
+    props: { map, persist, importXMind: vi.fn(), focusNodeId: 'root-id' },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  try {
+    const frame = wrapper.find('iframe')
+    const events = [{ type: 'ready', payload: '' }]
+    let rendered = JSON.stringify({ ...map.data, defaults: true })
+    const bridge = {
+      initialize: vi.fn(), getDataString: () => rendered,
+      takeEvents: () => JSON.stringify(events.splice(0)),
+      saveNow: () => events.push({ type: 'save', payload: rendered }),
+      focusNode: vi.fn(),
+    }
+    let afterCenter!: () => void
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+      nfprogressMindMap: bridge, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      requestAnimationFrame: (cb: () => void) => { afterCenter = cb },
+    } })
+    await frame.trigger('load')
+    expect(bridge.focusNode).not.toHaveBeenCalled()
+    expect(positions.loadMapViewport).not.toHaveBeenCalled()
+    afterCenter()
+    expect(bridge.focusNode).toHaveBeenCalledWith('root-id')
+    expect(await wrapper.vm.saveBeforeSwitch()).toBe(true)
+    expect(persist).not.toHaveBeenCalled()
+    rendered = payload
+    expect(await wrapper.vm.saveBeforeSwitch()).toBe(false)
+    expect(await wrapper.vm.saveBeforeSwitch()).toBe(true)
+    expect(await wrapper.vm.saveBeforeSwitch()).toBe(true)
+  } finally { wrapper.unmount() }
+  expect(persist).toHaveBeenCalledTimes(2)
+})
+
+it.each([true, false])('pairs the saved position with its confirmed map revision (cloud %s)', async cloud => {
+  const map = mindMapFixture({ expected_heads: { heads: ['initial'] } })
+  const first = { x: 12, y: -7, scale: 1, nodeId: 'root-id', branchId: null }
+  const second = { ...first, x: -40, scale: 0.5 }
+  const data = (topic: string) => ({ nodeData: { id: 'root-id', topic, children: [] } })
+  const revision = (data: JsonObject, id: string) => ({
+    ...map, data: cloud ? data : { ...data, normalized: true }, expected_heads: { heads: [id] },
+  })
+  let release!: () => void
+  const ack = new Promise<void>(resolve => { release = resolve })
+  const persist = vi.fn(async (data: JsonObject) => revision(data, 'next'))
+    .mockImplementationOnce(async data => { await ack; return revision(data, 'first') })
+  positions.loadMapViewport.mockResolvedValue(first)
+  positions.saveMapViewport.mockRejectedValueOnce(new Error('unavailable'))
+  const wrapper = mount(MindMapEditor, {
+    props: { map, cloud, persist, importXMind: vi.fn() },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  try {
+    const frame = wrapper.find('iframe')
+    let payload = JSON.stringify(map.data), viewport = first
+    const events: unknown[] = [{ type: 'ready' }]
+    const bridge = {
+      initialize: vi.fn(), restoreViewport: vi.fn(), getDataString: () => payload,
+      takeEvents: () => JSON.stringify(events.splice(0)),
+      saveNow: () => events.push({ type: 'save', payload, viewport }),
+    }
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+      nfprogressMindMap: bridge, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } })
+    await frame.trigger('load')
+    await flushPromises()
+    expect(bridge.initialize).toHaveBeenCalledWith(expect.objectContaining({ trackViewport: true }))
+    expect(bridge.restoreViewport).toHaveBeenCalledWith(first)
+    wrapper.vm.saveNow()
+    expect(persist).not.toHaveBeenCalled()
+    payload = JSON.stringify(data('First'))
+    wrapper.vm.saveNow()
+    await wrapper.setProps({ map: revision(data('Elsewhere'), 'background') })
+    payload = JSON.stringify(data('Next'))
+    viewport = second
+    wrapper.vm.saveNow()
+    expect(positions.saveMapViewport).not.toHaveBeenCalled()
+    release()
+    await flushPromises()
+    const saved = revision(data('First'), 'first')
+    expect(positions.saveMapViewport.mock.calls).toEqual([
+      [saved, first, map], [revision(data('Next'), 'next'), second, saved],
+    ])
+    expect(wrapper.find('.mindmap-editor__error').exists()).toBe(false)
+    viewport = first
+    wrapper.vm.saveNow()
+    await flushPromises()
+    expect(persist).toHaveBeenCalledTimes(2)
+    payload = JSON.stringify(data('Rejected'))
+    persist.mockRejectedValueOnce(new Error('rejected'))
+    wrapper.vm.saveNow()
+    await flushPromises()
+    expect(positions.saveMapViewport).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.mindmap-editor__error').exists()).toBe(true)
+  } finally { wrapper.unmount() }
+})
+
+it.each(['search', 'close'])('ignores a late position response after %s', async action => {
+  const map = mindMapFixture()
+  let release!: (view: MapViewport) => void
+  positions.loadMapViewport.mockImplementation(() => new Promise(resolve => { release = resolve }))
+  const persist = vi.fn()
+  const wrapper = mount(MindMapEditor, {
+    props: { map, persist, importXMind: vi.fn() },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  const frame = wrapper.find('iframe')
+  const bridge = {
+    initialize: vi.fn(), focusNode: vi.fn(), restoreViewport: vi.fn(),
+    getDataString: () => JSON.stringify({ ...map.data, defaults: true }),
+    takeEvents: () => '[{"type":"ready"}]',
+  }
+  Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+    nfprogressMindMap: bridge, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  } })
+  await frame.trigger('load')
+  const [, signal] = positions.loadMapViewport.mock.calls[0]!
+  if (action === 'search') {
+    await wrapper.setProps({ focusNodeId: 'root-id' })
+    expect(bridge.focusNode).toHaveBeenCalledWith('root-id')
+  } else wrapper.unmount()
+  expect(signal.aborted).toBe(true)
+  release({ x: 5, y: 10, scale: 1, nodeId: null, branchId: null })
+  await flushPromises()
+  expect(bridge.restoreViewport).not.toHaveBeenCalled()
+  if (action === 'search') wrapper.unmount()
+  expect(persist).not.toHaveBeenCalled()
 })
 
 it('keeps a rejected autosave visible when the tab switch flushed the same edit', async () => {

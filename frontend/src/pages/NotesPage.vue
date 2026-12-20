@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { IonContent, IonIcon, IonPage, onIonViewWillLeave } from '@ionic/vue'
 import {
@@ -14,8 +14,11 @@ import {
 import MindMapEditor from '@/components/notes/MindMapEditor.vue'
 import NoteCard from '@/components/notes/NoteCard.vue'
 import NoteEditorDialog from '@/components/notes/NoteEditorDialog.vue'
+import { focusNoteMatch } from '@/components/notes/noteSearch'
 import StatePanel from '@/components/ui/StatePanel.vue'
 import { useProjectNotes } from '@/composables/useProjectNotes'
+import { textMatchRange } from '@/search/documentMatch'
+import { searchResourceKey } from '@/search/navigation'
 import { useLocaleStore } from '@/stores/locale'
 import type { ProjectNote, ProjectNotePatch } from '@/types/notes'
 
@@ -62,9 +65,13 @@ const activeView = ref<WorkspaceView>(restoredView())
 const search = ref('')
 const showArchived = ref(false)
 const editingNote = ref<ProjectNote | null>(null)
+const editingMatch = ref<string>()
 const editorClosing = ref(false)
 const pendingFocusNode = ref<string | null>(null)
 const mindMapEditor = ref<InstanceType<typeof MindMapEditor> | null>(null)
+const searchResource = inject(searchResourceKey, null)
+const notesGrid = ref<HTMLElement | null>(null)
+const focusedNote = ref<string | null>(null)
 
 const visibleNotes = computed(() => {
   const query = search.value.trim().toLocaleLowerCase(locale.localeTag)
@@ -127,14 +134,16 @@ async function saveNote(noteId: string, patch: ProjectNotePatch): Promise<void> 
   closeEditor()
 }
 
-function openEditor(note: ProjectNote): void {
+function openEditor(note: ProjectNote, matchedText?: string): void {
   if (editorClosing.value) return
+  editingMatch.value = matchedText
   editingNote.value = note
 }
 
 function closeEditor(): void {
   if (editingNote.value === null) return
   editingNote.value = null
+  editingMatch.value = undefined
   editorClosing.value = true
 }
 
@@ -187,13 +196,14 @@ async function openOnMap(note: ProjectNote): Promise<void> {
 
 async function savePendingMap(): Promise<boolean> {
   const editor = mindMapEditor.value
-  return !props.cloud || !editor || (await editor.saveBeforeSwitch() && editor === mindMapEditor.value)
+  return !editor || (await editor.saveBeforeSwitch() && editor === mindMapEditor.value)
 }
 defineExpose({ savePendingMap })
 
 async function showNotes(): Promise<void> {
   if (props.cloud && !await savePendingMap()) return
   activeView.value = 'notes'
+  pendingFocusNode.value = null
 }
 
 async function selectStage(event: Event): Promise<void> {
@@ -235,10 +245,52 @@ watch(
   [projectId, stageId],
   () => {
     closeEditor()
+    focusedNote.value = null
     void workspace.load()
   },
   { immediate: true },
 )
+if (searchResource) {
+  // Web already runs savePendingMap in the workspace navigation guard.
+  if (!props.cloud) {
+    searchResource.beforeOpen = savePendingMap
+    onBeforeUnmount(() => {
+      if (searchResource.beforeOpen === savePendingMap) delete searchResource.beforeOpen
+    })
+  }
+  watch([searchResource.focus, workspace.loading, editorClosing], async ([target, loading, closing]) => {
+    if (!target || !['note', 'map'].includes(target.kind) || loading || closing || target.projectId !== projectId.value
+      || (target.stageId ?? null) !== stageId.value || workspace.error.value) return
+    searchResource.focus.value = null
+    activeView.value = target.kind === 'map' ? 'mindmap' : 'notes'
+    if (target.kind === 'map') {
+      if (target.nodeId && pendingFocusNode.value === target.nodeId) mindMapEditor.value?.focusNode(target.nodeId)
+      pendingFocusNode.value = target.nodeId ?? null
+      return
+    }
+    pendingFocusNode.value = null
+    const note = workspace.notes.value.find(item => item.id === target.noteId)
+    if (!note) return
+    search.value = ''
+    if (note.archived) showArchived.value = true
+    // Linked map notes display their checklist on the card only.
+    const cardOnly = note.source_type === 'mindmap' && note.checklist.length && target.matchedText
+      && !textMatchRange(note.content, target.matchedText)
+    if (!cardOnly && !note.read_only && !workspace.readOnly.value && !workspace.mutating.value) {
+      openEditor(note, target.matchedText)
+      return
+    }
+    focusedNote.value = note.id
+    await nextTick()
+    window.requestAnimationFrame(() => {
+      if (focusedNote.value !== note.id) return
+      const card = notesGrid.value?.querySelector<HTMLElement>('.search-focus')
+      card?.focus()
+      card?.scrollIntoView?.({ block: 'center' })
+      if (card && target.matchedText) void focusNoteMatch(card, target.matchedText)
+    })
+  }, { immediate: true })
+}
 watch(activeView, (view) => {
   const hub = resourceHub()
   if (!hub) return
@@ -367,10 +419,14 @@ onBeforeUnmount(workspace.invalidate)
             {{ t('Заметки завершённого проекта доступны только для просмотра.') }}
           </p>
 
-          <div v-if="visibleNotes.length" class="notes-grid">
+          <div v-if="visibleNotes.length" ref="notesGrid" class="notes-grid">
             <NoteCard
               v-for="note in visibleNotes"
               :key="note.id"
+              :class="{ 'search-focus': focusedNote === note.id }"
+              :expanded="focusedNote === note.id"
+              :tabindex="focusedNote === note.id ? -1 : undefined"
+              @blur="focusedNote = null"
               :note="note"
               :disabled="workspace.mutating.value || editorClosing"
               :can-move-up="canMove(note, -1)"
@@ -424,6 +480,7 @@ onBeforeUnmount(workspace.invalidate)
     <NoteEditorDialog
       :open="editingNote !== null"
       :note="editingNote"
+      :matched-text="editingMatch"
       :submitting="workspace.mutating.value"
       :api-error="workspace.error.value"
       @close="closeEditor"
@@ -434,6 +491,17 @@ onBeforeUnmount(workspace.invalidate)
 </template>
 
 <style scoped>
+.search-focus {
+  outline: 2px solid var(--nf-color-focus);
+  outline-offset: 2px;
+}
+.search-focus :deep(.note-card__preview) {
+  display: block;
+  white-space: pre-wrap;
+}
+.search-focus :deep(.note-card__checklist li) {
+  overflow-wrap: anywhere;
+}
 div.notes-content:has(.notes-workspace--map) { height: 100dvh; }
 .notes-content {
   --background: var(--nf-color-canvas);

@@ -229,6 +229,85 @@ it('provides verified covers on direct game entry and drops an outdated cover wh
   } finally { wrapper.unmount() }
 })
 
+it('can retry a failed Web catalog read from search without resetting the workspace', async () => {
+  const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
+  fixture.status = 'unlocked'
+  fixture.cloudFailure = true
+  const session = Object.assign(new BrowserCloudAccountSession(), {
+    cloudSyncMode: async () => 3,
+    projectPauses: async () => [],
+    readCloudProject: async (projectId: string) => ({
+      projectId, cursor: 1, kind: 'metadata_only', metadata: { name: 'Проект' },
+    }),
+  })
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'texts' },
+    global: { plugins: [createPinia()], stubs: { RouterLink: true } },
+  })
+  try {
+    await flushPromises()
+    const signal = new AbortController().signal
+    await expect(wrapper.vm.loadSearch(signal)).rejects.toThrow('unavailable')
+    fixture.cloudFailure = false
+    const previous = new AbortController()
+    const retry = wrapper.vm.loadSearch(previous.signal, true)
+    // The parent cancels the previous search when the catalog starts loading.
+    expect(wrapper.vm.selectionLoading).toBe(true)
+    previous.abort()
+    await expect(retry).rejects.toMatchObject({ name: 'AbortError' })
+    await flushPromises()
+    await expect(wrapper.vm.loadSearch(signal)).resolves.toMatchObject({ entries: [{ kind: 'project', title: 'Проект' }] })
+  } finally { wrapper.unmount() }
+})
+
+it('searches newly confirmed native materials in the open reader and clears access on catalog replacement and lock', async () => {
+  const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
+  fixture.status = 'unlocked'
+  const id = 'server-project-1'
+  const session = Object.assign(new BrowserCloudAccountSession(), {
+    cloudSyncMode: async () => 3,
+    projectPauses: async () => [],
+    onRevoked: () => () => {},
+    readEmptyCatalog: async () => ({
+      projectId: null, catalog: { heads: new Map(), projects: {} }, cursor: 0, catalogEpoch: 1, linearAccount: true,
+    }),
+    readCloudProject: vi.fn().mockResolvedValue({
+      projectId: id, cursor: 1, kind: 'metadata_only', metadata: { name: 'Книга', work_method: 'app' },
+    }),
+    readRecoveryProject: vi.fn().mockResolvedValue({
+      cursor: 2, project: { id, name: 'Книга', payload: { work_method: 'app' }, unit: 'symbols', status: 'активен' },
+      stages: [], maps: [], notes: [], progress: [], games: [],
+      documents: [{ id: 'draft', project_id: id, stage_id: null, title: 'Глава',
+        content_json: { type: 'doc', content: [{ type: 'text', text: 'Рассвет' }] } }],
+    }),
+  })
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'texts' },
+    global: { plugins: [createPinia()], stubs: { RouterLink: true } },
+  })
+  try {
+    await flushPromises()
+    const search = () => wrapper.vm.loadSearch(new AbortController().signal)
+    await expect(search()).resolves.toMatchObject({ entries: [{ kind: 'project', title: 'Книга' }] })
+    await wrapper.vm.restoreSection({ id, stage: undefined, document: undefined }, false)
+    await flushPromises()
+    await expect(search()).resolves.toMatchObject({ entries: [
+      { kind: 'project', title: 'Книга' }, { kind: 'document', documentId: 'draft', body: 'Рассвет' },
+    ] })
+    expect(session.readRecoveryProject).toHaveBeenCalledOnce()
+
+    const previous = expect(search()).rejects.toMatchObject({ name: 'AbortError' })
+    fixture.cloudResponse = { cloud_project_ids: [], cloud_project_count: 0, max_cloud_projects: 8 }
+    await wrapper.vm.loadCloudCatalog()
+    await previous
+    await flushPromises()
+    await expect(search()).resolves.toEqual({ entries: [] })
+    await wrapper.vm.lock()
+    await expect(search()).rejects.toThrow('unavailable')
+    expect(wrapper.vm.accountProjects).toBeNull()
+  } finally { wrapper.unmount() }
+})
+
 it.each([
   [401, 'invalid_credentials', 'Неверный логин, адрес электронной почты или пароль.'],
   [403, 'account_blocked', 'Аккаунт заблокирован.'],

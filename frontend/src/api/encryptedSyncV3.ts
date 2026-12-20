@@ -293,6 +293,25 @@ export const encryptedSyncV3Api = {
     })
     if (result !== paused) return fail()
   },
+  async workPosition(token: string, eventId: string, signal: AbortSignal, save?: AccountObjectEnvelope) {
+    if (typeof eventId !== 'string' || !UUID.test(eventId)) return fail()
+    if (save && (!exact(save, ['crypto_version','aad_version','nonce','ciphertext'])
+      || save.crypto_version !== 2 || save.aad_version !== 2
+      || !(save.nonce instanceof Uint8Array) || save.nonce.length !== 24
+      || !(save.ciphertext instanceof Uint8Array) || save.ciphertext.length !== 2064)) return fail()
+    const data = await apiRequest<Record<string, unknown> | null>('/api/v3/sync/encrypted/work-positions/' + eventId, {
+      headers: headers(token), signal, maxResponseBytes: 4096,
+      ...(save && { method: 'PUT', body: { crypto_version: 2, aad_version: 2,
+        nonce: encodeBase64Url(save.nonce), ciphertext: encodeBase64Url(save.ciphertext) } }),
+    })
+    if (data === null && !save) return null
+    if (!data || !exact(data, ['crypto_version','aad_version','nonce','ciphertext'])
+      || data.crypto_version !== 2 || data.aad_version !== 2
+      || typeof data.nonce !== 'string' || typeof data.ciphertext !== 'string') return fail()
+    return { crypto_version: 2 as const, aad_version: 2 as const,
+      nonce: decodeBase64Url(data.nonce, { expectedLength: 24 }),
+      ciphertext: decodeBase64Url(data.ciphertext, { expectedLength: 2064 }) }
+  },
   async preferences(token: string, signal: AbortSignal) {
     const data = await apiRequest<{revision:number; object:Record<string,unknown>} | null>(
       '/api/v3/sync/encrypted/preferences', { headers: headers(token), signal })

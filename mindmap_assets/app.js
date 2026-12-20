@@ -1,10 +1,12 @@
 import MindElixir from './MindElixir.js';
 import { de, en, es, fr, pt, ru } from './i18n.js';
+import { createMapViewport } from './viewport.js';
 
 const localePacks = { de, en, es, fr, pt_BR: pt, ru };
 const loadingElement = document.getElementById('loading');
 
 let mind = null;
+let viewport = null;
 let readOnly = false;
 let saveTimer = null;
 let suppressExternalSync = false;
@@ -23,7 +25,9 @@ const bridge = {
     nativeEvents.push({ type: 'error', details: String(details) });
   },
   save(payload) {
-    nativeEvents.push({ type: 'save', payload });
+    const event = { type: 'save', payload };
+    if (viewport) event.viewport = getViewport();
+    nativeEvents.push(event);
   },
   showStatus(message) {
     nativeEvents.push({ type: 'status', message: String(message) });
@@ -164,8 +168,12 @@ function installBranchFocusControl(locale, emptyStageMapText) {
 
   const focusControl = originalControl.cloneNode(false);
   focusControl.id = 'focusBranch';
-  focusControl.title = locale.focus;
-  focusControl.setAttribute('aria-label', locale.focus);
+  const updateFocusButton = () => {
+    focusControl.classList.toggle('nfprogress-focus-active', Boolean(mind.isFocusMode));
+    focusControl.title = mind.isFocusMode ? locale.cancelFocus : locale.focus;
+    focusControl.setAttribute('aria-label', focusControl.title);
+  };
+  updateFocusButton();
   focusControl.innerHTML = `
     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5"
@@ -179,9 +187,7 @@ function installBranchFocusControl(locale, emptyStageMapText) {
     event.stopPropagation();
     if (mind.isFocusMode) {
       mind.cancelFocus();
-      focusControl.classList.remove('nfprogress-focus-active');
-      focusControl.title = locale.focus;
-      focusControl.setAttribute('aria-label', locale.focus);
+      updateFocusButton();
       return;
     }
 
@@ -199,10 +205,9 @@ function installBranchFocusControl(locale, emptyStageMapText) {
     }
 
     mind.focusNode(selectedNode);
-    focusControl.classList.add('nfprogress-focus-active');
-    focusControl.title = locale.cancelFocus;
-    focusControl.setAttribute('aria-label', locale.cancelFocus);
+    updateFocusButton();
   });
+  return updateFocusButton;
 }
 
 function errorText(error) {
@@ -225,6 +230,15 @@ function finishActiveEdit() {
   }
 }
 
+function getViewport() {
+  try {
+    return viewport?.capture() ?? null;
+  } catch {
+    // Saving a map must still work while the frame is being removed.
+    return null;
+  }
+}
+
 function serializeMap(finishEditing = false) {
   if (!mind) {
     return null;
@@ -232,7 +246,7 @@ function serializeMap(finishEditing = false) {
   if (finishEditing) {
     finishActiveEdit();
   }
-  return mind.getDataString();
+  return viewport ? viewport.serialize() : mind.getDataString();
 }
 
 function normalizedFloatingItems(value) {
@@ -739,6 +753,7 @@ function collectSearchResults(node, query, results) {
 }
 
 function revealMapNode(nodeId) {
+  if (viewport) return viewport.reveal(nodeId);
   const targetData = findAnyNodeData(nodeId);
   if (!targetData) return;
   const ancestors = [];
@@ -754,6 +769,7 @@ function revealMapNode(nodeId) {
     mind.selectNode(element);
     mind.scrollIntoView(element, true);
   }
+  return true;
 }
 
 function findAnyNodeData(nodeId) {
@@ -954,6 +970,12 @@ async function requestExport(format) {
 }
 
 function initialize(payload) {
+  viewport?.dispose();
+  viewport = null;
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
   readOnly = Boolean(payload.readOnly);
   document.documentElement.lang = payload.locale.replace('_', '-');
   document.getElementById('map').setAttribute('aria-label', payload.editorLabel);
@@ -1000,7 +1022,10 @@ function initialize(payload) {
   installBranchTransferBehavior();
   installBranchDragTransferBehavior();
   installFloatingItemControls(payload);
-  installBranchFocusControl(locale, payload.emptyStageMapText);
+  const updateFocusButton = installBranchFocusControl(locale, payload.emptyStageMapText);
+  if (payload.trackViewport) {
+    viewport = createMapViewport(mind, findAnyNodeData, updateFocusButton);
+  }
   installSearchControl(payload);
   protectReadOnlyStageNodeMutations();
   protectReadOnlyStageConnections();
@@ -1018,7 +1043,7 @@ function initialize(payload) {
   if (!payload.data && !readOnly) {
     persistMap(false);
   }
-  window.requestAnimationFrame(() => mind.toCenter());
+  if (!viewport) window.requestAnimationFrame(() => mind.toCenter());
 }
 
 window.nfprogressMindMap = {
@@ -1034,8 +1059,11 @@ window.nfprogressMindMap = {
   requestExport,
   focusNode(nodeId) {
     if (!mind || typeof nodeId !== 'string') return false;
-    revealMapNode(nodeId);
-    return Boolean(findAnyNodeData(nodeId));
+    return Boolean(revealMapNode(nodeId));
+  },
+  getViewport,
+  restoreViewport(view) {
+    viewport?.restore(view);
   },
   updateNodeNote,
   removeNodeNote,
@@ -1044,6 +1072,7 @@ window.nfprogressMindMap = {
   },
   toCenter() {
     if (mind) {
+      viewport?.stopPositioning();
       mind.toCenter();
     }
   },

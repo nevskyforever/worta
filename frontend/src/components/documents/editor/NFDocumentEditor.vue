@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import type { Editor } from '@tiptap/core'
 import type { TiptapDocument } from '@/types/documents'
 import { createDocumentEditorExtensions } from './editorExtensions'
 import type { SupportedLanguage } from '@/types/api'
+import { documentMatch } from '@/search/documentMatch'
+import { searchResourceKey } from '@/search/navigation'
+import { workPositionsKey } from '@/cloud/workPositions'
+import { localPosition, receivedPosition } from '@/cloud/desktopWorkPositions'
 import { useWritingKeyboard } from './useWritingKeyboard'
 import NFEditorToolbar from './NFEditorToolbar.vue'
 import { calculateEditorPageGeometry, TYPEWRITER_RATIO } from './editorGeometry'
+import { scrollSelectionIntoView } from './selectionViewport'
 
 const props = defineProps<{
   initialContent: TiptapDocument
@@ -17,10 +22,14 @@ const props = defineProps<{
   readOnly?: boolean
   cloud?: boolean
   language?: SupportedLanguage
+  searchScope?: { projectId: string; stageId?: string | null }
+  resumeVersion?: string
 }>()
 const emit = defineEmits<{
   update: [content: TiptapDocument]
   ready: [editor: Editor]
+  searchMatch: []
+  resume: []
 }>()
 const viewport = ref<HTMLElement | null>(null)
 const contentLayer = ref<HTMLElement | null>(null)
@@ -33,6 +42,7 @@ const trackingStarted = ref(false)
 let layoutFrame: number | undefined
 let resizeObserver: ResizeObserver | undefined
 let trackingFrame: number | undefined
+let pendingReveal: { schedule: () => void; cancel: () => void } | undefined
 
 const geometry = computed(() => calculateEditorPageGeometry({
   viewportWidth: viewportWidth.value,
@@ -75,6 +85,49 @@ const editor = useEditor({
   },
 })
 
+const resource = inject(searchResourceKey, null)
+const positions = inject(workPositionsKey, null)
+const resume = new AbortController()
+async function restoreWorkPosition() {
+  const { resumeVersion: id, searchScope: scope } = props
+  const instance = editor.value
+  if (!id || !instance || !scope || resume.signal.aborted) return
+  const doc = instance.state.doc
+  // A slow response must yield to navigation or new work in this window.
+  for (const event of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+    window.addEventListener(event, () => resume.abort(), { capture: true, passive: true, signal: resume.signal })
+  }
+  try {
+    const slot = { kind: 'document' as const, project_id: scope.projectId, stage_id: scope.stageId ?? null }
+    let position = null
+    if (!props.cloud) {
+      // The desktop draft can already be ahead of its acknowledged version.
+      position = await localPosition(slot, props.initialContent, id) ?? receivedPosition(slot, id)
+    }
+    if (!position && !resume.signal.aborted && positions?.connected?.(scope.projectId) !== false)
+      position = await positions?.load(id, resume.signal)
+    if (resume.signal.aborted || props.resumeVersion !== id || instance.isDestroyed || instance.state.doc !== doc
+      || position?.kind !== 'document' || position.selection > doc.content.size) return
+    emit('resume')
+    instance.commands.setTextSelection(position.selection)
+    revealSelection()
+  } catch { /* Older servers and offline Desktop keep their local view. */ }
+  finally { resume.abort() }
+}
+
+if (resource) watch([resource.focus, editor], ([target, instance]) => {
+  const scope = props.searchScope
+  if (!instance || !scope || target?.kind !== 'document' || !target.matchedText
+    || target.projectId !== scope.projectId || (target.stageId ?? null) !== (scope.stageId ?? null)) return
+  resource.focus.value = null
+  resume.abort()
+  const selection = documentMatch(instance.state.doc, target.matchedText, target.matchedOffset)
+  if (!selection) return
+  emit('searchMatch')
+  instance.commands.setTextSelection(selection)
+  revealSelection(true)
+}, { flush: 'post' })
+
 function updateLayoutMetrics(): void {
   const container = viewport.value
   if (container) {
@@ -90,6 +143,48 @@ function updateLayoutMetrics(): void {
 const { bottom, inset } = props.cloud && !props.readOnly
   ? useWritingKeyboard(editor, viewport)
   : { bottom: ref(null), inset: ref(0) }
+
+function revealSelection(focus = false): void {
+  pendingReveal?.cancel()
+  const instance = editor.value
+  const container = viewport.value
+  if (!instance || !container || instance.isDestroyed) return
+  const { selection, doc } = instance.state
+  const listeners = new AbortController()
+  let frame: number | undefined
+  let attempts = 0
+  const cancel = () => {
+    listeners.abort()
+    window.clearTimeout(timeout)
+    if (frame !== undefined) window.cancelAnimationFrame(frame)
+    pendingReveal = undefined
+  }
+  const schedule = () => {
+    if (frame !== undefined || listeners.signal.aborted) return
+    frame = window.requestAnimationFrame(() => {
+      frame = undefined
+      if (instance.isDestroyed || !instance.view.dom.isConnected || instance.state.doc !== doc
+        || !instance.state.selection.eq(selection)) return cancel()
+      if (focus && container.clientHeight > 0) {
+        instance.view.focus()
+        focus = false
+      }
+      const ready = scrollSelectionIntoView(instance.view, container, inset.value)
+      attempts++
+      if (attempts < 3 || (!ready && attempts < 12)) schedule()
+    })
+  }
+  // Correct late page sizing and restored scroll offsets, but yield immediately
+  // to a new selection, typing or intentional scrolling.
+  const timeout = window.setTimeout(cancel, 800)
+  for (const event of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+    window.addEventListener(event, cancel, { capture: true, passive: true, signal: listeners.signal })
+  }
+  container.addEventListener('scroll', schedule, { passive: true, signal: listeners.signal })
+  pendingReveal = { schedule, cancel }
+  updateLayoutMetrics()
+  schedule()
+}
 
 function caretOffsetFromTarget(): number | null {
   const instance = editor.value
@@ -139,6 +234,7 @@ watch(() => props.zoom, () => {
 
 onMounted(() => {
   void nextTick(() => {
+    void restoreWorkPosition()
     updateLayoutMetrics()
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
@@ -146,6 +242,7 @@ onMounted(() => {
         layoutFrame = window.requestAnimationFrame(() => {
           layoutFrame = undefined
           updateLayoutMetrics()
+          pendingReveal?.schedule()
           if (props.typewriterMode) scheduleTypewriterPositioning()
         })
       })
@@ -156,6 +253,8 @@ onMounted(() => {
   })
 })
 onBeforeUnmount(() => {
+  resume.abort()
+  pendingReveal?.cancel()
   resizeObserver?.disconnect()
   if (layoutFrame !== undefined) window.cancelAnimationFrame(layoutFrame)
   if (trackingFrame !== undefined) window.cancelAnimationFrame(trackingFrame)
@@ -191,7 +290,7 @@ async function setSelection(position: number): Promise<void> {
   await nextTick()
 }
 
-defineExpose({ focus, getEditor, getJSON, getScrollContainer, getSelection, setContent, setSelection })
+defineExpose({ focus, getEditor, getJSON, getScrollContainer, getSelection, revealSelection, setContent, setSelection })
 </script>
 
 <template>

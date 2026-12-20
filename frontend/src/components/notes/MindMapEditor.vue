@@ -4,6 +4,8 @@ import { IonIcon, IonSpinner } from '@ionic/vue'
 import { locateOutline, saveOutline } from 'ionicons/icons'
 
 import { apiErrorMessage } from '@/api/client'
+import { useMapViewport } from '@/cloud/workPositions'
+import { isMapViewport, type MapViewport } from '@/search/mapViewport'
 import {presentStatus} from '@/diagnostics/presentation'
 import {
   mindMapBridge,
@@ -32,6 +34,7 @@ const emit = defineEmits<{
 }>()
 
 const locale = useLocaleStore()
+const { loadMapViewport, saveMapViewport } = useMapViewport()
 const t = locale.translate
 const projectStore = useProjectsStore()
 const sharedSource = computed(() => {
@@ -48,11 +51,15 @@ const importSheets = ref<Array<{ title: string; data: JsonObject }>>([])
 const selectedImportSheet = ref(0)
 const importing = ref(false)
 let pollTimer: number | null = null
-let pendingData: JsonObject | null = null
+let pendingData: { data: JsonObject; viewport?: MapViewport | null } | null = null
 let saveTask: Promise<void> | undefined
 let initialized = false
 let renderedHeads = props.map.expected_heads ? JSON.parse(JSON.stringify(props.map.expected_heads)) as JsonObject : undefined
+let confirmedMap: MindMapResponse = { ...props.map, expected_heads: renderedHeads }
+let viewportRead: AbortController | undefined
 let lastSavedSerialized = props.map.data ? JSON.stringify(props.map.data) : ''
+let desktopRendered: string | null = null
+let flushingSearch = false
 const persistenceScope: NotesScope = {
   projectId: props.map.project_id,
   stageId: props.map.stage_id,
@@ -64,6 +71,7 @@ const editorSource = computed(
 
 function initialPayload(): MindMapInitialization {
   return {
+    trackViewport: true,
     data: props.map.data
       ? (props.secureReadOnly || props.cloud ? safeCloudMapDisplay(props.map.data) : JSON.parse(JSON.stringify(props.map.data)) as JsonObject)
       : null,
@@ -93,6 +101,7 @@ function stopPolling(): void {
 }
 
 function iframeLoaded(): void {
+  viewportRead?.abort()
   stopPolling()
   ready.value = false
   initialized = false
@@ -108,10 +117,21 @@ function iframeLoaded(): void {
     // The renderer fills defaults during initialization. Opening a blank cloud
     // map must not publish these as a user edit.
     if (props.cloud) lastSavedSerialized = JSON.stringify(parseMindMapData(bridge.getDataString()))
+    else if (!props.map.read_only) {
+      desktopRendered = bridge.getDataString(false)
+      if (desktopRendered && props.map.data) lastSavedSerialized = desktopRendered
+    }
     initialized = true
     frame.value?.contentWindow?.addEventListener('keydown', handleFrameKeydown, true)
     pollTimer = window.setInterval(pollEvents, 150)
     pollEvents()
+    if (confirmedMap.data && !props.focusNodeId) {
+      const read = new AbortController()
+      viewportRead = read
+      void loadMapViewport(confirmedMap, read.signal).then(view => {
+        if (!read.signal.aborted && !props.focusNodeId && isMapViewport(view)) bridge.restoreViewport(view)
+      }).catch(() => undefined) // The map stays usable without a saved position.
+    }
   } catch (reason) {
     errorMessage.value = reason instanceof Error ? reason.message : t('Не удалось загрузить редактор карты.')
   }
@@ -140,13 +160,17 @@ function pollEvents(): void {
       statusMessage.value = props.map.read_only
         ? t('Карта доступна только для просмотра.')
         : t('Карта готова.')
-      if (props.focusNodeId) bridge.focusNode(props.focusNodeId)
+      // Wait until the iframe has laid out the topic labels.
+      if (props.focusNodeId) frame.value?.contentWindow?.requestAnimationFrame(() => {
+        if (props.focusNodeId) bridge.focusNode(props.focusNodeId)
+      })
     } else if (event.type === 'changed') {
+      viewportRead?.abort()
       emit('changed', true)
       statusMessage.value = t('Есть несохранённые изменения.')
     } else if (event.type === 'save') {
       const data = parseMindMapData(event.payload)
-      if (data) queueSave(data)
+      if (data) queueSave(data, event.viewport)
       else errorMessage.value = t('Редактор вернул повреждённые данные карты.')
     } else if (event.type === 'error' || event.type === 'exportError') {
       errorMessage.value = event.details || t('Не удалось обработать карту.')
@@ -156,14 +180,14 @@ function pollEvents(): void {
   }
 }
 
-function queueSave(data: JsonObject): void {
+function queueSave(data: JsonObject, viewport?: MapViewport | null): void {
   // Undo can return to the last acknowledged state while its replacement
   // is still in flight. Compare only after that request has settled.
   if (!saving.value && JSON.stringify(data) === lastSavedSerialized) {
     if (!errorMessage.value) showSaveStatus()
     return
   }
-  pendingData = data
+  pendingData = { data, viewport }
   if (!saving.value) saveTask = flushSaves()
 }
 
@@ -183,9 +207,10 @@ async function flushSaves(): Promise<void> {
   errorMessage.value = null
   try {
     while (pendingData) {
-      const current = pendingData
+      const { data: current, viewport } = pendingData
       pendingData = null
-      if (JSON.stringify(current) === lastSavedSerialized) {
+      const serialized = JSON.stringify(current)
+      if (serialized === lastSavedSerialized) {
         if (!errorMessage.value) showSaveStatus()
         continue
       }
@@ -194,15 +219,24 @@ async function flushSaves(): Promise<void> {
         const result = props.cloud && props.map.combined
           ? await props.persist(current, persistenceScope, renderedHeads, parseMindMapData(lastSavedSerialized) ?? undefined)
           : await props.persist(current, persistenceScope, renderedHeads)
-        lastSavedSerialized = JSON.stringify(props.cloud ? current : result.data ?? current)
+        if (!props.cloud) desktopRendered = serialized
+        // SQLite can reorder keys or normalize defaults. The frame still
+        // holds the exact submitted data when only its viewport has changed.
+        lastSavedSerialized = serialized
         renderedHeads = result.expected_heads ? JSON.parse(JSON.stringify(result.expected_heads)) as JsonObject : undefined
+        const previous = confirmedMap
+        confirmedMap = { ...result, expected_heads: renderedHeads }
+        if (isMapViewport(viewport)) {
+          // A late acknowledgement must use the position of its own edit.
+          void saveMapViewport(confirmedMap, viewport, previous).catch(() => undefined)
+        }
         emit('saved', result)
         errorMessage.value = null
         showSaveStatus()
       } catch (reason) {
         // A tab switch may flush the same edit while autosave is in flight.
         // Keep a failed save visible until an explicit retry or a newer edit.
-        if (props.cloud && JSON.stringify(pendingData) === JSON.stringify(current)) pendingData = null
+        if ((props.cloud || flushingSearch) && pendingMatches(serialized)) pendingData = null
         const code=typeof reason==='string'?reason:reason instanceof Error?reason.message:''
         if(code.startsWith('map_')){const status=presentStatus('error',code);errorMessage.value=`${t(status.description)} ${t(status.action)}`}
         else errorMessage.value = apiErrorMessage(reason)
@@ -215,6 +249,10 @@ async function flushSaves(): Promise<void> {
   }
 }
 
+function pendingMatches(serialized: string) {
+  return pendingData && JSON.stringify(pendingData.data) === serialized
+}
+
 function saveNow(): void {
   const bridge = mindMapBridge(frame.value)
   if (!bridge || props.map.read_only) return
@@ -223,13 +261,18 @@ function saveNow(): void {
 }
 
 async function saveBeforeSwitch(): Promise<boolean> {
-  if (!props.cloud || props.map.read_only || !initialized) return true
-  // Flush the iframe debounce before switching tabs. Keep the editor mounted
-  // if the server rejects the update or the writer has already edited again.
-  saveNow()
-  await saveTask
-  if (saving.value || errorMessage.value) return false
-  return mindMapBridge(frame.value)?.getDataString(false) === lastSavedSerialized
+  if (props.map.read_only || !initialized) return true
+  // Only global search explicitly flushes the Desktop editor. Compare the
+  // rendered snapshot so iframe defaults and SQLite key order don't cause a
+  // write on selection or a duplicate write on unmount.
+  flushingSearch = !props.cloud
+  if (flushingSearch && desktopRendered) lastSavedSerialized = desktopRendered
+  try {
+    saveNow()
+    await saveTask
+    if (saving.value || errorMessage.value) return false
+    return mindMapBridge(frame.value)?.getDataString(false) === lastSavedSerialized
+  } finally { flushingSearch = false }
 }
 
 function hasUserNodes(): boolean {
@@ -276,9 +319,10 @@ async function applyImport(): Promise<void> {
   const bridge = mindMapBridge(frame.value)
   if (!bridge) return
   importSheets.value = []
+  viewportRead?.abort()
   bridge.initialize({ ...initialPayload(), data: selected.data })
   lastSavedSerialized = ''
-  queueSave(selected.data)
+  queueSave(selected.data, bridge.getViewport?.())
 }
 
 function centerMap(): void {
@@ -286,6 +330,7 @@ function centerMap(): void {
 }
 
 function focusNode(nodeId: string): boolean {
+  viewportRead?.abort()
   return mindMapBridge(frame.value)?.focusNode(nodeId) ?? false
 }
 
@@ -298,12 +343,14 @@ function removeNodeNote(nodeId: string): boolean {
 }
 
 function flushCurrentMap(): void {
-  const payload = mindMapBridge(frame.value)?.getDataString()
+  const bridge = mindMapBridge(frame.value)
+  const payload = bridge?.getDataString()
   const data = parseMindMapData(payload)
-  if (data && !props.map.read_only) queueSave(data)
+  if (data && !props.map.read_only) queueSave(data, bridge?.getViewport?.())
 }
 
 onBeforeUnmount(() => {
+  viewportRead?.abort()
   flushCurrentMap()
   frame.value?.contentWindow?.removeEventListener('keydown', handleFrameKeydown, true)
   stopPolling()

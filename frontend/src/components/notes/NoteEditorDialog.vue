@@ -6,12 +6,14 @@ import { addOutline, closeOutline, trashOutline } from 'ionicons/icons'
 import { useLocaleStore } from '@/stores/locale'
 import { NOTE_COLORS } from './noteColors'
 import { safeNoteTemplate } from './noteHtml'
+import { focusNoteMatch } from './noteSearch'
 import type { NoteChecklistItem, ProjectNote, ProjectNotePatch } from '@/types/notes'
 
 const props = withDefaults(
   defineProps<{
     open: boolean
     note: ProjectNote | null
+    matchedText?: string
     submitting?: boolean
     apiError?: string | null
     autosave?: boolean
@@ -100,7 +102,11 @@ async function hydrateEditor(): Promise<void> {
   else editor.replaceChildren(safeNoteTemplate(form.content, 'editor').content)
   editorReady.value = true
   lastAutosaveSignature = signature()
+  await nextTick()
+  if (!props.open || contentEditor.value !== editor || !editorReady.value) return
   editor.focus()
+  const formElement = editor.closest('form')
+  if (props.matchedText && formElement) await focusNoteMatch(formElement, props.matchedText)
 }
 
 function contentChanged(): void {

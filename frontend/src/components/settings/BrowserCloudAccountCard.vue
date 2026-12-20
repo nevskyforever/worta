@@ -28,7 +28,8 @@ import { RouterLink } from 'vue-router'
 import WebRegistrationLink from './WebRegistrationLink.vue'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { documentViewsKey, type DocumentViewState } from './documentViewState'
-import { provide, inject, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import type { SearchRecovery } from '@/search/web'
+import { provide, inject, toRaw, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import { loginErrorMessage } from '@/api/userAuth'
 import type { CloudProjectsResponse } from '@/api/cloudProjects'
@@ -375,7 +376,7 @@ watch([selectedCloudProject, status, () => props.section], () => {
   }
 })
 
-const reader = ref<{ refreshDisabled: boolean; refreshSection(): Promise<void>; canLeave(): boolean; beforeNavigation(): Promise<boolean>; fromHub: boolean; selectedStage: string | null; selectedDocument: string | null; focusBack(): void } | null>(null)
+const reader = ref<{ refreshDisabled: boolean; refreshSection(): Promise<void>; canLeave(): boolean; beforeNavigation(): Promise<boolean>; fromHub: boolean; selectedStage: string | null; selectedDocument: string | null; searchRecovery(): SearchRecovery | null; focusBack(): void } | null>(null)
 // Desktop opens manuscripts under /projects, even when selected in the texts list.
 const projectResource = computed(() => props.section === 'texts' && !!selectedCloudProject.value
   || !!resourceKind.value && reader.value?.fromHub === false)
@@ -938,7 +939,10 @@ async function refreshSelection() {
   selectionFailed.value = false
   try {
     const next = await session.listCloudProjects(signal)
-    if (!signal.aborted && generation === cloudCatalogGeneration && session.status === 'unlocked') cloudProjects.value = next
+    if (!signal.aborted && generation === cloudCatalogGeneration && session.status === 'unlocked') {
+      cloudCatalogError.value = null
+      cloudProjects.value = next
+    }
   } catch (reason) {
     if (signal.aborted || generation !== cloudCatalogGeneration) return
     if (reason instanceof StaleAuthContextError || (reason instanceof ApiError && reason.status === 401)) {
@@ -1050,7 +1054,29 @@ async function refreshSection() {
   else if (gameReader.value) await gameReader.value.refreshSection()
   else await requestCatalog(true)
 }
-defineExpose({ refreshSection, refreshDisabled, notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
+async function loadSearch(signal: AbortSignal, retry = false) {
+  // Retrying a failed catalog must keep the active editor mounted. The shell
+  // waits for the refreshed reads before rebuilding the search index.
+  signal.throwIfAborted()
+  if (retry && props.workspacePage && status.value === 'unlocked' && projectRefreshError.value) {
+    await refreshSelection()
+    signal.throwIfAborted()
+  }
+  const catalog = cloudCatalogController
+  const projects = cloudProjects.value
+  if (!props.workspacePage || status.value !== 'unlocked' || !catalog || !projects || cloudCatalogError.value
+    || refreshingProjects.value || selectionFailed.value || selectionLoading.value) throw new Error('unavailable')
+  const active = AbortSignal.any([signal, catalog.signal])
+  const { loadWebSearch } = await import('@/search/web')
+  active.throwIfAborted()
+  const result = await loadWebSearch(projects.cloud_project_ids, toRaw(cloudProjectMetadata.value), session, active,
+    reader.value?.searchRecovery())
+  active.throwIfAborted()
+  if (projects !== cloudProjects.value || session.status !== 'unlocked') throw new Error('unavailable')
+  return result
+}
+
+defineExpose({ refreshDisabled, refreshSection, loadSearch, notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>

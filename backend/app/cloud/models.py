@@ -345,6 +345,22 @@ class EncryptedObject(Base):
     stored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=UTC_NOW)
 
 
+class WorkPosition(Base):
+    """Optional encrypted cursor or map viewport for a particular material event."""
+
+    __tablename__ = 'work_positions'
+    __table_args__ = (
+        ForeignKeyConstraint(['user_id', 'event_id'], ['sync_events.user_id', 'sync_events.event_id'], ondelete='CASCADE'),
+        CheckConstraint('octet_length(nonce) = 24 AND octet_length(ciphertext) = 2064',
+                        name='ck_work_positions_envelope'),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    event_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
 class EncryptedBlob(Base):
     """Metadata for an immutable external ciphertext blob; bytes stay outside PostgreSQL."""
 

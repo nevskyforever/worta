@@ -3,7 +3,8 @@ import type { EmptyCatalogRead } from '@/platform/web/cloudRead'
 import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
 import { phoneLayout, useLayoutQuery } from '@/composables/useLayoutQuery'
 import { progressStageId } from '@/core/projects/calculations'
-import { inject, nextTick, shallowRef } from 'vue'
+import { inject, nextTick, provide, shallowRef, toRaw } from 'vue'
+import { workPositionsKey } from '@/cloud/workPositions'
 import { webProjectSyncKey } from './projectSync'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { todayIsoDate } from '@/utils/projectPlanning'
@@ -91,6 +92,10 @@ const recoveryLabels: Record<SupportedLanguage, { open: string; heading: string;
   fr: { open: 'Ouvrir le projet en lecture', heading: 'Notes', unavailable: 'L’historique du projet n’a pas pu être vérifié en toute sécurité. Il peut contenir des données non encore prises en charge.' },
   pt_BR: { open: 'Abrir projeto para leitura', heading: 'Notas', unavailable: 'Não foi possível verificar o histórico do projeto com segurança. Ele pode conter dados ainda não compatíveis.' },
 }
+provide(workPositionsKey, {
+  load: async (id, signal) => props.session.loadWorkPosition(id, signal),
+  save: async (id, position) => props.session.saveWorkPosition(id, position),
+})
 const result = ref<BrowserCloudProjectRead | null>(null), busy = ref(false), error = ref<string | null>(null)
 const stageLabels: Record<SupportedLanguage, { stages: string; project: string }> = {
   ru: { stages: 'Этапы', project: 'Проект' }, en: { stages: 'Stages', project: 'Project' },
@@ -154,6 +159,9 @@ const showProject = computed(() => panel.value === 'project')
 const showTexts = computed(() => !props.workspace || panel.value === 'texts')
 const selectedDocument = ref<string | null>(null)
 const stageDocuments = computed(() => recovery.value?.documents?.filter(document => document.stage_id === selectedStage.value) ?? [])
+function documentVersion(id?: string) {
+  return id ? recovery.value?.documentEvents?.[id] : undefined
+}
 const selectedStageInfo = computed(() => recovery.value?.stages.find(stage => stage.id === selectedStage.value))
 const textSymbols = computed(() => Object.fromEntries((recovery.value?.documents ?? []).map(doc =>
   [doc.stage_id ?? props.projectId, countTextSymbols(doc.content_json)])))
@@ -167,6 +175,8 @@ const combinedMap = computed(() => {
 const projectMap = computed<MindMapResponse | null>(() => {
   const value = selectedMap.value
   return (value || combinedMap.value || canEditMap.value) ? { project_id: props.projectId, stage_id: selectedStage.value, name: selectedStageInfo.value?.name ?? recovery.value!.project.name, data: (combinedMap.value?.data ?? value?.data ?? blankMap.value) as JsonObject,
+    positionEvents: (recovery.value?.maps ?? []).filter(row => row.project_id === props.projectId &&
+      (combinedMap.value || row.stage_id === selectedStage.value)).map(row => ({ stage_id: row.stage_id, eventId: row.event_id })),
     combined: !!combinedMap.value, read_only: !canEditMap.value, has_empty_completed_stage_map: !!combinedMap.value?.emptyCompleted } : null
 })
 const refuseMapWrite = async (): Promise<never> => { throw new Error('read_only') }
@@ -210,7 +220,12 @@ const refreshDisabled = computed(() => busy.value || publishing.value || progres
 async function refreshSection() {
   if (!refreshDisabled.value && await beforeNavigation() && !refreshDisabled.value) await loadRecovery(true)
 }
-defineExpose({ refreshDisabled, refreshSection, canLeave, beforeNavigation, fromHub, selectedStage, selectedDocument, focusBack: () => projectBack.value?.focus() })
+function searchRecovery() {
+  if (!props.workspace || props.session.status !== 'unlocked' || result.value?.planHead || !recovery.value) return null
+  const { cursor, project, stages, documents, notes, maps } = toRaw(recovery.value)
+  return { cursor, project, stages, documents, notes, maps }
+}
+defineExpose({ refreshDisabled, refreshSection, canLeave, beforeNavigation, fromHub, selectedStage, selectedDocument, searchRecovery, focusBack: () => projectBack.value?.focus() })
 function warnUnsaved(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = true }
 }
@@ -297,6 +312,8 @@ function displayWebProject(read: BrowserCloudProjectRead) {
     return presentProgress(chain, { ...settings, created_at: null } as ProgressSettings, planningDay.value)
   })
   recovery.value = { cursor: read.cursor, stages, notes: materials.notes, documents: materials.documents,
+    documentEvents: Object.fromEntries(materials.heads.filter(head => head.entity_type === 'document')
+      .map(head => [head.entity_id, head.event_id])),
     maps: materials.maps, games: read.games ?? [], progress, accountGame: read.game?.state ?? null,
     project: { ...metadata, id: read.projectId, created_at: read.createdAt ?? null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
@@ -680,7 +697,7 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   }
   const saved = await publish(edits[0]!, edits.slice(1), true)
   if (!saved) throw new Error(t('Не удалось сохранить изменения.'))
-  return { ...map, data }
+  return { ...map, data, positionEvents: projectMap.value?.positionEvents }
 }
 async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start', quantity = 1) {
   if (trade === 'use' && !consumablesWritable.value && !equipmentWritable.value && !itemEffectWritable.value && !tokenWritable.value) return
@@ -1250,6 +1267,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </template>
       <section v-if="inlineDocument && entity" data-testid="cloud-document-read">
         <BrowserDocumentEditor ref="manuscript" :account-id="session.currentIdentity?.local_account_id" :key="selectedStage ?? projectId" :initial="inlineDocument"
+          :version-id="documentVersion(stageDocuments[0]?.id)"
           :entity="entity" :exists="stageDocuments.length > 0"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
           :persist="publish" :busy="publishing || progressSaving" :failed="failed || progressSaveFailed"
@@ -1266,7 +1284,9 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </section>
       <section v-if="!inlineDocument && showTexts && activeDocument" class="cloud-reader__panel" data-testid="cloud-document-read">
         <h5>{{ activeDocument.title }}</h5>
-        <NFDocumentEditor v-if="workspace && documentForReading" :key="activeDocument.id" :initial-content="documentForReading" :translate="t" read-only />
+        <NFDocumentEditor v-if="workspace && documentForReading" cloud :key="activeDocument.id" :initial-content="documentForReading"
+          :resume-version="documentVersion(activeDocument.id)"
+          :search-scope="{ projectId, stageId: selectedStage }" :translate="t" read-only />
         <p v-else data-testid="cloud-document-text" style="white-space: pre-wrap">{{ documentText(activeDocument.content_json) }}</p>
       </section>
       <section v-if="!workspace && projectMap" data-testid="cloud-map-read">

@@ -14,7 +14,7 @@ import {
 
 import { useLocaleStore } from '@/stores/locale'
 import { NOTE_COLORS, type NoteColor } from './noteColors'
-import { safeNoteTemplate } from './noteHtml'
+import { noteHtmlText, safeNoteTemplate } from './noteHtml'
 import type { ProjectNote } from '@/types/notes'
 
 const props = withDefaults(
@@ -24,6 +24,7 @@ const props = withDefaults(
     canMoveUp?: boolean
     canMoveDown?: boolean
     reading?: boolean
+    expanded?: boolean
   }>(),
   {
     disabled: false,
@@ -51,7 +52,8 @@ const preview = computed(() => {
   if (props.note.source_type === 'mindmap' || props.note.content_format === 'plain') {
     return props.note.content.trim()
   }
-  return (safeNoteTemplate(props.note.content).content.textContent ?? '').trim()
+  const fragment = safeNoteTemplate(props.note.content).content
+  return (props.expanded ? noteHtmlText(fragment) : fragment.textContent ?? '').trim()
 })
 
 const title = computed(
@@ -98,7 +100,7 @@ function selectColor(color: NoteColor): void {
     </slot>
 
     <ul v-if="note.checklist.length" class="note-card__checklist" :aria-label="t('Чек-лист')">
-      <li v-for="item in reading ? note.checklist : note.checklist.slice(0, 4)" :key="item.id">
+      <li v-for="item in reading || expanded ? note.checklist : note.checklist.slice(0, 4)" :key="item.id">
         <span aria-hidden="true">{{ item.checked ? '✓' : '○' }}</span>
         <span :class="{ 'is-checked': item.checked }">{{ item.text }}</span>
       </li>
