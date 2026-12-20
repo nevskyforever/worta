@@ -277,9 +277,7 @@ impl Plan {
                 // Project days are bound to the selected account history.
                 // Replaying only a delta could spend twice for one missed day
                 // or credit a day on the wrong branch.
-                Effect::Change(_) if node["version"] == 22 => {
-                    Err(CONFLICT.to_owned())
-                }
+                Effect::Change(_) if node["version"] == 22 => Err(CONFLICT.to_owned()),
                 Effect::Change(delta) => {
                     delta.apply(&mut state, text(&node["action"], "kind")?, reconcile)
                 }

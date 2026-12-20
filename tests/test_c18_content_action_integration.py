@@ -69,7 +69,8 @@ def test_game_mutation_routes_reach_the_classified_sqlite_boundary():
             < local.index('UPDATE domain_events') < local.index('processed_at IS NULL')
             < local.index('if claimed == 0') < local.index('apply_event(')
             < local.index('UPDATE game_state') < local.rindex('savepoint.commit()'))
-    freeze = service['freeze_global_sqlite'][2]
+    # rustfmt may wrap the method chain after the receiver.
+    freeze = re.sub(r'\bconnection\s+\.transaction\(', 'connection.transaction(', service['freeze_global_sqlite'][2])
     assert (freeze.index('connection.transaction()') < freeze.index('capture_global_freeze(&tx')
             < freeze.index('UPDATE game_state') < freeze.index('tx.commit()'))
     notifications = service['mark_notification'][2]
@@ -77,10 +78,19 @@ def test_game_mutation_routes_reach_the_classified_sqlite_boundary():
             < notifications.index('object_map(root, "notifications")')
             < notifications.index('UPDATE game_state') < notifications.index('tx.commit()'))
     assert 'gamer_object(' not in notifications and 'apply_event(' not in notifications
-    # Calendar loss is called inside the transaction owned by the event processor.
-    processor=service['process_pending_events'][1]
-    assert processor.index('.transaction()') < processor.index('refresh_global_loss(&transaction') < processor.index('transaction.commit()')
-    assert len(re.findall(r'\brefresh_global_loss\s*\(',game_source))==2  # definition and transactional call
+    # Reconcile the calendar before consuming events. A portable account may
+    # also meet its cumulative goal after processing progress in the same tx.
+    processor = re.sub(r'\s+', '', service['process_pending_events'][1])
+    refresh = 'refresh_global_loss(&transaction,&day,&now)?;'
+    guard = 'ifsummary.processed>0&&crate::daily_goals::portable_account(&transaction)?{'
+    assert processor.count(refresh) == 2
+    assert (processor.index('connection.transaction()') < processor.index(refresh)
+            < processor.index('apply_event(') < processor.index('summary.processed+=1')
+            < processor.index(guard) < processor.rindex(refresh)
+            < processor.index('summary.calendar_changed|=', processor.index(guard))
+            < processor.index('}', processor.index(guard)) < processor.index('transaction.commit()'))
+    # Both production calls in game.rs must be the ones verified above.
+    assert len(re.findall(r'\brefresh_global_loss\s*\(', game_source)) == 1 + processor.count(refresh)
     guard=(ROOT/'nfprogress/core/sqlite/migrations/037_game_action_ledgers.sql').read_text()
     assert 'AFTER UPDATE OF payload_json ON game_state' in guard
     assert 'INSERT INTO cloud_game_local_mutations' in guard

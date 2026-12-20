@@ -1250,7 +1250,7 @@ pub(crate) fn apply(
         return Ok(out);
     }
     if h.entity_type == "folder" && e.payload.is_null() {
-        if folder_has_members(&tx,a,&h.entity_id)? {
+        if folder_has_members(&tx, a, &h.entity_id)? {
             let out = preserve_block(&tx, a, id, "catalog_folder_has_members")?;
             tx.commit()?;
             return Ok(out);
@@ -1276,8 +1276,11 @@ pub(crate) fn apply(
         || previous.is_none() && empty_local;
     let local_conflict:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_catalog_local_conflicts WHERE account_id=?1 AND entity_type=?2 AND entity_id=?3)",params![a,h.entity_type,h.entity_id],|r|r.get(0))?;
     let stale = decision.is_some() && !decided;
-    let conflict =
-        dependency_conflict || current.len() != 1 || !compatible || local_conflict && !decided || stale;
+    let conflict = dependency_conflict
+        || current.len() != 1
+        || !compatible
+        || local_conflict && !decided
+        || stale;
     if !compatible || dependency_conflict || stale {
         tx.execute(
             "INSERT OR IGNORE INTO cloud_catalog_local_conflicts VALUES(?1,?2,?3,?4)",

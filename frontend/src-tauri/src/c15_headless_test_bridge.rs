@@ -1305,8 +1305,10 @@ fn game_bridge(request: &Value) -> Value {
                 Ok(json!(true))
             }
             "process" => Ok(json!(crate::game::process_pending_events(&mut db, 100)?)),
-            "freeze" => Ok(json!(crate::game::GameApplicationService::freeze_global_sqlite(&mut db)
-                .map_err(|error| error.to_string())?)),
+            "freeze" => Ok(json!(
+                crate::game::GameApplicationService::freeze_global_sqlite(&mut db)
+                    .map_err(|error| error.to_string())?
+            )),
             "loss" => {
                 let tx = db.transaction().map_err(|e| e.to_string())?;
                 let result = crate::game::refresh_global_loss(
@@ -1343,21 +1345,35 @@ fn game_bridge(request: &Value) -> Value {
                 }
             }
             "finish_session" => serde_json::to_value(
-                crate::game::GameApplicationService::finish_session_sqlite(&mut db).map_err(|e|e.to_string())?,
-            ).map_err(|e|e.to_string()),
+                crate::game::GameApplicationService::finish_session_sqlite(&mut db)
+                    .map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string()),
             "bank_process" => serde_json::to_value(
-                crate::game::GameApplicationService::process_bank_sqlite(&mut db).map_err(|e|e.to_string())?,
-            ).map_err(|e|e.to_string()),
+                crate::game::GameApplicationService::process_bank_sqlite(&mut db)
+                    .map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string()),
             "bank_top_up" => serde_json::to_value(
-                crate::game::GameApplicationService::bank_amount_sqlite(&mut db,
-                    crate::game::BankAmountRequest { amount:required_i64(request,"amount") as f64 },true,
-                ).map_err(|e| e.to_string())?,
-            ).map_err(|e| e.to_string()),
+                crate::game::GameApplicationService::bank_amount_sqlite(
+                    &mut db,
+                    crate::game::BankAmountRequest {
+                        amount: required_i64(request, "amount") as f64,
+                    },
+                    true,
+                )
+                .map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string()),
             "quest" => serde_json::to_value(
                 crate::game::GameApplicationService::quest_sqlite(
-                    &mut db, required_string(request, "quest_id").into(), request["start"] == true,
-                ).map_err(|e| e.to_string())?,
-            ).map_err(|e| e.to_string()),
+                    &mut db,
+                    required_string(request, "quest_id").into(),
+                    request["start"] == true,
+                )
+                .map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string()),
             "award" => serde_json::to_value(
                 crate::game::GameApplicationService::custom_inventory_sqlite(
                     &mut db,

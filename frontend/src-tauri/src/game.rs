@@ -234,8 +234,7 @@ fn apply_event(
                     ((base + bonus) * 1_000_000.0).round() / 1_000_000.0
                 }
             };
-            let coins =
-                rounded_increment(delta / 100.0 * 10.0 * writing_cf("coins") * multiplier);
+            let coins = rounded_increment(delta / 100.0 * 10.0 * writing_cf("coins") * multiplier);
             let experience =
                 rounded_increment(delta / 100.0 * 500.0 * writing_cf("exp") * multiplier);
             gamer.insert(
@@ -460,7 +459,8 @@ pub(crate) fn refresh_global_loss(
     };
     let mut before: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     if crate::daily_goals::portable_account(connection)? {
-        if !crate::daily_goals::settle_cloud_calendar(connection, &mut before, day, now, game_mode)? {
+        if !crate::daily_goals::settle_cloud_calendar(connection, &mut before, day, now, game_mode)?
+        {
             return Ok(false);
         }
     } else if crate::daily_goals::refresh_freezes(connection, &mut before, day)? {
@@ -1228,7 +1228,9 @@ static PERFUMES: std::sync::LazyLock<Vec<WritingPerfume>> = std::sync::LazyLock:
         .expect("invalid bundled perfume catalog")
 });
 
-fn active_writing_perfumes(owned: impl Fn(&str) -> bool) -> impl Iterator<Item = &'static WritingPerfume> {
+fn active_writing_perfumes(
+    owned: impl Fn(&str) -> bool,
+) -> impl Iterator<Item = &'static WritingPerfume> {
     let mut winners = std::collections::BTreeMap::new();
     for item in PERFUMES.iter().filter(|item| owned(&item.key)) {
         let group = (item.tier.as_str(), item.target.as_str());
@@ -1254,22 +1256,29 @@ fn shop_price(base: f64, level: i64) -> f64 {
 
 pub(crate) fn writing_perfume_offer(key: &str, level: i64) -> Option<(i64, f64, f64)> {
     let item = PERFUMES.iter().find(|item| item.key == key)?;
-    Some((item.level, shop_price(item.price, level), rounded_money(item.price * 0.75)))
+    Some((
+        item.level,
+        shop_price(item.price, level),
+        rounded_money(item.price * 0.75),
+    ))
 }
 
 fn catalog() -> impl Iterator<Item = CatalogItem> {
-    CATALOG.iter().copied().chain(PERFUMES.iter().map(|item| CatalogItem {
-        category: "Парфюм",
-        key: &item.key,
-        price: item.price,
-        level: item.level,
-        maximum: Some(1),
-        usable: false,
-        buyable: true,
-        sellable: true,
-        credit_allowed: true,
-        apply_inflation: true,
-    }))
+    CATALOG
+        .iter()
+        .copied()
+        .chain(PERFUMES.iter().map(|item| CatalogItem {
+            category: "Парфюм",
+            key: &item.key,
+            price: item.price,
+            level: item.level,
+            maximum: Some(1),
+            usable: false,
+            buyable: true,
+            sellable: true,
+            credit_allowed: true,
+            apply_inflation: true,
+        }))
 }
 
 fn game_object(value: &mut Value) -> GameResult<&mut Map<String, Value>> {
@@ -1593,23 +1602,36 @@ fn session_projection(value: Option<&Value>, now: &str) -> Value {
     })
 }
 
-fn legacy_deposit(gamer:&Map<String,Value>)->bool {
-    gamer.get("bank_account").is_some_and(|b| b["fields"]["deposit"]["fields"].get("interest_withdrawals").is_some())
+fn legacy_deposit(gamer: &Map<String, Value>) -> bool {
+    gamer.get("bank_account").is_some_and(|b| {
+        b["fields"]["deposit"]["fields"]
+            .get("interest_withdrawals")
+            .is_some()
+    })
 }
 
-fn return_legacy_deposit(gamer:&mut Map<String,Value>,now:&str,early:bool)->GameResult<f64>{
-    let invalid=|_|GameError::InvalidState("Некорректный банковский счёт.".into());
-    let mut saved=crate::game_legacy::capture_bank(&gamer["bank_account"]).map_err(invalid)?;
-    let total=crate::game_legacy::settle(&mut saved,now,early)
-        .map_err(|_|GameError::CooldownActive("Срок вклада еще не наступил.".into()))? as f64/10.;
-    let template=crate::game_projection::defaults()["bank_account"].clone();
-    gamer.insert("bank_account".into(),crate::game_legacy::archived(&saved,template).map_err(invalid)?);
-    add_number(gamer,"coins",total);
+fn return_legacy_deposit(
+    gamer: &mut Map<String, Value>,
+    now: &str,
+    early: bool,
+) -> GameResult<f64> {
+    let invalid = |_| GameError::InvalidState("Некорректный банковский счёт.".into());
+    let mut saved = crate::game_legacy::capture_bank(&gamer["bank_account"]).map_err(invalid)?;
+    let total = crate::game_legacy::settle(&mut saved, now, early)
+        .map_err(|_| GameError::CooldownActive("Срок вклада еще не наступил.".into()))?
+        as f64
+        / 10.;
+    let template = crate::game_projection::defaults()["bank_account"].clone();
+    gamer.insert(
+        "bank_account".into(),
+        crate::game_legacy::archived(&saved, template).map_err(invalid)?,
+    );
+    add_number(gamer, "coins", total);
     Ok(total)
 }
 
 fn bank_projection(gamer: &Map<String, Value>, level: i64) -> Value {
-    let legacy=legacy_deposit(gamer);
+    let legacy = legacy_deposit(gamer);
     let account = gamer.get("bank_account").and_then(tagged_fields_immutable);
     let credit = account
         .and_then(|fields| fields.get("credit"))
@@ -1785,15 +1807,23 @@ fn effect_fields(value: &Value) -> Option<&Map<String, Value>> {
 pub(crate) fn timed_buff(key: &str, now: &str) -> Option<Value> {
     let (period, effect) = key.split_once(" зелье ")?;
     let duration = match period {
-        "Часовое" => 60, "Суточное" => 1440, "Недельное" => 10080, _ => return None,
+        "Часовое" => 60,
+        "Суточное" => 1440,
+        "Недельное" => 10080,
+        _ => return None,
     };
     let (target, value) = match effect {
-        "доходности" => ("coins", 0.5), "супердоходности" => ("coins", 10.0),
-        "просвещения" => ("exp", 10.0), "познания" => ("exp", 1.0), _ => return None,
+        "доходности" => ("coins", 0.5),
+        "супердоходности" => ("coins", 10.0),
+        "просвещения" => ("exp", 10.0),
+        "познания" => ("exp", 1.0),
+        _ => return None,
     };
-    Some(json!({"__type__":"game_data.Buff","fields":{"name":key,"description":"Временный бонус предмета.",
+    Some(
+        json!({"__type__":"game_data.Buff","fields":{"name":key,"description":"Временный бонус предмета.",
         "buff_type":"positive","target_cf":target,"value":value,"duration_minutes":duration,
-        "start_time":now,"end_time":effect_end_time(now, duration)?,"source":key,"stackable":false}}))
+        "start_time":now,"end_time":effect_end_time(now, duration)?,"source":key,"stackable":false}}),
+    )
 }
 
 fn effect_end_time(start: &str, duration_minutes: i64) -> Option<String> {
@@ -2061,7 +2091,11 @@ fn inventory_buff_definitions(category: &str, item_key: &str) -> Vec<InventoryBu
     if category == "Парфюм" {
         if let Some(item) = PERFUMES.iter().find(|item| item.key == item_key) {
             return vec![inventory_buff_definition(
-                &item.key, &item.effect, &item.target, item.bonus, false,
+                &item.key,
+                &item.effect,
+                &item.target,
+                item.bonus,
+                false,
             )];
         }
         if item_identifier_matches(item_key, "First Cherry") {
@@ -2204,7 +2238,8 @@ fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) 
                 if count <= 0 {
                     continue;
                 }
-                let count = if category == "Парфюм" && PERFUMES.iter().any(|p| p.key == *item_key) {
+                let count = if category == "Парфюм" && PERFUMES.iter().any(|p| p.key == *item_key)
+                {
                     if !perfumes.contains(&item_key.as_str()) {
                         continue;
                     }
@@ -2818,9 +2853,15 @@ fn game_perfume_tiers_only_show_and_reward_the_best_owned_bottle_per_target() {
     let mut gamer = json!({"items":{"Парфюм":{
         "Lavender Margins":2, "Bumblebee Post":1, "Paper Dove":1, "Velvet Backstage":1,
     }}});
-    for (bonus, active, sold) in [(0.43, "Bumblebee Post", false), (0.40, "Lavender Margins", true)] {
+    for (bonus, active, sold) in [
+        (0.43, "Bumblebee Post", false),
+        (0.40, "Lavender Margins", true),
+    ] {
         if sold {
-            gamer["items"]["Парфюм"].as_object_mut().unwrap().remove("Bumblebee Post");
+            gamer["items"]["Парфюм"]
+                .as_object_mut()
+                .unwrap()
+                .remove("Bumblebee Post");
         }
         let profile = gamer.as_object().unwrap();
         let owned = |name: &str| item_count(profile, "Парфюм", name) > 0;
@@ -2829,37 +2870,54 @@ fn game_perfume_tiers_only_show_and_reward_the_best_owned_bottle_per_target() {
         let view = buffs_projection(profile, "2026-12-17T10:00:00", "2026-12-17T10:00:00Z");
         let shown = view["positive"].as_array().unwrap();
         assert_eq!(shown.len(), 3);
-        assert!(shown.iter().any(|buff| buff["source"] == active && buff["stacks"] == 1));
-        assert!(shown.iter().any(|buff| buff["source"] == "Velvet Backstage"));
+        assert!(shown
+            .iter()
+            .any(|buff| buff["source"] == active && buff["stacks"] == 1));
+        assert!(shown
+            .iter()
+            .any(|buff| buff["source"] == "Velvet Backstage"));
         assert!(shown.iter().any(|buff| buff["source"] == "Paper Dove"));
     }
 }
 #[test]
 fn game_web_inventory_effects_match_native_definitions() {
-    let web: Value = serde_json::from_str(include_str!("../../src/cloud/inventoryEffects.json")).unwrap();
+    let web: Value =
+        serde_json::from_str(include_str!("../../src/cloud/inventoryEffects.json")).unwrap();
     let mut effects = json!({});
-    let keys = CATALOG.iter().map(|item| (item.category, item.key))
+    let keys = CATALOG
+        .iter()
+        .map(|item| (item.category, item.key))
         .chain(REWARD_METADATA.iter().map(|item| ("Награды", item.0)))
         .chain(QUEST_REWARD_BUFFS.iter().map(|item| ("Награды", item.0)));
     for (category, key) in keys {
         let definitions = inventory_buff_definitions(category, key);
-        if definitions.is_empty() { continue; }
-        effects[category][key] = json!(definitions.into_iter().map(|buff| {
-            assert_eq!(buff.buff_type, "positive");
-            json!({"name":buff.name, "description":buff.description, "target":buff.target,
+        if definitions.is_empty() {
+            continue;
+        }
+        effects[category][key] = json!(definitions
+            .into_iter()
+            .map(|buff| {
+                assert_eq!(buff.buff_type, "positive");
+                json!({"name":buff.name, "description":buff.description, "target":buff.target,
                 "value":buff.value, "stackable":buff.stackable})
-        }).collect::<Vec<_>>());
+            })
+            .collect::<Vec<_>>());
     }
     assert_eq!(effects, web);
 }
 
 #[test]
 fn game_web_cabinet_catalog_matches_native_projection() {
-    let web: Value = serde_json::from_str(include_str!("../../src/cloud/cabinetCatalog.json")).unwrap();
-    let data = json!({"cabinet_relics":RELIC_DEFINITIONS.iter().map(|item| item.key).collect::<Vec<_>>()});
+    let web: Value =
+        serde_json::from_str(include_str!("../../src/cloud/cabinetCatalog.json")).unwrap();
+    let data =
+        json!({"cabinet_relics":RELIC_DEFINITIONS.iter().map(|item| item.key).collect::<Vec<_>>()});
     let native = manuscripts_projection(data.as_object().unwrap());
     assert_eq!(native["milestones"], web["milestones"]);
-    assert_eq!(web["relics"].as_array().unwrap().len(), RELIC_DEFINITIONS.len());
+    assert_eq!(
+        web["relics"].as_array().unwrap().len(),
+        RELIC_DEFINITIONS.len()
+    );
     for (i, definition) in RELIC_DEFINITIONS.iter().enumerate() {
         let mut item = web["relics"][i].clone();
         assert_eq!(item["required_progress"], definition.required_progress);
@@ -2871,7 +2929,9 @@ fn game_web_cabinet_catalog_matches_native_projection() {
         assert_eq!(item, native["cabinet"]["relics"][i]);
     }
     let mut sets = web["sets"].clone();
-    for set in sets.as_array_mut().unwrap() { set["unlocked"] = json!(true); }
+    for set in sets.as_array_mut().unwrap() {
+        set["unlocked"] = json!(true);
+    }
     assert_eq!(sets, native["cabinet"]["sets"]);
 }
 
@@ -3001,49 +3061,70 @@ fn game_specialization_clock_exposes_exact_change_and_ability_boundaries() {
         let view = specializations_projection(gamer.as_object().unwrap(), now);
         assert_eq!(view["change_seconds_remaining"], left);
         assert_eq!(view["change_days_remaining"], left);
-        let selected = view["items"].as_array().unwrap().iter().find(|row| row["selected"] == true).unwrap();
+        let selected = view["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["selected"] == true)
+            .unwrap();
         assert_eq!(selected["ability"]["remaining_seconds"], left);
     }
 }
 
 #[test]
 fn game_specializations_match_web_and_ritualist_protects_once() {
-    let web: Value=serde_json::from_str(include_str!("../../src/cloud/specializations.json")).unwrap();
+    let web: Value =
+        serde_json::from_str(include_str!("../../src/cloud/specializations.json")).unwrap();
     let desktop=json!(SPECIALIZATION_DEFINITIONS.iter().map(|d|json!({
         "key":d.key,"name":d.name,"description":d.description,"base_bonus":d.base_bonus,
         "mastery_step":d.mastery_step,"ability_name":d.ability_name,"ability_description":d.ability_description
     })).collect::<Vec<_>>());
-    assert_eq!(web,desktop);
-    let at="2026-12-13T10:00:00Z";
-    let mut profile=json!({"gamer":{"level":3,"writing_session_streak":2}});
-    GameApplicationService::select_specialty("ritualist".into(),&mut profile,at).unwrap();
-    GameApplicationService::activate_specialty(&mut profile,at).unwrap();
-    let base=crate::game_projection::account_base(&profile).unwrap();
-    let mut restored=crate::game_projection::materialize_account(&json!({}),&base).unwrap();
-    for expected in [2,0] {
-        restored["gamer"]["writing_session"]=json!({"target_symbols":100,"progress":0});
-        GameApplicationService::finish_session_state(&mut restored,at).unwrap();
-        assert_eq!(restored["gamer"]["writing_session_streak"],expected);
-        assert!(GameApplicationService::activate_specialty(&mut restored,at).is_err());
+    assert_eq!(web, desktop);
+    let at = "2026-12-13T10:00:00Z";
+    let mut profile = json!({"gamer":{"level":3,"writing_session_streak":2}});
+    GameApplicationService::select_specialty("ritualist".into(), &mut profile, at).unwrap();
+    GameApplicationService::activate_specialty(&mut profile, at).unwrap();
+    let base = crate::game_projection::account_base(&profile).unwrap();
+    let mut restored = crate::game_projection::materialize_account(&json!({}), &base).unwrap();
+    for expected in [2, 0] {
+        restored["gamer"]["writing_session"] = json!({"target_symbols":100,"progress":0});
+        GameApplicationService::finish_session_state(&mut restored, at).unwrap();
+        assert_eq!(restored["gamer"]["writing_session_streak"], expected);
+        assert!(GameApplicationService::activate_specialty(&mut restored, at).is_err());
     }
 }
 
 #[test]
 fn game_session_catalog_matches_web() {
-    let web: Value = serde_json::from_str(include_str!("../../src/cloud/sessionCatalog.json")).unwrap();
+    let web: Value =
+        serde_json::from_str(include_str!("../../src/cloud/sessionCatalog.json")).unwrap();
     let desktop = json!({"modes": SESSION_MODE_DEFINITIONS.iter().map(|(key,name,description,reward_bonus)| json!({"key":key,"name":name,"description":description,"reward_bonus":reward_bonus})).collect::<Vec<_>>(), "intentions": SESSION_INTENTION_DEFINITIONS.iter().map(|(key,description)| json!({"key":key,"name":key,"description":description})).collect::<Vec<_>>()});
     assert_eq!(web, desktop);
 }
 
 #[test]
 fn game_weekly_catalog_matches_web() {
-    let web: Value = serde_json::from_str(include_str!("../../src/cloud/weeklyChallenges.json")).unwrap();
+    let web: Value =
+        serde_json::from_str(include_str!("../../src/cloud/weeklyChallenges.json")).unwrap();
     let desktop = weekly_challenge_projection(&Map::new());
-    assert_eq!(desktop["catalog"].as_array().unwrap().len(),web.as_array().unwrap().len());
-    for (native,item) in desktop["catalog"].as_array().unwrap().iter().zip(web.as_array().unwrap()) {
-        for field in ["key","name","description","target"] { assert_eq!(native[field],item[field]); }
-        for field in ["coins","experience","inspiration"] {
-            assert_eq!(native["reward"][field].as_f64(),item["reward"][field].as_f64());
+    assert_eq!(
+        desktop["catalog"].as_array().unwrap().len(),
+        web.as_array().unwrap().len()
+    );
+    for (native, item) in desktop["catalog"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(web.as_array().unwrap())
+    {
+        for field in ["key", "name", "description", "target"] {
+            assert_eq!(native[field], item[field]);
+        }
+        for field in ["coins", "experience", "inspiration"] {
+            assert_eq!(
+                native["reward"][field].as_f64(),
+                item["reward"][field].as_f64()
+            );
         }
     }
 }
@@ -3098,9 +3179,12 @@ fn project_state(
     // Only the view may join a historical series. Commands and their
     // before/after checks always use the original portable account state.
     let restored = connection.and_then(|db| {
-        crate::game_sync::display_global_streak(db, &root["global_streak"]).ok().flatten()
+        crate::game_sync::display_global_streak(db, &root["global_streak"])
+            .ok()
+            .flatten()
     });
-    let global = restored.as_ref()
+    let global = restored
+        .as_ref()
         .or_else(|| root_object.get("global_streak"))
         .and_then(Value::as_object)
         .or_else(|| root_object.get("game").and_then(Value::as_object));
@@ -3319,8 +3403,9 @@ impl GameApplicationService {
         // A pre-upgrade timer stays local. Only a new start on a migrated
         // account can opt this timer into the authenticated event chain.
         let intent = match intent {
-            Some(crate::game_writer::AccountIntent::Session("session_finish" | "session_cancel"))
-                if state["gamer"]["writing_session"]["portable"] != true => None,
+            Some(crate::game_writer::AccountIntent::Session(
+                "session_finish" | "session_cancel",
+            )) if state["gamer"]["writing_session"]["portable"] != true => None,
             other => other,
         };
         let (message, result) = mutator(&mut state, &mut rng, &now)?;
@@ -3374,7 +3459,14 @@ impl GameApplicationService {
             .map_err(|error| GameError::Database(error.to_string()))?;
         let logical_day =
             crate::streaks::logical_writing_day(connection).map_err(GameError::Database)?;
-        let state = project_state(Some(connection), &state, &now, &effects_now, &logical_day, enabled)?;
+        let state = project_state(
+            Some(connection),
+            &state,
+            &now,
+            &effects_now,
+            &logical_day,
+            enabled,
+        )?;
         let messages = message.clone().into_iter().collect::<Vec<_>>();
         Ok(GameCommandResponse {
             ok: true,
@@ -3421,69 +3513,97 @@ impl GameApplicationService {
         Ok(state["notifications"].clone())
     }
 
-    fn bank_intent(operation: &'static str, amount: f64, days: i64, flag: bool) -> Option<crate::game_writer::AccountIntent> {
-        Some(crate::game_writer::AccountIntent::Bank { operation, amount, days, flag, at:String::new() })
+    fn bank_intent(
+        operation: &'static str,
+        amount: f64,
+        days: i64,
+        flag: bool,
+    ) -> Option<crate::game_writer::AccountIntent> {
+        Some(crate::game_writer::AccountIntent::Bank {
+            operation,
+            amount,
+            days,
+            flag,
+            at: String::new(),
+        })
     }
 
     pub fn process_bank_events(_auto_pay: bool) -> GameResult<GameCommandResponse> {
-        let mut db=crate::open_projects_database().map_err(GameError::Database)?;
+        let mut db = crate::open_projects_database().map_err(GameError::Database)?;
         Self::process_bank_sqlite(&mut db)
     }
 
-    pub(crate) fn process_bank_sqlite(db:&mut Connection)->GameResult<GameCommandResponse>{
-        Self::mutate_portable_sqlite(db,false, Self::bank_intent("process",0.0,0,false), |state, _rng, now| {
-            let gamer = gamer_object(state)?;
-            if legacy_deposit(gamer) {
-                let d=&gamer["bank_account"]["fields"]["deposit"]["fields"];
-                let start=crate::streaks::date_days(&text_value(d.get("give_date"),""));
-                let today=now.get(..10).and_then(crate::streaks::date_days);
-                if !start.zip(today).is_some_and(|(s,t)| t>=s+d["days_until_return"].as_i64().unwrap_or(i64::MAX/2)) {return Ok((None,None));}
-                let interest=d["interest"].clone();
-                let total=return_legacy_deposit(gamer,now,false)?;
-                return Ok((Some(format!("Срок вклада завершен. На счет возвращено {total} монет.")),Some(json!({"amount":total,"interest":interest}))));
-            }
-            let matured = gamer
-                .get("bank_account")
-                .and_then(tagged_fields_immutable)
-                .and_then(|fields| fields.get("deposit"))
-                .filter(|value| !value.is_null())
-                .and_then(tagged_fields_immutable)
-                .and_then(|fields| {
-                    let opened = text_value(fields.get("give_date"), "");
-                    let days = integer_field(fields, "days_until_return", 1).max(1);
-                    let principal = number_field(fields, "deposit_sum", 0.0).max(0.0);
-                    let rate = number_field(fields, "interest_rate_on_deposit", 1.0).max(0.0);
-                    let interest =
-                        rounded_money(principal * ((1.0 + rate / 100.0).powi(days as i32) - 1.0));
-                    iso_epoch_seconds(&opened)
-                        .zip(iso_epoch_seconds(now))
-                        .filter(|(opened, current)| *current >= *opened + days * 86_400)
-                        .map(|_| (principal, interest))
-                });
+    pub(crate) fn process_bank_sqlite(db: &mut Connection) -> GameResult<GameCommandResponse> {
+        Self::mutate_portable_sqlite(
+            db,
+            false,
+            Self::bank_intent("process", 0.0, 0, false),
+            |state, _rng, now| {
+                let gamer = gamer_object(state)?;
+                if legacy_deposit(gamer) {
+                    let d = &gamer["bank_account"]["fields"]["deposit"]["fields"];
+                    let start = crate::streaks::date_days(&text_value(d.get("give_date"), ""));
+                    let today = now.get(..10).and_then(crate::streaks::date_days);
+                    if !start.zip(today).is_some_and(|(s, t)| {
+                        t >= s + d["days_until_return"].as_i64().unwrap_or(i64::MAX / 2)
+                    }) {
+                        return Ok((None, None));
+                    }
+                    let interest = d["interest"].clone();
+                    let total = return_legacy_deposit(gamer, now, false)?;
+                    return Ok((
+                        Some(format!(
+                            "Срок вклада завершен. На счет возвращено {total} монет."
+                        )),
+                        Some(json!({"amount":total,"interest":interest})),
+                    ));
+                }
+                let matured = gamer
+                    .get("bank_account")
+                    .and_then(tagged_fields_immutable)
+                    .and_then(|fields| fields.get("deposit"))
+                    .filter(|value| !value.is_null())
+                    .and_then(tagged_fields_immutable)
+                    .and_then(|fields| {
+                        let opened = text_value(fields.get("give_date"), "");
+                        let days = integer_field(fields, "days_until_return", 1).max(1);
+                        let principal = number_field(fields, "deposit_sum", 0.0).max(0.0);
+                        let rate = number_field(fields, "interest_rate_on_deposit", 1.0).max(0.0);
+                        let interest = rounded_money(
+                            principal * ((1.0 + rate / 100.0).powi(days as i32) - 1.0),
+                        );
+                        iso_epoch_seconds(&opened)
+                            .zip(iso_epoch_seconds(now))
+                            .filter(|(opened, current)| *current >= *opened + days * 86_400)
+                            .map(|_| (principal, interest))
+                    });
 
-            let Some((principal, interest)) = matured else {
-                return Ok((None, None));
-            };
-            let total = rounded_money(principal + interest);
-            add_number(gamer, "coins", total);
-            let bank = gamer
-                .get_mut("bank_account")
-                .and_then(tagged_fields)
-                .ok_or_else(|| GameError::InvalidState("Некорректный банковский счёт.".into()))?;
-            bank.insert("deposit".into(), Value::Null);
-            array_mut(bank, "deposit_history").push(json!({
-                "sum": principal,
-                "interest": interest,
-                "status": "auto_returned",
-                "returned_date": now,
-            }));
-            Ok((
-                Some(format!(
-                    "Срок вклада завершен. На счет возвращено {total} монет."
-                )),
-                Some(json!({"amount":total,"interest":interest})),
-            ))
-        })
+                let Some((principal, interest)) = matured else {
+                    return Ok((None, None));
+                };
+                let total = rounded_money(principal + interest);
+                add_number(gamer, "coins", total);
+                let bank = gamer
+                    .get_mut("bank_account")
+                    .and_then(tagged_fields)
+                    .ok_or_else(|| {
+                        GameError::InvalidState("Некорректный банковский счёт.".into())
+                    })?;
+                bank.insert("deposit".into(), Value::Null);
+                array_mut(bank, "deposit_history").push(json!({
+                    "sum": principal,
+                    "interest": interest,
+                    "status": "auto_returned",
+                    "returned_date": now,
+                }));
+                Ok((
+                    Some(format!(
+                        "Срок вклада завершен. На счет возвращено {total} монет."
+                    )),
+                    Some(json!({"amount":total,"interest":interest})),
+                ))
+            },
+        )
     }
 
     pub fn preview_bank_product(request: BankProductRequest) -> GameResult<GameCommandResponse> {
@@ -3543,16 +3663,21 @@ impl GameApplicationService {
             item_id: item_id.clone(),
             count,
         };
-        Self::mutate_portable_sqlite(connection, false, Some(crate::game_writer::AccountIntent::Inventory(intent)), move |state, rng, now| {
-            let gamer = gamer_object(state)?;
-            let item = catalog_item(&category, &item_id)
-                .ok_or_else(|| GameError::NotFound("Предмет не найден.".into()))?;
-            if operation == "use" {
-                Self::use_item_mutation(gamer, item, count, rng, now)
-            } else {
-                Self::trade_item(gamer, item, count, operation)
-            }
-        })
+        Self::mutate_portable_sqlite(
+            connection,
+            false,
+            Some(crate::game_writer::AccountIntent::Inventory(intent)),
+            move |state, rng, now| {
+                let gamer = gamer_object(state)?;
+                let item = catalog_item(&category, &item_id)
+                    .ok_or_else(|| GameError::NotFound("Предмет не найден.".into()))?;
+                if operation == "use" {
+                    Self::use_item_mutation(gamer, item, count, rng, now)
+                } else {
+                    Self::trade_item(gamer, item, count, operation)
+                }
+            },
+        )
     }
 
     fn trade_item(
@@ -3686,9 +3811,9 @@ impl GameApplicationService {
             )));
         }
         if item.key == "Жетон новой цели" {
-            let next = token_target(gamer)
-                .filter(|_| count == 1)
-                .ok_or_else(|| GameError::PrerequisiteMissing("Этот предмет нельзя использовать напрямую.".into()))?;
+            let next = token_target(gamer).filter(|_| count == 1).ok_or_else(|| {
+                GameError::PrerequisiteMissing("Этот предмет нельзя использовать напрямую.".into())
+            })?;
             gamer.insert("daily_challenge".into(), next);
         }
         if equipment_effect(item.key).is_some() && !apply_equipment(gamer, item.key, count) {
@@ -3751,7 +3876,9 @@ impl GameApplicationService {
                     array_mut(gamer, "lottery_history").push(draw);
                 }
                 key => {
-                    if let Some(buff) = timed_buff(key, now) { array_mut(gamer, "buffs").push(buff); }
+                    if let Some(buff) = timed_buff(key, now) {
+                        array_mut(gamer, "buffs").push(buff);
+                    }
                 }
             }
         }
@@ -4066,7 +4193,8 @@ pub(crate) fn settle_local_progress(
         .map_err(|e| e.to_string())?;
     let local_now = GameApplicationService::local_now(&savepoint).map_err(|e| e.to_string())?;
     let day = crate::streaks::logical_writing_day(&savepoint)?;
-    let view = project_state(Some(&savepoint), &state, &now, &local_now, &day, true).map_err(|e| e.to_string())?;
+    let view = project_state(Some(&savepoint), &state, &now, &local_now, &day, true)
+        .map_err(|e| e.to_string())?;
     savepoint
         .execute(
             "UPDATE game_state SET schema_version=?1,payload_json=?2,updated_at=?3 WHERE id=1",
@@ -4464,39 +4592,48 @@ impl GameApplicationService {
                 "Редакторский проход требует намерения отредактировать текст.".into(),
             ));
         }
-        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Session("session_start")),move |state, _rng, now| {
-            let gamer = gamer_object(state)?;
-            if gamer
-                .get("writing_session")
-                .is_some_and(|value| !value.is_null())
-            {
-                return Err(GameError::InvalidState(
-                    "Сначала завершите текущую писательскую сессию.".into(),
-                ));
-            }
-            gamer.insert("writing_session".into(), json!({"started_at":now,"clock_source":"wall","duration_minutes":request.duration_minutes,"target_symbols":request.target_symbols,"progress":0,"intention":request.intention,"mode":request.mode}));
-            Ok((Some("Писательская сессия начата.".into()), None))
-        })
+        Self::mutate_portable(
+            false,
+            Some(crate::game_writer::AccountIntent::Session("session_start")),
+            move |state, _rng, now| {
+                let gamer = gamer_object(state)?;
+                if gamer
+                    .get("writing_session")
+                    .is_some_and(|value| !value.is_null())
+                {
+                    return Err(GameError::InvalidState(
+                        "Сначала завершите текущую писательскую сессию.".into(),
+                    ));
+                }
+                gamer.insert("writing_session".into(), json!({"started_at":now,"clock_source":"wall","duration_minutes":request.duration_minutes,"target_symbols":request.target_symbols,"progress":0,"intention":request.intention,"mode":request.mode}));
+                Ok((Some("Писательская сессия начата.".into()), None))
+            },
+        )
     }
 
     pub fn finish_session() -> GameResult<GameCommandResponse> {
-        let mut db=crate::open_projects_database().map_err(GameError::Database)?;
+        let mut db = crate::open_projects_database().map_err(GameError::Database)?;
         Self::finish_session_sqlite(&mut db)
     }
 
     pub(crate) fn finish_session_sqlite(db: &mut Connection) -> GameResult<GameCommandResponse> {
-        Self::mutate_portable_sqlite(db,false,Some(crate::game_writer::AccountIntent::Session("session_finish")),
-            |state, _rng, now| Self::finish_session_state(state,now))
+        Self::mutate_portable_sqlite(
+            db,
+            false,
+            Some(crate::game_writer::AccountIntent::Session("session_finish")),
+            |state, _rng, now| Self::finish_session_state(state, now),
+        )
     }
 
-    pub(crate) fn finish_session_state(state:&mut Value, now:&str) -> GameResult<(Option<String>,Option<Value>)> {
+    pub(crate) fn finish_session_state(
+        state: &mut Value,
+        now: &str,
+    ) -> GameResult<(Option<String>, Option<Value>)> {
         let gamer = gamer_object(state)?;
         let session = gamer
             .remove("writing_session")
             .filter(|value| !value.is_null())
-            .ok_or_else(|| {
-                GameError::InvalidState("Нет активной писательской сессии.".into())
-            })?;
+            .ok_or_else(|| GameError::InvalidState("Нет активной писательской сессии.".into()))?;
         let session_object = session
             .as_object()
             .ok_or_else(|| GameError::InvalidState("Некорректная сессия.".into()))?;
@@ -4512,19 +4649,18 @@ impl GameApplicationService {
         } else {
             ("failed", 0.0, false)
         };
-        let (grade, multiplier) = if successful
-            && integer_field(gamer, "session_grade_boosts", 0) > 0
-            && grade != "gold"
-        {
-            gamer.insert("session_grade_boosts".into(), json!(0));
-            if grade == "bronze" {
-                ("silver", 1.15)
+        let (grade, multiplier) =
+            if successful && integer_field(gamer, "session_grade_boosts", 0) > 0 && grade != "gold"
+            {
+                gamer.insert("session_grade_boosts".into(), json!(0));
+                if grade == "bronze" {
+                    ("silver", 1.15)
+                } else {
+                    ("gold", 1.30)
+                }
             } else {
-                ("gold", 1.30)
-            }
-        } else {
-            (grade, multiplier)
-        };
+                (grade, multiplier)
+            };
         let mut protected = false;
         if !successful {
             let ritualist_protection = gamer.get("specialization").and_then(Value::as_str)
@@ -4610,63 +4746,71 @@ impl GameApplicationService {
     }
 
     pub fn cancel_session() -> GameResult<GameCommandResponse> {
-        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Session("session_cancel")),|state, _rng, _now| {
-            gamer_object(state)?
-                .remove("writing_session")
-                .filter(|value| !value.is_null())
-                .ok_or_else(|| {
-                    GameError::InvalidState("Нет активной писательской сессии.".into())
-                })?;
-            Ok((
-                Some("Писательская сессия отменена без штрафа.".into()),
-                None,
-            ))
-        })
+        Self::mutate_portable(
+            false,
+            Some(crate::game_writer::AccountIntent::Session("session_cancel")),
+            |state, _rng, _now| {
+                gamer_object(state)?
+                    .remove("writing_session")
+                    .filter(|value| !value.is_null())
+                    .ok_or_else(|| {
+                        GameError::InvalidState("Нет активной писательской сессии.".into())
+                    })?;
+                Ok((
+                    Some("Писательская сессия отменена без штрафа.".into()),
+                    None,
+                ))
+            },
+        )
     }
 
     pub fn select_daily(request: DailyChallengeRequest) -> GameResult<GameCommandResponse> {
-        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Daily),move |state, _rng, _now| {
-            let gamer = gamer_object(state)?;
-            let options = gamer
-                .get("daily_challenge_options")
-                .and_then(Value::as_array)
-                .ok_or_else(|| GameError::NotFound("Неизвестный вариант цели дня.".into()))?;
-            let option = options
-                .iter()
-                .find(|value| {
-                    value.get("option_id").and_then(Value::as_str)
-                        == Some(request.option_id.as_str())
-                })
-                .cloned()
-                .ok_or_else(|| GameError::NotFound("Неизвестный вариант цели дня.".into()))?;
-            let current = gamer.get("daily_challenge").and_then(Value::as_object);
-            if current
-                .and_then(|value| value.get("completed"))
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
-                return Err(GameError::AlreadyClaimed(
-                    "Выполненную цель дня заменить нельзя.".into(),
-                ));
-            }
-            if current
-                .and_then(|value| value.get("option_id"))
-                .and_then(Value::as_str)
-                == Some(request.option_id.as_str())
-            {
-                return Err(GameError::InvalidState(
-                    "Этот вариант цели дня уже выбран.".into(),
-                ));
-            }
-            if number_field(gamer, "inspiration", 0.0) < 15.0 {
-                return Err(GameError::InsufficientFunds(
-                    "Недостаточно вдохновения для смены цели дня.".into(),
-                ));
-            }
-            add_number(gamer, "inspiration", -15.0);
-            gamer.insert("daily_challenge".into(), option);
-            Ok((Some("Выбрана новая цель дня.".into()), None))
-        })
+        Self::mutate_portable(
+            false,
+            Some(crate::game_writer::AccountIntent::Daily),
+            move |state, _rng, _now| {
+                let gamer = gamer_object(state)?;
+                let options = gamer
+                    .get("daily_challenge_options")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| GameError::NotFound("Неизвестный вариант цели дня.".into()))?;
+                let option = options
+                    .iter()
+                    .find(|value| {
+                        value.get("option_id").and_then(Value::as_str)
+                            == Some(request.option_id.as_str())
+                    })
+                    .cloned()
+                    .ok_or_else(|| GameError::NotFound("Неизвестный вариант цели дня.".into()))?;
+                let current = gamer.get("daily_challenge").and_then(Value::as_object);
+                if current
+                    .and_then(|value| value.get("completed"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    return Err(GameError::AlreadyClaimed(
+                        "Выполненную цель дня заменить нельзя.".into(),
+                    ));
+                }
+                if current
+                    .and_then(|value| value.get("option_id"))
+                    .and_then(Value::as_str)
+                    == Some(request.option_id.as_str())
+                {
+                    return Err(GameError::InvalidState(
+                        "Этот вариант цели дня уже выбран.".into(),
+                    ));
+                }
+                if number_field(gamer, "inspiration", 0.0) < 15.0 {
+                    return Err(GameError::InsufficientFunds(
+                        "Недостаточно вдохновения для смены цели дня.".into(),
+                    ));
+                }
+                add_number(gamer, "inspiration", -15.0);
+                gamer.insert("daily_challenge".into(), option);
+                Ok((Some("Выбрана новая цель дня.".into()), None))
+            },
+        )
     }
 
     pub fn start_weekly(request: WeeklyChallengeRequest) -> GameResult<GameCommandResponse> {
@@ -4675,26 +4819,30 @@ impl GameApplicationService {
                 "Неизвестное недельное испытание.".into(),
             ));
         }
-        Self::mutate_portable(false, Some(crate::game_writer::AccountIntent::Weekly), move |state, _rng, now| {
-            let gamer = gamer_object(state)?;
-            if gamer
-                .get("weekly_challenge")
-                .is_some_and(|value| !value.is_null())
-            {
-                return Err(GameError::AlreadyClaimed(
-                    "Недельное испытание уже выбрано.".into(),
-                ));
-            }
-            let week_start = iso_epoch_seconds(now)
-                .map(|seconds| {
-                    let days = seconds.div_euclid(86_400);
-                    let monday = days - (days + 3).rem_euclid(7);
-                    iso_date_from_days(monday)
-                })
-                .unwrap_or_else(|| now.get(..10).unwrap_or(now).to_string());
-            gamer.insert("weekly_challenge".into(),json!({"key":request.challenge_id,"week_start":week_start,"progress":0,"writing_days":[],"completed":false}));
-            Ok((Some("Начато недельное испытание.".into()), None))
-        })
+        Self::mutate_portable(
+            false,
+            Some(crate::game_writer::AccountIntent::Weekly),
+            move |state, _rng, now| {
+                let gamer = gamer_object(state)?;
+                if gamer
+                    .get("weekly_challenge")
+                    .is_some_and(|value| !value.is_null())
+                {
+                    return Err(GameError::AlreadyClaimed(
+                        "Недельное испытание уже выбрано.".into(),
+                    ));
+                }
+                let week_start = iso_epoch_seconds(now)
+                    .map(|seconds| {
+                        let days = seconds.div_euclid(86_400);
+                        let monday = days - (days + 3).rem_euclid(7);
+                        iso_date_from_days(monday)
+                    })
+                    .unwrap_or_else(|| now.get(..10).unwrap_or(now).to_string());
+                gamer.insert("weekly_challenge".into(),json!({"key":request.challenge_id,"week_start":week_start,"progress":0,"writing_days":[],"completed":false}));
+                Ok((Some("Начато недельное испытание.".into()), None))
+            },
+        )
     }
 
     pub fn activate_inspiration(ability_id: String) -> GameResult<GameCommandResponse> {
@@ -4712,7 +4860,7 @@ impl GameApplicationService {
             "creative_surge" => Some(crate::game_writer::AccountIntent::CreativeSurge),
             "challenge_focus" => Some(crate::game_writer::AccountIntent::ChallengeFocus),
             "session_spark" => Some(crate::game_writer::AccountIntent::Session("session_spark")),
-            _=>None,
+            _ => None,
         };
         Self::mutate_portable(false, intent, move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
@@ -4738,130 +4886,147 @@ impl GameApplicationService {
                 "Неизвестный выбор творческого события.".into(),
             ));
         }
-        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Creative),move |state, rng, now| {
-            let gamer = gamer_object(state)?;
-            let event = gamer
-                .get("pending_creative_event")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    GameError::InvalidState("Нет творческого события, ожидающего решения.".into())
-                })?
-                .to_string();
-            let success = request.choice == "safe" || rng.uniform_u32(100) < 55;
-            if success {
-                add_capped(
-                    gamer,
-                    "inspiration",
-                    if request.choice == "safe" { 10.0 } else { 5.0 },
-                    100.0,
-                );
-            } else {
-                add_number(
-                    gamer,
-                    "inspiration",
-                    -number_field(gamer, "inspiration", 0.0).min(5.0),
-                );
-            }
-            let history = array_mut(gamer, "creative_event_history");
-            history.push(
+        Self::mutate_portable(
+            false,
+            Some(crate::game_writer::AccountIntent::Creative),
+            move |state, rng, now| {
+                let gamer = gamer_object(state)?;
+                let event = gamer
+                    .get("pending_creative_event")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        GameError::InvalidState(
+                            "Нет творческого события, ожидающего решения.".into(),
+                        )
+                    })?
+                    .to_string();
+                let success = request.choice == "safe" || rng.uniform_u32(100) < 55;
+                if success {
+                    add_capped(
+                        gamer,
+                        "inspiration",
+                        if request.choice == "safe" { 10.0 } else { 5.0 },
+                        100.0,
+                    );
+                } else {
+                    add_number(
+                        gamer,
+                        "inspiration",
+                        -number_field(gamer, "inspiration", 0.0).min(5.0),
+                    );
+                }
+                let history = array_mut(gamer, "creative_event_history");
+                history.push(
                 json!({"event":event,"choice":request.choice,"success":success,"resolved_at":now}),
             );
-            if history.len() > 20 {
-                history.drain(0..history.len() - 20);
-            }
-            gamer.remove("pending_creative_event");
-            Ok((
-                Some("Творческое событие завершено.".into()),
-                Some(json!({"success":success})),
-            ))
-        })
+                if history.len() > 20 {
+                    history.drain(0..history.len() - 20);
+                }
+                gamer.remove("pending_creative_event");
+                Ok((
+                    Some("Творческое событие завершено.".into()),
+                    Some(json!({"success":success})),
+                ))
+            },
+        )
     }
 
     pub fn select_specialization(id: String) -> GameResult<GameCommandResponse> {
         if !["marathoner", "ritualist", "finisher", "explorer", "editor"].contains(&id.as_str()) {
             return Err(GameError::NotFound("Неизвестная специализация.".into()));
         }
-        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Specialization(false)),
-            move |state,_rng,now| Self::select_specialty(id, state,now))
+        Self::mutate_portable(
+            false,
+            Some(crate::game_writer::AccountIntent::Specialization(false)),
+            move |state, _rng, now| Self::select_specialty(id, state, now),
+        )
     }
 
-    pub(crate) fn select_specialty(id: String, state:&mut Value, now:&str) -> GameResult<(Option<String>,Option<Value>)> {
-            let gamer = gamer_object(state)?;
-            if integer_field(gamer, "level", 1) < 3 {
-                return Err(GameError::PrerequisiteMissing(
-                    "Специализации открываются на 3 уровне.".into(),
-                ));
-            }
-            if let Some(changed_at) = gamer
-                .get("specialization_changed_at")
-                .map(|value| text_value(Some(value), ""))
-                .filter(|value| !value.is_empty())
+    pub(crate) fn select_specialty(
+        id: String,
+        state: &mut Value,
+        now: &str,
+    ) -> GameResult<(Option<String>, Option<Value>)> {
+        let gamer = gamer_object(state)?;
+        if integer_field(gamer, "level", 1) < 3 {
+            return Err(GameError::PrerequisiteMissing(
+                "Специализации открываются на 3 уровне.".into(),
+            ));
+        }
+        if let Some(changed_at) = gamer
+            .get("specialization_changed_at")
+            .map(|value| text_value(Some(value), ""))
+            .filter(|value| !value.is_empty())
+        {
+            if iso_epoch_seconds(now)
+                .zip(iso_epoch_seconds(&changed_at))
+                .is_some_and(|(current, previous)| current < previous + 14 * 86_400)
             {
-                if iso_epoch_seconds(now)
-                    .zip(iso_epoch_seconds(&changed_at))
-                    .is_some_and(|(current, previous)| current < previous + 14 * 86_400)
-                {
-                    return Err(GameError::CooldownActive(
-                        "Сменить специализацию можно через 14 дней.".into(),
-                    ));
-                }
-            }
-            if gamer.get("specialization").and_then(Value::as_str) == Some(id.as_str()) {
-                return Err(GameError::AlreadyClaimed(
-                    "Эта специализация уже выбрана.".into(),
+                return Err(GameError::CooldownActive(
+                    "Сменить специализацию можно через 14 дней.".into(),
                 ));
             }
-            gamer.insert("specialization".into(), json!(id));
-            gamer.insert("specialization_changed_at".into(), json!(now));
-            object_map(gamer, "specialization_mastery")
-                .entry(id.clone())
-                .or_insert(json!(0));
-            Ok((Some("Специализация выбрана.".into()), None))
-
+        }
+        if gamer.get("specialization").and_then(Value::as_str) == Some(id.as_str()) {
+            return Err(GameError::AlreadyClaimed(
+                "Эта специализация уже выбрана.".into(),
+            ));
+        }
+        gamer.insert("specialization".into(), json!(id));
+        gamer.insert("specialization_changed_at".into(), json!(now));
+        object_map(gamer, "specialization_mastery")
+            .entry(id.clone())
+            .or_insert(json!(0));
+        Ok((Some("Специализация выбрана.".into()), None))
     }
 
     pub fn activate_specialization() -> GameResult<GameCommandResponse> {
-        Self::mutate_portable(false,Some(crate::game_writer::AccountIntent::Specialization(true)),
-            move |state,_rng,now| Self::activate_specialty(state,now))
+        Self::mutate_portable(
+            false,
+            Some(crate::game_writer::AccountIntent::Specialization(true)),
+            move |state, _rng, now| Self::activate_specialty(state, now),
+        )
     }
 
-    pub(crate) fn activate_specialty(state:&mut Value, now:&str) -> GameResult<(Option<String>,Option<Value>)> {
-            let gamer = gamer_object(state)?;
-            let specialization = text_value(gamer.get("specialization"), "");
-            if specialization.is_empty() {
-                return Err(GameError::PrerequisiteMissing(
-                    "Сначала выберите специализацию.".into(),
+    pub(crate) fn activate_specialty(
+        state: &mut Value,
+        now: &str,
+    ) -> GameResult<(Option<String>, Option<Value>)> {
+        let gamer = gamer_object(state)?;
+        let specialization = text_value(gamer.get("specialization"), "");
+        if specialization.is_empty() {
+            return Err(GameError::PrerequisiteMissing(
+                "Сначала выберите специализацию.".into(),
+            ));
+        }
+        if let Some(ready_at) = gamer
+            .get("specialization_ability_ready_at")
+            .and_then(Value::as_object)
+            .and_then(|ready| ready.get(&specialization))
+            .map(|value| text_value(Some(value), ""))
+            .filter(|value| !value.is_empty())
+        {
+            if iso_epoch_seconds(now)
+                .zip(iso_epoch_seconds(&ready_at))
+                .is_some_and(|(current, activated)| current < activated + 86_400)
+            {
+                return Err(GameError::CooldownActive(
+                    "Умение специализации ещё не восстановилось.".into(),
                 ));
             }
-            if let Some(ready_at) = gamer
-                .get("specialization_ability_ready_at")
-                .and_then(Value::as_object)
-                .and_then(|ready| ready.get(&specialization))
-                .map(|value| text_value(Some(value), ""))
-                .filter(|value| !value.is_empty())
-            {
-                if iso_epoch_seconds(now)
-                    .zip(iso_epoch_seconds(&ready_at))
-                    .is_some_and(|(current, activated)| current < activated + 86_400)
-                {
-                    return Err(GameError::CooldownActive(
-                        "Умение специализации ещё не восстановилось.".into(),
-                    ));
-                }
-            }
-            let effects = object_map(gamer, "specialization_ability_effects");
-            if effects
-                .get(&specialization)
-                .is_some_and(|value| value.as_bool().unwrap_or(false))
-            {
-                return Err(GameError::AlreadyClaimed(
-                    "Эффект активного умения уже ожидает применения.".into(),
-                ));
-            }
-            effects.insert(specialization.clone(), json!(true));
-            object_map(gamer, "specialization_ability_ready_at").insert(specialization, json!(now));
-            Ok((Some("Умение специализации активировано.".into()), None))
-
+        }
+        let effects = object_map(gamer, "specialization_ability_effects");
+        if effects
+            .get(&specialization)
+            .is_some_and(|value| value.as_bool().unwrap_or(false))
+        {
+            return Err(GameError::AlreadyClaimed(
+                "Эффект активного умения уже ожидает применения.".into(),
+            ));
+        }
+        effects.insert(specialization.clone(), json!(true));
+        object_map(gamer, "specialization_ability_ready_at").insert(specialization, json!(now));
+        Ok((Some("Умение специализации активировано.".into()), None))
     }
 
     pub fn increase_skill(request: SkillRequest) -> GameResult<GameCommandResponse> {
@@ -4908,8 +5073,15 @@ impl GameApplicationService {
         Self::quest_sqlite(&mut db, id, start)
     }
 
-    pub(crate) fn quest_sqlite(db: &mut Connection, id: String, start: bool) -> GameResult<GameCommandResponse> {
-        let intent = crate::game_writer::AccountIntent::Quest { id: id.clone(), start };
+    pub(crate) fn quest_sqlite(
+        db: &mut Connection,
+        id: String,
+        start: bool,
+    ) -> GameResult<GameCommandResponse> {
+        let intent = crate::game_writer::AccountIntent::Quest {
+            id: id.clone(),
+            start,
+        };
         Self::mutate_portable_sqlite(db, false, Some(intent), move |state, _rng, now| {
             let gamer = gamer_object(state)?;
             let quests = array_mut(gamer, "quests");
@@ -4929,7 +5101,10 @@ impl GameApplicationService {
                     ));
                 }
                 fields.insert("status".into(), json!("Active"));
-                fields.insert("start_date".into(), json!(format!("{}.000000Z", now.get(..19).unwrap_or(now))));
+                fields.insert(
+                    "start_date".into(),
+                    json!(format!("{}.000000Z", now.get(..19).unwrap_or(now))),
+                );
                 Ok((Some("Квест начат.".into()), None))
             } else {
                 if !status.eq_ignore_ascii_case("active") {
@@ -4944,49 +5119,126 @@ impl GameApplicationService {
 
     /// The global command uses the engine.py eligibility and item/history
     /// transaction. Project/group freezes retain their separate command route.
-    pub(crate) fn freeze_global_sqlite(connection:&mut Connection) -> GameResult<GameCommandResponse> {
+    pub(crate) fn freeze_global_sqlite(
+        connection: &mut Connection,
+    ) -> GameResult<GameCommandResponse> {
         Self::owner(connection)?;
-        process_pending_events(connection,100).map_err(GameError::Database)?;
-        if !Self::enabled(connection) {return Err(GameError::PrerequisiteMissing("Игровой режим отключён.".into()));}
-        let day=crate::streaks::logical_writing_day(connection).map_err(GameError::Database)?;
-        let now=Self::now(connection)?;
-        let tx=connection.transaction().map_err(|e|GameError::Database(e.to_string()))?;
-        let before=Self::load(&tx)?;
-        let yesterday=crate::streaks::date_days(&day).ok_or_else(||GameError::InvalidState("Некорректный писательский день.".into()))?-1;
+        process_pending_events(connection, 100).map_err(GameError::Database)?;
+        if !Self::enabled(connection) {
+            return Err(GameError::PrerequisiteMissing(
+                "Игровой режим отключён.".into(),
+            ));
+        }
+        let day = crate::streaks::logical_writing_day(connection).map_err(GameError::Database)?;
+        let now = Self::now(connection)?;
+        let tx = connection
+            .transaction()
+            .map_err(|e| GameError::Database(e.to_string()))?;
+        let before = Self::load(&tx)?;
+        let yesterday = crate::streaks::date_days(&day)
+            .ok_or_else(|| GameError::InvalidState("Некорректный писательский день.".into()))?
+            - 1;
         // A standalone global freeze cannot replace an eligible project/group
         // freeze. Consult actual SQLite owners, not caller-provided identities.
-        if let Some(owners)=before["project_game_state"].as_object(){
-            for (key,fields) in owners {
-                let parts:Vec<_>=key.split(':').collect();
-                let source=match parts.as_slice(){
-                    ["project",id]=>tx.query_row("SELECT status,payload_json FROM projects WHERE id=?1",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional(),
-                    ["stage",project,id]=>tx.query_row("SELECT status,payload_json FROM stages WHERE id=?1 AND project_id=?2",params![id,project],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional(),
-                    _=>continue,
-                }.map_err(|e|GameError::Database(e.to_string()))?;
-                let Some((status,payload))=source else{continue};
-                if status=="завершен" {continue;}
-                let metadata:Value=serde_json::from_str(&payload).map_err(|e|GameError::Database(e.to_string()))?;
-                if metadata["infinite"]==true || metadata["streak_enabled"]==false || fields["streak_status"]=="Off" {continue;}
-                if metadata["deadline"].is_null() && metadata.get("personal_goal").or_else(||metadata.get("personal_goal_for_the_day")).and_then(Value::as_f64).unwrap_or(0.0)==0.0 {continue;}
-                let streak=crate::game_projection::streak_base(fields,false).map_err(GameError::Database)?;
-                let last=streak["history"].as_array().and_then(|v|v.last()).and_then(|v|v["day"].as_str()).and_then(crate::streaks::date_days);
-                if last==Some(yesterday){return Err(GameError::PrerequisiteMissing("Выберите проект для заморозки.".into()));}
+        if let Some(owners) = before["project_game_state"].as_object() {
+            for (key, fields) in owners {
+                let parts: Vec<_> = key.split(':').collect();
+                let source = match parts.as_slice() {
+                    ["project", id] => tx
+                        .query_row(
+                            "SELECT status,payload_json FROM projects WHERE id=?1",
+                            [id],
+                            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                        )
+                        .optional(),
+                    ["stage", project, id] => tx
+                        .query_row(
+                            "SELECT status,payload_json FROM stages WHERE id=?1 AND project_id=?2",
+                            params![id, project],
+                            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                        )
+                        .optional(),
+                    _ => continue,
+                }
+                .map_err(|e| GameError::Database(e.to_string()))?;
+                let Some((status, payload)) = source else {
+                    continue;
+                };
+                if status == "завершен" {
+                    continue;
+                }
+                let metadata: Value = serde_json::from_str(&payload)
+                    .map_err(|e| GameError::Database(e.to_string()))?;
+                if metadata["infinite"] == true
+                    || metadata["streak_enabled"] == false
+                    || fields["streak_status"] == "Off"
+                {
+                    continue;
+                }
+                if metadata["deadline"].is_null()
+                    && metadata
+                        .get("personal_goal")
+                        .or_else(|| metadata.get("personal_goal_for_the_day"))
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0)
+                        == 0.0
+                {
+                    continue;
+                }
+                let streak = crate::game_projection::streak_base(fields, false)
+                    .map_err(GameError::Database)?;
+                let last = streak["history"]
+                    .as_array()
+                    .and_then(|v| v.last())
+                    .and_then(|v| v["day"].as_str())
+                    .and_then(crate::streaks::date_days);
+                if last == Some(yesterday) {
+                    return Err(GameError::PrerequisiteMissing(
+                        "Выберите проект для заморозки.".into(),
+                    ));
+                }
             }
         }
-        let portable_now=format!("{}.000000Z",now.get(..19).ok_or_else(||GameError::InvalidState("Некорректный писательский день.".into()))?);
-        let after=crate::game_writer::capture_global_freeze(&tx,&before,&day,&portable_now).map_err(GameError::Database)?
-            .ok_or_else(||GameError::PrerequisiteMissing("Сначала опубликуйте игровой прогресс.".into()))?;
-        tx.execute("UPDATE game_state SET payload_json=?1,updated_at=?2 WHERE id=1",params![after.to_string(),now]).map_err(|e|GameError::Database(e.to_string()))?;
-        tx.commit().map_err(|e|GameError::Database(e.to_string()))?;
-        let state=project_state(Some(connection),&after,&now,&now,&day,true)?;
-        Ok(GameCommandResponse{ok:true,message:Some("Глобальный стрик заморожен!".into()),messages:vec!["Глобальный стрик заморожен!".into()],result:Some(json!({"target":"global","date":day})),state})
+        let portable_now = format!(
+            "{}.000000Z",
+            now.get(..19)
+                .ok_or_else(|| GameError::InvalidState("Некорректный писательский день.".into()))?
+        );
+        let after = crate::game_writer::capture_global_freeze(&tx, &before, &day, &portable_now)
+            .map_err(GameError::Database)?
+            .ok_or_else(|| {
+                GameError::PrerequisiteMissing("Сначала опубликуйте игровой прогресс.".into())
+            })?;
+        tx.execute(
+            "UPDATE game_state SET payload_json=?1,updated_at=?2 WHERE id=1",
+            params![after.to_string(), now],
+        )
+        .map_err(|e| GameError::Database(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| GameError::Database(e.to_string()))?;
+        let state = project_state(Some(connection), &after, &now, &now, &day, true)?;
+        Ok(GameCommandResponse {
+            ok: true,
+            message: Some("Глобальный стрик заморожен!".into()),
+            messages: vec!["Глобальный стрик заморожен!".into()],
+            result: Some(json!({"target":"global","date":day})),
+            state,
+        })
     }
 
     pub fn freeze(request: FreezeRequest) -> GameResult<GameCommandResponse> {
-        if request.target=="global" {
-            let mut connection=crate::open_projects_database().map_err(GameError::Database)?;
-            let active:bool=connection.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_migrations WHERE owner_key='account')",[],|r|r.get(0)).map_err(|e|GameError::Database(e.to_string()))?;
-            if active {return Self::freeze_global_sqlite(&mut connection);}
+        if request.target == "global" {
+            let mut connection = crate::open_projects_database().map_err(GameError::Database)?;
+            let active: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM cloud_game_migrations WHERE owner_key='account')",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| GameError::Database(e.to_string()))?;
+            if active {
+                return Self::freeze_global_sqlite(&mut connection);
+            }
         }
 
         if request.target != "global" && request.target != "project" {
@@ -5069,7 +5321,9 @@ impl GameApplicationService {
         }
         let price = checked_positive(request.price, "Цена награды")?;
         let intent = crate::game_writer::AccountIntent::Award {
-            operation: "create".into(), id: String::new(), count: 0,
+            operation: "create".into(),
+            id: String::new(),
+            count: 0,
         };
         Self::mutate_portable(false, Some(intent), move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
@@ -5103,7 +5357,9 @@ impl GameApplicationService {
             ));
         }
         let intent = crate::game_writer::AccountIntent::Award {
-            operation: "update".into(), id: request.award_id.clone(), count: 0,
+            operation: "update".into(),
+            id: request.award_id.clone(),
+            count: 0,
         };
         Self::mutate_portable(false, Some(intent), move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
@@ -5132,7 +5388,9 @@ impl GameApplicationService {
 
     pub fn delete_custom_award(id: String) -> GameResult<GameCommandResponse> {
         let intent = crate::game_writer::AccountIntent::Award {
-            operation: "delete".into(), id: id.clone(), count: 0,
+            operation: "delete".into(),
+            id: id.clone(),
+            count: 0,
         };
         Self::mutate_portable(false, Some(intent), move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
@@ -5158,11 +5416,16 @@ impl GameApplicationService {
     }
 
     pub(crate) fn custom_inventory_sqlite(
-        db: &mut Connection, id: String, count: i64, operation: &str,
+        db: &mut Connection,
+        id: String,
+        count: i64,
+        operation: &str,
     ) -> GameResult<GameCommandResponse> {
         let count = checked_count(count)?;
         let intent = crate::game_writer::AccountIntent::Award {
-            operation: operation.into(), id: id.clone(), count,
+            operation: operation.into(),
+            id: id.clone(),
+            count,
         };
         Self::mutate_portable_sqlite(db, false, Some(intent), move |state, _rng, _now| {
             let gamer = gamer_object(state)?;
@@ -5238,11 +5501,19 @@ impl GameApplicationService {
                 "Срок должен быть от 1 до 36500 дней.".into(),
             ));
         }
-        let intent = Self::bank_intent(if deposit { "deposit" } else { "credit" }, amount, request.days,
-            deposit && request.allow_interest_withdrawal.unwrap_or(true));
+        let intent = Self::bank_intent(
+            if deposit { "deposit" } else { "credit" },
+            amount,
+            request.days,
+            deposit && request.allow_interest_withdrawal.unwrap_or(true),
+        );
         Self::mutate_portable(false, intent, move |state, _rng, now| {
             let gamer = gamer_object(state)?;
-            if legacy_deposit(gamer) {return Err(GameError::InvalidState("Некорректный банковский продукт.".into()));}
+            if legacy_deposit(gamer) {
+                return Err(GameError::InvalidState(
+                    "Некорректный банковский продукт.".into(),
+                ));
+            }
             if deposit && number_field(gamer, "coins", 0.0) < amount {
                 return Err(GameError::InsufficientFunds("Недостаточно монет.".into()));
             }
@@ -5293,7 +5564,11 @@ impl GameApplicationService {
         Self::bank_amount_sqlite(&mut db, request, deposit)
     }
 
-    pub(crate) fn bank_amount_sqlite(db: &mut Connection, request: BankAmountRequest, deposit: bool) -> GameResult<GameCommandResponse> {
+    pub(crate) fn bank_amount_sqlite(
+        db: &mut Connection,
+        request: BankAmountRequest,
+        deposit: bool,
+    ) -> GameResult<GameCommandResponse> {
         let amount = checked_positive(request.amount, "Сумма")?;
         let intent = Self::bank_intent(if deposit { "top_up" } else { "pay" }, amount, 0, false);
         Self::mutate_portable_sqlite(db, false, intent, move |state, _rng, _now| {
@@ -5302,7 +5577,11 @@ impl GameApplicationService {
                 return Err(GameError::InsufficientFunds("Недостаточно монет.".into()));
             }
             let key = if deposit { "deposit" } else { "credit" };
-            if legacy_deposit(gamer) {return Err(GameError::InvalidState("Некорректный банковский продукт.".into()));}
+            if legacy_deposit(gamer) {
+                return Err(GameError::InvalidState(
+                    "Некорректный банковский продукт.".into(),
+                ));
+            }
             let new_value = {
                 let bank = gamer
                     .get_mut("bank_account")
@@ -5357,16 +5636,30 @@ impl GameApplicationService {
         allow_early: bool,
     ) -> GameResult<GameCommandResponse> {
         // The admitted account format has no accrued interest before maturity.
-        let intent = if interest_only { None } else {
-            Self::bank_intent(if deposit { "withdraw" } else { "repay" },0.0,0,allow_early)
+        let intent = if interest_only {
+            None
+        } else {
+            Self::bank_intent(
+                if deposit { "withdraw" } else { "repay" },
+                0.0,
+                0,
+                allow_early,
+            )
         };
         Self::mutate_portable(false, intent, move |state, _rng, now| {
             let gamer = gamer_object(state)?;
             let key = if deposit { "deposit" } else { "credit" };
             if deposit && legacy_deposit(gamer) {
-                if interest_only {return Err(GameError::InvalidState("Некорректный банковский продукт.".into()));}
-                let total=return_legacy_deposit(gamer,now,allow_early)?;
-                return Ok((Some("Банковская операция выполнена.".into()),Some(json!({"amount":total}))));
+                if interest_only {
+                    return Err(GameError::InvalidState(
+                        "Некорректный банковский продукт.".into(),
+                    ));
+                }
+                let total = return_legacy_deposit(gamer, now, allow_early)?;
+                return Ok((
+                    Some("Банковская операция выполнена.".into()),
+                    Some(json!({"amount":total})),
+                ));
             }
             let value = {
                 let bank = gamer
@@ -5441,7 +5734,10 @@ impl GameApplicationService {
 }
 
 fn token_target(gamer: &Map<String, Value>) -> Option<Value> {
-    next_daily_option(gamer.get("daily_challenge")?, gamer.get("daily_challenge_options")?)
+    next_daily_option(
+        gamer.get("daily_challenge")?,
+        gamer.get("daily_challenge_options")?,
+    )
 }
 
 // The token moves exactly one step among the options offered for the same day.
@@ -5453,10 +5749,15 @@ pub(crate) fn next_daily_option(current: &Value, options: &Value) -> Option<Valu
     }
     let id = current["option_id"].as_str()?;
     let date = current["date"].as_str()?;
-    let index = choices.iter().position(|row| row["option_id"] == id && row["date"] == date)?;
+    let index = choices
+        .iter()
+        .position(|row| row["option_id"] == id && row["date"] == date)?;
     let next = &choices[(index + 1) % choices.len()];
-    (next["date"] == date && next["option_id"].is_string() && next["option_id"] != id
-        && next["completed"] == false).then(|| next.clone())
+    (next["date"] == date
+        && next["option_id"].is_string()
+        && next["option_id"] != id
+        && next["completed"] == false)
+        .then(|| next.clone())
 }
 
 pub(crate) fn equipment_effect(key: &str) -> Option<(&'static str, f64, f64)> {
@@ -5465,15 +5766,21 @@ pub(crate) fn equipment_effect(key: &str) -> Option<(&'static str, f64, f64)> {
         "Компас рукописи" => ("manuscript_reward_bonus", 0.25, 1.0),
         "Нить ритуала" => ("session_streak_shields", 1.0, 3.0),
         "Медаль качества" => ("session_grade_boosts", 1.0, 1.0),
-        "Учебник мастерства" => ("specialization_mastery_book_bonus", 2.0, 1_000_000.0),
+        "Учебник мастерства" => {
+            ("specialization_mastery_book_bonus", 2.0, 1_000_000.0)
+        }
         _ => return None,
     })
 }
 
 pub(crate) fn apply_equipment(gamer: &mut Map<String, Value>, key: &str, count: i64) -> bool {
-    let Some((field, gain, cap)) = equipment_effect(key) else { return false; };
+    let Some((field, gain, cap)) = equipment_effect(key) else {
+        return false;
+    };
     let total = gain * count as f64;
-    if number_field(gamer, field, 0.0) + total > cap { return false; }
+    if number_field(gamer, field, 0.0) + total > cap {
+        return false;
+    }
     add_capped(gamer, field, total, cap);
     true
 }
@@ -5602,8 +5909,7 @@ mod tests {
     fn game_read_only_signals_a_committed_calendar_change_once() {
         let (mut db, path) = loss_database(100.0, 0);
         let mut old = loss_state(&db);
-        old["global_streak"]["global_streaks"] =
-            json!(["2001-01-01", "2001-01-02", "2001-01-03"]);
+        old["global_streak"]["global_streaks"] = json!(["2001-01-01", "2001-01-02", "2001-01-03"]);
         db.execute(
             "UPDATE game_state SET payload_json=?1 WHERE id=1",
             [old.to_string()],
@@ -5884,7 +6190,8 @@ mod tests {
         state["gamer"]["health"] = json!(0);
         state["gamer"]["items"] = json!({"Парфюм":{"Lavender Margins":2}});
         let now = "2026-12-17T10:00:00Z";
-        let view = project_state(None, &state, now, "2026-12-17T10:00:00", "2026-12-17", true).unwrap();
+        let view =
+            project_state(None, &state, now, "2026-12-17T10:00:00", "2026-12-17", true).unwrap();
         assert_eq!(view["profile"]["coins"], -1125.325);
         assert_eq!(view["profile"]["health"], 0.0);
 
@@ -5907,7 +6214,10 @@ mod tests {
         assert_eq!(gamer["coins"], 0.075);
         add_number(gamer, "coins", cheap.price);
         GameApplicationService::trade_item(gamer, cheap, 1, "buy").unwrap();
-        assert_eq!(crate::game_projection::account_base(&state).unwrap()["coins"], "0.075000");
+        assert_eq!(
+            crate::game_projection::account_base(&state).unwrap()["coins"],
+            "0.075000"
+        );
     }
 
     #[test]

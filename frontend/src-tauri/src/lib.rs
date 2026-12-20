@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State};
 
 mod account_binding;
-mod remembered_session;
 mod account_catalog;
 mod account_sync;
 #[cfg(test)]
@@ -31,9 +30,9 @@ mod game_awards;
 mod game_bank;
 mod game_codec;
 mod game_control;
+mod game_legacy;
 mod game_migration;
 mod game_projection;
-mod game_legacy;
 mod game_sync;
 mod game_transport;
 mod game_writer;
@@ -49,13 +48,14 @@ mod progress_sync;
 mod project_cover_sync;
 #[allow(dead_code)]
 mod project_metadata_sync;
-mod sync_work;
 #[allow(dead_code)]
 mod project_repository;
+mod remembered_session;
 mod search;
 mod sqlite;
 mod stage_sync;
 mod streaks;
+mod sync_work;
 
 use project_repository::{
     ProgressRecord, ProjectAggregate, ProjectMetadataUpdate, ProjectRecord, ProjectsRepository,
@@ -209,7 +209,9 @@ fn process_pending_game_events() -> Result<game::ProcessSummary, String> {
 }
 
 #[tauri::command]
-async fn load_search_snapshot(startup: State<'_, StartupStatus>) -> Result<search::Snapshot, String> {
+async fn load_search_snapshot(
+    startup: State<'_, StartupStatus>,
+) -> Result<search::Snapshot, String> {
     if startup.error.is_some() {
         return Err("search_storage_unavailable".into());
     }
@@ -383,7 +385,10 @@ async fn refresh_external_progress(
     project_id: String,
     stage_id: Option<String>,
 ) -> Result<documents::SyncRunResult, String> {
-    let scope = documents::SyncScopeCommand { project_id, stage_id };
+    let scope = documents::SyncScopeCommand {
+        project_id,
+        stage_id,
+    };
     sync_file_progress(move || documents::refresh_external_progress(scope)).await
 }
 
@@ -392,7 +397,10 @@ async fn confirm_external_progress(
     project_id: String,
     stage_id: Option<String>,
 ) -> Result<documents::SyncRunResult, String> {
-    let scope = documents::SyncScopeCommand { project_id, stage_id };
+    let scope = documents::SyncScopeCommand {
+        project_id,
+        stage_id,
+    };
     sync_file_progress(move || documents::confirm_external_progress(scope)).await
 }
 
@@ -409,7 +417,9 @@ async fn run_all_document_sync() -> Result<documents::SyncBatchResult, String> {
 }
 
 #[tauri::command]
-async fn run_project_document_syncs(project_id: String) -> Result<documents::SyncBatchResult, String> {
+async fn run_project_document_syncs(
+    project_id: String,
+) -> Result<documents::SyncBatchResult, String> {
     sync_file_progress(move || documents::run_project_syncs(project_id)).await
 }
 
@@ -420,7 +430,10 @@ fn game_state(app: tauri::AppHandle) -> Result<serde_json::Value, game::GameErro
     game::GameApplicationService::state_after_pending(|| {
         // The encrypted outbox survives an unavailable window. Never make a
         // successful local commit fail because a listener has gone away.
-        let _ = app.emit("nfprogress-local-note-write", serde_json::json!({"accountWrite": true}));
+        let _ = app.emit(
+            "nfprogress-local-note-write",
+            serde_json::json!({"accountWrite": true}),
+        );
     })
 }
 
@@ -4519,7 +4532,11 @@ fn commit_settings(
         use rusqlite::OptionalExtension;
         for (key, prior) in expected {
             let raw: Option<String> = transaction
-                .query_row("SELECT value_json FROM settings WHERE key=?1", [&key], |r| r.get(0))
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key=?1",
+                    [&key],
+                    |r| r.get(0),
+                )
                 .optional()
                 .map_err(|error| error.to_string())?;
             let actual: serde_json::Value = serde_json::from_str(raw.as_deref().unwrap_or("null"))
@@ -6521,7 +6538,9 @@ fn read_sqlite_entity_rows(
 fn read_sqlite_projects() -> Result<SqliteProjectReadModel, String> {
     let database = sqlite_data_root()?.join("nfprogress.db");
     let connection = sqlite::open_database(&database).map_err(|error| error.to_string())?;
-    let connection = connection.unchecked_transaction().map_err(|error| error.to_string())?;
+    let connection = connection
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
     let status = projects_read_status(&connection)?;
     let mut progress = connection
         .prepare("SELECT p.id, p.project_id, p.stage_id, p.created_at, p.added_symbols, p.added_progress, p.payload_json FROM progress_entries p JOIN progress_order o ON o.entry_id=p.id ORDER BY o.position")
@@ -6638,15 +6657,29 @@ mod tests {
     fn encrypted_settings_compare_before_apply_preserves_concurrent_changes() {
         use serde_json::json;
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value_json TEXT NOT NULL)").unwrap();
+        db.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value_json TEXT NOT NULL)")
+            .unwrap();
         let fields = |v: serde_json::Value| v.as_object().unwrap().clone();
-        super::commit_settings(&mut db, fields(json!({"language":"es","background_synch":false})), None).unwrap();
+        super::commit_settings(
+            &mut db,
+            fields(json!({"language":"es","background_synch":false})),
+            None,
+        )
+        .unwrap();
         let patch = fields(json!({"language":"de","cloud_preferences_v1":{"revision":2}}));
         let stale = fields(json!({"language":"ru","cloud_preferences_v1":null}));
-        assert_eq!(super::commit_settings(&mut db, patch.clone(), Some(stale)).unwrap_err(), "settings_changed");
+        assert_eq!(
+            super::commit_settings(&mut db, patch.clone(), Some(stale)).unwrap_err(),
+            "settings_changed"
+        );
         let current = fields(json!({"language":"es","cloud_preferences_v1":null}));
         super::commit_settings(&mut db, patch, Some(current)).unwrap();
-        let read = |key: &str| db.query_row("SELECT value_json FROM settings WHERE key=?1", [key], |r| r.get::<_, String>(0)).unwrap();
+        let read = |key: &str| {
+            db.query_row("SELECT value_json FROM settings WHERE key=?1", [key], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+        };
         assert_eq!(read("language"), json!("de").to_string());
         assert_eq!(read("background_synch"), "false");
     }
@@ -6677,9 +6710,8 @@ mod tests {
 
     use super::{
         build_macos_updater_script, configure_rustls_provider, encode_path_segment,
-        macos_update_target, reconcile_map_notes,
-        AddProjectProgressCommand, AddStageProgressCommand, DeleteProgressCommand,
-        ProjectMetadataPatch, SqliteEntityRow,
+        macos_update_target, reconcile_map_notes, AddProjectProgressCommand,
+        AddStageProgressCommand, DeleteProgressCommand, ProjectMetadataPatch, SqliteEntityRow,
     };
 
     const CLOUD_USER_ONE: &str = "abcdefab-0000-0000-0000-000000000101";
@@ -7137,7 +7169,11 @@ mod tests {
 
         let db = Connection::open_in_memory().unwrap();
         super::sqlite::apply_migrations(&db).unwrap();
-        db.execute("INSERT INTO game_state VALUES(1,2,?1,?2)", (game_state.to_string(), "2026-09-09")).unwrap();
+        db.execute(
+            "INSERT INTO game_state VALUES(1,2,?1,?2)",
+            (game_state.to_string(), "2026-09-09"),
+        )
+        .unwrap();
         db.execute("UPDATE game_state SET payload_json=json_set(payload_json,'$.game.extensions.developer_clock',json(?1))",
             [serde_json::json!({"enabled":true,"datetime":"2026-09-09T12:00:00"}).to_string()]).unwrap();
         super::daily_goals::project_rows(&db, &mut [], &mut rows, &[]).unwrap();
@@ -7176,7 +7212,11 @@ mod tests {
 
         let db = Connection::open_in_memory().unwrap();
         super::sqlite::apply_migrations(&db).unwrap();
-        db.execute("INSERT INTO game_state VALUES(1,2,?1,?2)", (game_state.to_string(), "2026-09-19")).unwrap();
+        db.execute(
+            "INSERT INTO game_state VALUES(1,2,?1,?2)",
+            (game_state.to_string(), "2026-09-19"),
+        )
+        .unwrap();
         db.execute("UPDATE game_state SET payload_json=json_set(payload_json,'$.game.extensions.developer_clock',json(?1))",
             [serde_json::json!({"enabled":true,"datetime":"2026-09-19T12:00:00"}).to_string()]).unwrap();
         super::daily_goals::project_rows(&db, &mut rows, &mut [], &[]).unwrap();

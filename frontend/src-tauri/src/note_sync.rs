@@ -409,22 +409,36 @@ mod cloud_project_bootstrap_tests {
     #[test]
     fn stage_note_stays_local_until_stage_history_is_published() {
         let mut connection = database(&[("a", "first"), ("b", "stage note")]);
-        connection.execute(
-            "INSERT INTO stages(id,project_id,name,infinite,unit,status,payload_json)
-             VALUES('stage','p','Stage',0,'symbols','активен','{}')", [],
-        ).unwrap();
+        connection
+            .execute(
+                "INSERT INTO stages(id,project_id,name,infinite,unit,status,payload_json)
+             VALUES('stage','p','Stage',0,'symbols','активен','{}')",
+                [],
+            )
+            .unwrap();
         connection.execute(
             "UPDATE notes SET stage_id='stage',payload_json=json_set(payload_json,'$.stage_id','stage') WHERE id='b'", [],
         ).unwrap();
         let registered = registered(&mut connection, &[("a", "first"), ("b", "stage note")]);
-        let captured = capture_initial_note_sync_intents(&mut connection, &scope(&registered)).unwrap();
+        let captured =
+            capture_initial_note_sync_intents(&mut connection, &scope(&registered)).unwrap();
         assert_eq!(captured.initial_event_count, 1);
         assert_eq!(
-            connection.query_row("SELECT entity_id FROM cloud_sync_outbox", [], |row| row.get::<_, String>(0)).unwrap(),
+            connection
+                .query_row("SELECT entity_id FROM cloud_sync_outbox", [], |row| row
+                    .get::<_, String>(
+                    0
+                ))
+                .unwrap(),
             "a"
         );
         assert_eq!(
-            connection.query_row("SELECT stage_id FROM notes WHERE id='b'", [], |row| row.get::<_, String>(0)).unwrap(),
+            connection
+                .query_row("SELECT stage_id FROM notes WHERE id='b'", [], |row| row
+                    .get::<_, String>(
+                    0
+                ))
+                .unwrap(),
             "stage"
         );
     }
@@ -868,16 +882,19 @@ mod remote_apply_tests {
         .unwrap();
         apply_prepared_note_conflict_resolution(&mut db, &command).unwrap();
         let pending =
-            list_unsealed_note_resolution_intents(db.connection_mut_for_test(), ACCOUNT, 8).unwrap();
+            list_unsealed_note_resolution_intents(db.connection_mut_for_test(), ACCOUNT, 8)
+                .unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(
             crate::content_note_writer::view(db.connection(), &scope, "p").unwrap()["state"],
             "publication_pending"
         );
         assert_eq!(pending[0].entity_id, "n");
-        assert!(crate::content_note_writer::conflicts(db.connection(), &scope, "p")
-            .unwrap()
-            .is_empty());
+        assert!(
+            crate::content_note_writer::conflicts(db.connection(), &scope, "p")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     fn seed_three_tip_applying_resolution(
@@ -9316,10 +9333,14 @@ pub(crate) fn preflight_note_sync_project(
     if project_id.is_empty() {
         return Err(NoteSyncError::InvalidSnapshot("missing project identity"));
     }
-    let mut statement =
-        connection.prepare("SELECT id,stage_id,payload_json FROM notes WHERE project_id=?1 ORDER BY id")?;
+    let mut statement = connection
+        .prepare("SELECT id,stage_id,payload_json FROM notes WHERE project_id=?1 ORDER BY id")?;
     let rows = statement.query_map([project_id], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, String>(2)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, String>(2)?,
+        ))
     })?;
     let mut issues = Vec::new();
     for row in rows {
@@ -9363,23 +9384,33 @@ pub(crate) fn preflight_note_sync_project(
                 });
             }
         }
-        let source = object.get("source_type").and_then(serde_json::Value::as_str);
-        let format = object.get("content_format").and_then(serde_json::Value::as_str);
+        let source = object
+            .get("source_type")
+            .and_then(serde_json::Value::as_str);
+        let format = object
+            .get("content_format")
+            .and_then(serde_json::Value::as_str);
         let matching_stage = match stage_id.as_deref() {
-            Some(stage) => object.get("stage_id").and_then(serde_json::Value::as_str) == Some(stage),
+            Some(stage) => {
+                object.get("stage_id").and_then(serde_json::Value::as_str) == Some(stage)
+            }
             None => !object.get("stage_id").is_some_and(|value| !value.is_null()),
         };
         let project_note = source == Some("project")
-            && ["source_map_id", "source_node_id"].iter().all(|key| {
-                !object.get(*key).is_some_and(|value| !value.is_null())
-            });
+            && ["source_map_id", "source_node_id"]
+                .iter()
+                .all(|key| !object.get(*key).is_some_and(|value| !value.is_null()));
         let map_note = source == Some("mindmap")
             && ["source_map_id", "source_node_id"].iter().all(|key| {
-                object.get(*key).and_then(serde_json::Value::as_str).is_some_and(|id| !id.is_empty())
+                object
+                    .get(*key)
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|id| !id.is_empty())
             });
         // Notes outside the initial Note-v1 cohort are captured by the content
         // and map writers after their dependencies are published.
-        if matching_stage && (project_note || map_note) && matches!(format, Some("html" | "plain")) {
+        if matching_stage && (project_note || map_note) && matches!(format, Some("html" | "plain"))
+        {
             continue;
         }
         if !matching_stage || !(project_note || map_note) {
@@ -16420,7 +16451,11 @@ mod tests {
         let mut db = database();
         let paused = seal_persisted_intent(&mut db, "first", "one", 1);
         let active = seal_persisted_intent(&mut db, "second", "two", 2);
-        db.execute("UPDATE cloud_sync_outbox SET project_id='other' WHERE event_id=?1", [&active.event_id]).unwrap();
+        db.execute(
+            "UPDATE cloud_sync_outbox SET project_id='other' WHERE event_id=?1",
+            [&active.event_id],
+        )
+        .unwrap();
         let scope = paused_project(&db, "account");
         let listed = list_sealed_note_sync_outbox(&mut db, "account", 1).unwrap();
         assert_eq!(listed[0].event_id, active.event_id);

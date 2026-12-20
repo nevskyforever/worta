@@ -148,50 +148,75 @@ pub fn bank(v: &Value) -> Result<Value> {
 // A closed contract remains immutable alongside subsequent native products.
 pub fn settle(saved: &mut Value, at: &str, early: bool) -> Result<i64> {
     bank(saved)?;
-    let a=&saved["open"];
-    let start=crate::streaks::date_days(a[0].as_str().ok_or(BAD)?).ok_or(BAD)?;
-    let end=crate::streaks::date_days(at.get(..10).ok_or(BAD)?).ok_or(BAD)?;
-    let matured=end>=start+a[2].as_i64().ok_or(BAD)?;
-    require(end>=start && (matured || early))?;
-    let amount=a[1].as_i64().ok_or(BAD)? + if matured { a[4].as_i64().ok_or(BAD)? } else {0};
-    saved["closed"]=json!(at);
+    let a = &saved["open"];
+    let start = crate::streaks::date_days(a[0].as_str().ok_or(BAD)?).ok_or(BAD)?;
+    let end = crate::streaks::date_days(at.get(..10).ok_or(BAD)?).ok_or(BAD)?;
+    let matured = end >= start + a[2].as_i64().ok_or(BAD)?;
+    require(end >= start && (matured || early))?;
+    let amount = a[1].as_i64().ok_or(BAD)?
+        + if matured {
+            a[4].as_i64().ok_or(BAD)?
+        } else {
+            0
+        };
+    saved["closed"] = json!(at);
     Ok(amount)
 }
 
-pub fn archived(saved:&Value, mut current:Value)->Result<Value>{
-    let mut original=saved.clone();
-    let at=original.as_object_mut().ok_or(BAD)?.remove("closed").ok_or(BAD)?;
-    let time=at.as_str().ok_or(BAD)?;
-    require(time.len()==20 && time.ends_with('Z') && timestamp(&format!("{}.000000Z",time.get(..19).ok_or(BAD)?)))?;
-    let previous=bank(&original)?;
-    let amount=settle(&mut original,time,true)?;
-    let f=&mut current["fields"];
-    f["credit_score"]=previous["fields"]["credit_score"].clone();
-    f["credit_history"]=previous["fields"]["credit_history"].clone();
-    let mut history=previous["fields"]["deposit_history"].as_array().ok_or(BAD)?.clone();
-    let principal=saved["open"][1].as_i64().ok_or(BAD)?;
-    history.push(json!({"sum":money(&saved["open"][1])?,"interest":money(&json!(amount-principal))?,
-        "returned_date":at,"status":"returned","original_deposit":previous["fields"]["deposit"]}));
+pub fn archived(saved: &Value, mut current: Value) -> Result<Value> {
+    let mut original = saved.clone();
+    let at = original
+        .as_object_mut()
+        .ok_or(BAD)?
+        .remove("closed")
+        .ok_or(BAD)?;
+    let time = at.as_str().ok_or(BAD)?;
+    require(
+        time.len() == 20
+            && time.ends_with('Z')
+            && timestamp(&format!("{}.000000Z", time.get(..19).ok_or(BAD)?)),
+    )?;
+    let previous = bank(&original)?;
+    let amount = settle(&mut original, time, true)?;
+    let f = &mut current["fields"];
+    f["credit_score"] = previous["fields"]["credit_score"].clone();
+    f["credit_history"] = previous["fields"]["credit_history"].clone();
+    let mut history = previous["fields"]["deposit_history"]
+        .as_array()
+        .ok_or(BAD)?
+        .clone();
+    let principal = saved["open"][1].as_i64().ok_or(BAD)?;
+    history.push(
+        json!({"sum":money(&saved["open"][1])?,"interest":money(&json!(amount-principal))?,
+        "returned_date":at,"status":"returned","original_deposit":previous["fields"]["deposit"]}),
+    );
     history.extend(f["deposit_history"].as_array().ok_or(BAD)?.iter().cloned());
-    f["deposit_history"]=json!(history);
+    f["deposit_history"] = json!(history);
     Ok(current)
 }
 
-pub fn split_archive(v:&Value, template:&Value)->Result<Option<(Value,Value)>>{
-    let f=&v["fields"];
-    let rows=f["deposit_history"].as_array().ok_or(BAD)?;
-    let Some(i)=rows.iter().position(|r|r.get("original_deposit").is_some()) else{return Ok(None)};
-    let mut old=v.clone();
-    old["fields"]["credit"]=Value::Null;
-    old["fields"]["deposit"]=rows[i]["original_deposit"].clone();
-    old["fields"]["deposit_history"]=json!(&rows[..i]);
-    let mut saved=capture_bank(&old)?;
-    saved["closed"]=rows[i]["returned_date"].clone();
-    let mut current=v.clone();
-    for k in ["credit_score","credit_history"]{current["fields"][k]=template["fields"][k].clone();}
-    current["fields"]["deposit_history"]=json!(&rows[i+1..]);
-    require(equivalent(v,&archived(&saved,current.clone())?))?;
-    Ok(Some((saved,current)))
+pub fn split_archive(v: &Value, template: &Value) -> Result<Option<(Value, Value)>> {
+    let f = &v["fields"];
+    let rows = f["deposit_history"].as_array().ok_or(BAD)?;
+    let Some(i) = rows
+        .iter()
+        .position(|r| r.get("original_deposit").is_some())
+    else {
+        return Ok(None);
+    };
+    let mut old = v.clone();
+    old["fields"]["credit"] = Value::Null;
+    old["fields"]["deposit"] = rows[i]["original_deposit"].clone();
+    old["fields"]["deposit_history"] = json!(&rows[..i]);
+    let mut saved = capture_bank(&old)?;
+    saved["closed"] = rows[i]["returned_date"].clone();
+    let mut current = v.clone();
+    for k in ["credit_score", "credit_history"] {
+        current["fields"][k] = template["fields"][k].clone();
+    }
+    current["fields"]["deposit_history"] = json!(&rows[i + 1..]);
+    require(equivalent(v, &archived(&saved, current.clone())?))?;
+    Ok(Some((saved, current)))
 }
 
 pub fn capture_bank(v: &Value) -> Result<Value> {
@@ -252,7 +277,10 @@ pub fn validate(base: &Value) -> Result<()> {
     buffs(&v["buffs"])?;
     if !v["savings"].is_null() {
         if v["savings"].get("closed").is_some() {
-            archived(&v["savings"],crate::game_projection::defaults()["bank_account"].clone())?;
+            archived(
+                &v["savings"],
+                crate::game_projection::defaults()["bank_account"].clone(),
+            )?;
         } else {
             require(base.get("bank").is_none())?;
             bank(&v["savings"])?;

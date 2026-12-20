@@ -19,7 +19,11 @@ fn fixed(v: &Value, signed: bool) -> Result<String> {
     if !n.is_finite() || (!signed && n < 0.0) || n.abs() > 1e12 {
         return Err("game_resource_limit".into());
     }
-    let raw = if n == 0.0 { "0.000000".into() } else { format!("{n:.6}") };
+    let raw = if n == 0.0 {
+        "0.000000".into()
+    } else {
+        format!("{n:.6}")
+    };
     progress_codec::micros(&raw).map_err(|_| "game_resource_limit")?;
     // The frozen contract has six decimal places. Do not silently change a
     // legacy coefficient/balance whose actual float needs greater precision.
@@ -165,15 +169,24 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "inspiration",
         "items",
         "complete_bonus_projects",
-        "specialization","specialization_changed_at","specialization_mastery",
-        "specialization_ability_ready_at","specialization_ability_effects",
-        "daily_challenge","daily_challenge_options","daily_challenge_history","challenge_reward_bonus",
+        "specialization",
+        "specialization_changed_at",
+        "specialization_mastery",
+        "specialization_ability_ready_at",
+        "specialization_ability_effects",
+        "daily_challenge",
+        "daily_challenge_options",
+        "daily_challenge_history",
+        "challenge_reward_bonus",
         "writing_session_streak",
         "writing_session_history",
-        "buffs", "lottery_history",
+        "buffs",
+        "lottery_history",
         "session_reward_bonus",
-        "session_grade_boosts", "session_streak_shields",
-        "manuscript_reward_bonus", "specialization_mastery_book_bonus",
+        "session_grade_boosts",
+        "session_streak_shields",
+        "manuscript_reward_bonus",
+        "specialization_mastery_book_bonus",
         "weekly_challenge",
         "bank_account",
         "quests",
@@ -182,13 +195,25 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "cabinet_relics",
         "manuscript_journeys",
         "productive_actions_since_event",
-        "pending_creative_event","creative_event_history",
+        "pending_creative_event",
+        "creative_event_history",
         "writing_reward_bonus",
     ];
-    let local = ["last_health_recovery_at", "writing_session", "notifications",
-        "api_streak_reward_days", "last_lose_global_streak_damage", "inflation", "economy_rebalanced_v1"];
+    let local = [
+        "last_health_recovery_at",
+        "writing_session",
+        "notifications",
+        "api_streak_reward_days",
+        "last_lose_global_streak_damage",
+        "inflation",
+        "economy_rebalanced_v1",
+    ];
     for (k, v) in g {
-        if (k=="global_streak_len_bonus" && v==0) || (k=="pending_quest_item_migration_notification" && v.is_null()) || admitted.contains(&k.as_str()) || local.contains(&k.as_str()) {
+        if (k == "global_streak_len_bonus" && v == 0)
+            || (k == "pending_quest_item_migration_notification" && v.is_null())
+            || admitted.contains(&k.as_str())
+            || local.contains(&k.as_str())
+        {
             continue;
         }
         if d.get(k).is_none_or(|default| {
@@ -289,98 +314,151 @@ pub fn account_base(source: &Value) -> Result<Value> {
     };
     let mut coefficients = Vec::new();
     let mut migrated = false;
-    for key in ["coins","exp","health_recovery"] {
+    for key in ["coins", "exp", "health_recovery"] {
         let default = &d["cf"][key]["base_value"];
-        let value = number(cf.get(key).and_then(|v|v.get("base_value")).unwrap_or(default))?;
+        let value = number(
+            cf.get(key)
+                .and_then(|v| v.get("base_value"))
+                .unwrap_or(default),
+        )?;
         migrated |= value != number(default)?;
         coefficients.push(value);
     }
-    let mut legacy=json!({"buffs":[],"coefficients":coefficients,"completed":{},"receipts":{},"savings":null});
+    let mut legacy =
+        json!({"buffs":[],"coefficients":coefficients,"completed":{},"receipts":{},"savings":null});
     // Old Python saves accumulated small binary drift over many rewards.
-    let xp = get("exp").as_f64().ok_or("game_legacy_extension_unsupported")?;
-    let cents = (xp*100.).round()/100.;
-    let experience = if xp>=0. && (xp-cents).abs()<=1e-8 {number(&json!(cents))?} else {number(get("exp"))?};
+    let xp = get("exp")
+        .as_f64()
+        .ok_or("game_legacy_extension_unsupported")?;
+    let cents = (xp * 100.).round() / 100.;
+    let experience = if xp >= 0. && (xp - cents).abs() <= 1e-8 {
+        number(&json!(cents))?
+    } else {
+        number(get("exp"))?
+    };
     let mut base = json!({"coins":fixed(get("coins"),true)?,"experience":experience,"level":integer(get("level"))?,"health":number(get("health"))?,"max_health":number(get("max_health"))?,"available_skill_points":integer(get("available_skill_points"))?,"skill_points_awarded_for_level":integer(get("skill_points_awarded_for_level"))?,"skills":get("skills"),"coin_coefficient":coefficient("coins")?,"experience_coefficient":coefficient("exp")?,"health_recovery_coefficient":coefficient("health_recovery")?,"inspiration":number(get("inspiration"))?,"inventory":inventory,"completion_claims":claims,"productive_actions":integer(get("productive_actions_since_event"))?,"creative_event_pending":pending,"writing_bonus":number(get("writing_reward_bonus"))?,"global_streak":streak_base(&source["global_streak"],true)?});
-    if get("creative_event_history")!=&json!([]) {
-        base["ideas"]=get("creative_event_history").clone();
+    if get("creative_event_history") != &json!([]) {
+        base["ideas"] = get("creative_event_history").clone();
     }
-    let mut current=get("daily_challenge").clone();
-    let mut options=get("daily_challenge_options").clone();
-    let history=get("daily_challenge_history");
-    let focus=number(get("challenge_reward_bonus"))?;
-    if !matches!(focus.as_str(),"0.000000"|"0.250000"){return unsupported();}
-    if focus=="0.250000" || !current.is_null() || options!=json!([]) || history!=&json!([]) {
-        for row in options.as_array_mut().ok_or("invalid_game_payload")?.iter_mut().chain(std::iter::once(&mut current)) {
-            if row.is_null() {continue;}
-            for k in ["progress","reward_coins","reward_exp"] {row[k]=json!(number(&row[k])?);}
+    let mut current = get("daily_challenge").clone();
+    let mut options = get("daily_challenge_options").clone();
+    let history = get("daily_challenge_history");
+    let focus = number(get("challenge_reward_bonus"))?;
+    if !matches!(focus.as_str(), "0.000000" | "0.250000") {
+        return unsupported();
+    }
+    if focus == "0.250000" || !current.is_null() || options != json!([]) || history != &json!([]) {
+        for row in options
+            .as_array_mut()
+            .ok_or("invalid_game_payload")?
+            .iter_mut()
+            .chain(std::iter::once(&mut current))
+        {
+            if row.is_null() {
+                continue;
+            }
+            for k in ["progress", "reward_coins", "reward_exp"] {
+                row[k] = json!(number(&row[k])?);
+            }
         }
-        base["daily"]=json!({"current":current,"options":options,"history":history,"focus":focus=="0.250000"});
+        base["daily"] = json!({"current":current,"options":options,"history":history,"focus":focus=="0.250000"});
     }
     // Current session and specialization clocks have second precision.
-    let seconds = |value:&Value| -> Result<Value> {
-        let stamp=crate::game_legacy::clock(value)?;
-        Ok(json!(format!("{}Z",&stamp[..19])))
+    let seconds = |value: &Value| -> Result<Value> {
+        let stamp = crate::game_legacy::clock(value)?;
+        Ok(json!(format!("{}Z", &stamp[..19])))
     };
-    let mut specialty=json!({"selected":get("specialization"),"changed":get("specialization_changed_at"),
+    let mut specialty = json!({"selected":get("specialization"),"changed":get("specialization_changed_at"),
         "mastery":get("specialization_mastery"),"activated":get("specialization_ability_ready_at"),
         "effects":get("specialization_ability_effects")});
-    if specialty != json!({"selected":null,"changed":null,"mastery":{},"activated":{},"effects":{}}) {
-        if let Some(day)=specialty["changed"].as_str().filter(|s|s.len()==10) {
-            specialty["changed"]=json!(format!("{day}T00:00:00Z"));
+    if specialty != json!({"selected":null,"changed":null,"mastery":{},"activated":{},"effects":{}})
+    {
+        if let Some(day) = specialty["changed"].as_str().filter(|s| s.len() == 10) {
+            specialty["changed"] = json!(format!("{day}T00:00:00Z"));
         }
-        if !specialty["changed"].is_null(){specialty["changed"]=seconds(&specialty["changed"])?;}
-        for at in specialty["activated"].as_object_mut().ok_or("game_legacy_extension_unsupported")?.values_mut() {
-            *at=seconds(at)?;
+        if !specialty["changed"].is_null() {
+            specialty["changed"] = seconds(&specialty["changed"])?;
         }
-        base["specialty"]=specialty;
+        for at in specialty["activated"]
+            .as_object_mut()
+            .ok_or("game_legacy_extension_unsupported")?
+            .values_mut()
+        {
+            *at = seconds(at)?;
+        }
+        base["specialty"] = specialty;
     }
     let mut active = Value::Null;
     let session = get("writing_session");
     if session["portable"] == true {
         active = session.clone();
-        let fields=active.as_object_mut().ok_or("invalid_game_payload")?;
+        let fields = active.as_object_mut().ok_or("invalid_game_payload")?;
         fields.remove("portable");
-        if fields.remove("clock_source")!=Some(json!("wall")) {return unsupported();}
-        active["progress"]=json!(number(&session["progress"])?);
+        if fields.remove("clock_source") != Some(json!("wall")) {
+            return unsupported();
+        }
+        active["progress"] = json!(number(&session["progress"])?);
     }
-    let mut history=get("writing_session_history").clone();
-    for row in history.as_array_mut().ok_or("game_legacy_extension_unsupported")? {
-        row["finished_at"]=seconds(&row["finished_at"])?;
-        for k in ["progress","coins","exp"] {
-            let value=number(&row[k])?;
-            row[k]=json!(value);
+    let mut history = get("writing_session_history").clone();
+    for row in history
+        .as_array_mut()
+        .ok_or("game_legacy_extension_unsupported")?
+    {
+        row["finished_at"] = seconds(&row["finished_at"])?;
+        for k in ["progress", "coins", "exp"] {
+            let value = number(&row[k])?;
+            row[k] = json!(value);
         }
     }
-    let mut potions=Vec::new();
+    let mut potions = Vec::new();
     for row in get("buffs").as_array().ok_or("invalid_game_payload")? {
-        let key=row["fields"]["name"].as_str().ok_or("invalid_game_payload")?;
-        let at=crate::game_legacy::clock(&row["fields"]["start_time"])?;
-        if let Some(mut canonical)=crate::game::timed_buff(key,&at) {
-            if row["fields"]["end_time"].is_null() { canonical["fields"]["end_time"]=Value::Null; }
+        let key = row["fields"]["name"]
+            .as_str()
+            .ok_or("invalid_game_payload")?;
+        let at = crate::game_legacy::clock(&row["fields"]["start_time"])?;
+        if let Some(mut canonical) = crate::game::timed_buff(key, &at) {
+            if row["fields"]["end_time"].is_null() {
+                canonical["fields"]["end_time"] = Value::Null;
+            }
             // Canonical JSON serializes integral potion multipliers as 10 instead of 10.0.
             if canonical["fields"]["value"].as_f64() == row["fields"]["value"].as_f64() {
-                canonical["fields"]["value"]=row["fields"]["value"].clone();
+                canonical["fields"]["value"] = row["fields"]["value"].clone();
             }
-            if &canonical!=row {return unsupported();}
-            potions.push(json!([key,at]));
+            if &canonical != row {
+                return unsupported();
+            }
+            potions.push(json!([key, at]));
         } else {
-            legacy["buffs"].as_array_mut().unwrap().push(crate::game_legacy::capture_buff(row,number(&row["fields"]["value"])?)?);
-            migrated=true;
+            legacy["buffs"]
+                .as_array_mut()
+                .unwrap()
+                .push(crate::game_legacy::capture_buff(
+                    row,
+                    number(&row["fields"]["value"])?,
+                )?);
+            migrated = true;
         }
     }
-    let draws=g.get("lottery_history").cloned().unwrap_or_else(||json!([]));
-    if !potions.is_empty() || draws!=json!([]) {
-        base["item_effects"]=json!({"potions":potions,"draws":draws});
+    let draws = g
+        .get("lottery_history")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    if !potions.is_empty() || draws != json!([]) {
+        base["item_effects"] = json!({"potions":potions,"draws":draws});
     }
-    let streak=integer(get("writing_session_streak"))?;
-    let bonus=number(get("session_reward_bonus"))?;
+    let streak = integer(get("writing_session_streak"))?;
+    let bonus = number(get("session_reward_bonus"))?;
     let quarters = |value: &str| match value {
-        "0.000000" => Ok(0u64), "0.250000" => Ok(1), "0.500000" => Ok(2),
-        "0.750000" => Ok(3), "1.000000" => Ok(4), _ => unsupported(),
+        "0.000000" => Ok(0u64),
+        "0.250000" => Ok(1),
+        "0.500000" => Ok(2),
+        "0.750000" => Ok(3),
+        "1.000000" => Ok(4),
+        _ => unsupported(),
     };
     let ink = quarters(&bonus)?;
-    if !active.is_null() || history!=json!([]) || streak>0 || ink>0 {
-        base["sessions"]=json!({"active":active,"history":history,"streak":streak,"spark":ink>0});
+    if !active.is_null() || history != json!([]) || streak > 0 || ink > 0 {
+        base["sessions"] = json!({"active":active,"history":history,"streak":streak,"spark":ink>0});
     }
     let equipment = json!({
         "ink": ink.saturating_sub(1),
@@ -389,67 +467,105 @@ pub fn account_base(source: &Value) -> Result<Value> {
         "compass": quarters(&number(get("manuscript_reward_bonus"))?)?,
         "mastery": integer(g.get("specialization_mastery_book_bonus").unwrap_or(&json!(0)))?
     });
-    if equipment.as_object().unwrap().values().any(|n| n != 0) { base["equipment"] = equipment; }
+    if equipment.as_object().unwrap().values().any(|n| n != 0) {
+        base["equipment"] = equipment;
+    }
     if !get("weekly_challenge").is_null() {
         let mut weekly = get("weekly_challenge").clone();
         let progress = number(&weekly["progress"])?;
         weekly["progress"] = json!(progress);
         base["weekly"] = weekly;
     }
-    if let Some((saved,current))=crate::game_legacy::split_archive(get("bank_account"),&d["bank_account"])? {
-        legacy["savings"]=saved;
-        migrated=true;
-        if let Some(bank)=crate::game_bank::project(&current,&d["bank_account"])? { base["bank"]=bank; }
-    } else { match crate::game_bank::project(get("bank_account"), &d["bank_account"]) {
-        Ok(Some(bank)) => base["bank"]=bank,
-        Ok(None) => (),
-        Err(_) => {
-            legacy["savings"]=crate::game_legacy::capture_bank(get("bank_account"))?;
-            migrated=true;
+    if let Some((saved, current)) =
+        crate::game_legacy::split_archive(get("bank_account"), &d["bank_account"])?
+    {
+        legacy["savings"] = saved;
+        migrated = true;
+        if let Some(bank) = crate::game_bank::project(&current, &d["bank_account"])? {
+            base["bank"] = bank;
         }
-    }
+    } else {
+        match crate::game_bank::project(get("bank_account"), &d["bank_account"]) {
+            Ok(Some(bank)) => base["bank"] = bank,
+            Ok(None) => (),
+            Err(_) => {
+                legacy["savings"] = crate::game_legacy::capture_bank(get("bank_account"))?;
+                migrated = true;
+            }
+        }
     }
     // Only the active state and start time are portable. Compare every other
     // quest field (including rewards and requirements) with the audited catalog.
     if get("quests") != &d["quests"] {
         let mut active = serde_json::Map::new();
         let mut normalized = get("quests").clone();
-        for row in normalized.as_array_mut().ok_or("game_legacy_extension_unsupported")? {
+        for row in normalized
+            .as_array_mut()
+            .ok_or("game_legacy_extension_unsupported")?
+        {
             let f = &mut row["fields"];
-            let key = f["quest_id"].as_str().ok_or("game_legacy_extension_unsupported")?.to_owned();
-            if f.get("reward_items_received").is_some_and(|v|v!=false) {
-                legacy["receipts"][&key]=f["reward_items_received"].clone();
-                f["reward_items_received"]=json!(false);
-                migrated=true;
+            let key = f["quest_id"]
+                .as_str()
+                .ok_or("game_legacy_extension_unsupported")?
+                .to_owned();
+            if f.get("reward_items_received").is_some_and(|v| v != false) {
+                legacy["receipts"][&key] = f["reward_items_received"].clone();
+                f["reward_items_received"] = json!(false);
+                migrated = true;
             }
-            if f["status"]=="completed" {
-                legacy["completed"][&key]=json!([crate::game_legacy::clock(&f["start_date"].take())?,crate::game_legacy::clock(&f["end_date"].take())?]);
-                f["status"]=json!("available");
-                migrated=true;
-            } else if f["status"] == "Active" || f["status"]=="active" {
-                let at=crate::game_legacy::clock(&f["start_date"].take())?;
-                active.insert(key,json!(if at.ends_with('Z'){at}else{format!("{at}Z")}));
+            if f["status"] == "completed" {
+                legacy["completed"][&key] = json!([
+                    crate::game_legacy::clock(&f["start_date"].take())?,
+                    crate::game_legacy::clock(&f["end_date"].take())?
+                ]);
+                f["status"] = json!("available");
+                migrated = true;
+            } else if f["status"] == "Active" || f["status"] == "active" {
+                let at = crate::game_legacy::clock(&f["start_date"].take())?;
+                active.insert(
+                    key,
+                    json!(if at.ends_with('Z') {
+                        at
+                    } else {
+                        format!("{at}Z")
+                    }),
+                );
                 f["status"] = json!("available");
             } else if f["status"] == "Available" {
                 f["status"] = json!("available");
             }
         }
-        if crate::document_codec::canonical(&normalized) != crate::document_codec::canonical(&d["quests"]) {
+        if crate::document_codec::canonical(&normalized)
+            != crate::document_codec::canonical(&d["quests"])
+        {
             return unsupported();
         }
-        if !active.is_empty() { base["active_quests"] = Value::Object(active); }
+        if !active.is_empty() {
+            base["active_quests"] = Value::Object(active);
+        }
     }
-    if let Some(awards) = crate::game_awards::project(get("custom_awards"), get("custom_awards_inventory"))? {
+    if let Some(awards) =
+        crate::game_awards::project(get("custom_awards"), get("custom_awards_inventory"))?
+    {
         base["awards"] = awards;
     }
-    let relics = get("cabinet_relics").as_array().ok_or("game_legacy_extension_unsupported")?;
-    let journeys = get("manuscript_journeys").as_object().ok_or("game_legacy_extension_unsupported")?;
+    let relics = get("cabinet_relics")
+        .as_array()
+        .ok_or("game_legacy_extension_unsupported")?;
+    let journeys = get("manuscript_journeys")
+        .as_object()
+        .ok_or("game_legacy_extension_unsupported")?;
     if !relics.is_empty() || !journeys.is_empty() {
-        let mut rows: Vec<_> = journeys.iter().map(|(owner, marks)| json!({"owner":owner,"milestones":marks})).collect();
+        let mut rows: Vec<_> = journeys
+            .iter()
+            .map(|(owner, marks)| json!({"owner":owner,"milestones":marks}))
+            .collect();
         rows.sort_by(|a, b| a["owner"].as_str().cmp(&b["owner"].as_str()));
         base["cabinet"] = json!({"relics":relics,"journeys":rows});
     }
-    if migrated {base["legacy"]=legacy;}
+    if migrated {
+        base["legacy"] = legacy;
+    }
     game_codec::validate_projection(&base)?;
     Ok(base)
 }
@@ -547,8 +663,17 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
     gmap.insert("custom_awards_inventory".into(), inventory);
     if let Some(cabinet) = base.get("cabinet") {
         let mut journeys = serde_json::Map::new();
-        for row in cabinet["journeys"].as_array().ok_or("invalid_game_payload")? {
-            journeys.insert(row["owner"].as_str().ok_or("invalid_game_payload")?.to_owned(), row["milestones"].clone());
+        for row in cabinet["journeys"]
+            .as_array()
+            .ok_or("invalid_game_payload")?
+        {
+            journeys.insert(
+                row["owner"]
+                    .as_str()
+                    .ok_or("invalid_game_payload")?
+                    .to_owned(),
+                row["milestones"].clone(),
+            );
         }
         gmap.insert("manuscript_journeys".into(), Value::Object(journeys));
         gmap.insert("cabinet_relics".into(), cabinet["relics"].clone());
@@ -579,8 +704,8 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
     ] {
         gmap.insert(to.into(), base[from].clone());
     }
-    if let Some(history)=base.get("ideas") {
-        gmap.insert("creative_event_history".into(),history.clone());
+    if let Some(history) = base.get("ideas") {
+        gmap.insert("creative_event_history".into(), history.clone());
     }
     match base["creative_event_pending"].as_str() {
         Some("absent") => {
@@ -595,99 +720,170 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
         _ => return Err("invalid_game_payload".into()),
     }
     let d = defaults();
-    let sessions=&base["sessions"];
-    let saved=&base["item_effects"];
-    let mut buffs=if let Some(v)=base.get("legacy"){crate::game_legacy::buffs(&v["buffs"])?}else{Vec::new()};
-    if let Some(rows)=saved["potions"].as_array() {
+    let sessions = &base["sessions"];
+    let saved = &base["item_effects"];
+    let mut buffs = if let Some(v) = base.get("legacy") {
+        crate::game_legacy::buffs(&v["buffs"])?
+    } else {
+        Vec::new()
+    };
+    if let Some(rows) = saved["potions"].as_array() {
         for row in rows {
-            buffs.push(crate::game::timed_buff(row[0].as_str().ok_or("invalid_game_payload")?,
-                row[1].as_str().ok_or("invalid_game_payload")?).ok_or("invalid_game_payload")?);
+            buffs.push(
+                crate::game::timed_buff(
+                    row[0].as_str().ok_or("invalid_game_payload")?,
+                    row[1].as_str().ok_or("invalid_game_payload")?,
+                )
+                .ok_or("invalid_game_payload")?,
+            );
         }
     }
     gmap.insert("buffs".into(), Value::Array(buffs));
-    if gmap.contains_key("lottery_history") || saved["draws"].as_array().is_some_and(|a|!a.is_empty()) {
-        gmap.insert("lottery_history".into(),saved.get("draws").cloned().unwrap_or_else(||json!([])));
+    if gmap.contains_key("lottery_history")
+        || saved["draws"].as_array().is_some_and(|a| !a.is_empty())
+    {
+        gmap.insert(
+            "lottery_history".into(),
+            saved.get("draws").cloned().unwrap_or_else(|| json!([])),
+        );
     }
     let equipment = &base["equipment"];
-    for (field, key) in [("session_streak_shields","shields"), ("session_grade_boosts","medal"),
-                         ("specialization_mastery_book_bonus","mastery")] {
+    for (field, key) in [
+        ("session_streak_shields", "shields"),
+        ("session_grade_boosts", "medal"),
+        ("specialization_mastery_book_bonus", "mastery"),
+    ] {
         if gmap.contains_key(field) || equipment[key].as_u64().unwrap_or(0) > 0 {
-            gmap.insert(field.into(),json!(equipment[key].as_u64().unwrap_or(0)));
+            gmap.insert(field.into(), json!(equipment[key].as_u64().unwrap_or(0)));
         }
     }
-    gmap.insert("manuscript_reward_bonus".into(),json!(equipment["compass"].as_f64().unwrap_or(0.0)*0.25));
-    if let Some(d)=base.get("daily") {
-        let mut options=d["options"].clone();
-        let mut current=d["current"].clone();
-        for row in options.as_array_mut().ok_or("invalid_game_payload")?.iter_mut().chain(std::iter::once(&mut current)) {
-            if row.is_null() {continue;}
-            for k in ["progress","reward_coins","reward_exp"] {row[k]=numeric(&row[k])?;}
+    gmap.insert(
+        "manuscript_reward_bonus".into(),
+        json!(equipment["compass"].as_f64().unwrap_or(0.0) * 0.25),
+    );
+    if let Some(d) = base.get("daily") {
+        let mut options = d["options"].clone();
+        let mut current = d["current"].clone();
+        for row in options
+            .as_array_mut()
+            .ok_or("invalid_game_payload")?
+            .iter_mut()
+            .chain(std::iter::once(&mut current))
+        {
+            if row.is_null() {
+                continue;
+            }
+            for k in ["progress", "reward_coins", "reward_exp"] {
+                row[k] = numeric(&row[k])?;
+            }
         }
-        gmap.insert("challenge_reward_bonus".into(),json!(if d["focus"]==true {0.25} else {0.0}));
-        gmap.insert("daily_challenge".into(),current);
-        gmap.insert("daily_challenge_options".into(),options);
-        gmap.insert("daily_challenge_history".into(),d["history"].clone());
+        gmap.insert(
+            "challenge_reward_bonus".into(),
+            json!(if d["focus"] == true { 0.25 } else { 0.0 }),
+        );
+        gmap.insert("daily_challenge".into(), current);
+        gmap.insert("daily_challenge_options".into(), options);
+        gmap.insert("daily_challenge_history".into(), d["history"].clone());
     }
-    if let Some(s)=base.get("specialty") {
-        for (src,dest) in [("selected","specialization"),("changed","specialization_changed_at"),
-            ("mastery","specialization_mastery"),("activated","specialization_ability_ready_at"),
-            ("effects","specialization_ability_effects")] {
-            gmap.insert(dest.into(),s[src].clone());
+    if let Some(s) = base.get("specialty") {
+        for (src, dest) in [
+            ("selected", "specialization"),
+            ("changed", "specialization_changed_at"),
+            ("mastery", "specialization_mastery"),
+            ("activated", "specialization_ability_ready_at"),
+            ("effects", "specialization_ability_effects"),
+        ] {
+            gmap.insert(dest.into(), s[src].clone());
         }
     }
-    let local=&gmap.get("writing_session").unwrap_or(&Value::Null);
+    let local = &gmap.get("writing_session").unwrap_or(&Value::Null);
     if !sessions["active"].is_null() {
-        if !local.is_null() && local["portable"]!=true {return Err("game_legacy_local_conflict".into());}
-        let mut row=sessions["active"].clone();
-        row["progress"]=numeric(&row["progress"])?;
-        row["portable"]=json!(true);
-        row["clock_source"]=json!("wall");
-        gmap.insert("writing_session".into(),row);
-    } else if local["portable"]==true {gmap.remove("writing_session");}
-    if !sessions.is_null() || gmap.contains_key("writing_session_history") {
-        let mut history=sessions["history"].as_array().cloned().unwrap_or_default();
-        for row in &mut history {
-        for k in ["progress","coins","exp"] {row[k]=numeric(&row[k])?;}
+        if !local.is_null() && local["portable"] != true {
+            return Err("game_legacy_local_conflict".into());
         }
-        gmap.insert("writing_session_history".into(),json!(history));
-        gmap.insert("writing_session_streak".into(),json!(sessions["streak"].as_u64().unwrap_or(0)));
-        gmap.insert("session_reward_bonus".into(),json!(if sessions["spark"]==true {0.25*(1.0+equipment["ink"].as_f64().unwrap_or(0.0))} else {0.0}));
+        let mut row = sessions["active"].clone();
+        row["progress"] = numeric(&row["progress"])?;
+        row["portable"] = json!(true);
+        row["clock_source"] = json!("wall");
+        gmap.insert("writing_session".into(), row);
+    } else if local["portable"] == true {
+        gmap.remove("writing_session");
+    }
+    if !sessions.is_null() || gmap.contains_key("writing_session_history") {
+        let mut history = sessions["history"].as_array().cloned().unwrap_or_default();
+        for row in &mut history {
+            for k in ["progress", "coins", "exp"] {
+                row[k] = numeric(&row[k])?;
+            }
+        }
+        gmap.insert("writing_session_history".into(), json!(history));
+        gmap.insert(
+            "writing_session_streak".into(),
+            json!(sessions["streak"].as_u64().unwrap_or(0)),
+        );
+        gmap.insert(
+            "session_reward_bonus".into(),
+            json!(if sessions["spark"] == true {
+                0.25 * (1.0 + equipment["ink"].as_f64().unwrap_or(0.0))
+            } else {
+                0.0
+            }),
+        );
     }
     if let Some(weekly) = base.get("weekly") {
         let mut restored = weekly.clone();
         restored["progress"] = numeric(&weekly["progress"])?;
         gmap.insert("weekly_challenge".into(), restored);
     } else if gmap.contains_key("weekly_challenge") {
-        gmap.insert("weekly_challenge".into(),Value::Null);
+        gmap.insert("weekly_challenge".into(), Value::Null);
     }
     if base["legacy"]["savings"].get("closed").is_some() {
-        let template=d["bank_account"].clone();
-        let current=match base.get("bank"){ Some(b)=>crate::game_bank::restore(b,template)?,None=>template };
-        gmap.insert("bank_account".into(),crate::game_legacy::archived(&base["legacy"]["savings"],current)?);
+        let template = d["bank_account"].clone();
+        let current = match base.get("bank") {
+            Some(b) => crate::game_bank::restore(b, template)?,
+            None => template,
+        };
+        gmap.insert(
+            "bank_account".into(),
+            crate::game_legacy::archived(&base["legacy"]["savings"], current)?,
+        );
     } else if !base["legacy"]["savings"].is_null() {
-        gmap.insert("bank_account".into(),crate::game_legacy::bank(&base["legacy"]["savings"])?);
+        gmap.insert(
+            "bank_account".into(),
+            crate::game_legacy::bank(&base["legacy"]["savings"])?,
+        );
     } else if let Some(bank) = base.get("bank") {
-        gmap.insert("bank_account".into(),crate::game_bank::restore(bank,d["bank_account"].clone())?);
+        gmap.insert(
+            "bank_account".into(),
+            crate::game_bank::restore(bank, d["bank_account"].clone())?,
+        );
     } else if gmap.contains_key("bank_account") {
-        gmap.insert("bank_account".into(),d["bank_account"].clone());
+        gmap.insert("bank_account".into(), d["bank_account"].clone());
     }
-    if base.get("legacy").is_some() || base.get("active_quests").is_some() || gmap.contains_key("quests") {
+    if base.get("legacy").is_some()
+        || base.get("active_quests").is_some()
+        || gmap.contains_key("quests")
+    {
         let mut rows = d["quests"].clone();
         for row in rows.as_array_mut().ok_or("invalid_game_payload")? {
             let fields = &mut row["fields"];
-            let key=fields["quest_id"].as_str().unwrap_or_default().to_owned();
-            if let Some(v)=base["legacy"]["receipts"].get(&key) {fields["reward_items_received"]=v.clone();}
-            if let Some(v)=base["legacy"]["completed"].get(&key) {
-                fields["status"]=json!("completed");
-                fields["start_date"]=v[0].clone();
-                fields["end_date"]=v[1].clone();
+            let key = fields["quest_id"].as_str().unwrap_or_default().to_owned();
+            if let Some(v) = base["legacy"]["receipts"].get(&key) {
+                fields["reward_items_received"] = v.clone();
             }
-            if let Some(started) = base["active_quests"].get(fields["quest_id"].as_str().unwrap_or_default()) {
+            if let Some(v) = base["legacy"]["completed"].get(&key) {
+                fields["status"] = json!("completed");
+                fields["start_date"] = v[0].clone();
+                fields["end_date"] = v[1].clone();
+            }
+            if let Some(started) =
+                base["active_quests"].get(fields["quest_id"].as_str().unwrap_or_default())
+            {
                 fields["status"] = json!("Active");
                 fields["start_date"] = started.clone();
             }
         }
-        gmap.insert("quests".into(),rows);
+        gmap.insert("quests".into(), rows);
     }
     let cf = gmap
         .entry("cf")
@@ -700,10 +896,16 @@ pub fn materialize_account(source: &Value, base: &Value) -> Result<Value> {
         ("health_recovery", "health_recovery_coefficient"),
     ] {
         let v = cf.entry(key).or_insert_with(|| d["cf"][key].clone());
-        if let Some(coefficients)=base["legacy"]["coefficients"].as_array() {
-            if !v.is_object(){*v=d["cf"][key].clone();}
-            let index=match key {"coins"=>0,"exp"=>1,_=>2};
-            v["base_value"]=numeric(&coefficients[index])?;
+        if let Some(coefficients) = base["legacy"]["coefficients"].as_array() {
+            if !v.is_object() {
+                *v = d["cf"][key].clone();
+            }
+            let index = match key {
+                "coins" => 0,
+                "exp" => 1,
+                _ => 2,
+            };
+            v["base_value"] = numeric(&coefficients[index])?;
         }
         if v.is_object() {
             v["value"] = numeric(&base[field])?;
@@ -772,7 +974,12 @@ mod tests {
         let restored = materialize_account(&json!({}), &base).unwrap();
         assert_eq!(account_base(&restored).unwrap(), base);
 
-        for (field, invalid) in [("coins", -1.0000001), ("coins", -1.1e12), ("health", -1.0), ("exp", -1.0)] {
+        for (field, invalid) in [
+            ("coins", -1.0000001),
+            ("coins", -1.1e12),
+            ("health", -1.0),
+            ("exp", -1.0),
+        ] {
             let mut bad = source.clone();
             bad["gamer"][field] = json!(invalid);
             assert!(account_base(&bad).is_err());
@@ -783,30 +990,46 @@ mod tests {
     fn game_legacy_buffs_survive_repeated_capture_without_restarting_or_paying() {
         let start = "2026-09-04T04:06:31.149420";
         let end = "2026-09-11T05:06:31.149420";
-        let mut saved=crate::game_legacy::buffs(&json!([
-            ["⭐️ Квестовая специализация: опыт",start,null,"0.465000",null,"permanent"],
-            ["🧪⚡️ Супер бустер опыта",start,end,"10.000000",60,"extended"]
-        ])).unwrap();
-        saved[0]["fields"]["start_time"]=json!({"__type__":"datetime","value":start});
-        let mut potion=crate::game::timed_buff("Часовое зелье просвещения","2026-11-22T12:43:03Z").unwrap();
-        potion["fields"]["end_time"]=Value::Null;
+        let mut saved = crate::game_legacy::buffs(&json!([
+            [
+                "⭐️ Квестовая специализация: опыт",
+                start,
+                null,
+                "0.465000",
+                null,
+                "permanent"
+            ],
+            [
+                "🧪⚡️ Супер бустер опыта",
+                start,
+                end,
+                "10.000000",
+                60,
+                "extended"
+            ]
+        ]))
+        .unwrap();
+        saved[0]["fields"]["start_time"] = json!({"__type__":"datetime","value":start});
+        let mut potion =
+            crate::game::timed_buff("Часовое зелье просвещения", "2026-11-22T12:43:03Z").unwrap();
+        potion["fields"]["end_time"] = Value::Null;
         // The compatibility JSON writer emits integral floats as integer tokens.
-        potion["fields"]["value"]=json!(10);
+        potion["fields"]["value"] = json!(10);
         saved.push(potion);
-        let mut source=json!({"gamer":defaults()});
-        source["gamer"]["buffs"]=json!(saved);
-        source["gamer"]["cf"]["exp"]["base_value"]=json!(10.875);
-        source["gamer"]["exp"]=json!(440804.23999999615);
-        let base=account_base(&source).unwrap();
-        assert_eq!(game_codec::account_version(&base),18);
-        let restored=materialize_account(&json!({}),&base).unwrap();
-        assert_eq!(restored["gamer"]["exp"],440804.24);
-        assert_eq!(restored["gamer"]["cf"]["exp"]["base_value"],10.875);
-        let buffs=&restored["gamer"]["buffs"];
-        assert_eq!(buffs[1]["fields"]["end_time"],end);
-        assert_eq!(buffs[2]["fields"]["end_time"],"2026-11-22T13:43:03Z");
-        assert_eq!(account_base(&restored).unwrap(),base);
-        source["gamer"]["buffs"][0]["fields"]["target_cf"]=json!("coins");
+        let mut source = json!({"gamer":defaults()});
+        source["gamer"]["buffs"] = json!(saved);
+        source["gamer"]["cf"]["exp"]["base_value"] = json!(10.875);
+        source["gamer"]["exp"] = json!(440804.23999999615);
+        let base = account_base(&source).unwrap();
+        assert_eq!(game_codec::account_version(&base), 18);
+        let restored = materialize_account(&json!({}), &base).unwrap();
+        assert_eq!(restored["gamer"]["exp"], 440804.24);
+        assert_eq!(restored["gamer"]["cf"]["exp"]["base_value"], 10.875);
+        let buffs = &restored["gamer"]["buffs"];
+        assert_eq!(buffs[1]["fields"]["end_time"], end);
+        assert_eq!(buffs[2]["fields"]["end_time"], "2026-11-22T13:43:03Z");
+        assert_eq!(account_base(&restored).unwrap(), base);
+        source["gamer"]["buffs"][0]["fields"]["target_cf"] = json!("coins");
         assert!(account_base(&source).is_err());
     }
     #[test]
@@ -885,9 +1108,15 @@ mod tests {
         cloud["sessions"] = json!({"active":{"started_at":"2026-12-13T10:00:00Z",
             "duration_minutes":25,"target_symbols":100,"mode":"flow","progress":"20.000000",
             "intention":"Написать новую сцену"},"streak":0,"history":[],"spark":false});
-        assert_eq!(materialize_account(&source, &cloud).unwrap_err(), "game_legacy_local_conflict");
+        assert_eq!(
+            materialize_account(&source, &cloud).unwrap_err(),
+            "game_legacy_local_conflict"
+        );
         let synced = materialize_account(&json!({}), &cloud).unwrap();
         assert_eq!(synced["gamer"]["writing_session"]["portable"], true);
-        assert_eq!(account_base(&synced).unwrap()["sessions"], cloud["sessions"]);
+        assert_eq!(
+            account_base(&synced).unwrap()["sessions"],
+            cloud["sessions"]
+        );
     }
 }

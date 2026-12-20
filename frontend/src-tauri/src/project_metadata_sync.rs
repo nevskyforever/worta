@@ -661,15 +661,20 @@ pub(crate) fn preserve_authenticated_event_checked(
     if outcome == "applied" && matches!(operation, "resolution" | "genesis_resolution") {
         tx.execute("UPDATE cloud_sync_metadata_candidates SET state='resolved' WHERE account_id=?1 AND project_id=?2 AND state IN ('conflict','published')",params![account,project])?;
     }
-    if self_echo && outcome == "applied" && exact_tips
+    if self_echo
+        && outcome == "applied"
+        && exact_tips
         && matches!(operation, "resolution" | "genesis_resolution")
     {
-        let frozen: Option<String> = tx.query_row(
-            "SELECT source_json FROM cloud_sync_metadata_decisions
+        let frozen: Option<String> = tx
+            .query_row(
+                "SELECT source_json FROM cloud_sync_metadata_decisions
              WHERE account_id=?1 AND project_id=?2 AND event_id=?3 AND state='pending'
              AND kind='choose_branch' AND proposed_json=?4 AND expected_tips_json=?5",
-            params![account,project,event_id,payload_json,parents_json], |r| r.get(0),
-        ).optional()?;
+                params![account, project, event_id, payload_json, parents_json],
+                |r| r.get(0),
+            )
+            .optional()?;
         if let Some(raw) = frozen {
             let source: Value = serde_json::from_str(&raw).map_err(|_| MetadataError::Invalid)?;
             if source != root["metadata"] && visible_metadata(&tx, project)? == source {
@@ -1278,7 +1283,8 @@ pub(crate) fn reconcile_branches(
          WHERE t.account_id=?1 AND b.phase!='paused'
          GROUP BY t.project_id HAVING COUNT(*)>1 ORDER BY t.project_id",
     )?;
-    let projects = statement.query_map([a], |r| r.get::<_, String>(0))?
+    let projects = statement
+        .query_map([a], |r| r.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(statement);
     let mut queued = 0;
@@ -1290,13 +1296,19 @@ pub(crate) fn reconcile_branches(
                AND e.project_id=?2 AND e.state IN ('unsealed','sealed','accepted')
                AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_invalidated_decisions d
                  WHERE d.account_id=?1 AND d.event_id=e.event_id))",
-            params![a, project], |r| r.get(0),
+            params![a, project],
+            |r| r.get(0),
         )?;
-        if outstanding { continue; }
+        if outstanding {
+            continue;
+        }
         let view = authority_view(&tx, a, project)?;
         let Some(local) = view.local else { continue };
-        if !matches!(view.state.as_str(), "metadata_conflict" | "genesis_conflict")
-            || view.branches.len() > 64 || view.branches.iter().any(|b| b.operation == "delete")
+        if !matches!(
+            view.state.as_str(),
+            "metadata_conflict" | "genesis_conflict"
+        ) || view.branches.len() > 64
+            || view.branches.iter().any(|b| b.operation == "delete")
             || !view.branches.iter().any(|b| b.metadata == local)
         {
             continue;
@@ -1314,13 +1326,17 @@ pub(crate) fn reconcile_branches(
                    AND e.server_sequence=i.server_sequence AND e.revision=i.sync_revision
                    AND e.device_id=i.device_id AND e.state=l.outcome AND i.deleted_at IS NULL
                    AND i.state=CASE WHEN l.outcome='applied' THEN 'applied' ELSE 'conflict' END",
-                params![a, project, branch.event_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                params![a, project, branch.event_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             let proof = decode_metadata_event(&raw, project)?;
             let h = &proof["header"];
-            if h["account_id"] != scope.canonical_user_id || h["event_id"] != branch.event_id
-                || h["device_id"] != branch.device_id || h["updated_at"] != time
-                || h["revision"] != branch.revision || proof["metadata"] != branch.metadata
+            if h["account_id"] != scope.canonical_user_id
+                || h["event_id"] != branch.event_id
+                || h["device_id"] != branch.device_id
+                || h["updated_at"] != time
+                || h["revision"] != branch.revision
+                || proof["metadata"] != branch.metadata
             {
                 return Err(MetadataError::Scope);
             }
@@ -1328,10 +1344,22 @@ pub(crate) fn reconcile_branches(
             tips.push(branch.event_id.clone());
         }
         let (time, _, selected) = latest.ok_or(MetadataError::Conflict)?;
-        prepare_change_in_transaction(&tx, a, project, &scope.device_id,
-            "automatic", Some(selected), None, &local, &tips, &time)?;
+        prepare_change_in_transaction(
+            &tx,
+            a,
+            project,
+            &scope.device_id,
+            "automatic",
+            Some(selected),
+            None,
+            &local,
+            &tips,
+            &time,
+        )?;
         queued += 1;
-        if queued == 8 { break; }
+        if queued == 8 {
+            break;
+        }
     }
     tx.commit()?;
     Ok(json!({"queued":queued,"pending":!projects.is_empty()}))
@@ -1932,17 +1960,29 @@ mod tests {
     #[test]
     fn project_metadata_lost_upload_response_self_echo_is_durable_and_ack_safe() {
         let (mut db, path) = database();
-        assert!(crate::sync_work::families(&db, ACCOUNT, false).unwrap().is_empty());
-        assert!(crate::sync_work::families(&db, ACCOUNT, true).unwrap().is_empty());
+        assert!(crate::sync_work::families(&db, ACCOUNT, false)
+            .unwrap()
+            .is_empty());
+        assert!(crate::sync_work::families(&db, ACCOUNT, true)
+            .unwrap()
+            .is_empty());
         let candidate = capture_legacy_candidate(&mut db, ACCOUNT, "project", NOW).unwrap();
         let id = prepare_metadata_genesis(&mut db, ACCOUNT, &candidate, NOW).unwrap();
         assert_eq!(unsealed_genesis(&db, ACCOUNT, DEVICE).unwrap().len(), 1);
         commit_sealed_genesis(&mut db, ACCOUNT, DEVICE, &id, &[0; 24], &[1; 32]).unwrap();
         assert_eq!(sealed_genesis(&db, ACCOUNT, DEVICE).unwrap().len(), 1);
-        assert_eq!(crate::sync_work::families(&db, ACCOUNT, false).unwrap(), ["project_metadata"]);
-        assert!(crate::sync_work::families(&db, "other", false).unwrap().is_empty());
+        assert_eq!(
+            crate::sync_work::families(&db, ACCOUNT, false).unwrap(),
+            ["project_metadata"]
+        );
+        assert!(crate::sync_work::families(&db, "other", false)
+            .unwrap()
+            .is_empty());
         inbox_for_sealed(&db, &id, DEVICE, 1);
-        assert_eq!(crate::sync_work::families(&db, ACCOUNT, true).unwrap(), ["project_metadata"]);
+        assert_eq!(
+            crate::sync_work::families(&db, ACCOUNT, true).unwrap(),
+            ["project_metadata"]
+        );
         db.execute(
             "UPDATE cloud_sync_state SET pull_cursor=1 WHERE account_id=?1",
             [ACCOUNT],
@@ -1996,8 +2036,12 @@ mod tests {
             ),
             Err(MetadataError::Scope)
         ));
-        assert!(crate::sync_work::families(&reopened, ACCOUNT, false).unwrap().is_empty());
-        assert!(crate::sync_work::families(&reopened, ACCOUNT, true).unwrap().is_empty());
+        assert!(crate::sync_work::families(&reopened, ACCOUNT, false)
+            .unwrap()
+            .is_empty());
+        assert!(crate::sync_work::families(&reopened, ACCOUNT, true)
+            .unwrap()
+            .is_empty());
         assert_eq!(ack_candidate(&mut reopened), 1);
         assert!(received_metadata(&reopened, ACCOUNT, 8, 0)
             .unwrap()
@@ -2157,19 +2201,33 @@ mod tests {
     fn automatic_metadata_uses_authenticated_time_and_waits_for_exact_echo() {
         let (mut db, path) = database();
         let scope = MetadataScope {
-            account_id: ACCOUNT.into(), canonical_user_id: USER.into(), device_id: DEVICE.into(),
+            account_id: ACCOUNT.into(),
+            canonical_user_id: USER.into(),
+            device_id: DEVICE.into(),
         };
         let peer = "123e4567-e89b-42d3-a456-426614174004";
         let a = new_event_id().unwrap();
         let b = new_event_id().unwrap();
         inbound_causal(&db, &a, peer, 1, 1);
-        preserve_authenticated_event(&mut db, ACCOUNT, "project", &event(&a, peer, "New"), NOW).unwrap();
+        preserve_authenticated_event(&mut db, ACCOUNT, "project", &event(&a, peer, "New"), NOW)
+            .unwrap();
         let older = "2026-09-20T23:59:59.000000Z";
         let mut second: Value = serde_json::from_slice(&event(&b, peer, "Old")).unwrap();
         second["header"]["updated_at"] = json!(older);
         inbound_causal(&db, &b, peer, 2, 1);
-        db.execute("UPDATE cloud_sync_inbox SET updated_at=?1 WHERE event_id=?2", params![older,b]).unwrap();
-        preserve_authenticated_event(&mut db, ACCOUNT, "project", &serde_json::to_vec(&second).unwrap(), NOW).unwrap();
+        db.execute(
+            "UPDATE cloud_sync_inbox SET updated_at=?1 WHERE event_id=?2",
+            params![older, b],
+        )
+        .unwrap();
+        preserve_authenticated_event(
+            &mut db,
+            ACCOUNT,
+            "project",
+            &serde_json::to_vec(&second).unwrap(),
+            NOW,
+        )
+        .unwrap();
         // An independent local version cannot be replaced without evidence.
         assert_eq!(reconcile_branches(&mut db, &scope).unwrap()["queued"], 0);
         let tx = db.transaction().unwrap();
@@ -2183,8 +2241,18 @@ mod tests {
         let id = resolution["header"]["event_id"].as_str().unwrap();
         commit_sealed_genesis(&mut db, ACCOUNT, DEVICE, id, &[2; 24], &[2; 32]).unwrap();
         inbound_causal(&db, id, DEVICE, 3, 2);
-        preserve_authenticated_event(&mut db, ACCOUNT, "project", &serde_json::to_vec(&resolution).unwrap(), NOW).unwrap();
-        assert_eq!(authority_view(&db, ACCOUNT, "project").unwrap().state, "active");
+        preserve_authenticated_event(
+            &mut db,
+            ACCOUNT,
+            "project",
+            &serde_json::to_vec(&resolution).unwrap(),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(
+            authority_view(&db, ACCOUNT, "project").unwrap().state,
+            "active"
+        );
         assert_eq!(visible_metadata(&db, "project").unwrap()["name"], "New");
         drop(db);
         std::fs::remove_file(path).unwrap();

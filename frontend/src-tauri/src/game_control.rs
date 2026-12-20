@@ -12,7 +12,9 @@ pub enum Request {
     Begin {
         now: String,
     },
-    Reconcile { now: String },
+    Reconcile {
+        now: String,
+    },
     Pending {
         sealed: bool,
     },
@@ -449,13 +451,17 @@ mod tests {
         .unwrap();
         db.execute("INSERT INTO cloud_sync_state VALUES('test',?1)", [DEVICE])
             .unwrap();
-        db.execute("INSERT INTO cloud_account_bindings VALUES('test',?1)", [USER])
-            .unwrap();
+        db.execute(
+            "INSERT INTO cloud_account_bindings VALUES('test',?1)",
+            [USER],
+        )
+        .unwrap();
         assert_eq!(
             ordinary(&mut db, &scope(), Request::CheckReader).unwrap_err(),
             "game_codec_not_activated"
         );
-        db.execute("UPDATE storage_ownership SET owner='sqlite'", []).unwrap();
+        db.execute("UPDATE storage_ownership SET owner='sqlite'", [])
+            .unwrap();
         let changes = db.total_changes();
         let probe = serde_json::from_value(json!({"action":"check_reader"})).unwrap();
         assert_eq!(ordinary(&mut db, &scope(), probe).unwrap(), json!(true));

@@ -527,7 +527,10 @@ mod tests {
     fn game_migration_unsupported_and_developer_sources_are_retained_without_publication() {
         for (invalid, expected) in [
             (None, "game_developer_state_restricted"),
-            (Some(("unknown_extension", json!({"value":99}))), "game_legacy_extension_unsupported"),
+            (
+                Some(("unknown_extension", json!({"value":99}))),
+                "game_legacy_extension_unsupported",
+            ),
             (Some(("coins", json!(-0.1))), "game_resource_limit"),
         ] {
             let (mut db, path, scope, mut source) = setup();

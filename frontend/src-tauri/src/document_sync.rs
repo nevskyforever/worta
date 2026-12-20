@@ -1420,12 +1420,27 @@ mod tests {
             write_projection(&tx, "P1", id, &local.document, NOW).unwrap();
             queue(&tx, A, &local).unwrap();
             tx.commit().unwrap();
-            seal(&mut db, A, &local.header.event_id, &codec::encode(&local).unwrap(),
-                 &[1; 24], &[2; 32]).unwrap();
+            seal(
+                &mut db,
+                A,
+                &local.header.event_id,
+                &codec::encode(&local).unwrap(),
+                &[1; 24],
+                &[2; 32],
+            )
+            .unwrap();
             if edited_again {
                 let tx = db.transaction().unwrap();
                 // The author returned to the same content after the first save.
-                draft(&tx, A, "P1", id, &local.document, "2026-10-04T00:00:00.123Z").unwrap();
+                draft(
+                    &tx,
+                    A,
+                    "P1",
+                    id,
+                    &local.document,
+                    "2026-10-04T00:00:00.123Z",
+                )
+                .unwrap();
                 tx.commit().unwrap();
             }
             drop(db);
@@ -1434,12 +1449,28 @@ mod tests {
             let db = sqlite::open_database(&path).unwrap();
             let heads = tips(&db, A, "P1", id).unwrap();
             assert_eq!(heads.len(), 2);
-            let resolution = event(header(&db, A, "P1", id, None, heads, NOW).unwrap(), peer.document.clone());
+            let resolution = event(
+                header(&db, A, "P1", id, None, heads, NOW).unwrap(),
+                peer.document.clone(),
+            );
             drop(db);
-            assert_eq!(receive(&path, &resolution, 5),
-                if edited_again { "conflict_preserved" } else { "applied" });
+            assert_eq!(
+                receive(&path, &resolution, 5),
+                if edited_again {
+                    "conflict_preserved"
+                } else {
+                    "applied"
+                }
+            );
             let db = sqlite::open_database(&path).unwrap();
-            assert_eq!(current(&db, "P1", id).unwrap(), if edited_again { local.document } else { peer.document });
+            assert_eq!(
+                current(&db, "P1", id).unwrap(),
+                if edited_again {
+                    local.document
+                } else {
+                    peer.document
+                }
+            );
             drop(db);
             std::fs::remove_file(path).unwrap();
         }

@@ -73,10 +73,19 @@ fn calendar_action_id(e: &Value) -> Option<String> {
     match (e["version"].as_u64()?, a["kind"].as_str()?) {
         (2, "global_streak") => Some(loss_id(user, &a["before"])),
         (1, "freeze") if a["project_id"].is_null() => Some(stable_action_id(
-            user, "global_freeze", &json!([a["writing_day"], a["before"], a["before_count"]]),
+            user,
+            "global_freeze",
+            &json!([a["writing_day"], a["before"], a["before_count"]]),
         )),
         (22, kind @ ("auto_freeze" | "planned_day")) => Some(stable_action_id(
-            user, kind, &json!([h["parents"][0], a["writing_day"], a["project_id"], a["targets"]]),
+            user,
+            kind,
+            &json!([
+                h["parents"][0],
+                a["writing_day"],
+                a["project_id"],
+                a["targets"]
+            ]),
         )),
         _ => None,
     }
@@ -133,7 +142,11 @@ fn change(v: &mut Value, field: &str, delta: i128) -> Result<()> {
         .checked_add(delta)
         .ok_or("game_resource_limit")?;
     // Already committed purchases may create debt. A new spend still needs funds.
-    let minimum = if field == "coins" && delta >= 0 { -progress_codec::MAX_AMOUNT } else { 0 };
+    let minimum = if field == "coins" && delta >= 0 {
+        -progress_codec::MAX_AMOUNT
+    } else {
+        0
+    };
     if !(minimum..=progress_codec::MAX_AMOUNT).contains(&n) {
         return Err("game_invalid_rule".into());
     }
@@ -304,36 +317,84 @@ pub fn growth_effect(
     if !plan.reached(days, total, added)? {
         return Ok(None);
     }
-    let project_state=rebuild_chain(db,account,&owner(source),text(h,"event_id")?)?;
-    if project_state["streak"]["enabled"]!=true{return Ok(None);}
-    let mut after=before["global_streak"].clone();
-    if after["enabled"]!=true{return Ok(None);}
-    if after["last_reward_day"].as_str().is_some_and(|v|v>=day){return Ok(None);}
-    let source_last=project_state["streak"]["history"].as_array().and_then(|v|v.last()).and_then(|v|v["day"].as_str()).and_then(crate::streaks::date_days);
-    if source_last.is_some_and(|v|v>=days-1&&v<=days)&&project_state["streak"]["history"].as_array().map_or(0,Vec::len)>after["history"].as_array().map_or(0,Vec::len){after["history"]=project_state["streak"]["history"].clone();}
-    let history=after["history"].as_array_mut().ok_or("invalid_game_payload")?;
-    let last=history.last().and_then(|v|v["day"].as_str()).and_then(crate::streaks::date_days);
-    if last.is_some_and(|v|v>days){return Ok(None);}
-    if last==Some(days)&&history.last().is_some_and(|v|v["frozen"]==true){return Ok(None);}
+    let project_state = rebuild_chain(db, account, &owner(source), text(h, "event_id")?)?;
+    if project_state["streak"]["enabled"] != true {
+        return Ok(None);
+    }
+    let mut after = before["global_streak"].clone();
+    if after["enabled"] != true {
+        return Ok(None);
+    }
+    if after["last_reward_day"].as_str().is_some_and(|v| v >= day) {
+        return Ok(None);
+    }
+    let source_last = project_state["streak"]["history"]
+        .as_array()
+        .and_then(|v| v.last())
+        .and_then(|v| v["day"].as_str())
+        .and_then(crate::streaks::date_days);
+    if source_last.is_some_and(|v| v >= days - 1 && v <= days)
+        && project_state["streak"]["history"]
+            .as_array()
+            .map_or(0, Vec::len)
+            > after["history"].as_array().map_or(0, Vec::len)
+    {
+        after["history"] = project_state["streak"]["history"].clone();
+    }
+    let history = after["history"]
+        .as_array_mut()
+        .ok_or("invalid_game_payload")?;
+    let last = history
+        .last()
+        .and_then(|v| v["day"].as_str())
+        .and_then(crate::streaks::date_days);
+    if last.is_some_and(|v| v > days) {
+        return Ok(None);
+    }
+    if last == Some(days) && history.last().is_some_and(|v| v["frozen"] == true) {
+        return Ok(None);
+    }
     // Loss is its own admitted action. Never erase damage by bridging a gap.
-    if last.is_some_and(|v|v<days-1){return Err("game_invalid_rule".into());}
-    if last!=Some(days){history.push(json!({"day":day,"frozen":false}));}
-    let length=history.len() as u64;
-    after["maximum"]=json!(after["maximum"].as_u64().unwrap_or(0).max(length));
-    after["last_reward_day"]=json!(day);after["lost_day"]=Value::Null;after["lost_length"]=json!(0);
-    let coins=if length==1{50.0*float(&before["coin_coefficient"])?}else{10.0*length as f64*float(&before["coin_coefficient"])?*(1.0+(before["level"].as_u64().ok_or("invalid_game_payload")?-1) as f64*0.15)};
-    let xp=if length==1{0.0}else{1000.0*length as f64*float(&before["experience_coefficient"])?};
-    Ok(Some((after,json!({"coins":decimal(tenth(coins))?,"experience":decimal(tenth(xp))?}))))
+    if last.is_some_and(|v| v < days - 1) {
+        return Err("game_invalid_rule".into());
+    }
+    if last != Some(days) {
+        history.push(json!({"day":day,"frozen":false}));
+    }
+    let length = history.len() as u64;
+    after["maximum"] = json!(after["maximum"].as_u64().unwrap_or(0).max(length));
+    after["last_reward_day"] = json!(day);
+    after["lost_day"] = Value::Null;
+    after["lost_length"] = json!(0);
+    let coins = if length == 1 {
+        50.0 * float(&before["coin_coefficient"])?
+    } else {
+        10.0 * length as f64
+            * float(&before["coin_coefficient"])?
+            * (1.0 + (before["level"].as_u64().ok_or("invalid_game_payload")? - 1) as f64 * 0.15)
+    };
+    let xp = if length == 1 {
+        0.0
+    } else {
+        1000.0 * length as f64 * float(&before["experience_coefficient"])?
+    };
+    Ok(Some((
+        after,
+        json!({"coins":decimal(tenth(coins))?,"experience":decimal(tenth(xp))?}),
+    )))
 }
 
 /// Derive both inputs from the account immediately before the writing reward.
 /// The inventory stays in account history, never in the project event.
 pub(crate) fn writing_coefficients(state: &Value) -> Result<(String, String)> {
-    let inventory = state["inventory"].as_array().ok_or("invalid_game_payload")?;
+    let inventory = state["inventory"]
+        .as_array()
+        .ok_or("invalid_game_payload")?;
     let coefficient = |field: &str, key: &str| -> Result<String> {
         let bonus = crate::game::perfume_bonus(key, |name| {
             inventory.iter().any(|row| {
-                row["category"] == "Парфюм" && row["item_id"] == name
+                row["category"] == "Парфюм"
+                    && row["item_id"] == name
                     && row["count"].as_u64().is_some_and(|count| count > 0)
             })
         });
@@ -343,7 +404,10 @@ pub(crate) fn writing_coefficients(state: &Value) -> Result<(String, String)> {
         }
         Ok(progress_codec::decimal(micros))
     };
-    Ok((coefficient("coin_coefficient", "coins")?, coefficient("experience_coefficient", "exp")?))
+    Ok((
+        coefficient("coin_coefficient", "coins")?,
+        coefficient("experience_coefficient", "exp")?,
+    ))
 }
 
 /// Frozen native v1 inputs, including its historical float rounding convention.
@@ -422,8 +486,16 @@ pub fn dependencies(db: &Connection, account: &str, user: &str, e: &Value) -> Re
             &json!([h["project_id"], h["stage_id"], a["completion_id"]]),
         )),
         Some("reward") => Some(stable_action_id(user, "reward", &a["project_action_id"])),
-        Some("freeze") if a["project_id"].is_null() => Some(stable_action_id(user,"global_freeze",&json!([a["writing_day"],a["before"],a["before_count"]]))),
-        Some("global_streak") if e["version"] == 1 => Some(stable_action_id(user,"global_streak",&json!([a["writing_day"],a["project_action_ids"]]))),
+        Some("freeze") if a["project_id"].is_null() => Some(stable_action_id(
+            user,
+            "global_freeze",
+            &json!([a["writing_day"], a["before"], a["before_count"]]),
+        )),
+        Some("global_streak") if e["version"] == 1 => Some(stable_action_id(
+            user,
+            "global_streak",
+            &json!([a["writing_day"], a["project_action_ids"]]),
+        )),
         Some("global_streak") if e["version"] == 2 => Some(loss_id(user, &a["before"])),
         Some("compensation") => Some(stable_action_id(
             user,
@@ -532,17 +604,35 @@ pub fn dependencies(db: &Connection, account: &str, user: &str, e: &Value) -> Re
             return Err("game_reward_duplicate_mismatch".into());
         }
         verify_effect(&source)?;
-    } else if a["kind"]=="global_streak" && e["version"]==1 {
-        let refs=a["project_action_ids"].as_array().ok_or("invalid_game_payload")?;
-        if refs.len()!=1{return Err("game_unsupported_local_mutation".into());}
-        let id=refs[0].as_str().ok_or("invalid_game_payload")?;
-        let source=event(db,account,id)?;
+    } else if a["kind"] == "global_streak" && e["version"] == 1 {
+        let refs = a["project_action_ids"]
+            .as_array()
+            .ok_or("invalid_game_payload")?;
+        if refs.len() != 1 {
+            return Err("game_unsupported_local_mutation".into());
+        }
+        let id = refs[0].as_str().ok_or("invalid_game_payload")?;
+        let source = event(db, account, id)?;
         let proven:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_apply_ledger l JOIN cloud_game_events e USING(account_id,event_id) WHERE l.account_id=?1 AND l.event_id=?2 AND l.outcome='applied' AND e.state=l.outcome AND e.server_sequence=l.server_sequence AND e.canonical_frame=l.canonical_frame AND e.nonce=l.nonce AND e.ciphertext=l.ciphertext)",params![account,id],|r|r.get(0)).map_err(sql)?;
-        if !proven{return Err("game_dependency_project_action_missing".into());}
-        dependencies(db,account,user,&source)?;
-        let base=rebuild_chain(db,account,"account",h["parents"][0].as_str().ok_or("game_parent_unknown")?)?;
-        let (after,reward)=growth_effect(db,account,&source,&base)?.ok_or("game_invalid_rule")?;
-        if a["before"]!=base["global_streak"]||a["after"]!=after||a["reward"]!=reward||a["writing_day"]!=source["action"]["fact"]["writing_day"] {return Err("game_invalid_rule".into());}
+        if !proven {
+            return Err("game_dependency_project_action_missing".into());
+        }
+        dependencies(db, account, user, &source)?;
+        let base = rebuild_chain(
+            db,
+            account,
+            "account",
+            h["parents"][0].as_str().ok_or("game_parent_unknown")?,
+        )?;
+        let (after, reward) =
+            growth_effect(db, account, &source, &base)?.ok_or("game_invalid_rule")?;
+        if a["before"] != base["global_streak"]
+            || a["after"] != after
+            || a["reward"] != reward
+            || a["writing_day"] != source["action"]["fact"]["writing_day"]
+        {
+            return Err("game_invalid_rule".into());
+        }
     } else if a["kind"] == "compensation" {
         let target = text(a, "target_action_id")?;
         let proven:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_apply_ledger l JOIN cloud_game_events e USING(account_id,event_id) WHERE l.account_id=?1 AND l.event_id=?2 AND e.scope='account' AND e.state='applied' AND l.outcome=e.state AND e.server_sequence=l.server_sequence AND e.canonical_frame=l.canonical_frame AND e.nonce=l.nonce AND e.ciphertext=l.ciphertext)",params![account,target],|r|r.get(0)).map_err(sql)?;
@@ -571,21 +661,26 @@ pub fn consumable_effect(item: &str, health: i128) -> Option<(&'static str, i128
         "Зелье воскрешения" => ("health", health, health),
         "Зелье вдохновения" => ("inspiration", 25_000_000, 100_000_000),
         "Искра вдохновения" => ("inspiration", 10_000_000, 100_000_000),
-        "Большое зелье вдохновения" => ("inspiration", 50_000_000, 100_000_000),
+        "Большое зелье вдохновения" => {
+            ("inspiration", 50_000_000, 100_000_000)
+        }
         "Эликсир вдохновения" => ("inspiration", 100_000_000, 100_000_000),
         _ => return None,
     })
 }
 
 fn apply_consumable(state: &mut Value, action: &Value) -> Result<()> {
-    if action["category"] != "Зелья" || amount(&action["unit_price"])? != 0
+    if action["category"] != "Зелья"
+        || amount(&action["unit_price"])? != 0
         || amount(&action["coins_delta"])? != 0
     {
         return Err("game_invalid_rule".into());
     }
     let (field, gain, cap) = consumable_effect(
-        action["item_id"].as_str().ok_or("invalid_game_payload")?, amount(&state["max_health"])?,
-    ).ok_or("game_unsupported_local_mutation")?;
+        action["item_id"].as_str().ok_or("invalid_game_payload")?,
+        amount(&state["max_health"])?,
+    )
+    .ok_or("game_unsupported_local_mutation")?;
     let count = action["count"].as_i64().ok_or("invalid_game_payload")?;
     let next = (amount(&state[field])? + gain * i128::from(count)).min(cap);
     state[field] = json!(progress_codec::decimal(next));
@@ -645,8 +740,11 @@ fn completion_claim(source: &Value) -> Result<Value> {
 // The codec verifies after_count == before_count - 1. Always compare against
 // the actual inventory of the causal parent, including during replay.
 fn consume_freeze(state: &mut Value, action: &Value) -> Result<()> {
-    let items = state["inventory"].as_array_mut().ok_or("invalid_game_payload")?;
-    let index = items.iter()
+    let items = state["inventory"]
+        .as_array_mut()
+        .ok_or("invalid_game_payload")?;
+    let index = items
+        .iter()
         .position(|v| v["category"] == "Предметы" && v["item_id"] == "Заморозка")
         .ok_or("game_invalid_rule")?;
     if items[index]["count"] != action["before_count"] {
@@ -740,7 +838,9 @@ fn transition_checked(
                     let coins = float(&state["coins"])? + float(&a["reward"]["coins"])?;
                     state["coins"] = if coins < 0.0 {
                         let micros = amount(&state["coins"])? + amount(&a["reward"]["coins"])?;
-                        json!(progress_codec::decimal(-(-micros).div_euclid(100_000) * 100_000))
+                        json!(progress_codec::decimal(
+                            -(-micros).div_euclid(100_000) * 100_000
+                        ))
                     } else {
                         decimal(tenth(coins))?
                     };
@@ -765,7 +865,9 @@ fn transition_checked(
                         .as_array_mut()
                         .ok_or("invalid_game_payload")?;
                     if claims.contains(&claim) {
-                        if replay_reward { return Ok(state); }
+                        if replay_reward {
+                            return Ok(state);
+                        }
                         return Err("game_invalid_rule".into());
                     }
                     claims.push(claim);
@@ -793,26 +895,44 @@ fn transition_checked(
                     amount(&decimal(tenth(float(&a["reward"]["experience"])?))?)?,
                 )?;
                 if writing && !state["sessions"]["active"].is_null() {
-                    change(&mut state["sessions"]["active"], "progress", amount(&source["action"]["fact"]["delta"])?)?;
+                    change(
+                        &mut state["sessions"]["active"],
+                        "progress",
+                        amount(&source["action"]["fact"]["delta"])?,
+                    )?;
                 }
-                if writing && state["daily"]["current"]["type"]=="symbols" && state["daily"]["current"]["completed"]==false {
-                    let row=&mut state["daily"]["current"];
-                    change(row,"progress",amount(&source["action"]["fact"]["delta"])?)?;
-                    if amount(&row["progress"])? >= row["target"].as_u64().ok_or("invalid_game_payload")? as i128 * 1_000_000 {
-                        row["completed"]=json!(true);
-                        change(&mut state,"coins",100_000_000)?;
-                        change(&mut state,"experience",300_000_000)?;
-                        state["inspiration"]=decimal((float(&state["inspiration"])?+10.0).min(100.0))?;
+                if writing
+                    && state["daily"]["current"]["type"] == "symbols"
+                    && state["daily"]["current"]["completed"] == false
+                {
+                    let row = &mut state["daily"]["current"];
+                    change(row, "progress", amount(&source["action"]["fact"]["delta"])?)?;
+                    if amount(&row["progress"])?
+                        >= row["target"].as_u64().ok_or("invalid_game_payload")? as i128 * 1_000_000
+                    {
+                        row["completed"] = json!(true);
+                        change(&mut state, "coins", 100_000_000)?;
+                        change(&mut state, "experience", 300_000_000)?;
+                        state["inspiration"] =
+                            decimal((float(&state["inspiration"])? + 10.0).min(100.0))?;
                     }
                 }
-                if writing && state["weekly"]["key"] == "symbols" && state["weekly"]["completed"] == false {
+                if writing
+                    && state["weekly"]["key"] == "symbols"
+                    && state["weekly"]["completed"] == false
+                {
                     let weekly = &mut state["weekly"];
-                    change(weekly, "progress", amount(&source["action"]["fact"]["delta"])?)?;
+                    change(
+                        weekly,
+                        "progress",
+                        amount(&source["action"]["fact"]["delta"])?,
+                    )?;
                     if amount(&weekly["progress"])? >= 10_000_000_000 {
                         weekly["completed"] = json!(true);
-                        change(&mut state,"coins",500_000_000)?;
-                        change(&mut state,"experience",1_500_000_000)?;
-                        state["inspiration"] = decimal((float(&state["inspiration"])? + 20.0).min(100.0))?;
+                        change(&mut state, "coins", 500_000_000)?;
+                        change(&mut state, "experience", 1_500_000_000)?;
+                        state["inspiration"] =
+                            decimal((float(&state["inspiration"])? + 20.0).min(100.0))?;
                     }
                 }
                 apply_levels(&mut state)?;
@@ -821,8 +941,11 @@ fn transition_checked(
                 let day = text(a, "writing_day")?;
                 let current = crate::streaks::date_days(day).ok_or("invalid_game_payload")?;
                 let streak = &mut state["global_streak"];
-                let last = streak["history"].as_array().and_then(|rows| rows.last())
-                    .and_then(|row| row["day"].as_str()).and_then(crate::streaks::date_days);
+                let last = streak["history"]
+                    .as_array()
+                    .and_then(|rows| rows.last())
+                    .and_then(|row| row["day"].as_str())
+                    .and_then(crate::streaks::date_days);
                 if kind == "auto_freeze" {
                     // One item covers the project's eligible stages for one day.
                     // The global history shares that protection only when adjacent.
@@ -836,7 +959,9 @@ fn transition_checked(
                     if last.is_some_and(|d| d != current - 1) {
                         return Err("game_invalid_rule".into());
                     }
-                    let history = streak["history"].as_array_mut().ok_or("invalid_game_payload")?;
+                    let history = streak["history"]
+                        .as_array_mut()
+                        .ok_or("invalid_game_payload")?;
                     history.push(json!({"day":day,"frozen":false}));
                     let length = history.len() as u64;
                     streak["maximum"] = json!(streak["maximum"].as_u64().unwrap_or(0).max(length));
@@ -845,17 +970,28 @@ fn transition_checked(
                 }
             }
             "freeze" if a["project_id"].is_null() => {
-                if h["rule"]!="native-game-v1" || state["global_streak"]!=a["before"] {return Err("game_invalid_rule".into());}
-                let after=codec::global_freeze_after(&state["global_streak"],text(a,"writing_day")?)?;
-                if after!=a["after"] {return Err("game_invalid_rule".into());}
+                if h["rule"] != "native-game-v1" || state["global_streak"] != a["before"] {
+                    return Err("game_invalid_rule".into());
+                }
+                let after =
+                    codec::global_freeze_after(&state["global_streak"], text(a, "writing_day")?)?;
+                if after != a["after"] {
+                    return Err("game_invalid_rule".into());
+                }
                 consume_freeze(&mut state, a)?;
-                state["global_streak"]=after;
+                state["global_streak"] = after;
             }
-            "global_streak" if e["version"]==1 => {
-                if h["rule"]!="native-game-v1"||state["global_streak"]!=a["before"]{return Err("game_invalid_rule".into());}
-                state["global_streak"]=a["after"].clone();
-                change(&mut state,"coins",amount(&a["reward"]["coins"])?)?;
-                change(&mut state,"experience",amount(&a["reward"]["experience"])?)?;
+            "global_streak" if e["version"] == 1 => {
+                if h["rule"] != "native-game-v1" || state["global_streak"] != a["before"] {
+                    return Err("game_invalid_rule".into());
+                }
+                state["global_streak"] = a["after"].clone();
+                change(&mut state, "coins", amount(&a["reward"]["coins"])?)?;
+                change(
+                    &mut state,
+                    "experience",
+                    amount(&a["reward"]["experience"])?,
+                )?;
             }
             "global_streak" if e["version"] == 2 => {
                 if state["global_streak"] != a["before"]
@@ -892,115 +1028,192 @@ fn transition_checked(
                 }
             }
             "creative" => {
-                if state["creative_event_pending"]!="unexpected_idea" {return Err("game_invalid_rule".into());}
-                let delta=if a["choice"]=="safe" {10.0} else if a["success"]==true {5.0} else {-5.0};
-                state["inspiration"]=decimal((float(&state["inspiration"])?+delta).clamp(0.0,100.0))?;
-                state["creative_event_pending"]=json!("absent");
-                if state.get("ideas").is_none() {state["ideas"]=json!([]);}
-                let history=state["ideas"].as_array_mut().ok_or("invalid_game_payload")?;
+                if state["creative_event_pending"] != "unexpected_idea" {
+                    return Err("game_invalid_rule".into());
+                }
+                let delta = if a["choice"] == "safe" {
+                    10.0
+                } else if a["success"] == true {
+                    5.0
+                } else {
+                    -5.0
+                };
+                state["inspiration"] =
+                    decimal((float(&state["inspiration"])? + delta).clamp(0.0, 100.0))?;
+                state["creative_event_pending"] = json!("absent");
+                if state.get("ideas").is_none() {
+                    state["ideas"] = json!([]);
+                }
+                let history = state["ideas"]
+                    .as_array_mut()
+                    .ok_or("invalid_game_payload")?;
                 history.push(json!({"event":"unexpected_idea","choice":a["choice"],"success":a["success"],"resolved_at":a["resolved_at"]}));
-                if history.len()>20 {history.remove(0);}
+                if history.len() > 20 {
+                    history.remove(0);
+                }
             }
             "challenge_focus" => {
-                if state["daily"]["focus"]==true || float(&state["inspiration"])?<40.0 {
+                if state["daily"]["focus"] == true || float(&state["inspiration"])? < 40.0 {
                     return Err("game_invalid_rule".into());
                 }
                 if state.get("daily").is_none() {
-                    state["daily"]=json!({"current":null,"options":[],"history":[]});
+                    state["daily"] = json!({"current":null,"options":[],"history":[]});
                 }
-                state["daily"]["focus"]=json!(true);
-                change(&mut state,"inspiration",-40_000_000)?;
+                state["daily"]["focus"] = json!(true);
+                change(&mut state, "inspiration", -40_000_000)?;
             }
             "daily" => {
-                let current=&state["daily"]["current"];
-                if current["completed"]==true || current["option_id"]==a["id"] || float(&state["inspiration"])?<15.0 {
+                let current = &state["daily"]["current"];
+                if current["completed"] == true
+                    || current["option_id"] == a["id"]
+                    || float(&state["inspiration"])? < 15.0
+                {
                     return Err("game_invalid_rule".into());
                 }
-                let row=state["daily"]["options"].as_array().and_then(|rows|rows.iter()
-                    .find(|row| row["option_id"]==a["id"])).ok_or("game_invalid_rule")?.clone();
-                state["daily"]["current"]=row;
-                change(&mut state,"inspiration",-15_000_000)?;
+                let row = state["daily"]["options"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["option_id"] == a["id"]))
+                    .ok_or("game_invalid_rule")?
+                    .clone();
+                state["daily"]["current"] = row;
+                change(&mut state, "inspiration", -15_000_000)?;
             }
             "specialization" => {
-                let mut native=crate::game_projection::materialize_account(&json!({}),&state)?;
-                let id=text(a,"id")?;
-                let at=text(a,"at")?;
-                if a["activate"]==true {
-                    if state["specialty"]["selected"]!=id {return Err("game_invalid_rule".into());}
-                    crate::game::GameApplicationService::activate_specialty(&mut native,at)
+                let mut native = crate::game_projection::materialize_account(&json!({}), &state)?;
+                let id = text(a, "id")?;
+                let at = text(a, "at")?;
+                if a["activate"] == true {
+                    if state["specialty"]["selected"] != id {
+                        return Err("game_invalid_rule".into());
+                    }
+                    crate::game::GameApplicationService::activate_specialty(&mut native, at)
                 } else {
-                    crate::game::GameApplicationService::select_specialty(id.into(),&mut native,at)
-                }.map_err(|_|"game_invalid_rule")?;
-                state["specialty"]=crate::game_projection::account_base(&native)?["specialty"].clone();
+                    crate::game::GameApplicationService::select_specialty(
+                        id.into(),
+                        &mut native,
+                        at,
+                    )
+                }
+                .map_err(|_| "game_invalid_rule")?;
+                state["specialty"] =
+                    crate::game_projection::account_base(&native)?["specialty"].clone();
             }
             "session_start" | "session_finish" | "session_cancel" | "session_spark" => {
-                let mut native=crate::game_projection::materialize_account(&json!({}),&state)?;
-                let gamer=&mut native["gamer"];
+                let mut native = crate::game_projection::materialize_account(&json!({}), &state)?;
+                let gamer = &mut native["gamer"];
                 match kind {
                     "session_start" if gamer["writing_session"].is_null() => {
-                        let mut row=a["session"].clone();
-                        row["progress"]=json!(0);
-                        row["clock_source"]=json!("wall");
-                        row["portable"]=json!(true);
-                        gamer["writing_session"]=row;
+                        let mut row = a["session"].clone();
+                        row["progress"] = json!(0);
+                        row["clock_source"] = json!("wall");
+                        row["portable"] = json!(true);
+                        gamer["writing_session"] = row;
                     }
                     "session_cancel" if !gamer["writing_session"].is_null() => {
-                        gamer["writing_session"]=Value::Null;
+                        gamer["writing_session"] = Value::Null;
                     }
-                    "session_spark" if state["sessions"]["spark"] != true && float(&state["inspiration"])? >= 25.0 => {
-                        gamer["session_reward_bonus"]=json!(0.25);
-                        gamer["inspiration"]=json!(float(&state["inspiration"])?-25.0);
+                    "session_spark"
+                        if state["sessions"]["spark"] != true
+                            && float(&state["inspiration"])? >= 25.0 =>
+                    {
+                        gamer["session_reward_bonus"] = json!(0.25);
+                        gamer["inspiration"] = json!(float(&state["inspiration"])? - 25.0);
                     }
                     "session_finish" => {
-                        crate::game::GameApplicationService::finish_session_state(&mut native,text(a,"at")?)
-                            .map_err(|_|"game_invalid_rule")?;
+                        crate::game::GameApplicationService::finish_session_state(
+                            &mut native,
+                            text(a, "at")?,
+                        )
+                        .map_err(|_| "game_invalid_rule")?;
                     }
-                    _=>return Err("game_invalid_rule".into()),
+                    _ => return Err("game_invalid_rule".into()),
                 }
-                let next=crate::game_projection::account_base(&native)?;
-                for key in ["coins","experience","inspiration","level","available_skill_points","health","max_health"] {
-                    state[key]=next[key].clone();
+                let next = crate::game_projection::account_base(&native)?;
+                for key in [
+                    "coins",
+                    "experience",
+                    "inspiration",
+                    "level",
+                    "available_skill_points",
+                    "health",
+                    "max_health",
+                ] {
+                    state[key] = next[key].clone();
                 }
-                if let Some(s)=next.get("specialty") {state["specialty"]=s.clone();}
-                if let Some(equipment)=next.get("equipment") {state["equipment"]=equipment.clone();}
-                else { state.as_object_mut().ok_or("invalid_game_payload")?.remove("equipment"); }
-                if let Some(sessions)=next.get("sessions") {
-                    state["sessions"]=sessions.clone();
+                if let Some(s) = next.get("specialty") {
+                    state["specialty"] = s.clone();
+                }
+                if let Some(equipment) = next.get("equipment") {
+                    state["equipment"] = equipment.clone();
                 } else {
-                    state.as_object_mut().ok_or("invalid_game_payload")?.remove("sessions");
+                    state
+                        .as_object_mut()
+                        .ok_or("invalid_game_payload")?
+                        .remove("equipment");
+                }
+                if let Some(sessions) = next.get("sessions") {
+                    state["sessions"] = sessions.clone();
+                } else {
+                    state
+                        .as_object_mut()
+                        .ok_or("invalid_game_payload")?
+                        .remove("sessions");
                 }
             }
             "weekly" => {
-                if state.get("weekly").is_some() { return Err("game_invalid_rule".into()); }
+                if state.get("weekly").is_some() {
+                    return Err("game_invalid_rule".into());
+                }
                 state["weekly"] = json!({"key":a["key"],"week_start":a["week_start"],
                     "progress":"0.000000","completed":false,"writing_days":[]});
             }
             "bank" => {
-                let saved=&state["legacy"]["savings"];
-                let open=!saved.is_null() && saved.get("closed").is_none();
-                if open!=(e["version"]==19) {return Err("game_invalid_rule".into());}
-                let delta=if open {
-                    if !matches!(a["operation"].as_str(),Some("withdraw"|"process")) {return Err("game_invalid_rule".into());}
-                    crate::game_legacy::settle(&mut state["legacy"]["savings"],text(a,"at")?,a["flag"]==true)? as i128 * 100000
-                } else {crate::game_bank::apply(&mut state, a)?};
+                let saved = &state["legacy"]["savings"];
+                let open = !saved.is_null() && saved.get("closed").is_none();
+                if open != (e["version"] == 19) {
+                    return Err("game_invalid_rule".into());
+                }
+                let delta = if open {
+                    if !matches!(a["operation"].as_str(), Some("withdraw" | "process")) {
+                        return Err("game_invalid_rule".into());
+                    }
+                    crate::game_legacy::settle(
+                        &mut state["legacy"]["savings"],
+                        text(a, "at")?,
+                        a["flag"] == true,
+                    )? as i128
+                        * 100000
+                } else {
+                    crate::game_bank::apply(&mut state, a)?
+                };
                 change(&mut state, "coins", delta)?;
             }
             "quest" => {
                 let catalog = crate::game_projection::defaults();
-                let row = catalog["quests"].as_array().unwrap().iter()
-                    .find(|row| row["fields"]["quest_id"] == a["id"]).ok_or("game_invalid_rule")?;
-                let key = text(a,"id")?;
+                let row = catalog["quests"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["fields"]["quest_id"] == a["id"])
+                    .ok_or("game_invalid_rule")?;
+                let key = text(a, "id")?;
                 let start = a["start"] == true;
-                if state["legacy"]["completed"].get(key).is_some() || state["active_quests"].get(key).is_some() == start
-                    || start && state["level"].as_u64() < row["fields"]["level"].as_u64() {
+                if state["legacy"]["completed"].get(key).is_some()
+                    || state["active_quests"].get(key).is_some() == start
+                    || start && state["level"].as_u64() < row["fields"]["level"].as_u64()
+                {
                     return Err("game_invalid_rule".into());
                 }
                 if start {
                     state["active_quests"][key] = a["started_at"].clone();
                 } else {
-                    let active = state["active_quests"].as_object_mut().ok_or("game_invalid_rule")?;
+                    let active = state["active_quests"]
+                        .as_object_mut()
+                        .ok_or("game_invalid_rule")?;
                     active.remove(key);
-                    if active.is_empty() { state.as_object_mut().unwrap().remove("active_quests"); }
+                    if active.is_empty() {
+                        state.as_object_mut().unwrap().remove("active_quests");
+                    }
                 }
             }
             "award" => {
@@ -1008,7 +1221,9 @@ fn transition_checked(
                 change(&mut state, "coins", delta)?;
             }
             "creative_surge" => {
-                if state["inspiration"] != a["before_inspiration"] || amount(&state["writing_bonus"])? != 0 {
+                if state["inspiration"] != a["before_inspiration"]
+                    || amount(&state["writing_bonus"])? != 0
+                {
                     return Err("game_invalid_rule".into());
                 }
                 change(&mut state, "inspiration", -30_000_000)?;
@@ -1017,8 +1232,12 @@ fn transition_checked(
             "skill" => {
                 let key = text(a, "skill_id")?;
                 let points = a["points"].as_u64().ok_or("invalid_game_payload")?;
-                let available = state["available_skill_points"].as_u64().ok_or("invalid_game_payload")?;
-                let old = state["skills"][key].as_u64().ok_or("invalid_game_payload")?;
+                let available = state["available_skill_points"]
+                    .as_u64()
+                    .ok_or("invalid_game_payload")?;
+                let old = state["skills"][key]
+                    .as_u64()
+                    .ok_or("invalid_game_payload")?;
                 if state["available_skill_points"] != a["before_available"] || points > available {
                     return Err("game_invalid_rule".into());
                 }
@@ -1028,7 +1247,11 @@ fn transition_checked(
             "inventory" => {
                 if h["rule"] != "native-game-v1"
                     || !(matches!(a["operation"].as_str(), Some("buy" | "sell"))
-                        || ((e["version"] == 4 || e["version"] == 15 || e["version"]==16 || e["version"]==17) && a["operation"] == "use"))
+                        || ((e["version"] == 4
+                            || e["version"] == 15
+                            || e["version"] == 16
+                            || e["version"] == 17)
+                            && a["operation"] == "use"))
                 {
                     return Err("game_unsupported_local_mutation".into());
                 }
@@ -1047,44 +1270,74 @@ fn transition_checked(
                         }
                     }
                 }
-                let mut winnings=0;
+                let mut winnings = 0;
                 if a["operation"] == "use" {
                     if e["version"] == 17 {
-                        if amount(&a["unit_price"])? != 0 { return Err("game_invalid_rule".into()); }
-                        let next = crate::game::next_daily_option(&state["daily"]["current"], &state["daily"]["options"])
-                            .ok_or("game_invalid_rule")?;
-                        state["daily"]["current"] = next;
-                    } else if e["version"]==16 {
-                        if amount(&a["unit_price"])?!=0 {return Err("game_invalid_rule".into());}
-                        if state.get("item_effects").is_none() {
-                            state["item_effects"]=json!({"potions":[],"draws":[]});
+                        if amount(&a["unit_price"])? != 0 {
+                            return Err("game_invalid_rule".into());
                         }
-                        if a["category"]=="Предметы" {
-                            winnings=codec::draw_total(&a["result"])?;
-                            state["item_effects"]["draws"].as_array_mut().ok_or("invalid_game_payload")?
-                                .extend(a["result"].as_array().ok_or("invalid_game_payload")?.iter().cloned());
+                        let next = crate::game::next_daily_option(
+                            &state["daily"]["current"],
+                            &state["daily"]["options"],
+                        )
+                        .ok_or("game_invalid_rule")?;
+                        state["daily"]["current"] = next;
+                    } else if e["version"] == 16 {
+                        if amount(&a["unit_price"])? != 0 {
+                            return Err("game_invalid_rule".into());
+                        }
+                        if state.get("item_effects").is_none() {
+                            state["item_effects"] = json!({"potions":[],"draws":[]});
+                        }
+                        if a["category"] == "Предметы" {
+                            winnings = codec::draw_total(&a["result"])?;
+                            state["item_effects"]["draws"]
+                                .as_array_mut()
+                                .ok_or("invalid_game_payload")?
+                                .extend(
+                                    a["result"]
+                                        .as_array()
+                                        .ok_or("invalid_game_payload")?
+                                        .iter()
+                                        .cloned(),
+                                );
                         } else {
-                            let rows=state["item_effects"]["potions"].as_array_mut().ok_or("invalid_game_payload")?;
+                            let rows = state["item_effects"]["potions"]
+                                .as_array_mut()
+                                .ok_or("invalid_game_payload")?;
                             for _ in 0..a["count"].as_u64().unwrap() {
-                                rows.push(json!([a["item_id"],a["result"]]));
+                                rows.push(json!([a["item_id"], a["result"]]));
                             }
                         }
                     } else if e["version"] == 15 {
-                        let mut native=crate::game_projection::materialize_account(&json!({}),&state)?;
-                        if a["category"]!="Предметы" || amount(&a["unit_price"])? != 0
-                            || !crate::game::apply_equipment(native["gamer"].as_object_mut().ok_or("invalid_game_payload")?,
-                                text(a,"item_id")?,a["count"].as_i64().ok_or("invalid_game_payload")?) {
+                        let mut native =
+                            crate::game_projection::materialize_account(&json!({}), &state)?;
+                        if a["category"] != "Предметы"
+                            || amount(&a["unit_price"])? != 0
+                            || !crate::game::apply_equipment(
+                                native["gamer"]
+                                    .as_object_mut()
+                                    .ok_or("invalid_game_payload")?,
+                                text(a, "item_id")?,
+                                a["count"].as_i64().ok_or("invalid_game_payload")?,
+                            )
+                        {
                             return Err("game_invalid_rule".into());
                         }
-                        let next=crate::game_projection::account_base(&native)?;
-                        for key in ["equipment","sessions"] {
-                            if let Some(value)=next.get(key) { state[key]=value.clone(); }
+                        let next = crate::game_projection::account_base(&native)?;
+                        for key in ["equipment", "sessions"] {
+                            if let Some(value) = next.get(key) {
+                                state[key] = value.clone();
+                            }
                         }
-                    } else { apply_consumable(&mut state, a)?; }
+                    } else {
+                        apply_consumable(&mut state, a)?;
+                    }
                 }
-                let expected = winnings + amount(&a["unit_price"])?
-                    * a["count"].as_i64().unwrap() as i128
-                    * if a["operation"] == "buy" { -1 } else { 1 };
+                let expected = winnings
+                    + amount(&a["unit_price"])?
+                        * a["count"].as_i64().unwrap() as i128
+                        * if a["operation"] == "buy" { -1 } else { 1 };
                 if expected != amount(&a["coins_delta"])? {
                     return Err("game_invalid_rule".into());
                 }
@@ -1133,10 +1386,13 @@ fn transition_checked(
     Ok(state)
 }
 fn verify_snapshot(db: &Connection, account: &str, tip: &str, value: &Value) -> Result<()> {
-    let snapshot: String = db.query_row(
-        "SELECT snapshot_json FROM cloud_game_snapshots WHERE account_id=?1 AND event_id=?2",
-        params![account, tip], |r| r.get(0),
-    ).map_err(sql)?;
+    let snapshot: String = db
+        .query_row(
+            "SELECT snapshot_json FROM cloud_game_snapshots WHERE account_id=?1 AND event_id=?2",
+            params![account, tip],
+            |r| r.get(0),
+        )
+        .map_err(sql)?;
     if canonical(value) != snapshot {
         return Err("game_exact_replay_mismatch".into());
     }
@@ -1150,7 +1406,11 @@ pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Res
 }
 
 fn rebuild_verified(
-    db: &Connection, account: &str, key: &str, id: &str, candidate: Option<&mut Value>,
+    db: &Connection,
+    account: &str,
+    key: &str,
+    id: &str,
+    candidate: Option<&mut Value>,
 ) -> Result<(Value, usize)> {
     let verify_tips = candidate.is_some();
     let mut events = HashMap::new();
@@ -1169,7 +1429,10 @@ fn rebuild_verified(
             _ => event(db, account, &id)?,
         };
         let expected = root_account.get_or_insert_with(|| e["header"]["account_id"].clone());
-        if owner(&e) != key || &e["header"]["account_id"] != expected || e["header"]["event_id"] != id {
+        if owner(&e) != key
+            || &e["header"]["account_id"] != expected
+            || e["header"]["event_id"] != id
+        {
             return Err("game_scope_mismatch".into());
         }
         bytes = bytes
@@ -1237,13 +1500,26 @@ fn rebuild_verified(
             }
             _ => None,
         };
-        if e["action"]["kind"]=="global_streak"&&e["version"]==1 {
-            let refs=e["action"]["project_action_ids"].as_array().ok_or("invalid_game_payload")?;
-            if refs.len()!=1{return Err("game_unsupported_local_mutation".into());}
-            let source=event(db,account,refs[0].as_str().ok_or("invalid_game_payload")?)?;
-            let base=parents.get(e["header"]["parents"][0].as_str().ok_or("game_parent_unknown")?).ok_or("game_parent_unknown")?;
-            let (after,reward)=growth_effect(db,account,&source,base)?.ok_or("game_invalid_rule")?;
-            if e["action"]["after"]!=after||e["action"]["reward"]!=reward{return Err("game_invalid_rule".into());}
+        if e["action"]["kind"] == "global_streak" && e["version"] == 1 {
+            let refs = e["action"]["project_action_ids"]
+                .as_array()
+                .ok_or("invalid_game_payload")?;
+            if refs.len() != 1 {
+                return Err("game_unsupported_local_mutation".into());
+            }
+            let source = event(db, account, refs[0].as_str().ok_or("invalid_game_payload")?)?;
+            let base = parents
+                .get(
+                    e["header"]["parents"][0]
+                        .as_str()
+                        .ok_or("game_parent_unknown")?,
+                )
+                .ok_or("game_parent_unknown")?;
+            let (after, reward) =
+                growth_effect(db, account, &source, base)?.ok_or("game_invalid_rule")?;
+            if e["action"]["after"] != after || e["action"]["reward"] != reward {
+                return Err("game_invalid_rule".into());
+            }
         }
         let event_id = text(&e["header"], "event_id")?;
         let state = if e["action"]["kind"] == "merge" {
@@ -1269,7 +1545,10 @@ fn rebuild_verified(
         }
         states.insert(event_id.to_owned(), (state, size));
     }
-    states.remove(id).map(|(value, _)| (value, plan.archived_count(id))).ok_or("game_parent_unknown".into())
+    states
+        .remove(id)
+        .map(|(value, _)| (value, plan.archived_count(id)))
+        .ok_or("game_parent_unknown".into())
 }
 /// Parent reachability prevents an old self echo from rewinding a local descendant.
 pub fn covers(
@@ -1313,7 +1592,11 @@ fn covers_history(
         if id == ancestor {
             return Ok(true);
         }
-        pending.extend(if effective_only { merge::effective_parents(&e)? } else { ids(&e)? });
+        pending.extend(if effective_only {
+            merge::effective_parents(&e)?
+        } else {
+            ids(&e)?
+        });
     }
     Ok(false)
 }
@@ -1847,11 +2130,10 @@ fn local_reward_decision(
         let LocalEvidence::PortableAction(at, changes) = evidence else {
             return Ok(false);
         };
-        return Ok(
-            e["header"]["updated_at"] == at
-                && parents.len() == 1
-                && merge::rebase_local(db, a, current, &parents[0], &changes)?.0 == e["action"]["base"],
-        );
+        return Ok(e["header"]["updated_at"] == at
+            && parents.len() == 1
+            && merge::rebase_local(db, a, current, &parents[0], &changes)?.0
+                == e["action"]["base"]);
     }
     // Older explicit v1 decisions keep their original meaning. An automatic
     // merge cannot retire local edits that have not yet been published.
@@ -2241,8 +2523,7 @@ pub fn ack_proven(db: &Connection, a: &str, sequence: i64) -> rusqlite::Result<b
     if local.is_some_and(|bytes| !same_calendar_action(&bytes, &e, None)) {
         return Ok(false);
     }
-    if e["header"]["event_id"] != id || inbox_sequence(db, a, &e, &n, &c).ok() != Some(sequence)
-    {
+    if e["header"]["event_id"] != id || inbox_sequence(db, a, &e, &n, &c).ok() != Some(sequence) {
         return Ok(false);
     }
     let user: Option<String> = db
@@ -2322,14 +2603,26 @@ pub fn queue_resolution(
     retain_decision(db, account, e, expected_tips, expected_local)
 }
 
-fn retain_decision(db: &Connection, account: &str, e: &Value, expected_tips: &[String], expected_local: &Value) -> Result<usize> {
+fn retain_decision(
+    db: &Connection,
+    account: &str,
+    e: &Value,
+    expected_tips: &[String],
+    expected_local: &Value,
+) -> Result<usize> {
     let h = &e["header"];
     db.execute_batch("SAVEPOINT game_resolution").map_err(sql)?;
     let result = (|| {
         let archived = if e["action"]["kind"] == "merge" {
             // Validate the combined result before anything can leave the outbox.
             let mut proposal = e.clone();
-            let (_, count) = rebuild_verified(db, account, "account", text(h, "event_id")?, Some(&mut proposal))?;
+            let (_, count) = rebuild_verified(
+                db,
+                account,
+                "account",
+                text(h, "event_id")?,
+                Some(&mut proposal),
+            )?;
             preserve(db, account, &proposal, "unsealed")?;
             count
         } else {
@@ -2493,7 +2786,8 @@ mod tests {
         assert_eq!(snapshot["gamer"]["quests"][0]["fields"]["status"], "Active");
         let active_states = BTreeMap::from([(parent, active)]);
         assert!(transition(&event, &active_states).is_err());
-        event["action"] = json!({"kind":"quest","id":"reach_level_2","start":false,"started_at":null});
+        event["action"] =
+            json!({"kind":"quest","id":"reach_level_2","start":false,"started_at":null});
         assert_eq!(transition(&event, &active_states).unwrap(), base);
         event["version"] = json!(1);
         assert!(codec::validate(&event).is_err());
@@ -2530,7 +2824,10 @@ mod tests {
         let states = BTreeMap::from([(parent.clone(), base)]);
         event["version"] = json!(6);
         event["action"] = json!({"kind":"creative_surge","before_inspiration":"75.000000"});
-        assert_eq!(codec::unframe(&codec::frame(&event).unwrap(), false).unwrap(), event);
+        assert_eq!(
+            codec::unframe(&codec::frame(&event).unwrap(), false).unwrap(),
+            event
+        );
         let next = transition(&event, &states).unwrap();
         assert_eq!(next["inspiration"], "45.000000");
         assert_eq!(next["writing_bonus"], "0.250000");
@@ -2548,8 +2845,12 @@ mod tests {
         base["skills"]["productivity"] = json!(4);
         let states = BTreeMap::from([(parent.clone(), base)]);
         event["version"] = json!(3);
-        event["action"] = json!({"kind":"skill","skill_id":"productivity","points":2,"before_available":3});
-        assert_eq!(codec::unframe(&codec::frame(&event).unwrap(), false).unwrap(), event);
+        event["action"] =
+            json!({"kind":"skill","skill_id":"productivity","points":2,"before_available":3});
+        assert_eq!(
+            codec::unframe(&codec::frame(&event).unwrap(), false).unwrap(),
+            event
+        );
         let next = transition(&event, &states).unwrap();
         assert_eq!(next["available_skill_points"], 1);
         assert_eq!(next["skills"]["productivity"], 6);
@@ -2773,70 +3074,107 @@ mod tests {
     }
     #[test]
     fn game_creative_event_consumes_only_pending_idea() {
-        let (_,mut action)=pair();
-        action["version"]=json!(14);
-        action["action"]=json!({"kind":"creative","choice":"safe","success":true,"resolved_at":"2026-12-13T10:00:00Z"});
-        let mut base=vectors().into_iter()
-            .find(|e| e["action"]["kind"]=="genesis" && e["header"]["scope"]=="account")
-            .unwrap()["action"]["base"].clone();
-        base["creative_event_pending"]=json!("unexpected_idea");
-        let parent=action["header"]["parents"][0].as_str().unwrap().to_string();
-        let apply=|state:Value| transition_with_source(&action,&BTreeMap::from([(parent.clone(),state)]),None);
-        let after=apply(base).unwrap();
-        assert_eq!(after["inspiration"],"10.000000");
-        assert_eq!(after["ideas"][0]["choice"],"safe");
+        let (_, mut action) = pair();
+        action["version"] = json!(14);
+        action["action"] = json!({"kind":"creative","choice":"safe","success":true,"resolved_at":"2026-12-13T10:00:00Z"});
+        let mut base = vectors()
+            .into_iter()
+            .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
+            .unwrap()["action"]["base"]
+            .clone();
+        base["creative_event_pending"] = json!("unexpected_idea");
+        let parent = action["header"]["parents"][0].as_str().unwrap().to_string();
+        let apply = |state: Value| {
+            transition_with_source(&action, &BTreeMap::from([(parent.clone(), state)]), None)
+        };
+        let after = apply(base).unwrap();
+        assert_eq!(after["inspiration"], "10.000000");
+        assert_eq!(after["ideas"][0]["choice"], "safe");
         assert!(apply(after).is_err());
     }
 
     #[test]
     fn game_daily_symbols_reward_once() {
         let (writing, reward) = pair();
-        let mut base = vectors().into_iter()
+        let mut base = vectors()
+            .into_iter()
             .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
-            .unwrap()["action"]["base"].clone();
-        base["daily"]=json!({"focus":false,"current":{"type":"symbols","difficulty":"normal","target":10000,
+            .unwrap()["action"]["base"]
+            .clone();
+        base["daily"] = json!({"focus":false,"current":{"type":"symbols","difficulty":"normal","target":10000,
             "date":"2026-09-28","option_id":"symbols:normal","progress":"9900.000000","completed":false,
             "reward_coins":"500.000000","reward_exp":"5000.000000"},"options":[],"history":[]});
         let parent = reward["header"]["parents"][0].as_str().unwrap().to_string();
-        let apply = |state: Value| transition_with_source(&reward, &BTreeMap::from([(parent.clone(),state)]), Some(&writing)).unwrap();
+        let apply = |state: Value| {
+            transition_with_source(
+                &reward,
+                &BTreeMap::from([(parent.clone(), state)]),
+                Some(&writing),
+            )
+            .unwrap()
+        };
         let after = apply(base.clone());
-        assert_eq!(after["daily"]["current"]["progress"],"10000.000000");
-        assert_eq!(after["daily"]["current"]["completed"],true);
-        assert_eq!(after["inspiration"],"10.000000");
+        assert_eq!(after["daily"]["current"]["progress"], "10000.000000");
+        assert_eq!(after["daily"]["current"]["completed"], true);
+        assert_eq!(after["inspiration"], "10.000000");
         base["daily"]["current"] = after["daily"]["current"].clone();
         let done = apply(base);
-        assert_eq!(amount(&after["coins"]).unwrap()-amount(&done["coins"]).unwrap(),100_000_000);
-        assert_eq!(amount(&after["experience"]).unwrap()-amount(&done["experience"]).unwrap(),300_000_000);
+        assert_eq!(
+            amount(&after["coins"]).unwrap() - amount(&done["coins"]).unwrap(),
+            100_000_000
+        );
+        assert_eq!(
+            amount(&after["experience"]).unwrap() - amount(&done["experience"]).unwrap(),
+            300_000_000
+        );
     }
 
     #[test]
     fn game_weekly_marathon_matches_desktop_once() {
         let (writing, reward) = pair();
-        let mut base = vectors().into_iter()
+        let mut base = vectors()
+            .into_iter()
             .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
-            .unwrap()["action"]["base"].clone();
+            .unwrap()["action"]["base"]
+            .clone();
         base["weekly"] = json!({"key":"symbols","week_start":"2026-09-28","progress":"9900.000000","writing_days":[],"completed":false});
         let parent = reward["header"]["parents"][0].as_str().unwrap().to_string();
-        let apply = |state: Value| transition_with_source(&reward, &BTreeMap::from([(parent.clone(),state)]), Some(&writing)).unwrap();
+        let apply = |state: Value| {
+            transition_with_source(
+                &reward,
+                &BTreeMap::from([(parent.clone(), state)]),
+                Some(&writing),
+            )
+            .unwrap()
+        };
         let after = apply(base.clone());
-        assert_eq!(after["weekly"]["progress"],"10000.000000");
-        assert_eq!(after["weekly"]["completed"],true);
-        assert_eq!(after["inspiration"],"20.000000");
+        assert_eq!(after["weekly"]["progress"], "10000.000000");
+        assert_eq!(after["weekly"]["completed"], true);
+        assert_eq!(after["inspiration"], "20.000000");
         base["weekly"] = after["weekly"].clone();
         let done = apply(base);
-        assert_eq!(amount(&after["coins"]).unwrap()-amount(&done["coins"]).unwrap(),500_000_000);
-        assert_eq!(amount(&after["experience"]).unwrap()-amount(&done["experience"]).unwrap(),1_500_000_000);
+        assert_eq!(
+            amount(&after["coins"]).unwrap() - amount(&done["coins"]).unwrap(),
+            500_000_000
+        );
+        assert_eq!(
+            amount(&after["experience"]).unwrap() - amount(&done["experience"]).unwrap(),
+            1_500_000_000
+        );
     }
 
     #[test]
     fn game_perfume_replay_checks_level_price_and_single_copy() {
-        let mut buy = vectors().into_iter()
+        let mut buy = vectors()
+            .into_iter()
             .find(|e| e["action"]["kind"] == "inventory" && e["action"]["operation"] == "buy")
             .unwrap();
         let parent = buy["header"]["parents"][0].as_str().unwrap().to_string();
-        let mut base = vectors().into_iter()
+        let mut base = vectors()
+            .into_iter()
             .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
-            .unwrap()["action"]["base"].clone();
+            .unwrap()["action"]["base"]
+            .clone();
         base["coins"] = json!("10000.000000");
         buy["action"] = json!({"kind":"inventory","operation":"buy","category":"Парфюм",
             "item_id":"Bumblebee Post","count":1,"before_count":0,"after_count":1,
@@ -2859,9 +3197,11 @@ mod tests {
     #[test]
     fn game_perfume_replay_requires_the_owned_bonus_even_for_self_consistent_rewards() {
         let (mut writing, mut credit) = pair();
-        let mut base = vectors().into_iter()
+        let mut base = vectors()
+            .into_iter()
             .find(|e| e["action"]["kind"] == "genesis" && e["header"]["scope"] == "account")
-            .unwrap()["action"]["base"].clone();
+            .unwrap()["action"]["base"]
+            .clone();
         base["level"] = json!(3);
         base["inventory"] = json!([
             {"category":"Парфюм","item_id":"Paper Dove","count":1},
@@ -3192,7 +3532,10 @@ mod tests {
             ("/action/targets/0/stage_id", Value::Null),
             ("/action/targets/1/stage_id", targets[0]["stage_id"].clone()),
             ("/action/targets/0/project_event_id", json!(parent)),
-            ("/action/targets/0/project_event_id", targets[1]["project_event_id"].clone()),
+            (
+                "/action/targets/0/project_event_id",
+                targets[1]["project_event_id"].clone(),
+            ),
         ] {
             let mut bad = event.clone();
             *bad.pointer_mut(path).unwrap() = value;
@@ -3213,8 +3556,11 @@ mod tests {
             codec::global_freeze_after(&base["global_streak"], "2026-10-04").unwrap();
         assert_eq!(apply(&event, base).unwrap(), expected);
         assert!(apply(&event, &expected).is_err());
-        for history in [json!([]), json!([{"day":"2026-10-02","frozen":false}]),
-            json!([{"day":"2026-10-04","frozen":false}])] {
+        for history in [
+            json!([]),
+            json!([{"day":"2026-10-02","frozen":false}]),
+            json!([{"day":"2026-10-04","frozen":false}]),
+        ] {
             let mut state = base.clone();
             state["global_streak"]["history"] = history;
             let next = apply(&event, &state).unwrap();
@@ -3222,7 +3568,8 @@ mod tests {
             assert_eq!(next, state);
         }
         let mut forged = event.clone();
-        forged["action"]["targets"][0]["project_event_id"] = json!(metadata::new_event_id().unwrap());
+        forged["action"]["targets"][0]["project_event_id"] =
+            json!(metadata::new_event_id().unwrap());
         assert!(apply(&forged, base).is_err());
         let (db, path) = setup();
         let user = text(&event["header"], "account_id").unwrap();
@@ -3247,21 +3594,30 @@ mod tests {
         let mut peer = event.clone();
         peer["header"]["device_id"] = json!(metadata::new_event_id().unwrap());
         assert!(same_calendar_action(&frame, &peer, None));
-        let apply = |state: &Value| transition(&event, &BTreeMap::from([(parent.clone(), state.clone())]));
+        let apply =
+            |state: &Value| transition(&event, &BTreeMap::from([(parent.clone(), state.clone())]));
         let mut state = genesis["action"]["base"].clone();
         let mut expected = state.clone();
-        expected["global_streak"]["history"].as_array_mut().unwrap()
+        expected["global_streak"]["history"]
+            .as_array_mut()
+            .unwrap()
             .push(json!({"day":"2026-10-04","frozen":false}));
         expected["global_streak"]["maximum"] = json!(4);
         assert_eq!(apply(&state).unwrap(), expected);
         assert_eq!(apply(&expected).unwrap(), expected);
-        state["global_streak"]["history"].as_array_mut().unwrap().pop();
+        state["global_streak"]["history"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
         assert!(apply(&state).is_err());
         state["global_streak"]["history"] = json!([]);
         state["global_streak"]["lost_day"] = json!("2026-10-02");
         state["global_streak"]["lost_length"] = json!(2);
         let restarted = apply(&state).unwrap();
-        assert_eq!(restarted["global_streak"]["history"], json!([{"day":"2026-10-04","frozen":false}]));
+        assert_eq!(
+            restarted["global_streak"]["history"],
+            json!([{"day":"2026-10-04","frozen":false}])
+        );
         assert!(restarted["global_streak"]["lost_day"].is_null());
         assert_eq!(restarted["global_streak"]["lost_length"], 0);
     }
@@ -3271,7 +3627,8 @@ mod tests {
         let (db, path) = setup();
         let (genesis, event, parent) = freeze_fixture(true);
         let mut other = event.clone();
-        other["action"]["targets"][0]["project_event_id"] = json!(metadata::new_event_id().unwrap());
+        other["action"]["targets"][0]["project_event_id"] =
+            json!(metadata::new_event_id().unwrap());
         let other_id = calendar_action_id(&other).unwrap();
         other["header"]["event_id"] = json!(other_id);
         other["header"]["entity_id"] = json!(format!("game:{other_id}"));
@@ -3286,7 +3643,13 @@ mod tests {
             preserve(&db, ACCOUNT, node, "waiting").unwrap();
         }
         let replay = |node: &Value| {
-            rebuild_verified(&db, ACCOUNT, "account", text(&node["header"], "event_id").unwrap(), None)
+            rebuild_verified(
+                &db,
+                ACCOUNT,
+                "account",
+                text(&node["header"], "event_id").unwrap(),
+                None,
+            )
         };
         assert!(replay(&strict).is_err());
         let (account, archived) = replay(&reconcile).unwrap();
@@ -3351,14 +3714,19 @@ mod tests {
         let mut tips = vec![original_id.clone(), credited.to_owned()];
         tips.sort();
         let mut join = branch(
-            &original, &tips, 3,
+            &original,
+            &tips,
+            3,
             json!({"kind":"merge","selected_event_id":credited}),
         );
         join["version"] = json!(21);
         let mut events = HashMap::new();
         for event in [&original, &blank, &writing, &credit] {
             preserve(&db, ACCOUNT, event, "waiting").unwrap();
-            events.insert(text(&event["header"], "event_id").unwrap().into(), event.clone());
+            events.insert(
+                text(&event["header"], "event_id").unwrap().into(),
+                event.clone(),
+            );
         }
         merge::prefer_existing_profile(&mut join, &events).unwrap();
         assert_eq!(join["action"]["selected_event_id"], original_id);
@@ -3367,8 +3735,14 @@ mod tests {
         let account = rebuild_chain(&db, ACCOUNT, "account", id).unwrap();
         let earned = amount(&credit["action"]["reward"]["coins"]).unwrap();
         assert!(earned > 0);
-        assert_eq!(amount(&account["coins"]).unwrap(), 1_000_000_000_000 + earned);
-        assert_eq!(account["global_streak"], original["action"]["base"]["global_streak"]);
+        assert_eq!(
+            amount(&account["coins"]).unwrap(),
+            1_000_000_000_000 + earned
+        );
+        assert_eq!(
+            account["global_streak"],
+            original["action"]["base"]["global_streak"]
+        );
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
@@ -3388,13 +3762,26 @@ mod tests {
             } else {
                 base["inventory"][0]["count"] = json!(count);
             }
-            branch(&g, std::slice::from_ref(&gid), 2, json!({"kind":"adopt_local","base":base}))
+            branch(
+                &g,
+                std::slice::from_ref(&gid),
+                2,
+                json!({"kind":"adopt_local","base":base}),
+            )
         };
         let join = |selected: &Value, other: &Value, revision| {
             let chosen = text(&selected["header"], "event_id").unwrap();
-            let mut ids = vec![chosen.to_owned(), text(&other["header"], "event_id").unwrap().to_owned()];
+            let mut ids = vec![
+                chosen.to_owned(),
+                text(&other["header"], "event_id").unwrap().to_owned(),
+            ];
             ids.sort();
-            let mut event = branch(&g, &ids, revision, json!({"kind":"merge","selected_event_id":chosen}));
+            let mut event = branch(
+                &g,
+                &ids,
+                revision,
+                json!({"kind":"merge","selected_event_id":chosen}),
+            );
             event["version"] = json!(21);
             event
         };
@@ -3407,7 +3794,13 @@ mod tests {
             preserve(&db, ACCOUNT, e, "waiting").unwrap();
         }
         let replay = |e: &Value| {
-            rebuild_chain(&db, ACCOUNT, "account", text(&e["header"], "event_id").unwrap()).unwrap()
+            rebuild_chain(
+                &db,
+                ACCOUNT,
+                "account",
+                text(&e["header"], "event_id").unwrap(),
+            )
+            .unwrap()
         };
         assert_eq!(replay(&combined)["coins"], "120.000000");
         assert_eq!(replay(&later), g["action"]["base"]);
@@ -3637,12 +4030,36 @@ mod tests {
                 1
             );
             // The newer spend must retain the reward or its compensation.
-            let combined = branch(g, &both, revision + 1,
-                json!({"kind":"merge","selected_event_id":spend["header"]["event_id"]}));
+            let combined = branch(
+                g,
+                &both,
+                revision + 1,
+                json!({"kind":"merge","selected_event_id":spend["header"]["event_id"]}),
+            );
             preserve(&db, ACCOUNT, &combined, "waiting").unwrap();
-            let state = rebuild_chain(&db, ACCOUNT, "account", text(&combined["header"],"event_id").unwrap()).unwrap();
-            assert_eq!(state["coins"], if compensation { "230.000000" } else { "240.000000" });
-            assert_eq!(state["experience"], if compensation { "500.000000" } else { "1000.000000" });
+            let state = rebuild_chain(
+                &db,
+                ACCOUNT,
+                "account",
+                text(&combined["header"], "event_id").unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                state["coins"],
+                if compensation {
+                    "230.000000"
+                } else {
+                    "240.000000"
+                }
+            );
+            assert_eq!(
+                state["experience"],
+                if compensation {
+                    "500.000000"
+                } else {
+                    "1000.000000"
+                }
+            );
             drop(db);
             std::fs::remove_file(path).unwrap();
         }

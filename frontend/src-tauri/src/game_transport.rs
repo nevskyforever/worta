@@ -24,8 +24,9 @@ pub fn pending(
     .map_err(|_| "game_scope_mismatch")?;
     // An account reward or streak can refer to project work. Keep it with
     // its source even though the envelope itself has no project id.
-    let mut q = db.prepare(
-        "WITH paused AS (
+    let mut q = db
+        .prepare(
+            "WITH paused AS (
             SELECT project_id FROM cloud_sync_project_bootstraps
             WHERE account_id=?1 AND phase='paused'
          ), candidates AS (
@@ -46,7 +47,8 @@ pub fn pending(
              JOIN paused p ON p.project_id=source.project_id
            )
          ORDER BY retry_ordinal,event_id LIMIT 8",
-    ).map_err(sql)?;
+        )
+        .map_err(sql)?;
     let rows = q
         .query_map(params![scope.account_id, scope.device_id, sealed], |r| {
             Ok((

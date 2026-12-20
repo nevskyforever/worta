@@ -111,22 +111,42 @@ fn capture_growth(
     original_payload: &str,
     now: &str,
 ) -> Result<Option<Value>> {
-    let parents=game_sync::tips(db,&scope.account_id,"account")?;
-    if parents.len()!=1{return Err("game_noncommutative_conflict".into());}
-    let base=game_sync::rebuild_chain(db,&scope.account_id,"account",&parents[0])?;
-    if base!=game_projection::account_base(before)?{return Err("game_legacy_local_conflict".into());}
-    let Some((after,reward))=game_sync::growth_effect(db,&scope.account_id,source,&base)? else{return Ok(None)};
+    let parents = game_sync::tips(db, &scope.account_id, "account")?;
+    if parents.len() != 1 {
+        return Err("game_noncommutative_conflict".into());
+    }
+    let base = game_sync::rebuild_chain(db, &scope.account_id, "account", &parents[0])?;
+    if base != game_projection::account_base(before)? {
+        return Err("game_legacy_local_conflict".into());
+    }
+    let Some((after, reward)) = game_sync::growth_effect(db, &scope.account_id, source, &base)?
+    else {
+        return Ok(None);
+    };
     if !game_sync::FreezeHistory::writing_covered(db, &scope.account_id, source)? {
         return Ok(None);
     }
-    let day=source["action"]["fact"]["writing_day"].clone();let refs=json!([source["header"]["event_id"]]);
-    let id=game_sync::stable_action_id(&scope.canonical_user_id,"global_streak",&json!([day,refs]));
-    let e=json!({"version":1,"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,"action":{"kind":"global_streak","writing_day":day,"project_action_ids":refs,"before":base["global_streak"],"after":after,"reward":reward}});
-    game_sync::preserve(db,&scope.account_id,&e,"unsealed")?;
-    let next=game_sync::rebuild_chain(db,&scope.account_id,"account",&id)?;
-    let out=game_projection::materialize_account(before,&next)?;
-    db.execute("DELETE FROM cloud_game_tips WHERE account_id=?1 AND owner_key='account'",[&scope.account_id]).map_err(sql)?;
-    db.execute("INSERT INTO cloud_game_tips VALUES(?1,'account',?2)",params![scope.account_id,id]).map_err(sql)?;
+    let day = source["action"]["fact"]["writing_day"].clone();
+    let refs = json!([source["header"]["event_id"]]);
+    let id = game_sync::stable_action_id(
+        &scope.canonical_user_id,
+        "global_streak",
+        &json!([day, refs]),
+    );
+    let e = json!({"version":1,"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,"action":{"kind":"global_streak","writing_day":day,"project_action_ids":refs,"before":base["global_streak"],"after":after,"reward":reward}});
+    game_sync::preserve(db, &scope.account_id, &e, "unsealed")?;
+    let next = game_sync::rebuild_chain(db, &scope.account_id, "account", &id)?;
+    let out = game_projection::materialize_account(before, &next)?;
+    db.execute(
+        "DELETE FROM cloud_game_tips WHERE account_id=?1 AND owner_key='account'",
+        [&scope.account_id],
+    )
+    .map_err(sql)?;
+    db.execute(
+        "INSERT INTO cloud_game_tips VALUES(?1,'account',?2)",
+        params![scope.account_id, id],
+    )
+    .map_err(sql)?;
     db.execute("UPDATE cloud_game_projection SET head_event_id=?1,snapshot_json=?2,generation=?3 WHERE account_id=?4 AND owner_key='account'",params![id,canonical(&next),e["header"]["revision"].as_i64(),scope.account_id]).map_err(sql)?;
     // Reward and streak are separate ledger events but the consumer writes
     // game_state only once. The guard must match the actual pre-reward row.
@@ -296,18 +316,34 @@ pub struct InventoryIntent {
     pub count: i64,
 }
 pub enum AccountIntent {
-    Award { operation: String, id: String, count: i64 },
+    Award {
+        operation: String,
+        id: String,
+        count: i64,
+    },
     Creative,
     ChallengeFocus,
     Daily,
     Specialization(bool),
     Session(&'static str),
     Weekly,
-    Bank { operation: &'static str, amount: f64, days: i64, flag: bool, at: String },
-    Quest { id: String, start: bool },
+    Bank {
+        operation: &'static str,
+        amount: f64,
+        days: i64,
+        flag: bool,
+        at: String,
+    },
+    Quest {
+        id: String,
+        start: bool,
+    },
     CreativeSurge,
     Inventory(InventoryIntent),
-    Skill { skill_id: String, points: i64 },
+    Skill {
+        skill_id: String,
+        points: i64,
+    },
 }
 
 pub fn capture_account_action(
@@ -318,7 +354,14 @@ pub fn capture_account_action(
     result: Option<&Value>,
     now: &str,
 ) -> Result<bool> {
-    if matches!(intent, AccountIntent::Bank { operation:"process", .. }) && result.is_none() {
+    if matches!(
+        intent,
+        AccountIntent::Bank {
+            operation: "process",
+            ..
+        }
+    ) && result.is_none()
+    {
         return Ok(false);
     }
     if matches!(intent, AccountIntent::Inventory(item)
@@ -328,7 +371,8 @@ pub fn capture_account_action(
             || (item.operation == "use" && item.category == "Предметы"
                 && crate::game::equipment_effect(&item.item_id).is_some())
             || (item.operation == "use" && item.category == "Зелья"
-                && game_sync::consumable_effect(&item.item_id, 0).is_some()))) {
+                && game_sync::consumable_effect(&item.item_id, 0).is_some())))
+    {
         return Ok(false);
     }
     let mut q=db.prepare("SELECT m.account_id,b.canonical_user_id,s.device_id FROM cloud_game_migrations m JOIN cloud_account_bindings b ON b.local_account_id=m.account_id JOIN cloud_sync_state s ON s.account_id=m.account_id WHERE m.owner_key='account' AND m.lifecycle='active' LIMIT 2").map_err(sql)?;
@@ -366,49 +410,80 @@ pub fn capture_account_action(
             return Err("game_noncommutative_conflict".into());
         }
         let id = metadata::new_event_id().map_err(|_| "game_storage_error")?;
-        let header = game_migration::header(db, scope, None, None, &id, &parents, "native-game-v1", now)?;
+        let header =
+            game_migration::header(db, scope, None, None, &id, &parents, "native-game-v1", now)?;
         let e = match intent {
             AccountIntent::Creative => {
-                let row=next["ideas"].as_array().and_then(|a|a.last()).ok_or("invalid_game_payload")?;
+                let row = next["ideas"]
+                    .as_array()
+                    .and_then(|a| a.last())
+                    .ok_or("invalid_game_payload")?;
                 json!({"version":14,"header":header,"action":{"kind":"creative","choice":row["choice"],
                     "success":row["success"],"resolved_at":row["resolved_at"]}})
-            },
-            AccountIntent::ChallengeFocus => json!({"version":13,"header":header,"action":{"kind":"challenge_focus"}}),
-            AccountIntent::Daily => json!({"version":13,"header":header,"action":{"kind":"daily","id":next["daily"]["current"]["option_id"]}}),
+            }
+            AccountIntent::ChallengeFocus => {
+                json!({"version":13,"header":header,"action":{"kind":"challenge_focus"}})
+            }
+            AccountIntent::Daily => {
+                json!({"version":13,"header":header,"action":{"kind":"daily","id":next["daily"]["current"]["option_id"]}})
+            }
             AccountIntent::Specialization(activate) => {
-                let s=&next["specialty"];
-                let id=s["selected"].as_str().ok_or("invalid_game_payload")?;
-                let at=if *activate {&s["activated"][id]} else {&s["changed"]};
+                let s = &next["specialty"];
+                let id = s["selected"].as_str().ok_or("invalid_game_payload")?;
+                let at = if *activate {
+                    &s["activated"][id]
+                } else {
+                    &s["changed"]
+                };
                 json!({"version":12,"header":header,"action":{"kind":"specialization","id":id,"activate":activate,"at":at}})
-            },
+            }
             AccountIntent::Session(kind) => {
-                let action=match *kind {
-                    "session_start"=>json!({"kind":kind,"session":next["sessions"]["active"]}),
-                    "session_finish"=>json!({"kind":kind,"at":next["sessions"]["history"].as_array()
-                        .and_then(|rows|rows.last()).ok_or("invalid_game_payload")?["finished_at"]}),
-                    _=>json!({"kind":kind}),
+                let action = match *kind {
+                    "session_start" => json!({"kind":kind,"session":next["sessions"]["active"]}),
+                    "session_finish" => {
+                        json!({"kind":kind,"at":next["sessions"]["history"].as_array()
+                        .and_then(|rows|rows.last()).ok_or("invalid_game_payload")?["finished_at"]})
+                    }
+                    _ => json!({"kind":kind}),
                 };
                 json!({"version":11,"header":header,"action":action})
-            },
+            }
             AccountIntent::Weekly => json!({
                 "version":10,"header":header,"action":{"kind":"weekly","key":next["weekly"]["key"],"week_start":next["weekly"]["week_start"]}
             }),
-            AccountIntent::Bank { operation, amount, days, flag, at } => json!({
+            AccountIntent::Bank {
+                operation,
+                amount,
+                days,
+                flag,
+                at,
+            } => json!({
                 "version":if !base["legacy"]["savings"].is_null() && base["legacy"]["savings"].get("closed").is_none(){19}else{9},"header":header,"action":{"kind":"bank","operation":operation,"tenths":(amount*10.0).round() as i64,"days":days,"flag":flag,"at":at}
             }),
             AccountIntent::Quest { id, start } => json!({
                 "version":8,"header":header,"action":{"kind":"quest","id":id,"start":start,"started_at":next["active_quests"][id.as_str()]}
             }),
-            AccountIntent::Award { operation, id, count } => {
+            AccountIntent::Award {
+                operation,
+                id,
+                count,
+            } => {
                 let mut action = json!({"kind":"award","operation":operation});
                 if matches!(operation.as_str(), "create" | "update") {
-                    let items = next["awards"]["items"].as_array().ok_or("game_invalid_rule")?;
-                    let item = if operation == "create" { items.last() }
-                        else { items.iter().find(|row| row["id"] == id.as_str()) };
+                    let items = next["awards"]["items"]
+                        .as_array()
+                        .ok_or("game_invalid_rule")?;
+                    let item = if operation == "create" {
+                        items.last()
+                    } else {
+                        items.iter().find(|row| row["id"] == id.as_str())
+                    };
                     action["item"] = item.ok_or("game_invalid_rule")?.clone();
                 } else {
                     action["id"] = json!(id);
-                    if operation != "delete" { action["count"] = json!(count); }
+                    if operation != "delete" {
+                        action["count"] = json!(count);
+                    }
                 }
                 json!({"version":7,"header":header,"action":action})
             }
@@ -425,7 +500,8 @@ pub fn capture_account_action(
                         .as_array()
                         .and_then(|rows| {
                             rows.iter().find(|row| {
-                                row["category"] == intent.category && row["item_id"] == intent.item_id
+                                row["category"] == intent.category
+                                    && row["item_id"] == intent.item_id
                             })
                         })
                         .and_then(|v| v["count"].as_i64())
@@ -439,25 +515,33 @@ pub fn capture_account_action(
                     return Err("game_invalid_rule".into());
                 }
                 let consume = intent.operation == "use";
-                let price = if consume { 0.0 } else {
+                let price = if consume {
+                    0.0
+                } else {
                     details["unit_price"].as_f64().ok_or("game_invalid_rule")?
                 };
-                let price =
-                    progress_codec::micros(&format!("{price:.6}")).map_err(|_| "game_invalid_rule")?;
-                let delta = progress_codec::micros(next["coins"].as_str().ok_or("game_invalid_rule")?)
-                    .map_err(|_| "game_invalid_rule")?
-                    - progress_codec::micros(base["coins"].as_str().ok_or("game_invalid_rule")?)
+                let price = progress_codec::micros(&format!("{price:.6}"))
+                    .map_err(|_| "game_invalid_rule")?;
+                let delta =
+                    progress_codec::micros(next["coins"].as_str().ok_or("game_invalid_rule")?)
+                        .map_err(|_| "game_invalid_rule")?
+                        - progress_codec::micros(
+                            base["coins"].as_str().ok_or("game_invalid_rule")?,
+                        )
                         .map_err(|_| "game_invalid_rule")?;
-                let mut event=json!({"version":if consume && intent.category=="Предметы" {15} else if consume { 4 } else { 1 },"header":header,"action":{"kind":"inventory","operation":intent.operation,"category":intent.category,"item_id":intent.item_id,"count":intent.count,"unit_price":progress_codec::decimal(price),"before_count":count(&base),"after_count":count(&next),"coins_delta":progress_codec::decimal(delta)}});
+                let mut event = json!({"version":if consume && intent.category=="Предметы" {15} else if consume { 4 } else { 1 },"header":header,"action":{"kind":"inventory","operation":intent.operation,"category":intent.category,"item_id":intent.item_id,"count":intent.count,"unit_price":progress_codec::decimal(price),"before_count":count(&base),"after_count":count(&next),"coins_delta":progress_codec::decimal(delta)}});
                 if consume && intent.item_id == "Жетон новой цели" {
                     event["version"] = json!(17);
                 } else if consume && details.get("lottery_draws").is_some() {
-                    event["version"]=json!(16);
-                    event["action"]["result"]=details["lottery_draws"].clone();
-                } else if consume && crate::game::timed_buff(&intent.item_id,now).is_some() {
-                    event["version"]=json!(16);
-                    event["action"]["result"]=next["item_effects"]["potions"].as_array()
-                        .and_then(|a|a.last()).ok_or("invalid_game_payload")?[1].clone();
+                    event["version"] = json!(16);
+                    event["action"]["result"] = details["lottery_draws"].clone();
+                } else if consume && crate::game::timed_buff(&intent.item_id, now).is_some() {
+                    event["version"] = json!(16);
+                    event["action"]["result"] = next["item_effects"]["potions"]
+                        .as_array()
+                        .and_then(|a| a.last())
+                        .ok_or("invalid_game_payload")?[1]
+                        .clone();
                 }
                 event
             }
@@ -522,7 +606,7 @@ pub fn capture_domain(
     delta: f64,
     before_raw: &str,
     after: &mut Value,
-    context: &serde_json::Map<String,Value>,
+    context: &serde_json::Map<String, Value>,
     now: &str,
 ) -> Result<bool> {
     let Some(scope) = scope(db, p)? else {
@@ -1429,13 +1513,30 @@ mod tests {
         source["gamer"]["coins"] = json!(163);
         source["gamer"]["items"] = json!({"Зелья": {"Микро зелье здоровья": 3}});
         let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
-        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
         let sale = crate::game::GameApplicationService::inventory_sqlite(
-            &mut db, "Зелья".into(), "Микро зелье здоровья".into(), 3, "sell",
-        ).unwrap().result.unwrap();
+            &mut db,
+            "Зелья".into(),
+            "Микро зелье здоровья".into(),
+            3,
+            "sell",
+        )
+        .unwrap()
+        .result
+        .unwrap();
         assert_eq!(sale["unit_price"], 21.8);
         assert_eq!(sale["total_price"], 65.4);
-        let raw: String = db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'", [], |r| r.get(0)).unwrap();
+        let raw: String = db
+            .query_row(
+                "SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         let state: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(state["coins"], "228.400000");
         assert_eq!(state["inventory"], json!([]));
@@ -1445,94 +1546,196 @@ mod tests {
 
     #[test]
     fn game_consumable_command_caps_resources_and_removes_used_items() {
-        let mut source=json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
+        let mut source = json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
         source["gamer"]["health"] = json!(91);
         source["gamer"]["inspiration"] = json!(5);
-        source["gamer"]["items"] = json!({"Зелья":{"Микро зелье здоровья":2,"Искра вдохновения":2}});
+        source["gamer"]["items"] =
+            json!({"Зелья":{"Микро зелье здоровья":2,"Искра вдохновения":2}});
         let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
-        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
-        for (item, count) in [("Микро зелье здоровья", 2), ("Искра вдохновения", 1)] {
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
+        for (item, count) in [("Микро зелье здоровья", 2), ("Искра вдохновения", 1)]
+        {
             crate::game::GameApplicationService::inventory_sqlite(
-                &mut db, "Зелья".into(), item.into(), count, "use",
-            ).unwrap();
+                &mut db,
+                "Зелья".into(),
+                item.into(),
+                count,
+                "use",
+            )
+            .unwrap();
         }
-        let raw: String = db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'", [], |r| r.get(0)).unwrap();
+        let raw: String = db
+            .query_row(
+                "SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         let state: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(state["health"], "100.000000");
         assert_eq!(state["inspiration"], "15.000000");
-        assert_eq!(state["inventory"], json!([{"category":"Зелья","item_id":"Искра вдохновения","count":1}]));
+        assert_eq!(
+            state["inventory"],
+            json!([{"category":"Зелья","item_id":"Искра вдохновения","count":1}])
+        );
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn game_equipment_effects_roundtrip_and_reject_excess_without_spending() {
-        let mut source=json!({"gamer":crate::game_projection::defaults()});
-        source["gamer"]["items"]=json!({"Предметы":{"Нить ритуала":4,"Медаль качества":1,"Компас рукописи":1,
+        let mut source = json!({"gamer":crate::game_projection::defaults()});
+        source["gamer"]["items"] = json!({"Предметы":{"Нить ритуала":4,"Медаль качества":1,"Компас рукописи":1,
             "Чернильница потока":2,"Учебник мастерства":1}});
         let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
-        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
-        for (item, count) in [("Нить ритуала",3),("Медаль качества",1),("Компас рукописи",1),
-                              ("Чернильница потока",2),("Учебник мастерства",1)] {
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
+        for (item, count) in [
+            ("Нить ритуала", 3),
+            ("Медаль качества", 1),
+            ("Компас рукописи", 1),
+            ("Чернильница потока", 2),
+            ("Учебник мастерства", 1),
+        ] {
             crate::game::GameApplicationService::inventory_sqlite(
-                &mut db,"Предметы".into(),item.into(),count,"use").unwrap();
+                &mut db,
+                "Предметы".into(),
+                item.into(),
+                count,
+                "use",
+            )
+            .unwrap();
         }
         assert!(crate::game::GameApplicationService::inventory_sqlite(
-            &mut db,"Предметы".into(),"Нить ритуала".into(),1,"use").is_err());
-        let raw: String=db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",[],|r|r.get(0)).unwrap();
-        let state:Value=serde_json::from_str(&raw).unwrap();
-        assert_eq!(state["equipment"],json!({"shields":3,"medal":1,"ink":1,"compass":1,"mastery":2}));
-        assert_eq!(state["sessions"]["spark"],true);
-        assert_eq!(state["inventory"],json!([{"category":"Предметы","item_id":"Нить ритуала","count":1}]));
+            &mut db,
+            "Предметы".into(),
+            "Нить ритуала".into(),
+            1,
+            "use"
+        )
+        .is_err());
+        let raw: String = db
+            .query_row(
+                "SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let state: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            state["equipment"],
+            json!({"shields":3,"medal":1,"ink":1,"compass":1,"mastery":2})
+        );
+        assert_eq!(state["sessions"]["spark"], true);
+        assert_eq!(
+            state["inventory"],
+            json!([{"category":"Предметы","item_id":"Нить ритуала","count":1}])
+        );
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn game_route_token_selects_next_once_without_charging_inspiration() {
-        let mut source=json!({"gamer":crate::game_projection::defaults()});
-        let option = |kind: &str| json!({"option_id":format!("{kind}:normal"),"date":"2026-12-13",
+        let mut source = json!({"gamer":crate::game_projection::defaults()});
+        let option = |kind: &str| {
+            json!({"option_id":format!("{kind}:normal"),"date":"2026-12-13",
             "type":kind,"difficulty":"normal","target":2,"progress":0,"completed":false,
-            "reward_coins":240,"reward_exp":1000});
+            "reward_coins":240,"reward_exp":1000})
+        };
         let mut done = option("sessions");
         done["completed"] = json!(true);
-        assert!(crate::game::next_daily_option(&done,&json!([option("sessions"),option("editing")])).is_none());
+        assert!(crate::game::next_daily_option(
+            &done,
+            &json!([option("sessions"), option("editing")])
+        )
+        .is_none());
         source["gamer"]["daily_challenge"] = option("editing");
-        source["gamer"]["daily_challenge_options"] = json!([option("sessions"),option("editing")]);
+        source["gamer"]["daily_challenge_options"] = json!([option("sessions"), option("editing")]);
         source["gamer"]["items"] = json!({"Предметы":{"Жетон новой цели":2}});
         let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
-        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
-        let mut spend = |count| crate::game::GameApplicationService::inventory_sqlite(
-            &mut db,"Предметы".into(),"Жетон новой цели".into(),count,"use");
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
+        let mut spend = |count| {
+            crate::game::GameApplicationService::inventory_sqlite(
+                &mut db,
+                "Предметы".into(),
+                "Жетон новой цели".into(),
+                count,
+                "use",
+            )
+        };
         assert!(spend(2).is_err());
         spend(1).unwrap();
-        let raw: String=db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",[],|r|r.get(0)).unwrap();
-        let state:Value=serde_json::from_str(&raw).unwrap();
-        assert_eq!(state["daily"]["current"]["option_id"],"sessions:normal");
-        assert_eq!(state["inspiration"],"0.000000");
-        assert_eq!(state["inventory"][0]["count"],1);
+        let raw: String = db
+            .query_row(
+                "SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let state: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(state["daily"]["current"]["option_id"], "sessions:normal");
+        assert_eq!(state["inspiration"], "0.000000");
+        assert_eq!(state["inventory"][0]["count"], 1);
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn game_inventory_timed_buffs_and_draws_replay_without_rerolling() {
-        let mut source=json!({"gamer":crate::game_projection::defaults()});
-        source["gamer"]["items"]=json!({"Предметы":{"Лотерейный билет":2},"Зелья":{"Часовое зелье познания":1}});
+        let mut source = json!({"gamer":crate::game_projection::defaults()});
+        source["gamer"]["items"] =
+            json!({"Предметы":{"Лотерейный билет":2},"Зелья":{"Часовое зелье познания":1}});
         let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
-        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
-        for (category,item,count) in [("Зелья","Часовое зелье познания",1),("Предметы","Лотерейный билет",2)] {
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
+        for (category, item, count) in [
+            ("Зелья", "Часовое зелье познания", 1),
+            ("Предметы", "Лотерейный билет", 2),
+        ] {
             crate::game::GameApplicationService::inventory_sqlite(
-                &mut db,category.into(),item.into(),count,"use").unwrap();
+                &mut db,
+                category.into(),
+                item.into(),
+                count,
+                "use",
+            )
+            .unwrap();
         }
-        let raw: String=db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",[],|r|r.get(0)).unwrap();
-        let state:Value=serde_json::from_str(&raw).unwrap();
-        assert_eq!(state["item_effects"]["potions"][0][0],"Часовое зелье познания");
-        assert_eq!(state["item_effects"]["draws"].as_array().unwrap().len(),2);
-        let native=crate::game_projection::materialize_account(&json!({}),&state).unwrap();
-        assert_eq!(crate::game_projection::account_base(&native).unwrap(),state);
-        let mut forged=state["item_effects"]["draws"].clone();
-        forged[0]["prize"]=json!(101);
+        let raw: String = db
+            .query_row(
+                "SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let state: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            state["item_effects"]["potions"][0][0],
+            "Часовое зелье познания"
+        );
+        assert_eq!(state["item_effects"]["draws"].as_array().unwrap().len(), 2);
+        let native = crate::game_projection::materialize_account(&json!({}), &state).unwrap();
+        assert_eq!(
+            crate::game_projection::account_base(&native).unwrap(),
+            state
+        );
+        let mut forged = state["item_effects"]["draws"].clone();
+        forged[0]["prize"] = json!(101);
         assert!(crate::game_codec::draw_total(&forged).is_err());
         drop(db);
         std::fs::remove_file(path).unwrap();
@@ -1540,14 +1743,29 @@ mod tests {
 
     #[test]
     fn game_skill_command_captures_exact_account_spend() {
-        let mut source=json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
+        let mut source = json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
         source["gamer"]["available_skill_points"] = json!(2);
         let (mut db, path, _, _) = seed_with_source(false, Some(source), 0.0);
-        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
-        let request = || crate::game::SkillRequest { skill_id: "profitability".into(), points: 2 };
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
+        let request = || crate::game::SkillRequest {
+            skill_id: "profitability".into(),
+            points: 2,
+        };
         crate::game::GameApplicationService::increase_skill_sqlite(&mut db, request()).unwrap();
-        assert!(crate::game::GameApplicationService::increase_skill_sqlite(&mut db, request()).is_err());
-        let raw: String = db.query_row("SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'", [], |r| r.get(0)).unwrap();
+        assert!(
+            crate::game::GameApplicationService::increase_skill_sqlite(&mut db, request()).is_err()
+        );
+        let raw: String = db
+            .query_row(
+                "SELECT snapshot_json FROM cloud_game_projection WHERE owner_key='account'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         let state: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(state["skills"]["profitability"], 2);
         assert_eq!(state["available_skill_points"], 0);
@@ -1557,75 +1775,228 @@ mod tests {
     }
 
     #[test]
-    fn global_freeze_production_command_captures_and_rolls_back_atomically(){
-        let mut source=json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
-        source["gamer"]["items"]=json!({"Предметы":{"Заморозка":2}});
+    fn global_freeze_production_command_captures_and_rolls_back_atomically() {
+        let mut source = json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
+        source["gamer"]["items"] = json!({"Предметы":{"Заморозка":2}});
         // Fixture initialization is isolated; the operation below is the real command.
-        let (db0,path0,_,_)=seed_kind(false);
-        let day=crate::streaks::logical_writing_day(&db0).unwrap();
-        drop(db0);let _=std::fs::remove_file(&path0);
-        let yesterday=crate::streaks::date_from_days(crate::streaks::date_days(&day).unwrap()-1);
-        source["global_streak"]=json!({"global_streaks":[yesterday],"max_global_streak":1,"global_streak_status":"Active"});
-        let (mut db,path,scope,_)=seed_with_source(true,Some(source),0.0);
-        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",[]).unwrap();
-        let old:String=db.query_row("SELECT payload_json FROM game_state",[],|r|r.get(0)).unwrap();
-        let peer_path=path.parent().unwrap().join("peer.sqlite");
-        db.execute("VACUUM INTO ?1",[peer_path.to_str().unwrap()]).unwrap();
-        let peer_scope=metadata::MetadataScope{account_id:scope.account_id.clone(),canonical_user_id:scope.canonical_user_id.clone(),device_id:metadata::new_event_id().unwrap()};
-        let peer=crate::sqlite::open_database(&peer_path).unwrap();
-        peer.execute("UPDATE cloud_sync_state SET device_id=?1 WHERE account_id='local'",[&peer_scope.device_id]).unwrap();
-        let tips=game_sync::tips(&db,"local","account").unwrap();
+        let (db0, path0, _, _) = seed_kind(false);
+        let day = crate::streaks::logical_writing_day(&db0).unwrap();
+        drop(db0);
+        let _ = std::fs::remove_file(&path0);
+        let yesterday =
+            crate::streaks::date_from_days(crate::streaks::date_days(&day).unwrap() - 1);
+        source["global_streak"] = json!({"global_streaks":[yesterday],"max_global_streak":1,"global_streak_status":"Active"});
+        let (mut db, path, scope, _) = seed_with_source(true, Some(source), 0.0);
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
+        let old: String = db
+            .query_row("SELECT payload_json FROM game_state", [], |r| r.get(0))
+            .unwrap();
+        let peer_path = path.parent().unwrap().join("peer.sqlite");
+        db.execute("VACUUM INTO ?1", [peer_path.to_str().unwrap()])
+            .unwrap();
+        let peer_scope = metadata::MetadataScope {
+            account_id: scope.account_id.clone(),
+            canonical_user_id: scope.canonical_user_id.clone(),
+            device_id: metadata::new_event_id().unwrap(),
+        };
+        let peer = crate::sqlite::open_database(&peer_path).unwrap();
+        peer.execute(
+            "UPDATE cloud_sync_state SET device_id=?1 WHERE account_id='local'",
+            [&peer_scope.device_id],
+        )
+        .unwrap();
+        let tips = game_sync::tips(&db, "local", "account").unwrap();
         db.execute_batch("CREATE TRIGGER freeze_abort BEFORE UPDATE ON game_state BEGIN SELECT RAISE(ABORT,'freeze interrupted'); END;").unwrap();
         assert!(crate::game::GameApplicationService::freeze_global_sqlite(&mut db).is_err());
-        assert_eq!(db.query_row("SELECT payload_json FROM game_state",[],|r|r.get::<_,String>(0)).unwrap(),old);
-        assert_eq!(game_sync::tips(&db,"local","account").unwrap(),tips);
+        assert_eq!(
+            db.query_row("SELECT payload_json FROM game_state", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            old
+        );
+        assert_eq!(game_sync::tips(&db, "local", "account").unwrap(), tips);
         db.execute_batch("DROP TRIGGER freeze_abort").unwrap();
         crate::game::GameApplicationService::freeze_global_sqlite(&mut db).unwrap();
         let (id,frame):(String,Vec<u8>)=db.query_row("SELECT event_id,canonical_frame FROM cloud_game_events WHERE scope='account' AND revision=2",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
-        let e=game_codec::unframe(&frame,false).unwrap();assert_eq!(e["action"]["kind"],"freeze");
-        let after=game_sync::rebuild_chain(&db,"local","account",&id).unwrap();
-        assert_eq!(after["global_streak"]["history"].as_array().unwrap().len(),2);
-        assert_eq!(after["inventory"][0]["count"],1);
-        assert_eq!(game_projection::account_base(&serde_json::from_str::<Value>(&db.query_row("SELECT payload_json FROM game_state",[],|r|r.get::<_,String>(0)).unwrap()).unwrap()).unwrap(),after);
+        let e = game_codec::unframe(&frame, false).unwrap();
+        assert_eq!(e["action"]["kind"], "freeze");
+        let after = game_sync::rebuild_chain(&db, "local", "account", &id).unwrap();
+        assert_eq!(
+            after["global_streak"]["history"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(after["inventory"][0]["count"], 1);
+        assert_eq!(
+            game_projection::account_base(
+                &serde_json::from_str::<Value>(
+                    &db.query_row("SELECT payload_json FROM game_state", [], |r| r
+                        .get::<_, String>(0))
+                        .unwrap()
+                )
+                .unwrap()
+            )
+            .unwrap(),
+            after
+        );
         assert!(crate::game::GameApplicationService::freeze_global_sqlite(&mut db).is_err());
         peer.execute("INSERT INTO cloud_sync_account_inbox(account_id,event_id,canonical_user_id,scope,server_sequence,device_id,entity_id,entity_type,operation,sync_revision,updated_at,crypto_version,aad_version,nonce,ciphertext,received_at) VALUES('local',?1,?2,'account',4,?3,?4,'account_game','upsert',2,?5,2,2,zeroblob(24),zeroblob(32),?5)",params![id,scope.canonical_user_id,scope.device_id,e["header"]["entity_id"].as_str(),e["header"]["updated_at"].as_str()]).unwrap();
-        let mut receiver=crate::sqlite::open_privileged_remote_apply_database(&peer_path).unwrap();
+        let mut receiver =
+            crate::sqlite::open_privileged_remote_apply_database(&peer_path).unwrap();
         peer.execute_batch("CREATE TRIGGER peer_freeze_abort BEFORE INSERT ON cloud_game_apply_ledger BEGIN SELECT RAISE(ABORT,'peer interrupted'); END;").unwrap();
-        assert!(game_sync::apply(&mut receiver,&peer_scope,&frame,&[0;24],&[0;32],false).is_err());
-        assert_eq!(peer.query_row("SELECT payload_json FROM game_state",[],|r|r.get::<_,String>(0)).unwrap(),old);
-        assert_eq!(game_sync::tips(&peer,"local","account").unwrap(),tips);
-        peer.execute_batch("DROP TRIGGER peer_freeze_abort").unwrap();
-        assert_eq!(game_sync::apply(&mut receiver,&peer_scope,&frame,&[0;24],&[0;32],false).unwrap(),"applied");
-        assert_eq!(game_sync::apply(&mut receiver,&peer_scope,&frame,&[0;24],&[0;32],false).unwrap(),"applied");
-        let peer_raw:String=peer.query_row("SELECT payload_json FROM game_state",[],|r|r.get(0)).unwrap();
-        assert_eq!(game_projection::account_base(&serde_json::from_str::<Value>(&peer_raw).unwrap()).unwrap(),after);
-        assert_eq!(peer.query_row("SELECT count(*) FROM cloud_game_apply_ledger WHERE event_id=?1",[&id],|r|r.get::<_,i64>(0)).unwrap(),1);
-        drop(receiver);drop(peer);
-        let peer=crate::sqlite::open_database(&peer_path).unwrap();
-        assert_eq!(game_sync::rebuild_chain(&peer,"local","account",&id).unwrap(),after);
-        drop(peer);std::fs::remove_file(&peer_path).unwrap();
-        assert_eq!(game_sync::tips(&db,"local","account").unwrap(),vec![id]);
-        drop(db);let reopened=crate::sqlite::open_database(&path).unwrap();
-        assert_eq!(game_sync::tips(&reopened,&scope.account_id,"account").unwrap().len(),1);
-        drop(reopened);let _=std::fs::remove_file(&path);
+        assert!(game_sync::apply(
+            &mut receiver,
+            &peer_scope,
+            &frame,
+            &[0; 24],
+            &[0; 32],
+            false
+        )
+        .is_err());
+        assert_eq!(
+            peer.query_row("SELECT payload_json FROM game_state", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            old
+        );
+        assert_eq!(game_sync::tips(&peer, "local", "account").unwrap(), tips);
+        peer.execute_batch("DROP TRIGGER peer_freeze_abort")
+            .unwrap();
+        assert_eq!(
+            game_sync::apply(
+                &mut receiver,
+                &peer_scope,
+                &frame,
+                &[0; 24],
+                &[0; 32],
+                false
+            )
+            .unwrap(),
+            "applied"
+        );
+        assert_eq!(
+            game_sync::apply(
+                &mut receiver,
+                &peer_scope,
+                &frame,
+                &[0; 24],
+                &[0; 32],
+                false
+            )
+            .unwrap(),
+            "applied"
+        );
+        let peer_raw: String = peer
+            .query_row("SELECT payload_json FROM game_state", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            game_projection::account_base(&serde_json::from_str::<Value>(&peer_raw).unwrap())
+                .unwrap(),
+            after
+        );
+        assert_eq!(
+            peer.query_row(
+                "SELECT count(*) FROM cloud_game_apply_ledger WHERE event_id=?1",
+                [&id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        drop(receiver);
+        drop(peer);
+        let peer = crate::sqlite::open_database(&peer_path).unwrap();
+        assert_eq!(
+            game_sync::rebuild_chain(&peer, "local", "account", &id).unwrap(),
+            after
+        );
+        drop(peer);
+        std::fs::remove_file(&peer_path).unwrap();
+        assert_eq!(game_sync::tips(&db, "local", "account").unwrap(), vec![id]);
+        drop(db);
+        let reopened = crate::sqlite::open_database(&path).unwrap();
+        assert_eq!(
+            game_sync::tips(&reopened, &scope.account_id, "account")
+                .unwrap()
+                .len(),
+            1
+        );
+        drop(reopened);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn active_account_loss_is_atomic_and_self_echo_matches() {
-        let mut source=json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap(),"global_streak":{"global_streaks":["2026-10-01","2026-10-02","2026-10-03"],"max_global_streak":3,"global_streak_status":"Go"}});
-        source["gamer"]["health"]=json!(100.0);
-        let (mut db,path,scope,_)=seed_with_source(true,Some(source),0.0);
-        let before:String=db.query_row("SELECT payload_json FROM game_state",[],|r|r.get(0)).unwrap();
-        let tip_before=game_sync::tips(&db,"local","account").unwrap();
-        {let tx=db.transaction().unwrap();assert!(crate::game::refresh_global_loss(&tx,"2026-10-05","2026-10-05T00:00:00.000000Z").unwrap());}
-        assert_eq!(db.query_row("SELECT payload_json FROM game_state",[],|r|r.get::<_,String>(0)).unwrap(),before);
-        assert_eq!(game_sync::tips(&db,"local","account").unwrap(),tip_before);
-        assert_eq!(db.query_row("SELECT COUNT(*) FROM cloud_game_events WHERE revision=2 AND scope='account'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        assert_eq!(db.query_row("SELECT COUNT(*) FROM cloud_game_write_intents",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        {let tx=db.transaction().unwrap();assert!(crate::game::refresh_global_loss(&tx,"2026-10-05","2026-10-05T00:00:00.000000Z").unwrap());tx.commit().unwrap();}
-        let after:String=db.query_row("SELECT payload_json FROM game_state",[],|r|r.get(0)).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&after).unwrap()["gamer"]["health"],85.0);
-        assert_eq!(serde_json::from_str::<Value>(&after).unwrap()["notifications"]["new"].as_array().unwrap().len(),1);
+        let mut source = json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap(),"global_streak":{"global_streaks":["2026-10-01","2026-10-02","2026-10-03"],"max_global_streak":3,"global_streak_status":"Go"}});
+        source["gamer"]["health"] = json!(100.0);
+        let (mut db, path, scope, _) = seed_with_source(true, Some(source), 0.0);
+        let before: String = db
+            .query_row("SELECT payload_json FROM game_state", [], |r| r.get(0))
+            .unwrap();
+        let tip_before = game_sync::tips(&db, "local", "account").unwrap();
+        {
+            let tx = db.transaction().unwrap();
+            assert!(crate::game::refresh_global_loss(
+                &tx,
+                "2026-10-05",
+                "2026-10-05T00:00:00.000000Z"
+            )
+            .unwrap());
+        }
+        assert_eq!(
+            db.query_row("SELECT payload_json FROM game_state", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            before
+        );
+        assert_eq!(
+            game_sync::tips(&db, "local", "account").unwrap(),
+            tip_before
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT COUNT(*) FROM cloud_game_events WHERE revision=2 AND scope='account'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM cloud_game_write_intents", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        {
+            let tx = db.transaction().unwrap();
+            assert!(crate::game::refresh_global_loss(
+                &tx,
+                "2026-10-05",
+                "2026-10-05T00:00:00.000000Z"
+            )
+            .unwrap());
+            tx.commit().unwrap();
+        }
+        let after: String = db
+            .query_row("SELECT payload_json FROM game_state", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&after).unwrap()["gamer"]["health"],
+            85.0
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&after).unwrap()["notifications"]["new"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         let (id,frame):(String,Vec<u8>)=db.query_row("SELECT event_id,canonical_frame FROM cloud_game_events WHERE revision=2 AND scope='account'",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
         let event = game_codec::unframe(&frame, false).unwrap();
         assert_eq!(event["version"], 2);
@@ -1939,11 +2310,15 @@ mod tests {
         );
         for seq in 5..=6 {
             assert_eq!(
-                game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                game_sync::reconcile_latest(&mut db, &scope, NOW)
+                    .unwrap()
+                    .queued,
                 1
             );
             assert_eq!(
-                game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                game_sync::reconcile_latest(&mut db, &scope, NOW)
+                    .unwrap()
+                    .queued,
                 0
             );
             let (id,frame,project):(String,Vec<u8>,bool)=db.query_row("SELECT event_id,canonical_frame,scope='project' FROM cloud_game_events WHERE state='unsealed'",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
@@ -1968,7 +2343,9 @@ mod tests {
             assert!(game_sync::ack_proven(&db, "local", seq).unwrap());
         }
         assert_eq!(
-            game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+            game_sync::reconcile_latest(&mut db, &scope, NOW)
+                .unwrap()
+                .queued,
             0
         );
         assert_eq!(
@@ -2003,21 +2380,25 @@ mod tests {
             "unproven_before_reward",
             "developer",
         ] {
-            let double_sale = matches!(scenario, "double_sale" | "double_sale_rebuy" | "double_sale_in_flight");
+            let double_sale = matches!(
+                scenario,
+                "double_sale" | "double_sale_rebuy" | "double_sale_in_flight"
+            );
             let in_flight = matches!(scenario, "in_flight" | "double_sale_in_flight");
-            let (mut db, path, scope, _) = if double_sale || matches!(scenario, "trade" | "invalid_trade") {
-                let mut initial = json!({"gamer":serde_json::from_str::<Value>(
+            let (mut db, path, scope, _) =
+                if double_sale || matches!(scenario, "trade" | "invalid_trade") {
+                    let mut initial = json!({"gamer":serde_json::from_str::<Value>(
                     include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")
                 ).unwrap()});
-                initial["gamer"]["level"] = json!(3);
-                initial["gamer"]["coins"] = json!(10000);
-                if double_sale {
-                    initial["gamer"]["items"] = json!({"Парфюм":{"Paper Dove":1}});
-                }
-                seed_with_source(true, Some(initial), 0.0)
-            } else {
-                seed()
-            };
+                    initial["gamer"]["level"] = json!(3);
+                    initial["gamer"]["coins"] = json!(10000);
+                    if double_sale {
+                        initial["gamer"]["items"] = json!({"Парфюм":{"Paper Dove":1}});
+                    }
+                    seed_with_source(true, Some(initial), 0.0)
+                } else {
+                    seed()
+                };
             db.execute(
                 "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
                 [],
@@ -2082,8 +2463,10 @@ mod tests {
                 let mut peer = json!({"version":game_codec::account_version(&original),"header":header,
                     "action":{"kind":"adopt_local","base":original}});
                 if scenario == "both_earned" {
-                    let before = crate::progress_codec::micros(original["coins"].as_str().unwrap()).unwrap();
-                    peer["action"]["base"]["coins"] = json!(crate::progress_codec::decimal(before + 1_000_000_000_000));
+                    let before =
+                        crate::progress_codec::micros(original["coins"].as_str().unwrap()).unwrap();
+                    peer["action"]["base"]["coins"] =
+                        json!(crate::progress_codec::decimal(before + 1_000_000_000_000));
                 }
                 if double_sale {
                     // The peer sold the only bottle for 1500 and separately earned 37.
@@ -2125,7 +2508,8 @@ mod tests {
                 // Both writing rewards and the subsequent purchase survive. A
                 // repurchase hides the duplicate sale in a net inventory diff.
                 let before = game_projection::account_base(&state(&db)).unwrap();
-                let earned = crate::progress_codec::micros(before["coins"].as_str().unwrap()).unwrap();
+                let earned =
+                    crate::progress_codec::micros(before["coins"].as_str().unwrap()).unwrap();
                 assert!(earned > 10_000_000_000);
                 let (item, cost) = if scenario == "double_sale_rebuy" {
                     ("Paper Dove", 2_600_000_000_i128)
@@ -2134,13 +2518,23 @@ mod tests {
                 };
                 for (name, operation) in [("Paper Dove", "sell"), (item, "buy")] {
                     crate::game::GameApplicationService::inventory_sqlite(
-                        &mut db, "Парфюм".into(), name.into(), 1, operation,
+                        &mut db,
+                        "Парфюм".into(),
+                        name.into(),
+                        1,
+                        operation,
                     )
                     .unwrap();
                 }
                 let changed = game_projection::account_base(&state(&db)).unwrap();
-                assert_eq!(changed["inventory"], json!([{"category":"Парфюм","item_id":item,"count":1}]));
-                assert_eq!(changed["coins"], crate::progress_codec::decimal(earned + 1_500_000_000 - cost));
+                assert_eq!(
+                    changed["inventory"],
+                    json!([{"category":"Парфюм","item_id":item,"count":1}])
+                );
+                assert_eq!(
+                    changed["coins"],
+                    crate::progress_codec::decimal(earned + 1_500_000_000 - cost)
+                );
             }
             if scenario == "invalid_trade" {
                 // A plausible notice and inventory change without the debit.
@@ -2159,14 +2553,18 @@ mod tests {
             let mut portable = game_projection::account_base(&local).unwrap();
             let include_peer_earnings = |projection: &mut Value| {
                 if double_sale {
-                    let coins = crate::progress_codec::micros(projection["coins"].as_str().unwrap()).unwrap();
+                    let coins =
+                        crate::progress_codec::micros(projection["coins"].as_str().unwrap())
+                            .unwrap();
                     projection["coins"] = json!(crate::progress_codec::decimal(coins + 37_000_000));
                 }
             };
             include_peer_earnings(&mut portable);
             if scenario == "both_earned" {
-                let earned = crate::progress_codec::micros(portable["coins"].as_str().unwrap()).unwrap();
-                portable["coins"] = json!(crate::progress_codec::decimal(earned + 1_000_000_000_000));
+                let earned =
+                    crate::progress_codec::micros(portable["coins"].as_str().unwrap()).unwrap();
+                portable["coins"] =
+                    json!(crate::progress_codec::decimal(earned + 1_000_000_000_000));
             }
             let retained = count(&db, "cloud_game_local_mutations");
             assert!(retained > 0);
@@ -2184,7 +2582,9 @@ mod tests {
             } else {
                 assert_eq!(queued, 1, "{scenario}");
                 assert_eq!(
-                    game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                    game_sync::reconcile_latest(&mut db, &scope, NOW)
+                        .unwrap()
+                        .queued,
                     0
                 );
                 let (id, frame): (String,Vec<u8>) = db.query_row(
@@ -2210,7 +2610,12 @@ mod tests {
                     // A third local writing reward arrives after upload but
                     // before the server echoes the first two.
                     db.execute("INSERT INTO domain_events(event_id,event_type,project_id,progress_id,delta_symbols,context_json,created_at) VALUES('writing-3','ProgressAdded','local-book','entry-3',1000,'{}',?1)", [NOW]).unwrap();
-                    assert_eq!(crate::game::process_pending_events(&mut db, 1).unwrap().processed, 1);
+                    assert_eq!(
+                        crate::game::process_pending_events(&mut db, 1)
+                            .unwrap()
+                            .processed,
+                        1
+                    );
                 }
                 if scenario == "new_change" {
                     db.execute("UPDATE game_state SET payload_json=json_set(payload_json,'$.gamer.coins',12346)", []).unwrap();
@@ -2238,13 +2643,17 @@ mod tests {
                 }
                 if scenario == "retry_projection" {
                     assert_eq!(
-                        game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                        game_sync::reconcile_latest(&mut db, &scope, NOW)
+                            .unwrap()
+                            .queued,
                         0
                     );
                     assert!(count(&db, "cloud_game_blockers") > 0);
                     db.execute("UPDATE cloud_game_projection AS p SET snapshot_json=(SELECT snapshot_json FROM cloud_game_snapshots s WHERE s.account_id=p.account_id AND s.event_id=p.head_event_id) WHERE owner_key!='account'", []).unwrap();
                     assert_eq!(
-                        game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,
+                        game_sync::reconcile_latest(&mut db, &scope, NOW)
+                            .unwrap()
+                            .queued,
                         0
                     );
                 }
@@ -2256,20 +2665,54 @@ mod tests {
                     let mut expected = game_projection::account_base(&state(&db)).unwrap();
                     include_peer_earnings(&mut expected);
                     assert_ne!(expected["coins"], portable["coins"]);
-                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued,1);
-                    let frame: Vec<u8> = db.query_row("SELECT canonical_frame FROM cloud_game_events WHERE state='unsealed'",[],|r|r.get(0)).unwrap();
+                    assert_eq!(
+                        game_sync::reconcile_latest(&mut db, &scope, NOW)
+                            .unwrap()
+                            .queued,
+                        1
+                    );
+                    let frame: Vec<u8> = db
+                        .query_row(
+                            "SELECT canonical_frame FROM cloud_game_events WHERE state='unsealed'",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .unwrap();
                     let next = game_codec::unframe(&frame, false).unwrap();
                     assert_eq!(next["action"]["base"]["coins"], expected["coins"]);
                     assert_eq!(next["action"]["base"], expected);
                     let next_id = next["header"]["event_id"].as_str().unwrap();
                     let cipher = vec![4; frame.len() + 16];
-                    crate::game_transport::seal(&mut db, &scope, next_id, &frame, &[0; 24], &cipher).unwrap();
-                    crate::game_transport::receipt(&mut db, &scope, next_id, echo_seq + 1, false, NOW).unwrap();
+                    crate::game_transport::seal(
+                        &mut db, &scope, next_id, &frame, &[0; 24], &cipher,
+                    )
+                    .unwrap();
+                    crate::game_transport::receipt(
+                        &mut db,
+                        &scope,
+                        next_id,
+                        echo_seq + 1,
+                        false,
+                        NOW,
+                    )
+                    .unwrap();
                     insert_game_inbox(&db, &next, echo_seq + 1, &cipher);
-                    assert_eq!(game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false).unwrap(), "applied");
-                    assert_eq!(game_projection::account_base(&state(&db)).unwrap(), expected);
+                    assert_eq!(
+                        game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false)
+                            .unwrap(),
+                        "applied"
+                    );
+                    assert_eq!(
+                        game_projection::account_base(&state(&db)).unwrap(),
+                        expected
+                    );
                     assert_eq!(count(&db, "cloud_game_blockers"), 0);
-                    assert_eq!(game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap().queued, 0);
+                    assert_eq!(
+                        game_sync::reconcile_latest(&mut db, &scope, NOW)
+                            .unwrap()
+                            .queued,
+                        0
+                    );
                 } else if scenario == "changed_account" {
                     assert_eq!(state(&db), local);
                     assert!(count(&db, "cloud_game_blockers") > 0);
@@ -2522,10 +2965,18 @@ mod tests {
         source["gamer"]["level"] = json!(3);
         source["gamer"]["coins"] = json!(10000);
         let (mut db, path, scope, fixture) = seed_with_source(true, Some(source), 0.0);
-        db.execute("UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'", []).unwrap();
+        db.execute(
+            "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+            [],
+        )
+        .unwrap();
         let trade = |db: &mut Connection, name: &str, operation| {
             crate::game::GameApplicationService::inventory_sqlite(
-                db, "Парфюм".into(), name.into(), 1, operation,
+                db,
+                "Парфюм".into(),
+                name.into(),
+                1,
+                operation,
             )
         };
         let names = ["Lavender Margins", "Paper Dove"];
@@ -2534,7 +2985,12 @@ mod tests {
             assert!(trade(&mut db, name, "buy").is_err());
         }
         enqueue_writing(&db, &scope, &fixture);
-        assert_eq!(crate::game::process_pending_events(&mut db, 10).unwrap().processed, 1);
+        assert_eq!(
+            crate::game::process_pending_events(&mut db, 10)
+                .unwrap()
+                .processed,
+            1
+        );
         for name in names {
             trade(&mut db, name, "sell").unwrap();
         }
@@ -2547,7 +3003,10 @@ mod tests {
         assert_eq!(state["inventory"], json!([]));
         assert_eq!(state["coin_coefficient"], "1.000000");
         assert_eq!(state["experience_coefficient"], "1.000000");
-        assert_eq!(game_sync::writing_coefficients(&state).unwrap(), ("1.000000".into(), "1.000000".into()));
+        assert_eq!(
+            game_sync::writing_coefficients(&state).unwrap(),
+            ("1.000000".into(), "1.000000".into())
+        );
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
@@ -2572,11 +3031,20 @@ mod tests {
         assert!(before.len() >= 2);
         db.execute("UPDATE cloud_sync_project_bootstraps SET phase='paused',remote_state='active' WHERE project_id='P1'", []).unwrap();
         let held = crate::game_transport::pending(&db, &scope, false).unwrap();
-        assert!(held.iter().all(|row| row["event"]["header"]["project_id"] != "P1"
-            && row["event"]["action"]["project_id"] != "P1"
-            && row["event"]["action"]["kind"] != "global_streak"));
-        db.execute("UPDATE cloud_sync_project_bootstraps SET phase='ready' WHERE project_id='P1'", []).unwrap();
-        assert_eq!(crate::game_transport::pending(&db, &scope, false).unwrap(), before);
+        assert!(held
+            .iter()
+            .all(|row| row["event"]["header"]["project_id"] != "P1"
+                && row["event"]["action"]["project_id"] != "P1"
+                && row["event"]["action"]["kind"] != "global_streak"));
+        db.execute(
+            "UPDATE cloud_sync_project_bootstraps SET phase='ready' WHERE project_id='P1'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            crate::game_transport::pending(&db, &scope, false).unwrap(),
+            before
+        );
         let initial: String = db
             .query_row("SELECT payload_json FROM game_state", [], |r| r.get(0))
             .unwrap();

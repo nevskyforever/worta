@@ -90,9 +90,17 @@ pub fn project(awards: &Value, stock: &Value) -> Result<Option<Value>> {
     for original in awards.as_array().ok_or(INVALID)? {
         let mut normalized = original.clone();
         if let Some(f) = normalized["fields"].as_object_mut() {
-            for (key, default) in [("count",json!(0)),("level",json!(1)),("buff",Value::Null),
-                ("buffs",json!([])),("credit_allowed",json!(true)),("maximum_quantity_in_stock",Value::Null)] {
-                if f.get(key)==Some(&default) { f.remove(key); }
+            for (key, default) in [
+                ("count", json!(0)),
+                ("level", json!(1)),
+                ("buff", Value::Null),
+                ("buffs", json!([])),
+                ("credit_allowed", json!(true)),
+                ("maximum_quantity_in_stock", Value::Null),
+            ] {
+                if f.get(key) == Some(&default) {
+                    f.remove(key);
+                }
             }
             f.entry("apply_inflation").or_insert(json!(false));
         }
@@ -138,7 +146,10 @@ pub fn next_id(items: &[Value]) -> String {
     let mut n = items.len() + 1;
     loop {
         let id = format!("custom-{n}");
-        if !items.iter().any(|row| row["id"] == id || row["fields"]["award_id"] == id) {
+        if !items
+            .iter()
+            .any(|row| row["id"] == id || row["fields"]["award_id"] == id)
+        {
             return id;
         }
         n += 1;

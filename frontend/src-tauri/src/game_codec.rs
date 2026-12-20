@@ -94,85 +94,201 @@ fn streak(v: &Value) -> Result<()> {
     Ok(())
 }
 pub(crate) fn account_version(base: &Value) -> u8 {
-    if base["legacy"]["savings"].get("closed").is_some() {19} else if base.get("legacy").is_some() {18} else if base.get("item_effects").is_some() {16} else if base.get("equipment").is_some() {15} else if base.get("ideas").is_some() {14} else if base.get("daily").is_some() {13} else if base.get("specialty").is_some() { 12 } else if base.get("sessions").is_some() { 11 } else if base.get("weekly").is_some() { 10 } else if base.get("bank").is_some() { 9 } else if base.get("active_quests").is_some() { 8 } else if base.get("awards").is_some() { 7 } else if base.get("cabinet").is_some() { 5 } else { 1 }
+    if base["legacy"]["savings"].get("closed").is_some() {
+        19
+    } else if base.get("legacy").is_some() {
+        18
+    } else if base.get("item_effects").is_some() {
+        16
+    } else if base.get("equipment").is_some() {
+        15
+    } else if base.get("ideas").is_some() {
+        14
+    } else if base.get("daily").is_some() {
+        13
+    } else if base.get("specialty").is_some() {
+        12
+    } else if base.get("sessions").is_some() {
+        11
+    } else if base.get("weekly").is_some() {
+        10
+    } else if base.get("bank").is_some() {
+        9
+    } else if base.get("active_quests").is_some() {
+        8
+    } else if base.get("awards").is_some() {
+        7
+    } else if base.get("cabinet").is_some() {
+        5
+    } else {
+        1
+    }
 }
 
-pub(crate) fn draw_total(value:&Value) -> Result<i128> {
-    let draws=value.as_array().ok_or("invalid_game_payload")?;
-    if draws.len()>10000 {return bad();}
-    let mut coins=0;
+pub(crate) fn draw_total(value: &Value) -> Result<i128> {
+    let draws = value.as_array().ok_or("invalid_game_payload")?;
+    if draws.len() > 10000 {
+        return bad();
+    }
+    let mut coins = 0;
     for draw in draws {
-        exact(draw,&["player_numbers","winning_numbers","matches","prize"])?;
-        for field in ["player_numbers","winning_numbers"] {
-            let ns=draw[field].as_array().ok_or("invalid_game_payload")?;
-            if ns.len()!=5 || ns.iter().any(|n|!integer(n,30) || *n==0)
-                || ns.windows(2).any(|p|p[0].as_u64()>=p[1].as_u64()) {return bad();}
+        exact(
+            draw,
+            &["player_numbers", "winning_numbers", "matches", "prize"],
+        )?;
+        for field in ["player_numbers", "winning_numbers"] {
+            let ns = draw[field].as_array().ok_or("invalid_game_payload")?;
+            if ns.len() != 5
+                || ns.iter().any(|n| !integer(n, 30) || *n == 0)
+                || ns.windows(2).any(|p| p[0].as_u64() >= p[1].as_u64())
+            {
+                return bad();
+            }
         }
-        let winning=draw["winning_numbers"].as_array().unwrap();
-        let hits=draw["player_numbers"].as_array().unwrap().iter().filter(|n|winning.contains(n)).count();
-        let prize=match hits {2=>20,3=>100,4=>2500,5=>100000,_=>0};
-        if draw["matches"]!=hits || draw["prize"]!=prize {return bad();}
-        coins+=i128::from(prize)*1_000_000;
+        let winning = draw["winning_numbers"].as_array().unwrap();
+        let hits = draw["player_numbers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| winning.contains(n))
+            .count();
+        let prize = match hits {
+            2 => 20,
+            3 => 100,
+            4 => 2500,
+            5 => 100000,
+            _ => 0,
+        };
+        if draw["matches"] != hits || draw["prize"] != prize {
+            return bad();
+        }
+        coins += i128::from(prize) * 1_000_000;
     }
     Ok(coins)
 }
 
-fn idea(row:&Value)->bool {
-    matches!(row["choice"].as_str(),Some("safe"|"risk")) && row["success"].is_boolean()
-        && (row["choice"]!="safe" || row["success"]==true) && session_time(&row["resolved_at"])
+fn idea(row: &Value) -> bool {
+    matches!(row["choice"].as_str(), Some("safe" | "risk"))
+        && row["success"].is_boolean()
+        && (row["choice"] != "safe" || row["success"] == true)
+        && session_time(&row["resolved_at"])
 }
-fn daily_id(v:&Value)->bool {
-    v.as_str().and_then(|id|id.split_once(':')).is_some_and(|(kind,difficulty)|
-        matches!(kind,"symbols"|"sessions"|"editing") && matches!(difficulty,"easy"|"normal"|"hard"))
+fn daily_id(v: &Value) -> bool {
+    v.as_str()
+        .and_then(|id| id.split_once(':'))
+        .is_some_and(|(kind, difficulty)| {
+            matches!(kind, "symbols" | "sessions" | "editing")
+                && matches!(difficulty, "easy" | "normal" | "hard")
+        })
 }
-fn daily_option(row:&Value)->Result<()> {
-    exact(row,&["date","option_id","type","difficulty","target","progress","completed","reward_coins","reward_exp"])?;
-    if !daily_id(&row["option_id"]) || !day(&row["date"]) || !row["completed"].is_boolean()
-        || !row["target"].as_u64().is_some_and(|n|(1..=1_000_000_000).contains(&n))
-        || row["option_id"]!=format!("{}:{}",row["type"].as_str().unwrap_or(""),row["difficulty"].as_str().unwrap_or("")) {
+fn daily_option(row: &Value) -> Result<()> {
+    exact(
+        row,
+        &[
+            "date",
+            "option_id",
+            "type",
+            "difficulty",
+            "target",
+            "progress",
+            "completed",
+            "reward_coins",
+            "reward_exp",
+        ],
+    )?;
+    if !daily_id(&row["option_id"])
+        || !day(&row["date"])
+        || !row["completed"].is_boolean()
+        || !row["target"]
+            .as_u64()
+            .is_some_and(|n| (1..=1_000_000_000).contains(&n))
+        || row["option_id"]
+            != format!(
+                "{}:{}",
+                row["type"].as_str().unwrap_or(""),
+                row["difficulty"].as_str().unwrap_or("")
+            )
+    {
         return bad();
     }
-    for k in ["progress","reward_coins","reward_exp"] {amount(&row[k],false)?;}
+    for k in ["progress", "reward_coins", "reward_exp"] {
+        amount(&row[k], false)?;
+    }
     Ok(())
 }
-fn specialty(v:&Value)->bool {
-    matches!(v.as_str(),Some("marathoner"|"ritualist"|"finisher"|"explorer"|"editor"))
+fn specialty(v: &Value) -> bool {
+    matches!(
+        v.as_str(),
+        Some("marathoner" | "ritualist" | "finisher" | "explorer" | "editor")
+    )
 }
 fn session_time(v: &Value) -> bool {
-    v.as_str().is_some_and(|s| s.len() == 20 && s.ends_with('Z')
-        && metadata::timestamp(&format!("{}.000000Z", s.trim_end_matches('Z'))))
+    v.as_str().is_some_and(|s| {
+        s.len() == 20
+            && s.ends_with('Z')
+            && metadata::timestamp(&format!("{}.000000Z", s.trim_end_matches('Z')))
+    })
 }
 
 fn session_row(v: &Value, history: bool) -> Result<()> {
-    let mut keys = vec!["mode","duration_minutes","target_symbols","intention","progress"];
+    let mut keys = vec![
+        "mode",
+        "duration_minutes",
+        "target_symbols",
+        "intention",
+        "progress",
+    ];
     let mode = v["mode"].as_str().ok_or("invalid_game_payload")?;
-    let duration = v["duration_minutes"].as_i64().ok_or("invalid_game_payload")?;
-    if !matches!(duration,15|25|45|60) || !matches!(mode,"sprint"|"flow"|"editing"|"deep")
-        || mode == "sprint" && duration != 15 || mode == "deep" && duration < 45
-        || !v["target_symbols"].as_u64().is_some_and(|n|(1..=100_000_000).contains(&n))
-        || !v["intention"].as_str().is_some_and(|s|s.chars().count()<=200)
-        || mode=="editing" && v["intention"]!="Отредактировать текст" {return bad();}
-    amount(&v["progress"],false)?;
+    let duration = v["duration_minutes"]
+        .as_i64()
+        .ok_or("invalid_game_payload")?;
+    if !matches!(duration, 15 | 25 | 45 | 60)
+        || !matches!(mode, "sprint" | "flow" | "editing" | "deep")
+        || mode == "sprint" && duration != 15
+        || mode == "deep" && duration < 45
+        || !v["target_symbols"]
+            .as_u64()
+            .is_some_and(|n| (1..=100_000_000).contains(&n))
+        || !v["intention"]
+            .as_str()
+            .is_some_and(|s| s.chars().count() <= 200)
+        || mode == "editing" && v["intention"] != "Отредактировать текст"
+    {
+        return bad();
+    }
+    amount(&v["progress"], false)?;
     if history {
-        keys.extend(["finished_at","successful","grade","coins","exp"]);
-        if !session_time(&v["finished_at"]) || !v["successful"].is_boolean()
-            || !matches!(v["grade"].as_str(),Some("bronze"|"silver"|"gold"|"failed"))
-            || (v["grade"]=="failed") != (v["successful"]==false) {return bad();}
-        amount(&v["coins"],false)?;
-        amount(&v["exp"],false)?;
+        keys.extend(["finished_at", "successful", "grade", "coins", "exp"]);
+        if !session_time(&v["finished_at"])
+            || !v["successful"].is_boolean()
+            || !matches!(
+                v["grade"].as_str(),
+                Some("bronze" | "silver" | "gold" | "failed")
+            )
+            || (v["grade"] == "failed") != (v["successful"] == false)
+        {
+            return bad();
+        }
+        amount(&v["coins"], false)?;
+        amount(&v["exp"], false)?;
     } else {
         keys.push("started_at");
-        if !session_time(&v["started_at"]) {return bad();}
+        if !session_time(&v["started_at"]) {
+            return bad();
+        }
     }
-    exact(v,&keys)
+    exact(v, &keys)
 }
 
 fn weekly(v: &Value) -> Result<()> {
     let start = &v["week_start"];
-    if !matches!(v["key"].as_str(), Some("symbols" | "days" | "sessions" | "editing"))
-        || !day(start)
+    if !matches!(
+        v["key"].as_str(),
+        Some("symbols" | "days" | "sessions" | "editing")
+    ) || !day(start)
         || crate::game::iso_epoch_seconds(&format!("{}T00:00:00Z", start.as_str().unwrap()))
-            .is_none_or(|t| (t.div_euclid(86400)+3).rem_euclid(7) != 0) {
+            .is_none_or(|t| (t.div_euclid(86400) + 3).rem_euclid(7) != 0)
+    {
         return bad();
     }
     Ok(())
@@ -183,107 +299,162 @@ pub(crate) fn validate_projection(v: &Value) -> Result<()> {
 }
 fn base(v: &Value, version: u64, signed_balance: bool) -> Result<()> {
     let mut keys = vec![
-            "coins",
-            "experience",
-            "level",
-            "available_skill_points",
-            "skill_points_awarded_for_level",
-            "skills",
-            "inspiration",
-            "inventory",
-            "completion_claims",
-            "global_streak",
-            "health",
-            "max_health",
-            "coin_coefficient",
-            "experience_coefficient",
-            "health_recovery_coefficient",
-            "writing_bonus",
-            "productive_actions",
-            "creative_event_pending",
-        ];
-    if (version==19) != v["legacy"]["savings"].get("closed").is_some() {return Err("invalid_game_payload".into());}
-    if version >= 18 { keys.push("legacy"); crate::game_legacy::validate(v)?; }
+        "coins",
+        "experience",
+        "level",
+        "available_skill_points",
+        "skill_points_awarded_for_level",
+        "skills",
+        "inspiration",
+        "inventory",
+        "completion_claims",
+        "global_streak",
+        "health",
+        "max_health",
+        "coin_coefficient",
+        "experience_coefficient",
+        "health_recovery_coefficient",
+        "writing_bonus",
+        "productive_actions",
+        "creative_event_pending",
+    ];
+    if (version == 19) != v["legacy"]["savings"].get("closed").is_some() {
+        return Err("invalid_game_payload".into());
+    }
+    if version >= 18 {
+        keys.push("legacy");
+        crate::game_legacy::validate(v)?;
+    }
     if version == 16 || version >= 18 && v.get("item_effects").is_some() {
         keys.push("item_effects");
-        let p=&v["item_effects"];
-        exact(p,&["potions","draws"])?;
+        let p = &v["item_effects"];
+        exact(p, &["potions", "draws"])?;
         draw_total(&p["draws"])?;
-        let rows=p["potions"].as_array().ok_or("invalid_game_payload")?;
-        if rows.len()>10000 || rows.is_empty() && p["draws"]==json!([]) {return bad();}
+        let rows = p["potions"].as_array().ok_or("invalid_game_payload")?;
+        if rows.len() > 10000 || rows.is_empty() && p["draws"] == json!([]) {
+            return bad();
+        }
         for row in rows {
-            if row.as_array().map(Vec::len)!=Some(2) || !session_time(&row[1])
-                || crate::game::timed_buff(row[0].as_str().unwrap_or(""),row[1].as_str().unwrap()).is_none() {
+            if row.as_array().map(Vec::len) != Some(2)
+                || !session_time(&row[1])
+                || crate::game::timed_buff(row[0].as_str().unwrap_or(""), row[1].as_str().unwrap())
+                    .is_none()
+            {
                 return bad();
             }
         }
     }
-    if version == 15 || version>15 && v.get("equipment").is_some() {
+    if version == 15 || version > 15 && v.get("equipment").is_some() {
         keys.push("equipment");
         let p = &v["equipment"];
-        exact(p, &["shields","medal","ink","compass","mastery"])?;
-        if !integer(&p["shields"],3) || !integer(&p["medal"],1)
-            || !integer(&p["ink"],3) || !integer(&p["compass"],4)
-            || !integer(&p["mastery"],1_000_000)
+        exact(p, &["shields", "medal", "ink", "compass", "mastery"])?;
+        if !integer(&p["shields"], 3)
+            || !integer(&p["medal"], 1)
+            || !integer(&p["ink"], 3)
+            || !integer(&p["compass"], 4)
+            || !integer(&p["mastery"], 1_000_000)
             || (p["ink"] != 0 && v["sessions"]["spark"] != true)
-            || p.as_object().unwrap().values().all(|n| n == 0) { return bad(); }
-    }
-    if version==14 || version>14 && v.get("ideas").is_some() {
-        keys.push("ideas");
-        let rows=v["ideas"].as_array().ok_or("invalid_game_payload")?;
-        if rows.len()>20 {return bad();}
-        for row in rows {
-            exact(row,&["event","choice","success","resolved_at"])?;
-            if row["event"]!="unexpected_idea" || !idea(row) {return bad();}
+            || p.as_object().unwrap().values().all(|n| n == 0)
+        {
+            return bad();
         }
     }
-    if version==13 || version>13 && v.get("daily").is_some() {
+    if version == 14 || version > 14 && v.get("ideas").is_some() {
+        keys.push("ideas");
+        let rows = v["ideas"].as_array().ok_or("invalid_game_payload")?;
+        if rows.len() > 20 {
+            return bad();
+        }
+        for row in rows {
+            exact(row, &["event", "choice", "success", "resolved_at"])?;
+            if row["event"] != "unexpected_idea" || !idea(row) {
+                return bad();
+            }
+        }
+    }
+    if version == 13 || version > 13 && v.get("daily").is_some() {
         keys.push("daily");
-        let d=&v["daily"];
-        exact(d,&["current","options","history","focus"])?;
-        if !d["focus"].is_boolean() {return bad();}
-        let choices=d["options"].as_array().ok_or("invalid_game_payload")?;
-        let history=d["history"].as_array().ok_or("invalid_game_payload")?;
-        let mut ids=std::collections::BTreeSet::new();
-        if choices.len()>9 || history.len()>14 || history.iter().any(|id|!daily_id(id)) {return bad();}
+        let d = &v["daily"];
+        exact(d, &["current", "options", "history", "focus"])?;
+        if !d["focus"].is_boolean() {
+            return bad();
+        }
+        let choices = d["options"].as_array().ok_or("invalid_game_payload")?;
+        let history = d["history"].as_array().ok_or("invalid_game_payload")?;
+        let mut ids = std::collections::BTreeSet::new();
+        if choices.len() > 9 || history.len() > 14 || history.iter().any(|id| !daily_id(id)) {
+            return bad();
+        }
         for option in choices {
             daily_option(option)?;
-            if !ids.insert(option["option_id"].as_str()) {return bad();}
+            if !ids.insert(option["option_id"].as_str()) {
+                return bad();
+            }
         }
-        if !d["current"].is_null() {daily_option(&d["current"])?;}
+        if !d["current"].is_null() {
+            daily_option(&d["current"])?;
+        }
     }
-    if version == 12 || version>12 && v.get("specialty").is_some() {
+    if version == 12 || version > 12 && v.get("specialty").is_some() {
         keys.push("specialty");
-        let s=&v["specialty"];
-        exact(s,&["selected","changed","mastery","activated","effects"])?;
-        if !s["selected"].is_null() && !specialty(&s["selected"]) || !s["changed"].is_null() && !session_time(&s["changed"]) { return bad(); }
-        for key in ["mastery","activated","effects"] {
-            for (id,value) in s[key].as_object().ok_or("invalid_game_payload")? {
-                if !specialty(&json!(id)) || !match key {
-                    "mastery"=>value.as_u64().is_some_and(|n|n<=1_000_000_000),
-                    "activated"=>session_time(value),
-                    _=>value.is_boolean(),
-                } { return bad(); }
+        let s = &v["specialty"];
+        exact(
+            s,
+            &["selected", "changed", "mastery", "activated", "effects"],
+        )?;
+        if !s["selected"].is_null() && !specialty(&s["selected"])
+            || !s["changed"].is_null() && !session_time(&s["changed"])
+        {
+            return bad();
+        }
+        for key in ["mastery", "activated", "effects"] {
+            for (id, value) in s[key].as_object().ok_or("invalid_game_payload")? {
+                if !specialty(&json!(id))
+                    || !match key {
+                        "mastery" => value.as_u64().is_some_and(|n| n <= 1_000_000_000),
+                        "activated" => session_time(value),
+                        _ => value.is_boolean(),
+                    }
+                {
+                    return bad();
+                }
             }
         }
     }
     if version == 11 || version > 11 && v.get("sessions").is_some() {
         keys.push("sessions");
-        let s=&v["sessions"];
-        exact(s,&["active","streak","history","spark"])?;
-        let rows=s["history"].as_array().ok_or("invalid_game_payload")?;
-        if rows.len()>20 || !s["spark"].is_boolean() || !s["streak"].as_u64().is_some_and(|n|n<=1_000_000) {return bad();}
-        if !s["active"].is_null() {session_row(&s["active"],false)?;}
-        for row in rows {session_row(row,true)?;}
+        let s = &v["sessions"];
+        exact(s, &["active", "streak", "history", "spark"])?;
+        let rows = s["history"].as_array().ok_or("invalid_game_payload")?;
+        if rows.len() > 20
+            || !s["spark"].is_boolean()
+            || !s["streak"].as_u64().is_some_and(|n| n <= 1_000_000)
+        {
+            return bad();
+        }
+        if !s["active"].is_null() {
+            session_row(&s["active"], false)?;
+        }
+        for row in rows {
+            session_row(row, true)?;
+        }
     }
     if version == 10 || version > 10 && v.get("weekly").is_some() {
         keys.push("weekly");
         let w = &v["weekly"];
-        exact(w, &["key", "week_start", "progress", "completed","writing_days"])?;
+        exact(
+            w,
+            &["key", "week_start", "progress", "completed", "writing_days"],
+        )?;
         weekly(w)?;
-        amount(&w["progress"],false)?;
-        if !w["completed"].is_boolean() || !w["writing_days"].as_array()
-            .is_some_and(|days| days.len() <= 7 && days.iter().all(day)) { return bad(); }
+        amount(&w["progress"], false)?;
+        if !w["completed"].is_boolean()
+            || !w["writing_days"]
+                .as_array()
+                .is_some_and(|days| days.len() <= 7 && days.iter().all(day))
+        {
+            return bad();
+        }
     }
     if version == 9 || version > 9 && v.get("bank").is_some() {
         keys.push("bank");
@@ -291,11 +462,23 @@ fn base(v: &Value, version: u64, signed_balance: bool) -> Result<()> {
     }
     if version == 8 || version >= 9 && v.get("active_quests").is_some() {
         keys.push("active_quests");
-        let quests = v["active_quests"].as_object().ok_or("invalid_game_payload")?;
-        if quests.is_empty() || quests.len() > 65 { return bad(); }
+        let quests = v["active_quests"]
+            .as_object()
+            .ok_or("invalid_game_payload")?;
+        if quests.is_empty() || quests.len() > 65 {
+            return bad();
+        }
         let catalog = crate::game_projection::defaults();
         for (key, started) in quests {
-            if !time(started) || !catalog["quests"].as_array().unwrap().iter().any(|q| q["fields"]["quest_id"] == key.as_str()) { return bad(); }
+            if !time(started)
+                || !catalog["quests"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|q| q["fields"]["quest_id"] == key.as_str())
+            {
+                return bad();
+            }
         }
     }
     if version == 7 || version >= 8 && v.get("awards").is_some() {
@@ -307,25 +490,36 @@ fn base(v: &Value, version: u64, signed_balance: bool) -> Result<()> {
         let cabinet = &v["cabinet"];
         exact(cabinet, &["relics", "journeys"])?;
         let relics = cabinet["relics"].as_array().ok_or("invalid_game_payload")?;
-        let journeys = cabinet["journeys"].as_array().ok_or("invalid_game_payload")?;
+        let journeys = cabinet["journeys"]
+            .as_array()
+            .ok_or("invalid_game_payload")?;
         if relics.len() > 8 || journeys.len() > 1000 || (relics.is_empty() && journeys.is_empty()) {
             return bad();
         }
         let mut unique = std::collections::BTreeSet::new();
         for relic in relics {
             let key = relic.as_str().ok_or("invalid_game_payload")?;
-            if !crate::game::is_cabinet_relic(key) || !unique.insert(key) { return bad(); }
+            if !crate::game::is_cabinet_relic(key) || !unique.insert(key) {
+                return bad();
+            }
         }
         let mut previous = "";
         for row in journeys {
             exact(row, &["owner", "milestones"])?;
             let owner = row["owner"].as_str().ok_or("invalid_game_payload")?;
-            if !id(&row["owner"]) || owner <= previous { return bad(); }
+            if !id(&row["owner"]) || owner <= previous {
+                return bad();
+            }
             previous = owner;
             let marks = row["milestones"].as_array().ok_or("invalid_game_payload")?;
-            if marks.len() > 6 || marks.iter().enumerate().any(|(i, mark)| {
-                !matches!(mark.as_u64(), Some(10 | 25 | 50 | 75 | 90 | 100)) || marks[..i].contains(mark)
-            }) { return bad(); }
+            if marks.len() > 6
+                || marks.iter().enumerate().any(|(i, mark)| {
+                    !matches!(mark.as_u64(), Some(10 | 25 | 50 | 75 | 90 | 100))
+                        || marks[..i].contains(mark)
+                })
+            {
+                return bad();
+            }
         }
     }
     exact(v, &keys)?;
@@ -416,15 +610,20 @@ pub fn global_freeze_after(before: &Value, writing_day: &str) -> Result<Value> {
     streak(before)?;
     let today = crate::streaks::date_days(writing_day).ok_or("invalid_game_payload")?;
     let history = before["history"].as_array().ok_or("invalid_game_payload")?;
-    let last = history.last().and_then(|v|v["day"].as_str())
-        .and_then(crate::streaks::date_days).ok_or("game_invalid_rule")?;
+    let last = history
+        .last()
+        .and_then(|v| v["day"].as_str())
+        .and_then(crate::streaks::date_days)
+        .ok_or("game_invalid_rule")?;
     if before["enabled"] != true || last + 1 != today {
         return Err("game_invalid_rule".into());
     }
     let mut after = before.clone();
-    after["history"].as_array_mut().ok_or("invalid_game_payload")?
+    after["history"]
+        .as_array_mut()
+        .ok_or("invalid_game_payload")?
         .push(json!({"day":writing_day,"frozen":true}));
-    after["freezes"] = json!(history.iter().filter(|v|v["frozen"]==true).count()+1);
+    after["freezes"] = json!(history.iter().filter(|v| v["frozen"] == true).count() + 1);
     // The Python command does not award a day bonus or change maximum/loss
     // markers. Status rendering/reconciliation remains a separate operation.
     streak(&after)?;
@@ -433,9 +632,17 @@ pub fn global_freeze_after(before: &Value, writing_day: &str) -> Result<Value> {
 
 fn project_day(action: &Value, header: &Value) -> Result<()> {
     if action["kind"] == "auto_freeze" {
-        exact(action, &[
-            "kind", "writing_day", "project_id", "targets", "before_count", "after_count",
-        ])?;
+        exact(
+            action,
+            &[
+                "kind",
+                "writing_day",
+                "project_id",
+                "targets",
+                "before_count",
+                "after_count",
+            ],
+        )?;
         if !integer(&action["before_count"], 10_000)
             || action["before_count"] == 0
             || action["after_count"].as_u64() != Some(action["before_count"].as_u64().unwrap() - 1)
@@ -535,30 +742,87 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
-        || (e["version"] == 22 && !project
-            && matches!(e["action"]["kind"].as_str(), Some("auto_freeze" | "planned_day"))
+        || (e["version"] == 22
+            && !project
+            && matches!(
+                e["action"]["kind"].as_str(),
+                Some("auto_freeze" | "planned_day")
+            )
             && h["rule"] == "native-game-v1")
-        || (matches!(e["version"].as_u64(), Some(20 | 21)) && !project && e["action"]["kind"] == "merge" && h["rule"] == "native-game-v1")
-        || (e["version"] == 5 && !project && matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local")))
-        || ((e["version"] == 15 || e["version"] == 16 || e["version"] == 18) && !project && matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local")))
-        || (e["version"] == 14 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
-            || e["action"]["kind"]=="creative" && h["rule"]=="native-game-v1"))
-        || (e["version"] == 13 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
-            || matches!(e["action"]["kind"].as_str(),Some("daily"|"challenge_focus")) && h["rule"]=="native-game-v1"))
-        || (e["version"] == 12 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
-            || e["action"]["kind"]=="specialization" && h["rule"]=="native-game-v1"))
-        || (e["version"] == 11 && !project && (matches!(e["action"]["kind"].as_str(),Some("genesis"|"adopt_local"))
-            || matches!(e["action"]["kind"].as_str(),Some("session_start"|"session_finish"|"session_cancel"|"session_spark")) && h["rule"]=="native-game-v1"))
-        || (e["version"] == 10 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
-            || e["action"]["kind"] == "weekly" && h["rule"] == "native-game-v1"))
-        || ((e["version"] == 9 || e["version"] == 19) && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
-            || e["action"]["kind"] == "bank" && h["rule"] == "native-game-v1"))
-        || (e["version"] == 8 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
-            || e["action"]["kind"] == "quest" && h["rule"] == "native-game-v1"))
-        || (e["version"] == 7 && !project && (matches!(e["action"]["kind"].as_str(), Some("genesis" | "adopt_local"))
-            || e["action"]["kind"] == "award" && h["rule"] == "native-game-v1"))
-        || (e["version"] == 6 && !project
-            && e["action"]["kind"] == "creative_surge" && h["rule"] == "native-game-v1")
+        || (matches!(e["version"].as_u64(), Some(20 | 21))
+            && !project
+            && e["action"]["kind"] == "merge"
+            && h["rule"] == "native-game-v1")
+        || (e["version"] == 5
+            && !project
+            && matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ))
+        || ((e["version"] == 15 || e["version"] == 16 || e["version"] == 18)
+            && !project
+            && matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ))
+        || (e["version"] == 14
+            && !project
+            && (matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ) || e["action"]["kind"] == "creative" && h["rule"] == "native-game-v1"))
+        || (e["version"] == 13
+            && !project
+            && (matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ) || matches!(
+                e["action"]["kind"].as_str(),
+                Some("daily" | "challenge_focus")
+            ) && h["rule"] == "native-game-v1"))
+        || (e["version"] == 12
+            && !project
+            && (matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ) || e["action"]["kind"] == "specialization" && h["rule"] == "native-game-v1"))
+        || (e["version"] == 11
+            && !project
+            && (matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ) || matches!(
+                e["action"]["kind"].as_str(),
+                Some("session_start" | "session_finish" | "session_cancel" | "session_spark")
+            ) && h["rule"] == "native-game-v1"))
+        || (e["version"] == 10
+            && !project
+            && (matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ) || e["action"]["kind"] == "weekly" && h["rule"] == "native-game-v1"))
+        || ((e["version"] == 9 || e["version"] == 19)
+            && !project
+            && (matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ) || e["action"]["kind"] == "bank" && h["rule"] == "native-game-v1"))
+        || (e["version"] == 8
+            && !project
+            && (matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ) || e["action"]["kind"] == "quest" && h["rule"] == "native-game-v1"))
+        || (e["version"] == 7
+            && !project
+            && (matches!(
+                e["action"]["kind"].as_str(),
+                Some("genesis" | "adopt_local")
+            ) || e["action"]["kind"] == "award" && h["rule"] == "native-game-v1"))
+        || (e["version"] == 6
+            && !project
+            && e["action"]["kind"] == "creative_surge"
+            && h["rule"] == "native-game-v1")
         || (e["version"] == 4 || e["version"] == 15 || e["version"] == 16 || e["version"] == 17)
             && !project
             && e["action"]["kind"] == "inventory"
@@ -659,7 +923,11 @@ pub fn validate(e: &Value) -> Result<()> {
         }
         (false, "genesis" | "adopt_local") => {
             exact(a, &["kind", "base"])?;
-            base(&a["base"], e["version"].as_u64().ok_or("invalid_game_payload")?, false)?;
+            base(
+                &a["base"],
+                e["version"].as_u64().ok_or("invalid_game_payload")?,
+                false,
+            )?;
         }
         (true, "writing") => {
             exact(
@@ -811,38 +1079,56 @@ pub fn validate(e: &Value) -> Result<()> {
             }
             reward(&a["reward"], false)?;
         }
-        (false,"creative") if e["version"]==14 => {
-            exact(a,&["kind","choice","success","resolved_at"])?;
-            if !idea(a) { return bad(); }
+        (false, "creative") if e["version"] == 14 => {
+            exact(a, &["kind", "choice", "success", "resolved_at"])?;
+            if !idea(a) {
+                return bad();
+            }
         }
-        (false,"challenge_focus") if e["version"]==13 => exact(a,&["kind"])?,
-        (false,"daily") if e["version"]==13 => {
-            exact(a,&["kind","id"])?;
-            if !daily_id(&a["id"]) {return bad();}
+        (false, "challenge_focus") if e["version"] == 13 => exact(a, &["kind"])?,
+        (false, "daily") if e["version"] == 13 => {
+            exact(a, &["kind", "id"])?;
+            if !daily_id(&a["id"]) {
+                return bad();
+            }
         }
-        (false,"specialization") if e["version"]==12 => {
-            exact(a,&["kind","id","at","activate"])?;
-            if !specialty(&a["id"]) || !session_time(&a["at"]) || !a["activate"].is_boolean() {return bad();}
+        (false, "specialization") if e["version"] == 12 => {
+            exact(a, &["kind", "id", "at", "activate"])?;
+            if !specialty(&a["id"]) || !session_time(&a["at"]) || !a["activate"].is_boolean() {
+                return bad();
+            }
         }
-        (false,"session_start") if e["version"] == 11 => {
-            exact(a,&["kind","session"])?;
-            session_row(&a["session"],false)?;
-            if a["session"]["progress"]!="0.000000" {return bad();}
+        (false, "session_start") if e["version"] == 11 => {
+            exact(a, &["kind", "session"])?;
+            session_row(&a["session"], false)?;
+            if a["session"]["progress"] != "0.000000" {
+                return bad();
+            }
         }
-        (false,"session_cancel"|"session_spark") if e["version"] == 11 => exact(a,&["kind"])?,
-        (false,"session_finish") if e["version"] == 11 => {
-            exact(a,&["kind","at"])?;
-            if !session_time(&a["at"]) {return bad();}
+        (false, "session_cancel" | "session_spark") if e["version"] == 11 => exact(a, &["kind"])?,
+        (false, "session_finish") if e["version"] == 11 => {
+            exact(a, &["kind", "at"])?;
+            if !session_time(&a["at"]) {
+                return bad();
+            }
         }
         (false, "weekly") if e["version"] == 10 => {
-            exact(a,&["kind","key","week_start"])?;
+            exact(a, &["kind", "key", "week_start"])?;
             weekly(a)?;
         }
-        (false, "bank") if e["version"] == 9 || e["version"]==19 => crate::game_bank::action(a)?,
+        (false, "bank") if e["version"] == 9 || e["version"] == 19 => crate::game_bank::action(a)?,
         (false, "quest") if e["version"] == 8 => {
-            exact(a, &["kind","id","start","started_at"])?;
-            if !id(&a["id"]) || !a["start"].is_boolean()
-                || if a["start"] == true { !time(&a["started_at"]) } else { !a["started_at"].is_null() } { return bad(); }
+            exact(a, &["kind", "id", "start", "started_at"])?;
+            if !id(&a["id"])
+                || !a["start"].is_boolean()
+                || if a["start"] == true {
+                    !time(&a["started_at"])
+                } else {
+                    !a["started_at"].is_null()
+                }
+            {
+                return bad();
+            }
         }
         (false, "award") if e["version"] == 7 => crate::game_awards::action(a)?,
         (false, "creative_surge") => {
@@ -854,42 +1140,63 @@ pub fn validate(e: &Value) -> Result<()> {
         (false, "skill") => {
             exact(a, &["kind", "skill_id", "points", "before_available"])?;
             if e["version"] != 3
-                || !matches!(a["skill_id"].as_str(), Some("productivity" | "profitability" | "endurance"))
-                || !integer(&a["points"], 10_000) || a["points"] == 0
+                || !matches!(
+                    a["skill_id"].as_str(),
+                    Some("productivity" | "profitability" | "endurance")
+                )
+                || !integer(&a["points"], 10_000)
+                || a["points"] == 0
                 || !integer(&a["before_available"], 1_000_000)
             {
                 return bad();
             }
         }
         (false, "inventory") => {
-            let mut keys=vec![
-                    "kind",
-                    "operation",
-                    "category",
-                    "item_id",
-                    "count",
-                    "unit_price",
-                    "before_count",
-                    "after_count",
-                    "coins_delta",
-                ];
-            if e["version"] == 17 && (a["operation"] != "use" || a["category"] != "Предметы"
-                || a["item_id"] != "Жетон новой цели" || a["count"] != 1) {
+            let mut keys = vec![
+                "kind",
+                "operation",
+                "category",
+                "item_id",
+                "count",
+                "unit_price",
+                "before_count",
+                "after_count",
+                "coins_delta",
+            ];
+            if e["version"] == 17
+                && (a["operation"] != "use"
+                    || a["category"] != "Предметы"
+                    || a["item_id"] != "Жетон новой цели"
+                    || a["count"] != 1)
+            {
                 return bad();
             }
-            if e["version"]==16 {
+            if e["version"] == 16 {
                 keys.push("result");
-                if a["category"]=="Предметы" && a["item_id"]=="Лотерейный билет" {
+                if a["category"] == "Предметы" && a["item_id"] == "Лотерейный билет"
+                {
                     draw_total(&a["result"])?;
-                    if a["count"]!=a["result"].as_array().unwrap().len() {return bad();}
-                } else if a["category"]!="Зелья" || !session_time(&a["result"])
-                    || crate::game::timed_buff(a["item_id"].as_str().unwrap_or(""),a["result"].as_str().unwrap()).is_none() {
+                    if a["count"] != a["result"].as_array().unwrap().len() {
+                        return bad();
+                    }
+                } else if a["category"] != "Зелья"
+                    || !session_time(&a["result"])
+                    || crate::game::timed_buff(
+                        a["item_id"].as_str().unwrap_or(""),
+                        a["result"].as_str().unwrap(),
+                    )
+                    .is_none()
+                {
                     return bad();
                 }
             }
-            exact(a,&keys)?;
+            exact(a, &keys)?;
             if !matches!(a["operation"].as_str(), Some("buy" | "sell" | "use"))
-                || (a["operation"] == "use" && e["version"] != 4 && e["version"] != 15 && e["version"] != 16 && e["version"] != 17)
+                || (a["operation"] == "use"
+                    && e["version"] != 4
+                    && e["version"] != 15
+                    && e["version"] != 16
+                    && e["version"] != 17)
                 || !id(&a["category"])
                 || !id(&a["item_id"])
                 || !integer(&a["count"], 10000)
@@ -1123,15 +1430,27 @@ mod global_freeze_parity_tests {
     use super::*;
     #[test]
     fn global_freeze_extends_yesterday_once_without_rewards_or_marker_rewrite() {
-        let before=json!({"history":[{"day":"2026-11-04","frozen":false},{"day":"2026-11-05","frozen":true}],"maximum":2,"freezes":1,"enabled":true,"last_reward_day":"2026-11-04","lost_day":null,"lost_length":0});
-        let after=global_freeze_after(&before,"2026-11-06").unwrap();
-        assert_eq!(after["history"][2],json!({"day":"2026-11-06","frozen":true}));
-        assert_eq!(after["freezes"],2);
-        for key in ["maximum","last_reward_day","lost_day","lost_length","enabled"] { assert_eq!(after[key],before[key]); }
-        assert!(global_freeze_after(&after,"2026-11-06").is_err());
-        assert!(global_freeze_after(&before,"2026-11-07").is_err());
-        let mut off=before.clone();off["enabled"]=json!(false);
-        assert!(global_freeze_after(&off,"2026-11-06").is_err());
-        assert_eq!(before["history"].as_array().unwrap().len(),2);
+        let before = json!({"history":[{"day":"2026-11-04","frozen":false},{"day":"2026-11-05","frozen":true}],"maximum":2,"freezes":1,"enabled":true,"last_reward_day":"2026-11-04","lost_day":null,"lost_length":0});
+        let after = global_freeze_after(&before, "2026-11-06").unwrap();
+        assert_eq!(
+            after["history"][2],
+            json!({"day":"2026-11-06","frozen":true})
+        );
+        assert_eq!(after["freezes"], 2);
+        for key in [
+            "maximum",
+            "last_reward_day",
+            "lost_day",
+            "lost_length",
+            "enabled",
+        ] {
+            assert_eq!(after[key], before[key]);
+        }
+        assert!(global_freeze_after(&after, "2026-11-06").is_err());
+        assert!(global_freeze_after(&before, "2026-11-07").is_err());
+        let mut off = before.clone();
+        off["enabled"] = json!(false);
+        assert!(global_freeze_after(&off, "2026-11-06").is_err());
+        assert_eq!(before["history"].as_array().unwrap().len(), 2);
     }
 }

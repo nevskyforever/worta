@@ -380,14 +380,29 @@ struct MapProjection {
     notes: Vec<Value>,
     removed: Vec<Value>,
 }
-fn projection(db: &Connection, p: &str, s: Option<&str>, map: &Value, now: &str) -> Result<MapProjection> {
+fn projection(
+    db: &Connection,
+    p: &str,
+    s: Option<&str>,
+    map: &Value,
+    now: &str,
+) -> Result<MapProjection> {
     // SQLite guards compare nested JSON text. Re-serializing the whole owner
     // can reorder progress entry keys, even when no progress changed.
-    let annotations = if map.is_null() { json!({}) } else { map["annotations"].clone() };
+    let annotations = if map.is_null() {
+        json!({})
+    } else {
+        map["annotations"].clone()
+    };
     let owner: String = db.query_row(
         "SELECT json_set(?1,'$.mindmap',json(?2),'$.map_note_annotations',json(?3),
          '$.mindmap_updated_at',?4,'$.notes_updated_at',?4)",
-        params![owner_json(db, p, s)?, map["data"].to_string(), annotations.to_string(), now],
+        params![
+            owner_json(db, p, s)?,
+            map["data"].to_string(),
+            annotations.to_string(),
+            now
+        ],
         |r| r.get(0),
     )?;
     let existing = note_rows(db, p, s)?;
@@ -436,7 +451,12 @@ fn projection(db: &Connection, p: &str, s: Option<&str>, map: &Value, now: &str)
         params![owner, json!(out).to_string(), json!(removed).to_string()],
         |r| r.get(0),
     )?;
-    Ok(MapProjection { owner, encoded, notes: out, removed })
+    Ok(MapProjection {
+        owner,
+        encoded,
+        notes: out,
+        removed,
+    })
 }
 fn write_projection(
     tx: &Transaction<'_>,
@@ -1341,7 +1361,15 @@ mod tests {
         assert_eq!(view["owners"][0]["state"], "publication_pending");
         let pending = pending(&db, A, &scope().device_id, false).unwrap();
         let event: codec::Event = serde_json::from_value(pending[0]["event"].clone()).unwrap();
-        seal(&mut db, A, &event.header.event_id, &codec::encode(&event).unwrap(), &[1; 24], &[2; 32]).unwrap();
+        seal(
+            &mut db,
+            A,
+            &event.header.event_id,
+            &codec::encode(&event).unwrap(),
+            &[1; 24],
+            &[2; 32],
+        )
+        .unwrap();
         drop(db);
         assert_eq!(receive(&path, &event, 2), "applied");
         let db = sqlite::open_database(&path).unwrap();
@@ -1538,7 +1566,10 @@ mod tests {
             owner(&db, "P1", None).unwrap()["mindmap"]["nodeData"]["topic"],
             "Edited after seal"
         );
-        assert!(crate::sync_work::families(&db, A, false).unwrap().iter().any(|kind| kind == "map"));
+        assert!(crate::sync_work::families(&db, A, false)
+            .unwrap()
+            .iter()
+            .any(|kind| kind == "map"));
         advance(&mut db, A, NOW).unwrap();
         let child = pending(&db, A, &scope().device_id, false).unwrap();
         assert_eq!(child.len(), 1);
