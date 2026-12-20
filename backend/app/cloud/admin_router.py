@@ -19,9 +19,11 @@ from .schemas import (AdminAccessResponse, AdminDeleteRequest, AdminInvitationCr
                       AdminInvitationResponse, AdminRolePatch,
                       AdminLimitsPatch, AdminLimitsResponse, AdminRegistrationPatch,
                       AdminRegistrationResponse, AdminUserLimitPatch, AdminUserLimitResponse,
+                      AdminStorageQuota, AdminUserStorageQuota, AdminUserStorageResponse,
                       AdminUserResponse, AdminUsersResponse, ReservedUsernameRequest,
                       ReservedUsernameResponse)
 from .services import AdminOperationError, AdminService, _UNSET
+from .storage import account_storage
 from .tokens import TokenService, utc_now
 
 router = APIRouter(prefix='/api/v1/admin', tags=['cloud administration'])
@@ -61,6 +63,7 @@ def _user_responses(session: Session, users: list[User]) -> list[AdminUserRespon
         raise HTTPException(503, detail={'code': 'limits_unavailable'})
     overrides = dict(session.execute(select(UserLimitOverrides.user_id,
         UserLimitOverrides.max_cloud_projects_override).where(UserLimitOverrides.user_id.in_(ids))).all())
+    storage = account_storage(session, ids)
     enrolled = set(session.scalars(select(AdminTotp.user_id).where(
         AdminTotp.user_id.in_(ids), AdminTotp.confirmed_at.is_not(None))))
     invitations = dict(session.execute(select(AdminInvitation.user_id, AdminInvitation.choose_username)
@@ -77,7 +80,7 @@ def _user_responses(session: Session, users: list[User]) -> list[AdminUserRespon
             max_cloud_projects_override=override, invitation_pending=pending,
             effective_max_cloud_projects=limits.max_cloud_projects if override is None else override,
             admin_level=level_of(user) or None, is_owner=is_owner(user.id),
-            totp_enabled=user.id in enrolled))
+            totp_enabled=user.id in enrolled, storage=storage[user.id]))
     return result
 
 
@@ -147,12 +150,13 @@ def revoke_invitation(invitation_id: UUID, request: Request,
 @router.get('/users', response_model=AdminUsersResponse)
 def users(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=2_147_483_647),
           status_filter: Literal['active', 'pending', 'blocked', 'rejected'] | None = Query(None, alias='status'),
-          role: Literal['user', 'admin'] | None = None,
+          role: Literal['user', 'admin'] | None = None, storage_warning: bool = False,
           search: str | None = Query(None, max_length=320, pattern=r'^[^\x00]*$'), order: Literal['asc', 'desc'] = 'asc',
           _admin: AuthenticatedUser = Depends(get_current_admin), session: Session = Depends(get_cloud_session)) -> AdminUsersResponse:
     require_access(session, _admin, level=2)
     rows, total = UserRepository().list_admin(session, limit=limit, offset=offset,
-        status=status_filter, role=role, search=search, descending=order == 'desc')
+        status=status_filter, role=role, search=search, descending=order == 'desc',
+        storage_warning=storage_warning)
     counts = dict.fromkeys(('active', 'pending', 'blocked', 'rejected'), 0)
     counts.update(session.execute(select(User.status, func.count()).group_by(User.status)).all())
     return AdminUsersResponse(users=_user_responses(session, rows), counts=counts, total=total,
@@ -247,6 +251,36 @@ def patch_user_limits(user_id: UUID, payload: AdminUserLimitPatch, _admin: Authe
     except AdminOperationError as error:
         raise _error(error) from None
     return AdminUserLimitResponse(max_cloud_projects_override=override, effective_max_cloud_projects=effective)
+
+
+@router.get('/storage', response_model=AdminStorageQuota)
+def storage(_admin: AuthenticatedUser = Depends(get_current_admin),
+            session: Session = Depends(get_cloud_session)) -> AdminStorageQuota:
+    require_access(session, _admin, level=2)
+    quota = session.scalar(select(GlobalLimits.storage_quota_bytes).where(GlobalLimits.id == 1))
+    if quota is None:
+        raise HTTPException(503, detail={'code': 'limits_unavailable', 'message': 'Limits are unavailable.'})
+    return AdminStorageQuota(quota_bytes=quota)
+
+
+@router.put('/storage', response_model=AdminStorageQuota)
+def update_storage(payload: AdminStorageQuota, _admin: AuthenticatedUser = Depends(get_current_admin),
+                   session: Session = Depends(get_cloud_session)) -> AdminStorageQuota:
+    try:
+        AdminService(admin=_admin).update_storage_quota(session, payload.quota_bytes)
+    except AdminOperationError as error:
+        raise _error(error) from None
+    return payload
+
+
+@router.put('/users/{user_id}/storage', response_model=AdminUserStorageResponse)
+def update_user_storage(user_id: UUID, payload: AdminUserStorageQuota,
+                        _admin: AuthenticatedUser = Depends(get_current_admin),
+                        session: Session = Depends(get_cloud_session)) -> AdminUserStorageResponse:
+    try:
+        return AdminService(admin=_admin).update_storage_override(session, user_id, payload.quota_bytes)
+    except AdminOperationError as error:
+        raise _error(error) from None
 
 
 @router.get('/reserved-usernames', response_model=list[ReservedUsernameResponse])

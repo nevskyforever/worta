@@ -22,8 +22,9 @@ from .repositories import (AuthRepository, CloudProjectRepository, GlobalLimitsR
                            normalize_username)
 from .schemas import (ENCRYPTED_SYNC_VERSION, MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES,
                       MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, SYNC_MAX_WIRE_INTEGER, SYNC_PROTOCOL_VERSION,
-                      EncryptedSyncPushItem, SyncEventEnvelope, V2EncryptedSyncPushItem,
+                      AdminUserStorageResponse, EncryptedSyncPushItem, SyncEventEnvelope, V2EncryptedSyncPushItem,
                       V2SyncEventEnvelope, decode_canonical_base64url, is_map_entity_id)
+from .storage import StorageBudget, account_storage
 from .tokens import (ACCESS_TOKEN_LIFETIME, EMAIL_VERIFICATION_TOKEN_LIFETIME,
                      PASSWORD_RESET_TOKEN_LIFETIME, SESSION_LIFETIME,
                      TokenService, utc_now)
@@ -368,6 +369,13 @@ class SyncService:
     def __init__(self) -> None:
         self._sync = SyncRepository()
         self._projects = CloudProjectRepository()
+
+    @staticmethod
+    def _project_limit(session: Session, user_id: object) -> int:
+        try:
+            return LimitsService().effective_for_user(session, user_id).max_cloud_projects
+        except LimitsUnavailableError:
+            raise SyncProtocolError('limits_unavailable', 'Limits are temporarily unavailable.', 503) from None
 
     @staticmethod
     def require_protocol(version: int) -> None:
@@ -1079,10 +1087,7 @@ class SyncService:
             session.commit()
             with session.begin():
                 # Match project reservation lock order. A Web author receives no pull/ACK rights.
-                if creating and session.scalar(select(User).where(User.id == user_id).with_for_update()) is None:
-                    raise SyncProtocolError('workspace_scope_invalid', 'Account unavailable.', 403)
-                if web_metadata is not None and web_metadata[3] is not None:
-                    session.scalar(select(User.id).where(User.id == user_id).with_for_update())
+                storage = StorageBudget(session, user_id)
                 state = self._sync.ensure_user_state(session, user_id, lock=True)
                 # Scoped Web writes do not enroll a reader, grant pull/ACK,
                 # or change the device set that the ordinary gates protect.
@@ -1138,7 +1143,7 @@ class SyncService:
                                 raise SyncProtocolError('workspace_parent_changed', 'Bootstrap already exists.', 409)
                             if self._sync.project_event_stats(session, user_id, project_id)[0]:
                                 raise SyncProtocolError('workspace_parent_changed', 'Project history exists.', 409)
-                            if len(projects) >= LimitsService().effective_for_user(session, user_id).max_cloud_projects:
+                            if len(projects) >= self._project_limit(session, user_id):
                                 raise SyncProtocolError('cloud_project_limit_reached', 'Project limit reached.', 409)
                             project = self._projects.add(session, user_id, project_id)
                             project.bootstrap_id = workspace_bootstrap
@@ -1193,10 +1198,7 @@ class SyncService:
                             raise SyncProtocolError('web_metadata_snapshot_changed', 'Web project snapshot changed.', 409)
                         if project is not None or event.operation != 'upsert' or event.revision != 1:
                             raise SyncProtocolError('web_metadata_scope_invalid', 'Invalid project creation.', 409)
-                        try:
-                            limit = LimitsService().effective_for_user(session, user_id).max_cloud_projects
-                        except LimitsUnavailableError:
-                            raise SyncProtocolError('limits_unavailable', 'Limits are temporarily unavailable.', 503) from None
+                        limit = self._project_limit(session, user_id)
                         if self._projects.count(session, user_id) >= limit:
                             raise SyncProtocolError('cloud_project_limit_reached', 'Cloud project limit reached.', 409)
                         if session.scalar(select(CloudProject).where(
@@ -1348,6 +1350,11 @@ class SyncService:
                             'cloud_project_bootstrap_origin_required',
                             'Only the bootstrap origin device may create events while initialization is in progress.',
                         )
+                    # Check only new, authorized objects. One allowance covers the
+                    # whole transaction, including new items in mixed retry batches.
+                    nonce = decode_canonical_base64url(item.object.nonce, expected_length=24)
+                    ciphertext = decode_canonical_base64url(item.object.ciphertext, minimum_length=16)
+                    storage.charge(len(nonce) + len(ciphertext), event=event)
                     if state.current_sequence >= SYNC_MAX_WIRE_INTEGER:
                         raise SyncProtocolError('sync_sequence_exhausted', 'Sync sequence limit reached.', 409)
                     state.current_sequence += 1
@@ -1366,8 +1373,7 @@ class SyncService:
                     self._sync.add_encrypted_object(
                         session, user_id=user_id, event_id=event.event_id,
                         crypto_version=item.object.crypto_version, aad_version=item.object.aad_version,
-                        nonce=decode_canonical_base64url(item.object.nonce, expected_length=24),
-                        ciphertext=decode_canonical_base64url(item.object.ciphertext, minimum_length=16),
+                        nonce=nonce, ciphertext=ciphertext,
                     )
                     session.flush()
                     results.append(SyncPushResult(event.event_id, row.server_sequence, False))
@@ -1909,6 +1915,29 @@ class AdminService:
             limits.max_cloud_projects = max_cloud_projects
             return limits
 
+    def update_storage_quota(self, session: Session, value: int) -> None:
+        with self._authorized(session, 2):
+            limits = self._limits.get(session, lock=True)
+            if limits is None:
+                raise AdminOperationError('limits_unavailable', 'Limits are unavailable.', 503)
+            limits.storage_quota_bytes = value
+
+    def update_storage_override(self, session: Session, user_id: object, value: int | None) -> AdminUserStorageResponse:
+        with self._authorized(session, 2) as actor:
+            user = locked_target(session, actor, user_id, limit_only=True)
+            if self._limits.get(session, lock=True) is None:
+                raise AdminOperationError('limits_unavailable', 'Limits are unavailable.', 503)
+            row = self._overrides.get(session, user.id)
+            if row is not None:
+                if value is None and row.max_cloud_projects_override is None:
+                    self._overrides.clear(session, user.id)
+                else:
+                    row.storage_quota_bytes_override = value
+            elif value is not None:
+                session.add(UserLimitOverrides(user_id=user.id, storage_quota_bytes_override=value))
+            session.flush()
+            return account_storage(session, [user.id])[user.id]
+
     def update_override(self, session: Session, user_id: object, value: int | None) -> tuple[int | None, int]:
         try:
             with self._authorized(session, 2) as actor:
@@ -1916,10 +1945,13 @@ class AdminService:
                 limits = self._limits.get(session, lock=True)
                 if limits is None:
                     raise AdminOperationError('limits_unavailable', 'Limits are unavailable.', 503)
-                if value is None:
-                    self._overrides.clear(session, user.id)
-                    return None, limits.max_cloud_projects
                 row = self._overrides.get(session, user.id)
+                if value is None:
+                    if row is not None and row.storage_quota_bytes_override is not None:
+                        row.max_cloud_projects_override = None
+                    else:
+                        self._overrides.clear(session, user.id)
+                    return None, limits.max_cloud_projects
                 if row is None:
                     session.add(UserLimitOverrides(user_id=user.id, max_cloud_projects_override=value))
                 else:

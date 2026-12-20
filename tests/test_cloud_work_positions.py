@@ -142,9 +142,11 @@ def test_work_positions_upgrade_roundtrip_constraints_and_cascade(cloud_client):
     headers, _, push = _workspace(client, login(client).json()['access_token'])
     config = Config(str(ROOT / 'alembic.ini'))
     previous = 'game_auto_freeze_events'
+    # The current writer requires quota columns. Seed the encrypted events
+    # before downgrading, then verify them on both sides of the migration.
+    document, mindmap = push('document'), push('map')
     command.downgrade(config, previous)
     assert not inspect(engine).has_table('work_positions')
-    document, mindmap = push('document'), push('map')
     history = text('SELECT * FROM sync_events JOIN encrypted_objects USING(user_id,event_id) ORDER BY server_sequence')
     with engine.connect() as db:
         before = db.execute(history).all()
@@ -172,7 +174,7 @@ def test_work_positions_upgrade_roundtrip_constraints_and_cascade(cloud_client):
         command.downgrade(config, previous)
     assert client.get(PATH + document, headers=headers).json() == _envelope()
     with engine.begin() as db:
-        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'work_positions'
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'storage_quota'
         assert db.execute(history).all() == before
         db.execute(text('DELETE FROM sync_events WHERE event_id=:event'), {'event': document})
         assert str(db.scalar(text('SELECT event_id FROM work_positions'))) == mindmap

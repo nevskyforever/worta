@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from .blob_store import BlobAlreadyExists, BlobMissing, BlobStoreError, FileSystemBlobStore
 from .repositories import CloudProjectRepository, EncryptedBlobRepository
+from .storage import StorageBudget
 
 
 PROJECT_COVER_KIND = 'project_cover'
@@ -56,6 +57,7 @@ class EncryptedBlobService:
         try:
             session.commit()
             with session.begin():
+                storage = StorageBudget(session, user_id)
                 session.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': _lock_key(user_id, metadata.blob_id)})
                 existing = self._blobs.get(session, user_id, metadata.blob_id)
                 if existing is not None:
@@ -70,6 +72,7 @@ class EncryptedBlobService:
                     return True
                 if self._projects.get(session, user_id, metadata.project_id) is None:
                     raise EncryptedBlobError('cloud_project_not_enabled', 409)
+                storage.charge(len(metadata.nonce) + len(ciphertext))
                 try:
                     self._store.create(user_id, metadata.blob_id, ciphertext)
                     created = True

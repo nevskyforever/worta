@@ -123,14 +123,16 @@ def test_c6_upgrade_downgrade_and_existing_reserved_name_user_are_non_retroactiv
             'c5_limits_framework'):
         command.upgrade(config, revision)
     user_id = create_historical_user(migrated_database, username='Admin', email='admin@example.test')
-    # C5 predates admin_mode. Seed the historical columns, then exercise the
-    # current login service only after the complete upgrade.
+    # C5 predates admin_mode and storage_quota_bytes_override. Seed the
+    # historical columns, then exercise login only after the complete upgrade.
     now = utc_now()
     session_id = uuid.uuid4()
     with Session(migrated_database) as session:
         session.execute(text('INSERT INTO auth_sessions (id, user_id, expires_at) '
                              'VALUES (:id, :user, :expires)'),
                         {'id': session_id, 'user': user_id, 'expires': now + timedelta(days=1)})
+        session.execute(text('INSERT INTO user_limit_overrides (user_id, max_cloud_projects_override) '
+                             'VALUES (:user, 9)'), {'user': user_id})
         session.add_all([
             AuthRefreshToken(
                 session_id=session_id, token_hash='c' * 64, expires_at=now + timedelta(hours=1),
@@ -143,7 +145,6 @@ def test_c6_upgrade_downgrade_and_existing_reserved_name_user_are_non_retroactiv
                 id=uuid.uuid4(), user_id=user_id, token_hash='b' * 64,
                 expires_at=now + timedelta(hours=1),
             ),
-            UserLimitOverrides(user_id=user_id, max_cloud_projects_override=9),
         ])
         session.commit()
     with migrated_database.begin() as connection:

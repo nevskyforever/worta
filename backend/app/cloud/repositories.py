@@ -8,6 +8,7 @@ from .models import (AuthRefreshToken, AuthSession, CloudProject, EncryptedBlob,
                      RegistrationSettings, ReservedUsername, User,
                      UserLimitOverrides, SyncDevice, SyncEvent, SyncUserState)
 from .schemas import MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, SYNC_MAX_WIRE_INTEGER
+from .storage import storage_warning_users
 
 
 def normalize_username(value: str) -> str:
@@ -47,8 +48,11 @@ class UserRepository:
 
     def list_admin(self, session: Session, *, limit: int, offset: int,
                    status: str | None = None, role: str | None = None,
-                   search: str | None = None, descending: bool = False) -> tuple[list[User], int]:
+                   search: str | None = None, descending: bool = False,
+                   storage_warning: bool = False) -> tuple[list[User], int]:
         statement = select(User)
+        if storage_warning:
+            statement = statement.where(User.id.in_(storage_warning_users()))
         if status is not None:
             statement = statement.where(User.status == status)
         if role is not None:

@@ -239,6 +239,26 @@ class AccountLimitsResponse(BaseModel):
     max_cloud_projects: int
 
 
+class AccountStorageResponse(BaseModel):
+    used_bytes: int
+    quota_bytes: int
+    free_bytes: int
+
+
+class AdminUserStorageResponse(AccountStorageResponse):
+    override_bytes: int | None
+
+
+class AdminStorageQuota(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    quota_bytes: int = Field(strict=True, ge=0, le=SYNC_MAX_WIRE_INTEGER)
+
+
+class AdminUserStorageQuota(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    quota_bytes: int | None = Field(strict=True, ge=0, le=SYNC_MAX_WIRE_INTEGER)
+
+
 class CloudProjectsResponse(BaseModel):
     cloud_project_ids: list[str]
     cloud_project_count: int
@@ -763,6 +783,7 @@ class AdminUserResponse(BaseModel):
     created_at: datetime
     max_cloud_projects_override: int | None
     effective_max_cloud_projects: int
+    storage: AdminUserStorageResponse
 
 
 class AdminUsersResponse(BaseModel):

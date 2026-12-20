@@ -17,7 +17,7 @@ from .email import EmailDeliveryError, EmailSender, OutgoingEmail
 from .invitations import InvitationError, PrivateInvitationService
 from .legal_documents import (DEFAULT_LEGAL_DOCUMENT_REGISTRY, DocumentConfirmation,
                               LegalAcceptanceService, LegalDocumentError)
-from .schemas import (AccountLimitsResponse, AccountResponse, AuthenticatedLegalAcceptRequest,
+from .schemas import (AccountLimitsResponse, AccountResponse, AccountStorageResponse, AuthenticatedLegalAcceptRequest,
                       CurrentUserCryptoResponse, InitialCryptoProvisioningRequest,
                       InvitationAcceptRequest, InvitationDocumentsRequest,
                       InvitationDocumentsResponse, InvitationUsernameRequest,
@@ -37,6 +37,7 @@ from .services import (AccountBlockedError, AccountEmailService, AuthenticationE
                        LimitsService, LimitsUnavailableError, RegistrationService,
                        RegistrationUnavailableError)
 from .tokens import TokenService
+from .storage import account_storage
 
 
 router = APIRouter(prefix='/api/v1', tags=['cloud authentication'])
@@ -535,6 +536,14 @@ def account_limits(current: AuthenticatedUser = Depends(get_current_accepted_use
             'code': 'limits_unavailable', 'message': 'Limits are temporarily unavailable.',
         }) from None
     return AccountLimitsResponse(max_cloud_projects=limits.max_cloud_projects)
+
+
+@router.get('/account/storage', response_model=AccountStorageResponse)
+def storage(current: AuthenticatedUser = Depends(get_current_accepted_user),
+            session: Session = Depends(get_cloud_session)) -> AccountStorageResponse:
+    usage = account_storage(session, [current.user.id])[current.user.id]
+    return AccountStorageResponse(used_bytes=usage.used_bytes, quota_bytes=usage.quota_bytes,
+                                  free_bytes=usage.free_bytes)
 
 
 @router.post('/account/email/verification/request', status_code=status.HTTP_202_ACCEPTED)

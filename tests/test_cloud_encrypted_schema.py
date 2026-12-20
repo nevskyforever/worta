@@ -361,7 +361,7 @@ def test_merge_both_sync_histories(migrated_database, previous):
     command.upgrade(config, 'head')
     command.upgrade(config, 'head')
     with migrated_database.connect() as db:
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'work_positions'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'storage_quota'
         assert db.scalar(text('SELECT server_sequence FROM sync_events WHERE event_id=:event'), {'event': EVENT_ID}) == 1
         assert db.scalar(text("SELECT to_regclass('public.ix_sync_events_project_type')")) is not None
         columns = {col['name'] for col in inspect(db).get_columns('sync_devices')}

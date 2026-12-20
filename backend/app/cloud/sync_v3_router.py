@@ -30,6 +30,7 @@ from .schemas import (CompressionReaderCapability, CompressionWriterRequest,Proj
     GameReaderCapabilities, ProgressReaderCapabilities, WebGameWriteGate, WebDocumentWriteGate, WebProgressWriteGate, MapReaderCapabilities, ContentNoteReaderCapabilities, ContentNoteCapabilityGate, V3ReaderReadyRequest, V3CutoverRequest, V3CutoverResponse, V3SyncPullEvent,
                       encode_canonical_base64url, AccountEncryptedPushRequest, AccountSyncPullEvent)
 from .services import SyncProtocolError, SyncService
+from .storage import StorageBudget
 from .models import AuthSession, CloudProject, SyncEvent, SyncUserState, User, WorkPosition
 from .tokens import utc_now
 from .sync_router import _error, _inline_json_schema, _read_encrypted_push_body
@@ -282,9 +283,18 @@ def write_work_position(event_id: UUID, body: ObjectEnvelopeDto, response: Respo
     if body.crypto_version != 2 or body.aad_version != 2 or len(ciphertext) != 2064:
         raise HTTPException(422, detail={'code': 'invalid_work_position_envelope'})
     user_id = current.user.id
+    storage = StorageBudget(session, user_id)
+    if session.scalar(_position_source(user_id, event_id).with_for_update(read=True, of=CloudProject)) is None:
+        raise HTTPException(404, detail={'code': 'work_position_event_not_found'})
+    existing = _work_position(session, user_id, event_id)
+    if existing is not None:
+        session.commit()
+        return existing
+    nonce = decode_canonical_base64url(body.nonce)
+    storage.charge(len(nonce) + len(ciphertext))
     source = _position_source(user_id, event_id).add_columns(
-        literal(decode_canonical_base64url(body.nonce)), literal(ciphertext),
-    ).with_for_update(read=True)
+        literal(nonce), literal(ciphertext),
+    )
     # Keep the first write immutable. A separate SELECT sees the winning row
     # even when another device committed while our INSERT waited for it.
     session.execute(insert(WorkPosition).from_select(
