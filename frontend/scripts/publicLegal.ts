@@ -75,15 +75,13 @@ function article({ type, title, content, revision }: Document): string {
 }
 
 // Public, readable before sign-in, even without cookies, JavaScript or the API.
-export function publicLegalHtml(approval?: string, ownerAddress?: string, preview = false): string {
+export function publicLegalHtml(approval?: string): string {
   const { name, items } = selectedDocuments(approval)
   const links = items.map(({ type, title }) => `<a href="#${anchors[type]}">${escapeText(title)}</a>`)
   let owner = ''
-  if (name === 'stable' && !preview) {
-    const address = ownerAddress?.trim()
-    if (!address) throw new Error('WORTA_OWNER_PUBLIC_ADDRESS is required for the stable Web release.')
-    links.push('<a href="#owner">Почтовый адрес оператора</a>')
-    owner = `<address id="owner"><strong>Почтовый адрес оператора</strong><br>${escapeText(address)}</address>`
+  if (name === 'stable') {
+    links.push('<a href="#owner">Связь с оператором</a>')
+    owner = '<address id="owner"><strong>Связь с оператором</strong><br><a href="mailto:contact@worta.ru">contact@worta.ru</a></address>'
   }
   if (approval === undefined) {
     links.push('<a href="/api/v1/legal/documents/public">Проверить действующие документы на сервере</a>')
@@ -94,13 +92,12 @@ export function publicLegalHtml(approval?: string, ownerAddress?: string, previe
 }
 
 export function publicLegalPage(command: 'build' | 'serve', env: NodeJS.ProcessEnv): Plugin | false {
-  // Desktop opens the public site in a browser. Never package the release
-  // address with the native application, even if the build inherits Web config.
+  // Desktop opens the public site in a browser.
   if (env.TAURI_ENV_PLATFORM || env.VITE_DESKTOP_CLOUD !== undefined || env.WORTA_DESKTOP_STAGING === '1') {
     return false
   }
   const approval = env.WORTA_LEGAL_SET_SHA256
-  const page = command === 'build' ? publicLegalHtml(approval, env.WORTA_OWNER_PUBLIC_ADDRESS) : undefined
+  const page = command === 'build' ? publicLegalHtml(approval) : undefined
   return {
     name: 'worta-public-legal',
     generateBundle() {
@@ -112,7 +109,7 @@ export function publicLegalPage(command: 'build' | 'serve', env: NodeJS.ProcessE
         if (path !== '/' + output && path !== '/legal/' && path !== '/legal') return next()
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
         response.setHeader('Cache-Control', 'no-store')
-        response.end(publicLegalHtml(approval, undefined, true))
+        response.end(publicLegalHtml(approval))
       })
     },
   }

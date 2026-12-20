@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { JSDOM } from 'jsdom'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { publicLegalHtml, publicLegalPage } from './publicLegal'
 
 // Shared release pins are verified independently in test_cloud_legal_acceptance.py.
@@ -17,7 +17,7 @@ it.each([
   { approval: review, files: ['privacy', 'agreement', 'consent', 'beta'] },
   { approval: stable, files: ['privacy.stable', 'agreement.stable'] },
 ])('publishes the matching documents without scripts, forms or third-party assets for $files', ({ approval, files }) => {
-  const page = new JSDOM(publicLegalHtml(approval, address)).window.document
+  const page = new JSDOM(publicLegalHtml(approval)).window.document
   expect(page.querySelectorAll('script,form,iframe,img,link,object').length).toBe(0)
   expect(page.querySelector('meta[name=referrer]')?.getAttribute('content')).toBe('no-referrer')
   for (const link of page.querySelectorAll('a')) {
@@ -35,7 +35,7 @@ it.each([
   }
   if (approval === stable) {
     expect(page.querySelector('nav a[href="#owner"]')).not.toBeNull()
-    expect(page.querySelector('address#owner')?.textContent).toContain(address)
+    expect(page.querySelector('address#owner a')?.getAttribute('href')).toBe('mailto:contact@worta.ru')
     expect(page.querySelector('#privacy time')?.textContent).toContain('2026-12-20.7')
     expect(page.querySelector('#agreement time')?.textContent).toContain('2026-12-20.7')
     expect(page.body.textContent).not.toMatch(/закрыт[оа-я]* тестирован|регистрация закрыта/i)
@@ -45,14 +45,17 @@ it.each([
   }
 })
 
-it('requires a separate postal address only for a stable Web release', () => {
+it('uses only the public email even if a legacy address is configured', () => {
   const env = { WORTA_LEGAL_SET_SHA256: stable }
-  for (const invalid of [undefined, '', '  \n']) {
-    expect(() => publicLegalPage('build', { ...env, WORTA_OWNER_PUBLIC_ADDRESS: invalid }))
-      .toThrow('WORTA_OWNER_PUBLIC_ADDRESS')
+  expect(publicLegalPage('build', env)).toBeTruthy()
+  const plugin = publicLegalPage('build', { ...env, WORTA_OWNER_PUBLIC_ADDRESS: address })
+  const emitFile = vi.fn()
+  if (plugin && typeof plugin.generateBundle === 'function') {
+    Reflect.apply(plugin.generateBundle, { emitFile }, [])
   }
+  expect(emitFile).toHaveBeenCalledOnce()
+  expect(emitFile.mock.calls[0][0].source).toBe(publicLegalHtml(stable))
   expect(publicLegalPage('serve', env)).toBeTruthy()
-  expect(publicLegalHtml(stable, address, true)).not.toContain('Город тестов')
   for (const desktop of [{ TAURI_ENV_PLATFORM: 'windows' }, { VITE_DESKTOP_CLOUD: '1' }, { VITE_DESKTOP_CLOUD: '0' }]) {
     expect(publicLegalPage('build', { ...env, ...desktop, WORTA_OWNER_PUBLIC_ADDRESS: address })).toBe(false)
   }
