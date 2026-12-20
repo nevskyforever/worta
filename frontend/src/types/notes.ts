@@ -74,6 +74,8 @@ export interface NoteOrderResponse {
 
 export interface MindMapResponse {
   expected_heads?: JsonObject
+  /** Confirmed Web versions of the maps that make up this view. */
+  positionEvents?: Array<{ stage_id: string | null; eventId: string }>
   project_id: string
   stage_id: string | null
   name: string

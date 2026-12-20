@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { describe, expect, it } from 'vitest'
 
+import { isMapViewport } from '@/search/mapViewport'
 import { parseMindMapData, parseMindMapEvents, safeCloudMapDisplay } from './mindMapBridge'
 
 describe('Mind Elixir bridge adapter', () => {
@@ -27,6 +28,23 @@ describe('Mind Elixir bridge adapter', () => {
       { type: 'ready' },
       { type: 'save', payload: '{"nodeData":{}}' },
     ])
+  })
+
+  it('accepts only bounded positions and keeps the map save if the position is invalid', () => {
+    const viewport = { x: 1e8, y: -1e8, scale: 1.4, nodeId: 'я'.repeat(256), branchId: null }
+    expect(isMapViewport(viewport)).toBe(true)
+    expect(isMapViewport({ ...viewport, scale: 0.2, nodeId: null, branchId: '🌍'.repeat(128) })).toBe(true)
+    expect(isMapViewport({ x: 0, y: 0, scale: 1, nodeId: null })).toBe(false)
+    for (const change of [
+      { x: 1e8 + 1 }, { y: -1e8 - 1 }, { x: NaN }, { y: Infinity }, { x: '1' },
+      { scale: 0.19 }, { scale: 1.41 }, { scale: NaN }, { scale: '1' }, { extra: 'unexpected' },
+      { nodeId: 'я'.repeat(257) }, { branchId: '🌍'.repeat(129) }, { nodeId: '' },
+      { nodeId: '\u0000' }, { branchId: '\uD800' }, { nodeId: 1 }, { branchId: {} },
+    ]) expect(isMapViewport({ ...viewport, ...change })).toBe(false)
+    const save = { type: 'save', payload: '{"nodeData":{}}' }
+    expect(parseMindMapEvents(JSON.stringify([
+      { ...save, viewport }, { ...save, viewport: { ...viewport, scale: 0 } },
+    ]))).toEqual([{ ...save, viewport }, save])
   })
 })
 

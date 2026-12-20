@@ -11,7 +11,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
-from sqlalchemy import select, text
+from sqlalchemy import literal, select, text
+from sqlalchemy.dialects.postgresql import insert
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user
 from .repositories import CloudProjectRepository, SyncRepository
@@ -24,7 +25,7 @@ from .schemas import (CompressionReaderCapability, CompressionWriterRequest,Proj
     GameReaderCapabilities, ProgressReaderCapabilities, WebGameWriteGate, WebDocumentWriteGate, WebProgressWriteGate, MapReaderCapabilities, ContentNoteReaderCapabilities, ContentNoteCapabilityGate, V3ReaderReadyRequest, V3CutoverRequest, V3CutoverResponse, V3SyncPullEvent,
                       encode_canonical_base64url, AccountEncryptedPushRequest, AccountSyncPullEvent)
 from .services import SyncProtocolError, SyncService
-from .models import AuthSession, SyncUserState, User
+from .models import AuthSession, CloudProject, SyncEvent, SyncUserState, User, WorkPosition
 from .tokens import utc_now
 from .sync_router import _error, _inline_json_schema, _read_encrypted_push_body
 
@@ -233,6 +234,57 @@ def write_preferences(body: WebPreferences, current: AuthenticatedUser = Depends
     saved = session.scalar(text(statement), params)
     if saved is None:
         raise HTTPException(409, detail={'code': 'preferences_changed'})
+    session.commit()
+    return saved
+
+
+def _position_source(user_id: UUID, event_id: UUID):
+    return select(SyncEvent.user_id, SyncEvent.event_id).join(
+        CloudProject, (CloudProject.user_id == SyncEvent.user_id) & (CloudProject.project_id == SyncEvent.project_id),
+    ).where(
+        SyncEvent.user_id == user_id, SyncEvent.event_id == event_id,
+        SyncEvent.entity_type.in_(('document', 'map')), CloudProject.bootstrap_state == 'active',
+    )
+
+
+def _work_position(session: Session, user_id: UUID, event_id: UUID) -> ObjectEnvelopeDto | None:
+    row = session.execute(_position_source(user_id, event_id).join(WorkPosition).add_columns(
+        WorkPosition.nonce, WorkPosition.ciphertext,
+    )).one_or_none()
+    if row is None:
+        return None
+    return ObjectEnvelopeDto(crypto_version=2, aad_version=2, nonce=encode_canonical_base64url(row.nonce),
+                             ciphertext=encode_canonical_base64url(row.ciphertext))
+
+
+@router.get('/work-positions/{event_id}', response_model=ObjectEnvelopeDto | None)
+def read_work_position(event_id: UUID, response: Response,
+                       current: AuthenticatedUser = Depends(get_current_accepted_user),
+                       session: Session = Depends(get_cloud_session)) -> ObjectEnvelopeDto | None:
+    response.headers['Cache-Control'] = 'no-store'
+    return _work_position(session, current.user.id, event_id)
+
+
+@router.put('/work-positions/{event_id}', response_model=ObjectEnvelopeDto)
+def write_work_position(event_id: UUID, body: ObjectEnvelopeDto, response: Response,
+                        current: AuthenticatedUser = Depends(get_current_accepted_user),
+                        session: Session = Depends(get_cloud_session)) -> ObjectEnvelopeDto:
+    response.headers['Cache-Control'] = 'no-store'
+    ciphertext = decode_canonical_base64url(body.ciphertext)
+    if body.crypto_version != 2 or body.aad_version != 2 or len(ciphertext) != 2064:
+        raise HTTPException(422, detail={'code': 'invalid_work_position_envelope'})
+    user_id = current.user.id
+    source = _position_source(user_id, event_id).add_columns(
+        literal(decode_canonical_base64url(body.nonce)), literal(ciphertext),
+    ).with_for_update(read=True)
+    # Keep the first write immutable. A separate SELECT sees the winning row
+    # even when another device committed while our INSERT waited for it.
+    session.execute(insert(WorkPosition).from_select(
+        ['user_id', 'event_id', 'nonce', 'ciphertext'], source,
+    ).on_conflict_do_nothing())
+    saved = _work_position(session, user_id, event_id)
+    if saved is None:
+        raise HTTPException(404, detail={'code': 'work_position_event_not_found'})
     session.commit()
     return saved
 

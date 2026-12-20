@@ -1,4 +1,5 @@
 import { desktopNotifications } from '@/cloud/desktopNotifications'
+import type { WorkPositions } from '@/cloud/workPositions'
 import { useNotificationsStore } from '@/stores/notifications'
 import { phaseCode, phaseJournal, startCycle, reportStage, syncActivity } from '@/cloud/syncActivity'
 import type { CoverAuthorityStatus } from '@/cloud/projectMetadataMigrationRuntime'
@@ -105,6 +106,8 @@ export interface CloudSessionRuntime {
   reconcileCryptoProvisioning(pending: PendingAccountCryptoProvisioning): Promise<CurrentUserCryptoRecord | null>
   unlock(passphrase: string, trust?: 'save' | 'restore'): Promise<NoteSyncRuntimeUnlockResult>
   syncPreferences?(signal: AbortSignal, choice?: 'local' | 'server'): Promise<boolean>
+  loadWorkPosition?: WorkPositions['load']
+  syncWorkPositions?(ready: ReadonlySet<string>, signal: AbortSignal): Promise<void>
   projectCapacity?(): Promise<{ used: number; limit: number }>
   reconcileProjects(): Promise<CloudRegistryReconciliation>
   preflightLocalProject(projectId: string): Promise<Array<{ note_id: string, code: string }>>
@@ -723,6 +726,11 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
         if (fullNotePage && checkNotes && result.transport_version === 3)
           result = { ...result, hasRemainingWork: true, cycle: { ...result.cycle, hasRemainingWork: true } }
+        // Optional view state is independent of the content transaction and ACK.
+        if (result.transport_version === 3 && !result.errors.length && !result.hasRemainingWork
+          && current(epoch) && unlocked && readyNoteProjects.size && runtime.syncWorkPositions) {
+          await runtime.syncWorkPositions(readyNoteProjects, AbortSignal.timeout(6000)).catch(() => undefined)
+        }
         applyCycle(result, epoch, requiredRecovery === recoveryGeneration)
         if (current(epoch) && recoveryToken === recoveryGeneration) {
           if (result.blocked.length === 0 && result.errors.length > 0
@@ -1053,6 +1061,13 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   async function decideCatalog(decision:CatalogDecision):Promise<void>{await diagnostics.run('projects','conflict_resolution',async correlation=>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.decideCatalog)throw new Error('catalog_runtime_unavailable');await runtime.decideCatalog(decision);if(!current(epoch))return;await retry(correlation);if(!current(epoch))return;await inspectCatalog();announceDataChange('projects')})}
 
   const progressAuthority=ref<Record<string,ProgressAuthorityView>>({})
+  const canLoadWorkPosition = (projectId: string) => unlocked && readyNoteProjects.has(projectId)
+  const loadWorkPosition: WorkPositions['load'] = async (id, signal) => {
+    const epoch = lifecycleEpoch
+    if (!unlocked || !runtime?.loadWorkPosition) return null
+    const position = await runtime.loadWorkPosition(id, signal)
+    return current(epoch) && unlocked ? position : null
+  }
   async function notificationHistory(signal: AbortSignal, mark: string[]) {
     const runtime = requireRuntime()
     const epoch = lifecycleEpoch
@@ -1618,7 +1633,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     catalogAuthority,inspectCatalog,beginCatalog,decideCatalog,
     coverAuthority,inspectCover,beginCover,coverPreview,syncSavedCover,
     metadataTransportMode, metadataAuthority, structuralAuthority, inspectStructure, beginStructure, decideStructure,
-    projectBootstrapEnabled, projectCapacity, registryRequests, preferenceState, syncPreferences,
+    projectBootstrapEnabled, projectCapacity, registryRequests, preferenceState, syncPreferences, loadWorkPosition, canLoadWorkPosition,
     rememberedLogin, initialize, login, prepareProvisioning, submitProvisioning, reconcileProvisioning,
     cancelProvisioning, unlock, refreshProjects, prepareProjectConnection,
     bootstrapProject, importProject, resumeProject, pauseProject,

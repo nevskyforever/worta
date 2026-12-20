@@ -112,6 +112,8 @@ export function createSearchIndex(entries: SearchEntry[]) {
           if (field === 'body' && row.target.kind === 'document') {
             hit.target = { ...row.target, matchedText: hit.snippet[1], matchedOffset: offset }
             hit.occurrence = { number, total: count }
+          } else if (field === 'body' && row.target.kind === 'note') {
+            hit.target = { ...row.target, matchedText: hit.snippet[1] }
           }
         }
         hits.push(hit)

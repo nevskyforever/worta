@@ -575,6 +575,19 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('shares positions only after completing the exchange and keeps content available on older servers', async () => {
+    const { instance, store } = await noteSetup()
+    instance.syncWorkPositions = vi.fn().mockRejectedValue(new Error('unavailable'))
+    vi.mocked(instance.retry).mockResolvedValue(noteCycle)
+    expect(store.canLoadWorkPosition(PROJECT)).toBe(true)
+    expect(store.canLoadWorkPosition('not-connected')).toBe(false)
+    await store.retry()
+    expect(instance.syncWorkPositions).toHaveBeenCalledExactlyOnceWith(new Set([PROJECT]), expect.any(AbortSignal))
+    expect(store.status).toBe('completed')
+    await store.dispose()
+    expect(store.canLoadWorkPosition(PROJECT)).toBe(false)
+  })
+
   it('sends dependent decisions after verified echoes without any note conflict', async () => {
     const { instance, store } = await noteSetup()
     const queued = { ...noteCycle, cycle: {...noteCycle.cycle, queuedResolutions: 1}, hasRemainingWork: true }

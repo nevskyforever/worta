@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { shallowRef } from 'vue'
 import { searchResourceKey } from '@/search/navigation'
+import { workPositionsKey, type WorkPositions } from '@/cloud/workPositions'
+import { localPosition } from '@/cloud/desktopWorkPositions'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { documentsApi } from '@/api/documents'
@@ -81,16 +83,17 @@ type CustomEditorExpose = {
 }
 
 function mountEditor(project = projectFixture(), document = documentFixture, stageId?: string,
-  match?: { matchedText: string; matchedOffset: number }) {
+  match?: { matchedText: string; matchedOffset: number }, positions?: WorkPositions) {
   vi.mocked(projectsApi.get).mockResolvedValue(project)
   vi.mocked(documentsApi.get).mockResolvedValue(document)
   vi.mocked(documentsApi.save).mockResolvedValue(document)
   vi.mocked(documentsApi.writeDocxContent).mockResolvedValue(document)
   return mount(DocumentEditorView, {
     props: { scope: { projectId: 'project-id', ...(stageId ? { stageId } : {}) }, title: 'Текст' },
-    global: { plugins: [createPinia()], provide: match ? {
-      [searchResourceKey]: { focus: shallowRef({ projectId: 'project-id', stageId, kind: 'document', ...match }) },
-    } : {} },
+    global: { plugins: [createPinia()], provide: {
+      ...(positions && { [workPositionsKey]: positions }),
+      ...(match && { [searchResourceKey]: { focus: shallowRef({ projectId: 'project-id', stageId, kind: 'document', ...match }) } }),
+    } },
   })
 }
 
@@ -292,6 +295,47 @@ describe('DocumentEditorView custom editor integration', () => {
     expect(api.getScrollContainer()?.scrollTop).toBe(37)
     expect(wrapper.getComponent(NFDocumentEditor).props('zoom')).toBe(100)
     expect(wrapper.getComponent(NFDocumentEditor).props('typewriterMode')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('resumes a newly synchronized draft once and remembers a later local navigation on that version', async () => {
+    const key = 'nfprogress:document-position:project-id:project'
+    localStorage.setItem(key, JSON.stringify({ selection: 2, scrollTop: 86, zoom: 150, versionId: 'old' }))
+    const load = vi.fn().mockResolvedValue({ kind: 'document', selection: 9 })
+    const open = () => mountEditor(projectFixture(), { ...documentFixture, expected_heads: { tips: ['new'] } },
+      undefined, undefined, { load })
+    const first = open()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(100)
+    const instance = first.getComponent(NFDocumentEditor).vm
+    expect(instance.getSelection()).toBe(9)
+    expect(instance.getScrollContainer()?.scrollTop).toBe(0)
+    expect(first.getComponent(NFDocumentEditor).props('zoom')).toBe(150)
+    await instance.setSelection(6)
+    first.unmount()
+    const reopened = open()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(reopened.getComponent(NFDocumentEditor).vm.getSelection()).toBe(6)
+    expect(load).toHaveBeenCalledExactlyOnceWith('new', expect.any(AbortSignal))
+    reopened.unmount()
+  })
+
+  it('pairs an autosave with the cursor of that snapshot before the receipt arrives', async () => {
+    const wrapper = mountEditor()
+    await flushPromises()
+    const api = wrapper.getComponent(NFDocumentEditor).vm
+    let finish!: (value: ProjectDocument) => void
+    vi.mocked(documentsApi.save).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    api.setContent('<p>Глава первая</p>', true)
+    await api.setSelection(7)
+    await vi.advanceTimersByTimeAsync(700)
+    const snapshot = vi.mocked(documentsApi.save).mock.calls[0]![1]
+    await api.setSelection(3)
+    finish({ ...documentFixture, revision: 1, content: snapshot })
+    await flushPromises()
+    const slot = { project_id: 'project-id', stage_id: null, kind: 'document' as const }
+    expect(await localPosition(slot, snapshot)).toEqual({ kind: 'document', selection: 7 })
     wrapper.unmount()
   })
 

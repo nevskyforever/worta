@@ -175,6 +175,7 @@ backend_checks() {
     tests/test_web_replay_ordered_content.py \
     tests/test_web_replay_native_content_conflict.py \
     tests/test_cloud_encrypted_schema.py \
+    tests/test_cloud_work_positions.py \
     tests/test_cloud_encrypted_sync.py \
     tests/test_cloud_encrypted_sync_v2.py \
     tests/test_cloud_encrypted_blobs.py \

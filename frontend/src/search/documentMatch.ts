@@ -15,6 +15,15 @@ export function documentMatch(doc: Node, phrase: string, matchedOffset?: number)
     previousEnd = pos + node.nodeSize
   })
 
+  const range = textMatchRange(source, phrase, matchedOffset)
+  if (!range) return null
+  const { start, end } = range
+  const first = spans.find(span => start < span.end)
+  const last = spans.find(span => end <= span.end)
+  return first && last ? { from: start + first.delta, to: end + last.delta } : null
+}
+
+export function textMatchRange(source: string, phrase: string, matchedOffset?: number) {
   const collapsed = source.replace(/\s+/gu, ' ')
   const normalized = collapsed.trim()
   const index = matchedOffset === undefined ? normalized.indexOf(phrase) : matchedOffset
@@ -29,7 +38,5 @@ export function documentMatch(doc: Node, phrase: string, matchedOffset?: number)
     if (gap.index < start) start += extra
     end += extra
   }
-  const first = spans.find(span => start < span.end)
-  const last = spans.find(span => end <= span.end)
-  return first && last ? { from: start + first.delta, to: end + last.delta } : null
+  return { start, end }
 }

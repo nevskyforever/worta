@@ -1,6 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import { desktopSession, desktopTrust, forgetDesktopKey } from '@/auth/desktopSession'
 import { syncDesktopPreferences, PreferenceConflict, type PreferenceChoice } from './desktopPreferences'
+import type { PreferenceContext } from './sharedPreferences'
+import { exchangePosition } from './workPositionTransport'
+import { syncDesktopPositions } from './desktopWorkPositions'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import {ProgressSyncRuntime,type ProgressAuthorityView,type ProgressDecision} from './progressSyncRuntime'
 import {GameSyncRuntime,type GameAuthorityView,type GameDecision,type GameCompensation} from './gameSyncRuntime'
@@ -207,7 +210,7 @@ export class NoteSyncRuntime {
     return this.runFor(context, identity, options)
   }
 
-  async syncPreferences(signal: AbortSignal, choice?: PreferenceChoice) {
+  private async preferenceContext(signal: AbortSignal): Promise<PreferenceContext & { accountId: string }> {
     this.assertNotDisposed()
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
@@ -218,15 +221,28 @@ export class NoteSyncRuntime {
       this.assertLease(context, identity, lease)
     }
     check()
-    return syncDesktopPreferences({
-      signal, lease, check, scope: {canonicalUserId: context.userId},
+    return {
+      accountId: identity.local_account_id, signal, lease, check, scope: { canonicalUserId: context.userId },
       changed: () => new PreferenceConflict(),
       request: async send => {
         const response = await this.auth.authorized(token => { check(); return send(token) })
         check()
         return response.value
       },
-    }, choice)
+    }
+  }
+
+  async syncPreferences(signal: AbortSignal, choice?: PreferenceChoice) {
+    return syncDesktopPreferences(await this.preferenceContext(signal), choice)
+  }
+
+  async syncWorkPositions(ready: ReadonlySet<string>, signal: AbortSignal) {
+    const context = await this.preferenceContext(signal)
+    await syncDesktopPositions(context.accountId, context, ready)
+  }
+
+  async loadWorkPosition(eventId: string, signal: AbortSignal) {
+    return exchangePosition(await this.preferenceContext(signal), eventId)
   }
 
   async projectCapacity() {

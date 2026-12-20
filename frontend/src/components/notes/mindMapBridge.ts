@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from '@/types/notes'
+import { isMapViewport, type MapViewport } from '@/search/mapViewport'
 
 /** Display copy only. Authenticated source/proofs retain the original map.
  * The bundled renderer uses HTML for link labels and allows external resources.
@@ -18,6 +19,7 @@ export function safeCloudMapDisplay(data: JsonObject): JsonObject {
 
 export interface MindMapInitialization {
   data: JsonObject | null
+  trackViewport: boolean
   editorLabel: string
   emptyStageMapText: string
   floatingNodeName: string
@@ -42,6 +44,8 @@ export interface MindMapBridgeApi {
   getDataString(finishEditing?: boolean): string | null
   addFloatingItem(kind: 'node' | 'note'): JsonValue
   focusNode(nodeId: string): boolean
+  getViewport(): MapViewport | null
+  restoreViewport(viewport: MapViewport): void
   updateNodeNote(nodeId: string, text: string): boolean
   removeNodeNote(nodeId: string): boolean
   saveNow(): void
@@ -51,7 +55,7 @@ export interface MindMapBridgeApi {
 
 export type MindMapBridgeEvent =
   | { type: 'ready' | 'changed' }
-  | { type: 'save'; payload: string }
+  | { type: 'save'; payload: string; viewport?: MapViewport }
   | { type: 'error' | 'status' | 'exportError'; details?: string; message?: string }
   | { type: 'export'; format?: string; data?: string }
 
@@ -88,7 +92,8 @@ export function parseMindMapEvents(payload: unknown): MindMapBridgeEvent[] {
       if (value.type === 'ready' || value.type === 'changed') {
         events.push({ type: value.type })
       } else if (value.type === 'save' && typeof value.payload === 'string') {
-        events.push({ type: 'save', payload: value.payload })
+        events.push({ type: 'save', payload: value.payload,
+          ...(isMapViewport(value.viewport) ? { viewport: value.viewport } : {}) })
       } else if (value.type === 'error' || value.type === 'status' || value.type === 'exportError') {
         events.push({
           type: value.type,

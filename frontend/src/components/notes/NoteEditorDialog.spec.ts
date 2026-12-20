@@ -46,6 +46,70 @@ function mountDialog(content: string, contentFormat:'html'|'plain'='html', attac
 }
 
 describe('NoteEditorDialog', () => {
+  it('centers a rich-text match across formatting and whitespace without rewriting the note', async () => {
+    const body = '<p>' + 'Вступление. '.repeat(1000) + '</p><p>Мо<strong>рской</strong>   берег</p><p>Вечер.</p>'
+    const viewport = document.createElement('main')
+    viewport.className = 'app-main'
+    document.body.append(viewport)
+    Object.defineProperty(viewport, 'clientHeight', { value: 400 })
+    const original = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+      configurable: true, value: () => ({ top: 1800, height: 20 }),
+    })
+    const wrapper = mountDialog(body, 'html', viewport)
+    try {
+      await wrapper.setProps({ matchedText: 'Морской берег', autosave: true })
+      mountDeferredModalContent?.()
+      await flushPromises()
+      presentDeferredModal?.()
+      await flushPromises()
+      expect(document.getSelection()?.toString()).toBe('Морской   берег')
+      expect(viewport.scrollTop).toBe(1610)
+      expect(wrapper.emitted('autosaveStatus')).toBeUndefined()
+      await wrapper.get('form').trigger('submit')
+      expect(wrapper.emitted('submit')?.[0]?.[1]).toMatchObject({ content: body })
+    } finally {
+      wrapper.unmount()
+      viewport.remove()
+      if (original) Object.defineProperty(Range.prototype, 'getBoundingClientRect', original)
+      else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+    }
+  })
+
+  it('selects literal content in a linked map note and never treats it as HTML', async () => {
+    const content = '☀️ Заметка\n\nТайна <маяка>'
+    const wrapper = mountDialog(content, 'plain', document.body)
+    try {
+      await wrapper.setProps({
+        note: noteFixture({ source_type: 'mindmap', content_format: 'plain', content }),
+        matchedText: 'Тайна <маяка>',
+      })
+      mountDeferredModalContent?.()
+      await flushPromises()
+      presentDeferredModal?.()
+      await flushPromises()
+      expect(document.getSelection()?.toString()).toBe('Тайна <маяка>')
+      expect(wrapper.get('.note-content-editor').text()).toBe(content)
+    } finally { wrapper.unmount() }
+  })
+
+  it('focuses and selects a checklist item below the preview cutoff', async () => {
+    const wrapper = mountDialog('', 'html', document.body)
+    const checklist = Array.from({ length: 8 }, (_, i) => ({ id: String(i), checked: false, text: 'Пункт   ' + i }))
+    try {
+      await wrapper.setProps({ note: noteFixture({ id: 'list', checklist }), matchedText: 'Пункт 7' })
+      mountDeferredModalContent?.()
+      await flushPromises()
+      const input = wrapper.findAll<HTMLInputElement>('.checklist-row input[type="text"]')[7]!.element
+      input.scrollIntoView = vi.fn()
+      presentDeferredModal?.()
+      await flushPromises()
+      expect(document.activeElement).toBe(input)
+      expect(input.scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+      expect(input.value.slice(input.selectionStart!, input.selectionEnd!)).toBe('Пункт   7')
+    } finally { wrapper.unmount() }
+  })
+
   it('rebuilds stored formatting without loading embedded elements or modifying an untouched body', async () => {
     const body = '<p id="old" style="color:red">Text <strong>bold</strong><img src="cover.png"></p>' +
       '<iframe>frame</iframe><svg><title>hidden</title></svg><a href="file:///draft">local</a>'

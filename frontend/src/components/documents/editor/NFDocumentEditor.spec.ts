@@ -31,10 +31,92 @@ type EditorExpose = {
   getEditor: () => Editor | null
   getJSON: () => TiptapDocument
   getScrollContainer: () => HTMLElement | null
+  revealSelection: (focus?: boolean) => void
   setContent: (content: TiptapDocument | string, emitUpdate?: boolean) => void
 }
 
 describe('NFDocumentEditor core', () => {
+  it.each([70, 185, 500])('scrolls the editor to the rendered search hit at %i%% after layout and ignores superseded jumps', async zoom => {
+    vi.useFakeTimers()
+    const focus = shallowRef<SearchTarget | null>(null)
+    const scope = { projectId: 'p' }
+    const wrapper = mount(NFDocumentEditor, {
+      attachTo: document.body,
+      props: { searchScope: scope, initialContent: formattedDocument, zoom, cloud: zoom !== 70 },
+      global: { provide: { [searchResourceKey]: { focus } } },
+    })
+    try {
+      const api = wrapper.vm as unknown as EditorExpose
+      const viewport = api.getScrollContainer()!
+      const editor = api.getEditor()!
+      const focusView = vi.spyOn(editor.view, 'focus').mockImplementation(() => undefined)
+      let scrollHeight = 400
+      Object.defineProperties(viewport, {
+        clientHeight: { value: 400 },
+        scrollHeight: { get: () => scrollHeight },
+      })
+      viewport.getBoundingClientRect = () => new DOMRect(0, 100, 800, 400)
+      vi.spyOn(editor.view, 'coordsAtPos').mockImplementation(() => {
+        const top = 100 + 1800 * zoom / 100 - viewport.scrollTop
+        return { top, bottom: top + 20, left: 10, right: 12 }
+      })
+      focus.value = { ...scope, kind: 'document', matchedText: 'текст', title: 'Глава' }
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(18)
+      expect(viewport.scrollTop).toBe(0)
+      scrollHeight = 10000
+      await vi.advanceTimersByTimeAsync(48)
+      expect(viewport.scrollTop).toBe(1800 * zoom / 100 - 190)
+      expect(focusView).toHaveBeenCalledOnce()
+
+      viewport.scrollTop = 55
+      viewport.dispatchEvent(new Event('scroll'))
+      await vi.advanceTimersByTimeAsync(20)
+      expect(viewport.scrollTop).toBe(1800 * zoom / 100 - 190)
+      viewport.dispatchEvent(new WheelEvent('wheel', { bubbles: true }))
+      viewport.scrollTop = 85
+      viewport.dispatchEvent(new Event('scroll'))
+      await vi.advanceTimersByTimeAsync(20)
+      expect(viewport.scrollTop).toBe(85)
+      api.revealSelection()
+      editor.commands.setTextSelection(1)
+      await vi.advanceTimersByTimeAsync(20)
+      expect(viewport.scrollTop).toBe(85)
+      expect(wrapper.emitted('update')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('reveals the cursor through the outer Web reader when the document fills the inner viewport', async () => {
+    vi.useFakeTimers()
+    const outer = document.createElement('main')
+    outer.style.overflowY = 'auto'
+    document.body.append(outer)
+    const wrapper = mount(NFDocumentEditor, { attachTo: outer, props: { initialContent: formattedDocument, readOnly: true } })
+    try {
+      const api = wrapper.vm as unknown as EditorExpose
+      const viewport = api.getScrollContainer()!
+      Object.defineProperties(viewport, { clientHeight: { value: 3000 }, scrollHeight: { value: 3000 } })
+      Object.defineProperties(outer, { clientHeight: { value: 450 }, scrollHeight: { value: 3400 } })
+      const view = api.getEditor()!.view
+      const focus = vi.spyOn(view, 'focus')
+      vi.spyOn(view, 'coordsAtPos').mockImplementation(() => ({
+        top: 2000 - outer.scrollTop, bottom: 2030 - outer.scrollTop, left: 20, right: 23,
+      }))
+      api.revealSelection()
+      await vi.advanceTimersByTimeAsync(60)
+      expect(outer.scrollTop).toBe(1790)
+      expect(viewport.scrollTop).toBe(0)
+      expect(focus).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+      outer.remove()
+      vi.useRealTimers()
+    }
+  })
+
   it('selects every indexed repeat in the same open document in any order', async () => {
     const focus = shallowRef<SearchTarget | null>(null)
     const scope = { projectId: 'p', projectName: 'Книга' }

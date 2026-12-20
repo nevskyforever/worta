@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { workPositionsKey } from '@/cloud/workPositions'
 import { IonApp, IonRouterOutlet } from '@ionic/vue'
 import { RouterView } from 'vue-router'
 
@@ -33,6 +34,10 @@ const motion = useMotionStore()
 const notifications = useNotificationsStore()
 const updater = useUpdaterStore()
 const cloudSession = useCloudSessionStore()
+provide(workPositionsKey, {
+  connected: id => cloudSession.canLoadWorkPosition(id),
+  load: (eventId, signal) => cloudSession.loadWorkPosition(eventId, signal),
+})
 const syncedHistory = desktopNotifications((signal, mark) => cloudSession.notificationHistory(signal, mark))
 const cloudHistoryEnabled = computed(() => currentPlatform() === 'tauri' && cloudSession.authenticated
   && cloudSession.canRunCycle && ['ready', 'syncing', 'completed', 'remaining_work', 'retryable_error'].includes(cloudSession.status))

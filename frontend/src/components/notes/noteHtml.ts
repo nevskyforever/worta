@@ -3,6 +3,24 @@ const formatting = new Set([
   'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
 ])
 const discarded = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'template'])
+const blocks = new Set(['p', 'br', 'hr', 'li', 'div', 'blockquote', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+
+// Keep inline runs joined and block boundaries searchable as whitespace.
+// On an open editor the same traversal also locates the actual DOM text nodes.
+export function noteHtmlText(root: Node, onText?: (node: Text, start: number) => void): string {
+  let text = ''
+  function visit(node: Node) {
+    if (node instanceof Text) {
+      if (node.length) onText?.(node, text.length)
+      text += node.data
+      return
+    }
+    node.childNodes.forEach(visit)
+    if (node instanceof Element && blocks.has(node.localName)) text += '\n'
+  }
+  root.childNodes.forEach(visit)
+  return text
+}
 
 function noteLink(element: Element): HTMLAnchorElement | null {
   const href = element.getAttribute('href')?.trim()

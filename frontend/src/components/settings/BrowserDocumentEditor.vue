@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { readEditorViewState, writeEditorViewState } from '@/components/documents/editorViewState'
 import { documentViewsKey } from './documentViewState'
+import { workPositionsKey } from '@/cloud/workPositions'
 import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import DocumentEditorFrame from '@/components/documents/DocumentEditorFrame.vue'
 import { useLocaleStore } from '@/stores/locale'
@@ -15,6 +16,7 @@ import type { TiptapDocument } from '@/types/documents'
 const NFDocumentEditor = defineAsyncComponent(() => import('@/components/documents/editor/NFDocumentEditor.vue'))
 const props = defineProps<{
   accountId?: string
+  versionId?: string
   initial: Extract<MaterialEdit, { kind: 'document' }>
   title: string
   entity: Project
@@ -29,6 +31,7 @@ const emit = defineEmits<{ dirty: [value: boolean]; back: []; record: [total: nu
 const locale = useLocaleStore()
 const t = locale.translate
 const views = inject(documentViewsKey, null)
+const positions = inject(workPositionsKey, null)
 // The server-authenticated owner is known before mounting. As with the stage
 // picker, opaque IDs scope a UI preference and never authorize a read.
 const viewKey = JSON.stringify([props.accountId, props.initial.projectId, props.initial.stageId])
@@ -37,11 +40,11 @@ const previous = views?.get(viewKey) ?? (storageKey ? readEditorViewState(storag
 const zoom = ref(previous?.zoom ?? 100)
 const typewriter = ref(previous?.typewriterMode ?? false)
 const editor = shallowRef<InstanceType<typeof NFDocumentEditor> | null>(null)
-const searchFocused = ref(false)
+const positionRevealed = ref(false)
 if (previous) watch(() => editor.value?.getEditor() ?? null, async instance => {
   if (!instance) return
   await nextTick()
-  if (disposed || searchFocused.value) return
+  if (disposed || positionRevealed.value) return
   await editor.value?.setSelection(previous.selection)
   // Tiptap commands.focus() defers focus to the next frame and can steal it
   // back from the toolbar when the user has already pressed Shift+Tab.
@@ -51,7 +54,7 @@ if (previous) watch(() => editor.value?.getEditor() ?? null, async instance => {
   // Wait for that layout before assigning scrollTop, which otherwise clamps to zero.
   const restore = (remaining: number) => {
     const viewport = editor.value?.getScrollContainer()
-    if (disposed || searchFocused.value || !viewport || instance.isDestroyed || revision !== 0) return
+    if (disposed || positionRevealed.value || !viewport || instance.isDestroyed || revision !== 0) return
     if (remaining > 0 && viewport.scrollHeight - viewport.clientHeight < previous.scrollTop) {
       requestAnimationFrame(() => restore(remaining - 1))
       return
@@ -79,7 +82,7 @@ let timer: number | undefined
 let revision = 0
 let editedAt: string
 let disposed = false
-let pending: { revision: number; edit: MaterialEdit } | undefined
+let pending: { revision: number; edit: MaterialEdit; selection?: number } | undefined
 function update(value: TiptapDocument) {
   content.value = value
   revision++
@@ -108,14 +111,18 @@ async function persistRevision(): Promise<boolean> {
   // authenticated cursor and event ID before a navigation can complete.
   while (changed.value) {
     window.clearTimeout(timer)
-    pending ??= { revision, edit: JSON.parse(JSON.stringify({ ...props.initial, editedAt, content: content.value })) }
-    const submitted = pending.revision
+    pending ??= { revision, edit: JSON.parse(JSON.stringify({ ...props.initial, editedAt, content: content.value })),
+      selection: editor.value?.getEditor()?.state.selection.head }
+    const { revision: submitted, edit, selection } = pending
     const ok = await props.persist(pending.edit)
     await nextTick()
     if (disposed) return false
     if (!ok) {
       if (!pending && submitted !== revision) continue
       return false
+    }
+    if (selection && positions?.save && edit.eventId === props.versionId) {
+      void positions.save(edit.eventId, { kind: 'document', selection }).catch(() => undefined)
     }
     pending = undefined
     if (revision === submitted) break
@@ -140,6 +147,7 @@ function rememberView() {
   const selection = editor.value?.getSelection()
   if (selection == null) return
   const view = {
+    ...(props.versionId && { versionId: props.versionId }),
     selection, scrollTop: editor.value?.getScrollContainer()?.scrollTop ?? 0,
     zoom: zoom.value, typewriterMode: typewriter.value,
   }
@@ -172,7 +180,8 @@ onBeforeUnmount(() => {
       <button v-if="failed && changed" class="nf-button" type="button" @click="flush">{{ t('Повторить') }}</button>
     </template>
     <NFDocumentEditor ref="editor" cloud :language="locale.language" class="document-editor-view__custom-editor" :initial-content="content"
-      :search-scope="initial" @search-match="searchFocused = true"
+      :search-scope="initial" @search-match="positionRevealed = true"
+      :resume-version="versionId !== previous?.versionId ? versionId : undefined" @resume="positionRevealed = true"
       :translate="t" :zoom="zoom" :typewriter-mode="typewriter" @update="update" />
   </DocumentEditorFrame>
 </template>

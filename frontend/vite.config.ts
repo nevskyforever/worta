@@ -14,6 +14,7 @@ function syncMindMapAssets(): Plugin {
   const webAssets = [
     'index.html',
     'app.js',
+    'viewport.js',
     'i18n.js',
     'MindElixir.js',
     'MindElixir.css',

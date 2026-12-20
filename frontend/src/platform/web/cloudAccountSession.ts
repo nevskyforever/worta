@@ -4,6 +4,8 @@ import { Diagnostics } from '@/diagnostics/service'
 import { writingDate } from './writingDay'
 import { calendarAvailable, nextAutoFreeze } from './autoFreezeWriter'
 import { readPreferences, writePreferences } from '@/cloud/sharedPreferences'
+import { exchangePosition, type WorkPosition } from '@/cloud/workPositionTransport'
+import type { DocumentProjection } from './documentRecords'
 import type { PreferenceSnapshot } from './webPreferences'
 import { catalogEditUnchanged, sealCatalogEdit, type CatalogEdit } from './webCatalog'
 import { encryptedCoversApi } from '@/api/encryptedCovers'
@@ -230,7 +232,7 @@ export class BrowserCloudAccountSession {
   }
 
   /** Online, bounded read-only recovery. No writer capability or ACK is granted. */
-  async readRecoveryProject(projectId: string, signal: AbortSignal): Promise<{ cursor: number; project: NativeLocalProject; notes: NativeLegacyNote[]; stages: ReplayStageView[]; documents: PortableDocument[]; maps: BrowserProjectMap[]; progress: BrowserProgressView[]; accountGame: AccountGameBase | null; games: OnlineProjectGame[] }> {
+  async readRecoveryProject(projectId: string, signal: AbortSignal): Promise<{ cursor: number; project: NativeLocalProject; notes: NativeLegacyNote[]; stages: ReplayStageView[]; documents: PortableDocument[]; documentEvents?: Record<string, string>; maps: BrowserProjectMap[]; progress: BrowserProgressView[]; accountGame: AccountGameBase | null; games: OnlineProjectGame[] }> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
     const keys = this.keys, bindings = this.bindings, lease = identity && keys?.leaseForAccount(identity.local_account_id)
@@ -265,7 +267,11 @@ export class BrowserCloudAccountSession {
       const games = gameOwners.filter(value => value.event.header.scope === 'project' && value.event.header.project_id === projectId) as (BrowserProjectGame & OnlineProjectGame)[]
       const maps = (await storage.authenticateMaps(this.auth, bindings, keys)).filter(map => map.project_id === projectId)
       const documents = (await storage.authenticateDocuments(this.auth, bindings, keys)).filter(document => document.project_id === projectId)
+      const documentEvents = Object.fromEntries((snapshot.documents?.projections as DocumentProjection[] ?? [])
+        .filter(row => row.project_id === projectId && documents.some(doc => doc.id === row.entity_id))
+        .map(row => [row.entity_id, row.head_event_id]))
       const result = await local.withDecryptedSnapshot(scope, source.token, async value => ({
+        documentEvents,
         cursor: snapshot.manifest!.receive_cursor,
         progress: progressChains.filter(chain => chain.stage_id !== null || !stages.length || stages.every(stage => progressChains.some(progress => progress.stage_id === stage.id))).map(chain => {
           const settings = chain.stage_id === null ? value.project : stages.find(stage => stage.id === chain.stage_id)?.settings
@@ -307,6 +313,14 @@ export class BrowserCloudAccountSession {
     op.check()
     if (ids.includes(id) !== paused) throw new BrowserCloudReadError('server_changed')
     return ids
+  }
+
+  async loadWorkPosition(eventId: string, signal: AbortSignal) {
+    return exchangePosition(this.unlockedSync(signal), eventId)
+  }
+
+  async saveWorkPosition(eventId: string, position: WorkPosition) {
+    await exchangePosition(this.unlockedSync(AbortSignal.timeout(6000)), eventId, position)
   }
 
   async preferences(signal:AbortSignal): Promise<PreferenceSnapshot> {

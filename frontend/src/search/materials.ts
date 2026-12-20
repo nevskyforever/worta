@@ -1,4 +1,4 @@
-import { safeNoteTemplate } from '@/components/notes/noteHtml'
+import { noteHtmlText, safeNoteTemplate } from '@/components/notes/noteHtml'
 import type { SearchEntry, SearchNote, SearchScope } from './types'
 
 function record(input: unknown): input is Record<string, unknown> {
@@ -31,11 +31,7 @@ export function documentEntry(scope: SearchScope, doc: {id: string; title: strin
 
 function noteText(note: SearchNote): string {
   if (note.content_format !== 'html') return note.content
-  const fragment = safeNoteTemplate(note.content).content
-  for (const block of fragment.querySelectorAll('p,br,hr,li,div,blockquote,pre,h1,h2,h3,h4,h5,h6')) {
-    block.after('\n')
-  }
-  return fragment.textContent ?? ''
+  return noteHtmlText(safeNoteTemplate(note.content).content)
 }
 
 export function noteEntry(scope: SearchScope, note: SearchNote): SearchEntry {

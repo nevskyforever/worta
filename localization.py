@@ -86,6 +86,7 @@ _HELP_ARTICLE_SOURCES = {
         "settings",
         "shortcuts",
         "global_search",
+        "work_position",
         "synchronization",
     )
 }
@@ -206,9 +207,16 @@ TRANSLATION_OVERRIDES = {
 <p>Select the magnifying glass in the main menu or press Ctrl+Shift+F (Command+Shift+F on Mac). Enter part of a title, a tag or a phrase. Search ignores case and treats the Russian letters e and ë as equivalent.</p>
 <p>Search covers document titles and text, note titles, tags and content, map titles, nodes and notes, and project and stage names. Choose a section below the search field to narrow the results.</p>
 <p>Each match in a document’s text appears as a separate result with a number and a short excerpt. Matches follow the order of the text. For example, “2 / 5” means the second of five matches in that document’s text. A match in the title appears separately.</p>
-<p>Click a result or select it with the up and down arrows and press Enter. When you select an excerpt, the document opens at that passage with the selected match highlighted.</p>
+<p>Click a result or select it with the up and down arrows and press Enter. In a document or note, worta scrolls to the passage and highlights it. On a map, it shows the matching node or note. Opening a search result takes you to the match even if you left off elsewhere.</p>
 <p>Click “Show more” to see the next results. Press Escape to close search.</p>
 <p>Search uses the materials saved when you open it. The web version requires a server connection. Your query stays on your device.</p>
+</body></html>""",
+        "Как продолжить работу на другом устройстве": "How to pick up where you left off on another device",
+        _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
+<h2>How to pick up where you left off on another device</h2>
+<p>Save your changes in a connected project and wait for sync to finish. Open the same version on another device. In a document, the cursor returns to its position when you saved. On a map, worta restores the position and zoom level.</p>
+<p>Simply opening a document or map or following a search result leaves your place on other devices unchanged.</p>
+<p>Syncing your position requires an updated server and support on both devices. If there is no saved position for this version, worta uses the view settings on this device.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Keyboard shortcuts</h2>
@@ -579,9 +587,16 @@ TRANSLATION_OVERRIDES = {
 <p>Pulsa la lupa del menú principal o usa Ctrl+Shift+F (Command+Shift+F en Mac). Escribe parte de un título, una etiqueta o una frase. La búsqueda ignora las mayúsculas y trata las letras rusas e y ë como equivalentes.</p>
 <p>Busca en los títulos y el contenido de los textos, en los títulos, etiquetas y contenido de las notas, en los nombres, nodos y notas de los mapas y en los nombres de proyectos y etapas. Para acotar los resultados, selecciona una sección bajo el campo de búsqueda.</p>
 <p>Cada coincidencia en el texto de un documento aparece por separado, con un número y un fragmento de texto. Las coincidencias siguen el orden del texto. Por ejemplo, «2 / 5» indica la segunda de cinco coincidencias en el texto de ese documento. La coincidencia en el título aparece aparte.</p>
-<p>Pulsa un resultado o selecciónalo con las flechas arriba y abajo y pulsa Intro. Si eliges un fragmento, el documento se abre en ese punto y se resalta la coincidencia elegida.</p>
+<p>Pulsa un resultado o selecciónalo con las flechas arriba y abajo y pulsa Intro. En un documento o una nota, worta se desplaza hasta el fragmento y lo resalta. En un mapa, muestra el nodo o la nota correspondiente. Al abrir un resultado, irás a la coincidencia aunque hayas dejado el trabajo en otro punto.</p>
 <p>Pulsa «Mostrar más» para ver los siguientes resultados. Escape cierra la búsqueda.</p>
 <p>La búsqueda usa los materiales guardados al abrirla. La versión web requiere conexión con el servidor. La consulta permanece en tu dispositivo.</p>
+</body></html>""",
+        "Как продолжить работу на другом устройстве": "Cómo retomar el trabajo en otro dispositivo",
+        _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
+<h2>Cómo retomar el trabajo en otro dispositivo</h2>
+<p>Guarda los cambios en un proyecto conectado y espera a que termine la sincronización. Abre esa misma versión en otro dispositivo. En el texto, el cursor vuelve a la posición que tenía al guardar. En el mapa, se restauran la posición y el nivel de zoom.</p>
+<p>Abrir un documento o un mapa o seguir un resultado de búsqueda no cambia tu posición en otros dispositivos.</p>
+<p>Para sincronizar la posición, el servidor debe estar actualizado y ambos dispositivos deben admitir la función. Si no hay una posición guardada para esta versión, worta usa los ajustes de vista de este dispositivo.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Atajos de teclado</h2>
@@ -953,9 +968,16 @@ TRANSLATION_OVERRIDES = {
 <p>Klicke im Hauptmenü auf die Lupe oder drücke Ctrl+Shift+F (auf dem Mac Command+Shift+F). Gib einen Teil eines Titels, ein Schlagwort oder eine Wortgruppe ein. Die Suche ignoriert die Großschreibung und behandelt die russischen Buchstaben e und ë gleich.</p>
 <p>Die Suche umfasst Titel und Inhalt von Texten, Titel, Schlagwörter und Inhalt von Notizen, Namen, Knoten und Notizen von Mindmaps sowie Projekt- und Etappennamen. Wähle unter dem Suchfeld einen Bereich, um die Suche einzugrenzen.</p>
 <p>Jeder Treffer im Dokumenttext erscheint einzeln mit einer Nummer und einem Textausschnitt. Die Reihenfolge entspricht der im Text. „2 / 5“ steht zum Beispiel für den zweiten von fünf Treffern im Text dieses Dokuments. Ein Treffer im Titel erscheint separat.</p>
-<p>Klicke auf ein Ergebnis oder wähle es mit den Pfeiltasten nach oben und unten aus und drücke die Eingabetaste. Wenn du einen Textausschnitt auswählst, öffnet sich das Dokument an dieser Stelle und der ausgewählte Treffer wird hervorgehoben.</p>
+<p>Klicke auf ein Ergebnis oder wähle es mit den Pfeiltasten nach oben und unten aus und drücke die Eingabetaste. In einem Dokument oder einer Notiz scrollt worta zur Textstelle und hebt sie hervor. Auf einer Mindmap zeigt worta den passenden Knoten oder die Notiz. Ein Suchergebnis führt dich zum Treffer, auch wenn du zuletzt an einer anderen Stelle gearbeitet hast.</p>
 <p>Klicke auf „Mehr anzeigen“, um weitere Ergebnisse zu sehen. Escape schließt die Suche.</p>
 <p>Die Suche verwendet die beim Öffnen gespeicherten Inhalte. Die Webversion benötigt eine Serververbindung. Deine Suchanfrage bleibt auf deinem Gerät.</p>
+</body></html>""",
+        "Как продолжить работу на другом устройстве": "Auf einem anderen Gerät weiterarbeiten",
+        _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
+<h2>Auf einem anderen Gerät weiterarbeiten</h2>
+<p>Speichere deine Änderungen in einem verbundenen Projekt und warte, bis die Synchronisierung abgeschlossen ist. Öffne dieselbe Version auf einem anderen Gerät. Im Text kehrt der Cursor an die Stelle zurück, an der er beim Speichern stand. Bei Mindmaps stellt worta den Ausschnitt und die Zoomstufe wieder her.</p>
+<p>Wenn du ein Dokument oder eine Mindmap nur öffnest oder einem Suchergebnis folgst, bleibt die Position auf anderen Geräten unverändert.</p>
+<p>Die Synchronisierung der Position erfordert einen aktualisierten Server und Unterstützung auf beiden Geräten. Gibt es für diese Version keine gespeicherte Position, verwendet worta die Ansichtseinstellungen dieses Geräts.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Tastenkürzel</h2>
@@ -1328,9 +1350,16 @@ TRANSLATION_OVERRIDES = {
 <p>Cliquez sur la loupe du menu principal ou appuyez sur Ctrl+Shift+F (Command+Shift+F sur Mac). Saisissez une partie du titre, une étiquette ou une expression. La recherche ignore la casse et traite les lettres russes e et ë comme équivalentes.</p>
 <p>La recherche porte sur les titres et le contenu des textes, les titres, les étiquettes et le contenu des notes, les noms, les nœuds et les notes des cartes ainsi que les noms des projets et des étapes. Pour limiter la recherche, choisissez une section sous le champ de saisie.</p>
 <p>Chaque occurrence dans le texte d’un document apparaît séparément, avec un numéro et un extrait. Les occurrences suivent l’ordre du texte. Par exemple, « 2 / 5 » désigne la deuxième des cinq occurrences dans le texte de ce document. Un résultat dans le titre apparaît à part.</p>
-<p>Cliquez sur un résultat ou sélectionnez-le avec les flèches haut et bas et appuyez sur Entrée. Si vous choisissez un extrait, le document s’ouvre à cet endroit et l’occurrence choisie est surlignée.</p>
+<p>Cliquez sur un résultat ou sélectionnez-le avec les flèches haut et bas et appuyez sur Entrée. Dans un document ou une note, worta fait défiler le texte jusqu’au passage choisi et le surligne. Sur une carte, worta affiche le nœud ou la note correspondante. Le résultat vous mène à la correspondance, même si vous vous étiez arrêté ailleurs.</p>
 <p>Cliquez sur « Afficher plus » pour voir les résultats suivants. Échap ferme la recherche.</p>
 <p>La recherche utilise les contenus enregistrés au moment de son ouverture. La version web nécessite une connexion au serveur. Votre requête reste sur votre appareil.</p>
+</body></html>""",
+        "Как продолжить работу на другом устройстве": "Comment reprendre votre travail sur un autre appareil",
+        _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
+<h2>Comment reprendre votre travail sur un autre appareil</h2>
+<p>Enregistrez vos modifications dans un projet connecté et attendez la fin de la synchronisation. Ouvrez la même version sur un autre appareil. Dans le texte, le curseur revient à sa position au moment de l’enregistrement. Sur la carte, worta rétablit la position et le niveau de zoom.</p>
+<p>Le simple fait d’ouvrir un document ou une carte ou de suivre un résultat de recherche ne change pas votre position sur les autres appareils.</p>
+<p>La synchronisation de la position nécessite un serveur à jour et la prise en charge de cette fonction sur les deux appareils. Si aucune position n’est enregistrée pour cette version, worta utilise les paramètres d’affichage de cet appareil.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Raccourcis clavier</h2>
@@ -1704,9 +1733,16 @@ TRANSLATION_OVERRIDES = {
 <p>Clique na lupa do menu principal ou pressione Ctrl+Shift+F (Command+Shift+F no Mac). Digite parte de um título, uma tag ou uma frase. A pesquisa ignora diferenças entre maiúsculas e minúsculas e trata as letras russas e e ë como equivalentes.</p>
 <p>A pesquisa inclui títulos e conteúdo dos textos, títulos, tags e conteúdo das notas, nomes, nós e notas dos mapas e nomes de projetos e etapas. Escolha uma seção abaixo do campo de pesquisa para restringir os resultados.</p>
 <p>Cada ocorrência no texto de um documento aparece separadamente, com um número e um trecho do texto. As ocorrências seguem a ordem do texto. Por exemplo, “2 / 5” indica a segunda de cinco ocorrências no texto desse documento. Uma ocorrência no título aparece à parte.</p>
-<p>Clique em um resultado ou selecione-o com as setas para cima e para baixo e pressione Enter. Ao escolher um trecho, o documento é aberto nesse ponto e a ocorrência escolhida fica destacada.</p>
+<p>Clique em um resultado ou selecione-o com as setas para cima e para baixo e pressione Enter. Em um documento ou uma nota, o worta rola o texto até o trecho escolhido e o destaca. Em um mapa, mostra o nó ou a nota correspondente. Ao abrir um resultado, você vai até a ocorrência mesmo que tenha parado em outro ponto.</p>
 <p>Clique em “Mostrar mais” para ver os próximos resultados. Escape fecha a pesquisa.</p>
 <p>A pesquisa usa os materiais salvos no momento em que é aberta. A versão web exige conexão com o servidor. A consulta permanece no seu dispositivo.</p>
+</body></html>""",
+        "Как продолжить работу на другом устройстве": "Como retomar o trabalho em outro dispositivo",
+        _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
+<h2>Como retomar o trabalho em outro dispositivo</h2>
+<p>Salve as alterações em um projeto conectado e aguarde o fim da sincronização. Abra a mesma versão em outro dispositivo. No texto, o cursor volta à posição em que estava quando você salvou. No mapa, o worta restaura a posição e o nível de zoom.</p>
+<p>Abrir um documento ou um mapa ou acessar um resultado de pesquisa não altera sua posição nos outros dispositivos.</p>
+<p>Para sincronizar a posição, o servidor precisa estar atualizado e os dois dispositivos precisam oferecer suporte ao recurso. Se não houver uma posição salva para esta versão, o worta usará as configurações de exibição deste dispositivo.</p>
 </body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Atalhos de teclado</h2>
@@ -1994,23 +2030,23 @@ _SYNCHRONIZATION_EDITOR_HELP_ITEMS = {
 _SYNCHRONIZATION_VIEW_STATE_HELP_REPLACEMENTS = {
     "en": (
         "The built-in editor remembers the cursor position and scrolling separately for each project and source. It returns to that position the next time the document is opened.",
-        "For each project and source, the built-in editor separately remembers the cursor position, scrolling, zoom, and typewriter mode state. The next time it opens, it returns to the same place with the same view settings.",
+        "On this device the editor remembers the cursor position, scroll position, zoom and typewriter mode for each project and source. After sync the cursor may return to where you saved the text on another device.",
     ),
     "es": (
         "El editor integrado recuerda por separado la posición del cursor y el desplazamiento de cada proyecto y fuente. Vuelve a esa posición la próxima vez que se abre el documento.",
-        "Para cada proyecto y fuente, el editor integrado recuerda por separado la posición del cursor, el desplazamiento, el zoom y el estado del modo máquina de escribir. La próxima vez que se abre, vuelve al mismo lugar con los mismos ajustes de vista.",
+        "En este dispositivo, el editor recuerda la posición del cursor, el desplazamiento, el zoom y el modo máquina de escribir de cada proyecto y fuente. Tras la sincronización, el cursor puede volver al punto donde guardaste el texto en otro dispositivo.",
     ),
     "de": (
         "Der integrierte Editor merkt sich Cursorposition und Bildlauf separat für jedes Projekt und jede Quelle. Beim nächsten Öffnen des Dokuments kehrt er an diese Stelle zurück.",
-        "Der integrierte Editor speichert Cursorposition, Bildlauf, Zoom und den Status des Schreibmaschinenmodus separat für jedes Projekt und jede Quelle. Beim nächsten Öffnen kehrt er mit denselben Ansichtseinstellungen an dieselbe Stelle zurück.",
+        "Auf diesem Gerät merkt sich der Editor für jedes Projekt und jede Quelle die Cursorposition, die Bildlaufposition, den Zoom und den Schreibmaschinenmodus. Nach der Synchronisierung kann der Cursor an die Stelle zurückkehren, an der du den Text auf einem anderen Gerät gespeichert hast.",
     ),
     "fr": (
         "L’éditeur intégré mémorise séparément la position du curseur et le défilement de chaque projet et source. Il revient à cet emplacement lors de la prochaine ouverture du document.",
-        "Pour chaque projet et chaque source, l’éditeur intégré mémorise séparément la position du curseur, le défilement, le zoom et l’état du mode machine à écrire. À la prochaine ouverture, il revient au même endroit avec les mêmes paramètres d’affichage.",
+        "Sur cet appareil, l’éditeur mémorise la position du curseur, le défilement, le zoom et le mode machine à écrire pour chaque projet et chaque source. Après la synchronisation, le curseur peut revenir à l’endroit où vous avez enregistré le texte sur un autre appareil.",
     ),
     "pt_BR": (
         "O editor integrado memoriza separadamente a posição do cursor e a rolagem de cada projeto e fonte. Ele retorna a essa posição na próxima vez que o documento é aberto.",
-        "Para cada projeto e fonte, o editor integrado memoriza separadamente a posição do cursor, a rolagem, o zoom e o estado do modo máquina de escrever. Na próxima abertura, ele retorna ao mesmo local com as mesmas configurações de visualização.",
+        "Neste dispositivo, o editor memoriza a posição do cursor, a rolagem, o zoom e o modo máquina de escrever de cada projeto e fonte. Após a sincronização, o cursor pode voltar ao ponto em que você salvou o texto em outro dispositivo.",
     ),
 }
 for _language, (_old_view_state_help, _new_view_state_help) in (

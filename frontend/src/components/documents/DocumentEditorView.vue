@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { readEditorViewState, writeEditorViewState } from './editorViewState'
+import { singleTip } from '@/cloud/workPositions'
 import { documentGoal } from './documentGoal'
 import { countTextSymbols } from '@/utils/countTextSymbols'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
@@ -59,7 +60,8 @@ const canLinkWord = currentPlatform() === 'tauri'
 const saving = ref(false)
 const recording = ref(false)
 const processing = computed(() => saving.value || recording.value)
-const { content, documentState, status, bindingWarning, hasUnsavedChanges, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, checkExternal, acknowledgeExternal, downloadWordCopy } = useDocumentSync(props.scope)
+const { content, documentState, status, bindingWarning, hasUnsavedChanges, save, saveAndRecord, setContent, scheduleSave, link, createLinkedWord, resolveExternal, checkExternal, acknowledgeExternal, downloadWordCopy } = useDocumentSync(props.scope, () => editorRef.value?.getEditor()?.state.selection.head)
+const versionId = computed(() => singleTip((documentState.value?.expected_heads as { tips?: unknown } | undefined)?.tips))
 const editorStatus = computed(() => bindingWarning.value
   ? [t(status.value), t('Локальный источник требует повторной проверки')].filter(Boolean).join(' · ')
   : t(status.value))
@@ -71,7 +73,7 @@ let closeInProgress = false
 let externalImportInProgress = false
 let positionRestoreTimer: number | undefined
 let hasRestoredEditorPosition = false
-const searchFocused = ref(false)
+const positionRevealed = ref(false)
 const linked = computed(() => Boolean(documentState.value?.docx_path))
 const showWordBindingPanel = computed(() => canLinkWord && linked.value && [
   'conflict', 'external_changed', 'word_changed', 'missing_external',
@@ -122,6 +124,7 @@ function saveEditorPosition(): void {
   const editor = editorRef.value?.getEditor()
   if (!editor) return
   writeEditorViewState(positionStorageKey(), {
+    versionId: versionId.value,
     selection: editor.state.selection.from,
     scrollTop: editorScrollContainer()?.scrollTop ?? 0,
     zoom: zoom.value,
@@ -130,12 +133,12 @@ function saveEditorPosition(): void {
 }
 async function restoreEditorPosition(): Promise<boolean> {
   const saved = initialEditorViewState
-  if (!saved || searchFocused.value) return true
+  if (!saved || positionRevealed.value) return true
   const editor = editorRef.value?.getEditor()
   if (!editor) return false
 
   await nextTick()
-  if (searchFocused.value) return true
+  if (positionRevealed.value) return true
   const position = Math.min(saved.selection, Math.max(1, editor.state.doc.content.size))
   editor.commands.setTextSelection(position)
   editor.commands.focus()
@@ -145,7 +148,7 @@ async function restoreEditorPosition(): Promise<boolean> {
     window.requestAnimationFrame(() => resolve())
   }))
   const scrollContainer = editorScrollContainer()
-  if (scrollContainer && !searchFocused.value) scrollContainer.scrollTop = saved.scrollTop
+  if (scrollContainer && !positionRevealed.value) scrollContainer.scrollTop = saved.scrollTop
   return true
 }
 function scheduleEditorPositionRestore(force = false): void {
@@ -466,7 +469,9 @@ onBeforeRouteUpdate((to, from) => {
           v-if="documentState"
           ref="editorRef"
           :search-scope="scope"
-          @search-match="searchFocused = true"
+          :resume-version="versionId !== initialEditorViewState?.versionId ? versionId : undefined"
+          @resume="positionRevealed = true"
+          @search-match="positionRevealed = true"
           class="document-editor-view__custom-editor"
           :initial-content="content"
           :translate="t"

@@ -1,0 +1,86 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { shallowRef } from 'vue'
+import { expect, it, vi } from 'vitest'
+import NFDocumentEditor from '@/components/documents/editor/NFDocumentEditor.vue'
+import { workPositionsKey, type WorkPositions } from '@/cloud/workPositions'
+import { searchResourceKey } from '@/search/navigation'
+import type { SearchTarget } from '@/search/types'
+import { projectFixture } from '@/test/fixtures'
+import { documentViewsKey } from './documentViewState'
+import BrowserDocumentEditor from './BrowserDocumentEditor.vue'
+
+const initial = {
+  kind: 'document' as const, projectId: 'p', stageId: 's', cursor: 15, eventId: 'write-16', title: 'Глава',
+  content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Туман над рекой.' }] }] },
+}
+
+async function setup(load: WorkPositions['load'], versionId = 'v10') {
+  const viewKey = JSON.stringify([null, 'p', 's'])
+  const views = new Map([[viewKey, { versionId, selection: 2, scrollTop: 140, zoom: 120, typewriterMode: false }]])
+  const focus = shallowRef<SearchTarget | null>(null)
+  const save = vi.fn().mockResolvedValue(undefined)
+  const persist = vi.fn().mockResolvedValue(true)
+  const wrapper = mount(BrowserDocumentEditor, {
+    props: { versionId: 'v15', initial, title: 'Глава', entity: projectFixture(), persist,
+      exists: true, recordable: true, busy: false, failed: false },
+    global: { plugins: [createPinia()], provide: {
+      [documentViewsKey]: views, [searchResourceKey]: { focus }, [workPositionsKey]: { load, save },
+    } },
+  })
+  await flushPromises()
+  const component = wrapper.getComponent(NFDocumentEditor)
+  const editor = component.vm.getEditor()!
+  return { wrapper, editor, focus, component, persist, save }
+}
+
+it('restores a newer version and saves the cursor captured before a delayed acknowledgement', async () => {
+  const { wrapper, editor, component, persist, save } = await setup(async () => ({ kind: 'document', selection: 12 }))
+  try {
+    expect(editor.state.selection.from).toBe(12)
+    expect(component.props('zoom')).toBe(120)
+    expect(persist).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+    editor.commands.insertContent('А')
+    const atSave = editor.state.selection.head
+    let finish!: (ok: boolean) => void
+    persist.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const saving = wrapper.vm.flush()
+    expect(save).not.toHaveBeenCalled()
+    editor.commands.setTextSelection(1)
+    await wrapper.setProps({ versionId: 'write-16', initial: { ...initial, eventId: 'write-17', cursor: 16 } })
+    finish(true)
+    expect(await saving).toBe(true)
+    expect(save).toHaveBeenCalledExactlyOnceWith('write-16', { kind: 'document', selection: atSave })
+    expect(editor.state.selection.from).toBe(1)
+  } finally { wrapper.unmount() }
+})
+
+it('preserves local navigation of the same version and never publishes an unconfirmed edit', async () => {
+  const load = vi.fn().mockResolvedValue({ kind: 'document', selection: 12 })
+  const { wrapper, editor, persist, save } = await setup(load, 'v15')
+  try {
+    expect(editor.state.selection.from).toBe(2)
+    expect(load).not.toHaveBeenCalled()
+    editor.commands.insertContent('А')
+    persist.mockResolvedValue(false)
+    expect(await wrapper.vm.flush()).toBe(false)
+    expect(save).not.toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})
+
+it.each(['search', 'interaction', 'edit'])('ignores a late position after %s', async action => {
+  let finish!: (position: {kind: 'document'; selection: number}) => void
+  const { wrapper, editor, focus } = await setup(() => new Promise(resolve => { finish = resolve }))
+  try {
+    if (action === 'search') focus.value = { ...initial, matchedText: 'рекой', matchedOffset: 10 }
+    if (action === 'interaction') window.dispatchEvent(new Event('wheel'))
+    if (action === 'edit') editor.commands.insertContent('А')
+    await flushPromises()
+    const prior = editor.state.selection
+    if (action === 'search') expect(prior).toMatchObject({ from: 11, to: 16 })
+    finish({ kind: 'document', selection: 8 })
+    await flushPromises()
+    expect(editor.state.selection.eq(prior)).toBe(true)
+  } finally { wrapper.unmount() }
+})

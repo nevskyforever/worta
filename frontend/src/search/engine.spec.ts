@@ -83,6 +83,9 @@ describe('global search index', () => {
       ] },
     })
     const search = createSearchIndex([doc, noteEntry(scope, note)])
+    expect(search({ ...query, text: 'поезд & ночь мост' }).hits[0]?.target.matchedText).toBe('Поезд & ночь Мост')
+    expect(search({ ...query, text: 'имена' }).hits[0]?.target.matchedText).toBe('имена')
+    expect(search({ ...query, text: 'персонаж' }).hits[0]?.target.matchedText).toBeUndefined()
     for (const text of ['Письмо', 'Книга', ' УТРО   в горах ', 'поезд & ночь мост', 'имена', 'план', 'персонаж']) {
       expect(search({ ...query, text }).total, text).toBe(1)
     }

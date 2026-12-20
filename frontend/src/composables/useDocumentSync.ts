@@ -3,6 +3,7 @@ import { documentsApi } from '@/api/documents'
 import { safeError } from '@/diagnostics/events'
 import { diagnostics } from '@/diagnostics/service'
 import { currentPlatform } from '@/platform/runtime'
+import { rememberDesktopPosition } from '@/cloud/desktopWorkPositions'
 import { announceDataChange } from '@/services/dataChanges'
 import { blobToBase64, exportDocx, importDocx } from '@/services/documentDocx'
 import type { DocumentProgressResult, DocumentScope, ProjectDocument, TiptapDocument } from '@/types/documents'
@@ -47,7 +48,7 @@ function onlyTipsAdvanced(previous: ProjectDocument, next: ProjectDocument): boo
   return JSON.stringify({ ...before, tips: after.tips }) === JSON.stringify(after)
 }
 
-export function useDocumentSync(scope: DocumentScope) {
+export function useDocumentSync(scope: DocumentScope, cursor?: () => number | undefined) {
   const documentState = ref<ProjectDocument | null>(null)
   const content = ref<TiptapDocument>({ type: 'doc', content: [{ type: 'paragraph' }] })
   const status = ref('')
@@ -58,6 +59,15 @@ export function useDocumentSync(scope: DocumentScope) {
   let savedRevision: number | undefined
   let initialLoadComplete = false
   let persistenceQueue: Promise<void> = Promise.resolve()
+
+  async function acceptSavedDocument(saved: ProjectDocument, selection?: number) {
+    const previous = documentState.value
+    documentState.value = saved
+    if (currentPlatform() !== 'tauri' || !selection || !saved.exists
+      || (previous?.exists && previous.revision === saved.revision && previous.updated_at === saved.updated_at)) return
+    await rememberDesktopPosition({ kind: 'document', project_id: saved.project_id, stage_id: saved.stage_id },
+      saved.content, { kind: 'document', selection })
+  }
 
   function copyContent(value: TiptapDocument): TiptapDocument {
     return JSON.parse(JSON.stringify(value)) as TiptapDocument
@@ -124,6 +134,7 @@ export function useDocumentSync(scope: DocumentScope) {
     window.clearTimeout(saveTimer)
     saveTimer = undefined
     const requestedSnapshot = requestedContent ? copyContent(requestedContent) : undefined
+    const requestedCursor = cursor?.()
     const requestedRevision = localRevision
     const pendingSnapshot = requestedSnapshot ?? content.value
     if (!initialLoadComplete && localRevision === 0 && !hasText(pendingSnapshot)) {
@@ -135,8 +146,10 @@ export function useDocumentSync(scope: DocumentScope) {
       // the user initiated the action.
       const snapshot = requestedSnapshot ?? copyContent(content.value)
       const revision = requestedSnapshot ? requestedRevision : localRevision
-      documentState.value = await persist('save', heads => heads === undefined
+      const position = requestedSnapshot ? requestedCursor : cursor?.() ?? requestedCursor
+      const saved = await persist('save', heads => heads === undefined
         ? documentsApi.save(scope, snapshot) : documentsApi.save(scope, snapshot, heads))
+      await acceptSavedDocument(saved, position)
       if (writeWord) await writeLinkedWord(snapshot)
       savedRevision = revision
       if (announce) announceDataChange('projects')
@@ -150,11 +163,12 @@ export function useDocumentSync(scope: DocumentScope) {
     // Unlike a regular autosave, an explicit record must use the exact draft
     // visible when the user pressed the button.
     const snapshot = copyContent(requestedContent)
+    const position = cursor?.()
     const revision = localRevision
     return enqueuePersistence(async () => {
       const result = await persist('progress_writer', heads => heads === undefined
         ? documentsApi.recordProgress(scope, snapshot) : documentsApi.recordProgress(scope, snapshot, heads))
-      if (result.document) documentState.value = result.document
+      if (result.document) await acceptSavedDocument(result.document, position)
       await writeLinkedWord(snapshot)
       savedRevision = revision
       status.value = documentState.value?.sync_state === 'external_proposal'
