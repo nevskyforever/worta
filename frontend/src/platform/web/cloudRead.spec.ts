@@ -385,6 +385,20 @@ it('opens verified Web metadata beside an unpublished native project and a Deskt
   await expect(read('recovery')).rejects.toThrow()
 })
 
+it('keeps HTTP status for Desktop notification failures without exposing the response or changing Web errors', async () => {
+  webHistory()
+  vi.mocked(encryptedSyncV3Api.recoveryRaw).mockRejectedValue(new ApiError(502, 'server_error', 'private', { private: true }))
+  await expect(feed()).rejects.toMatchObject({ status: 502, code: 'server_error', message: '', details: undefined })
+  await expect(read('recovery')).rejects.toMatchObject({ code: 'server_rejected' })
+})
+
+it('retains the invalidated account signal on a real Desktop replay 401', async () => {
+  webHistory()
+  vi.mocked(encryptedSyncV3Api.recoveryRaw).mockRejectedValue(new ApiError(401, 'unauthorized', 'private'))
+  await expect(feed()).rejects.toMatchObject({ name: 'StaleAuthContextError' })
+  expect(auth.state).toBe('unauthenticated')
+})
+
 it('reads only notifications on the originating Desktop with an empty bootstrap and stage order', async () => {
   const h = base.header
   const order = { ...h, entity_type: 'stage_order' as const, entity_id: 'stage_order', operation: 'create' as const,

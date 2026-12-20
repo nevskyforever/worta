@@ -456,8 +456,16 @@ describe('ProjectsPage streak summaries', () => {
     await stack.get('button').trigger('click')
     expect(notices.notifications).toHaveLength(0)
     sync.mockImplementationOnce(async () => {
+      cloud.notificationSyncError = true
+    })
+    await button.trigger('click')
+    await flushPromises()
+    expect(stack.get('.notification--warning').text()).toContain('Обмен изменениями завершён. Не удалось обновить уведомления.')
+    expect(stack.text()).not.toContain('Часть изменений ещё не синхронизирована.')
+    await stack.get('button').trigger('click')
+    sync.mockImplementationOnce(async () => {
       cloud.status = 'retryable_error'
-      cloud.failedPhase = 'Уведомления'
+      cloud.failedPhase = 'Тексты'
       cloud.errorMessage = 'technical-code'
       cloud.incompleteSync = true
     })

@@ -1409,3 +1409,52 @@
   --ua-tint: #202636;
   --ua-line: #404a5b;
 }
+
+.admin-console {
+  & .ua-storage-form {
+    margin-top: 12px;
+    flex-wrap: wrap;
+    gap: 9px;
+  }
+  & .ua-more .ua-storage-form { margin-top: 0; }
+  & .ua-storage-form .ua-rowlabel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  & .ua-body .ua-storage-form select { width: auto; }
+  & .ua-body .ua-storage-form .ua-rowlabel input[type='number'] { width: 12em; max-width: 100%; }
+  & .ua-storage-summary {
+    --tone: var(--teal);
+    display: flex;
+    flex-wrap: wrap;
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 6px 12px;
+    margin-left: 48px;
+    font-variant-numeric: tabular-nums;
+    color: var(--sub);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  & .ua-storage-summary[data-level="warning"] { --tone: var(--amber); }
+  & .ua-storage-summary:is([data-level="critical"], [data-level="full"]) { --tone: var(--red); }
+  & .ua-storage-summary[data-level]:not([data-level="normal"]) {
+    font-weight: 600;
+    color: color-mix(in srgb, var(--tone) 65%, var(--ink));
+  }
+  & .ua-storage-summary .ua-meter {
+    width: 112px;
+    height: 5px;
+    background: var(--hair);
+    border-radius: 6px;
+  }
+  & .ua-meter span { display: block; height: 100%; border-radius: inherit; background: var(--tone); }
+  & .ua-storage-filter { margin: 0 14px 12px; font-size: 12px; max-width: calc(100% - 28px); }
+  & .ua-storage-filter[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); }
+}
+@container (max-width:735px) {
+  .admin-console .ua-storage-summary { margin-left: 0; }
+}

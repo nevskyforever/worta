@@ -1,4 +1,5 @@
 import type { desktopSession } from './desktopSession'
+import { QUOTA_EXCEEDED_EVENT, quotaExceeded } from '@/api/cloudStorage'
 import { ApiError } from '@/api/client'
 import { browserAuthApi, type BrowserTokens, userAuthApi, type CurrentUserAccount, type UserAuthTokens, type UserAuthTransport } from '@/api/userAuth'
 
@@ -196,6 +197,9 @@ export class NormalUserAuthRuntime {
       if (!this.isCurrent(context)) throw new StaleAuthContextError()
       return { value, context }
     } catch (error) {
+      if (quotaExceeded(error) && this.isCurrent(context) && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(QUOTA_EXCEEDED_EVENT))
+      }
       if (error instanceof ApiError && error.status === 401 && this.isCurrent(context)) {
         await this.invalidate()
       }

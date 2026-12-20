@@ -161,6 +161,7 @@ backend_checks() {
     tests/test_cloud_registration.py \
     tests/test_web_registration.py \
     tests/test_cloud_limits.py \
+    tests/test_cloud_storage.py \
     tests/test_cloud_reserved_usernames.py \
     tests/test_cloud_admin.py \
     tests/test_cloud_monitoring.py \
@@ -177,6 +178,7 @@ backend_checks() {
     tests/test_web_replay_source_seed.py \
     tests/test_web_replay_ordered_content.py \
     tests/test_web_replay_native_content_conflict.py \
+    tests/test_web_note_recovery.py \
     tests/test_cloud_encrypted_schema.py \
     tests/test_cloud_work_positions.py \
     tests/test_cloud_encrypted_sync.py \
@@ -197,9 +199,23 @@ frontend_checks() {
     scripts/publicLegal.spec.ts \
     src/api/admin.spec.ts \
     src/api/adminIdle.spec.ts \
+    src/api/cloudStorage.spec.ts \
+    src/api/projects.cover.spec.ts \
+    src/cloud/desktopNotifications.spec.ts \
+    src/components/projects/ProjectCard.spec.ts \
+    src/components/projects/ProjectCoverEditor.spec.ts \
+    src/components/projects/ProjectCreateDialog.spec.ts \
+    src/components/projects/ProjectEditDialog.spec.ts \
+    src/components/projects/projectCoverPreparation.spec.ts \
+    src/platform/web/cloudProjectCreate.spec.ts \
+    src/pages/ProjectsPage.spec.ts \
+    src/stores/cloudSession.spec.ts \
+    src/stores/cloudSession.release.spec.ts \
     src/pages/AdminLoginPage.spec.ts \
     src/components/agreement/CloudLegalDocuments.spec.ts \
     src/components/settings/CloudSyncSettingsCard.spec.ts \
+    src/components/settings/CloudStorageMeter.spec.ts \
+    src/components/settings/PendingNoteNotice.spec.ts \
     src/components/ui/NotificationCenter.spec.ts \
     src/components/admin/AdminConsole.spec.ts \
     src/components/TotpLoginDialog.spec.ts \
@@ -210,6 +226,7 @@ frontend_checks() {
     src/platform/web/cloudRead.spec.ts \
     src/platform/web/cloudWorkspaceReader.spec.ts \
     src/platform/web/replayReceiver.spec.ts \
+    src/platform/web/pendingNote.spec.ts \
     src/platform/web/replayStructural.spec.ts \
     src/platform/web/replayContentUpdate.spec.ts \
     src/platform/web/replayOrderedContent.spec.ts \
@@ -228,6 +245,7 @@ frontend_checks() {
     src/cloud/projectMetadataMigrationRuntime.spec.ts \
     src/platform/web/cloudAccountSession.spec.ts \
     src/components/settings/BrowserCloudAccountCard.spec.ts \
+    src/components/settings/BrowserCloudProjectRead.spec.ts \
     src/platform/web/localDocuments.spec.ts \
     src/platform/web/localAuthority.spec.ts \
     src/cloud/documentCodec.spec.ts \

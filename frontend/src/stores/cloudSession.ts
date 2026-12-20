@@ -1,4 +1,4 @@
-import { desktopNotifications } from '@/cloud/desktopNotifications'
+import { desktopNotifications, sharedNotificationReads, untilAborted } from '@/cloud/desktopNotifications'
 import type { WorkPositions } from '@/cloud/workPositions'
 import { useNotificationsStore } from '@/stores/notifications'
 import { useLocaleStore } from '@/stores/locale'
@@ -26,7 +26,7 @@ import { canConfirmDocuments, confirmationFor, type LegalDocument, type LegalDoc
 import type { SupportedLanguage } from '@/types/api'
 import { projectsApi } from '@/api/projects'
 import { loginErrorMessage } from '@/api/userAuth'
-import { StaleAuthContextError } from '@/auth/userAuth'
+import { AuthenticationRequiredError, StaleAuthContextError } from '@/auth/userAuth'
 import {
   AccountCryptoAlreadyProvisionedError,
   AccountCryptoProvisioningConflictError,
@@ -115,6 +115,7 @@ export interface CloudSessionRuntime {
   syncPreferences?(signal: AbortSignal, choice?: 'local' | 'server'): Promise<boolean>
   loadWorkPosition?: WorkPositions['load']
   syncWorkPositions?(ready: ReadonlySet<string>, signal: AbortSignal): Promise<void>
+  storageUsage?(signal: AbortSignal): Promise<import('@/api/cloudStorage').StorageUsage>
   projectCapacity?(): Promise<{ used: number; limit: number }>
   reconcileProjects(): Promise<CloudRegistryReconciliation>
   preflightLocalProject(projectId: string): Promise<Array<{ note_id: string, code: string }>>
@@ -220,6 +221,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   let unlockFlight: { readonly epoch: number, readonly promise: Promise<void> } | null = null
   let unlocked = false
   let lifecycleEpoch = 0
+  const notificationSyncError = ref(false)
+  const notificationReads = sharedNotificationReads()
+  let notificationSession = new AbortController()
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null
   let recoveringNetwork = false
   let recoveryGeneration = 0
@@ -325,6 +329,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   function resetVisibleSession(): void {
     cancelPreferences()
+    cancelNotifications()
     pendingLogin = null
     legalDocuments.value = []
     legalStale.value = false
@@ -1166,13 +1171,47 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const position = await runtime.loadWorkPosition(id, signal)
     return current(epoch) && unlocked ? position : null
   }
+  async function storageUsage(signal: AbortSignal) {
+    const epoch = lifecycleEpoch
+    const runtime = requireRuntime()
+    if (!unlocked || !runtime.storageUsage) throw new StaleAuthContextError()
+    const usage = await runtime.storageUsage(signal)
+    if (!current(epoch) || !unlocked) throw new StaleAuthContextError()
+    return usage
+  }
+
+  function cancelNotifications() {
+    notificationSession.abort()
+    notificationSession = new AbortController()
+    notificationReads.cancel()
+    notificationSyncError.value = false
+  }
+
   async function notificationHistory(signal: AbortSignal, mark: string[]) {
     const runtime = requireRuntime()
     const epoch = lifecycleEpoch
     if (!unlocked || !runtime.notificationHistory) throw new StaleAuthContextError()
-    const history = await runtime.notificationHistory(signal, mark)
-    if (!current(epoch) || !unlocked) throw new StaleAuthContextError()
-    return history
+    const active = AbortSignal.any([signal, notificationSession.signal])
+    active.throwIfAborted()
+    if (mark.length) notificationReads.cancel()
+    try {
+      const history = mark.length
+        ? await untilAborted(active, runtime.notificationHistory(active, mark))
+        : await notificationReads.read(active, shared => runtime.notificationHistory!(shared, []))
+      active.throwIfAborted()
+      if (!current(epoch) || !unlocked) throw new StaleAuthContextError()
+      notificationSyncError.value = false
+      return history
+    } catch (error) {
+      if (current(epoch) && unlocked && !active.aborted) {
+        // The notification center can also discover expired credentials
+        // outside a sync. Account and legal gates still apply in both paths.
+        if (error instanceof AuthenticationRequiredError) setFailure(new StaleAuthContextError(), epoch)
+        else if (isAuthenticationFailure(error) || needsLegalReview(error)) setFailure(error, epoch)
+        else notificationSyncError.value = true
+      }
+      throw error
+    }
   }
   const gameAuthority=ref<GameAuthorityView|null>(null)
   async function inspectGame():Promise<void>{const epoch=lifecycleEpoch;const runtime=requireRuntime();if(!runtime.gameAuthority)throw new Error('game_codec_not_activated');const view=await runtime.gameAuthority();if(current(epoch))gameAuthority.value=view}
@@ -1585,12 +1624,38 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         await attempt(inspectCatalog)
         await attempt(inspectGame)
       }
-      if (runtime.notificationHistory) await attempt(async () => {
-        phase('Уведомления', 0, count * 7 + 3)
-        const result = await desktopNotifications(notificationHistory)(new AbortController().signal, [], true)
+      if (runtime.notificationHistory) {
         check()
-        useNotificationsStore().setGameHistory(result)
-      })
+        phase('Уведомления', 0, count * 7 + 3)
+        // This read-only replay cannot advance an ACK. Bound the foreground
+        // wait independently of per-page HTTP timeouts and of other readers.
+        const controller = new AbortController()
+        const signal = AbortSignal.any([controller.signal, notificationSession.signal])
+        const deadline = setTimeout(() => controller.abort(new ApiError(0, 'request_timeout', '')), 10_000)
+        const began = Date.now()
+        let step = 1
+        try {
+          const read = desktopNotifications((signal, mark) => {
+            step = 2
+            return notificationHistory(signal, mark)
+          })
+          const result = await untilAborted(signal, read(signal, [], true))
+          check()
+          useNotificationsStore().setGameHistory(result)
+        } catch (error) {
+          check()
+          if (isAuthenticationFailure(error) || needsLegalReview(error)) throw error
+          notificationSyncError.value = true
+          diagnostics.record('sync', 'sync_phase', 'failed', correlation, {
+            target_type: phaseCode('Уведомления'), step, duration_ms: Date.now() - began,
+            retry: true, ...safeError(error),
+            ...(error instanceof ApiError && { http_status: error.status }),
+            ...(error instanceof ApiError && (error.status === 0 || error.status >= 500) && { error_code: 'connection_failed' }),
+          }, 'warning')
+        } finally {
+          clearTimeout(deadline)
+        }
+      }
       // Saves can arrive during the final inspection, notifications or
       // settings exchange. Only a new save starts this extra budget, but a
       // productive echo can require another pass without a new save event.
@@ -1602,6 +1667,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         }
         if (pass >= 4 || !canRunCycle.value || recoveringNetwork) break
         if (!takeConnectedWrites() && (pass === 0 || !sync.more)) break
+        if (pass === 0 && runtime.notificationHistory) phase('Подтверждение', 0, count * 7 + 3)
         await retry()
         check()
       }
@@ -1651,8 +1717,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         if (incompleteSync.value && status.value === 'completed') status.value = 'remaining_work'
       }
       diagnostics.record('sync', 'sync_phase', cancelled ? 'cancelled' : incompleteSync.value ? 'failed' : 'succeeded',
-        correlation, { count, cycle: syncActivity.value.cycle, duration_ms: Date.now() - started },
-        !cancelled && incompleteSync.value ? 'warning' : 'info')
+        correlation, { count, cycle: syncActivity.value.cycle, duration_ms: Date.now() - started,
+          ...(!cancelled && notificationSyncError.value && { retry: true }) },
+        !cancelled && (incompleteSync.value || notificationSyncError.value) ? 'warning' : 'info')
       if (fullSync === sync) {
         fullSync = undefined
         syncProgress.value = { phase: '', projectName: '', project: 0, count: 0, step: 0, total: 0 }
@@ -1663,6 +1730,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   async function lock(): Promise<void> {
     cancelPreferences()
+    cancelNotifications()
     const epoch = ++lifecycleEpoch
     stopRecovery()
     unlocked = false
@@ -1688,6 +1756,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   async function logout(): Promise<void> {
     cancelPreferences()
+    cancelNotifications()
     const epoch = ++lifecycleEpoch
     stopRecovery()
     unlocked = false
@@ -1707,6 +1776,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   async function dispose(): Promise<void> {
     cancelPreferences()
+    cancelNotifications()
     ++lifecycleEpoch
     stopRecovery()
     unlocked = false
@@ -1738,11 +1808,11 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     cancelProvisioning, unlock, refreshProjects, prepareProjectConnection,
     bootstrapProject, importProject, resumeProject, pauseProject,
     progressAuthority,inspectProgress,beginProgress,chooseProgressHistory,removeSyncedProgress,
-    notificationHistory,gameAuthority,inspectGame,beginGame,chooseGameHistory,compensateGameReward,rebuildGameProjection,
+    storageUsage, notificationHistory,gameAuthority,inspectGame,beginGame,chooseGameHistory,compensateGameReward,rebuildGameProjection,
     documentAuthority,inspectDocuments,beginDocuments,chooseDocumentVersion,moveDocument,deleteDocument,
     mapAuthority,inspectMaps,beginMaps,chooseMapVersion,
     noteAuthority,inspectNotes,beginNotes,
-    syncAll, syncingAll, syncProgress, incompleteSync, failedPhase, retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
+    syncAll, syncingAll, syncProgress, incompleteSync, notificationSyncError, failedPhase, retry, inspectProjectMetadata, prepareMetadataTransport, declareMetadataReaderReady, cutoverMetadataTransport,
     beginMetadataMigration, adoptMetadata, decideMetadata, lock, logout, dispose,
   }
 })

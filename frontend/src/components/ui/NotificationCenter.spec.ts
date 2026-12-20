@@ -86,6 +86,19 @@ describe('NotificationCenter', () => {
     wrapper.unmount()
   })
 
+  it('shows a cloud refresh failure alongside the retained history until a successful retry', async () => {
+    const wrapper = mountCenter()
+    const cloud = vi.fn().mockResolvedValue(history)
+    await wrapper.setProps({ cloud, cloudRefreshFailed: true })
+    await wrapper.get('[data-testid="notification-trigger"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toContain('Не удалось обновить уведомления из облака.')
+    expect(wrapper.text()).toContain('Стрик проекта сохранён.')
+    await wrapper.setProps({ cloudRefreshFailed: false })
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows a persisted unread count and marks all events read through the API', async () => {
     vi.mocked(gameApi.markAllNotificationsRead).mockResolvedValue(emptyHistory)
     const wrapper = mountCenter()

@@ -10,6 +10,9 @@ import {
   personAddOutline,
 } from 'ionicons/icons'
 import { adminApi, type AdminAccess, type RegistrationSettings, type ReservedUsername } from '@/api/admin'
+import StorageLimitForm from './StorageLimitForm.vue'
+import { storageCopy } from '@/content/cloudStorage'
+import { useLocaleStore } from '@/stores/locale'
 import { useAdminText } from './copy'
 
 const props = defineProps<{ access: AdminAccess }>()
@@ -19,6 +22,24 @@ const settings = ref<RegistrationSettings>()
 const pendingMode = ref<RegistrationSettings['mode']>()
 const seats = ref<number | ''>('')
 const projects = ref(0)
+const locale = useLocaleStore()
+const storageQuota = ref<number>()
+const storageError = ref('')
+async function loadStorage() {
+  if (props.access.admin_level < 2) return
+  storageError.value = ''
+  try {
+    storageQuota.value = (await adminApi.storage()).quota_bytes
+  } catch (reason) {
+    storageError.value = errorText(reason)
+  }
+}
+function saveStorage(bytes: number | null) {
+  if (bytes === null || props.access.admin_level < 2) return
+  void run(async () => {
+    storageQuota.value = (await adminApi.saveStorage(bytes)).quota_bytes
+  })
+}
 const previousLimit = ref<number>()
 const reserved = ref<ReservedUsername[]>([])
 const name = ref('')
@@ -49,6 +70,7 @@ async function run(operation: () => Promise<void>, initial = false) {
   }
 }
 function load() {
+  void loadStorage()
   void run(async () => {
     const [current, globalLimit, names] = await Promise.all([
       adminApi.registration(),
@@ -203,6 +225,17 @@ onMounted(load)
           <button class="ua-btn" :disabled="busy || previousLimit === projects">{{ t('save') }}</button>
         </form>
       </div>
+      <section v-if="access.admin_level >= 2" class="w-surface ua-pad">
+        <h2>{{ storageCopy(locale.language).title }}</h2>
+        <p class="ua-sub">{{ t('globalHelp') }} {{ t('individualHelp') }}</p>
+        <div v-if="storageError" class="ua-feedback" role="alert">
+          <span class="ua-error">{{ storageError }}</span>
+          <button class="ua-btn" :disabled="busy" @click="loadStorage">{{ t('retry') }}</button>
+        </div>
+        <StorageLimitForm v-else-if="storageQuota !== undefined" :bytes="storageQuota" :busy="busy" @save="saveStorage" />
+        <p v-else role="status">{{ t('loading') }}</p>
+        <p class="ua-caption">{{ t('storageHelp') }}</p>
+      </section>
       <section v-if="access.is_owner" class="w-surface ua-pad">
         <h2>{{ t('reserved') }}</h2>
         <p class="ua-sub">{{ t('reservedHelp') }}</p>

@@ -15,7 +15,7 @@ import { useNotificationsStore } from '@/stores/notifications'
 import type { GameNotification, GameNotifications } from '@/types/game'
 import { gameHistoryMessage } from '@/utils/gameNotifications'
 
-const props = defineProps<{ refreshSection?: () => Promise<void>; refreshDisabled?: boolean; catalogLoading?: boolean; cloud?: (signal: AbortSignal, mark?: string[]) => Promise<GameNotifications> }>()
+const props = defineProps<{ refreshSection?: () => Promise<void>; refreshDisabled?: boolean; catalogLoading?: boolean; cloudRefreshFailed?: boolean; cloud?: (signal: AbortSignal, mark?: string[]) => Promise<GameNotifications> }>()
 const refreshing = ref(false)
 async function requestRefresh() {
   if (!props.refreshSection || refreshing.value || props.refreshDisabled) return
@@ -189,6 +189,9 @@ onBeforeUnmount(() => {
       <div class="notification-center__body">
         <div v-if="apiError" class="notification-center__error" role="alert">
           {{ apiError }}
+        </div>
+        <div v-else-if="cloudRefreshFailed && !loading" class="notification-center__error" role="alert">
+          {{ t('Не удалось обновить уведомления из облака.') }}
         </div>
 
         <div v-if="loading" class="notification-center__loading" role="status">

@@ -41,6 +41,10 @@ import BrowserProjectGameRead from './BrowserProjectGameRead.vue'
 import BrowserProgressRead from './BrowserProgressRead.vue'
 import MindMapEditor from '@/components/notes/MindMapEditor.vue'
 import NotesPage from '@/pages/NotesPage.vue'
+import { ApiError } from '@/api/client'
+import { storageCopy } from '@/content/cloudStorage'
+import type { PendingNote } from '@/platform/web/pendingNote'
+import PendingNoteNotice from './PendingNoteNotice.vue'
 import type { ProjectNotePatch } from '@/types/notes'
 import StatePanel from '@/components/ui/StatePanel.vue'
 import type { MindMapResponse, JsonObject } from '@/types/notes'
@@ -59,7 +63,7 @@ import { cloudDocumentForReading, cloudNoteCard, readCloudWorkspaceProject } fro
 import { BrowserCloudReadError, type BrowserCloudProjectRead } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { DraftNotSent } from '@/platform/web/webDraftRebase'
-import { BrowserReplayError, replaySame } from '@/platform/web/replayRecords'
+import { BrowserReplayError, UnconfirmedNoteEcho, replaySame } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
 const props = withDefaults(defineProps<{ checkpoint?: () => Promise<boolean>; initialProgressStage?: string; coverImage?: string | null; session: BrowserCloudAccountSession; projectId?: string; initialEditCursor?: number; initialDocument?: string; initialStage?: string; projectOrigin?: boolean; autoOpenRecovery?: boolean; workspace?: boolean; gameOnly?: boolean; section?: 'project' | 'texts' | 'notes' | 'maps' | 'game' }>(), { projectId: '' })
@@ -438,6 +442,37 @@ const materialGate = ref({ stage: false, document: false, map: false, note: fals
 const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
 const publishing = ref(false)
 const failed = ref(false)
+const quotaRejected = ref(false)
+const pendingNote = shallowRef<PendingNote | null>(null)
+const retryReady = computed(() => {
+  const edit = pendingNote.value?.edit
+  return !!edit && writable.value.note && snapshotDetail.value?.project.status !== 'завершен'
+    && !snapshotDetail.value?.project.stages.some(stage => stage.id === edit.stageId && stage.status === 'завершен')
+})
+
+async function resolvePendingNote(action: 'retry' | 'abandon') {
+  const note = pendingNote.value, signal = controller?.signal
+  if (!note || !signal || signal.aborted || note.edit.projectId !== props.projectId || publishing.value
+    || dirty.value || progressSaving.value || action === 'retry' && (!retryReady.value || !note.unchanged)) return
+  publishing.value = true
+  try {
+    const updated = await props.session.resolvePendingNote(note, action, signal)
+    if (signal.aborted || props.session.status !== 'unlocked') return
+    const reopen = !recovery.value
+    recovery.value = updated
+    pendingNote.value = null
+    lastNote = undefined
+    failed.value = false
+    if (action === 'retry') notifications.success(t('Изменения сохранены'))
+    if (reopen) await openRecovery()
+  } catch (cause) {
+    if (signal.aborted) return
+    if (!(cause instanceof ApiError && cause.code === 'cloud_storage_quota_exceeded'))
+      notifications.error(t('Не удалось сохранить изменения.'))
+    // A racing write or a lost response may have changed the confirmed projection.
+    if (!dirty.value) await openRecovery()
+  } finally { publishing.value = false }
+}
 const duplicateName = ref(false)
 const nativeMetadata = ref<BrowserCloudProjectRead | null>(null)
 const planRead = computed(() => nativeMetadata.value ?? result.value)
@@ -726,6 +761,7 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromMap = fal
   const signal = controller.signal
   publishing.value = true
   failed.value = false
+  quotaRejected.value = false
   try {
     if (result.value?.planHead) {
       const updated = await props.session.saveWebMaterial(edit, signal, extra, result.value)
@@ -745,7 +781,10 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromMap = fal
     editing.value = null
     return true
   } catch (cause) {
-    if (!signal.aborted) failed.value = true
+    if (!signal.aborted) {
+      failed.value = true
+      quotaRejected.value = cause instanceof ApiError && cause.code === 'cloud_storage_quota_exceeded'
+    }
     if (cause instanceof DraftNotSent) {
       if (fromMap) for (const row of [edit, ...extra]) {
         const attempt = mapEventId.value?.attempts.get(row.stageId)
@@ -757,7 +796,7 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromMap = fal
 }
 const completed = computed(() => snapshotDetail.value?.project.status === 'завершен'
   || snapshotDetail.value?.project.stages.some(stage => stage.id === selectedStage.value && stage.status === 'завершен') === true)
-const notesReadOnly = computed(() => completed.value || !writable.value.note)
+const notesReadOnly = computed(() => completed.value || !writable.value.note || !!pendingNote.value)
 const cards = computed(() => [
   ...stageNotes.value.map(cloudNoteCard),
   ...(recovery.value?.maps ?? []).filter(map => !selectedStage.value || map.stage_id === selectedStage.value).flatMap(mapCards),
@@ -834,7 +873,7 @@ const cloudNotes = {
   notes: cards, mindMap: projectMap, loading: busy, mutating: publishing, readOnly: notesReadOnly,
   unavailable: computed(() => !writable.value.note),
   context: computed(() => ({ hasStages: !!recovery.value?.stages.length, stages: recovery.value?.stages ?? [] })),
-  error: computed(() => failed.value ? t('Не удалось сохранить изменения.') : null),
+  error: computed(() => !failed.value ? null : quotaRejected.value ? storageCopy(locale.language).rejected : t('Не удалось сохранить изменения.')),
   // The reader owns loading, cancellation and verified re-reads after publication.
   async load() {}, invalidate() {}, async refreshMindMap() { return projectMap.value },
   saveMindMap: persistMap, importXMind: refuseMapWrite,
@@ -890,6 +929,8 @@ watch([selectedStage, progressSelection, panel], () => { progressSaved.value = f
 let controller: AbortController | null = null
 let disposed = false
 const unsubscribe = props.session.onRevoked(() => {
+  pendingNote.value = null
+  lastNote = undefined
   emptyGame.value = null
   planDraft.value = null; stageDraft.value = null; editing.value = null; controller?.abort(); result.value = null; recovery.value = null; selectedDocument.value = null; error.value = null; recoveryError.value = false
   emit('invalidated')
@@ -951,6 +992,9 @@ async function openRecovery(): Promise<void> {
 
 async function loadRecovery(live: boolean): Promise<void> {
   if (disposed) return
+  pendingNote.value = null
+  failed.value = false
+  lastNote = undefined
   emptyGame.value = null
   const priorDocument = selectedDocument.value ?? props.initialDocument ?? null, priorSelection = selectedStage.value, hadRecovery = recovery.value !== null
   controller?.abort(); const active = new AbortController(); controller = active
@@ -1014,7 +1058,10 @@ async function loadRecovery(live: boolean): Promise<void> {
       return
     }
     const value = opened.project
+    const pending = props.workspace && Number.isSafeInteger(value.cursor)
+      ? await props.session.readPendingNote?.(props.projectId, value.cursor, active.signal) ?? null : null
     if (!active.signal.aborted && props.session.status === 'unlocked') {
+      pendingNote.value = pending
       recovery.value = value
       nativeMetadata.value = 'nativeMetadata' in opened ? opened.nativeMetadata ?? null : null
       nativeStageBalance.value = opened.stageBalance === true
@@ -1036,7 +1083,32 @@ async function loadRecovery(live: boolean): Promise<void> {
     }
   } catch (cause) {
     if (active.signal.aborted) return
-    reportRecoveryFailure(cause)
+    if (props.workspace && !props.gameOnly && cause instanceof BrowserPersistenceError && cause.code === 'candidate_history_unavailable') {
+      const competing = await props.session.readCompetingNote(props.projectId, active.signal).catch(() => null)
+      if (competing && !active.signal.aborted && props.session.status === 'unlocked') {
+        pendingNote.value = competing
+        return
+      }
+    }
+    if (props.workspace && !props.gameOnly && cause instanceof UnconfirmedNoteEcho && cause.projectId === props.projectId) {
+      // The server echoed this exact packet. Require an explicit, idempotent retry
+      // for its receipt before the normal recovery and apply gates can proceed.
+      try {
+        const pending = await props.session.readPendingNote(props.projectId, cause.cursor, active.signal)
+        if (pending?.unchanged && pending.edit.eventId === cause.eventId) {
+          const gate = await props.session.materialCapabilities(active.signal)
+          if (!active.signal.aborted && props.session.status === 'unlocked' && gate.note) {
+            materialGate.value = gate
+            pendingNote.value = pending
+            return
+          }
+        }
+      } catch (reason) {
+        if (!active.signal.aborted) reportRecoveryFailure(reason)
+        return
+      }
+    }
+    if (!active.signal.aborted) reportRecoveryFailure(cause)
   } finally { if (controller === active) busy.value = false }
 }
 async function saveProgress(progress: BrowserProgressView | undefined, action: ProgressAction) {
@@ -1121,7 +1193,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     </template>
     <p v-if="paused && !gameOnly" role="status">{{ t('Синхронизация приостановлена. Проект доступен только для чтения.') }}</p>
     <StatePanel v-if="workspace && busy" :title="t('Загружаем с сервера…')" loading />
-    <div v-if="workspace && !busy && !error && !recovery && !emptyGame && (!result || !showProject)" role="status">
+    <div v-if="workspace && !busy && !error && !recovery && !pendingNote && !emptyGame && (!result || !showProject)" role="status">
       <p>{{ result ? words.partial : t('Нет данных') }}</p>
       <button class="nf-button nf-button--secondary" type="button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
     </div>
@@ -1150,6 +1222,9 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
         <dt>{{ t('Дедлайн') }}</dt><dd>{{ result.metadata.deadline ?? '—' }}</dd>
       </dl>
     </article>
+    <PendingNoteNotice v-if="workspace && pendingNote && !busy && !error && !gameOnly" :retry-only="!recovery && !pendingNote.competingEventId"
+      :key="pendingNote.edit.eventId" :pending="pendingNote" :busy="publishing || progressSaving || dirty"
+      :can-retry="retryReady" @resolve="resolvePendingNote" />
     <NotesPage ref="notesPage" v-if="!busy && resource && recovery" :cloud="cloudNotes" />
     <article v-else-if="!busy && (recovery || emptyGame)" :class="{ 'cloud-reader': workspace && !gameOnly }" data-testid="cloud-project-notes">
       <template v-if="recovery">

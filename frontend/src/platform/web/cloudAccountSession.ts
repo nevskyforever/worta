@@ -1,3 +1,4 @@
+import { inspectPendingNote, type PendingNote } from './pendingNote'
 import { cachedTransport, clearReadCache } from './verifiedReadCache'
 import { BrowserDiagnostics } from '@/diagnostics/browser'
 import { Diagnostics } from '@/diagnostics/service'
@@ -35,7 +36,7 @@ import { presentProgress, type BrowserProgressView, type ProgressSettings } from
 import type { BrowserProjectMap } from './mapApply'
 import type { PortableDocument } from '@/cloud/documentCodec'
 import { readReplayStages, type ReplayStageView } from './replayStageView'
-import { replaySame } from './replayRecords'
+import { UnconfirmedNoteEcho, replaySame } from './replayRecords'
 import type { ReplayMetadataResult, ReplayStructuralResult, ReplayInitialNoteResult, ReplayOrderedContentResult } from './replayMetadata'
 import type { ReplaySourceSeedResult } from './replaySourceSeed'
 import { accountCryptoApi, type AccountCryptoTransport, type AccountCryptoProvisioningTransport } from '@/api/accountCrypto'
@@ -52,6 +53,7 @@ import { inspectPreparedProgressEvent, prepareProgressEvent } from './progressPr
 import { openBrowserReplayStorage } from './replayStorage'
 import type { ProgressFact } from '@/cloud/progressCodec'
 import { declareMaterialReaders, declareProgressReader, prepareInitialWebSync } from './initialWebSync'
+import { accountStorage, quotaExceeded } from '@/api/cloudStorage'
 import { cloudProjectsApi, type CloudProjectsResponse } from '@/api/cloudProjects'
 import { canConfirmDocuments, legalDocumentsApi, type LegalDocument, type LegalDocumentConfirmation,
   type LegalDocumentStatus } from '@/api/legalDocuments'
@@ -160,6 +162,15 @@ export class BrowserCloudAccountSession {
   onRevoked(listener: () => void): () => void {
     this.revocations.addEventListener('revoked', listener)
     return () => this.revocations.removeEventListener('revoked', listener)
+  }
+
+  async storageUsage(signal: AbortSignal) {
+    this.assertWebRuntime()
+    if (this.status !== 'unlocked') throw new StaleAuthContextError()
+    const generation = this.generation
+    const { value } = await this.auth.authorized(token => accountStorage(token, signal))
+    if (this.disposed || generation !== this.generation || this.status !== 'unlocked') throw new StaleAuthContextError()
+    return value
   }
 
   /** Fetches server-owned IDs only; local developer projects are never a fallback. */
@@ -1049,7 +1060,61 @@ export class BrowserCloudAccountSession {
     return verified
   }
 
-  async saveMaterial(edit: MaterialEdit, signal: AbortSignal, extra: MaterialEdit[] = []) {
+  async readPendingNote(projectId: string, cursor: number, signal: AbortSignal) {
+    const op = this.unlockedSync(signal)
+    const storage = await openBrowserReplayStorage(op.scope, op.signal, () => op.lease.isCurrent())
+    try {
+      const snapshot = await storage.read()
+      if (snapshot.manifest?.applied_cursor !== cursor) throw new BrowserPersistenceError('stale_cursor')
+      const pending = await op.lease.use(amk => inspectPendingNote(op.scope, snapshot, projectId, amk))
+      op.check()
+      return pending
+    } finally { await storage.close() }
+  }
+
+  async readCompetingNote(projectId: string, signal: AbortSignal, abandon?: PendingNote) {
+    const op = this.unlockedSync(signal), keys = this.keys!
+    return withReceivedBrowserAccountHistory({ auth: this.auth, lease: op.lease, scope: op.scope, delivery: 'recovery',
+      signal: op.signal, current: () => op.lease.isCurrent() }, async (storage, snapshot) => {
+      const pending = await op.lease.use(amk => inspectPendingNote(op.scope, snapshot, projectId, amk, true))
+      op.check()
+      if (abandon) {
+        if (!pending || !replaySame(abandon, pending)) throw new BrowserPersistenceError('stale_authority')
+        await storage.abandonNote(this.auth, keys, pending)
+      }
+      return pending
+    })
+  }
+
+  async resolvePendingNote(expected: PendingNote, action: 'retry' | 'abandon', signal: AbortSignal) {
+    const op = this.unlockedSync(signal), keys = this.keys!
+    expected = structuredClone(expected)
+    if (expected.competingEventId) {
+      if (action !== 'abandon') throw new BrowserPersistenceError('stale_authority')
+      await this.readCompetingNote(expected.edit.projectId, op.signal, expected)
+      op.check()
+      return this.readRecoveryProject(expected.edit.projectId, op.signal)
+    }
+    // An earlier request may have committed even though the response never arrived.
+    const latest = await this.readRecoveryProject(expected.edit.projectId, op.signal).catch(error => {
+      if (action !== 'retry' || !(error instanceof UnconfirmedNoteEcho)
+        || error.eventId !== expected.edit.eventId || error.projectId !== expected.edit.projectId
+        || error.cursor !== expected.edit.cursor) throw error
+      return null
+    })
+    op.check()
+    const pending = await this.readPendingNote(expected.edit.projectId, latest?.cursor ?? expected.edit.cursor, op.signal)
+    op.check()
+    if (!pending || !replaySame(pending, expected)) throw new BrowserPersistenceError('stale_authority')
+    if (action === 'retry') return this.saveMaterial(pending.edit, op.signal, [], true)
+    if (!latest) throw new BrowserPersistenceError('stale_authority')
+    const storage = await openBrowserReplayStorage(op.scope, op.signal, () => op.lease.isCurrent())
+    try { await storage.abandonNote(this.auth, keys, pending) } finally { await storage.close() }
+    op.check()
+    return latest
+  }
+
+  async saveMaterial(edit: MaterialEdit, signal: AbortSignal, extra: MaterialEdit[] = [], retryOnly = false) {
     const operation = this.unlockedSync(signal), keys = this.keys!
     edit = structuredClone(edit)
     extra = structuredClone(extra)
@@ -1067,7 +1132,10 @@ export class BrowserCloudAccountSession {
     }
     const current = () => { try { operation.check(); return true } catch { return false } }
     const storage = await openBrowserReplayStorage(operation.scope, operation.signal, current)
-    try { await storage.publishMaterial(this.auth, keys, edit, extra) } finally { await storage.close() }
+    try {
+      if (retryOnly) await storage.publishMaterial(this.auth, keys, edit, extra, true)
+      else await storage.publishMaterial(this.auth, keys, edit, extra)
+    } finally { await storage.close() }
     const result = await this.readRecoveryProject(edit.projectId, operation.signal)
     const verified = await openBrowserReplayStorage(operation.scope, operation.signal, current)
     try {
@@ -1326,7 +1394,16 @@ export class BrowserCloudAccountSession {
       }
       if (!cover && read.cursor !== cursor) throw new BrowserCloudReadError('server_changed')
       if (cover) {
-        await this.updateWebProject(projectId, cursor, pending.coverEvent, name, settings, operation.signal, undefined, cover)
+        try {
+          await this.updateWebProject(projectId, cursor, pending.coverEvent, name, settings, operation.signal, undefined, cover)
+        } catch (error) {
+          // Project creation (including opening progress) was committed and
+          // verified above. A rejected cover is a separate, later write.
+          check()
+          if (!quotaExceeded(error) || read.cursor !== cursor || read.planHead?.header.event_id !== h.event_id) throw error
+          this.clearPendingCreate()
+          return { projectId, serverSequence: cursor, coverRejected: 'cloud_storage_quota_exceeded' as const }
+        }
         cursor++
       }
       check()
@@ -1335,12 +1412,14 @@ export class BrowserCloudAccountSession {
     } catch (error) {
       pending.retryable = true
       if (this.pendingCreate === pending && error instanceof ApiError && error.status === 409
-        && ['workspace_snapshot_changed','cloud_project_limit_reached'].includes(error.code)) this.clearPendingCreate()
+        && ['workspace_snapshot_changed','cloud_project_limit_reached','cloud_storage_quota_exceeded'].includes(error.code)) this.clearPendingCreate()
       throw error
     }
   }
 
-  async createCloudProject(name: string, signal?: AbortSignal, plan?: import('./cloudProjectMetadataCreate').CloudProjectPlan, total = 0, cover?: string | null): Promise<{ projectId: string; serverSequence: number }> {
+  async createCloudProject(name: string, signal?: AbortSignal, plan?: CloudProjectPlan, total = 0, cover?: string | null): Promise<{
+    projectId: string; serverSequence: number; coverRejected?: 'cloud_storage_quota_exceeded'
+  }> {
     this.assertWebRuntime()
     const identity = this.identity, context = this.auth.requireContext(), generation = this.generation
     const keys = this.keys, bindings = this.bindings, lease = identity && keys?.leaseForAccount(identity.local_account_id)

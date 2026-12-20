@@ -2,7 +2,7 @@ import {authenticateOwnResolutionReservation} from './resolutionPublication'
 import {BrowserContentAuthorityOwner} from './contentAuthorityOwner'
 import {authenticateContentAuthorityInventory} from './contentAuthorityInventory'
 import type {BrowserAnyNoteIntent} from './contentAuthorityRecords'
-import {validateBrowserUploadPair} from './syncDurability'
+import { validateBrowserRetainedHistory, validateBrowserUploadPair } from './syncDurability'
 import {validateNoteIntentRecord} from './noteIntentRecords'
 import {verifyContentLocalAdmission,verifyCurrentContentLocalVersion,contentConflictProofFor,contentConflictHistoryJoin,verifyContentGroup,verifyStoredContentConflictProof} from './contentNoteConflictProof'
 import {validateContentNoteConflictProof,type BrowserContentNoteConflictProof} from './contentNoteRecords'
@@ -254,7 +254,17 @@ export class BrowserLegacyNoteApplyRuntime {
         if(!group||!member||member.source!=='remote'||member.server_sequence!==sequence||member.conflict_generation!==proof.conflict_generation||proof.bootstrap_id!==binding.bootstrap_id||proof.wire_digest!==wireDigest||!same(proof.header,h)||proof.mutation!==plaintext.mutation||await noteOutcomeDigest(proof)!==proof.outcome_digest)fail('corrupt_record');replay=true
       }else{
         const own=!online&&reference.device_id===scope.deviceId,linear=head&&candidates.find(c=>c.event_id===head!.linear_head_event_id)
-        if (online && (plaintext.mutation==='delete' || (linear?.event_id ?? null)!==h.parent_event_id)) fail('note_conflict_unproven')
+        if (online && (linear?.event_id ?? null)!==h.parent_event_id) fail('note_conflict_unproven')
+        if (online && plaintext.mutation === 'delete') {
+          // A tombstone is only a direct successor of a live, single-tip note.
+          // Require the server receipt and exact retained ciphertext before apply.
+          if (!content || !linear || !head || linear.header.operation !== 'upsert' || linear.header.revision + 1 !== h.revision
+            || !same(head.tip_event_ids, [linear.event_id]) || !linear.projection || linear.projection.deleted)
+            fail('note_conflict_unproven')
+          const matches = (entry: unknown) => (entry as { event_id: string }).event_id === row.event_id
+          const echo = validateBrowserRetainedHistory(scope, reference, inventory.out.find(matches), inventory.receipts.find(matches), row)
+          if (!echo.outbox || !echo.receipt || !echo.inbox) fail('self_echo_unavailable')
+        }
         if(own)verifyOwnCausalAdmission(scope,inventory,row,h,linear,candidates)
         if(linear){const prior=await openHistoryCandidate(scope,linear,amk)
           if(content&&['id','project_id','stage_id','source_type','source_map_id','source_node_id','content_format'].some(k=>!same((prior.note as unknown as Record<string,unknown>)[k],(plaintext.note as unknown as Record<string,unknown>)[k])))fail('unsupported_local_source')

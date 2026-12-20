@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
+import { encryptedCoversApi } from '@/api/encryptedCovers'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
-import { cloudProjectsApi } from '@/api/cloudProjects'
+import { cloudProjectsApi, type CloudProjectBootstrapListResponse } from '@/api/cloudProjects'
 import { encodeV3MetadataPush, encryptedSyncV3Api, type V3MetadataPushItem } from '@/api/encryptedSyncV3'
 import { encodeBase64Url } from '@/api/base64url'
 import { wrapAmkWithPassphrase } from '@/crypto/wrapping'
@@ -163,10 +165,9 @@ it('cancels during completion and keeps the same retry identity', async () => {
   expect(f.push).toHaveBeenCalledOnce()
 })
 
-it('creates two distinct active projects through the public unlocked session', async () => {
-  const f = await setup()
+async function createSession(f: Awaited<ReturnType<typeof setup>>) {
   const password = await wrapAmkWithPassphrase(amk, 'fixture passphrase')
-  const session = new BrowserCloudAccountSession({
+  return new BrowserCloudAccountSession({
     auth: f.auth,
     cryptoTransport: { get: async () => ({ provisioned: true, recovery: null, password: {
       ...password, nonce: encodeBase64Url(password.nonce), ciphertext: encodeBase64Url(password.ciphertext),
@@ -182,6 +183,65 @@ it('creates two distinct active projects through the public unlocked session', a
       close: async () => {},
     })) as never,
   })
+}
+
+it.each(['upload', 'reference'])('distinguishes quota rejection of the project from rejection of its cover %s', async step => {
+  const f = await setup()
+  const session = await createSession(f)
+  vi.mocked(encryptedSyncV3Api.materialCapabilities).mockResolvedValue({stage: true, document: true, note: true, map: true})
+  vi.spyOn(encryptedSyncV3Api, 'webProgressWriteReady').mockResolvedValue(true)
+  const registry: CloudProjectBootstrapListResponse = {current_cursor: 0, projects: []}
+  vi.spyOn(cloudProjectsApi, 'listBootstraps').mockImplementation(async () => structuredClone(registry))
+  const refused = new ApiError(409, 'cloud_storage_quota_exceeded', '')
+  vi.spyOn(encryptedSyncV3Api, 'coverReaderGate').mockResolvedValue({ready: true, missing_devices: 0})
+  const download = vi.spyOn(encryptedCoversApi, 'download')
+  const upload = vi.spyOn(encryptedCoversApi, 'upload').mockImplementation(async (_token, project_id, blob_id, envelope) => {
+    if (step === 'upload') throw refused
+    download.mockResolvedValue(structuredClone(envelope))
+    return {project_id, blob_id, kind: 'project_cover', duplicate: false, size_bytes: envelope.ciphertext.length}
+  })
+  const push = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockRejectedValueOnce(refused)
+    .mockImplementation(async (_token, device, items, pin) => {
+      if (pin.cover) {
+        expect(items[0]!.event.project_id).toBe(registry.projects[0]!.project_id)
+        throw refused
+      }
+      expect(items.map(row => row.event.entity_type)).toEqual(['project_metadata', 'progress'])
+      const { project_id } = items[0]!.event
+      registry.projects.push({ project_id, bootstrap_id: pin.bootstrapId!, origin_device_id: device, state: 'active',
+        initial_event_count: 1, initial_max_server_sequence: 1 })
+      registry.current_cursor = items.length
+      vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockResolvedValue(JSON.stringify({
+        protocol_version: 3, encrypted_sync_version: 3, next_cursor: items.length, has_more: false,
+        items: items.map(({event, object}, index) => ({
+          event: {...event, device_id: device, server_sequence: index + 1},
+          object: {...object, nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)},
+        })),
+      }))
+      return { protocol_version: 3, encrypted_sync_version: 3, current_cursor: items.length,
+        results: items.map(({event}, index) => ({event_id: event.event_id, server_sequence: index + 1, duplicate: false})) }
+    })
+  // Synthetic JPEG framing is enough for the encrypted upload path.
+  const jpeg = Buffer.from('ffd8ffc0000b080001000101011100ffda0008010100003f0000ffd9', 'hex')
+  const create = () => session.createCloudProject('Novel', undefined, undefined, 120, 'data:image/jpeg;base64,' + jpeg.toString('base64'))
+  try {
+    await session.login('fixture', 'fixture')
+    await session.unlock('fixture passphrase')
+    await expect(create()).rejects.toBe(refused)
+    expect(upload).not.toHaveBeenCalled()
+    const result = await create()
+    expect(result).toEqual({projectId: registry.projects[0]!.project_id, serverSequence: 2, coverRejected: refused.code})
+    expect(upload).toHaveBeenCalledOnce()
+    expect(upload.mock.calls[0]![1]).toBe(result.projectId)
+    await expect(create()).rejects.toMatchObject({code: 'duplicate_project_name'})
+    expect(push).toHaveBeenCalledTimes(step === 'upload' ? 2 : 3)
+    expect(registry.projects).toHaveLength(1)
+  } finally { await session.dispose() }
+})
+
+it('creates two distinct active projects through the public unlocked session', async () => {
+  const f = await setup()
+  const session = await createSession(f)
   try {
     await session.login('fixture', 'fixture')
     await expect(session.createCloudProject('Private project')).rejects.toMatchObject({ code: 'key_locked' })

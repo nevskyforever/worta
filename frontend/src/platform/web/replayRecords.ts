@@ -9,6 +9,12 @@ export const REPLAY_LIMITS = Object.freeze({ events: 4096, ciphertextBytes: 32 *
 export class BrowserReplayError extends Error {
   constructor(readonly code: string) { super(`browser_replay_${code}`) }
 }
+/** A matching server echo cannot replace the original upload receipt. */
+export class UnconfirmedNoteEcho extends BrowserReplayError {
+  constructor(readonly projectId: string, readonly eventId: string, readonly cursor: number) {
+    super('unconfirmed_note_echo')
+  }
+}
 export interface ReplayAnchor { registry: CloudProjectBootstrapListResponse; transport: V2Capabilities }
 export interface ReplaySourceSeedReference {
   project_id: string; bootstrap_id: string; origin_device_id: string; genesis_event_id: string

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CloudProjectList from './CloudProjectList.vue'
+import CloudStorageMeter from '@/components/settings/CloudStorageMeter.vue'
 import AdminPanelButton from './AdminPanelButton.vue'
 import CloudAccountActions from './CloudAccountActions.vue'
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
@@ -253,6 +254,9 @@ onBeforeUnmount(() => {
       <strong v-else-if="cloud.preferenceState === 'error'" class="cloud-sync-card__warning">
         {{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}
       </strong>
+      <strong v-else-if="cloud.status === 'completed' && cloud.notificationSyncError" class="cloud-sync-card__warning">
+        {{ t('Обмен изменениями завершён. Не удалось обновить уведомления. Откройте их, чтобы повторить.') }}
+      </strong>
       <strong v-else-if="cloud.status === 'completed'">{{ t('Обмен изменениями завершён') }}</strong>
       <FriendlyStatus simple v-else domain="session" :code="cloud.status" subsystem="sync" />
     </div>
@@ -260,6 +264,8 @@ onBeforeUnmount(() => {
     <p v-if="cloud.authenticated" class="cloud-sync-card__account">
       {{ t('Подключён аккаунт') }}: <strong>{{ cloud.username }}</strong>
     </p>
+    <CloudStorageMeter v-if="cloud.authenticated && cloud.hasProvisionedKey && cloud.status !== 'key_locked'"
+      :key="cloud.username ?? ''" :read="cloud.storageUsage" :refreshing="running" />
     <AdminPanelButton v-if="cloud.authenticated && cloud.canAdminister" />
     <p v-if="!running && !pendingSync && cloud.errorMessage" class="cloud-sync-card__error" role="alert">{{ t(cloud.errorMessage) }}</p>
     <p v-if="!running && localError" class="cloud-sync-card__error" role="alert">{{ localError }}</p>

@@ -4,6 +4,8 @@ import { workPositionsKey } from '@/cloud/workPositions'
 import { IonApp, IonRouterOutlet } from '@ionic/vue'
 import { RouterView } from 'vue-router'
 
+import { QUOTA_EXCEEDED_EVENT } from '@/api/cloudStorage'
+import { storageCopy } from '@/content/cloudStorage'
 import { apiErrorMessage } from '@/api/client'
 import TotpLoginDialog from '@/components/TotpLoginDialog.vue'
 import { settingsApi } from '@/api/settings'
@@ -38,7 +40,10 @@ provide(workPositionsKey, {
   connected: id => cloudSession.canLoadWorkPosition(id),
   load: (eventId, signal) => cloudSession.loadWorkPosition(eventId, signal),
 })
-const syncedHistory = desktopNotifications((signal, mark) => cloudSession.notificationHistory(signal, mark))
+const syncedHistory = desktopNotifications(
+  (signal, mark) => cloudSession.notificationHistory(signal, mark),
+  () => notifications.gameHistory,
+)
 const cloudHistoryEnabled = computed(() => currentPlatform() === 'tauri' && cloudSession.authenticated
   && cloudSession.canRunCycle && ['ready', 'syncing', 'completed', 'remaining_work', 'retryable_error'].includes(cloudSession.status))
 const t = locale.translate
@@ -56,7 +61,12 @@ function finishStartup() {
   document.getElementById('worta-startup')?.remove()
 }
 
+function quotaRejected() {
+  notifications.error(storageCopy(locale.language).rejected)
+}
+
 onMounted(() => {
+  window.addEventListener(QUOTA_EXCEEDED_EVENT, quotaRejected)
   // The account page mounts asynchronously, after this root component.
   if (!router.currentRoute.value.meta.webAccount) finishStartup()
 })
@@ -138,6 +148,7 @@ onAdminSessionInvalidated(() => {
   if (router.currentRoute.value.meta.admin === true) void router.replace('/admin/login')
 })
 onBeforeUnmount(() => {
+  window.removeEventListener(QUOTA_EXCEEDED_EVENT, quotaRejected)
   if (updateTimer !== null) window.clearInterval(updateTimer)
   window.removeEventListener('worta-settings-saved', sendPreferences)
   window.removeEventListener('worta-settings-received', receivePreferences)
@@ -186,7 +197,9 @@ onBeforeUnmount(() => {
       </div>
       <template v-else>
         <AppShell />
-        <NotificationCenter :key="cloudHistoryEnabled ? 'cloud:' + cloudSession.username : 'local'" :cloud="cloudHistoryEnabled ? syncedHistory : undefined" />
+        <NotificationCenter :key="cloudHistoryEnabled ? 'cloud:' + cloudSession.username : 'local'"
+          :cloud="cloudHistoryEnabled ? syncedHistory : undefined"
+          :cloud-refresh-failed="cloudHistoryEnabled && cloudSession.notificationSyncError" />
         <NotificationStack />
         <UpdatePrompt />
       </template>

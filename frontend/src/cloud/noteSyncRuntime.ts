@@ -4,6 +4,7 @@ import { syncDesktopPreferences, PreferenceConflict, type PreferenceChoice } fro
 import type { PreferenceContext } from './sharedPreferences'
 import { exchangePosition } from './workPositionTransport'
 import { syncDesktopPositions } from './desktopWorkPositions'
+import { accountStorage } from '@/api/cloudStorage'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { legalDocumentsApi, type LegalDocumentConfirmation } from '@/api/legalDocuments'
 import type { SupportedLanguage } from '@/types/api'
@@ -260,6 +261,13 @@ export class NoteSyncRuntime {
 
   async loadWorkPosition(eventId: string, signal: AbortSignal) {
     return exchangePosition(await this.preferenceContext(signal), eventId)
+  }
+
+  async storageUsage(signal: AbortSignal) {
+    this.assertNotDisposed()
+    const { value } = await this.auth.authorized(token => accountStorage(token, signal))
+    this.assertNotDisposed()
+    return value
   }
 
   async projectCapacity() {

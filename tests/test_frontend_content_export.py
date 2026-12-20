@@ -31,3 +31,23 @@ def test_frontend_content_export_is_deterministic(tmp_path):
 
     assert changed
     assert export(tmp_path, check=True) == []
+
+
+def test_project_cover_help_uses_the_localized_controls_and_distinct_preset_names():
+    payloads = build_payloads()
+    presets = (
+        'Тёмно-синяя обложка', 'Терракотовая обложка', 'Изумрудная обложка', 'Голубая обложка',
+        'Фиолетовая обложка', 'Бордовая обложка', 'Оливковая обложка', 'Графитовая обложка',
+    )
+    for language in payloads['manifest.json']['languages']:
+        locale = payloads[f'locales/{language}.json']
+        projects = next(s for s in payloads[f'help/{language}.json'] if s['key'] == 'projects')
+        guide = next(s for s in projects['children'] if s['key'] == 'project_cover')
+        assert guide['title'] == locale['Обложка проекта']
+        for control in ('Готовые обложки', 'Выбрать изображение', 'Заменить изображение',
+                        'Кадрировать и переместить', 'Готово', 'Удалить'):
+            assert locale[control] in guide['content']
+        labels = {locale[source] for source in presets}
+        assert len(labels) == len(presets)
+        if language != 'ru':
+            assert labels.isdisjoint(presets)

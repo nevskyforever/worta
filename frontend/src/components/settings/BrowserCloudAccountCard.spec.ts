@@ -6,6 +6,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
+import { storageCopy } from '@/content/cloudStorage'
 import { CryptoError } from '@/crypto'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import { BrowserCloudReadError } from '@/platform/web/cloudRead'
@@ -176,6 +177,11 @@ it('offers keyboard submission only when unlocked, preserves a failed name, and 
   await flushPromises()
   expect(form.get('[role="alert"]').text()).toContain('с тем же названием')
   expect(form.get('input').element.value).toBe('  Первый проект  ')
+  fixture.createCloudProject.mockRejectedValueOnce(new ApiError(409, 'cloud_storage_quota_exceeded', ''))
+  await form.trigger('submit')
+  await flushPromises()
+  expect(form.get('[role="alert"]').text()).toContain('не хватает места в облаке')
+  expect(form.get('input').element.value).toBe('  Первый проект  ')
   fixture.createCloudProject.mockImplementationOnce(async () => {
     fixture.cloudResponse = { cloud_project_ids: ['new-cloud-project'], cloud_project_count: 1, max_cloud_projects: 8 }
     return { projectId: 'new-cloud-project', serverSequence: 1 }
@@ -189,6 +195,42 @@ it('offers keyboard submission only when unlocked, preserves a failed name, and 
   await flushPromises()
   expect(wrapper.find('[data-testid="cloud-project-create"]').exists()).toBe(false)
   wrapper.unmount()
+})
+
+it('opens the saved project once and replaces the generic storage error when only its cover was rejected', async () => {
+  const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  const notices = useNotificationsStore(pinia)
+  fixture.status = 'unlocked'
+  fixture.cloudResponse = { cloud_project_ids: [], cloud_project_count: 0, max_cloud_projects: 8 }
+  const session = Object.assign(new BrowserCloudAccountSession(), {
+    cloudSyncMode: async () => 3,
+    projectPauses: async () => [],
+    readCloudProject: async (projectId: string) => ({
+      projectId, cursor: 1, metadata: { name: 'Роман', status: 'активен', unit: 'symbols', goal: 100 },
+    }),
+  })
+  fixture.createCloudProject.mockImplementationOnce(async () => {
+    notices.error(storageCopy('ru').rejected)
+    fixture.cloudResponse = { cloud_project_ids: ['saved'], cloud_project_count: 1, max_cloud_projects: 8 }
+    return { projectId: 'saved', serverSequence: 1, coverRejected: 'cloud_storage_quota_exceeded' }
+  })
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'project' },
+    global: { plugins: [pinia], stubs: { ProjectCreateDialog: true, BrowserCloudProjectRead: true, RouterLink: true } },
+  })
+  try {
+    await flushPromises()
+    await wrapper.vm.newProject()
+    const dialog = wrapper.getComponent({ name: 'ProjectCreateDialog' })
+    dialog.vm.$emit('submit', { name: 'Роман', cover_image: 'data:image/jpeg;base64,/9j/2Q==' })
+    await flushPromises()
+    expect(fixture.createCloudProject).toHaveBeenCalledOnce()
+    expect(wrapper.findComponent({ name: 'ProjectCreateDialog' }).exists()).toBe(false)
+    expect(wrapper.getComponent({ name: 'BrowserCloudProjectRead' }).props('projectId')).toBe('saved')
+    expect(notices.notifications).toMatchObject([{ kind: 'warning', message: storageCopy('ru').coverRejected }])
+  } finally { wrapper.unmount(); notices.clear() }
 })
 
 it('provides verified covers on direct game entry and drops an outdated cover when the reference changes', async () => {

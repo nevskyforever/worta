@@ -33,6 +33,8 @@ import { documentViewsKey, type DocumentViewState } from './documentViewState'
 import type { SearchRecovery } from '@/search/web'
 import { provide, inject, toRaw, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
+import { quotaExceeded } from '@/api/cloudStorage'
+import { storageCopy } from '@/content/cloudStorage'
 import { loginErrorMessage } from '@/api/userAuth'
 import type { CloudProjectsResponse } from '@/api/cloudProjects'
 import { confirmationFor } from '@/api/legalDocuments'
@@ -728,6 +730,13 @@ async function createCloudProject(project?: ProjectCreate): Promise<void> {
         auto_freeze: project.auto_freeze, streak_enabled: project.streak_enabled,
     } : undefined, project?.total ?? 0, project?.cover_image)
     if (controller.signal.aborted || session.status !== 'unlocked') return
+    if (created.coverRejected) {
+      // Replace the generic quota notice from the transport with the verified result.
+      const copy = storageCopy(locale.language)
+      const generic = notifications.notifications.find(item => item.kind === 'error' && item.message === copy.rejected)
+      if (generic) notifications.dismiss(generic.id)
+      notifications.warning(copy.coverRejected)
+    }
     planOpen.value = false
     cloudProjectName.value = ''
     search.value = ''
@@ -741,6 +750,8 @@ async function createCloudProject(project?: ProjectCreate): Promise<void> {
     if (controller.signal.aborted || session.status !== 'unlocked') return
     if (cause instanceof BrowserCloudReadError && cause.code === 'duplicate_project_name') {
       cloudCreateError.value = t('Проект с таким именем уже существует.')
+    } else if (quotaExceeded(cause)) {
+      cloudCreateError.value = storageCopy(locale.language).rejected
     } else if (cause instanceof ApiError && cause.code === 'cloud_project_limit_reached') {
       cloudCreateError.value = createWords.value.limit
     } else if (cause instanceof ApiError && cause.code === 'sync_transport_mode_incompatible') {

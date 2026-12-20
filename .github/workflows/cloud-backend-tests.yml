@@ -49,6 +49,7 @@ jobs:
               tests/test_web_replay_source_seed.py
               tests/test_web_replay_ordered_content.py
               tests/test_web_replay_native_content_conflict.py
+              tests/test_web_note_recovery.py
               tests/test_cloud_c18_content_note_acceptance.py
               tests/test_cloud_c18_map_gate.py
               tests/test_cloud_c18_map_acceptance.py
@@ -412,6 +413,7 @@ jobs:
             tests/test_cloud_email_recovery.py \
             tests/test_cloud_registration.py \
             tests/test_cloud_limits.py \
+            tests/test_cloud_storage.py \
             tests/test_cloud_reserved_usernames.py \
             tests/test_cloud_admin.py \
             tests/test_cloud_invitations.py \

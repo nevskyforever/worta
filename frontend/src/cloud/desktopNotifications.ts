@@ -1,9 +1,51 @@
 import { gameApi } from '@/api/game'
 import type { GameNotifications } from '@/types/game'
 
+// Desktop commands and replay work can finish after cancellation. Stop waiting
+// immediately and do not let an old promise publish a late result.
+export function untilAborted<T>(signal: AbortSignal, task: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(signal.reason)
+    if (signal.aborted) cancel()
+    else signal.addEventListener('abort', cancel, { once: true })
+    task.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel))
+  })
+}
+
+// One encrypted replay per session while both the notification center and a
+// manual sync wait for it. Never cache the result or combine read receipts.
+export function sharedNotificationReads() {
+  let active: { controller: AbortController, task: Promise<GameNotifications>, readers: number } | undefined
+  function cancel() {
+    active?.controller.abort()
+    active = undefined
+  }
+  async function read(signal: AbortSignal, load: (signal: AbortSignal) => Promise<GameNotifications>) {
+    signal.throwIfAborted()
+    if (!active) {
+      const controller = new AbortController()
+      const task = untilAborted(controller.signal, load(controller.signal)).finally(() => {
+        if (active?.controller === controller) active = undefined
+      })
+      active = { controller, task, readers: 0 }
+    }
+    const request = active
+    request.readers++
+    try { return await untilAborted(signal, request.task) }
+    finally {
+      request.readers--
+      if (request === active && !request.readers) cancel()
+    }
+  }
+  return { read, cancel }
+}
+
 // Never send native notification identifiers to the server. They may contain
 // local domain event keys and belong to the offline profile.
-export function desktopNotifications(load: (signal: AbortSignal, mark: string[]) => Promise<GameNotifications>) {
+export function desktopNotifications(
+  load: (signal: AbortSignal, mark: string[]) => Promise<GameNotifications>,
+  previous?: () => GameNotifications,
+) {
   return async (signal: AbortSignal, mark: string[] = [], strict = false): Promise<GameNotifications> => {
     const remoteIds = mark.filter(id => id.startsWith('cloud:')).map(id => id.slice(6))
     const localIds = mark.filter(id => !id.startsWith('cloud:')).map(id => id.startsWith('local:') ? id.slice(6) : id)
@@ -12,13 +54,21 @@ export function desktopNotifications(load: (signal: AbortSignal, mark: string[])
       signal.throwIfAborted()
       if (local.unread.some(item => item.id === id)) local = await gameApi.markNotificationRead(id)
     }
+    signal.throwIfAborted()
     let remote: GameNotifications
     try {
       remote = await load(signal, remoteIds)
     } catch (error) {
       if (strict || remoteIds.length || signal.aborted) throw error
-      remote = { read: [], unread: [], unread_count: 0 }
+      // Offline refresh can still update local entries. Retain the last
+      // verified cloud entries from this session until a new read succeeds.
+      const snapshot = previous?.()
+      const retained = (section: 'read' | 'unread') => (snapshot?.[section] ?? [])
+        .filter(item => item.id.startsWith('cloud:')).map(item => ({ ...item, id: item.id.slice(6) }))
+      const unread = retained('unread')
+      remote = { read: retained('read'), unread, unread_count: unread.length }
     }
+    signal.throwIfAborted()
     const merge = (section: 'read' | 'unread') => [
       ...local[section].map(item => ({ ...item, id: 'local:' + item.id })),
       ...remote[section].map(item => ({ ...item, id: 'cloud:' + item.id })),

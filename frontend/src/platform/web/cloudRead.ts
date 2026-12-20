@@ -17,7 +17,7 @@ import { appendWebStage, type WebStructure } from './webStructure'
 import { readSyncState } from './syncState'
 import { encryptedSyncV3Api, isAccountItem, parseV3Pull } from '@/api/encryptedSyncV3'
 import { ApiError, ApiResponseTooLargeError } from '@/api/client'
-import type { NormalUserAuthRuntime } from '@/auth/userAuth'
+import { StaleAuthContextError, type NormalUserAuthRuntime } from '@/auth/userAuth'
 import type { AuthoritativeKeyContextLease } from '@/auth/keyContext'
 import type { ProjectMetadata, ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import { metadataImportSnapshot } from '@/cloud/metadataImportSnapshot'
@@ -110,6 +110,9 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
   const { auth, lease, deviceId, projectId, signal, current } = input
   const context = auth.requireContext()
   const check = () => {
+    // authorized() invalidates the session before propagating a 401. Keep
+    // this distinct from an interrupted Desktop notification request.
+    if (notificationOnly && !signal.aborted && !auth.isCurrent(context)) throw new StaleAuthContextError()
     if (signal.aborted || !current() || !auth.isCurrent(context) || !lease.isCurrent()
       || lease.canonicalUserId !== context.userId || lease.authEpoch !== context.authEpoch) fail('session_closed')
   }
@@ -486,6 +489,9 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       await clearReadCache()
     if (error instanceof BrowserCloudReadError) throw error
     if (error instanceof ApiError) {
+      // Desktop needs the status for session gates and redacted diagnostics.
+      // Keep the Web reader's public errors unchanged and drop HTTP details.
+      if (notificationOnly) throw new ApiError(error.status, error.code, '')
       if (error.status === 0 && error.code === 'network_error') fail('connection_failed')
       const gates = ['sync_device_not_registered', 'sync_transport_mode_incompatible', 'compression_reader_required',
         'content_note_reader_required', 'map_reader_required', 'document_reader_required', 'progress_reader_required']

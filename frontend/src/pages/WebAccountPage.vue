@@ -8,6 +8,7 @@ import NotificationStack from '@/components/ui/NotificationStack.vue'
 import AppShell from '@/layouts/AppShell.vue'
 import ProjectMetadataSummary from '@/components/settings/ProjectMetadataSummary.vue'
 import { webProjectSyncKey } from '@/components/settings/projectSync'
+import CloudStorageMeter from '@/components/settings/CloudStorageMeter.vue'
 import AdminPanelButton from '@/components/settings/AdminPanelButton.vue'
 import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
 import CloudProjectList from '@/components/settings/CloudProjectList.vue'
@@ -175,6 +176,8 @@ function syncRoute(status: typeof session.status): void {
         <div class="settings-card__heading"><h2 id="web-account-heading">{{ t('Облачная синхронизация') }}</h2></div>
         <PublicLegalLink />
         <p v-if="accountCard.connectedUsername" class="cloud-sync-card__account">{{ t('Подключён аккаунт') }}: <strong>{{ accountCard.connectedUsername }}</strong></p>
+        <CloudStorageMeter v-if="unlocked" :key="accountCard.connectedUsername ?? ''"
+          :read="signal => session.storageUsage(signal)" :refreshing="accountCard.refreshingProjects" />
         <AdminPanelButton v-if="unlocked && session.canAdminister" />
         <CloudAccountActions :busy="accountCard.busy" :refreshing="accountCard.refreshingProjects"
           @refresh="accountCard.loadCloudCatalog()" @lock="accountCard.lock()" @logout="accountCard.logout()" />

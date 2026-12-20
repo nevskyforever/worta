@@ -18,6 +18,9 @@ const api = vi.hoisted(() => ({
   saveRegistration: vi.fn(),
   limits: vi.fn(),
   saveLimits: vi.fn(),
+  storage: vi.fn(),
+  saveStorage: vi.fn(),
+  saveUserStorage: vi.fn(),
   reserved: vi.fn(),
   userLimit: vi.fn(),
   lifecycle: vi.fn(),
@@ -72,6 +75,7 @@ beforeEach(() => {
   api.reserved.mockResolvedValue([])
   api.invitations.mockResolvedValue([])
   api.access.mockResolvedValue({ pending_invitations: 4 })
+  api.storage.mockResolvedValue({ quota_bytes: 26214400 })
   api.limits.mockResolvedValue({ max_cloud_projects: 8 })
   api.saveLimits.mockResolvedValue({ max_cloud_projects: 10 })
   api.saveRegistration.mockResolvedValue(settings)
@@ -241,5 +245,67 @@ describe('admin access and invitations', () => {
     finish(group({ username: 'obsolete' }))
     await flushPromises()
     expect(panel.text()).not.toContain('obsolete')
+  })
+})
+
+describe('cloud storage limits', () => {
+  const storage = { quota_bytes: 102400, override_bytes: 102400, used_bytes: 97280, free_bytes: 5120 }
+
+  it('updates bytes independently and checks whole units before submitting', async () => {
+    api.saveStorage.mockResolvedValue({ quota_bytes: 0 })
+    const panel = mount(AdminRegistration, props(2))
+    await flushPromises()
+    const form = panel.get('.ua-storage-form')
+    expect(form.get<HTMLInputElement>('input').element.value).toBe('25')
+    expect(form.get<HTMLSelectElement>('select').element.value).toBe('2')
+    await form.get('input').setValue('0.5')
+    await form.trigger('submit')
+    expect(api.saveStorage).not.toHaveBeenCalled()
+    await form.get('input').setValue('0')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(api.saveStorage).toHaveBeenLastCalledWith(0)
+    expect(api.saveLimits).not.toHaveBeenCalled()
+    expect(api.saveRegistration).not.toHaveBeenCalled()
+    await form.get('input').setValue('2')
+    await form.get('select').setValue('3')
+    await form.trigger('submit')
+    expect(api.saveStorage).toHaveBeenLastCalledWith(2 * 1024 ** 3)
+  })
+
+  it('shows approaching accounts, filters server pages and allows a separate override reset', async () => {
+    api.users.mockResolvedValue(group({ storage }))
+    const panel = mount(AdminUsers, props(2))
+    await flushPromises()
+    expect(panel.get('.ua-storage-summary').attributes('data-level')).toBe('critical')
+    expect(panel.get('.ua-storage-summary').text()).toContain('95 КиБ / 100 КиБ')
+    await panel.get('.ua-storage-filter').trigger('click')
+    expect(api.users).toHaveBeenLastCalledWith(expect.stringContaining('storage_warning=true'))
+    await flushPromises()
+    await panel.get('.ua-ellipsis').trigger('click')
+    const form = panel.get('.ua-storage-form')
+    await form.get('input').setValue('0')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(api.saveUserStorage).toHaveBeenLastCalledWith('target', 0)
+    await panel.get('.ua-ellipsis').trigger('click')
+    await button(panel, 'Вернуть общий').trigger('click')
+    expect(api.saveUserStorage).toHaveBeenLastCalledWith('target', null)
+    expect(api.userLimit).not.toHaveBeenCalled()
+  })
+
+  it('hides the override on protected accounts and refuses malformed data', async () => {
+    api.users.mockResolvedValueOnce(group({ storage, is_owner: true }))
+      .mockResolvedValueOnce(group({ storage: { ...storage, override_bytes: 0 } }))
+    const panel = mount(AdminUsers, props(2))
+    await flushPromises()
+    await panel.get('.ua-ellipsis').trigger('click')
+    expect(panel.find('.ua-storage-form').exists()).toBe(false)
+    await panel.get('.ua-storage-filter').trigger('click')
+    await flushPromises()
+    expect(panel.get('.ua-storage-summary').text()).toContain('Не удалось')
+    await panel.get('.ua-ellipsis').trigger('click')
+    expect(panel.find('.ua-storage-form').exists()).toBe(false)
+    expect(api.saveUserStorage).not.toHaveBeenCalled()
   })
 })

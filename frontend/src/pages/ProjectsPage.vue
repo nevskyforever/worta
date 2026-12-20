@@ -333,7 +333,10 @@ async function synchronizeAll(projectId?: string): Promise<void> {
         notice.syncPhase = 'cloud'
         if (connected()) await cloud.syncAll()
         if (connected() && cloud.status === 'completed' && !cloud.incompleteSync) {
-          if (kind === 'success') message = t('Обмен изменениями завершён')
+          if (kind === 'success' && cloud.notificationSyncError) {
+            kind = 'warning'
+            message = t('Обмен изменениями завершён. Не удалось обновить уведомления. Откройте их, чтобы повторить.')
+          } else if (kind === 'success') message = t('Обмен изменениями завершён')
         } else {
           const pending = cloud.status === 'remaining_work' || cloud.status === 'blocked'
           if (kind !== 'error') kind = pending ? 'warning' : 'error'

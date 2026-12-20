@@ -144,6 +144,31 @@ describe('CloudSyncSettingsCard', () => {
     wrapper.unmount()
   })
 
+  it('reads the shared storage meter only while the Desktop account is unlocked', async () => {
+    const pinia = createPinia(); setActivePinia(pinia)
+    useLocaleStore(pinia).language = 'ru'
+    const instance = runtime()
+    instance.storageUsage = vi.fn().mockResolvedValue({
+      used_bytes: 20 * 1024 ** 2, quota_bytes: 25 * 1024 ** 2, free_bytes: 5 * 1024 ** 2,
+    })
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const cloud = useCloudSessionStore(); cloud.initialize()
+    const wrapper = mount(CloudSyncSettingsCard, {
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+    })
+    await cloud.login('user', 'test')
+    expect(instance.storageUsage).not.toHaveBeenCalled()
+    await cloud.unlock('key')
+    await flushPromises()
+    expect(wrapper.get('[role=meter]').attributes('aria-valuenow')).toBe('80')
+    expect(wrapper.get('.storage-meter[data-level=warning]').text()).toContain('Свободно · 5 МиБ')
+    await wrapper.get('[data-testid=cloud-account-lock]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.storage-meter').exists()).toBe(false)
+    expect(instance.storageUsage).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
   it('allows another password and sync attempt after decryption failed', async () => {
     const pinia = createPinia(); setActivePinia(pinia)
     const instance = runtime()
@@ -178,7 +203,8 @@ describe('CloudSyncSettingsCard', () => {
     cloud.canRunCycle = false
     cloud.incompleteSync = true
     cloud.status = 'retryable_error'
-    cloud.failedPhase = 'Уведомления'
+    cloud.failedPhase = 'Тексты'
+    cloud.notificationSyncError = true
     cloud.errorMessage = 'duplicate'
     cloud.preferenceState = 'error'
     const wrapper = mount(CloudSyncSettingsCard, {
@@ -211,6 +237,12 @@ describe('CloudSyncSettingsCard', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Локальные изменения сохранены.')
     expect(wrapper.text()).not.toContain('Обмен изменениями завершён')
+    cloud.preferenceState = 'idle'
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toContain('Обмен изменениями завершён. Не удалось обновить уведомления.')
+    cloud.notificationSyncError = false
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe('Обмен изменениями завершён')
     wrapper.unmount()
   })
 

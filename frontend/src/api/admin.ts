@@ -1,5 +1,6 @@
 import { ApiError, apiRequest } from './client'
 import { loginWithTotp } from './totp'
+import { validByteCount, validUserStorage, type UserStorage } from './cloudStorage'
 import { adminIdle } from './adminIdle'
 
 export interface AdminTokens { access_token: string; refresh_token: string; access_expires_in: number }
@@ -34,6 +35,7 @@ export interface AdminUser {
   admin_level: AdminLevel | null
   totp_enabled: boolean
   invitation_pending: boolean
+  storage?: UserStorage
 }
 export interface AdminUsers {
   users: AdminUser[]
@@ -203,6 +205,27 @@ export const adminApi = {
   userLimit: (id: string, max_cloud_projects_override: number | null) => authorized(`/api/v1/admin/users/${id}/limits`, { method: 'PATCH', body: { max_cloud_projects_override } }),
   registration: () => authorized<RegistrationSettings>('/api/v1/admin/registration'),
   saveRegistration: (body: Partial<Pick<RegistrationSettings, 'mode' | 'max_users'>>) => authorized<RegistrationSettings>('/api/v1/admin/registration', { method: 'PATCH', body }),
+  async storage() {
+    const value = await authorized<{ quota_bytes: number }>('/api/v1/admin/storage')
+    if (!validByteCount(value?.quota_bytes)) throw new Error('invalid_storage_quota')
+    return value
+  },
+  async saveStorage(quota_bytes: number) {
+    if (!validByteCount(quota_bytes)) throw new Error('invalid_storage_quota')
+    const value = await authorized<{ quota_bytes: number }>('/api/v1/admin/storage', {
+      method: 'PUT', body: { quota_bytes },
+    })
+    if (value?.quota_bytes !== quota_bytes) throw new Error('invalid_storage_quota')
+    return value
+  },
+  async saveUserStorage(id: string, quota_bytes: number | null) {
+    if (quota_bytes !== null && !validByteCount(quota_bytes)) throw new Error('invalid_storage_quota')
+    const value = await authorized<UserStorage>(`/api/v1/admin/users/${encodeURIComponent(id)}/storage`, {
+      method: 'PUT', body: { quota_bytes },
+    })
+    if (!validUserStorage(value) || value.override_bytes !== quota_bytes) throw new Error('invalid_storage_quota')
+    return value
+  },
   limits: () => authorized<{ max_cloud_projects: number }>('/api/v1/admin/limits'),
   saveLimits: (max_cloud_projects: number) => authorized<{ max_cloud_projects: number }>('/api/v1/admin/limits', { method: 'PATCH', body: { max_cloud_projects } }),
   reserved: () => authorized<ReservedUsername[]>('/api/v1/admin/reserved-usernames'),

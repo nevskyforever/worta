@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { adminApi, type AdminAccess, type AdminLevel, type AdminUser } from '@/api/admin'
+import { validUserStorage } from '@/api/cloudStorage'
+import { formatStorage, storageCopy } from '@/content/cloudStorage'
+import { useLocaleStore } from '@/stores/locale'
+import StorageLimitForm from './StorageLimitForm.vue'
 import AdminRoleSelect from './AdminRoleSelect.vue'
 import { useAdminText } from './copy'
 
@@ -9,6 +13,8 @@ const emit = defineEmits<{ busy: [active: boolean]; changed: []; invite: [] }>()
 const { t, date, errorText } = useAdminText()
 type Action = 'unblock' | 'block' | 'approve' | 'reject' | 'revoke' | 'assign' | 'delete'
 const busy = ref(false)
+const locale = useLocaleStore()
+const storage = computed(() => validUserStorage(props.user.storage) ? props.user.storage : null)
 const error = ref('')
 const action = ref<Action>()
 const confirmation = ref('')
@@ -40,10 +46,11 @@ function select(next?: Action) {
   action.value = next
   confirmation.value = error.value = ''
 }
-async function submit(kind: Action | 'limit', value: number | null = null) {
-  if (busy.value || (!props.editable && !(ownLimit.value && kind === 'limit'))) return
+async function submit(kind: Action | 'limit' | 'storage', value: number | null = null) {
+  const changeLimit = kind === 'limit' || kind === 'storage'
+  if (busy.value || (!props.editable && !(ownLimit.value && changeLimit))) return
   const { id, username } = props.user
-  if (kind === 'limit') {
+  if (changeLimit) {
     if (props.access.admin_level < 2) return
   } else {
     if (kind === 'assign' ? !(mayAssign.value || (mayRemove.value && level.value === null)) : !actions.value.includes(kind))
@@ -55,6 +62,7 @@ async function submit(kind: Action | 'limit', value: number | null = null) {
   error.value = ''
   try {
     if (kind === 'limit') await adminApi.userLimit(id, value)
+    else if (kind === 'storage') await adminApi.saveUserStorage(id, value)
     else if (kind === 'assign') await adminApi.changeRole(id, level.value)
     else if (kind === 'delete') await adminApi.deleteUser(id, confirmation.value)
     else if (kind === 'revoke') await adminApi.revoke(id)
@@ -78,6 +86,11 @@ async function submit(kind: Action | 'limit', value: number | null = null) {
         <template v-if="user.admin_level && !user.is_owner"> · {{ t('level') }} {{ user.admin_level }}</template>
       </span>
       <span>{{ date(user.created_at) }}</span>
+      <span v-if="storage">
+        {{ storageCopy(locale.language).title }} · {{ formatStorage(storage.used_bytes, locale.language, true) }} /
+        {{ formatStorage(storage.quota_bytes, locale.language, true) }}
+        ({{ t(storage.override_bytes === null ? 'global' : 'individual') }})
+      </span>
       <span>{{ t(user.email_verified ? 'verified' : 'notVerified') }}</span>
       <span v-if="user.role === 'admin'">{{ t(user.totp_enabled ? 'otpEnabled' : 'otpPending') }}</span>
     </div>
@@ -113,6 +126,8 @@ async function submit(kind: Action | 'limit', value: number | null = null) {
             {{ t('restoreGlobal') }}
           </button>
         </form>
+        <StorageLimitForm v-if="storage && access.admin_level >= 2" individual :bytes="storage.override_bytes"
+          :busy="busy" @save="submit('storage', $event)" />
         <div v-if="editable && mayAssign" class="w-flex ua-permissions">
           <AdminRoleSelect v-model="level" :disabled="busy" />
           <button class="ua-btn" :disabled="busy || user.admin_level === level" @click="select('assign')">

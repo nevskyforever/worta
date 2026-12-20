@@ -20,11 +20,22 @@ import {
 } from 'ionicons/icons'
 import { adminApi, type AccountStatus, type AdminAccess, type AdminUser, type AdminUsers } from '@/api/admin'
 import { useAdminText } from './copy'
+import { validUserStorage, type UserStorage } from '@/api/cloudStorage'
+import { formatStorage, storageCopy, storageLevel, storagePercent } from '@/content/cloudStorage'
+import { useLocaleStore } from '@/stores/locale'
 import UserActions from './UserActions.vue'
 
 const props = defineProps<{ access: AdminAccess }>()
 defineEmits<{ navigate: [tab: 'registration' | 'invitations'] }>()
 const { t, number, date, errorText } = useAdminText()
+const locale = useLocaleStore()
+const onlyWarning = ref(false)
+function storageSummary(usage: UserStorage) {
+  const label = storageCopy(locale.language).title
+  const percent = usage.quota_bytes ? ' · ' + storagePercent(usage) + '%' : ''
+  return label + ' · ' + formatStorage(usage.used_bytes, locale.language) + ' / '
+    + formatStorage(usage.quota_bytes, locale.language) + percent
+}
 const filters = [
   { id: '', label: 'allUsers', icon: peopleOutline, color: 'blue' },
   { id: 'active', label: 'active', icon: checkmarkCircleOutline, color: 'teal' },
@@ -77,6 +88,7 @@ async function load(id: number) {
     offset: String(start.value),
     order: desc.value ? 'desc' : 'asc',
   })
+  if (onlyWarning.value) params.set('storage_warning', 'true')
   if (query.value.trim()) params.set('search', query.value.trim())
   if (role.value) params.set('role', role.value)
   if (status.value) params.set('status', status.value)
@@ -119,6 +131,7 @@ function sortByRegistration() {
   changePage()
 }
 function reset() {
+  onlyWarning.value = false
   query.value = role.value = status.value = ''
   changePage()
 }
@@ -209,6 +222,11 @@ onUnmounted(() => {
           </select>
         </div>
       </div>
+      <button type="button" class="ua-btn ua-storage-filter" :aria-pressed="onlyWarning" :disabled="busy"
+        @click="onlyWarning = !onlyWarning; changePage()">
+        <IonIcon :icon="checkmarkCircleOutline" aria-hidden="true" />
+        {{ t('limitedStorage') }}
+      </button>
       <div class="ua-grid ua-cols">
         <span>{{ t('user') }}</span
         ><span>{{ t('status') }}</span
@@ -259,6 +277,12 @@ onUnmounted(() => {
             >
               <IonIcon :icon="u.id === selected ? closeOutline : ellipsisHorizontal" aria-hidden="true" />
             </button>
+            <div v-if="validUserStorage(u.storage)" class="ua-storage-summary"
+              :data-level="storageLevel(storagePercent(u.storage))">
+              <span>{{ storageSummary(u.storage) }} · {{ t(u.storage.override_bytes === null ? 'global' : 'individual') }}</span>
+              <span class="ua-meter" aria-hidden="true"><span :style="{ width: storagePercent(u.storage) + '%' }" /></span>
+            </div>
+            <small v-else class="ua-storage-summary">{{ storageCopy(locale.language).failed }}</small>
           </div>
           <UserActions
             v-if="selected === u.id"

@@ -8,11 +8,11 @@ import { assertReplayOwnerTransition, replayCoverage, type ReplaySnapshot } from
 import { verifyStoredContentNoteProof } from './contentNoteProof'
 import { validateReplayManifest } from './replayRecords'
 
-async function setup() {
+async function setup(mutation: 'update' | 'delete' = 'update') {
   const f = await routeSetup()
   const root = await received(f, 2, 1, null, 'upsert', p => { p.note.metadata = {} }, 'content-note')
   await f.notes.apply(scope, 2)
-  await contentRow(f, 3, { mutation: 'update', parent: root.event_id })
+  await contentRow(f, 3, { mutation, parent: root.event_id })
   const manifest = { record_version: 5 as const, contract_version: 5 as const, metadata_cursor: 1, applied_cursor: 2,
     source_seeds: [], account_id: scope.accountId, device_id: scope.deviceId, canonical_user_id: scope.canonicalUserId,
     generation: crypto.randomUUID(), anchor: { registry: { current_cursor: 3, projects: [] },
@@ -34,6 +34,20 @@ it('genuine Legacy -> Content atomic owner records qualify the v5 transition and
   assertReplayOwnerTransition(after, structuredClone(after), 3, 'already_applied')
   expect(after.rows[2]).toMatchObject({ record_version: 7, state: 'content_note_proven' })
   expect(after.noteHistory!.find(r => r.record_kind === 'candidate' && r.event_id === after.rows[2]!.event_id)).toMatchObject({ record_version: 2 })
+})
+it('accepts a proven linear tombstone only on v6, with a live parent and a deleted projection', async () => {
+  const { before, after } = await setup('delete')
+  expect(() => assertReplayOwnerTransition(before, after, 3, 'applied')).toThrow()
+  for (const snapshot of [before, after]) {
+    snapshot.manifest = { ...snapshot.manifest!, record_version: 6, contract_version: 6 }
+  }
+  assertReplayOwnerTransition(before, after, 3, 'applied')
+  const invalid = structuredClone(before)
+  invalid.notes![0]!.deleted = true
+  expect(() => assertReplayOwnerTransition(invalid, after, 3, 'applied')).toThrow()
+  const unchanged = structuredClone(after)
+  unchanged.notes = before.notes
+  expect(() => assertReplayOwnerTransition(before, unchanged, 3, 'applied')).toThrow()
 })
 it.each(['source', 'projection', 'head', 'candidate', 'coverage', 'wire', 'proof', 'transport'] as const)('partial/corrupt %s transition is refused', async kind => {
   const { before, after } = await setup()

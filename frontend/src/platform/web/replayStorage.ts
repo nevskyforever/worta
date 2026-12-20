@@ -1,3 +1,4 @@
+import { inspectPendingNote, unresolvedPublications, type PendingNote } from './pendingNote'
 import { planStage, stageBody, checkStageBody, type StageEdit } from './stageAuthor'
 import { decodeMaterial, sealMaterial, type MaterialEdit } from './materialAuthor'
 import type { MapEvent } from '@/cloud/mapCodec'
@@ -195,8 +196,7 @@ class BrowserReplayStorage {
     const gate = await auth.authorized(token => encryptedSyncV3Api.materialCapabilities(token, this.signal))
     if (!current() || !gate.value.stage) throw new BrowserPersistenceError('unsupported_local_source')
     const events = await lease.use(amk => planStage(this.scope, snapshot, edit, amk, current))
-    let pending = (snapshot.author?.out as BrowserOutboxRecord[] ?? []).filter(item =>
-      !snapshot.rows.some(row => row.event_id === item.event_id)).sort((a,b) => a.local_ordinal - b.local_ordinal)
+    let pending = unresolvedPublications(snapshot)
     if (!pending.length) {
       const bodies = await lease.use(amk => Promise.all(events.map(event => stageBody(event, amk))))
       const queue = new BrowserSyncDurability(this.publicationTransaction(snapshot, current))
@@ -213,7 +213,7 @@ class BrowserReplayStorage {
     const response = await auth.authorized(token => encryptedSyncV3Api.pushWorkspace(token, this.scope.deviceId, wires, pin, this.signal))
       .catch(async error => {
         if (current() && error instanceof ApiError && error.status === 409
-          && ['workspace_snapshot_changed', 'workspace_parent_changed'].includes(error.code))
+          && ['workspace_snapshot_changed', 'workspace_parent_changed', 'cloud_storage_quota_exceeded'].includes(error.code))
           for (const item of [...pending].reverse()) await this.discardRejectedPublication(await this.read(), item, current)
         throw error
       })
@@ -224,7 +224,19 @@ class BrowserReplayStorage {
     }
   }
 
-  async publishMaterial(auth: NormalUserAuthRuntime, keys: RuntimeKeyContext, edit: MaterialEdit, extra: MaterialEdit[] = []) {
+  /** Called only after the user chose the server copy and confirmed abandoning this exact attempt. */
+  async abandonNote(auth: NormalUserAuthRuntime, keys: RuntimeKeyContext, expected: PendingNote) {
+    const context = auth.requireContext(), lease = keys.leaseForAccount(this.scope.accountId)
+    const current = () => !this.signal.aborted && auth.isCurrent(context) && !!lease?.isCurrent()
+    if (!lease || context.userId !== this.scope.canonicalUserId || !current()) throw new BrowserPersistenceError('closed')
+    const snapshot = await this.read()
+    const pending = await lease.use(amk => inspectPendingNote(this.scope, snapshot, expected.edit.projectId, amk, !!expected.competingEventId))
+    if (!pending || !replaySame(pending, expected)) throw new BrowserPersistenceError('stale_authority')
+    await this.discardRejectedPublication(snapshot, unresolvedPublications(snapshot)[0]!, current)
+  }
+
+  async publishMaterial(auth: NormalUserAuthRuntime, keys: RuntimeKeyContext, edit: MaterialEdit, extra: MaterialEdit[] = [],
+    retryOnly = false) {
     const edits = [edit, ...extra]
     if (extra.length && (edits.length > 100 || new Set(edits.map(e => e.stageId)).size !== edits.length
       || new Set(edits.map(e => e.eventId)).size !== edits.length
@@ -238,8 +250,12 @@ class BrowserReplayStorage {
       throw new BrowserPersistenceError('stale_authority')
     const gate = await auth.authorized(token => encryptedSyncV3Api.materialCapabilities(token, this.signal))
     if (!current() || !gate.value[edit.kind]) throw new BrowserPersistenceError('unsupported_local_source')
-    let pending = (snapshot.author?.out as BrowserOutboxRecord[] ?? []).filter(item =>
-      !snapshot.rows.some(row => row.event_id === item.event_id)).sort((a,b) => a.local_ordinal - b.local_ordinal)
+    let pending = unresolvedPublications(snapshot)
+    if (retryOnly) {
+      const prior = await lease.use(amk => inspectPendingNote(this.scope, snapshot, edit.projectId, amk))
+      if (!current() || !prior?.unchanged || extra.length || !replaySame(prior.edit, edit))
+        throw new BrowserPersistenceError('stale_authority')
+    }
     if (!pending.length) {
       const bodies = await lease.use(amk => Promise.all(edits.map(e => sealMaterial(this.scope, snapshot, e, amk, current))))
       const queue = new BrowserSyncDurability(this.publicationTransaction(snapshot, current))
@@ -260,12 +276,19 @@ class BrowserReplayStorage {
           projectId: edit.projectId, entityId: wire.event.entity_id, entityType: edit.kind, eventId: edit.eventId },
         wire.object) as DocumentEvent | MapEvent | import('@/cloud/contentNoteCodec').ContentNoteEvent
         if ('event' in event || edit.kind === 'note') {
-          if (!('event' in event) || edit.kind !== 'note' || event.event.version !== 1 || event.event.mutation === 'delete'
+          if (!('event' in event) || edit.kind !== 'note' || event.event.version !== 1
             || event.device_id !== this.scope.deviceId || event.event.note.id !== edit.noteId || event.event.note.stage_id !== edit.stageId
-            || event.event.note.pinned !== edit.pinned || !replaySame(event.event.note.tags, edit.tags)
-            || !replaySame(event.event.note.checklist, edit.checklist)
-            || event.event.note.title !== edit.title || event.event.note.content !== edit.content
-            || event.event.mutation !== (edit.create ? 'create' : 'update')) throw new BrowserPersistenceError('conflicting_record')
+            || event.event.header.updated_at !== wire.event.updated_at || event.event.header.revision !== wire.event.revision
+            || event.event.mutation !== (edit.remove ? 'delete' : edit.create ? 'create' : 'update'))
+            throw new BrowserPersistenceError('conflicting_record')
+          if (event.event.mutation !== 'delete') {
+            const note = event.event.note
+            if (note.pinned !== edit.pinned || !replaySame(note.tags, edit.tags) || !replaySame(note.checklist, edit.checklist)
+              || note.title !== edit.title || note.content !== edit.content || edit.color !== undefined && note.color !== edit.color
+              || edit.archived !== undefined && note.archived !== edit.archived
+              || edit.sortOrder !== undefined && note.sort_order !== edit.sortOrder)
+              throw new BrowserPersistenceError('conflicting_record')
+          }
           return event.event.header.parent_event_id
         }
         const h = event.header
@@ -285,8 +308,8 @@ class BrowserReplayStorage {
       parentId: extra.length ? null : parents[0]!, mapParents: extra.length ? parents : undefined }
     const response = await auth.authorized(token => encryptedSyncV3Api.pushWorkspace(token, this.scope.deviceId, wires, pin, this.signal))
       .catch(async error => {
-        if (current() && error instanceof ApiError && error.status === 409
-          && ['workspace_snapshot_changed', 'workspace_parent_changed'].includes(error.code))
+        if (!retryOnly && current() && error instanceof ApiError && error.status === 409
+          && ['workspace_snapshot_changed', 'workspace_parent_changed', 'cloud_storage_quota_exceeded'].includes(error.code))
           for (const item of [...pending].reverse()) await this.discardRejectedPublication(await this.read(), item, current)
         throw error
       })
@@ -367,7 +390,7 @@ class BrowserReplayStorage {
     const response = await auth.authorized(token => encryptedSyncV3Api.pushSealedProgress(token, item.event_id, item.raw_body, this.signal, pin))
       .catch(async error => {
         if (current() && error instanceof ApiError && error.status === 409
-          && ['web_progress_snapshot_changed', 'web_progress_parent_changed'].includes(error.code))
+          && ['web_progress_snapshot_changed', 'web_progress_parent_changed', 'cloud_storage_quota_exceeded'].includes(error.code))
           await this.discardRejectedPublication(staged, item, current)
         throw error
       })
@@ -377,8 +400,8 @@ class BrowserReplayStorage {
   }
 
   private async discardRejectedPublication(staged: ReplaySnapshot, item: BrowserOutboxRecord, current: () => boolean) {
-    // The scoped API returns these conflicts only before inserting an event.
-    // An unknown network outcome must keep the sealed body for exact retry.
+    // Only a definite rejection or an explicit, freshly checked choice of the server copy
+    // can release a sealed tail. A transport failure alone never reaches here.
     await this.run<void>('readwrite', (tx, result, abort) => this.load(tx, before => {
       try {
         if (!current() || !replaySame(before, staged) || !before.manifest || !before.author || !before.checkpoint
@@ -569,7 +592,7 @@ class BrowserReplayStorage {
       ||!replaySame(anchor.transport,previous.anchor.transport)||!replaySame(anchor.registry.projects,previous.anchor.registry.projects))fail()
     const response=await auth.authorized(token=>encryptedSyncV3Api.pullRaw(token,this.scope.deviceId,previous.receive_cursor,100,this.signal));check()
     const {page}=prepareReplayPage(response.value,previous.receive_cursor,this.scope,anchor)
-    const item=page.items[0],receipt=before.author?.receipts.find((r:any)=>r.event_id===item?.event.event_id) as {server_sequence:number}|undefined
+    const item=page.items[0],receipt=before.author?.receipts.find(r=>(r as {event_id:string}).event_id===item?.event.event_id) as {server_sequence:number}|undefined
     if(page.items.length!==1||page.has_more||!receipt||receipt.server_sequence!==page.next_cursor||item!.event.device_id!==this.scope.deviceId)fail()
     const transaction:BrowserSyncTransaction=(scope,_stores,_mode,schedule)=>this.run('readwrite',(tx,result,abort)=>this.load(tx,now=>{
       try{check();if(!replaySame(scope,this.scope)||!replaySame(now,before))throw new BrowserPersistenceError('stale_source')
@@ -1009,7 +1032,7 @@ class BrowserReplayStorage {
   }
 }
 
-export type ReplayStorage = Pick<BrowserReplayStorage, 'authenticateGames' | 'authenticateProgress' | 'authenticateMaps' | 'authenticateDocuments' | 'applyDocumentGenesis' | 'importRecoveryProject' | 'recoverV10' | 'start' | 'read' | 'stageRecoveryExtension' | 'commitPage' | 'finish' | 'close' | 'applyMetadata' | 'applyStructure' | 'seedNoteSource' | 'applyInitialNotes' | 'applyContentUpdate' | 'applyOrderedContentUpdate' | 'inspectNoteReaderReadiness'|'contentAuthorOwner'|'receiveContentAuthorEcho'|'publishProgress'|'retryProgress'|'publishMaterial'|'publishStage'>
+export type ReplayStorage = Pick<BrowserReplayStorage, 'authenticateGames' | 'authenticateProgress' | 'authenticateMaps' | 'authenticateDocuments' | 'applyDocumentGenesis' | 'importRecoveryProject' | 'recoverV10' | 'start' | 'read' | 'stageRecoveryExtension' | 'commitPage' | 'finish' | 'close' | 'applyMetadata' | 'applyStructure' | 'seedNoteSource' | 'applyInitialNotes' | 'applyContentUpdate' | 'applyOrderedContentUpdate' | 'inspectNoteReaderReadiness'|'contentAuthorOwner'|'receiveContentAuthorEcho'|'publishProgress'|'retryProgress'|'publishMaterial'|'abandonNote'|'publishStage'>
 
 export async function openBrowserReplayStorage(input: BrowserSyncScope, signal: AbortSignal, current: () => boolean): Promise<ReplayStorage> {
   const scope = snapshotBrowserSyncScope(input)

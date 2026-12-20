@@ -28,3 +28,19 @@ it('preserves local access offline and never acknowledges an unavailable cloud w
   expect((await history(signal)).unread[0]?.text).toBe('local')
   await expect(history(signal, ['cloud:event'])).rejects.toThrow('offline')
 })
+
+it('retains the last verified cloud entries while updating local notifications offline', async () => {
+  const signal = new AbortController().signal
+  vi.mocked(gameApi.notifications).mockResolvedValue(local)
+  const previous = {
+    unread: [{ ...item, id: 'local:old' }, { ...item, id: 'cloud:remote' }], unread_count: 2,
+    read: [{ ...item, id: 'cloud:seen', status: 'read' as const }],
+  }
+  const history = desktopNotifications(async () => { throw new Error('offline') }, () => previous)
+  const refreshed = await history(signal)
+  expect(refreshed.unread.map(entry => entry.id)).toEqual(['local:native', 'cloud:remote'])
+  expect(refreshed.unread_count).toBe(2)
+  expect(refreshed.read).toEqual(previous.read)
+  await expect(history(signal, [], true)).rejects.toThrow('offline')
+  await expect(history(signal, ['cloud:remote'])).rejects.toThrow('offline')
+})

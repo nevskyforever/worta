@@ -9,7 +9,7 @@ import { inspectResolutionDag } from './resolutionDag'
 import { contentHistoryJoin } from './contentNoteProof'
 import { contentConflictHistoryJoin } from './contentNoteConflictProof'
 import { BrowserPersistenceError } from './persistence'
-import { validateBrowserRetainedHistory, validateBrowserSyncCursor, type BrowserSyncScope } from './syncDurability'
+import { validateBrowserRetainedHistory, validateBrowserSyncCursor, type BrowserOutboxRecord, type BrowserUploadReceipt, type BrowserSyncScope } from './syncDurability'
 import { validateBrowserProjectBinding, type BrowserProjectBinding } from './projectBindings'
 import type { BrowserMetadataHead, BrowserMetadataProof } from './metadataApplyRecords'
 import { validateBrowserOwnerHead, stageOwnerId, type BrowserStageHead, type BrowserStageProof } from './stageRecords'
@@ -29,6 +29,13 @@ export interface ReplaySnapshot {
   sources?: LocalProjectRecord[]
   notes?: LocalNoteRecord[]; noteHistory?: FutureNoteHistory[]
 }
+// Compare all fields other than the one the current owner is authorized to add.
+function withoutField<T extends object, K extends keyof T>(row: T, key: K): Omit<T, K> {
+  const copy = { ...row }
+  delete copy[key]
+  return copy
+}
+
 /** Derived coverage is never a qualified cursor or owner certificate. */
 export function replayNoteOutcome(row: FutureInbox) {
   if (row.state === 'note_proven') return row.note_proof
@@ -53,7 +60,7 @@ function assertGameBatchTransition(before:ReplaySnapshot,after:ReplaySnapshot,se
   const previous=before.rows[index]!
   if(!sequences.includes(row.server_sequence)){if(!replaySame(row,previous))fail();continue}
   if(previous.state!=='received'||row.state!=='game_proven')fail()
-  const {game_proof:_proof,...wire}=row
+  const wire = withoutField(row, 'game_proof')
   if(!replaySame({...wire,record_version:1,state:'received'},previous))fail()
  }
  if(old!.ledger.some(row=>!next!.ledger.some(value=>replaySame(row,value))))fail()
@@ -88,7 +95,7 @@ export function assertReplayOwnerTransition(before: ReplaySnapshot, after: Repla
     const row=after.rows[sequence-1]!,old=before.rows[sequence-1]!
     if(row.state!=='game_proven'||old.state!=='received'||status!=='applied'||sequence!==before.manifest!.applied_cursor!+1
       ||after.rows.length!==before.rows.length||before.rows.some((value,index)=>index!==sequence-1&&!replaySame(value,after.rows[index])))fail()
-    const {game_proof:_proof,...wire}=row
+    const wire = withoutField(row, 'game_proof')
     if(!replaySame({...wire,record_version:1,state:'received'},old)||!replaySame(after.manifest,replayCoverage(before.manifest!,row)))fail()
     const doc=after.games,prior=before.games
     const event=JSON.parse(row.wire_item).event
@@ -110,7 +117,7 @@ export function assertReplayOwnerTransition(before: ReplaySnapshot, after: Repla
     const row=after.rows[sequence-1]!,old=before.rows[sequence-1]!
     if(row.state!=='progress_proven'||old.state!=='received'||status!=='applied'||sequence!==before.manifest!.applied_cursor!+1
       ||after.rows.length!==before.rows.length||before.rows.some((value,index)=>index!==sequence-1&&!replaySame(value,after.rows[index])))fail()
-    const {progress_proof:_proof,...wire}=row
+    const wire = withoutField(row, 'progress_proof')
     if(!replaySame({...wire,record_version:1,state:'received'},old)||!replaySame(after.manifest,replayCoverage(before.manifest!,row)))fail()
     const doc=after.progress,prior=before.progress
     const event=JSON.parse(row.wire_item).event
@@ -131,7 +138,7 @@ export function assertReplayOwnerTransition(before: ReplaySnapshot, after: Repla
     const row=after.rows[sequence-1]!,old=before.rows[sequence-1]!
     if(row.state!=='map_proven'||old.state!=='received'||status!=='applied'||sequence!==before.manifest!.applied_cursor!+1
       ||after.rows.length!==before.rows.length||before.rows.some((value,index)=>index!==sequence-1&&!replaySame(value,after.rows[index])))fail()
-    const {map_proof:_proof,...wire}=row
+    const wire = withoutField(row, 'map_proof')
     if(!replaySame({...wire,record_version:1,state:'received'},old)||!replaySame(after.manifest,replayCoverage(before.manifest!,row)))fail()
     const doc=after.maps,prior=before.maps
     const event=JSON.parse(row.wire_item).event
@@ -152,7 +159,7 @@ export function assertReplayOwnerTransition(before: ReplaySnapshot, after: Repla
     const row=after.rows[sequence-1]!,old=before.rows[sequence-1]!
     if(row.state!=='document_proven'||old.state!=='received'||status!=='applied'||sequence!==before.manifest!.applied_cursor!+1
       ||after.rows.length!==before.rows.length||before.rows.some((value,index)=>index!==sequence-1&&!replaySame(value,after.rows[index])))fail()
-    const {document_proof:_proof,...wire}=row
+    const wire = withoutField(row, 'document_proof')
     if(!replaySame({...wire,record_version:1,state:'received'},old)||!replaySame(after.manifest,replayCoverage(before.manifest!,row)))fail()
     const doc=after.documents,prior=before.documents
     const event=JSON.parse(row.wire_item).event
@@ -170,7 +177,7 @@ export function assertReplayOwnerTransition(before: ReplaySnapshot, after: Repla
   }
   if(after.rows[sequence-1]?.state==='content_note_self_echo_proven'){
     const row=after.rows[sequence-1]!,old=before.rows[sequence-1]!;if(row.state!=='content_note_self_echo_proven'||old.state!=='received'||status!=='self_echo_applied'||sequence!==before.manifest!.applied_cursor!+1)fail()
-    const {content_note_self_echo_proof:_p,...wire}=row
+    const wire = withoutField(row, 'content_note_self_echo_proof')
     if(!replaySame({...wire,record_version:1,state:'received'},old)||!replaySame({...after,manifest:before.manifest,rows:before.rows},before)||!replaySame(after.manifest,replayCoverage(before.manifest!,row)))fail();return
   }
   const manifest = before.manifest!, previous = before.rows[sequence - 1], row = after.rows[sequence - 1]
@@ -202,7 +209,7 @@ export function assertReplayOwnerTransition(before: ReplaySnapshot, after: Repla
     const candidate=next.find(r=>r.record_kind==='candidate'&&r.event_id===row.event_id)
     const head=old.find(r=>r.record_kind==='head'&&r.project_id===proof.header.project_id&&r.note_id===proof.header.entity_id)
     const newHead=next.find(r=>r.record_kind==='head'&&r.project_id===proof.header.project_id&&r.note_id===proof.header.entity_id)
-    const {content_note_conflict_proof:_proof,...wire}=row
+    const wire = withoutField(row, 'content_note_conflict_proof')
     if(manifest.contract_version!==6||status!=='conflict_preserved'||previous?.state!=='received'||sequence!==manifest.applied_cursor!+1
       ||!replaySame(after.manifest,replayCoverage(manifest,row))||!replaySame({...wire,record_version:1,state:'received'},previous)
       ||!replaySame(before.rows.filter(r=>r.server_sequence!==sequence),after.rows.filter(r=>r.server_sequence!==sequence))
@@ -249,7 +256,7 @@ export function assertReplayOwnerTransition(before: ReplaySnapshot, after: Repla
   const closed = before.noteHistory?.find(r => r.record_kind === 'resolution')
   if (closed?.record_kind === 'resolution' && row?.state === 'content_note_proven' && sequence > closed.server_sequence) {
     const proof = row.content_note_proof
-    const { content_note_proof: _proof, ...wire } = row
+    const wire = withoutField(row, 'content_note_proof')
     const old = before.noteHistory ?? [], next = after.noteHistory ?? []
     const candidate = next.find(r => r.record_kind === 'candidate' && r.event_id === row.event_id)
     if (status !== 'applied' || previous?.state !== 'received' || manifest.contract_version !== 6
@@ -269,7 +276,8 @@ export function assertReplayOwnerTransition(before: ReplaySnapshot, after: Repla
   }
   if (row?.state === 'note_proven' || row?.state === 'content_note_proven') {
     if (row.state === 'content_note_proven') {
-      if (row.content_note_proof.mutation !== 'update' && !(manifest.contract_version === 6 && row.content_note_proof.mutation === 'create')) fail()
+      if (row.content_note_proof.mutation !== 'update' && !(manifest.contract_version === 6
+        && ['create', 'delete'].includes(row.content_note_proof.mutation))) fail()
       contentHistoryJoin({ accountId: manifest.account_id, canonicalUserId: manifest.canonical_user_id, deviceId: manifest.device_id }, row, replayOrdinaryHistory(after.noteHistory ?? []))
     }
     const proof = replayNoteOutcome(row), project = proof.header.project_id, note = proof.header.entity_id
@@ -424,9 +432,9 @@ export function scheduleReplaySnapshot(tx: IDBTransaction, s: BrowserSyncScope, 
       }
       const noteAuthorActive = authority.out.length !== framedOut.length || author.intents.length > 0
       for(const o of resolutionsOut){const e=JSON.parse(o.raw_body).items[0].event,root=resolutions.find(r=>r.event_id===o.event_id),group=future.find(g=>g.record_kind==='group'&&g.project_id===e.project_id&&g.note_id===e.entity_id&&e.revision===g.tip_revision+1)
-        if(o.protocol_version!==3||e.entity_type!=='note'||e.operation!=='event'||!group||!root&&future.some(t=>t.record_kind==='group_transition'&&t.group_id===(group as any).group_id)||root&&root.source_device_id!==s.deviceId)fail()
+        if(o.protocol_version!==3||e.entity_type!=='note'||e.operation!=='event'||group?.record_kind!=='group'||!root&&future.some(t=>t.record_kind==='group_transition'&&t.group_id===group.group_id)||root&&root.source_device_id!==s.deviceId)fail()
         const row=rows.find(r=>r.event_id===o.event_id)
-        if(row){const w=JSON.parse(row.wire_item),{device_id,server_sequence,...event}=w.event,receipt=author.receipts.find((r:any)=>r.event_id===o.event_id) as any;if(device_id!==s.deviceId||!receipt||receipt.record_version!==1||receipt.server_sequence!==server_sequence||!replaySame({event,object:w.object},JSON.parse(o.raw_body).items[0]))fail()}
+        if(row){const w=JSON.parse(row.wire_item),{device_id,server_sequence,...event}=w.event,receipt=author.receipts.find(r=>(r as BrowserUploadReceipt).event_id===o.event_id) as BrowserUploadReceipt | undefined;if(device_id!==s.deviceId||!receipt||receipt.record_version!==1||receipt.server_sequence!==server_sequence||!replaySame({event,object:w.object},JSON.parse(o.raw_body).items[0]))fail()}
       }
       if(authorActive&&(version!==6||authority.out.length!==authored.length+resolutionsOut.length+framedOut.length||!closed&&(authored.length||author.intents.length)||authority.intents.some(i=>i.record_version!==2)||authored.some(c=>!closed||c.header.revision<=closed.header.revision||c.project_id!==closed.project_id||c.note_id!==closed.note_id||c.bootstrap_id!==closed.bootstrap_id)))fail()
 
@@ -439,8 +447,8 @@ export function scheduleReplaySnapshot(tx: IDBTransaction, s: BrowserSyncScope, 
           || !['received', 'content_note_proven', 'content_note_conflict_preserved', 'note_resolution_proven','content_note_self_echo_proven'].includes(successor.state)) fail()
       }
       for(const row of successors)if(JSON.parse(row.wire_item).event.device_id===s.deviceId){
-        const c=authored.find(c=>c.event_id===row.event_id),r=authority.receipts.find(r=>r.event_id===row.event_id),w=JSON.parse(row.wire_item),{device_id:_device,server_sequence,...event}=w.event
-        if(!c||!r||r.server_sequence!==server_sequence||server_sequence!==row.server_sequence||!replaySame({event,object:w.object},JSON.parse(c.wire_item)))fail()
+        const c=authored.find(c=>c.event_id===row.event_id),r=authority.receipts.find(r=>r.event_id===row.event_id),w=JSON.parse(row.wire_item),{device_id,server_sequence,...event}=w.event
+        if(device_id!==s.deviceId||!c||!r||r.server_sequence!==server_sequence||server_sequence!==row.server_sequence||!replaySame({event,object:w.object},JSON.parse(c.wire_item)))fail()
       }
       const appliedSuccessors = successors.filter(r => r.state === 'content_note_proven')
       const successorCandidates=successors.filter(r=>r.state==='content_note_proven'||r.state==='content_note_conflict_preserved')
@@ -525,7 +533,8 @@ export function scheduleReplaySnapshot(tx: IDBTransaction, s: BrowserSyncScope, 
             || candidate.source_device_id !== sourceDevice || sourceSequence !== row.server_sequence
             || !replaySame(JSON.parse(candidate.wire_item), row.state === 'content_note_proven' ? retained : { event, object: retained.object })
             || !replaySame(candidate.header, p.header) || candidate.projection === null || candidate.projection_digest !== p.local_note_digest
-            || row.state === 'content_note_proven' && !contentGenesis && (p.mutation !== 'update' || !previous || !(previous.state === 'note_proven' && previous.note_proof.mutation !== 'delete' || version >= 6 && previous.state === 'content_note_proven' && ['create', 'update'].includes(previous.content_note_proof.mutation)))
+            || row.state === 'content_note_proven' && !contentGenesis && (p.mutation !== 'update' && !(version === 6 && p.mutation === 'delete')
+              || !previous || !(previous.state === 'note_proven' && previous.note_proof.mutation !== 'delete' || version >= 6 && previous.state === 'content_note_proven' && ['create', 'update'].includes(previous.content_note_proof.mutation)))
             || candidate.projection.source_revision !== p.source_revision || candidate.projection.deleted !== (p.mutation === 'delete')
             || !replaySame(p.reference, retained.event)) fail()
           if (previous?.state === 'content_note_proven' && !(version >= 6 && ['create', 'update'].includes(previous.content_note_proof.mutation))) fail()
@@ -691,7 +700,7 @@ export function replayOrdinaryHistory(values: FutureNoteHistory[]): BrowserNoteH
     const group = ordinary.find(r => r.record_kind === 'group' && r.project_id === head.project_id && r.note_id === head.note_id)
     const winner = group?.record_kind === 'group' && group.members.find(m => m.source === 'remote_applied')
     if (!group || group.record_kind !== 'group' || !winner) fail()
-    const { node_ref: _ref, ...identity } = head
+    const identity = withoutField(head, 'node_ref')
     ordinary.push({ ...identity, record_id: 'head', record_version: 1, head_revision: head.head_revision - roots.length - descendants.length,
       linear_head_event_id: winner.event_id, tip_event_ids: group.tip_event_ids })
   }
@@ -734,12 +743,14 @@ export function assertReplayAuthorTransition(before:ReplaySnapshot,after:ReplayS
     if(candidates.length!==1||!c||c.record_kind!=='candidate'||c.record_version!==3||!head||head.record_kind!=='head'||!h||h.record_kind!=='head'||head.record_version!==2||h.record_version!==2
       ||!replaySame(h,{...head,head_revision:head.head_revision+1,linear_head_event_id:c.event_id,tip_event_ids:[c.event_id],node_ref:{kind:'candidate',event_id:c.event_id}})
       ||next.length!==old.length+1||old.filter(r=>r!==head).some(r=>!next.some(v=>replaySame(v,r)))
-      ||!replaySame(b.intents,a.intents.filter((i:any)=>i.event_id!==c.event_id))||!a.intents.some(i=>replaySame(i,c.intent))||!replaySame(a.receipts,b.receipts)
+      ||!replaySame(b.intents,a.intents.filter(i=>(i as {event_id: string}).event_id!==c.event_id))||!a.intents.some(i=>replaySame(i,c.intent))||!replaySame(a.receipts,b.receipts)
       ||a.out.some(o=>!b.out.some(v=>replaySame(o,v)))||!replaySame(before.notes,after.notes)||!replaySame(before.sources,after.sources))fail()
   }else {
     if(!replaySame(a.intents,b.intents)||!replaySame(old,next)||!replaySame(before.sources,after.sources)||!replaySame(before.notes,after.notes)
       ||b.receipts.length!==a.receipts.length+1||a.receipts.some(r=>!b.receipts.some(v=>replaySame(r,v)))||a.out.length!==b.out.length)fail()
     const r=b.receipts.find(r=>!a.receipts.some(v=>replaySame(r,v))) as {event_id:string}
-    if(!a.out.some((o:any)=>o.event_id===r.event_id&&o.state==='sealed')||!replaySame(b.out,a.out.map((o:any)=>o.event_id===r.event_id?{...o,state:'accepted'}:o)))fail()
+    const out = a.out as BrowserOutboxRecord[]
+    if (!out.some(o => o.event_id === r.event_id && o.state === 'sealed')
+      || !replaySame(b.out, out.map(o => o.event_id === r.event_id ? { ...o, state: 'accepted' } : o))) fail()
   }
 }

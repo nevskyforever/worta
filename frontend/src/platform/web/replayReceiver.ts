@@ -16,7 +16,7 @@ import type { NormalUserAuthRuntime } from '@/auth/userAuth'
 import type { AuthoritativeKeyContextLease } from '@/auth/keyContext'
 import { BrowserPersistenceError } from './persistence'
 import { snapshotBrowserSyncScope, type BrowserSyncScope } from './syncDurability'
-import { BrowserReplayError, REPLAY_LIMITS, prepareReplayPage, replayAnchor, replaySame } from './replayRecords'
+import { BrowserReplayError, REPLAY_LIMITS, UnconfirmedNoteEcho, prepareReplayPage, replayAnchor, replaySame } from './replayRecords'
 import { openBrowserReplayStorage, type ReplaySnapshot, type ReplayStorage } from './replayStorage'
 import { openBrowserCanonicalObject } from './canonicalReaders'
 import { decodeBase64Url } from '@/api/base64url'
@@ -115,10 +115,13 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
           // a pending parent must not be mistaken for an applied dependency.
           await authenticateCanonicalWires(page.items)
         } else await lease.use(async amk => {
-          const heads = new Map<string, { event_id: string; revision: number }>()
+          const heads = new Map<string, { event_id: string; revision: number; deleted: boolean }>()
           for (const row of previous.rows) {
             const event = JSON.parse(row.wire_item).event
-            if (event.entity_type === 'note' && (row.state === 'content_note_proven' || row.state === 'note_proven')) heads.set(JSON.stringify([event.project_id, event.entity_id]), event)
+            if (event.entity_type === 'note' && (row.state === 'content_note_proven' || row.state === 'note_proven')) {
+              const proof = row.state === 'content_note_proven' ? row.content_note_proof : row.note_proof
+              heads.set(JSON.stringify([event.project_id, event.entity_id]), { ...event, deleted: proof.mutation === 'delete' })
+            }
           }
           let documentHead: DocumentEvent['header'] | undefined
           for (const item of page.items) {
@@ -129,7 +132,11 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
                 device_id: scope.deviceId, event_id: event.event_id, server_sequence: event.server_sequence,
                 protocol_version: 3, state: 'received', wire_item: JSON.stringify(item) }
               const find = (value: unknown) => (value as {event_id: string}).event_id === event.event_id
-              const evidence = validateBrowserRetainedHistory(scope, event, previous.author?.out.find(find), previous.author?.receipts.find(find), echo)
+              const outgoing = previous.author?.out.find(find)
+              const evidence = validateBrowserRetainedHistory(scope, event, outgoing, previous.author?.receipts.find(find), echo)
+              if (!evidence.receipt && outgoing && event.entity_type === 'note' && event.operation === 'event'
+                && event.server_sequence === prior.receive_cursor + 1)
+                throw new UnconfirmedNoteEcho(event.project_id, event.event_id, prior.receive_cursor)
               if (!evidence.outbox || !evidence.receipt) fail('invalid_history')
             }
             if (event.entity_type === 'project_metadata' && event.operation === 'upsert') {
@@ -252,10 +259,12 @@ export async function withReceivedBrowserAccountHistory<T>(input: ReceiveInput, 
               const decoded = await openBrowserCanonicalObject(amk, { accountId: scope.canonicalUserId, projectId: event.project_id,
                 entityId: event.entity_id, entityType: 'note', eventId: event.event_id }, { ...object, nonce, ciphertext }) as ContentNoteEvent
               const header = decoded.event.header
-              if (decoded.device_id !== event.device_id || decoded.event.version !== 1 || decoded.event.mutation !== (head ? 'update' : 'create')
+              const deleted = decoded.event.mutation === 'delete'
+              if (decoded.device_id !== event.device_id || decoded.event.version !== 1 || head?.deleted
+                || (head ? decoded.event.mutation !== 'update' && !(prior.contract_version === 6 && deleted) : decoded.event.mutation !== 'create')
                 || header.parent_event_id !== (head?.event_id ?? null) || header.revision !== (head?.revision ?? 0) + 1 || header.revision !== event.revision
                 || canonicalizeSyncTimestamp(header.updated_at) !== canonicalizeSyncTimestamp(event.updated_at)) fail('invalid_history')
-              heads.set(key, event)
+              heads.set(key, { ...event, deleted })
             } finally { nonce.fill(0); ciphertext.fill(0) }
           }
         }); check()
