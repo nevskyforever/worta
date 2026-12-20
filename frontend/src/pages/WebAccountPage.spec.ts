@@ -6,16 +6,17 @@ import * as web from '@/platform/web/webAccountSession'
 import { useLocaleStore } from '@/stores/locale'
 import WebAccountPage from './WebAccountPage.vue'
 
-it('offers a separate unchecked activity choice in settings and listens only during the selected interval', async () => {
-  const controller = new AbortController()
+async function workspace(enabled: boolean, visibility: DocumentVisibilityState = 'visible') {
+  let controller: AbortController
   const session = {
     status: 'unlocked',
-    activityDocument: { document_id: 'wotra.activity_consent', document_type: 'personal_data_consent',
-      title: 'Статистика активности', content: 'Полный текст добровольного согласия.', revision: '2', language: 'ru',
-      mandatory: false, requires_explicit_acceptance: true, accepted: true },
-    enableActivity: vi.fn(() => controller.signal),
-    disableActivity: vi.fn(() => controller.abort()),
-    recordActivity: vi.fn(async () => undefined),
+    aggregateActivityAvailable: enabled,
+    startActivity: vi.fn(() => {
+      controller = new AbortController()
+      return controller.signal
+    }),
+    stopActivity: vi.fn(() => controller.abort()),
+    recordActivity: vi.fn<(signal: AbortSignal) => Promise<void>>(async () => undefined),
   }
   const owner = vi.spyOn(web, 'webAccountSession').mockReturnValue(session as never)
   const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -24,35 +25,71 @@ it('offers a separate unchecked activity choice in settings and listens only dur
   await router.push('/cloud?section=settings')
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'
+  const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visibility)
   const events = vi.spyOn(window, 'addEventListener')
   const wrapper = mount(WebAccountPage, { global: {
     plugins: [pinia, router],
     stubs: {
       AppShell: { template: '<main><slot name="account" /><slot /></main>' },
-      BrowserCloudAccountCard: true, CloudAccountActions: true, NotificationStack: true, NotificationCenter: true,
+      BrowserCloudAccountCard: true, NotificationStack: true, NotificationCenter: true,
     },
   } })
+  await flushPromises()
+  return {
+    session, wrapper,
+    listeners: () => events.mock.calls.filter(([name, , options]) => ['pointerdown', 'keydown', 'wheel'].includes(name)
+      && typeof options === 'object' && options.signal === controller?.signal),
+    changeVisibility(value: DocumentVisibilityState) {
+      state.mockReturnValue(value)
+      document.dispatchEvent(new Event('visibilitychange'))
+    },
+    close() {
+      wrapper.unmount()
+      state.mockRestore()
+      events.mockRestore()
+      owner.mockRestore()
+    },
+  }
+}
+
+it('keeps the legal link but installs no activity listeners on a legacy server', async () => {
+  const page = await workspace(false)
   try {
-    await flushPromises()
-    const field = wrapper.get<HTMLInputElement>('.activity-consent input[type=checkbox]')
-    expect(field.element.checked).toBe(false)
-    expect(wrapper.get('.activity-consent').text()).toContain('Полный текст добровольного согласия.')
-    expect(wrapper.get('.activity-consent').text()).toContain('из этой вкладки')
-    expect(session.enableActivity).not.toHaveBeenCalled()
-    const listenerCount = events.mock.calls.length
-    await field.setValue(true)
-    expect(session.enableActivity).toHaveBeenCalledExactlyOnceWith(session.activityDocument)
-    const listeners = events.mock.calls.slice(listenerCount).filter(([, , options]) =>
-      typeof options === 'object' && options.signal === controller.signal)
+    expect(page.wrapper.find('a[href*="/legal/"]').exists()).toBe(true)
+    expect(page.wrapper.find('input[type=checkbox]').exists()).toBe(false)
+    expect(page.session.startActivity).not.toHaveBeenCalled()
+    expect(page.listeners()).toHaveLength(0)
+    expect(page.session.recordActivity).not.toHaveBeenCalled()
+  } finally { page.close() }
+})
+
+it('observes only trusted foreground input, never background work, lock controls or hidden tabs', async () => {
+  const page = await workspace(true, 'hidden')
+  const { session } = page
+  try {
+    expect(session.startActivity).not.toHaveBeenCalled()
+    page.changeVisibility('visible')
+    expect(session.startActivity).toHaveBeenCalledOnce()
+    const signal = session.startActivity.mock.results[0]!.value
+    const listeners = page.listeners()
     expect(listeners.map(([name]) => name)).toEqual(['pointerdown', 'keydown', 'wheel'])
     window.dispatchEvent(new Event('keydown'))
+    window.dispatchEvent(new Event('focus'))
     expect(session.recordActivity).not.toHaveBeenCalled()
-    await field.setValue(false)
-    expect(controller.signal.aborted).toBe(true)
-    expect(field.element.checked).toBe(false)
-  } finally {
-    wrapper.unmount()
-    events.mockRestore()
-    owner.mockRestore()
-  }
+    const pointer = listeners[0]![1] as EventListener
+    pointer({ isTrusted: true, target: page.wrapper.get('[data-testid="cloud-account-lock"]').element } as unknown as Event)
+    expect(session.recordActivity).not.toHaveBeenCalled()
+    session.recordActivity.mockRejectedValueOnce(new Error('offline'))
+    pointer({ isTrusted: true } as Event)
+    await flushPromises()
+    expect(session.recordActivity).toHaveBeenCalledExactlyOnceWith(signal)
+    page.changeVisibility('hidden')
+    expect(signal.aborted).toBe(true)
+    pointer({ isTrusted: true } as Event)
+    page.changeVisibility('visible')
+    expect(session.startActivity).toHaveBeenCalledTimes(2)
+    expect(session.recordActivity).toHaveBeenCalledOnce()
+  } finally { page.close() }
+  expect(session.stopActivity).toHaveBeenCalledTimes(2)
+  expect(session.recordActivity).toHaveBeenCalledOnce()
 })

@@ -114,8 +114,8 @@ def _cleanup_activity(args: argparse.Namespace) -> int:
                     db.execute(text('SET TRANSACTION READ ONLY'))
                 db.execute(text('SET LOCAL row_security = off'))
                 db.execute(text("SET LOCAL statement_timeout = '30s'"))
-                minute = int(db.scalar(select(func.extract('epoch', func.now())))) // 60
-                stale = UserActivity.minute < minute - 30 * 1440
+                now = int(db.scalar(select(func.extract('epoch', func.now()))))
+                stale = UserActivity.seen_at <= now - 30 * 86400
                 if args.apply:
                     count = db.execute(delete(UserActivity).where(stale)).rowcount
                 else:

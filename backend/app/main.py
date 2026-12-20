@@ -34,6 +34,7 @@ from .dependencies import Services, require_session
 from .cloud.legal_documents import configured_registry
 from .cloud.router import SignupThrottle, router as cloud_router
 from .cloud.admin_router import router as cloud_admin_router
+from .cloud.aggregate_usage import configured_usage
 from .cloud.monitoring import ApiMeasurements, router as monitoring_router
 from .cloud.projects_router import router as cloud_projects_router
 from .cloud.sync_router import router as cloud_sync_router
@@ -223,6 +224,8 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        usage = _app.state.aggregate_usage
+        usage_task = asyncio.create_task(usage.maintain()) if usage is not None else None
         sync_task = None
         if runtime_config.platform == 'desktop' and services is not None:
             sync_task = asyncio.create_task(_desktop_sync_loop(services))
@@ -235,6 +238,9 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
                     await sync_task
                 except asyncio.CancelledError:
                     pass
+            if usage_task is not None:
+                usage_task.cancel()
+                await asyncio.gather(usage_task, return_exceptions=True)
             cloud_database.dispose()
 
     app = FastAPI(
@@ -246,6 +252,8 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     app.state.runtime_config = runtime_config
     app.state.signup_throttle = SignupThrottle()
     app.state.legal_document_registry = configured_registry(os.environ.get('WORTA_LEGAL_SET_SHA256'))
+    app.state.aggregate_usage = configured_usage(
+        app.state.legal_document_registry, os.environ.get('WORTA_AGGREGATE_USAGE_SHA256'))
     app.state.services = services
     app.state.cloud_database = cloud_database
     app.state.email_sender = email_sender_from_config(runtime_config)

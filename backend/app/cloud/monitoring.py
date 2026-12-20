@@ -13,15 +13,14 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user, get_current_admin
-from .legal_documents import DEFAULT_LEGAL_DOCUMENT_REGISTRY
-from .models import User, UserActivity, UserDocumentAcceptance
-from .schemas import LegalDocumentConfirmation
+from .admin_access import is_owner
+from .aggregate_usage import current_usage
+from .models import User
 
 router = APIRouter()
 # Period, chart step, distinct-account bucket (s).
@@ -85,41 +84,19 @@ def scrape(request: Request) -> Response:
 
 class ActivityRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    consent: LegalDocumentConfirmation
 
 
-@router.post('/api/v1/account/activity', status_code=204)
+@router.post('/api/v1/account/activity/aggregate', status_code=204)
 def record_activity(payload: ActivityRequest, request: Request,
-                    current: AuthenticatedUser = Depends(get_current_accepted_user),
-                    session: Session = Depends(get_cloud_session)) -> Response:
-    if current.session.admin_mode:
-        raise HTTPException(403)
-    consent = payload.consent
-    registry = getattr(request.app.state, 'legal_document_registry', DEFAULT_LEGAL_DOCUMENT_REGISTRY)
-    version = next((item for item in registry.current(consent.language)
-                    if item.document_id == 'wotra.activity_consent'), None)
-    if (version is None or version.mandatory or not version.requires_explicit_acceptance
-            or version.document_type != 'personal_data_consent' or not version.content.strip()
-            or version.document_id != consent.document_id or version.language != consent.language
-            or version.revision != consent.revision or version.content_checksum != consent.content_checksum):
-        raise HTTPException(409, detail={'code': 'legal_document_version_changed'})
-    # Evidence is historical. Each request still requires the exact current
-    # opt-in, independent of the mandatory documents for workspace access.
-    session.execute(insert(UserDocumentAcceptance).values(
-        user_id=current.user.id, document_id=version.document_id, document_type=version.document_type,
-        revision=version.revision, content_checksum=version.content_checksum, language=version.language,
-        acceptance_method='authenticated_confirmation',
-    ).on_conflict_do_nothing(constraint='uq_user_document_acceptance_exact'))
-    now = int(time.time())
-    minute = now // 60
-    # Identity and time always come from the server.
-    statement = insert(UserActivity).values(user_id=current.user.id, minute=minute, seen_at=now)
-    session.execute(statement.on_conflict_do_update(
-        index_elements=[UserActivity.minute, UserActivity.user_id],
-        set_={'seen_at': now}, where=UserActivity.seen_at < now))
-    session.execute(delete(UserActivity).where(UserActivity.minute < minute - 30 * 1440))
-    session.commit()
-    return Response(status_code=204)
+                    current: AuthenticatedUser = Depends(get_current_accepted_user)) -> Response:
+    usage = current_usage(request)
+    if usage is None or request.query_params:
+        raise HTTPException(409, detail={'code': 'activity_unavailable'})
+    try:
+        usage.record(current.user.id)
+    except OSError:
+        raise HTTPException(503, detail={'code': 'activity_unavailable'}) from None
+    return Response(status_code=204, headers={'Cache-Control': 'no-store'})
 
 
 def _values(query: str, now: int, duration: int = 0, step: int = 0) -> list[list[float]]:
@@ -200,7 +177,7 @@ def telemetry(span: str, now: int) -> dict:
 
 
 @router.get('/api/v1/admin/monitoring')
-def overview(span: str = '24h', admin: AuthenticatedUser = Depends(get_current_admin),
+def overview(request: Request, span: str = '24h', admin: AuthenticatedUser = Depends(get_current_admin),
              session: Session = Depends(get_cloud_session)) -> dict:
     if span not in WINDOWS:
         raise HTTPException(422, 'Invalid period')
@@ -215,17 +192,17 @@ def overview(span: str = '24h', admin: AuthenticatedUser = Depends(get_current_a
     registered_bucket = func.floor((func.extract('epoch', User.created_at) - start) / bucket)
     registrations = session.execute(select(registered_bucket, func.count()).where(
         User.created_at > since).group_by(registered_bucket)).all()
-    activity = UserActivity
-    selected = (activity.minute >= start // 60) & (activity.seen_at > start) & (activity.seen_at <= now)
-    unique = func.count(func.distinct(activity.user_id))
-    distinct, recent = session.execute(select(
-        unique, unique.filter(activity.seen_at > now - 300)).where(selected)).one()
-    index = func.floor((activity.seen_at - start - 1) / bucket)
-    daily = session.execute(select(index, unique).where(selected).group_by(index)).all()
-    last_hour = func.floor((activity.seen_at - now + 3599) / 300)
-    short = session.execute(select(last_hour, unique).where(
-        activity.minute >= (now - 3600) // 60, activity.seen_at > now - 3600,
-        activity.seen_at <= now).group_by(last_hour)).all()
+    usage = current_usage(request) if is_owner(admin.user.id) else None
+    usage_report = {
+        'activity_enabled': False, 'activity_mode': None, 'recent': None, 'unique': None,
+        'activity': [], 'last_hour': [],
+    }
+    if usage is not None:
+        try:
+            usage_report = usage.report(now, duration, bucket, active)
+        except OSError:
+            # The operator module stops on audit failure. Preserve host metrics.
+            usage_report['activity_enabled'] = False
     session.rollback()  # Release the DB connection before contacting the metrics service.
     def series(rows, size: int) -> list[int]:
         points = [0] * size
@@ -238,7 +215,7 @@ def overview(span: str = '24h', admin: AuthenticatedUser = Depends(get_current_a
     return {
         'timestamp': now, 'start': start, 'step': step, 'bucket': bucket, 'span': span,
         'total': total, 'new': new, 'enabled': active, 'waiting': waiting, 'blocked': blocked,
-        'registrations': registration_curve, 'unique': distinct, 'recent': recent,
-        'activity': series(daily, duration // bucket), 'last_hour': series(short, 12),
+        'registrations': registration_curve,
+        **usage_report,
         **telemetry(span, now),
     }

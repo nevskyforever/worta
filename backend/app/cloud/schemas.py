@@ -163,6 +163,7 @@ class LegalDocumentResponse(BaseModel):
 
 
 class LegalDocumentStatusResponse(BaseModel):
+    activity_mode: Literal['aggregate_v1'] | None = None
     documents: list[LegalDocumentResponse]
     missing_required_document_ids: list[str]
 

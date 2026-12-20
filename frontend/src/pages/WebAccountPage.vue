@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useLocaleStore } from '@/stores/locale'
 import { webSettingsAdapter, webSettingsKey } from "@/platform/web/webSettingsAdapter"
-import { onBeforeUnmount, provide, nextTick, watchPostEffect, computed, defineAsyncComponent, ref, shallowRef } from 'vue'
+import { onBeforeUnmount, provide, nextTick, watchPostEffect, computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
@@ -10,7 +10,6 @@ import ProjectMetadataSummary from '@/components/settings/ProjectMetadataSummary
 import { webProjectSyncKey } from '@/components/settings/projectSync'
 import AdminPanelButton from '@/components/settings/AdminPanelButton.vue'
 import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
-import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
 import CloudProjectList from '@/components/settings/CloudProjectList.vue'
 import FriendlyStatus from '@/components/settings/FriendlyStatus.vue'
 import CloudAccountActions from '@/components/settings/CloudAccountActions.vue'
@@ -25,38 +24,27 @@ const locale = useLocaleStore()
 const t = locale.translate
 const session = webAccountSession()
 const unlocked = ref(session.status === 'unlocked')
-const activityLabel = {
-  ru: 'Даю согласие на отправку статистики активности из этой вкладки до блокировки или выхода из аккаунта.',
-  en: 'I agree to send activity statistics from this tab until I lock it or sign out.',
-  es: 'Acepto enviar estadísticas de actividad desde esta pestaña hasta que la bloquee o cierre sesión.',
-  de: 'Ich stimme zu, dass dieser Tab Aktivitätsstatistiken sendet, bis ich ihn sperre oder mich abmelde.',
-  fr: 'J’accepte l’envoi de statistiques d’activité depuis cet onglet jusqu’au verrouillage ou à la déconnexion.',
-  pt_BR: 'Concordo em enviar estatísticas de atividade desta aba até bloqueá-la ou sair da conta.',
-}
-const activityDocument = shallowRef(session.activityDocument)
-const activityEnabled = ref(false)
-function toggleActivity(event: Event) {
-  const field = event.target as HTMLInputElement
-  if (!field.checked) return session.disableActivity()
-  const signal = activityDocument.value && session.enableActivity(activityDocument.value)
-  if (!signal) { field.checked = false; return }
-  activityEnabled.value = true
-  signal.addEventListener('abort', () => {
-    activityEnabled.value = false
-    activityDocument.value = session.activityDocument
-  }, { once: true })
-  // Only install listeners while opted in. Exclude interactions with the
-  // consent control itself, especially the click that withdraws permission.
-  function foreground(event: Event) {
-    if (!event.isTrusted || !unlocked.value || document.hidden
-      || (event.target instanceof Element && event.target.closest('.activity-consent'))) return
-    void session.recordActivity().catch(() => { /* Activity reporting must not interrupt writing. */ })
+const visible = ref(document.visibilityState === 'visible')
+function updateVisibility() { visible.value = document.visibilityState === 'visible' }
+document.addEventListener('visibilitychange', updateVisibility)
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', updateVisibility))
+
+watch([unlocked, visible, () => route.name], ([ready, shown, page], _, cleanup) => {
+  if (!ready || !shown || page !== 'web-workspace' || !session.aggregateActivityAvailable) return
+  const signal = session.startActivity()
+  if (!signal) return
+  cleanup(() => { if (!signal.aborted) session.stopActivity() })
+
+  const foreground = (event: Event) => {
+    // Lock and sign-out controls receive pointerdown before their click handler.
+    if (!event.isTrusted || signal.aborted || document.visibilityState !== 'visible'
+      || (event.target instanceof Element && event.target.closest('.cloud-sync-card__actions'))) return
+    void session.recordActivity(signal).catch(() => { /* Keep reporting independent of editing. */ })
   }
   for (const name of ['pointerdown', 'keydown', 'wheel']) {
     window.addEventListener(name, foreground, { signal, passive: true, capture: true })
   }
-}
-onBeforeUnmount(() => { if (activityEnabled.value) session.disableActivity() })
+}, { immediate: true, flush: 'sync' })
 provide(webSettingsKey, webSettingsAdapter(session, unlocked))
 const history = (signal: AbortSignal, mark?: string[]) => session.notifications(signal, mark)
 const helpOpen = computed(() => route.name === 'web-workspace' && route.query.section === 'help')
@@ -170,7 +158,6 @@ provide(webSearchNavigationKey, async ({ kind, projectId, stageId, documentId })
 
 function syncRoute(status: typeof session.status): void {
   unlocked.value = status === 'unlocked'
-  activityDocument.value = session.activityDocument
   if (!unlocked.value) { positions.clear(); entries.clear() }
   const target = status === 'unlocked' ? 'web-workspace' : 'web-login'
   if (route.name !== target && route.meta.webAccount) void router.replace({ name: target,
@@ -187,13 +174,6 @@ function syncRoute(status: typeof session.status): void {
       <section v-if="accountCard" class="cloud-sync-card" aria-labelledby="web-account-heading">
         <div class="settings-card__heading"><h2 id="web-account-heading">{{ t('Облачная синхронизация') }}</h2></div>
         <PublicLegalLink />
-        <div v-if="unlocked && activityDocument" class="activity-consent">
-          <CloudLegalDocuments :documents="[activityDocument]" readonly collapsed />
-          <label>
-            <input type="checkbox" autocomplete="off" :checked="activityEnabled" @change="toggleActivity" />
-            {{ activityLabel[locale.language] }}
-          </label>
-        </div>
         <p v-if="accountCard.connectedUsername" class="cloud-sync-card__account">{{ t('Подключён аккаунт') }}: <strong>{{ accountCard.connectedUsername }}</strong></p>
         <AdminPanelButton v-if="unlocked && session.canAdminister" />
         <CloudAccountActions :busy="accountCard.busy" :refreshing="accountCard.refreshingProjects"
@@ -235,9 +215,6 @@ function syncRoute(status: typeof session.status): void {
 .metadata-authority h4, .metadata-authority p { margin: 0; }
 .cloud-sync-card { display: grid; min-width: 0; gap: var(--nf-space-3); }
 .cloud-sync-card__account { margin: 0; overflow-wrap: anywhere; }
-.activity-consent { display: grid; min-width: 0; gap: .5rem; }
-.activity-consent label { display: flex; align-items: flex-start; gap: .5rem; font-size: .9rem; line-height: 1.4; }
-.activity-consent input { flex: 0 0 auto; margin: .1rem 0 0; width: 1.1rem; height: 1.1rem; accent-color: var(--nf-color-primary); }
 .web-account--workspace :deep(.document-editor-view__header) { padding-inline-end: 3.75rem; }
 .web-account { max-width: 32rem; width: 100%; margin: 0 auto; padding: clamp(2rem, 7vh, 5rem) 1.25rem; }
 .web-account h1 { display: grid; justify-items: center; gap: .5rem; margin: 0 0 .5rem; color: var(--worta-wordmark); font: 700 clamp(2.2rem, 6vw, 3rem) Arial, sans-serif; }

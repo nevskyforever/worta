@@ -53,7 +53,7 @@ import { openBrowserReplayStorage } from './replayStorage'
 import type { ProgressFact } from '@/cloud/progressCodec'
 import { declareMaterialReaders, declareProgressReader, prepareInitialWebSync } from './initialWebSync'
 import { cloudProjectsApi, type CloudProjectsResponse } from '@/api/cloudProjects'
-import { canConfirmDocuments, confirmationFor, legalDocumentsApi, type LegalDocument, type LegalDocumentConfirmation,
+import { canConfirmDocuments, legalDocumentsApi, type LegalDocument, type LegalDocumentConfirmation,
   type LegalDocumentStatus } from '@/api/legalDocuments'
 import { AuthoritativeAccountBinding } from '@/auth/accountBinding'
 import { KeyNotProvisionedError, RuntimeKeyContext, type AuthoritativeKeyContextLease } from '@/auth/keyContext'
@@ -114,8 +114,8 @@ export class BrowserCloudAccountSession {
   private everUnlocked = false
   private disposed = false
   private legalStatus: LegalDocumentStatus | null = null
-  private activity: { document: LegalDocument; controller: AbortController } | null = null
-  private activityUnavailable = false
+  private activity: { legal: LegalDocumentStatus; controller: AbortController } | null = null
+  private rejectedActivityStatus: LegalDocumentStatus | null = null
   private lastActivityAt = -Infinity
   private readonly revocations = new EventTarget()
   private remembered = false
@@ -373,48 +373,52 @@ export class BrowserCloudAccountSession {
   // Never send plaintext with the DOM event or retain it for another refresh.
   private progressFeed?: BrowserCloudProjectRead['notifications']
 
-  get activityDocument(): LegalDocument | null {
-    if (this.status !== 'unlocked' || this.activityUnavailable || !this.legalStatus
-      || !canConfirmDocuments(this.legalStatus.documents)) return null
-    return this.legalStatus.documents.find(item => item.document_id === 'wotra.activity_consent'
-      && item.document_type === 'personal_data_consent' && !item.mandatory
-      && item.requires_explicit_acceptance === true) ?? null
+  get aggregateActivityAvailable(): boolean {
+    const legal = this.legalStatus
+    return legal?.activity_mode === 'aggregate_v1' && legal !== this.rejectedActivityStatus
+      && Array.isArray(legal.missing_required_document_ids) && !legal.missing_required_document_ids.length
+      && this.status === 'unlocked' && canConfirmDocuments(legal.documents)
+      && legal.documents.every(item => !item.mandatory || item.accepted === true)
+      && legal.documents.some(item => item.document_id === 'wotra.privacy_policy'
+        && item.document_type === 'privacy_policy' && !item.mandatory && item.requires_explicit_acceptance === false)
   }
 
-  // A prior acceptance is evidence only. A fresh choice for the displayed
-  // version is required in each unlocked tab, including on trusted devices.
-  enableActivity(document: LegalDocument): AbortSignal | null {
-    this.disableActivity()
-    if (!document || document !== this.activityDocument) return null
-    this.activity = { document, controller: new AbortController() }
+  startActivity(): AbortSignal | undefined {
+    this.stopActivity()
+    if (!this.legalStatus || !this.aggregateActivityAvailable || document.visibilityState !== 'visible') return
+    this.activity = { legal: this.legalStatus, controller: new AbortController() }
     return this.activity.controller.signal
   }
 
-  disableActivity(): void {
+  stopActivity(): void {
     const previous = this.activity
     this.activity = null
     previous?.controller.abort()
   }
 
-  async recordActivity(): Promise<void> {
-    const selected = this.activity
-    // Keep the per-tab limit across checkbox changes and lock/unlock cycles.
+  async recordActivity(signal: AbortSignal): Promise<void> {
+    const active = this.activity
     const now = performance.now()
-    if (!selected || now - this.lastActivityAt < 60_000 || selected.document !== this.activityDocument) return
+    if (!active || active.controller.signal !== signal || signal.aborted || now - this.lastActivityAt < 60_000) return
+    const current = () => this.activity === active && active.legal === this.legalStatus
+      && this.aggregateActivityAvailable && document.visibilityState === 'visible'
+    if (!current()) return
+    // Keep the limit in memory across visibility changes and lock/unlock cycles.
     this.lastActivityAt = now
     try {
       await this.auth.authorized(async token => {
-        // Token renewal may have outlived the user's selection or the tab lock.
-        if (this.activity !== selected || selected.document !== this.activityDocument) return
-        await apiRequest<void>('/api/v1/account/activity', {
-          headers: { Authorization: 'Bearer ' + token }, method: 'POST', signal: selected.controller.signal,
-          body: { consent: confirmationFor(selected.document) },
+        // Token renewal can outlive a tab or a newer interaction. Count the
+        // minute from actual dispatch, even if renewal took several seconds.
+        if (!current() || this.lastActivityAt !== now) return
+        this.lastActivityAt = performance.now()
+        await apiRequest<void>('/api/v1/account/activity/aggregate', {
+          headers: { Authorization: 'Bearer ' + token }, method: 'POST', credentials: 'omit', signal, body: {},
         })
       })
     } catch (error) {
-      if (this.activity === selected && error instanceof ApiError && error.status >= 400 && error.status < 500) {
-        this.activityUnavailable = true
-        this.disableActivity()
+      if (this.activity === active && error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        this.rejectedActivityStatus = active.legal
+        this.stopActivity()
       }
       throw error
     }
@@ -1463,9 +1467,9 @@ export class BrowserCloudAccountSession {
       this.identity = null
       this.everUnlocked = false
       this.legalStatus = null
-      this.activityUnavailable = false
+      this.rejectedActivityStatus = null
     }
-    this.disableActivity()
+    this.stopActivity()
     this.revocations.dispatchEvent(new Event('revoked'))
     await Promise.all([keys?.dispose(), storage?.close()])
   }
