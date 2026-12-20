@@ -145,6 +145,8 @@ describe('updater store', () => {
   it.each([
     ['5.6.2', '6.0.10', 'available'],
     ['6.0.9', '6.0.10', 'available'],
+    ['6.0.9', '6.0.11', 'available'],
+    ['6.0.10', '6.0.11', 'available'],
     ['6.0.10', '6.0.9', 'current'],
     ['6.0.10', '6.0.10', 'current'],
   ])('compares macOS package versions %s and %s numerically', async (installed, offered, status) => {

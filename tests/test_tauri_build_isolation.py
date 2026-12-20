@@ -411,7 +411,7 @@ def test_standalone_dmg_cleans_target_and_preserves_verified_output(tmp_path, mo
         """)
     target_log = tmp_path / 'target.log'
     env = os.environ | {'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
-                        'TEST_TARGET_LOG': str(target_log), 'TEST_PACKAGE_VERSION': '6.0.10',
+                        'TEST_TARGET_LOG': str(target_log), 'TEST_PACKAGE_VERSION': '6.0.11',
                         'NFPROGRESS_BUILD_PROFILE': 'production', 'VITE_API_BASE_URL': 'https://staging.invalid',
                         'VITE_DESKTOP_CLOUD': '0', 'VITE_DESKTOP_BETA': '1'}
     command = ['bash', str(script), 'aarch64-apple-darwin', 'output.dmg']

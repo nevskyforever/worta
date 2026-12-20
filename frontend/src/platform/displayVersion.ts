@@ -1,7 +1,7 @@
 export function displayVersion(version?: string, notes?: string): string {
   if (!version) return '—'
   // The updater compares numeric patch versions. Builds 6.0.0–6.0.9 were betas.
-  if (version === '6.0.10') return '6.0'
+  if (version === '6.0.10' || version === '6.0.11') return '6.0'
   if (import.meta.env.VITE_DESKTOP_BETA === '1') {
     if (notes !== undefined) {
       return /^Обновление (\d+\.\d+ beta \d+)\r?$/m.exec(notes.split('\n', 1)[0] ?? '')?.[1] ?? version

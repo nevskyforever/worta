@@ -73,13 +73,13 @@ def test_stable_cloud_desktop_keeps_package_identity_and_version_out_of_beta():
     connect = next(rule.split()[1:] for rule in csp if rule.strip().startswith('connect-src '))
     assert 'https://app.worta.ru' in connect
     assert '*' not in connect
-    catalog = release_catalog('6.0.10')
+    catalog = release_catalog('6.0.11')
     assert {item['platform'] for item in catalog['releases']} == {'windows', 'macos-arm', 'macos-intel'}
     for item in catalog['releases']:
-        assert item['version'] == '6.0.10'
-        assert '6.0.10' in item['url'] and '/beta/' not in item['url']
+        assert item['version'] == '6.0.11'
+        assert '6.0.11' in item['url'] and '/beta/' not in item['url']
         assert item['message'] == 'Скачать worta 6.0'
-    assert 'worta 6.0.11' in release_catalog('6.0.11')['message']
+    assert 'worta 6.0.12' in release_catalog('6.0.12')['message']
 
 
 def test_version_sync_can_target_an_isolated_frontend_workspace(tmp_path):

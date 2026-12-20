@@ -41,7 +41,7 @@ def release_catalog(
             }
 
     # Keep the actual package version in metadata and artifact URLs for updaters.
-    label = '6.0' if version == '6.0.10' else version
+    label = '6.0' if version in ('6.0.10', '6.0.11') else version
     releases = []
     for platform, filename_template in PLATFORMS.items():
         if platform in selected:

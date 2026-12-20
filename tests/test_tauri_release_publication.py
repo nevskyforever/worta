@@ -12,7 +12,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '6.0.10'
+VERSION = '6.0.11'
 REVISION = 'a' * 40
 LEGACY = 'nfproject/public_html/app/update_manifest.json'
 CURRENT = 'worta/public_html/app/update_manifest.json'
@@ -81,7 +81,7 @@ cp "$1" "$HOSTED/$file"
     (hosted / CATALOG).write_text(json.dumps({'schema_version': 1, 'releases': releases}))
     shutil.copyfile(ROOT / 'update_manifest.json', tmp_path / 'update_manifest.json')
 
-    def publish(arch='arm', fail_upload='', upload=True):
+    def publish(arch='arm', fail_upload='', upload=True, heading='6.0'):
         result = subprocess.run(
             ['bash', str(scripts / 'release-tauri-local.sh'), arch], cwd=tmp_path,
             capture_output=True, text=True, timeout=15, env={
@@ -89,7 +89,7 @@ cp "$1" "$HOSTED/$file"
                 'HOME': str(tmp_path), 'TMPDIR': str(tmp_path), 'HOSTED': str(hosted),
                 'FAIL_UPLOAD': fail_upload, 'NFPROGRESS_TAURI_REUSE_ARTIFACT': '1',
                 'NFPROGRESS_TAURI_RELEASE_UPLOAD': '1' if upload else '0',
-                'RELEASE_NOTES': f'Обновление {VERSION}\n\nТест',
+                'RELEASE_NOTES': f'Обновление {heading}\n\nТест',
             },
         )
         assert not (tmp_path / '.release-tauri-manifest.lock').exists()
@@ -189,3 +189,11 @@ def test_both_architectures_preserve_other_platforms_and_both_windows_generation
             assert catalog()[platform] == old_catalog[platform]
         for platform in ('windows', 'macos_arm', 'macos_intel'):
             assert read(flat)[platform + '_url'] == read(LEGACY)[platform]['url']
+
+
+def test_package_number_cannot_replace_the_public_release_heading(publication):
+    hosted, publish = publication
+    result = publish(heading=VERSION)
+    assert result.returncode != 0
+    assert 'Обновление 6.0»' in result.stderr
+    assert (hosted / 'uploads').read_text() == ''
