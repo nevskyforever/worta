@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_admin, get_email_sender
 from .admin_access import assign_role, delete_account, is_owner, level_of, require_access
+from .contact_mail import router as contact_mail_router
 from .email import EmailDeliveryError, EmailSender, NullEmailSender, OutgoingEmail
 from .invitations import InvitationError, PrivateInvitationService, invitation_status
 from .models import AdminInvitation, AdminTotp, GlobalLimits, RegistrationSettings, User, UserLimitOverrides
@@ -258,3 +259,6 @@ def delete_reserved(username: str = Query(min_length=1, max_length=128), _admin:
     except AdminOperationError as error:
         raise _error(error) from None
     return {'code': 'reserved_username_removed'}
+
+
+router.include_router(contact_mail_router)
