@@ -14,56 +14,146 @@
     }
   }
 
-  function updateThemeButton(theme) {
-    if (!themeButton) return
-    const nextTheme = theme === 'dark' ? 'light' : 'dark'
-    themeButton.setAttribute('aria-label', `Включить ${nextTheme === 'dark' ? 'тёмную' : 'светлую'} тему`)
-    themeButton.querySelector('.theme-icon').textContent = theme === 'dark' ? '☼' : '◐'
+  const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
+
+  function applyTheme(theme) {
+    root.dataset.theme = theme
+    themeButton.setAttribute('aria-label', theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему')
   }
 
-  const savedTheme = readTheme()
-  if (savedTheme) root.dataset.theme = savedTheme
-  updateThemeButton(savedTheme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+  applyTheme(readTheme() || (systemTheme.matches ? 'dark' : 'light'))
+  themeButton.hidden = false
+  systemTheme.addEventListener('change', () => {
+    if (!readTheme()) applyTheme(systemTheme.matches ? 'dark' : 'light')
+  })
 
-  themeButton?.addEventListener('click', () => {
-    const current = root.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-    const next = current === 'dark' ? 'light' : 'dark'
-    root.dataset.theme = next
+  themeButton.addEventListener('click', () => {
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark'
+    applyTheme(next)
     try {
       window.localStorage.setItem('worta-landing-theme', next)
     } catch {
       // Theme selection still works for this page view.
     }
-    updateThemeButton(next)
   })
 
   document.body.classList.add('js-enabled')
-  if (menuButton && navigation) {
-    menuButton.hidden = false
-    menuButton.addEventListener('click', () => {
-      const isOpen = menuButton.getAttribute('aria-expanded') === 'true'
-      menuButton.setAttribute('aria-expanded', String(!isOpen))
-      menuButton.querySelector('.visually-hidden').textContent = isOpen ? 'Открыть меню' : 'Закрыть меню'
-      navigation.classList.toggle('menu-open', !isOpen)
-    })
+  function setMenu(open) {
+    menuButton.setAttribute('aria-expanded', String(open))
+    menuButton.querySelector('.visually-hidden').textContent = open ? 'Закрыть меню' : 'Открыть меню'
+    navigation.classList.toggle('menu-open', open)
+  }
 
-    navigation.querySelectorAll('a').forEach((link) => {
-      link.addEventListener('click', () => {
-        navigation.classList.remove('menu-open')
-        menuButton.setAttribute('aria-expanded', 'false')
-        menuButton.querySelector('.visually-hidden').textContent = 'Открыть меню'
+  menuButton.hidden = false
+  menuButton.addEventListener('click', () => setMenu(!navigation.classList.contains('menu-open')))
+  document.addEventListener('click', event => {
+    if (!menuButton.contains(event.target) && navigation.classList.contains('menu-open')) setMenu(false)
+  })
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && navigation.classList.contains('menu-open')) {
+      setMenu(false)
+      menuButton.focus()
+    }
+  })
+
+  // Keep the images and captions available as ordinary links without scripting.
+  function setupGallery(gallery) {
+    const tabs = gallery.querySelector('.tabs')
+    const buttons = [...tabs.querySelectorAll('button')]
+    const panels = [...gallery.querySelectorAll('figure')]
+
+    function select(index) {
+      buttons.forEach((button, i) => {
+        button.setAttribute('aria-selected', String(index === i))
+        button.tabIndex = index === i ? 0 : -1
+        panels[i].hidden = index !== i
+      })
+    }
+
+    tabs.setAttribute('role', 'tablist')
+    buttons.forEach((button, index) => {
+      const panel = panels[index]
+      button.id = gallery.id + '-tab-' + index
+      panel.id = gallery.id + '-panel-' + index
+      button.setAttribute('role', 'tab')
+      button.setAttribute('aria-controls', panel.id)
+      panel.setAttribute('role', 'tabpanel')
+      panel.setAttribute('aria-labelledby', button.id)
+      button.addEventListener('click', () => select(index))
+      button.addEventListener('keydown', event => {
+        const last = buttons.length - 1
+        const next = {
+          ArrowRight: index === last ? 0 : index + 1,
+          ArrowLeft: index === 0 ? last : index - 1,
+          Home: 0,
+          End: last,
+        }[event.key]
+        if (next === undefined) return
+        event.preventDefault()
+        select(next)
+        buttons[next].focus()
       })
     })
+    select(0)
+    tabs.hidden = false
+  }
 
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && menuButton.getAttribute('aria-expanded') === 'true') {
-        navigation.classList.remove('menu-open')
-        menuButton.setAttribute('aria-expanded', 'false')
-        menuButton.querySelector('.visually-hidden').textContent = 'Открыть меню'
-        menuButton.focus()
+  document.querySelectorAll('.gallery').forEach(setupGallery)
+
+  function setupViewer(dialog) {
+    if (!dialog.showModal) return
+    const links = [...document.querySelectorAll('.preview')]
+    const viewport = dialog.querySelector('.viewer-image')
+    const zoom = viewport.querySelector('button')
+    const image = viewport.querySelector('img')
+    const label = dialog.querySelector('#viewer-label')
+    let current = 0
+
+    function show(index) {
+      current = (index + links.length) % links.length
+      const link = links[current]
+      const tabId = link.closest('figure')?.getAttribute('aria-labelledby')
+      const title = document.getElementById(tabId)?.textContent || 'Прогресс'
+      label.textContent = title + ' · ' + (current + 1) + ' / ' + links.length
+      viewport.classList.remove('zoomed')
+      zoom.setAttribute('aria-pressed', 'false')
+      image.alt = link.querySelector('img').alt
+      zoom.setAttribute('aria-description', image.alt)
+      image.src = link.href
+    }
+
+    links.forEach((link, index) => {
+      link.setAttribute('aria-haspopup', 'dialog')
+      link.addEventListener('click', event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+        event.preventDefault()
+        show(index)
+        dialog.showModal()
+      })
+    })
+    dialog.querySelector('.previous').addEventListener('click', () => show(current - 1))
+    dialog.querySelector('.next').addEventListener('click', () => show(current + 1))
+    dialog.querySelector('.close').addEventListener('click', () => dialog.close())
+    dialog.addEventListener('click', event => {
+      if (event.target === dialog || event.target === viewport) dialog.close()
+    })
+    dialog.addEventListener('keydown', event => {
+      if (viewport.classList.contains('zoomed')) return
+      if (event.key === 'ArrowLeft') show(current - 1)
+      if (event.key === 'ArrowRight') show(current + 1)
+    })
+    zoom.addEventListener('click', event => {
+      const x = event.detail ? event.offsetX / image.clientWidth : 0.5
+      const y = event.detail ? event.offsetY / image.clientHeight : 0.5
+      const zoomed = viewport.classList.toggle('zoomed')
+      zoom.setAttribute('aria-pressed', String(zoomed))
+      if (zoomed) {
+        viewport.scrollLeft = x * image.clientWidth - viewport.clientWidth / 2
+        viewport.scrollTop = y * image.clientHeight - viewport.clientHeight / 2
       }
     })
   }
+  setupViewer(document.querySelector('dialog'))
 
   const downloadNote = document.querySelector('#download-note')
   const supportedPlatforms = new Set(['windows', 'macos-arm', 'macos-intel'])
@@ -137,6 +227,8 @@
         link.className = 'download-button'
         link.href = release.url
         link.textContent = 'Скачать'
+        link.setAttribute('aria-label', 'Скачать для ' + card.querySelector('h3').textContent)
+        status.hidden = status.textContent === 'Скачать worta ' + release.version
         card.append(link)
       })
 
@@ -167,31 +259,35 @@
     }, { threshold: 0.12 })
 
     document.querySelectorAll('.reveal').forEach((element) => observer.observe(element))
-    document.body.classList.add('motion-ready')
   }
 })()
 
 ;(() => {
   const signup = document.querySelector('#register')
   if (!signup) return
-  const block = document.querySelector('#availability')
   const description = document.querySelector('#access-description')
-  const footnote = document.querySelector('.hero-footnote')
-  const invitation = document.querySelector('[data-invite-only]')
-  const links = [...document.querySelectorAll('a[href="#availability"]')]
-  const original = [description.textContent, footnote.textContent]
-  const approval = 'Регистрация по заявкам. Подтвердите почту и дождитесь одобрения администратора.'
-  function apply(mode) {
-    const open = mode === 'open'
-    const review = mode === 'approval'
+  const link = document.querySelector('#access-link')
+  const login = link.href
+
+  function apply(policy) {
+    const enabled = policy?.registration_enabled === true
+    const open = enabled && policy.mode === 'open' && policy.requires_approval === false
+    const review = enabled && policy.mode === 'approval' && policy.requires_approval === true
     signup.hidden = !(open || review)
-    invitation.hidden = !signup.hidden
-    block.hidden = open
-    footnote.hidden = open
-    description.textContent = review ? approval : original[0]
-    footnote.textContent = review ? approval : original[1]
-    for (const link of links) link.hidden = open
+    signup.textContent = review ? 'Подать заявку' : 'Регистрация'
+    link.href = signup.hidden ? login : signup.href
+    link.querySelector('span').textContent = signup.hidden ? 'Войти' : signup.textContent
+    if (open) {
+      description.textContent = 'Регистрация открыта. Создайте учётную запись и подтвердите почту.'
+    } else if (review) {
+      description.textContent = 'Регистрация по заявкам. Подтвердите почту и дождитесь одобрения администратора.'
+    } else if (policy?.mode === 'closed' && policy.registration_enabled === false) {
+      description.textContent = 'Регистрация закрыта. Доступ по индивидуальным приглашениям.'
+    } else {
+      description.textContent = 'Не удалось проверить доступность регистрации. Если у вас есть учётная запись, войдите в worta.'
+    }
   }
+
   let pending = false
   async function refresh() {
     if (pending || document.hidden) return
@@ -203,9 +299,9 @@
         credentials: 'omit', cache: 'no-store', signal: controller.signal,
       })
       const policy = result.ok ? await result.json() : null
-      apply(policy?.registration_enabled === true ? policy.mode : 'closed')
+      apply(policy)
     } catch {
-      apply('closed')
+      apply(null)
     } finally {
       clearTimeout(timeout)
       pending = false
