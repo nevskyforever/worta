@@ -168,7 +168,8 @@
     if (!release || typeof release !== 'object') return false
     if (!supportedPlatforms.has(release.platform)) return false
     if (!['available', 'preparing', 'unavailable'].includes(release.status)) return false
-    if (release.version && (typeof release.version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\da-z.-]+)?$/i.test(release.version))) return false
+    // The 6.0 betas used both prerelease labels and numeric package versions.
+    if (release.version && (typeof release.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(release.version) || /^6\.0\.\d$/.test(release.version))) return false
     if (release.status === 'preparing' && !release.version) return false
 
     if (release.status !== 'available') return release.url == null
@@ -176,6 +177,7 @@
 
     try {
       const url = new URL(release.url)
+      if (/\bbeta\b/i.test(decodeURIComponent(url.pathname))) return false
       const format = downloadFormats[release.platform]
       const filename = decodeURIComponent(url.pathname.split('/').pop() || '')
       return url.protocol === 'https:' && !url.username && !url.password && !url.port && allowedDownloadHosts.has(url.hostname) && url.pathname.includes(release.version) && format.architecture.test(filename) && format.extension.test(filename)
@@ -184,12 +186,13 @@
     }
   }
 
-  function displayProductName(text) {
-    return text.replace(/\b(?:WORTA|Worta|NFProgress)\b/g, 'worta')
+  function displayRelease(text) {
+    return text.replace(/\b(?:WORTA|Worta|NFProgress)\b/g, 'worta').replace(/\b6\.0\.10\b/g, '6.0')
   }
 
   async function loadDesktopReleases() {
     if (!downloadNote) return
+    downloadNote.textContent = 'Проверяем доступность установщиков…'
 
     try {
       const response = await fetch('releases.json', { cache: 'no-cache' })
@@ -212,11 +215,11 @@
         const version = card.querySelector('.download-version')
         const status = card.querySelector('.download-status')
         card.dataset.releaseStatus = release.status
-        version.textContent = release.version ? `Версия ${release.version}` : 'Версия не подтверждена'
+        version.textContent = release.version ? `Версия ${displayRelease(release.version)}` : 'Версия не подтверждена'
         status.textContent = typeof release.message === 'string'
-          ? displayProductName(release.message)
+          ? displayRelease(release.message)
           : release.status === 'preparing'
-            ? `Версия ${release.version} готовится.`
+            ? `Версия ${displayRelease(release.version)} готовится.`
             : release.status === 'unavailable'
               ? 'Временно недоступно.'
               : 'Установочный файл опубликован.'
@@ -228,17 +231,17 @@
         link.href = release.url
         link.textContent = 'Скачать'
         link.setAttribute('aria-label', 'Скачать для ' + card.querySelector('h3').textContent)
-        status.hidden = status.textContent === 'Скачать worta ' + release.version
+        status.hidden = status.textContent === 'Скачать worta ' + displayRelease(release.version)
         card.append(link)
       })
 
       if (Array.from(uniqueReleases.values()).some((release) => release.status === 'available')) {
         downloadNote.textContent = typeof data.message === 'string'
-          ? displayProductName(data.message)
+          ? displayRelease(data.message)
           : 'Выберите сборку для своей платформы.'
       } else {
         downloadNote.textContent = typeof data.message === 'string'
-          ? displayProductName(data.message)
+          ? displayRelease(data.message)
           : 'Загрузки временно недоступны: подтверждённых установщиков worta пока нет.'
       }
     } catch {
@@ -276,7 +279,7 @@
     signup.hidden = !(open || review)
     signup.textContent = review ? 'Подать заявку' : 'Регистрация'
     link.href = signup.hidden ? login : signup.href
-    link.querySelector('span').textContent = signup.hidden ? 'Войти' : signup.textContent
+    link.querySelector('span').textContent = open ? 'Создать аккаунт' : review ? 'Подать заявку' : 'Войти'
     if (open) {
       description.textContent = 'Регистрация открыта. Создайте учётную запись и подтвердите почту.'
     } else if (review) {

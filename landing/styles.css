@@ -207,8 +207,7 @@ figcaption strong { color: var(--text); }
 
 /* Installation and contact information */
 .downloads { text-align: center; padding-block: var(--space) 58px; }
-.heading p, .beta-heading p { max-width: 690px; margin: 18px auto 0; }
-.heading p { font-size: 18px; }
+.heading p { max-width: 690px; margin: 18px auto 0; font-size: 18px; }
 .download-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 24px; }
 .download-card { display: flex; flex-direction: column; align-items: center; padding: 32px 18px; background: var(--surface); border-radius: 22px; border: 1px solid var(--line); }
 .download-card .icon { width: 36px; height: 36px; margin-bottom: 18px; color: var(--accent); }
@@ -219,10 +218,6 @@ figcaption strong { color: var(--text); }
 .download-status:not(:empty) { margin-top: 12px; }
 .download-button { min-height: 44px; margin-top: 20px; font-size: 15px; border-radius: 12px; }
 #download-note { margin-top: 18px; }
-.beta-heading { margin-top: 44px; }
-.beta-heading h2 { font-size: 32px; }
-.beta-heading p { margin-top: 12px; }
-.beta-heading + .download-grid .button { font-size: 15px; padding-inline: 12px; }
 .availability { display: flex; justify-content: space-between; gap: 32px; padding: clamp(32px, 5vw, 66px); align-items: center; background: var(--tint); border-radius: 26px; }
 .availability h2 { font-size: clamp(32px, 3.6vw, 46px); }
 .availability p { margin-top: 14px; max-width: 690px; }
