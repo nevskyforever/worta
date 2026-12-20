@@ -9,6 +9,7 @@ import AppShell from '@/layouts/AppShell.vue'
 import ProjectMetadataSummary from '@/components/settings/ProjectMetadataSummary.vue'
 import { webProjectSyncKey } from '@/components/settings/projectSync'
 import AdminPanelButton from '@/components/settings/AdminPanelButton.vue'
+import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
 import CloudProjectList from '@/components/settings/CloudProjectList.vue'
 import FriendlyStatus from '@/components/settings/FriendlyStatus.vue'
 import CloudAccountActions from '@/components/settings/CloudAccountActions.vue'
@@ -150,6 +151,7 @@ function syncRoute(status: typeof session.status): void {
     <template #account>
       <section v-if="accountCard" class="cloud-sync-card" aria-labelledby="web-account-heading">
         <div class="settings-card__heading"><h2 id="web-account-heading">{{ t('Облачная синхронизация') }}</h2></div>
+        <PublicLegalLink />
         <p v-if="accountCard.connectedUsername" class="cloud-sync-card__account">{{ t('Подключён аккаунт') }}: <strong>{{ accountCard.connectedUsername }}</strong></p>
         <AdminPanelButton v-if="unlocked && session.canAdminister" />
         <CloudAccountActions :busy="accountCard.busy" :refreshing="accountCard.refreshingProjects"

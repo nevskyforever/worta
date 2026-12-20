@@ -6,6 +6,7 @@ import vue from '@vitejs/plugin-vue'
 import type { Plugin, ServerOptions } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { enableE2eLegalGateSkip } from './scripts/e2eLegalGate.ts'
+import { publicLegalPage } from './scripts/publicLegal.ts'
 import { checkPublicAssets } from './scripts/publicAssets.ts'
 
 function syncMindMapAssets(): Plugin {
@@ -43,7 +44,7 @@ export default defineConfig(({ command, mode }) => ({
   define: {
     __WORTA_E2E_SKIP_LEGAL_GATE__: JSON.stringify(enableE2eLegalGateSkip(command, mode, process.env)),
   },
-  plugins: [syncMindMapAssets(), vue()],
+  plugins: [syncMindMapAssets(), publicLegalPage(), vue()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

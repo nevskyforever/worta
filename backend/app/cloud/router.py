@@ -90,7 +90,7 @@ def _legal_response(documents, missing) -> LegalDocumentStatusResponse:
             content=item.content,
             mandatory=item.mandatory,
             requires_explicit_acceptance=item.requires_explicit_acceptance,
-            accepted=(item.document_id, item.revision, item.content_checksum, item.language) not in missing_keys,
+            accepted=item.mandatory and (item.document_id, item.revision, item.content_checksum, item.language) not in missing_keys,
         ) for item in documents],
         missing_required_document_ids=[item.document_id for item in missing],
     )
@@ -348,6 +348,18 @@ def account_me(current: AuthenticatedUser = Depends(get_current_user)) -> Accoun
     user = current.user
     return AccountResponse(can_administer=user.role == 'admin', id=user.id, username=user.username, email=user.email,
         email_verified=user.email_verified, role='admin' if current.session.admin_mode else 'user', status=user.status, created_at=user.created_at)
+
+
+@router.get('/legal/documents/public', response_model=LegalDocumentStatusResponse)
+def public_legal_documents(request: Request, response: Response,
+        language: str = Query('ru', pattern='^(ru|en|es|de|fr|pt_BR)$')) -> LegalDocumentStatusResponse:
+    """The same approved texts as the protected gate, without tokens or identity."""
+    current = _legal_registry(request).current(language)
+    required = tuple(doc for doc in current if doc.mandatory)
+    if not required:
+        raise HTTPException(503, detail={'code': 'legal_documents_unavailable'})
+    response.headers['Cache-Control'] = 'no-store'
+    return _legal_response(current, required)
 
 
 @router.get('/legal/documents/status', response_model=LegalDocumentStatusResponse)

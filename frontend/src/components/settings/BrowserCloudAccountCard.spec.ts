@@ -27,7 +27,16 @@ vi.mock('@/platform/web/cloudAccountSession', () => ({
       document_id: 'wotra.beta_terms', document_type: 'beta_terms', revision: '1',
       content_checksum: 'a'.repeat(64), language: 'ru', title: 'Закрытое тестирование worta',
       content: 'Возможны ошибки и потеря данных.', mandatory: true,
+      requires_explicit_acceptance: true, accepted: true,
+    }, {
+      document_id: 'wotra.user_agreement', document_type: 'user_agreement', revision: '2',
+      content_checksum: 'b'.repeat(64), language: 'ru', title: 'Пользовательское соглашение',
+      content: 'Текст соглашения.\n'.repeat(1200) + '<strong>Конец</strong>', mandatory: true,
       requires_explicit_acceptance: true, accepted: false,
+    }, {
+      document_id: 'wotra.privacy_policy', document_type: 'privacy_policy', revision: '3',
+      content_checksum: 'c'.repeat(64), language: 'ru', title: 'Политика обработки персональных данных',
+      content: 'Текст политики.', mandatory: false, requires_explicit_acceptance: false, accepted: false,
     }] : [] }
     async createCloudProject(name: string, signal: AbortSignal) { return fixture.createCloudProject(name, signal) }
     async listCloudProjects() {
@@ -71,6 +80,8 @@ it('checks legal status at login and gates the encrypted account until explicit 
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'
   const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [pinia] } })
+  const link = wrapper.get('a[href="/legal/index.html"]')
+  expect(link.element.compareDocumentPosition(wrapper.get('input').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   await wrapper.get('input[autocomplete="username"]').setValue('one')
   await wrapper.get('input[autocomplete="current-password"]').setValue('account-pass')
   await wrapper.get('form').trigger('submit')
@@ -78,13 +89,56 @@ it('checks legal status at login and gates the encrypted account until explicit 
   expect(wrapper.get('[data-status]').attributes('data-status')).toBe('legal_required')
   expect(wrapper.text()).toContain('Закрытое тестирование worta')
   expect(wrapper.text()).toContain('потеря данных')
+  const documents = wrapper.findAll('.legal-document')
+  expect(documents).toHaveLength(3)
+  expect(documents.every(item => !item.get<HTMLDetailsElement>('details').element.open)).toBe(true)
+  const agreement = documents[1]!.get<HTMLDetailsElement>('details')
+  agreement.element.open = true
+  expect(agreement.text()).toContain('Текст соглашения.\n'.repeat(1200) + '<strong>Конец</strong>')
+  expect(agreement.element.querySelector('strong')).toBeNull()
+  expect(documents[2]!.find('input').exists()).toBe(false)
+  expect(wrapper.findAll('.legal-document label').map(label => label.text())).toEqual([
+    'Я принимаю условия тестирования', 'Я принимаю пользовательское соглашение',
+  ])
+  const confirmations = wrapper.findAll<HTMLInputElement>('.legal-document input')
+  expect(confirmations.every(input => !input.element.checked)).toBe(true)
   const accept = wrapper.findAll('button').find(button => button.text().includes('Принять действующие'))!
   expect(accept.attributes('disabled')).toBeDefined()
-  await wrapper.get('input[type="checkbox"]').setValue(true)
+  await confirmations[0]!.setValue(true)
+  expect(accept.attributes('disabled')).toBeDefined()
+  expect(fixture.acceptLegal).not.toHaveBeenCalled()
+  await confirmations[1]!.setValue(true)
+  expect(accept.attributes('disabled')).toBeUndefined()
   await accept.trigger('click')
   await flushPromises()
   expect(fixture.acceptLegal).toHaveBeenCalledOnce()
+  expect(fixture.acceptLegal).toHaveBeenCalledWith('ru', [
+    { document_id: 'wotra.beta_terms', revision: '1', content_checksum: 'a'.repeat(64), language: 'ru' },
+    { document_id: 'wotra.user_agreement', revision: '2', content_checksum: 'b'.repeat(64), language: 'ru' },
+  ])
   expect(wrapper.get('[data-status]').attributes('data-status')).toBe('authenticated')
+  wrapper.unmount()
+})
+
+it('allows leaving without accepting and clears choices on the next login', async () => {
+  fixture.requireLegal = true
+  const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [createPinia()] } })
+  const login = async () => {
+    await wrapper.get('input[autocomplete="username"]').setValue('one')
+    await wrapper.get('input[autocomplete="current-password"]').setValue('account-pass')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+  }
+  await login()
+  await wrapper.get('.legal-document input').setValue(true)
+  await wrapper.get('.browser-cloud-account__legal .nf-button--secondary').trigger('click')
+  await flushPromises()
+  expect(fixture.logout).toHaveBeenCalledOnce()
+  expect(wrapper.get('[data-status]').attributes('data-status')).toBe('logged_out')
+  await login()
+  expect(wrapper.findAll<HTMLInputElement>('.legal-document input').map(input => input.element.checked)).toEqual([false, false])
+  expect(fixture.acceptLegal).not.toHaveBeenCalled()
+  expect(fixture.unlock).not.toHaveBeenCalled()
   wrapper.unmount()
 })
 

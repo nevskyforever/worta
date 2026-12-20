@@ -14,14 +14,14 @@ import InvitationPage from './InvitationPage.vue'
 function document(id: string, title: string, content: string, revision = '1') {
   return {
     document_id: id,
-    document_type: id.includes('beta') ? 'beta_terms' : 'privacy_policy',
+    document_type: id.split('.')[1],
     revision,
     content_checksum: revision.repeat(64).slice(0, 64),
     language: 'ru',
     title,
     content,
-    mandatory: true,
-    requires_explicit_acceptance: true,
+    mandatory: id !== 'wotra.privacy_policy',
+    requires_explicit_acceptance: id !== 'wotra.privacy_policy',
     accepted: false,
   }
 }
@@ -29,9 +29,10 @@ function document(id: string, title: string, content: string, revision = '1') {
 const current = {
   documents: [
     document('wotra.beta_terms', 'Закрытое тестирование WORTA', 'Возможны ошибки, проблемы с синхронизацией, повреждение или потеря данных.'),
+    document('wotra.user_agreement', 'Пользовательское соглашение', 'Длинное соглашение.\n'.repeat(1000), '2'),
     document('wotra.privacy_policy', 'Политика конфиденциальности', 'Проверяемый текст политики.'),
   ],
-  missing_required_document_ids: ['wotra.beta_terms', 'wotra.privacy_policy'],
+  missing_required_document_ids: ['wotra.beta_terms', 'wotra.user_agreement'],
 }
 
 function ruPinia() {
@@ -57,15 +58,29 @@ it('shows every required document before activation and keeps the token out of s
   const wrapper = mount(InvitationPage, { global: { plugins: [pinia] } })
   await flushPromises()
   expect(window.location.hash).toBe('')
+  const link = wrapper.get('a[href="/legal/index.html"]')
+  expect(link.attributes('rel')).toBe('noopener noreferrer')
+  expect(link.attributes('referrerpolicy')).toBe('no-referrer')
+  expect(link.element.compareDocumentPosition(wrapper.get('input').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(api.documents).toHaveBeenCalledWith('iv1.synthetic.secret', 'ru')
   expect(wrapper.text()).toContain('Закрытое тестирование WORTA')
   expect(wrapper.text()).toContain('повреждение или потеря данных')
   expect(wrapper.text()).toContain('Политика конфиденциальности')
+  const documents = wrapper.findAll('.legal-document')
+  expect(documents).toHaveLength(3)
+  expect(documents.every(item => !item.get<HTMLDetailsElement>('details').element.open)).toBe(true)
+  expect(documents[1]!.get('.legal-document__content').element.textContent).toBe(current.documents[1]!.content)
+  expect(documents[2]!.find('input').exists()).toBe(false)
+  expect(wrapper.findAll('.legal-document label').map(label => label.text())).toEqual([
+    'Я принимаю условия тестирования', 'Я принимаю пользовательское соглашение',
+  ])
   const checkboxes = wrapper.findAll('input[type="checkbox"]')
   expect(checkboxes).toHaveLength(2)
   expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
   await checkboxes[0]!.setValue(true)
   expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await wrapper.get('form').trigger('submit')
+  expect(api.accept).not.toHaveBeenCalled()
   await checkboxes[1]!.setValue(true)
   expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
   expect(setItem).not.toHaveBeenCalled()
@@ -87,7 +102,7 @@ it('clears password fields and sends exact server versions only after confirmati
   await flushPromises()
   expect(api.accept).toHaveBeenCalledWith(
     'iv1.synthetic.secret', 'synthetic long password', 'ru',
-    current.documents.map(({ document_id, revision, content_checksum, language }) => ({
+    current.documents.filter(item => item.mandatory).map(({ document_id, revision, content_checksum, language }) => ({
       document_id, revision, content_checksum, language,
     })), {},
   )

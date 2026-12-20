@@ -106,7 +106,8 @@ def get_current_accepted_user(
     registry = getattr(request.app.state, 'legal_document_registry',
                        DEFAULT_LEGAL_DOCUMENT_REGISTRY)
     try:
-        missing = LegalAcceptanceService(registry).missing_for_gate(session, current.user.id)
+        applicable = registry.for_access(current.session.last_used_at)
+        missing = LegalAcceptanceService(applicable).missing_for_gate(session, current.user.id)
     except LegalDocumentError as error:
         raise HTTPException(status_code=error.status_code, detail={
             'code': error.code,

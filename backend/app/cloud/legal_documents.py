@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import Path
 from typing import Literal, Sequence
 from uuid import UUID
 
@@ -11,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from .models import UserDocumentAcceptance
+from .tokens import ACCESS_TOKEN_LIFETIME, utc_now
 
 
 DocumentType = Literal[
@@ -65,28 +69,9 @@ BETA_WARNING_RU = """Вы участвуете в закрытом тестир�
 Перед продолжением ознакомьтесь с условиями тестирования и подтвердите их принятие"""
 
 
-# The owner supplied and approved this exact private-beta warning in
-# LEGAL.ACCEPTANCE.01. The other supported document types intentionally have no
-# approved production text yet; the obsolete nfprogress agreement is not reused.
+# The previous, approved beta warning remains the only legacy document.
+# A legal release is opt-in. The publication digest covers even checkbox flags.
 DEFAULT_LEGAL_DOCUMENTS: tuple[LegalDocumentVersion, ...] = (
-    LegalDocumentVersion(
-        document_id='wotra.user_agreement', document_type='user_agreement',
-        revision='draft-unapproved-1', language='ru', title='Пользовательское соглашение WORTA',
-        content='DRAFT — текст не утверждён владельцем и не доступен для принятия.',
-        mandatory=False, requires_explicit_acceptance=True, approved=False,
-    ),
-    LegalDocumentVersion(
-        document_id='wotra.privacy_policy', document_type='privacy_policy',
-        revision='draft-unapproved-1', language='ru', title='Политика конфиденциальности WORTA',
-        content='DRAFT — текст не утверждён владельцем и не доступен пользователям.',
-        mandatory=False, requires_explicit_acceptance=False, approved=False,
-    ),
-    LegalDocumentVersion(
-        document_id='wotra.personal_data_consent', document_type='personal_data_consent',
-        revision='draft-unapproved-1', language='ru', title='Согласие на обработку персональных данных',
-        content='DRAFT — применимость и текст не утверждены владельцем.',
-        mandatory=False, requires_explicit_acceptance=True, approved=False,
-    ),
     LegalDocumentVersion(
         document_id='wotra.beta_terms',
         document_type='beta_terms',
@@ -104,8 +89,10 @@ DEFAULT_LEGAL_DOCUMENTS: tuple[LegalDocumentVersion, ...] = (
 class LegalDocumentRegistry:
     """Immutable exact-text registry; a changed translation is a new revision."""
 
-    def __init__(self, versions: Sequence[LegalDocumentVersion] = DEFAULT_LEGAL_DOCUMENTS) -> None:
+    def __init__(self, versions: Sequence[LegalDocumentVersion] = DEFAULT_LEGAL_DOCUMENTS,
+                 *, published_at: datetime | None = None) -> None:
         self._versions = tuple(versions)
+        self._published_at = published_at
         keys: set[tuple[str, str, str]] = set()
         for version in self._versions:
             if version.document_type not in SUPPORTED_DOCUMENT_TYPES:
@@ -116,6 +103,15 @@ class LegalDocumentRegistry:
             if key in keys:
                 raise ValueError('Duplicate legal document version.')
             keys.add(key)
+
+    def for_access(self, authorized_at: datetime) -> LegalDocumentRegistry:
+        # Only the first transition from the existing beta. A server-side login,
+        # restore or refresh advances last_used_at. No browser-supplied timestamp.
+        # Never extend a session or change the required beta evidence.
+        if (self._published_at is not None
+                and authorized_at < self._published_at <= utc_now() < authorized_at + ACCESS_TOKEN_LIFETIME):
+            return DEFAULT_LEGAL_DOCUMENT_REGISTRY
+        return self
 
     def current(self, preferred_language: str) -> tuple[LegalDocumentVersion, ...]:
         language = preferred_language if preferred_language in SUPPORTED_LANGUAGES else 'ru'
@@ -167,6 +163,50 @@ class LegalDocumentRegistry:
 
 
 DEFAULT_LEGAL_DOCUMENT_REGISTRY = LegalDocumentRegistry()
+
+
+def _review_set() -> tuple[LegalDocumentVersion, ...]:
+    folder = Path(__file__).with_name('documents')
+
+    def version(filename: str, kind: DocumentType, title: str, *,
+                required: bool = True) -> LegalDocumentVersion:
+        body = (folder / f'{filename}.ru.txt').read_text(encoding='utf-8').strip()
+        if not body:
+            raise ValueError('Missing legal text.')
+        return LegalDocumentVersion(
+            document_id=f'wotra.{kind}', document_type=kind,
+            revision='2026-12-20.1', language='ru', title=title, content=body,
+            mandatory=required, requires_explicit_acceptance=kind != 'privacy_policy',
+            approved=False,
+        )
+
+    return (
+        version('privacy', 'privacy_policy', 'Политика обработки персональных данных worta', required=False),
+        version('agreement', 'user_agreement', 'Пользовательское соглашение облачного сервиса worta'),
+        *DEFAULT_LEGAL_DOCUMENTS,
+    )
+
+
+REVIEW_DOCUMENTS = _review_set()
+
+
+def review_digest() -> str:
+    fields = [(doc.document_id, doc.document_type, doc.revision, doc.language, doc.title,
+               doc.mandatory, doc.requires_explicit_acceptance, doc.content_checksum)
+              for doc in REVIEW_DOCUMENTS]
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def configured_registry(approved_digest: str | None, published_at: str | None = None) -> LegalDocumentRegistry:
+    if approved_digest is None and published_at is None:
+        return DEFAULT_LEGAL_DOCUMENT_REGISTRY
+    if approved_digest != review_digest():
+        raise ValueError('Configured legal release does not match the reviewed documents.')
+    start = datetime.fromisoformat(published_at) if published_at is not None else None
+    if start is not None and (start.tzinfo is None or start > utc_now()):
+        raise ValueError('Publication time must be an absolute time in the past.')
+    return LegalDocumentRegistry(tuple(replace(doc, approved=True) for doc in REVIEW_DOCUMENTS),
+                                 published_at=start)
 
 
 class LegalAcceptanceService:

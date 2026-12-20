@@ -31,6 +31,7 @@ from nfprogress.core.migration import cutover_game, cutover_projects
 from .config import RuntimeConfig
 from .db import CloudDatabase, DatabaseReadiness
 from .dependencies import Services, require_session
+from .cloud.legal_documents import configured_registry
 from .cloud.router import SignupThrottle, router as cloud_router
 from .cloud.admin_router import router as cloud_admin_router
 from .cloud.monitoring import ApiMeasurements, router as monitoring_router
@@ -244,6 +245,8 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     )
     app.state.runtime_config = runtime_config
     app.state.signup_throttle = SignupThrottle()
+    app.state.legal_document_registry = configured_registry(
+        os.environ.get('WORTA_LEGAL_SET_SHA256'), os.environ.get('WORTA_LEGAL_PUBLISHED_AT'))
     app.state.services = services
     app.state.cloud_database = cloud_database
     app.state.email_sender = email_sender_from_config(runtime_config)

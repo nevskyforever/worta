@@ -5,6 +5,7 @@ import { adminSession } from '@/api/admin'
 import { ApiError } from '@/api/client'
 import { loginErrorMessage } from '@/api/userAuth'
 import { totpCopy } from '@/components/totpCopy'
+import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
 import { useLocaleStore } from '@/stores/locale'
 
 const router = useRouter()
@@ -41,6 +42,7 @@ async function submit(event: Event): Promise<void> {
     <form @submit.prevent="submit">
       <div class="brand"><img src="/icons/icon-192.webp" alt="">worta</div>
       <h1>{{ t('Администрирование') }}</h1>
+      <PublicLegalLink />
       <label>{{ t('Имя пользователя') }}
         <input name="username" autocapitalize="none" spellcheck="false" autocomplete="username" required />
       </label>

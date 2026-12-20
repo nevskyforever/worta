@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watchEffect } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ApiError, apiRequest } from '@/api/client'
+import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
 import { useLocaleStore } from '@/stores/locale'
 import { registrationWords, useRegistrationMode } from '@/platform/web/registration'
 
@@ -87,6 +88,7 @@ async function submit() {
     <section>
       <img src="/icons/icon-192.webp" width="72" height="72" alt="worta">
       <h1>{{ verification ? words.verify : words.title }}</h1>
+      <PublicLegalLink class="join-documents" />
       <form @submit.prevent="submit">
         <template v-if="result">
           <p role="status">{{ words[result] }}</p>
@@ -121,6 +123,7 @@ async function submit() {
 .join-page {display:flex;min-height:0;height:100dvh;overflow-y:auto;padding:clamp(.8rem,4vw,2rem);background:var(--nf-color-background);color:var(--nf-color-text)}
 section{margin:auto;box-sizing:border-box;width:min(100%,28rem);padding:clamp(1.3rem,5vw,2.4rem);background:var(--nf-color-surface);border:1px solid var(--nf-color-border);border-radius:1.45rem;text-align:center;box-shadow:0 12px 36px #1527560a}
 h1{font-size:1.75rem;margin:.9rem 0}img{border-radius:1.1rem}
+.join-documents{margin-bottom:1rem;text-wrap:balance}
 form,label{display:grid;min-width:0;gap:.45rem;text-align:left}form{gap:.95rem;margin-bottom:1.1rem}
 input{box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--nf-color-border);padding:.8rem;border-radius:.65rem;background:var(--nf-color-surface);font-size:1rem;color:inherit}
 form button{min-height:2.9rem}p{margin:0;line-height:1.5;text-align:center}p[role=alert]{color:var(--nf-color-danger)}a{color:var(--nf-color-primary)}

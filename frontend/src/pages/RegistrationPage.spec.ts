@@ -45,6 +45,7 @@ async function page(mode: 'approval' | 'open' | 'closed', link?: string) {
 it('does not expose a form or send credentials when registration is closed', async () => {
   const { wrapper, submit, transport } = await page('closed')
   expect(wrapper.text()).toContain('только по приглашению')
+  expect(wrapper.get('a[href="/legal/index.html"]').attributes('referrerpolicy')).toBe('no-referrer')
   expect(wrapper.find('input').exists()).toBe(false)
   await submit()
   expect(transport).toHaveBeenCalledTimes(1)
@@ -52,6 +53,8 @@ it('does not expose a form or send credentials when registration is closed', asy
 
 it.each(['open', 'approval'] as const)('handles the complete %s registration and verification resend', async mode => {
   const { wrapper, transport, submit, fill } = await page(mode)
+  const link = wrapper.get('a[href="/legal/index.html"]')
+  expect(link.element.compareDocumentPosition(wrapper.get('input').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(wrapper.get('button').text()).toBe(mode === 'open' ? 'Зарегистрироваться' : 'Подать заявку')
   await fill()
   const confirmation = wrapper.findAll('input[type=password]')[1]!
