@@ -78,7 +78,8 @@
     if (!release || typeof release !== 'object') return false
     if (!supportedPlatforms.has(release.platform)) return false
     if (!['available', 'preparing', 'unavailable'].includes(release.status)) return false
-    if (release.version && (typeof release.version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\da-z.-]+)?$/i.test(release.version))) return false
+    // The 6.0 betas used both prerelease labels and numeric package versions.
+    if (release.version && (typeof release.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(release.version) || /^6\.0\.\d$/.test(release.version))) return false
     if (release.status === 'preparing' && !release.version) return false
 
     if (release.status !== 'available') return release.url == null
@@ -86,6 +87,7 @@
 
     try {
       const url = new URL(release.url)
+      if (/\bbeta\b/i.test(decodeURIComponent(url.pathname))) return false
       const format = downloadFormats[release.platform]
       const filename = decodeURIComponent(url.pathname.split('/').pop() || '')
       return url.protocol === 'https:' && !url.username && !url.password && !url.port && allowedDownloadHosts.has(url.hostname) && url.pathname.includes(release.version) && format.architecture.test(filename) && format.extension.test(filename)
@@ -94,12 +96,13 @@
     }
   }
 
-  function displayProductName(text) {
-    return text.replace(/\b(?:WORTA|Worta|NFProgress)\b/g, 'worta')
+  function displayRelease(text) {
+    return text.replace(/\b(?:WORTA|Worta|NFProgress)\b/g, 'worta').replace(/\b6\.0\.10\b/g, '6.0')
   }
 
   async function loadDesktopReleases() {
     if (!downloadNote) return
+    downloadNote.textContent = 'Проверяем доступность установщиков…'
 
     try {
       const response = await fetch('releases.json', { cache: 'no-cache' })
@@ -122,11 +125,11 @@
         const version = card.querySelector('.download-version')
         const status = card.querySelector('.download-status')
         card.dataset.releaseStatus = release.status
-        version.textContent = release.version ? `Версия ${release.version}` : 'Версия не подтверждена'
+        version.textContent = release.version ? `Версия ${displayRelease(release.version)}` : 'Версия не подтверждена'
         status.textContent = typeof release.message === 'string'
-          ? displayProductName(release.message)
+          ? displayRelease(release.message)
           : release.status === 'preparing'
-            ? `Версия ${release.version} готовится.`
+            ? `Версия ${displayRelease(release.version)} готовится.`
             : release.status === 'unavailable'
               ? 'Временно недоступно.'
               : 'Установочный файл опубликован.'
@@ -142,11 +145,11 @@
 
       if (Array.from(uniqueReleases.values()).some((release) => release.status === 'available')) {
         downloadNote.textContent = typeof data.message === 'string'
-          ? displayProductName(data.message)
+          ? displayRelease(data.message)
           : 'Выберите сборку для своей платформы.'
       } else {
         downloadNote.textContent = typeof data.message === 'string'
-          ? displayProductName(data.message)
+          ? displayRelease(data.message)
           : 'Загрузки временно недоступны: подтверждённых установщиков worta пока нет.'
       }
     } catch {
@@ -174,23 +177,36 @@
 ;(() => {
   const signup = document.querySelector('#register')
   if (!signup) return
-  const block = document.querySelector('#availability')
   const description = document.querySelector('#access-description')
   const footnote = document.querySelector('.hero-footnote')
-  const invitation = document.querySelector('[data-invite-only]')
-  const links = [...document.querySelectorAll('a[href="#availability"]')]
-  const original = [description.textContent, footnote.textContent]
-  const approval = 'Регистрация по заявкам. Подтвердите почту и дождитесь одобрения администратора.'
-  function apply(mode) {
-    const open = mode === 'open'
-    const review = mode === 'approval'
+  const action = document.querySelector('#access-action')
+  const link = document.querySelector('#access-link')
+  const login = link.href
+  function apply(policy) {
+    const enabled = policy?.registration_enabled === true
+    const open = enabled && policy.mode === 'open' && policy.requires_approval === false
+    const review = enabled && policy.mode === 'approval' && policy.requires_approval === true
+    const closed = policy?.mode === 'closed' && policy.registration_enabled === false
+    const label = review ? 'Подать заявку' : 'Создать аккаунт'
     signup.hidden = !(open || review)
-    invitation.hidden = !signup.hidden
-    block.hidden = open
-    footnote.hidden = open
-    description.textContent = review ? approval : original[0]
-    footnote.textContent = review ? approval : original[1]
-    for (const link of links) link.hidden = open
+    signup.textContent = review ? label : 'Регистрация'
+    action.href = signup.hidden ? '#availability' : signup.href
+    action.querySelector('span').textContent = signup.hidden ? 'Узнать о доступе' : label
+    link.href = signup.hidden ? login : signup.href
+    link.textContent = signup.hidden ? 'Войти' : label
+    if (open) {
+      footnote.textContent = 'Регистрация открыта.'
+      description.textContent = 'Создайте учётную запись и подтвердите адрес электронной почты.'
+    } else if (review) {
+      footnote.textContent = 'Регистрация по заявкам.'
+      description.textContent = 'Подтвердите адрес электронной почты и дождитесь одобрения заявки.'
+    } else if (closed) {
+      footnote.textContent = 'Регистрация закрыта. Доступ по приглашениям.'
+      description.textContent = 'Для создания учётной записи требуется индивидуальное приглашение.'
+    } else {
+      footnote.textContent = 'Не удалось проверить доступность регистрации.'
+      description.textContent = 'Если у вас есть учётная запись, войдите в worta. Для проверки регистрации попробуйте обновить страницу позже.'
+    }
   }
   let pending = false
   async function refresh() {
@@ -203,9 +219,9 @@
         credentials: 'omit', cache: 'no-store', signal: controller.signal,
       })
       const policy = result.ok ? await result.json() : null
-      apply(policy?.registration_enabled === true ? policy.mode : 'closed')
+      apply(policy)
     } catch {
-      apply('closed')
+      apply(null)
     } finally {
       clearTimeout(timeout)
       pending = false

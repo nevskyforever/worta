@@ -97,7 +97,6 @@ svg { display: block; }
 .primary-nav { display: flex; align-items: center; gap: 27px; }
 .primary-nav > a, .footer-links a { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 560; transition: color .18s ease; }
 .primary-nav > a:hover, .footer-links a:hover { color: var(--accent-strong); }
-.nav-actions { display: flex; align-items: center; gap: 9px; }
 .button { display: inline-flex; min-height: 46px; padding: 0 19px; align-items: center; justify-content: center; gap: 10px; border: 1px solid transparent; border-radius: 13px; cursor: pointer; font-size: 14px; font-weight: 680; text-decoration: none; transition: transform .18s ease, background-color .18s ease, border-color .18s ease, box-shadow .18s ease; }
 .button:hover { transform: translateY(-2px); }
 .button:active { transform: translateY(0); }
@@ -287,14 +286,12 @@ h2 { margin-bottom: 17px; font-size: clamp(32px, 4vw, 48px); font-weight: 660; l
   .header-inner { position: relative; width: calc(100% - 40px); min-height: 70px; flex-wrap: wrap; padding-block: 12px; }
   .primary-nav { flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-start; gap: 9px 16px; }
   .primary-nav > a { padding: 5px 0; }
-  .nav-actions { flex: 1 0 100%; }
   .menu-toggle { display: none; }
   .js-enabled .menu-toggle { display: grid; }
   .js-enabled .primary-nav { position: absolute; top: calc(100% + 1px); right: -20px; left: -20px; display: none; padding: 18px 20px 22px; align-items: stretch; flex-direction: column; gap: 5px; border-bottom: 1px solid var(--border); background: var(--page); box-shadow: var(--shadow-soft); }
   .js-enabled .primary-nav.menu-open { display: flex; }
   .js-enabled .primary-nav > a { padding: 10px 8px; }
   .js-enabled .theme-toggle { margin-top: 6px; }
-  .js-enabled .nav-actions { display: grid; margin-top: 8px; grid-template-columns: 1fr 1fr; }
 }
 
 @media (max-width: 720px) {
@@ -304,15 +301,12 @@ h2 { margin-bottom: 17px; font-size: clamp(32px, 4vw, 48px); font-weight: 660; l
   .header-inner { position: relative; width: calc(100% - 40px); min-height: 70px; flex-wrap: wrap; padding-block: 12px; }
   .primary-nav { flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-start; gap: 9px 16px; }
   .primary-nav > a { padding: 5px 0; }
-  .nav-actions { flex: 1 0 100%; }
   .menu-toggle { display: none; }
   .js-enabled .menu-toggle { display: grid; }
   .js-enabled .primary-nav { position: absolute; top: calc(100% + 1px); right: -20px; left: -20px; display: none; padding: 18px 20px 22px; align-items: stretch; flex-direction: column; gap: 5px; border-bottom: 1px solid var(--border); background: var(--page); box-shadow: var(--shadow-soft); }
   .js-enabled .primary-nav.menu-open { display: flex; }
   .primary-nav > a { padding: 10px 8px; font-size: 14px; }
   .theme-toggle { margin-top: 6px; }
-  .nav-actions { display: grid; margin-top: 8px; grid-template-columns: 1fr 1fr; }
-  .nav-actions .button { min-height: 44px; }
   .hero { padding-block: 62px 73px; grid-template-columns: 1fr; gap: 35px; }
   h1 { max-width: 600px; font-size: clamp(42px, 10vw, 62px); }
   .hero-lede { max-width: 600px; font-size: 16px; }
@@ -367,8 +361,6 @@ h2 { margin-bottom: 17px; font-size: clamp(32px, 4vw, 48px); font-weight: 660; l
 .header-login .button-primary:hover { background: var(--accent); }
 .header-inner [hidden], .hero-footnote[hidden], #availability[hidden], a[hidden] { display:none !important; }
 @media (min-width: 861px) and (max-width: 1100px) {
-  /* The closed beta button already links to the availability section. */
-  .primary-nav:has([data-invite-only]:not([hidden])) > a[href="#availability"] { display: none; }
   .site-header .button-small { padding-inline: 12px; }
 }
 @media (max-width: 580px) {

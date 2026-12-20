@@ -18,8 +18,8 @@
     <meta name="twitter:description" content="Веб-версия worta для работы над рукописями и синхронизации проектов.">
     <link rel="icon" href="assets/worta-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-    <link rel="stylesheet" href="styles.css?v=20261217-2">
-    <script src="script.js?v=20261217-2" defer></script>
+    <link rel="stylesheet" href="styles.css?v=6.0.10-1">
+    <script src="script.js?v=6.0.10-1" defer></script>
     <style>
       .header-inner .primary-nav { margin-inline-start: auto; }
       @media (min-width: 861px) and (max-width: 1100px) {
@@ -57,9 +57,6 @@
           <button class="theme-toggle" type="button" aria-label="Включить тёмную тему" title="Переключить тему">
             <span class="theme-icon" aria-hidden="true">◐</span>
           </button>
-          <div class="nav-actions" data-invite-only>
-            <a class="button button-small" href="#availability">Закрытое тестирование</a>
-          </div>
         </nav>
         <div class="header-login">
           <a class="button button-small" href="https://app.worta.ru/login">Войти</a>
@@ -74,10 +71,10 @@
           <h1 id="hero-title"><span class="accent-text">Творите свободно</span> — все инструменты в одном месте</h1>
           <p class="hero-lede">worta помогает собрать работу над текстом в понятный процесс: проекты, этапы, цели и история прогресса — в одном месте.</p>
           <div class="hero-actions">
-            <a class="button button-primary" href="#availability">Узнать о доступе <span aria-hidden="true">↗</span></a>
+            <a class="button button-primary" href="#availability" id="access-action"><span>Узнать о доступе</span> <span aria-hidden="true">↗</span></a>
             <a class="text-link" href="#features">Посмотреть возможности <span aria-hidden="true">↓</span></a>
           </div>
-          <p class="hero-footnote">Бета-тестирование веб-версии worta доступно по индивидуальным приглашениям. Публичная регистрация закрыта.</p>
+          <p class="hero-footnote">Для работы в браузере нужна учётная запись.</p>
         </div>
 
         <div class="hero-art reveal">
@@ -183,8 +180,10 @@
           <div class="availability-decoration" aria-hidden="true"><span></span><span></span><span></span></div>
           <div class="availability-copy">
             <h2 id="availability-title" tabindex="-1">Веб-версия worta</h2>
-            <p id="access-description">Бета-тестирование веб-версии worta доступно по индивидуальным приглашениям.</p>
+            <p id="access-description">Если у вас есть учётная запись, войдите в worta.</p>
+            <noscript>Включите JavaScript, чтобы проверить доступность регистрации.</noscript>
           </div>
+          <a class="button button-primary" id="access-link" href="https://app.worta.ru/login">Войти</a>
         </div>
       </section>
 
@@ -199,31 +198,22 @@
             <span class="download-platform">Windows</span>
             <span class="download-architecture">64-разрядная версия</span>
             <span class="download-version">Версия не подтверждена</span>
-            <span class="download-status">Временно недоступно. Установщик worta ещё не опубликован.</span>
+            <span class="download-status">Список загрузок не получен.</span>
           </article>
           <article class="download-card" data-platform="macos-arm">
             <span class="download-platform">macOS</span>
             <span class="download-architecture">Apple Silicon · ARM</span>
             <span class="download-version">Версия не подтверждена</span>
-            <span class="download-status">Временно недоступно. Установщик worta ещё не опубликован.</span>
+            <span class="download-status">Список загрузок не получен.</span>
           </article>
           <article class="download-card" data-platform="macos-intel">
             <span class="download-platform">macOS</span>
             <span class="download-architecture">Intel · x86-64</span>
             <span class="download-version">Версия не подтверждена</span>
-            <span class="download-status">Временно недоступно. Установщик worta ещё не опубликован.</span>
+            <span class="download-status">Список загрузок не получен.</span>
           </article>
         </div>
-        <p class="download-note" id="download-note" role="status">Загрузки временно недоступны: подтверждённых установщиков worta пока нет.</p>
-        <div class="section-heading section-heading-centered" style="margin-top:3rem">
-          <h2 id="beta-downloads">worta 6.0 beta 2</h2>
-          <p>Бета-версия приложения с поддержкой облачной синхронизации.</p>
-        </div>
-        <div class="download-grid" role="group" aria-labelledby="beta-downloads">
-          <a class="button button-primary" href="/app/beta/4cfc707ef68a354c1e60b6b9cdf7dd6f5baacce5-49936695430-1/worta-6.0.0-beta.2.1-windows-x64.exe" download>Скачать для Windows x64</a>
-          <a class="button button-primary" href="/app/beta/4cfc707ef68a354c1e60b6b9cdf7dd6f5baacce5-49936695430-1/worta-6.0.0-beta.2.1-macos-arm64.zip" download>Скачать для macOS Apple Silicon</a>
-          <a class="button button-primary" href="/app/beta/4cfc707ef68a354c1e60b6b9cdf7dd6f5baacce5-49936695430-1/worta-6.0.0-beta.2.1-macos-intel.zip" download>Скачать для macOS Intel</a>
-        </div>
+        <p class="download-note" id="download-note" role="status">Для загрузки списка версий требуется JavaScript.</p>
       </section>
 
       <section id="contacts" class="section-wrap section-heading section-heading-centered" aria-labelledby="contacts-title" style="padding-bottom:5rem">
@@ -232,6 +222,7 @@
         <p>Пользователи, организации и государственные органы могут направлять вопросы, жалобы, заявления правообладателей и официальные запросы на электронную почту владельца сайта.</p>
         <a class="button button-primary" href="mailto:contact@worta.ru">contact@worta.ru</a>
         <nav aria-label="Документы облачного сервиса" style="display:flex;flex-wrap:wrap;justify-content:center;gap:.75rem 1.5rem;margin-top:1.5rem">
+          <a class="text-link" href="https://app.worta.ru/legal/index.html#owner">Адрес владельца сайта</a>
           <a class="text-link" href="https://app.worta.ru/legal/index.html#agreement">Пользовательское соглашение</a>
           <a class="text-link" href="https://app.worta.ru/legal/index.html#privacy">Политика обработки персональных данных</a>
         </nav>
