@@ -169,20 +169,22 @@ def _review_set() -> tuple[LegalDocumentVersion, ...]:
     folder = Path(__file__).with_name('documents')
 
     def version(filename: str, kind: DocumentType, title: str, *,
-                required: bool = True) -> LegalDocumentVersion:
+                revision: str, required: bool = True) -> LegalDocumentVersion:
         body = (folder / f'{filename}.ru.txt').read_text(encoding='utf-8').strip()
         if not body:
             raise ValueError('Missing legal text.')
         return LegalDocumentVersion(
             document_id=f'wotra.{kind}', document_type=kind,
-            revision='2026-12-20.1', language='ru', title=title, content=body,
+            revision=revision, language='ru', title=title, content=body,
             mandatory=required, requires_explicit_acceptance=kind != 'privacy_policy',
             approved=False,
         )
 
     return (
-        version('privacy', 'privacy_policy', 'Политика обработки персональных данных worta', required=False),
-        version('agreement', 'user_agreement', 'Пользовательское соглашение облачного сервиса worta'),
+        version('privacy', 'privacy_policy', 'Политика обработки персональных данных worta',
+                revision='2026-12-20.1', required=False),
+        version('agreement', 'user_agreement', 'Пользовательское соглашение облачного сервиса worta',
+                revision='2026-12-20.2'),
         *DEFAULT_LEGAL_DOCUMENTS,
     )
 

@@ -381,3 +381,45 @@ def test_publication_keeps_only_already_authorized_access_until_rotation(cloud_c
     assert client.get(crypto, headers=access).status_code == 451
     with Session(engine) as session:
         assert session.scalar(select(func.count()).select_from(UserDocumentAcceptance)) == 1
+
+
+def test_storage_terms_require_only_the_new_agreement_and_preserve_prior_evidence(cloud_client):
+    client, engine = cloud_client
+    identity = create_user(engine, username='PriorReader', email='prior@example.test')
+    previous = 'bf83c3fd4357f4fe6789a3d7d45a88c229d60b6245d211b576aa808fdbdb7f33'
+    with Session(engine) as session, session.begin():
+        session.add(UserDocumentAcceptance(
+            user_id=identity, document_id='wotra.user_agreement', document_type='user_agreement',
+            revision='2026-12-20.1', content_checksum=previous, language='ru',
+            acceptance_method='invitation',
+        ))
+    client.app.state.legal_document_registry = configured_registry(review_digest())
+    headers = _headers(client, 'PriorReader')
+    url = '/api/v1/legal/documents'
+    pending = client.get(url + '/status', headers=headers).json()
+    assert pending['missing_required_document_ids'] == ['wotra.user_agreement']
+    docs = {d['document_type']: d for d in pending['documents']}
+    assert docs['privacy_policy']['revision'] == '2026-12-20.1'
+    agreement = docs['user_agreement']
+    assert agreement['revision'] == '2026-12-20.2'
+    assert 'запрещено хранить материалы' in agreement['content']
+    assert 'Пользователь отвечает за законность' in agreement['content']
+    assert 'не освобождают оператора' in agreement['content']
+    assert 'не оформляет подписку' in agreement['content']
+    assert client.get('/api/v1/account/crypto', headers=headers).status_code == 451
+    keys = ('document_id', 'language', 'revision', 'content_checksum')
+    beta, current = ({key: docs[kind][key] for key in keys} for kind in ('beta_terms', 'user_agreement'))
+    stale = dict(current, revision='2026-12-20.1', content_checksum=previous)
+    for check, expected in ((stale, 409), (current, 200), (current, 200)):
+        response = client.post(url + '/accept', headers=headers, json={'language': 'ru', 'documents': [beta, check]})
+        assert response.status_code == expected
+    assert client.get('/api/v1/account/crypto', headers=_headers(client, 'PriorReader')).status_code == 200
+    with Session(engine) as session:
+        rows = session.scalars(select(UserDocumentAcceptance).where(
+            UserDocumentAcceptance.user_id == identity)).all()
+        assert len(rows) == 3
+        assert {(r.revision, r.content_checksum, r.acceptance_method) for r in rows
+                if r.document_type == 'user_agreement'} == {
+            ('2026-12-20.1', previous, 'invitation'),
+            (current['revision'], current['content_checksum'], 'authenticated_confirmation'),
+        }
