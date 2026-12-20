@@ -52,7 +52,10 @@ const progressAriaLabel = computed(() =>
           <h2>{{ project.name }}</h2>
         </div>
         <div v-if="project.total !== null" class="project-card__progress-copy">
-          <strong><AnimatedNumber :value="project.total" :digits="project.unit === 'symbols' ? 0 : 2" /><template v-if="!compact || project.infinite"> {{ locale.formatUnit(project.unit, project.total) }}</template></strong>
+          <strong>
+            <AnimatedNumber :value="project.total" :digits="project.unit === 'symbols' ? 0 : 2" />
+            <template v-if="!compact || project.infinite">{{ ' ' + locale.formatUnit(project.unit, project.total) }}</template>
+          </strong>
           <span>
             /
             <template v-if="project.infinite">{{ t('Без лимита') }}</template>

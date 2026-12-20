@@ -176,7 +176,8 @@
 }
 
 .project-card__progress-copy {
-  gap: var(--nf-space-3);
+  flex-wrap: wrap;
+  gap: var(--nf-space-1) var(--nf-space-3);
   margin-bottom: var(--nf-space-2);
   color: var(--nf-color-text-muted);
   font-size: 0.82rem;
