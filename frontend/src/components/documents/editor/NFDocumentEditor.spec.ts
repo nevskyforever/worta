@@ -36,6 +36,37 @@ type EditorExpose = {
 }
 
 describe('NFDocumentEditor core', () => {
+  it.each([false, true])('restores a local offset after layout and yields to later navigation (cloud=%s)', async cloud => {
+    vi.useFakeTimers()
+    const wrapper = mount(NFDocumentEditor, {
+      props: { initialContent: formattedDocument, initialView: { selection: 6, scrollTop: 870 }, cloud },
+    })
+    try {
+      const viewport = wrapper.vm.getScrollContainer()!
+      let offset = 0
+      let max = 0
+      Object.defineProperty(viewport, 'scrollTop', {
+        get: () => offset, set: (value: number) => { offset = Math.min(max, value) },
+      })
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(65)
+      expect(wrapper.vm.getLocalView()).toEqual({ selection: 6, scrollTop: 870 })
+      expect(offset).toBe(0)
+      max = 3000
+      await vi.advanceTimersByTimeAsync(50)
+      expect(offset).toBe(870)
+      window.dispatchEvent(new WheelEvent('wheel'))
+      viewport.scrollTop = 400
+      viewport.dispatchEvent(new Event('scroll'))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(wrapper.vm.getLocalView()).toEqual({ selection: 6, scrollTop: 400 })
+      expect(wrapper.emitted('update')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it.each([70, 185, 500])('scrolls the editor to the rendered search hit at %i%% after layout and ignores superseded jumps', async zoom => {
     vi.useFakeTimers()
     const focus = shallowRef<SearchTarget | null>(null)

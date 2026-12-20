@@ -7,13 +7,52 @@ import type { MapViewport } from '@/search/mapViewport'
 import type { JsonObject, MindMapResponse } from '@/types/notes'
 
 const positions = vi.hoisted(() => ({
+  rememberMapView: vi.fn<(map: MindMapResponse, view: MapViewport) => void>(),
   loadMapViewport: vi.fn<(map: MindMapResponse, signal: AbortSignal) => Promise<MapViewport | null>>(),
   saveMapViewport: vi.fn<(map: MindMapResponse, view: MapViewport, previous: MindMapResponse) => Promise<void>>(),
 }))
 vi.mock('@/cloud/workPositions', () => ({ useMapViewport: () => positions }))
 beforeEach(() => {
+  positions.rememberMapView.mockReset()
   positions.loadMapViewport.mockReset().mockResolvedValue(null)
   positions.saveMapViewport.mockReset().mockResolvedValue(undefined)
+})
+
+it.each(['poll', 'pagehide', 'hidden', 'unmount'])('keeps a navigation-only view on %s without saving a map', async action => {
+  vi.useFakeTimers()
+  const map = mindMapFixture({ read_only: action === 'poll' })
+  const persist = vi.fn()
+  const viewport = { x: 100, y: -30, scale: 0.75, nodeId: 'root-id', branchId: null }
+  const events: unknown[] = [{ type: 'ready' }]
+  const wrapper = mount(MindMapEditor, {
+    props: { map, persist, importXMind: vi.fn() },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  try {
+    const frame = wrapper.find('iframe')
+    const bridge = {
+      initialize: vi.fn(), getDataString: () => JSON.stringify(map.data),
+      takeEvents: () => JSON.stringify(events.splice(0)),
+    }
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+      nfprogressMindMap: bridge, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } })
+    await frame.trigger('load')
+    expect(positions.rememberMapView).not.toHaveBeenCalled()
+    events.push({ type: 'viewport', viewport })
+    if (action === 'poll') await vi.advanceTimersByTimeAsync(150)
+    if (action === 'pagehide') window.dispatchEvent(new Event('pagehide'))
+    if (action === 'hidden') {
+      const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      try { document.dispatchEvent(new Event('visibilitychange')) } finally { hidden.mockRestore() }
+    }
+    if (action !== 'unmount') expect(positions.rememberMapView).toHaveBeenCalledOnce()
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+  expect(positions.rememberMapView).toHaveBeenCalledExactlyOnceWith(map, viewport)
+  expect(positions.loadMapViewport.mock.calls[0]![1].aborted).toBe(true)
+  expect(positions.saveMapViewport).not.toHaveBeenCalled()
+  expect(persist).not.toHaveBeenCalled()
+  expect(wrapper.emitted('changed') ?? []).not.toContainEqual([true])
 })
 
 describe('editor lifetime map CAS',()=>{
@@ -161,6 +200,9 @@ it.each([true, false])('pairs the saved position with its confirmed map revision
     payload = JSON.stringify(data('Next'))
     viewport = second
     wrapper.vm.saveNow()
+    const later = { ...second, x: 42 }
+    events.push({ type: 'viewport', viewport: later })
+    window.dispatchEvent(new Event('pagehide'))
     expect(positions.saveMapViewport).not.toHaveBeenCalled()
     release()
     await flushPromises()
@@ -168,6 +210,7 @@ it.each([true, false])('pairs the saved position with its confirmed map revision
     expect(positions.saveMapViewport.mock.calls).toEqual([
       [saved, first, map], [revision(data('Next'), 'next'), second, saved],
     ])
+    expect(positions.rememberMapView).toHaveBeenLastCalledWith(revision(data('Next'), 'next'), later)
     expect(wrapper.find('.mindmap-editor__error').exists()).toBe(false)
     viewport = first
     wrapper.vm.saveNow()

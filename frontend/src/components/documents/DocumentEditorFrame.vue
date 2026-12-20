@@ -34,9 +34,17 @@ function selectionChanged() {
   if (anchor && shell.value?.contains(anchor)) schedulePositionSave()
 }
 watch([() => props.zoom, () => props.typewriterMode], schedulePositionSave)
-onMounted(() => document.addEventListener('selectionchange', selectionChanged))
+// Mobile browsers may suspend the tab without dispatching pagehide.
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') emit('rememberView')
+}
+onMounted(() => {
+  document.addEventListener('selectionchange', selectionChanged)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
 onBeforeUnmount(() => {
   document.removeEventListener('selectionchange', selectionChanged)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   window.clearTimeout(timer)
 })
 

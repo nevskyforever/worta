@@ -7,9 +7,10 @@ function center(element) {
 export function createMapViewport(mind, findNode, updateFocusButton) {
   const listeners = new AbortController();
   const expandedForNavigation = new Set();
+  const centerMap = mind.toCenter.bind(mind);
   let canRestore = true;
   let observer = new ResizeObserver(() => {
-    if (canRestore) mind.toCenter();
+    if (canRestore) centerMap();
   });
   observer.observe(mind.container);
 
@@ -28,6 +29,41 @@ export function createMapViewport(mind, findNode, updateFocusButton) {
     expandedForNavigation.delete(node);
     stopPositioning();
   });
+
+  // Coalesce rapid wheel/pointer events until the host polls or closes the
+  // editor. No map measurement is needed when the viewport hasn't changed.
+  let pendingNavigation = false;
+  let positioning = false;
+  function navigated() {
+    if (positioning) return;
+    stopPositioning();
+    pendingNavigation = true;
+  }
+  for (const event of ['move', 'scale', 'selectNodes', 'unselectNodes']) {
+    mind.bus.addListener(event, navigated);
+  }
+  // Centering (toolbar, F1 and branch focus) doesn't emit a move event.
+  mind.toCenter = () => {
+    centerMap();
+    navigated();
+  };
+  function takeNavigation() {
+    if (!pendingNavigation) return null;
+    // Arrow keys may scroll to the selection over several polls. Record
+    // the final frame as well, even when the editor stays open and idle.
+    pendingNavigation = mind.map.style.transition.startsWith('transform');
+    return capture();
+  }
+  function automatic(action) {
+    return value => {
+      positioning = true;
+      try {
+        return action(value);
+      } finally {
+        positioning = false;
+      }
+    };
+  }
 
   function topic(id) {
     return mind.nodes.querySelector('me-tpc[data-nodeid="' + CSS.escape('me' + id) + '"]');
@@ -56,7 +92,7 @@ export function createMapViewport(mind, findNode, updateFocusButton) {
       const screen = center(mind.container);
       if (!screen.width || !screen.height) return;
       mind.map.style.transition = 'none';
-      mind.toCenter();
+      centerMap();
       const origin = new DOMMatrixReadOnly(mind.map.style.transform);
       const target = center(anchor);
       const dx = origin.m41 + screen.x - target.x - x * mind.scaleVal;
@@ -79,6 +115,7 @@ export function createMapViewport(mind, findNode, updateFocusButton) {
   }
 
   function reveal(id) {
+    pendingNavigation = false;
     stopPositioning();
     if (mind.isFocusMode && !findNode(id)) {
       mind.cancelFocus();
@@ -144,5 +181,5 @@ export function createMapViewport(mind, findNode, updateFocusButton) {
     stopPositioning();
     listeners.abort();
   }
-  return { capture, restore, reveal, serialize, stopPositioning, dispose };
+  return { capture, takeNavigation, restore: automatic(restore), reveal: automatic(reveal), serialize, stopPositioning, dispose };
 }

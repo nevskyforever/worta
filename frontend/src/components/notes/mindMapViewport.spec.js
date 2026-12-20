@@ -90,6 +90,42 @@ it('restores a branch, selection, zoom and pan through layout changes and lets s
   expect(bridge.focusNode('other')).toBe(true)
   expect(bridge.getViewport()).toEqual({ x: 0, y: 0, scale: 1.25, nodeId: 'other', branchId: null })
   expect(bridge.getDataString(false)).toBe(initial)
+  expect(JSON.parse(bridge.takeEvents())).toEqual([])
+})
+
+it.each([false, true])('reports only the latest user navigation without editing or polling layout (read-only %s)', readOnly => {
+  const initial = initialize(readOnly)
+  const canvas = document.querySelector('.map-container')
+  const measure = vi.spyOn(canvas, 'getBoundingClientRect')
+  expect(JSON.parse(bridge.takeEvents())).toEqual([])
+  expect(measure).not.toHaveBeenCalled()
+  canvas.dispatchEvent(new WheelEvent('wheel', { deltaX: 35, deltaY: 40 }))
+  document.querySelector('#zoomin').click()
+  const zoomed = bridge.getViewport()
+  expect(zoomed.scale).toBeGreaterThan(1)
+  expect(JSON.parse(bridge.takeEvents())).toEqual([{ type: 'viewport', viewport: zoomed }])
+  canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 25 }))
+  const panned = bridge.getViewport()
+  expect(panned.y).toBeCloseTo(zoomed.y + 25 / zoomed.scale)
+  // A search before the next poll must not replace the user's navigation.
+  bridge.focusNode('target')
+  expect(JSON.parse(bridge.takeEvents())).toEqual([{ type: 'viewport', viewport: panned }])
+  bridge.toCenter()
+  expect(JSON.parse(bridge.takeEvents())).toEqual([{ type: 'viewport', viewport: bridge.getViewport() }])
+  expect(bridge.getDataString(false)).toBe(initial)
+  expect(JSON.parse(bridge.takeEvents())).toEqual([])
+})
+
+it('remembers selection and entering and leaving a focused branch', () => {
+  initialize(true)
+  const branch = document.querySelector('[data-nodeid="mebranch"]')
+  branch.setPointerCapture = vi.fn()
+  branch.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+  expect(JSON.parse(bridge.takeEvents())).toEqual([{ type: 'viewport', viewport: expect.objectContaining({ nodeId: 'branch' }) }])
+  for (const branchId of ['branch', null]) {
+    document.querySelector('#focusBranch').click()
+    expect(JSON.parse(bridge.takeEvents())).toEqual([{ type: 'viewport', viewport: expect.objectContaining({ branchId }) }])
+  }
 })
 
 it('keeps explicit branch changes after revealing a search result', () => {

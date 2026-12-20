@@ -15,14 +15,14 @@ const initial = {
   content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Туман над рекой.' }] }] },
 }
 
-async function setup(load: WorkPositions['load'], versionId = 'v10') {
+async function setup(load: WorkPositions['load'], versionId = 'v10', accountId?: string) {
   const viewKey = JSON.stringify([null, 'p', 's'])
   const views = new Map([[viewKey, { versionId, selection: 2, scrollTop: 140, zoom: 120, typewriterMode: false }]])
   const focus = shallowRef<SearchTarget | null>(null)
   const save = vi.fn().mockResolvedValue(undefined)
   const persist = vi.fn().mockResolvedValue(true)
   const wrapper = mount(BrowserDocumentEditor, {
-    props: { versionId: 'v15', initial, title: 'Глава', entity: projectFixture(), persist,
+    props: { accountId, versionId: 'v15', initial, title: 'Глава', entity: projectFixture(), persist,
       exists: true, recordable: true, busy: false, failed: false },
     global: { plugins: [createPinia()], provide: {
       [documentViewsKey]: views, [searchResourceKey]: { focus }, [workPositionsKey]: { load, save },
@@ -83,4 +83,37 @@ it.each(['search', 'interaction', 'edit'])('ignores a late position after %s', a
     await flushPromises()
     expect(editor.state.selection.eq(prior)).toBe(true)
   } finally { wrapper.unmount() }
+})
+
+it('remembers the last local view on backgrounding and restores it in a fresh tab for this account only', async () => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: values.get.bind(values), setItem: values.set.bind(values) })
+  const load = vi.fn().mockResolvedValue(null)
+  const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  try {
+    const first = await setup(load, undefined, 'account')
+    first.editor.commands.setTextSelection({ from: 3, to: 10 })
+    first.component.vm.getScrollContainer()!.scrollTop = 321
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(JSON.parse(values.get('worta:editor-view:["account","p","s"]')!)).toEqual({
+      version: 1, selection: 10, scrollTop: 321, versionId: 'v15', typewriterMode: false, zoom: 100,
+    })
+    expect(first.persist).not.toHaveBeenCalled()
+    expect(first.save).not.toHaveBeenCalled()
+    first.wrapper.unmount()
+    load.mockClear()
+    const second = await setup(load, undefined, 'account')
+    expect(second.editor.state.selection.head).toBe(10)
+    expect(load).not.toHaveBeenCalled()
+    // Close before the first layout frame without losing the target offset.
+    second.wrapper.unmount()
+    expect(JSON.parse(values.get('worta:editor-view:["account","p","s"]')!).scrollTop).toBe(321)
+    const other = await setup(load, undefined, 'other')
+    expect(other.editor.state.selection.head).toBe(1)
+    expect(load).toHaveBeenCalledOnce()
+    other.wrapper.unmount()
+  } finally {
+    hidden.mockRestore()
+    vi.unstubAllGlobals()
+  }
 })

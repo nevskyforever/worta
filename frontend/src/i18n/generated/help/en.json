@@ -13,7 +13,7 @@
   },
   {
     "children": [],
-    "content": "<html><body>\n<h2>How to pick up where you left off on another device</h2>\n<p>Save your changes in a connected project and wait for sync to finish. Open the same version on another device. In a document, the cursor returns to its position when you saved. On a map, worta restores the position and zoom level.</p>\n<p>Simply opening a document or map or following a search result leaves your place on other devices unchanged.</p>\n<p>Syncing your position requires an updated server and support on both devices. If there is no saved position for this version, worta uses the view settings on this device.</p>\n</body></html>",
+    "content": "<html><body>\n<h2>How to pick up where you left off on another device</h2>\n<p>On this device, worta remembers the cursor and scroll position in a document and the selected node, focused branch, position and zoom level on a map. When you reopen the same version, you return to where you left off, even if you made no edits.</p>\n<p>Save your changes in a connected project and wait for sync to finish. Open the same version on another device. In a document, the cursor returns to its position when you saved. On a map, worta restores the position and zoom level.</p>\n<p>Simply opening a document or map or following a search result leaves your place on other devices unchanged.</p>\n<p>Syncing your position requires an updated server and support on both devices. If there is no saved position for this version, worta uses the view settings on this device.</p>\n</body></html>",
     "key": "work_position",
     "title": "How to pick up where you left off on another device"
   },

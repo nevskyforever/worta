@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
 import { locateOutline, saveOutline } from 'ionicons/icons'
 
@@ -34,7 +34,7 @@ const emit = defineEmits<{
 }>()
 
 const locale = useLocaleStore()
-const { loadMapViewport, saveMapViewport } = useMapViewport()
+const { loadMapViewport, saveMapViewport, rememberMapView } = useMapViewport()
 const t = locale.translate
 const projectStore = useProjectsStore()
 const sharedSource = computed(() => {
@@ -51,7 +51,8 @@ const importSheets = ref<Array<{ title: string; data: JsonObject }>>([])
 const selectedImportSheet = ref(0)
 const importing = ref(false)
 let pollTimer: number | null = null
-let pendingData: { data: JsonObject; viewport?: MapViewport | null } | null = null
+let lastNavigation: MapViewport | undefined
+let pendingData: { data: JsonObject; viewport?: MapViewport | null; navigation?: MapViewport } | null = null
 let saveTask: Promise<void> | undefined
 let initialized = false
 let renderedHeads = props.map.expected_heads ? JSON.parse(JSON.stringify(props.map.expected_heads)) as JsonObject : undefined
@@ -143,7 +144,7 @@ function handleFrameKeydown(event: KeyboardEvent): void {
   emit('escape')
 }
 
-function pollEvents(): void {
+function pollEvents(closing = false): void {
   const bridge = mindMapBridge(frame.value)
   if (!bridge || !initialized) return
   let payload: string
@@ -155,6 +156,9 @@ function pollEvents(): void {
     return
   }
   for (const event of parseMindMapEvents(payload)) {
+    // On close flushCurrentMap reads the final editor data directly. Do not
+    // also submit an earlier autosave or restart a pending search here.
+    if (closing && event.type !== 'viewport') continue
     if (event.type === 'ready') {
       ready.value = true
       statusMessage.value = props.map.read_only
@@ -164,6 +168,10 @@ function pollEvents(): void {
       if (props.focusNodeId) frame.value?.contentWindow?.requestAnimationFrame(() => {
         if (props.focusNodeId) bridge.focusNode(props.focusNodeId)
       })
+    } else if (event.type === 'viewport') {
+      viewportRead?.abort()
+      lastNavigation = event.viewport
+      rememberMapView(confirmedMap, event.viewport)
     } else if (event.type === 'changed') {
       viewportRead?.abort()
       emit('changed', true)
@@ -187,7 +195,7 @@ function queueSave(data: JsonObject, viewport?: MapViewport | null): void {
     if (!errorMessage.value) showSaveStatus()
     return
   }
-  pendingData = { data, viewport }
+  pendingData = { data, viewport, navigation: lastNavigation }
   if (!saving.value) saveTask = flushSaves()
 }
 
@@ -207,7 +215,7 @@ async function flushSaves(): Promise<void> {
   errorMessage.value = null
   try {
     while (pendingData) {
-      const { data: current, viewport } = pendingData
+      const { data: current, viewport, navigation } = pendingData
       pendingData = null
       const serialized = JSON.stringify(current)
       if (serialized === lastSavedSerialized) {
@@ -226,6 +234,10 @@ async function flushSaves(): Promise<void> {
         renderedHeads = result.expected_heads ? JSON.parse(JSON.stringify(result.expected_heads)) as JsonObject : undefined
         const previous = confirmedMap
         confirmedMap = { ...result, expected_heads: renderedHeads }
+        // A user can pan while the save is in flight. Keep that newer view
+        // here, while other devices receive the position at submission.
+        const localView = navigation === lastNavigation ? viewport : lastNavigation
+        if (isMapViewport(localView)) rememberMapView(confirmedMap, localView)
         if (isMapViewport(viewport)) {
           // A late acknowledgement must use the position of its own edit.
           void saveMapViewport(confirmedMap, viewport, previous).catch(() => undefined)
@@ -349,7 +361,18 @@ function flushCurrentMap(): void {
   if (data && !props.map.read_only) queueSave(data, bridge?.getViewport?.())
 }
 
+function onPageHide(event: Event) {
+  if (event.type === 'pagehide' || document.visibilityState === 'hidden') pollEvents()
+}
+onMounted(() => {
+  window.addEventListener('pagehide', onPageHide)
+  document.addEventListener('visibilitychange', onPageHide)
+})
 onBeforeUnmount(() => {
+  window.removeEventListener('pagehide', onPageHide)
+  document.removeEventListener('visibilitychange', onPageHide)
+  // Drain a final pan or zoom even if the next 150 ms poll hasn't run.
+  pollEvents(true)
   viewportRead?.abort()
   flushCurrentMap()
   frame.value?.contentWindow?.removeEventListener('keydown', handleFrameKeydown, true)

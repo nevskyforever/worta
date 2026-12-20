@@ -4,7 +4,6 @@ import { singleTip } from '@/cloud/workPositions'
 import { documentGoal } from './documentGoal'
 import { countTextSymbols } from '@/utils/countTextSymbols'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import type { Editor } from '@tiptap/core'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { pickDesktopWordFile, pickDesktopWordSavePath } from '@/platform/files'
 import { currentPlatform } from '@/platform/runtime'
@@ -37,14 +36,7 @@ const sharedSource = computed(() => {
   const project = projectStore.currentProject?.id === props.scope.projectId ? projectStore.currentProject : projectStore.projects.find(item => item.id === props.scope.projectId)
   return project?.name === 'Общий проект'
 })
-type DocumentEditorExpose = {
-  getEditor: () => Editor | null
-  getJSON: () => TiptapDocument
-  getScrollContainer: () => HTMLElement | null
-  setContent: (content: TiptapDocument | string, emitUpdate?: boolean) => void
-  setSelection: (position: number) => Promise<void>
-}
-const editorRef = shallowRef<DocumentEditorExpose | null>(null)
+const editorRef = shallowRef<InstanceType<typeof NFDocumentEditor> | null>(null)
 const showConflict = ref(false)
 const showWordBindingDialog = ref(false)
 const pendingConflictResolve = ref<((choice: ConflictChoice) => void) | null>(null)
@@ -71,9 +63,6 @@ let stopProjectDataChanges: (() => void) | undefined
 let projectLoadSequence = 0
 let closeInProgress = false
 let externalImportInProgress = false
-let positionRestoreTimer: number | undefined
-let hasRestoredEditorPosition = false
-const positionRevealed = ref(false)
 const linked = computed(() => Boolean(documentState.value?.docx_path))
 const showWordBindingPanel = computed(() => canLinkWord && linked.value && [
   'conflict', 'external_changed', 'word_changed', 'missing_external',
@@ -114,57 +103,18 @@ const canRecordText = computed(() => Boolean(
   && Math.abs(textUnits.value - projectEntity.value.total) >= 0.009,
 ))
 
-function editorScrollContainer(): HTMLElement | null {
-  return editorRef.value?.getScrollContainer() ?? null
-}
 function toggleTypewriterMode(): void {
   typewriterMode.value = !typewriterMode.value
 }
 function saveEditorPosition(): void {
-  const editor = editorRef.value?.getEditor()
-  if (!editor) return
+  const view = editorRef.value?.getLocalView()
+  if (!view) return
   writeEditorViewState(positionStorageKey(), {
+    ...view,
     versionId: versionId.value,
-    selection: editor.state.selection.from,
-    scrollTop: editorScrollContainer()?.scrollTop ?? 0,
     zoom: zoom.value,
     typewriterMode: typewriterMode.value,
   })
-}
-async function restoreEditorPosition(): Promise<boolean> {
-  const saved = initialEditorViewState
-  if (!saved || positionRevealed.value) return true
-  const editor = editorRef.value?.getEditor()
-  if (!editor) return false
-
-  await nextTick()
-  if (positionRevealed.value) return true
-  const position = Math.min(saved.selection, Math.max(1, editor.state.doc.content.size))
-  editor.commands.setTextSelection(position)
-  editor.commands.focus()
-  editor.commands.scrollIntoView()
-  await nextTick()
-  await new Promise<void>((resolve) => window.requestAnimationFrame(() => {
-    window.requestAnimationFrame(() => resolve())
-  }))
-  const scrollContainer = editorScrollContainer()
-  if (scrollContainer && !positionRevealed.value) scrollContainer.scrollTop = saved.scrollTop
-  return true
-}
-function scheduleEditorPositionRestore(force = false): void {
-  if (force) hasRestoredEditorPosition = false
-  if (hasRestoredEditorPosition || positionRestoreTimer !== undefined) return
-  let attempts = 0
-  const attempt = async () => {
-    positionRestoreTimer = undefined
-    if (await restoreEditorPosition()) {
-      hasRestoredEditorPosition = true
-      return
-    }
-    attempts += 1
-    if (attempts < 40) positionRestoreTimer = window.setTimeout(() => void attempt(), 50)
-  }
-  void attempt()
 }
 function update(json: TiptapDocument) {
   // Never allow an asynchronous save/record cycle to replace a non-empty
@@ -192,7 +142,7 @@ function repairEditorSnapshot(snapshot: TiptapDocument): void {
   setContent(snapshot)
   if (editorApi) {
     editorApi.setContent(snapshot, false)
-    scheduleEditorPositionRestore(true)
+    editorApi.restoreLocalView()
   }
 }
 function setZoom(next: number) {
@@ -394,11 +344,6 @@ async function exportWord() {
 function importWord() { const input = document.createElement('input'); input.type = 'file'; input.accept = '.docx'; input.onchange = async () => { const file = input.files?.[0]; if (!file || !editorRef.value) return; if (currentPlatform() === 'tauri') { const parsed = await (await import('@/api/documents')).documentsApi.parseWord(new Uint8Array(await file.arrayBuffer()), file.name); setContent(parsed.content); editorRef.value.setContent(parsed.content, true); return } const { importDocx } = await import('@/services/documentDocx'); const html = await importDocx(await file.arrayBuffer()); editorRef.value.setContent(html, true) }; input.click() }
 
 watch(content, (next) => { editorContent.value = next }, { deep: true })
-watch(documentState, async (next) => {
-  if (!next) return
-  await nextTick()
-  scheduleEditorPositionRestore()
-})
 onMounted(() => {
   window.addEventListener('keydown', handleEscape, true)
   window.addEventListener('pagehide', saveEditorPosition)
@@ -429,7 +374,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleEscape, true)
   window.removeEventListener('pagehide', saveEditorPosition)
-  if (positionRestoreTimer !== undefined) window.clearTimeout(positionRestoreTimer)
   saveEditorPosition()
   window.clearInterval(externalTimer)
   projectLoadSequence += 1
@@ -470,8 +414,7 @@ onBeforeRouteUpdate((to, from) => {
           ref="editorRef"
           :search-scope="scope"
           :resume-version="versionId !== initialEditorViewState?.versionId ? versionId : undefined"
-          @resume="positionRevealed = true"
-          @search-match="positionRevealed = true"
+          :initial-view="initialEditorViewState"
           class="document-editor-view__custom-editor"
           :initial-content="content"
           :translate="t"

@@ -93,6 +93,7 @@ const recoveryLabels: Record<SupportedLanguage, { open: string; heading: string;
   pt_BR: { open: 'Abrir projeto para leitura', heading: 'Notas', unavailable: 'Não foi possível verificar o histórico do projeto com segurança. Ele pode conter dados ainda não compatíveis.' },
 }
 provide(workPositionsKey, {
+  get accountId() { return props.session.currentIdentity?.local_account_id },
   load: async (id, signal) => props.session.loadWorkPosition(id, signal),
   save: async (id, position) => props.session.saveWorkPosition(id, position),
 })

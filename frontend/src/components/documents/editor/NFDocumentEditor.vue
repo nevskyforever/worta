@@ -13,6 +13,7 @@ import { useWritingKeyboard } from './useWritingKeyboard'
 import NFEditorToolbar from './NFEditorToolbar.vue'
 import { calculateEditorPageGeometry, TYPEWRITER_RATIO } from './editorGeometry'
 import { scrollSelectionIntoView } from './selectionViewport'
+import type { EditorViewState } from '../editorViewState'
 
 const props = defineProps<{
   initialContent: TiptapDocument
@@ -23,6 +24,7 @@ const props = defineProps<{
   cloud?: boolean
   language?: SupportedLanguage
   searchScope?: { projectId: string; stageId?: string | null }
+  initialView?: Pick<EditorViewState, 'selection' | 'scrollTop'> | null
   resumeVersion?: string
 }>()
 const emit = defineEmits<{
@@ -102,7 +104,11 @@ async function restoreWorkPosition() {
     let position = null
     if (!props.cloud) {
       // The desktop draft can already be ahead of its acknowledged version.
-      position = await localPosition(slot, props.initialContent, id) ?? receivedPosition(slot, id)
+      position = await localPosition(slot, props.initialContent, id)
+      // An ACK can advance the event ID without changing our local draft.
+      // Keep navigation made after saving that exact draft on this device.
+      if (position && props.initialView) return
+      position ??= receivedPosition(slot, id)
     }
     if (!position && !resume.signal.aborted && positions?.connected?.(scope.projectId) !== false)
       position = await positions?.load(id, resume.signal)
@@ -120,11 +126,13 @@ if (resource) watch([resource.focus, editor], ([target, instance]) => {
   if (!instance || !scope || target?.kind !== 'document' || !target.matchedText
     || target.projectId !== scope.projectId || (target.stageId ?? null) !== (scope.stageId ?? null)) return
   resource.focus.value = null
-  resume.abort()
   const selection = documentMatch(instance.state.doc, target.matchedText, target.matchedOffset)
   if (!selection) return
+  resume.abort()
   emit('searchMatch')
-  instance.commands.setTextSelection(selection)
+  // Keep the active end at the start of a search hit. Reopening the text
+  // should return to the match, not the character following it.
+  instance.commands.setTextSelection({ from: selection.to, to: selection.from })
   revealSelection(true)
 }, { flush: 'post' })
 
@@ -144,17 +152,33 @@ const { bottom, inset } = props.cloud && !props.readOnly
   ? useWritingKeyboard(editor, viewport)
   : { bottom: ref(null), inset: ref(0) }
 
-function revealSelection(focus = false): void {
+// A saved scroll offset can be larger than the first layout of a long text.
+// Retry as the page grows, but always give priority to a new search, remote
+// resume or user gesture. Keep the requested offset if closed before layout.
+let restoringScroll: (() => number | undefined) | undefined
+function restoreLocalView(): void {
+  const instance = editor.value
+  const saved = props.initialView
+  if (!saved || !instance || instance.isDestroyed || resume.signal.aborted) return
+  instance.commands.setTextSelection(Math.min(saved.selection, instance.state.doc.content.size))
+  instance.view.focus()
+  revealSelection(false, saved.scrollTop)
+}
+
+function revealSelection(focus = false, scrollTop?: number): void {
   pendingReveal?.cancel()
   const instance = editor.value
   const container = viewport.value
   if (!instance || !container || instance.isDestroyed) return
   const { selection, doc } = instance.state
+  if (scrollTop !== undefined) restoringScroll = () =>
+    instance.state.doc === doc && instance.state.selection.eq(selection) ? scrollTop : undefined
   const listeners = new AbortController()
   let frame: number | undefined
   let attempts = 0
   const cancel = () => {
     listeners.abort()
+    restoringScroll = undefined
     window.clearTimeout(timeout)
     if (frame !== undefined) window.cancelAnimationFrame(frame)
     pendingReveal = undefined
@@ -163,8 +187,15 @@ function revealSelection(focus = false): void {
     if (frame !== undefined || listeners.signal.aborted) return
     frame = window.requestAnimationFrame(() => {
       frame = undefined
-      if (instance.isDestroyed || !instance.view.dom.isConnected || instance.state.doc !== doc
+      if (instance.isDestroyed || instance.state.doc !== doc
         || !instance.state.selection.eq(selection)) return cancel()
+      if (scrollTop !== undefined) {
+        container.scrollTop = scrollTop
+        if (Math.abs(container.scrollTop - scrollTop) < 1) restoringScroll = undefined
+        if (++attempts < 3 || (restoringScroll !== undefined && attempts < 12)) schedule()
+        return
+      }
+      if (!instance.view.dom.isConnected) return cancel()
       if (focus && container.clientHeight > 0) {
         instance.view.focus()
         focus = false
@@ -234,6 +265,7 @@ watch(() => props.zoom, () => {
 
 onMounted(() => {
   void nextTick(() => {
+    restoreLocalView()
     void restoreWorkPosition()
     updateLayoutMetrics()
     if (typeof ResizeObserver !== 'undefined') {
@@ -280,6 +312,12 @@ function setContent(content: TiptapDocument | string, emitUpdate = false): void 
   editor.value?.commands.setContent(content, { emitUpdate })
 }
 
+function getLocalView() {
+  const instance = editor.value
+  if (!instance || instance.isDestroyed || !viewport.value) return null
+  return { selection: instance.state.selection.head, scrollTop: restoringScroll?.() ?? viewport.value.scrollTop }
+}
+
 function getSelection(): number | null {
   return editor.value?.state.selection.from ?? null
 }
@@ -290,7 +328,7 @@ async function setSelection(position: number): Promise<void> {
   await nextTick()
 }
 
-defineExpose({ focus, getEditor, getJSON, getScrollContainer, getSelection, revealSelection, setContent, setSelection })
+defineExpose({ focus, getLocalView, restoreLocalView, getEditor, getJSON, getScrollContainer, getSelection, revealSelection, setContent, setSelection })
 </script>
 
 <template>

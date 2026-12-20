@@ -45,6 +45,10 @@ describe('Mind Elixir bridge adapter', () => {
     expect(parseMindMapEvents(JSON.stringify([
       { ...save, viewport }, { ...save, viewport: { ...viewport, scale: 0 } },
     ]))).toEqual([{ ...save, viewport }, save])
+    expect(parseMindMapEvents(JSON.stringify([
+      { type: 'viewport', viewport }, { type: 'viewport', viewport: { ...viewport, data: {} } },
+      { type: 'viewport' }, { type: 'viewport', viewport: null },
+    ]))).toEqual([{ type: 'viewport', viewport }])
   })
 })
 

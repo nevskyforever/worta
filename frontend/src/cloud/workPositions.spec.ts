@@ -1,5 +1,5 @@
 import { createApp } from 'vue'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { currentPlatform } from '@/platform/runtime'
 import { mindMapFixture } from '@/test/noteFixtures'
 import { localPosition, receivedPosition, rememberDesktopPosition } from './desktopWorkPositions'
@@ -17,17 +17,97 @@ const position = (savedAt: number, combined = true) => ({
 const load = vi.fn<WorkPositions['load']>()
 const save = vi.fn<NonNullable<WorkPositions['save']>>()
 
-function adapter() {
-  return createApp({}).provide(workPositionsKey, { load, save }).runWithContext(useMapViewport)
+function adapter(accountId?: string) {
+  return createApp({}).provide(workPositionsKey, { accountId, load, save }).runWithContext(useMapViewport)
 }
 
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.stubGlobal('localStorage', undefined)
   vi.mocked(currentPlatform).mockReturnValue('web')
   vi.mocked(localPosition).mockResolvedValue(null)
   vi.mocked(receivedPosition).mockReturnValue(null)
   load.mockResolvedValue(null)
   save.mockResolvedValue(undefined)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('device-local map navigation', () => {
+  const signal = new AbortController().signal
+  const storage = new Map<string, string>()
+  beforeEach(() => {
+    storage.clear()
+    vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) })
+  })
+  it('reopens the same Web version locally without reading an attachment, but a new save takes priority', async () => {
+    const map = mindMapFixture({ positionEvents: [{ stage_id: null, eventId: 'original' }] })
+    adapter('me').rememberMapView(map, view)
+    expect(await adapter('me').loadMapViewport(map, signal)).toEqual(view)
+    expect(load).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+    expect(JSON.stringify([...storage])).not.toContain(map.name)
+    expect(await adapter('other').loadMapViewport(map, signal)).toBeNull()
+    load.mockResolvedValue(position(35, false))
+    const newer = { ...map, positionEvents: [{ stage_id: null, eventId: 'other-device' }] }
+    expect(await adapter('me').loadMapViewport(newer, signal)).toEqual(position(35, false).viewport)
+    load.mockReset().mockRejectedValue(new Error('unavailable'))
+    expect(await adapter('me').loadMapViewport(newer, signal)).toEqual(position(35, false).viewport)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('does not pin a partial result when one stage is temporarily unavailable', async () => {
+    const map = mindMapFixture({ combined: true, positionEvents: [
+      { stage_id: null, eventId: 'project' }, { stage_id: 's', eventId: 'stage' },
+    ] })
+    load.mockResolvedValueOnce(position(4)).mockRejectedValueOnce(new Error('unavailable'))
+    expect(await adapter('me').loadMapViewport(map, signal)).toEqual(position(4).viewport)
+    load.mockResolvedValueOnce(position(4)).mockResolvedValueOnce(position(12))
+    expect(await adapter('me').loadMapViewport(map, signal)).toEqual(position(12).viewport)
+  })
+
+  it('separates Desktop projects, stages and combined maps even with no sync history', async () => {
+    vi.mocked(currentPlatform).mockReturnValue('tauri')
+    const map = mindMapFixture({ expected_heads: { owner: { stage_id: null, heads: [] } } })
+    adapter().rememberMapView(map, view)
+    const { loadMapViewport } = adapter()
+    expect(await loadMapViewport(map, signal)).toEqual(view)
+    for (const change of [{ project_id: 'another' }, { stage_id: 'chapter' }, { combined: true }]) {
+      expect(await loadMapViewport({ ...map, ...change }, signal)).toBeNull()
+    }
+    expect(load).not.toHaveBeenCalled()
+    expect(rememberDesktopPosition).not.toHaveBeenCalled()
+  })
+
+  it('keeps later local navigation through an own acknowledgement, then follows a changed remote stage', async () => {
+    vi.mocked(currentPlatform).mockReturnValue('tauri')
+    const project = { stage_id: null, heads: ['old-project'] }
+    const map = (event: string) => mindMapFixture({ combined: true, expected_heads: {
+      project, stage: { stage_id: 'chapter', heads: [event], data: { nodeData: {} } },
+    } })
+    adapter().rememberMapView(map('first'), view)
+    vi.mocked(localPosition).mockResolvedValueOnce(position(4))
+    expect(await adapter().loadMapViewport(map('ack'), signal)).toEqual(view)
+    expect(load).not.toHaveBeenCalled()
+    vi.mocked(receivedPosition).mockReturnValue(position(12))
+    expect(await adapter().loadMapViewport(map('remote'), signal)).toEqual(position(12).viewport)
+    expect(receivedPosition).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stage_id: 'chapter' }), 'remote')
+    vi.mocked(receivedPosition).mockReturnValue(null)
+    expect(await adapter().loadMapViewport(map('remote'), signal)).toEqual(position(12).viewport)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('ignores malformed views, unavailable storage and missing Web identities', async () => {
+    const map = mindMapFixture()
+    adapter().rememberMapView(map, view)
+    adapter('me').rememberMapView(map, { ...view, scale: Infinity })
+    expect(storage.size).toBe(0)
+    adapter('me').rememberMapView(map, view)
+    for (const key of storage.keys()) storage.set(key, '{"viewport":{"scale":1},"events":[]}')
+    expect(await adapter('me').loadMapViewport(map, signal)).toBeNull()
+    vi.stubGlobal('localStorage', undefined)
+    adapter('me').rememberMapView(map, view)
+    expect(await adapter('me').loadMapViewport(map, signal)).toBeNull()
+  })
 })
 
 describe('Web map positions', () => {

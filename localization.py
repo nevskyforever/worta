@@ -214,6 +214,7 @@ TRANSLATION_OVERRIDES = {
         "Как продолжить работу на другом устройстве": "How to pick up where you left off on another device",
         _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
 <h2>How to pick up where you left off on another device</h2>
+<p>On this device, worta remembers the cursor and scroll position in a document and the selected node, focused branch, position and zoom level on a map. When you reopen the same version, you return to where you left off, even if you made no edits.</p>
 <p>Save your changes in a connected project and wait for sync to finish. Open the same version on another device. In a document, the cursor returns to its position when you saved. On a map, worta restores the position and zoom level.</p>
 <p>Simply opening a document or map or following a search result leaves your place on other devices unchanged.</p>
 <p>Syncing your position requires an updated server and support on both devices. If there is no saved position for this version, worta uses the view settings on this device.</p>
@@ -594,6 +595,7 @@ TRANSLATION_OVERRIDES = {
         "Как продолжить работу на другом устройстве": "Cómo retomar el trabajo en otro dispositivo",
         _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
 <h2>Cómo retomar el trabajo en otro dispositivo</h2>
+<p>En este dispositivo, worta recuerda la posición del cursor y el desplazamiento del texto. En los mapas recuerda el nodo seleccionado, la rama enfocada, la posición y el zoom. Al abrir de nuevo la misma versión, volverás donde lo dejaste, aunque no hayas hecho cambios.</p>
 <p>Guarda los cambios en un proyecto conectado y espera a que termine la sincronización. Abre esa misma versión en otro dispositivo. En el texto, el cursor vuelve a la posición que tenía al guardar. En el mapa, se restauran la posición y el nivel de zoom.</p>
 <p>Abrir un documento o un mapa o seguir un resultado de búsqueda no cambia tu posición en otros dispositivos.</p>
 <p>Para sincronizar la posición, el servidor debe estar actualizado y ambos dispositivos deben admitir la función. Si no hay una posición guardada para esta versión, worta usa los ajustes de vista de este dispositivo.</p>
@@ -975,6 +977,7 @@ TRANSLATION_OVERRIDES = {
         "Как продолжить работу на другом устройстве": "Auf einem anderen Gerät weiterarbeiten",
         _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
 <h2>Auf einem anderen Gerät weiterarbeiten</h2>
+<p>Auf diesem Gerät merkt sich worta die Cursorposition und den Bildausschnitt im Text. Bei Mindmaps merkt sich worta den ausgewählten Knoten, den fokussierten Zweig, den Bildausschnitt und die Zoomstufe. Wenn du dieselbe Version wieder öffnest, kehrst du auch ohne Änderungen an dieselbe Stelle zurück.</p>
 <p>Speichere deine Änderungen in einem verbundenen Projekt und warte, bis die Synchronisierung abgeschlossen ist. Öffne dieselbe Version auf einem anderen Gerät. Im Text kehrt der Cursor an die Stelle zurück, an der er beim Speichern stand. Bei Mindmaps stellt worta den Ausschnitt und die Zoomstufe wieder her.</p>
 <p>Wenn du ein Dokument oder eine Mindmap nur öffnest oder einem Suchergebnis folgst, bleibt die Position auf anderen Geräten unverändert.</p>
 <p>Die Synchronisierung der Position erfordert einen aktualisierten Server und Unterstützung auf beiden Geräten. Gibt es für diese Version keine gespeicherte Position, verwendet worta die Ansichtseinstellungen dieses Geräts.</p>
@@ -1357,6 +1360,7 @@ TRANSLATION_OVERRIDES = {
         "Как продолжить работу на другом устройстве": "Comment reprendre votre travail sur un autre appareil",
         _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
 <h2>Comment reprendre votre travail sur un autre appareil</h2>
+<p>Sur cet appareil, worta mémorise la position du curseur et le défilement du texte. Pour une carte, worta retient le nœud sélectionné, la branche isolée, la position et le niveau de zoom. En rouvrant la même version, vous retrouvez votre place, même sans avoir fait de modification.</p>
 <p>Enregistrez vos modifications dans un projet connecté et attendez la fin de la synchronisation. Ouvrez la même version sur un autre appareil. Dans le texte, le curseur revient à sa position au moment de l’enregistrement. Sur la carte, worta rétablit la position et le niveau de zoom.</p>
 <p>Le simple fait d’ouvrir un document ou une carte ou de suivre un résultat de recherche ne change pas votre position sur les autres appareils.</p>
 <p>La synchronisation de la position nécessite un serveur à jour et la prise en charge de cette fonction sur les deux appareils. Si aucune position n’est enregistrée pour cette version, worta utilise les paramètres d’affichage de cet appareil.</p>
@@ -1740,6 +1744,7 @@ TRANSLATION_OVERRIDES = {
         "Как продолжить работу на другом устройстве": "Como retomar o trabalho em outro dispositivo",
         _HELP_ARTICLE_SOURCES["work_position"]: """<html><body>
 <h2>Como retomar o trabalho em outro dispositivo</h2>
+<p>Neste dispositivo, o worta lembra a posição do cursor e a rolagem do texto. No mapa, lembra o nó selecionado, o ramo em foco, a posição e o nível de zoom. Ao reabrir a mesma versão, você volta ao ponto em que parou, mesmo que não tenha feito alterações.</p>
 <p>Salve as alterações em um projeto conectado e aguarde o fim da sincronização. Abra a mesma versão em outro dispositivo. No texto, o cursor volta à posição em que estava quando você salvou. No mapa, o worta restaura a posição e o nível de zoom.</p>
 <p>Abrir um documento ou um mapa ou acessar um resultado de pesquisa não altera sua posição nos outros dispositivos.</p>
 <p>Para sincronizar a posição, o servidor precisa estar atualizado e os dois dispositivos precisam oferecer suporte ao recurso. Se não houver uma posição salva para esta versão, o worta usará as configurações de exibição deste dispositivo.</p>

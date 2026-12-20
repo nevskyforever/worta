@@ -2,7 +2,7 @@
 import { readEditorViewState, writeEditorViewState } from '@/components/documents/editorViewState'
 import { documentViewsKey } from './documentViewState'
 import { workPositionsKey } from '@/cloud/workPositions'
-import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import DocumentEditorFrame from '@/components/documents/DocumentEditorFrame.vue'
 import { useLocaleStore } from '@/stores/locale'
 import { documentGoal } from '@/components/documents/documentGoal'
@@ -40,29 +40,6 @@ const previous = views?.get(viewKey) ?? (storageKey ? readEditorViewState(storag
 const zoom = ref(previous?.zoom ?? 100)
 const typewriter = ref(previous?.typewriterMode ?? false)
 const editor = shallowRef<InstanceType<typeof NFDocumentEditor> | null>(null)
-const positionRevealed = ref(false)
-if (previous) watch(() => editor.value?.getEditor() ?? null, async instance => {
-  if (!instance) return
-  await nextTick()
-  if (disposed || positionRevealed.value) return
-  await editor.value?.setSelection(previous.selection)
-  // Tiptap commands.focus() defers focus to the next frame and can steal it
-  // back from the toolbar when the user has already pressed Shift+Tab.
-  if (disposed || instance.isDestroyed) return
-  instance.view.focus()
-  // The scaled page grows after the editor's ResizeObserver measures the text.
-  // Wait for that layout before assigning scrollTop, which otherwise clamps to zero.
-  const restore = (remaining: number) => {
-    const viewport = editor.value?.getScrollContainer()
-    if (disposed || positionRevealed.value || !viewport || instance.isDestroyed || revision !== 0) return
-    if (remaining > 0 && viewport.scrollHeight - viewport.clientHeight < previous.scrollTop) {
-      requestAnimationFrame(() => restore(remaining - 1))
-      return
-    }
-    viewport.scrollTop = previous.scrollTop
-  }
-  requestAnimationFrame(() => requestAnimationFrame(() => restore(8)))
-}, { flush: 'post', once: true })
 const content = ref(props.initial.content as TiptapDocument)
 const symbols = computed(() => countTextSymbols(content.value))
 const units = computed(() => props.entity.unit === 'author_list'
@@ -144,11 +121,11 @@ function handleEscape(event: KeyboardEvent) {
   void back()
 }
 function rememberView() {
-  const selection = editor.value?.getSelection()
-  if (selection == null) return
+  const current = editor.value?.getLocalView()
+  if (!current) return
   const view = {
     ...(props.versionId && { versionId: props.versionId }),
-    selection, scrollTop: editor.value?.getScrollContainer()?.scrollTop ?? 0,
+    ...current,
     zoom: zoom.value, typewriterMode: typewriter.value,
   }
   views?.set(viewKey, view)
@@ -180,8 +157,8 @@ onBeforeUnmount(() => {
       <button v-if="failed && changed" class="nf-button" type="button" @click="flush">{{ t('Повторить') }}</button>
     </template>
     <NFDocumentEditor ref="editor" cloud :language="locale.language" class="document-editor-view__custom-editor" :initial-content="content"
-      :search-scope="initial" @search-match="positionRevealed = true"
-      :resume-version="versionId !== previous?.versionId ? versionId : undefined" @resume="positionRevealed = true"
+      :search-scope="initial" :initial-view="previous"
+      :resume-version="versionId !== previous?.versionId ? versionId : undefined"
       :translate="t" :zoom="zoom" :typewriter-mode="typewriter" @update="update" />
   </DocumentEditorFrame>
 </template>

@@ -230,13 +230,18 @@ function finishActiveEdit() {
   }
 }
 
-function getViewport() {
+function getViewport(navigationOnly = false) {
   try {
-    return viewport?.capture() ?? null;
+    return (navigationOnly ? viewport?.takeNavigation() : viewport?.capture()) ?? null;
   } catch {
     // Saving a map must still work while the frame is being removed.
     return null;
   }
+}
+
+function flushNavigation() {
+  const view = getViewport(true);
+  if (view) nativeEvents.push({ type: 'viewport', viewport: view });
 }
 
 function serializeMap(finishEditing = false) {
@@ -753,7 +758,10 @@ function collectSearchResults(node, query, results) {
 }
 
 function revealMapNode(nodeId) {
-  if (viewport) return viewport.reveal(nodeId);
+  if (viewport) {
+    flushNavigation();
+    return viewport.reveal(nodeId);
+  }
   const targetData = findAnyNodeData(nodeId);
   if (!targetData) return;
   const ancestors = [];
@@ -1077,6 +1085,7 @@ window.nfprogressMindMap = {
     }
   },
   takeEvents() {
+    flushNavigation();
     return JSON.stringify(nativeEvents.splice(0));
   },
 };

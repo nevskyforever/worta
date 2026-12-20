@@ -55,6 +55,7 @@ export interface MindMapBridgeApi {
 
 export type MindMapBridgeEvent =
   | { type: 'ready' | 'changed' }
+  | { type: 'viewport'; viewport: MapViewport }
   | { type: 'save'; payload: string; viewport?: MapViewport }
   | { type: 'error' | 'status' | 'exportError'; details?: string; message?: string }
   | { type: 'export'; format?: string; data?: string }
@@ -91,6 +92,8 @@ export function parseMindMapEvents(payload: unknown): MindMapBridgeEvent[] {
       if (!isRecord(value) || typeof value.type !== 'string') continue
       if (value.type === 'ready' || value.type === 'changed') {
         events.push({ type: value.type })
+      } else if (value.type === 'viewport' && isMapViewport(value.viewport)) {
+        events.push({ type: 'viewport', viewport: value.viewport })
       } else if (value.type === 'save' && typeof value.payload === 'string') {
         events.push({ type: 'save', payload: value.payload,
           ...(isMapViewport(value.viewport) ? { viewport: value.viewport } : {}) })

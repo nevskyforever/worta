@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { shallowRef } from 'vue'
 import { searchResourceKey } from '@/search/navigation'
 import { workPositionsKey, type WorkPositions } from '@/cloud/workPositions'
-import { localPosition } from '@/cloud/desktopWorkPositions'
+import { localPosition, rememberDesktopPosition } from '@/cloud/desktopWorkPositions'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { documentsApi } from '@/api/documents'
@@ -319,6 +319,33 @@ describe('DocumentEditorView custom editor integration', () => {
     expect(reopened.getComponent(NFDocumentEditor).vm.getSelection()).toBe(6)
     expect(load).toHaveBeenCalledExactlyOnceWith('new', expect.any(AbortSignal))
     reopened.unmount()
+  })
+
+  it('reopens the local caret and scroll offline, including after an ACK for this very draft', async () => {
+    const load = vi.fn().mockResolvedValue(null)
+    const open = (eventId?: string) => mountEditor(projectFixture(),
+      { ...documentFixture, expected_heads: { tips: eventId ? [eventId] : [] } },
+      'stage', undefined, { load })
+    const first = open()
+    await flushPromises()
+    const editor = first.getComponent(NFDocumentEditor).vm
+    const slot = { kind: 'document' as const, project_id: 'project-id', stage_id: 'stage' }
+    await rememberDesktopPosition(slot, initialContent, { kind: 'document', selection: 2 })
+    editor.getEditor()!.commands.setTextSelection({ from: 4, to: 9 })
+    editor.getScrollContainer()!.scrollTop = 320
+    expect(documentsApi.save).not.toHaveBeenCalled()
+    first.unmount()
+    for (const id of [undefined, 'own-ack']) {
+      const reopened = open(id)
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(80)
+      const current = reopened.getComponent(NFDocumentEditor).vm
+      expect(current.getSelection()).toBe(9)
+      expect(current.getScrollContainer()?.scrollTop).toBe(320)
+      reopened.unmount()
+    }
+    expect(load).not.toHaveBeenCalled()
+    expect(await localPosition(slot, initialContent)).toEqual({ kind: 'document', selection: 2 })
   })
 
   it('pairs an autosave with the cursor of that snapshot before the receipt arrives', async () => {
