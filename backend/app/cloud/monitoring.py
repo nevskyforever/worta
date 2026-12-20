@@ -12,16 +12,15 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
-from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user, get_current_admin
-from .models import User, UserActivity
+from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_admin
+from .models import User
 
 router = APIRouter()
-# Period, chart step, distinct-account bucket (s).
+# Period, chart step, registration bucket (s).
 WINDOWS = {'1h': (3600, 60, 300), '24h': (86400, 900, 3600),
            '7d': (604800, 5400, 86400), '30d': (2592000, 21600, 86400)}
 REGISTRY = CollectorRegistry()
@@ -78,23 +77,6 @@ def scrape(request: Request) -> Response:
         raise HTTPException(404)
     return Response(generate_latest(REGISTRY), headers={'Content-Type': CONTENT_TYPE_LATEST,
                                                         'Cache-Control': 'no-store'})
-
-
-@router.post('/api/v1/account/activity', status_code=204)
-def record_activity(current: AuthenticatedUser = Depends(get_current_accepted_user),
-                    session: Session = Depends(get_cloud_session)) -> Response:
-    if current.session.admin_mode:
-        raise HTTPException(403)
-    now = int(time.time())
-    minute = now // 60
-    # The server clock and the authenticated account are the only inputs.
-    statement = insert(UserActivity).values(user_id=current.user.id, minute=minute, seen_at=now)
-    session.execute(statement.on_conflict_do_update(
-        index_elements=[UserActivity.minute, UserActivity.user_id],
-        set_={'seen_at': now}, where=UserActivity.seen_at < now))
-    session.execute(delete(UserActivity).where(UserActivity.minute < minute - 30 * 1440))
-    session.commit()
-    return Response(status_code=204)
 
 
 def _values(query: str, now: int, duration: int = 0, step: int = 0) -> list[list[float]]:
@@ -190,17 +172,6 @@ def overview(span: str = '24h', admin: AuthenticatedUser = Depends(get_current_a
     registered_bucket = func.floor((func.extract('epoch', User.created_at) - start) / bucket)
     registrations = session.execute(select(registered_bucket, func.count()).where(
         User.created_at > since).group_by(registered_bucket)).all()
-    activity = UserActivity
-    selected = (activity.minute >= start // 60) & (activity.seen_at > start) & (activity.seen_at <= now)
-    unique = func.count(func.distinct(activity.user_id))
-    distinct, recent = session.execute(select(
-        unique, unique.filter(activity.seen_at > now - 300)).where(selected)).one()
-    index = func.floor((activity.seen_at - start - 1) / bucket)
-    daily = session.execute(select(index, unique).where(selected).group_by(index)).all()
-    last_hour = func.floor((activity.seen_at - now + 3599) / 300)
-    short = session.execute(select(last_hour, unique).where(
-        activity.minute >= (now - 3600) // 60, activity.seen_at > now - 3600,
-        activity.seen_at <= now).group_by(last_hour)).all()
     session.rollback()  # Release the DB connection before contacting the metrics service.
     def series(rows, size: int) -> list[int]:
         points = [0] * size
@@ -213,7 +184,9 @@ def overview(span: str = '24h', admin: AuthenticatedUser = Depends(get_current_a
     return {
         'timestamp': now, 'start': start, 'step': step, 'bucket': bucket, 'span': span,
         'total': total, 'new': new, 'enabled': active, 'waiting': waiting, 'blocked': blocked,
-        'registrations': registration_curve, 'unique': distinct, 'recent': recent,
-        'activity': series(daily, duration // bucket), 'last_hour': series(short, 12),
+        'registrations': registration_curve,
+        # Keep older dashboards readable without reporting unknown counts as zero.
+        'activity_enabled': False, 'unique': None, 'recent': None,
+        'activity': [], 'last_hour': [],
         **telemetry(span, now),
     }

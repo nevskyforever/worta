@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, shallowRef,
 import { authorized } from '@/api/admin'
 import { useLocaleStore } from '@/stores/locale'
 import { IonIcon } from '@ionic/vue'
-import { refreshOutline, timeOutline, peopleOutline, pulseOutline, personOutline } from 'ionicons/icons'
+import { refreshOutline, timeOutline, peopleOutline } from 'ionicons/icons'
 import { monitorWords } from './monitorCopy'
 
 const MetricChart = defineAsyncComponent(() => import('./MetricChart.vue'))
@@ -48,7 +48,6 @@ const charts = computed(()=>[
 ])
 const series = computed(()=>charts.value.filter((_,i)=>layers.value[i]))
 const trendLabels = computed(()=>series.value[0]?.values.map((_,i)=>time(report.value!.start+i*report.value!.step,span.value.endsWith('h'))) ?? [])
-const barLabels = computed(()=>report.value?.activity.map((_,i)=>time(report.value!.start+i*report.value!.bucket,span.value.endsWith('h'))) ?? [])
 const peak = computed(()=>host.value?.cpu?.length ? Math.max(...host.value.cpu.map(p=>p[1])) : null)
 const partial = computed(()=>report.value && ((api.value?.coverage??0)*30 < .98*(report.value.timestamp-report.value.start)))
 const meters = computed(()=>{
@@ -71,8 +70,6 @@ const kpis=computed(()=>{
   return [
     {name:s.total, color:'blue',icon:peopleOutline,value:fmt(r?.total),note:r?'+'+fmt(r.new)+' '+s.new:'',spark:r?.registrations,
       detail:r?[s.enabled+' · '+fmt(r.enabled),s.waiting+' · '+fmt(r.waiting),s.blocked+' · '+fmt(r.blocked)].join('    '):''},
-    {name:s.active+' '+period(span.value),color:'purple',icon:personOutline,value:fmt(r?.unique),note:r?.total?fmt(100*r.unique/r.total,1)+' % '+s.portion:'',spark:r?.activity,detail:s.activity},
-    {name:s.now,color:'teal',icon:pulseOutline,value:fmt(r?.recent),note:s.real,spark:r?.last_hour,detail:s.activity},
     {name:s.latency,color:'amber',icon:timeOutline,value:api.value?.latency==null?'—':fmt(api.value.latency)+' '+s.ms,note:s.p95,spark:api.value?.latencies?.map(v=>Math.round(v[1])),detail:s.time},
   ]
 })
@@ -87,17 +84,12 @@ interface Overview {
   timestamp: number
   start: number
   step: number
-  bucket: number
   total: number
   enabled: number
   waiting: number
   blocked: number
   new: number
-  unique: number
-  recent: number
   registrations: number[]
-  activity: number[]
-  last_hour: number[]
   sampled?: number
   host?: {
     cpu?: Point[], memory?: Point[], cores?: number | null
@@ -124,7 +116,7 @@ async function load() {
       signal: current.signal, cache: 'no-store',
     })
     if (pending !== current) return
-    if (!Array.isArray(next.activity) || !Array.isArray(next.registrations)) throw new Error('invalid_snapshot')
+    if (!Array.isArray(next.registrations)) throw new Error('invalid_snapshot')
     report.value = next
     failed.value = false
   } catch {
@@ -187,11 +179,6 @@ onBeforeUnmount(() => {
           <div class="muted">{{ m.value==null?w.unknown:m.caption }}</div>
         </div>
       </section>
-      <section class="box usage">
-        <div class="w-between"><h2>{{ w.users }}</h2><span v-if="report" class="muted">{{ report.bucket===300?'5 '+w.minute:report.bucket===3600?period('1h'):'1 '+w.day }}</span></div>
-        <MetricChart v-if="report" :series="[{name:w.users,color:'purple',values:report.activity}]" :labels="barLabels" :title="w.users" bar/>
-        <div v-else class="nodata">{{ busy?'…':w.unknown }}</div>
-      </section>
       <section class="box services">
         <div class="w-between"><h2>{{ w.services }}</h2><span class="muted">{{ period(span) }}</span></div>
         <div class="w-between">API<b :class="{green:report}">{{ report ? 'HTTP 200' : '—' }}</b></div>
@@ -200,7 +187,6 @@ onBeforeUnmount(() => {
         <div class="w-between">{{ w.failures }}<b>{{ errors }}</b></div>
       </section>
     </div>
-    <p class="muted">{{ w.activity }}</p>
   </div>
 </template>
 <style scoped>
@@ -216,7 +202,7 @@ onBeforeUnmount(() => {
 .metrics .reload{width:39px;height:39px;font-size:17px}
 .metrics .period button{min-height:31px;padding:0 12px;color:var(--sub);font-size:13px;font-weight:510}
 .metrics .period button[aria-pressed=true]{background:#405ee5;color:white;font-weight:600}
-.metrics-summary,.metric-panels{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.metrics-summary,.metric-panels{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .metrics .box{padding:17px 19px;font-size:13px;min-width:0}
 .metrics .kpi{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;justify-content:stretch;text-align:left;padding:15px}
 .metrics .kpi[aria-expanded=true],.metrics .kpi:hover{border-color:var(--tone)}
@@ -228,7 +214,9 @@ onBeforeUnmount(() => {
 .k-value .chart{flex-shrink:1}
 .metrics .muted,.nodata{font-size:12px;color:var(--sub);font-weight:400}
 .metric-panels{grid-template-columns:minmax(0,1.72fr) minmax(285px,1fr)}
-.resources,.services{display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+.resources{display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+.services{display:grid;grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.services>div:first-child{grid-column:1/-1}
 .services>div+div{padding-top:10px;border-top:1px solid var(--hair);color:var(--sub)}
 .meter{height:8px;border-radius:6px;background:var(--track);margin:7px 0}
 .meter div{height:100%;border-radius:inherit}
@@ -236,15 +224,16 @@ onBeforeUnmount(() => {
 .metrics .legend button{color:var(--sub);font-size:12px;min-height:24px}
 .legend i{width:9px;height:9px;border-radius:50%}
 .legend button[aria-pressed=false]{text-decoration:line-through;opacity:.65}
-.usage .chart{height:155px;margin-top:12px}
 .nodata{display:grid;place-items:center;min-height:145px}
 @media(max-width:850px){
-.metrics-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.metrics-summary{gap:10px}
+.services{grid-template-columns:repeat(2,minmax(0,1fr))}
 .metric-panels{grid-template-columns:minmax(0,1fr)}
 .resources{grid-row:1}
 .metrics .period button{flex:1;padding:0 6px}
 }
 @media(max-width:520px){
+.services{grid-template-columns:minmax(0,1fr)}
 .metrics{gap:10px;padding-top:16px}
 .controls{width:100%}.period{flex:1}
 .metrics .kpi{padding:11px;font-size:12px}
