@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appIcon } from '@/platform/appIcon'
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ApiError, apiRequest } from '@/api/client'
@@ -131,7 +132,7 @@ async function submit() {
 <template>
   <main class="join-page">
     <section>
-      <img src="/icons/icon-192.webp" width="72" height="72" alt="worta">
+      <img :src="appIcon" width="72" height="72" alt="worta">
       <h1>{{ verification ? words.verify : words.title }}</h1>
       <PublicLegalLink />
       <form @submit.prevent="submit">

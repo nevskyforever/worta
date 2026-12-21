@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appIcon } from '@/platform/appIcon'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { adminSession } from '@/api/admin'
@@ -40,7 +41,7 @@ async function submit(event: Event): Promise<void> {
 <template>
   <main class="admin-login">
     <form @submit.prevent="submit">
-      <div class="brand"><img src="/icons/icon-192.webp" alt="">worta</div>
+      <div class="brand"><img :src="appIcon" alt="">worta</div>
       <h1>{{ t('Администрирование') }}</h1>
       <PublicLegalLink />
       <label>{{ t('Имя пользователя') }}

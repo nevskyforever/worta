@@ -214,8 +214,8 @@ for path, check in zip(sys.argv[1:], (check_update, check_update, check_catalog)
         raise SystemExit(f"Публикация остановлена. Ошибка в {Path(path).name}: {error}")
 PY
 
-if [[ "$VERSION" == "6.0.11" && "${RELEASE_NOTES:-}" != $'Обновление 6.0\n\n'?* ]]; then
-  echo "Для сборки 6.0.11 требуется описание с заголовком «Обновление 6.0»." >&2
+if [[ "$VERSION" == "6.0.12" && "${RELEASE_NOTES:-}" != $'Обновление 6.0\n\n'?* ]]; then
+  echo "Для сборки 6.0.12 требуется описание с заголовком «Обновление 6.0»." >&2
   exit 1
 fi
 export RELEASE_NOTES="${RELEASE_NOTES:-}"

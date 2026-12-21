@@ -1,4 +1,4 @@
-"""Promote verified 6.0.11 binaries to installed beta clients on the release host."""
+"""Promote verified 6.0.12 binaries to installed beta clients on the release host."""
 import hashlib
 import json
 import os
@@ -7,12 +7,12 @@ import shutil
 import sys
 import tempfile
 
-VERSION = '6.0.11'
+VERSION = '6.0.12'
 BASE = 'https://worta.ru/app/'
 NAMES = {
-    'macos_arm': 'nfprogress-mac-arm-6.0.11.zip',
-    'macos_intel': 'nfprogress-mac-intel-6.0.11.zip',
-    'windows-x86_64': 'nfprogress-windows-x86_64-6.0.11-setup.exe',
+    'macos_arm': 'nfprogress-mac-arm-6.0.12.zip',
+    'macos_intel': 'nfprogress-mac-intel-6.0.12.zip',
+    'windows-x86_64': 'nfprogress-windows-x86_64-6.0.12-setup.exe',
 }
 
 
@@ -72,7 +72,7 @@ def promote(root: Path, qualified: list[str]) -> None:
         for path, previous, new in zip(paths, old, updated):
             if previous == new:
                 continue
-            backup = root / ('.before-6011-' + path.name)
+            backup = root / ('.before-6012-' + path.name)
             if not backup.exists():
                 with backup.open('xb') as stream:
                     stream.write(previous)

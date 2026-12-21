@@ -12,7 +12,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '6.0.11'
+VERSION = '6.0.12'
 REVISION = 'a' * 40
 LEGACY = 'nfproject/public_html/app/update_manifest.json'
 CURRENT = 'worta/public_html/app/update_manifest.json'

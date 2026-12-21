@@ -455,7 +455,7 @@ jobs:
           ).Trim()
 
           $version = $env:APP_VERSION
-          if ($version -eq "6.0.11") { $version = "6.0" }
+          if ($version -eq "6.0.12") { $version = "6.0" }
           $header = "Обновление $version"
 
           foreach ($text in @($releaseNotes, $telegramMessage)) {
@@ -1329,16 +1329,16 @@ jobs:
           ' "$verified/releases.json" >/dev/null
           jq -e --arg version "$APP_VERSION" '.windows.version == $version and .macos_arm.version == $version and .macos_intel.version == $version' "$verified/update_manifest.json" >/dev/null
 
-          if [[ "$APP_VERSION" == 6.0.11 ]]; then
+          if [[ "$APP_VERSION" == 6.0.12 ]]; then
             hashes=()
-            for file in release-assets/nfprogress-mac-{arm,intel}-6.0.11.zip release-assets/nfprogress-windows-x86_64-6.0.11-setup.exe "$verified/update_manifest.json" "$verified/latest.json"; do
+            for file in release-assets/nfprogress-mac-{arm,intel}-6.0.12.zip release-assets/nfprogress-windows-x86_64-6.0.12-setup.exe "$verified/update_manifest.json" "$verified/latest.json"; do
               hashes+=("$(sha256sum "$file" | cut -d ' ' -f1)")
             done
             ssh -i "$SSH_UPLOAD_KEY_PATH" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 \
-              nevskyfore@77.222.62.219 python3 - "${hashes[@]}" < scripts/promote_beta_6011.py
+              nevskyfore@77.222.62.219 python3 - "${hashes[@]}" < scripts/promote_beta_6012.py
             for name in latest.json update_manifest.json; do
               download_hosted "https://worta.ru/app/beta/$name" "$verified/beta-$name"
-              jq -e '.version == "6.0.11"' "$verified/beta-$name" >/dev/null
+              jq -e '.version == "6.0.12"' "$verified/beta-$name" >/dev/null
             done
           fi
 

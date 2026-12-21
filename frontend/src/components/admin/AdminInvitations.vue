@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appIcon } from '@/platform/appIcon'
 import { computed, onMounted, ref } from 'vue'
 import { IonIcon } from '@ionic/vue'
 import { closeOutline, eyeOutline, mailOutline, sendOutline, timeOutline } from 'ionicons/icons'
@@ -153,7 +154,7 @@ onMounted(refresh)
           <IonIcon :icon="mailOutline" aria-hidden="true" />{{ t(preview ? 'recipient' : 'letter') }} <b>{{ email }}</b>
         </div>
         <div class="ua-note-card">
-          <div class="w-logo"><img src="/icons/icon-192.webp" alt="" />worta</div>
+          <div class="w-logo"><img :src="appIcon" alt="" />worta</div>
           <template v-if="preview">
             <h2>{{ t('create') }}</h2>
             <ul class="ua-steps">

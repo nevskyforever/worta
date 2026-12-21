@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appIcon } from '@/platform/appIcon'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { IonIcon } from '@ionic/vue'
@@ -82,7 +83,7 @@ onBeforeUnmount(() => interactions.abort())
     <header class="w-head">
       <div class="w-wrap w-between">
         <div class="w-flex">
-          <div class="w-logo"><img src="/icons/icon-192.webp" alt="" />worta</div>
+          <div class="w-logo"><img :src="appIcon" alt="" />worta</div>
           <div class="w-context">{{ t('title') }}</div>
         </div>
         <div class="w-flex">

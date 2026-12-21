@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appIcon } from '@/platform/appIcon'
 import { RouterLink } from 'vue-router'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
@@ -188,7 +189,7 @@ async function submit(): Promise<void> {
   <main class="ion-page invitation-page">
     <section class="invite-panel">
       <aside class="invite-brand">
-        <div class="invite-logo"><img src="/icons/icon-192.webp" alt="" width="38" height="38" />worta</div>
+        <div class="invite-logo"><img :src="appIcon" alt="" width="38" height="38" />worta</div>
         <h1>{{ labels.welcome }}</h1>
         <p>{{ words.title }}</p>
         <strong v-if="email" class="invite-recipient">

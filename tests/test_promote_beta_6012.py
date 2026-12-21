@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from scripts.promote_beta_6011 import BASE, NAMES, VERSION, digest, promote
+from scripts.promote_beta_6012 import BASE, NAMES, VERSION, digest, promote
 
 
 def test_beta_promotion(tmp_path):
