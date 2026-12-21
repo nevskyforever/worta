@@ -10,6 +10,7 @@ import { canConfirmDocuments, confirmationFor, type LegalDocument } from '@/api/
 import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
 import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
 import { cloudLegalCopy } from '@/components/agreement/cloudLegalCopy'
+import { registrationWords } from '@/platform/web/registration'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
 
@@ -25,14 +26,17 @@ const copy: Record<SupportedLanguage, Copy> = {
 
 const locale = useLocaleStore()
 const invitationLabels = {
-  ru: { welcome: 'Добро пожаловать в worta', create: 'Создайте аккаунт', username: 'Логин', choose: 'Выберите логин для входа в worta.', fixed: 'Логин уже указан в приглашении.', taken: 'Этот логин недоступен. Выберите другой.', free: 'Логин свободен', checking: 'Проверяем логин…', capacity: 'Нет свободных мест. Обратитесь к администратору.', next: 'При входе дождитесь следующего кода в приложении.' },
-  en: { welcome: 'Welcome to worta', create: 'Create your account', username: 'Username', choose: 'Choose a username to sign in to worta.', fixed: 'Your invitation includes a username.', taken: 'This username is unavailable. Choose another.', free: 'Username available', checking: 'Checking username…', capacity: 'No spaces are available. Contact an administrator.', next: 'Wait for the next authenticator code before signing in.' },
-  es: { welcome: 'Te damos la bienvenida a worta', create: 'Crea tu cuenta', username: 'Nombre de usuario', choose: 'Elige un nombre de usuario para acceder a worta.', fixed: 'Tu invitación ya incluye un nombre de usuario.', taken: 'Este nombre no está disponible. Elige otro.', free: 'Nombre disponible', checking: 'Comprobando el nombre…', capacity: 'No hay plazas. Contacta con el administrador.', next: 'Espera al siguiente código de la aplicación para iniciar sesión.' },
-  de: { welcome: 'Willkommen bei worta', create: 'Konto erstellen', username: 'Benutzername', choose: 'Wähle einen Benutzernamen für worta.', fixed: 'Deine Einladung enthält bereits einen Benutzernamen.', taken: 'Dieser Benutzername ist nicht verfügbar. Wähle einen anderen.', free: 'Benutzername verfügbar', checking: 'Benutzername wird geprüft…', capacity: 'Keine Plätze verfügbar. Wende dich an den Administrator.', next: 'Warte vor der Anmeldung auf den nächsten Code in der App.' },
-  fr: { welcome: 'Bienvenue sur worta', create: 'Créez votre compte', username: 'Identifiant', choose: 'Choisissez un identifiant pour vous connecter à worta.', fixed: 'Votre invitation contient déjà un identifiant.', taken: 'Cet identifiant est indisponible. Choisissez-en un autre.', free: 'Identifiant disponible', checking: 'Vérification de l’identifiant…', capacity: 'Aucune place disponible. Contactez un administrateur.', next: 'Attendez le code suivant dans l’application avant de vous connecter.' },
-  pt_BR: { welcome: 'Boas-vindas ao worta', create: 'Crie sua conta', username: 'Nome de usuário', choose: 'Escolha um nome de usuário para entrar no worta.', fixed: 'Seu convite já inclui um nome de usuário.', taken: 'Este nome não está disponível. Escolha outro.', free: 'Nome de usuário disponível', checking: 'Verificando o nome…', capacity: 'Não há vagas. Fale com um administrador.', next: 'Aguarde o próximo código no aplicativo antes de entrar.' },
+  ru: { welcome: 'Добро пожаловать в worta', create: 'Создайте аккаунт', username: 'Логин', choose: 'Выберите логин для входа в worta.', fixed: 'Логин уже указан в приглашении.', free: 'Логин свободен', checking: 'Проверяем логин…', capacity: 'Нет свободных мест. Обратитесь к администратору.', next: 'При входе дождитесь следующего кода в приложении.' },
+  en: { welcome: 'Welcome to worta', create: 'Create your account', username: 'Username', choose: 'Choose a username to sign in to worta.', fixed: 'Your invitation includes a username.', free: 'Username available', checking: 'Checking username…', capacity: 'No spaces are available. Contact an administrator.', next: 'Wait for the next authenticator code before signing in.' },
+  es: { welcome: 'Te damos la bienvenida a worta', create: 'Crea tu cuenta', username: 'Nombre de usuario', choose: 'Elige un nombre de usuario para acceder a worta.', fixed: 'Tu invitación ya incluye un nombre de usuario.', free: 'Nombre disponible', checking: 'Comprobando el nombre…', capacity: 'No hay plazas. Contacta con el administrador.', next: 'Espera al siguiente código de la aplicación para iniciar sesión.' },
+  de: { welcome: 'Willkommen bei worta', create: 'Konto erstellen', username: 'Benutzername', choose: 'Wähle einen Benutzernamen für worta.', fixed: 'Deine Einladung enthält bereits einen Benutzernamen.', free: 'Benutzername verfügbar', checking: 'Benutzername wird geprüft…', capacity: 'Keine Plätze verfügbar. Wende dich an den Administrator.', next: 'Warte vor der Anmeldung auf den nächsten Code in der App.' },
+  fr: { welcome: 'Bienvenue sur worta', create: 'Créez votre compte', username: 'Identifiant', choose: 'Choisissez un identifiant pour vous connecter à worta.', fixed: 'Votre invitation contient déjà un identifiant.', free: 'Identifiant disponible', checking: 'Vérification de l’identifiant…', capacity: 'Aucune place disponible. Contactez un administrateur.', next: 'Attendez le code suivant dans l’application avant de vous connecter.' },
+  pt_BR: { welcome: 'Boas-vindas ao worta', create: 'Crie sua conta', username: 'Nome de usuário', choose: 'Escolha um nome de usuário para entrar no worta.', fixed: 'Seu convite já inclui um nome de usuário.', free: 'Nome de usuário disponível', checking: 'Verificando o nome…', capacity: 'Não há vagas. Fale com um administrador.', next: 'Aguarde o próximo código no aplicativo antes de entrar.' },
 } satisfies Record<SupportedLanguage, Record<string, string>>
-const labels = computed(() => invitationLabels[locale.language])
+const labels = computed(() => ({
+  ...invitationLabels[locale.language],
+  taken: registrationWords(locale.language).name,
+}))
 const legal = computed(() => cloudLegalCopy[locale.language])
 const otpWords = computed(() => totpCopy[locale.language])
 const email = ref('')

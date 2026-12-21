@@ -90,7 +90,11 @@ class RegistrationSettingsRepository:
 
 class ReservedUsernameRepository:
     def is_reserved(self, session: Session, username: str) -> bool:
-        return session.get(ReservedUsername, normalize_username(username)) is not None
+        # Match literal substrings, including any '%' or '_' in a reservation.
+        reserved = ReservedUsername.username_normalized
+        return session.scalar(select(reserved).where(
+            reserved != '', func.strpos(normalize_username(username), reserved) > 0,
+        ).limit(1)) is not None
 
     def list(self, session: Session) -> list[ReservedUsername]:
         return session.scalars(select(ReservedUsername).order_by(

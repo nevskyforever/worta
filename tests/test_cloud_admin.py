@@ -420,18 +420,46 @@ def test_registration_closing_during_hash_is_enforced_in_live_request_session(cl
         assert session.scalar(select(User.id).where(User.username == 'Late')) is None
 
 
+def test_registration_rechecks_substring_reserved_during_hash(cloud_client, monkeypatch):
+    from test_cloud_registration import _publish_registration_documents
+
+    client, engine = cloud_client
+    _admin(engine, monkeypatch)
+    auth = _headers(client)
+    _publish_registration_documents(client)
+    assert client.patch('/api/v1/admin/registration', headers=auth, json={'mode': 'open'}).status_code == 200
+
+    def reserve_while_hashing(_password):
+        response = client.post('/api/v1/admin/reserved-usernames', headers=auth, json={'username': ' PenName '})
+        assert response.status_code == 200
+        return 'irrelevant'
+
+    passwords = Mock()
+    passwords.hash.side_effect = reserve_while_hashing
+    tokens = Mock(spec=TokenService)
+    service = RegistrationService(tokens, passwords=passwords)
+    with Session(engine, expire_on_commit=False, autoflush=False) as session:
+        result = service.register(session, username='MyPenName42', email='writer@example.com',
+                                  password='test registration password', email_delivery_available=True)
+        assert result.code == 'username_reserved' and result.verification_token is None
+        assert session.scalar(select(User.id).where(User.username == 'MyPenName42')) is None
+    passwords.hash.assert_called_once()
+    tokens.issue_email_verification_token.assert_not_called()
+
+
 def test_new_registrations_and_invites_do_not_shadow_login_identifiers(cloud_client, monkeypatch):
     from test_cloud_registration import _register
 
     client, engine = cloud_client
-    _admin(engine, monkeypatch, email='admin@example.com')
+    _admin(engine, monkeypatch, email='owner@example.com')
     auth = _headers(client)
     from test_cloud_registration import _publish_registration_documents
     _publish_registration_documents(client)
     create_user(engine, username='occupied@example.com', email='writer@example.test')
     assert client.patch('/api/v1/admin/registration', headers=auth, json={'mode': 'open'}).status_code == 200
-    for name, email in [('ADMIN@example.com', 'other@example.com'), ('Other', 'occupied@example.com')]:
-        assert _register(client, username=name, email=email).json() == {'code': 'registration_request_accepted'}
+    for name, email in [('OWNER@example.com', 'other@example.com'), ('Other', 'occupied@example.com')]:
+        registered = _register(client, username=name, email=email)
+        assert registered.status_code == 202 and registered.json() == {'code': 'registration_request_accepted'}
         assert client.post('/api/v1/admin/invitations', headers=auth,
                             json={'username': name, 'email': email}).status_code == 409
     assert not client.app.state.email_sender.messages

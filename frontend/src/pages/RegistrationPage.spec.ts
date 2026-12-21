@@ -30,6 +30,7 @@ const consent = { ...terms, document_id: 'wotra.personal_data_consent', document
 const docs = (documents = [terms]) => json({ documents,
   missing_required_document_ids: documents.filter(item => item.mandatory).map(item => item.document_id) })
 const confirmationForTerms = { document_id: terms.document_id, language: 'ru', revision: '1', content_checksum: terms.content_checksum }
+const registrationNotice = 'Регистрируясь, вы соглашаетесь с Политикой обработки персональных данных и принимаете Условия использования.'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -45,6 +46,7 @@ async function page(mode: 'approval' | 'open' | 'closed', link?: string, documen
   }))
   if (!link && mode !== 'closed') transport.mockResolvedValueOnce(documentResponse)
   const wrapper = mount(RegistrationPage, {
+    attachTo: document.body,
     props: { verification: !!link },
     global: { plugins: [pinia], stubs: { RouterLink: true } },
   })
@@ -72,6 +74,7 @@ it('does not expose a form or send credentials when registration is closed', asy
   const { wrapper, submit, transport } = await page('closed')
   expect(wrapper.text()).toContain('только по приглашению')
   expect(wrapper.get('a[href="/legal/index.html"]').text()).toContain('Политика обработки')
+  expect(wrapper.text()).not.toContain(registrationNotice)
   expect(wrapper.find('input').exists()).toBe(false)
   await submit()
   expect(transport).toHaveBeenCalledTimes(1)
@@ -84,6 +87,7 @@ it.each(['open', 'approval'] as const)('handles the complete %s registration and
   expect(wrapper.html().indexOf('href="/legal/index.html"')).toBeLessThan(wrapper.html().indexOf('<input'))
   expect(wrapper.get('.legal-document__content').text()).toBe(terms.content)
   expect(wrapper.get('button').text()).toBe(mode === 'open' ? 'Зарегистрироваться' : 'Подать заявку')
+  expect(wrapper.get('button[type=submit]').element.previousElementSibling?.textContent).toBe(registrationNotice)
   await fill()
   await accept()
   const confirmation = wrapper.findAll('input[type=password]')[1]!
@@ -99,6 +103,7 @@ it.each(['open', 'approval'] as const)('handles the complete %s registration and
     username: 'Writer', email: 'demo@example.test', password, captcha: 'local-registration-proof', language: 'ru', documents: [confirmationForTerms],
   })
   expect(wrapper.find('input[type=password]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain(registrationNotice)
   expect(wrapper.get('[role=status]').text()).toContain('письмо')
   transport.mockResolvedValueOnce(json({ code: 'verification_request_accepted' }, 202))
   await submit()
@@ -166,6 +171,35 @@ it.each([docs([]), docs([terms, terms]), docs([{ ...terms, content: '' }]), json
     expect(transport.mock.calls[2]?.[0]).toBe(publicDocs)
   })
 
+it.each(['username_reserved', 'username_unavailable'])('lets the user correct a rejected login (%s)', async code => {
+  const { wrapper, transport, submit, fill, accept, verifyCaptcha } = await page('open')
+  await fill()
+  await accept()
+  transport.mockResolvedValueOnce(json({ detail: { code } }, 409))
+  await submit()
+  const name = wrapper.get('input[autocomplete=username]')
+  const alert = wrapper.get('[role=alert]')
+  expect(alert.text()).toBe('Выберите другой логин')
+  expect(name.attributes('aria-invalid')).toBe('true')
+  expect(name.attributes('aria-describedby')).toBe(alert.attributes('id'))
+  expect(document.activeElement).toBe(name.element)
+  expect(wrapper.find('[role=status]').exists()).toBe(false)
+  await name.setValue('AnotherWriter')
+  expect(wrapper.find('[role=alert]').exists()).toBe(false)
+  expect(name.attributes('aria-invalid')).toBe('false')
+  expect(name.attributes('aria-describedby')).toBeUndefined()
+  expect(wrapper.get<HTMLInputElement>('input[type=checkbox]').element.checked).toBe(true)
+  expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+  verifyCaptcha()
+  transport.mockResolvedValueOnce(json({ code: 'registration_request_accepted' }, 202))
+  await submit()
+  expect(JSON.parse(String(transport.mock.calls.at(-1)?.[1]?.body))).toEqual({
+    username: 'AnotherWriter', email: 'demo@example.test', password,
+    captcha: 'local-registration-proof', language: 'ru', documents: [confirmationForTerms],
+  })
+  expect(wrapper.get('[role=status]').text()).toContain('письмо')
+})
+
 it('closes the form when the server changes policy during sign-up', async () => {
   const { wrapper, transport, submit, fill, accept } = await page('open')
   await fill()
@@ -182,6 +216,7 @@ it.each([
   ['pending', 'capacity_reached', 'Свободных мест пока нет'],
 ])('confirms email only on request and shows the server result %s / %s after closure', async (status, activation, notice) => {
   const { wrapper, transport, submit } = await page('closed', '/verify-email#token=demo')
+  expect(wrapper.text()).not.toContain(registrationNotice)
   expect(location.hash).toBe('')
   expect(transport).toHaveBeenCalledTimes(1)
   transport.mockResolvedValueOnce(json({ code: 'email_verified', account_status: status, activation }))

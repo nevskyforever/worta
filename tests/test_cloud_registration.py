@@ -131,9 +131,9 @@ def test_registration_policy_gate_avoids_hash_only_when_publicly_unavailable(mig
                                 email_delivery_available=True).code == 'registration_request_accepted'
     with Session(migrated_database) as session:
         assert service.register(session, username=' OPEN ', email='other@example.com', password='x' * 15,
-                                email_delivery_available=True).code == 'registration_request_accepted'
+                                email_delivery_available=True).code == 'username_unavailable'
     assert passwords.hash.call_count == 2
-    assert tokens.issue_email_verification_token.call_count == 2
+    tokens.issue_email_verification_token.assert_called_once()
     with Session(migrated_database) as session:
         assert session.scalar(select(func.count()).select_from(User)) == 1
         assert session.scalar(select(func.count()).select_from(EmailVerificationToken)) == 1
@@ -144,10 +144,14 @@ def test_open_registration_verification_and_duplicate_contract(cloud_client):
     _publish_registration_documents(client)
     _set_policy(engine, mode='open')
     first = _register(client)
+    invalid_password = _register(client, username='NewWriter', password='short')
+    assert invalid_password.status_code == 422 and invalid_password.json()['detail']['code'] == 'invalid_password'
     duplicate_username = _register(client, username=' newwriter ', email='other@example.com')
     duplicate_email = _register(client, username='OtherWriter', email=' NEW@EXAMPLE.COM ')
-    assert first.status_code == duplicate_username.status_code == duplicate_email.status_code == 202
-    assert first.json() == duplicate_username.json() == duplicate_email.json() == {'code': 'registration_request_accepted'}
+    assert duplicate_username.status_code == 409
+    assert duplicate_username.json()['detail']['code'] == 'username_unavailable'
+    assert first.status_code == duplicate_email.status_code == 202
+    assert first.json() == duplicate_email.json() == {'code': 'registration_request_accepted'}
     sender = client.app.state.email_sender
     assert len(sender.messages) == 1
     with Session(engine) as session:
@@ -362,9 +366,12 @@ def test_concurrent_duplicate_registration_has_one_user(migrated_database):
             ).code
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        assert list(executor.map(lambda _: register(), range(2))) == ['registration_request_accepted'] * 2
+        assert sorted(executor.map(lambda _: register(), range(2))) == [
+            'registration_request_accepted', 'username_unavailable',
+        ]
     with Session(migrated_database) as session:
         assert session.scalar(select(func.count()).select_from(User)) == 1
+        assert session.scalar(select(func.count()).select_from(EmailVerificationToken)) == 1
 
 
 def test_concurrent_last_slot_activation_never_exceeds_limit(migrated_database):

@@ -248,9 +248,13 @@ def test_recipient_name_is_atomic_reserved_and_rechecked_at_activation(cloud_cli
     for invalid in ['\x00', 'line\nbreak', 'ß' * 128]:
         assert not client.post(endpoint + 'username', json={'token': token, 'username': invalid}).json()['available']
         assert client.post(endpoint + 'accept', json={**payload, 'username': invalid}).status_code == 422
-    for name in ['RESERVED', 'privateadmin']:
+    create_user(engine, username='Writer', email='writer@example.test')
+    for name, code in [('RESERVED', 'username_reserved'), ('my-ResErved-42', 'username_reserved'),
+                       ('privateadmin', 'username_reserved'), ('writer', 'username_unavailable')]:
         assert not client.post(endpoint + 'username', json={'token': token, 'username': name}).json()['available']
-        assert client.post(endpoint + 'accept', json={**payload, 'username': name}).status_code == 409
+        denied = client.post(endpoint + 'accept', json={**payload, 'username': name})
+        assert denied.status_code == 409
+        assert denied.json()['detail']['code'] == code
     assert client.post(endpoint + 'username', json={'token': token, 'username': 'NewAuthor'}).json()['available']
     create_user(engine, username='newauthor', email='taken@example.test')
     assert client.post(endpoint + 'accept', json={**payload, 'username': 'NewAuthor'}).status_code == 409
@@ -286,7 +290,7 @@ def test_admin_invite_needs_separate_otp_before_it_grants_any_access(cloud_clien
                        headers=deputy_auth).status_code == 404
     token = _issued_token(client)
     url = '/api/v1/auth/invitations/'
-    payload = {**_accept_payload(client, token), 'username': 'newadmin'}
+    payload = {**_accept_payload(client, token), 'username': 'newdeputy'}
     details = client.post(url + 'documents', json={'token': token})
     assert details.headers['cache-control'] == 'no-store'
     assert details.json()['email'] == 'newadmin@example.com'
@@ -307,7 +311,7 @@ def test_admin_invite_needs_separate_otp_before_it_grants_any_access(cloud_clien
         assert member.role == 'admin' and member.admin_level == 2 and member.email_verified
     assert client.post(url + 'documents', json={'token': token}).status_code == 400
     login_challenge = client.post('/api/v1/auth/login', json={
-        'username': 'newadmin', 'password': 'new private password long', 'admin_mode': True,
+        'username': 'newdeputy', 'password': 'new private password long', 'admin_mode': True,
     }).json()['detail']
     assert login_challenge['code'] == 'totp_required' and 'uri' not in login_challenge
 
