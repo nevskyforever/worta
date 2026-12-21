@@ -30,7 +30,7 @@ const consent = { ...terms, document_id: 'wotra.personal_data_consent', document
 const docs = (documents = [terms]) => json({ documents,
   missing_required_document_ids: documents.filter(item => item.mandatory).map(item => item.document_id) })
 const confirmationForTerms = { document_id: terms.document_id, language: 'ru', revision: '1', content_checksum: terms.content_checksum }
-const registrationNotice = 'Регистрируясь, вы соглашаетесь с Политикой обработки персональных данных и принимаете Условия использования.'
+const registrationNotice = 'регистрируясь, вы соглашаетесь с Политикой обработки персональных и принимаете Пользовательское соглашение'
 
 afterEach(() => {
   vi.restoreAllMocks()
