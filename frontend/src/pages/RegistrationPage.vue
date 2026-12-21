@@ -138,7 +138,7 @@ async function submit() {
     <section>
       <img :src="appIcon" width="72" height="72" alt="worta">
       <h1>{{ verification ? words.verify : words.title }}</h1>
-      <PublicLegalLink />
+      <PublicLegalLink v-if="verification || result || mode === 'closed' || mode === 'error' || loadFailed" />
       <form @submit.prevent="submit">
         <template v-if="result">
           <p role="status">{{ words[result] }}</p>
@@ -170,7 +170,7 @@ async function submit() {
             <button type="button" class="nf-button" @click="retry++">{{ words.retry }}</button>
           </template>
           <p v-else-if="!documents.length" role="status">…</p>
-          <CloudLegalDocuments v-else v-model="confirmed" :documents="documents" :disabled="busy" collapsed />
+          <CloudLegalDocuments v-else v-model="confirmed" :documents="documents" :disabled="busy" public-links />
           <RegistrationCaptcha v-if="documents.length && !busy" :key="locale.language"
             :language="locale.language" @proof="captcha = $event" />
           <p class="registration-terms">{{ words.terms }}</p>

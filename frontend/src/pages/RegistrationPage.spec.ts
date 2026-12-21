@@ -84,8 +84,8 @@ it.each(['open', 'approval'] as const)('handles the complete %s registration and
   const { wrapper, transport, submit, fill, accept } = await page(mode)
   expect(transport.mock.calls[1]?.[0]).toBe(publicDocs)
   expect(transport.mock.calls[1]?.[1]).toMatchObject({ cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
-  expect(wrapper.html().indexOf('href="/legal/index.html"')).toBeLessThan(wrapper.html().indexOf('<input'))
-  expect(wrapper.get('.legal-document__content').text()).toBe(terms.content)
+  expect(wrapper.find('a[href="/legal/index.html"]').exists()).toBe(false)
+  expect(wrapper.get('a[href="/legal/index.html#beta"]').text()).toBe(terms.title)
   expect(wrapper.get('button').text()).toBe(mode === 'open' ? 'Зарегистрироваться' : 'Подать заявку')
   expect(wrapper.get('button[type=submit]').element.previousElementSibling?.textContent).toBe(registrationNotice)
   await fill()
@@ -111,10 +111,25 @@ it.each(['open', 'approval'] as const)('handles the complete %s registration and
   expect(JSON.parse(String(transport.mock.calls[3]?.[1]?.body))).toEqual({ email: 'demo@example.test' })
 })
 
+it('links to each public document after the password fields in a separate tab', async () => {
+  const agreement = { ...terms, document_id: 'wotra.user_agreement', document_type: 'user_agreement', title: 'Соглашение' }
+  const { wrapper } = await page('open', undefined, docs([policy, agreement]))
+  expect(wrapper.find('details').exists()).toBe(false)
+  const links = wrapper.findAll('form a')
+  expect(links.map(link => link.attributes('href'))).toEqual(['/legal/index.html#privacy', '/legal/index.html#agreement'])
+  const passwordFields = wrapper.findAll('input[type=password]')
+  for (const link of links) {
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+    expect(passwordFields[1]!.element.compareDocumentPosition(link.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+  expect(wrapper.findAll('input[type=checkbox]')).toHaveLength(1)
+})
+
 it('shows the policy for reading and requires independent confirmations before sending any credentials', async () => {
   const { wrapper, transport, submit, fill, verifyCaptcha } = await page('approval', undefined, docs([terms, policy, consent]))
   await fill()
-  expect(wrapper.findAll('article')[1]!.text()).toContain(policy.content)
+  expect(wrapper.get('a[href="/legal/index.html#privacy"]').text()).toBe(policy.title)
   expect(wrapper.findAll('article')[1]!.find('input').exists()).toBe(false)
   const checks = wrapper.findAll('input[type=checkbox]')
   expect(checks).toHaveLength(2)
@@ -145,7 +160,7 @@ it('reloads stale documents and discards all prior registration confirmations', 
   await submit()
   expect(transport.mock.calls[3]?.[0]).toBe(publicDocs)
   expect(wrapper.get('[role=alert]').text()).toContain('подтвердите его заново')
-  expect(wrapper.text()).toContain(updated.content)
+  expect(wrapper.get('a[href="/legal/index.html#beta"]').text()).toBe(updated.title)
   expect(wrapper.get<HTMLInputElement>('input[type=checkbox]').element.checked).toBe(false)
   await submit()
   expect(transport).toHaveBeenCalledTimes(4)
