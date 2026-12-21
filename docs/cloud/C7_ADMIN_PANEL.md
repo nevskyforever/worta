@@ -6,7 +6,7 @@ The user list exposes account metadata only (never hashes, tokens, sessions, or 
 
 Registration policy (`open`, `approval`, `closed`, nullable `max_users`) and the C5 global project limit are persisted authorities. Zero is a real limit and `null` means unlimited only for `max_users`. Lowering a registration cap does not disable existing active accounts; it blocks later activation until capacity exists. Per-user cloud-project overrides use `override ?? global`: `0` is an override and `null` deletes the sparse row to inherit. C8 project state/enforcement is not implemented; future lowering must block only new cloud-enable operations, never delete or archive existing projects.
 
-Reserved usernames are listed, added and removed for administrators only. Canonicalization remains exactly `strip().casefold()`. Adding a new reservation for an existing user returns `username_in_use`, while legacy user/reservation collisions remain non-retroactive. Public registration and add/remove reservation take the same PostgreSQL transaction-scoped advisory lock, keyed by normalized username, after Argon2 for registration. Thus a concurrent new registration/reservation serializes to exactly one namespace claim.
+The owner can add and remove [reserved names](C6_RESERVED_USERNAMES.md). An exact match with an existing username returns `username_in_use`. A reservation can cover part of an existing login without changing that account. Public registration, invitation claims and reservation changes lock the same registration settings row before taking the advisory lock on the normalized name. The row lock orders changes even when a reservation and a longer login have different advisory lock keys.
 
 Bootstrap is server-side only:
 

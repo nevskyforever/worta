@@ -1600,8 +1600,10 @@ class RegistrationService:
                 lock_username_namespace(session, username)
                 if self._reserved_usernames.is_reserved(session, username):
                     return RegistrationResult('username_reserved')
-                # Both identifiers work at login. Preserve existing legacy aliases,
-                # but never let a new claim obscure a different user's sign-in.
+                if self._users.get_by_normalized_username(session, username) is not None:
+                    return RegistrationResult('username_unavailable')
+                # Both identifiers work at login. Keep email collisions private,
+                # even if someone enters an existing address in the username field.
                 if session.scalar(select(User.id).where(
                         (User.email_normalized == normalize_username(username)) |
                         (User.username_normalized == normalize_email(email))).limit(1)) is not None:
@@ -1622,6 +1624,9 @@ class RegistrationService:
             return RegistrationResult('registration_request_accepted', recipient, raw_token)
         except IntegrityError:
             session.rollback()
+            # An internal account creation can race the public policy lock.
+            if self._users.get_by_normalized_username(session, username) is not None:
+                return RegistrationResult('username_unavailable')
             return RegistrationResult('registration_request_accepted')
 
     def issue_public_verification(self, session: Session, email: str) -> tuple[str, str] | None:
@@ -1899,13 +1904,20 @@ class AdminService:
             session.rollback()
             raise
 
+    def _lock_reservation(self, session: Session, normalized: str) -> None:
+        # A substring and a longer login have different advisory lock keys.
+        # Registration and invitations already lock the policy row first.
+        if self._settings.get(session, lock=True) is None:
+            raise AdminOperationError('registration_unavailable', 'Registration settings are unavailable.', 503)
+        lock_username_namespace(session, normalized)
+
     def add_reserved_username(self, session: Session, username: str) -> ReservedUsername:
         normalized = normalize_username(username)
         try:
             with self._authorized(session, 3, owner_only=True):
                 if not normalized or not username.isprintable() or len(normalized) > 128:
                     raise AdminOperationError('username_invalid', 'Invalid username.', 422)
-                lock_username_namespace(session, normalized)
+                self._lock_reservation(session, normalized)
                 existing = session.get(ReservedUsername, normalized)
                 if existing is not None:
                     return existing
@@ -1923,7 +1935,7 @@ class AdminService:
         with self._authorized(session, 3, owner_only=True):
             if not normalized or '\x00' in normalized:
                 raise AdminOperationError('username_invalid', 'Invalid username.', 422)
-            lock_username_namespace(session, normalized)
+            self._lock_reservation(session, normalized)
             return self._reserved.remove(session, normalized)
 
 

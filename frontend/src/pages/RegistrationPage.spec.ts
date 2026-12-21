@@ -12,6 +12,7 @@ const registration = '/api/v1/auth/register'
 const verify = '/api/v1/auth/email/verify'
 const resend = '/api/v1/auth/email/verification/request'
 const password = 'example test password'
+const terms = 'Регистрируясь, вы соглашаетесь с Политикой обработки персональных данных и принимаете Условия использования.'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -26,6 +27,7 @@ async function page(mode: 'approval' | 'open' | 'closed', link?: string) {
     mode, registration_enabled: mode !== 'closed', requires_approval: mode === 'approval',
   }))
   const wrapper = mount(RegistrationPage, {
+    attachTo: document.body,
     props: { verification: !!link },
     global: { plugins: [pinia], stubs: { RouterLink: true } },
   })
@@ -45,6 +47,7 @@ async function page(mode: 'approval' | 'open' | 'closed', link?: string) {
 it('does not expose a form or send credentials when registration is closed', async () => {
   const { wrapper, submit, transport } = await page('closed')
   expect(wrapper.text()).toContain('только по приглашению')
+  expect(wrapper.text()).not.toContain(terms)
   expect(wrapper.find('input').exists()).toBe(false)
   await submit()
   expect(transport).toHaveBeenCalledTimes(1)
@@ -53,6 +56,7 @@ it('does not expose a form or send credentials when registration is closed', asy
 it.each(['open', 'approval'] as const)('handles the complete %s registration and verification resend', async mode => {
   const { wrapper, transport, submit, fill } = await page(mode)
   expect(wrapper.get('button').text()).toBe(mode === 'open' ? 'Зарегистрироваться' : 'Подать заявку')
+  expect(wrapper.get('button[type=submit]').element.previousElementSibling?.textContent).toBe(terms)
   await fill()
   const confirmation = wrapper.findAll('input[type=password]')[1]!
   await confirmation.setValue('unmatched password')
@@ -67,11 +71,36 @@ it.each(['open', 'approval'] as const)('handles the complete %s registration and
     username: 'Writer', email: 'demo@example.test', password,
   })
   expect(wrapper.find('input[type=password]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain(terms)
   expect(wrapper.get('[role=status]').text()).toContain('письмо')
   transport.mockResolvedValueOnce(json({ code: 'verification_request_accepted' }, 202))
   await submit()
   expect(transport.mock.calls[2]?.[0]).toBe(resend)
   expect(JSON.parse(String(transport.mock.calls[2]?.[1]?.body))).toEqual({ email: 'demo@example.test' })
+})
+
+it.each(['username_reserved', 'username_unavailable'])('lets the user correct a rejected login (%s)', async code => {
+  const { wrapper, transport, submit, fill } = await page('open')
+  await fill()
+  transport.mockResolvedValueOnce(json({ detail: { code } }, 409))
+  await submit()
+  const name = wrapper.get('input[autocomplete=username]')
+  const alert = wrapper.get('[role=alert]')
+  expect(alert.text()).toBe('Выберите другой логин')
+  expect(name.attributes('aria-invalid')).toBe('true')
+  expect(name.attributes('aria-describedby')).toBe(alert.attributes('id'))
+  expect(document.activeElement).toBe(name.element)
+  expect(wrapper.find('[role=status]').exists()).toBe(false)
+  await name.setValue('AnotherWriter')
+  expect(wrapper.find('[role=alert]').exists()).toBe(false)
+  expect(name.attributes('aria-invalid')).toBe('false')
+  expect(name.attributes('aria-describedby')).toBeUndefined()
+  transport.mockResolvedValueOnce(json({ code: 'registration_request_accepted' }, 202))
+  await submit()
+  expect(JSON.parse(String(transport.mock.calls.at(-1)?.[1]?.body))).toEqual({
+    username: 'AnotherWriter', email: 'demo@example.test', password,
+  })
+  expect(wrapper.get('[role=status]').text()).toContain('письмо')
 })
 
 it('closes the form when the server changes policy during sign-up', async () => {
@@ -89,6 +118,7 @@ it.each([
   ['pending', 'capacity_reached', 'Свободных мест пока нет'],
 ])('confirms email only on request and shows the server result %s / %s after closure', async (status, activation, notice) => {
   const { wrapper, transport, submit } = await page('closed', '/verify-email#token=demo')
+  expect(wrapper.text()).not.toContain(terms)
   expect(location.hash).toBe('')
   expect(transport).toHaveBeenCalledTimes(1)
   transport.mockResolvedValueOnce(json({ code: 'email_verified', account_status: status, activation }))

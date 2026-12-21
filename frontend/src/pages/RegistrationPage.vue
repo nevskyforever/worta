@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watchEffect } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watchEffect } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ApiError, apiRequest } from '@/api/client'
 import { useLocaleStore } from '@/stores/locale'
@@ -10,6 +10,8 @@ const locale = useLocaleStore()
 const words = computed(() => registrationWords(locale.language))
 const { mode, refresh } = useRegistrationMode()
 const username = ref('')
+const usernameInput = ref<HTMLInputElement>()
+const nameUnavailable = ref(false)
 const email = ref('')
 const password = ref<HTMLInputElement>()
 const confirmation = ref<HTMLInputElement>()
@@ -32,6 +34,7 @@ async function submit() {
   if (busy.value || (result.value && result.value !== 'sent' && result.value !== 'invalid')) return
   const w = words.value
   error.value = ''
+  nameUnavailable.value = false
   busy.value = true
   const options = { method: 'POST', signal: controller.signal }
   try {
@@ -73,8 +76,9 @@ async function submit() {
     } else if (reason instanceof ApiError && reason.code === 'invalid_or_expired_token') {
       result.value = 'invalid'
       token = null
-    } else if (reason instanceof ApiError && reason.code === 'username_reserved') {
-      error.value = w.name
+    } else if (reason instanceof ApiError && ['username_reserved', 'username_unavailable'].includes(reason.code)) {
+      nameUnavailable.value = true
+      void nextTick(() => usernameInput.value?.focus())
     } else {
       error.value = reason instanceof ApiError && reason.status === 422 ? w.error : w.unavailable
     }
@@ -104,10 +108,16 @@ async function submit() {
         <p v-else-if="mode === 'closed'">{{ words.closed }}</p>
         <template v-else>
           <p>{{ mode === 'approval' ? words.review : words.open }}</p>
-          <label>{{ words.username }}<input v-model="username" required maxlength="128" autocomplete="username" autocapitalize="off"></label>
+          <label>{{ words.username }}
+            <input ref="usernameInput" v-model="username" required maxlength="128" autocomplete="username" autocapitalize="off"
+              :readonly="busy" :aria-invalid="nameUnavailable" :aria-describedby="nameUnavailable ? 'username-error' : undefined"
+              @input="nameUnavailable = false">
+          </label>
+          <p v-if="nameUnavailable" id="username-error" role="alert">{{ words.name }}</p>
           <label>{{ words.email }}<input v-model.trim="email" required type="email" maxlength="320" autocomplete="email"></label>
           <label>{{ words.password }}<input ref="password" type="password" required minlength="15" maxlength="1024" autocomplete="new-password"></label>
           <label>{{ words.repeat }}<input ref="confirmation" type="password" required minlength="15" maxlength="1024" autocomplete="new-password"></label>
+          <p class="registration-terms">{{ words.terms }}</p>
           <button type="submit" class="nf-button" :disabled="busy || !username.trim()">{{ mode === 'approval' ? words.apply : words.submit }}</button>
         </template>
         <p v-if="error" role="alert">{{ error }}</p>
@@ -124,4 +134,6 @@ h1{font-size:1.75rem;margin:.9rem 0}img{border-radius:1.1rem}
 form,label{display:grid;min-width:0;gap:.45rem;text-align:left}form{gap:.95rem;margin-bottom:1.1rem}
 input{box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--nf-color-border);padding:.8rem;border-radius:.65rem;background:var(--nf-color-surface);font-size:1rem;color:inherit}
 form button{min-height:2.9rem}p{margin:0;line-height:1.5;text-align:center}p[role=alert]{color:var(--nf-color-danger)}a{color:var(--nf-color-primary)}
+.registration-terms{font-size:.9rem;overflow-wrap:anywhere}
+#username-error{margin-top:-.5rem;text-align:left}
 </style>

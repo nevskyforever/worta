@@ -179,6 +179,7 @@ it('checks the chosen login and requires an authenticator code for an administra
     await vi.advanceTimersByTimeAsync(450)
     expect(api.available).toHaveBeenCalledWith('iv1.synthetic.secret', 'Taken')
     expect(name.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('#invitation-name-state').text()).toBe('Выберите другой логин')
     await name.setValue('Writer')
     await vi.advanceTimersByTimeAsync(450)
     expect(name.attributes('aria-invalid')).toBe('false')

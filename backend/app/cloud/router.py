@@ -199,6 +199,10 @@ def register(payload: RegistrationRequest, background: BackgroundTasks, request:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
             'code': 'username_reserved', 'message': 'This username is reserved.',
         })
+    if result.code == 'username_unavailable':
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            'code': 'username_unavailable', 'message': 'This username is unavailable.',
+        })
     if result.verification_token and result.email:
         link = _trusted_link(request, '/verify-email', result.verification_token, fragment=True)
         if link:

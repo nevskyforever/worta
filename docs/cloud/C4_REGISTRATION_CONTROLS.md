@@ -10,7 +10,9 @@ C4 adds a cloud-backend-only public registration foundation on PostgreSQL. It do
 
 `POST /api/v1/auth/register` accepts only username, email, and password. Its strict schema rejects role, status, verification, and policy marker fields. New public accounts are always `user` / `pending` / unverified, use C2's Argon2id 15–1024 Unicode-character password policy, and save the C2 normalized username/email forms. Email syntax uses the maintained `email-validator` library; identity comparison remains the existing `strip().casefold()` policy, without provider-specific Gmail transformations.
 
-For syntactically valid accepted or duplicate requests the response is the same: `202 {"code":"registration_request_accepted"}`. Duplicates create neither a second user nor another initial email. `closed` returns the public policy response `403 registration_closed` and creates no user.
+After password validation, a login containing a [reserved name](C6_RESERVED_USERNAMES.md) returns `409 username_reserved`. An existing normalized username returns `409 username_unavailable`. Both prompt the applicant to choose another login. When the username passes these checks, duplicate emails and collisions between a username and an email keep the same `202 {"code":"registration_request_accepted"}` response as a successful request. Duplicates create neither a second user nor another initial email. The `closed` policy takes precedence and returns `403 registration_closed`.
+
+The username response covers pending accounts as well as active ones. It reveals that a name is taken without disclosing account status. Because a new pending account occupies its username immediately, this feedback can indirectly reveal email availability despite the generic email response.
 
 ## Signup snapshot, verification, and activation
 

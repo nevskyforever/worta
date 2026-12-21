@@ -43,13 +43,14 @@ def _register(client, *, username: str, email: str) -> object:
     })
 
 
-def test_c6_seed_normalization_exact_matching_and_primary_key(migrated_database):
+def test_c6_seed_normalization_substring_matching_and_primary_key(migrated_database):
     repository = ReservedUsernameRepository()
     with Session(migrated_database) as session:
         assert set(session.scalars(select(ReservedUsername.username_normalized))) == INITIAL_RESERVED_USERNAMES
-        for username in ('admin', 'ADMIN', 'Admin', ' admin ', 'worta', 'WORTA', 'Worta', ' WORTA '):
+        for username in ('admin', 'ADMIN', 'Admin', ' admin ', 'worta', 'WORTA', 'Worta', ' WORTA ',
+                         'admin2', 'myadmin', 'administrator2', 'worta-user', 'wowwriter', 'my-Admin-2'):
             assert repository.is_reserved(session, username)
-        for username in ('admin2', 'myadmin', 'administrator2', 'worta-user', 'wowwriter'):
+        for username in ('admi', 'wort', 'my-writer'):
             assert not repository.is_reserved(session, username)
         session.add(ReservedUsername(username_normalized='admin'))
         with pytest.raises(IntegrityError):
@@ -57,7 +58,20 @@ def test_c6_seed_normalization_exact_matching_and_primary_key(migrated_database)
         session.rollback()
 
 
-@pytest.mark.parametrize('username', ('admin', 'ADMIN', ' Admin ', 'WORTA', 'WOW', 'NFProgress'))
+def test_custom_reservations_match_casefolded_literal_substrings(migrated_database):
+    repository = ReservedUsernameRepository()
+    with Session(migrated_database) as session:
+        repository.add(session, ' Straße_% ')
+        session.flush()
+        assert repository.is_reserved(session, 'my-STRASSE_%-book')
+        assert not repository.is_reserved(session, 'my-STRASSEz%-book')
+        assert not repository.is_reserved(session, 'my-STRASSE_123-book')
+        assert repository.remove(session, 'strasse_%')
+        assert not repository.is_reserved(session, 'my-STRASSE_%-book')
+
+
+@pytest.mark.parametrize('username', ('admin', 'ADMIN', ' Admin ', 'WORTA', 'WOW', 'NFProgress',
+                                      'admin2', 'myAdmin', 'my-WorTa-2026'))
 def test_open_registration_rejects_reserved_username_without_side_effects(cloud_client, username):
     client, engine = cloud_client
     _set_policy(engine, mode='open')
@@ -88,6 +102,7 @@ def test_reserved_registration_preserves_closed_approval_open_and_capacity_contr
 
     _set_policy(engine, mode='approval')
     assert _register(client, username='admin', email='reserved-approval@example.com').status_code == 409
+    assert _register(client, username='myAdmin2', email='reserved-approval@example.com').status_code == 409
     assert _register(client, username='WriterAlice', email='writer@example.com').status_code == 202
     with Session(engine) as session:
         writer = session.scalar(select(User).where(User.username_normalized == 'writeralice'))
