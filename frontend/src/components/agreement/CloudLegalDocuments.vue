@@ -10,6 +10,7 @@ defineProps<{
   disabled?: boolean
   collapsed?: boolean
   publicLinks?: boolean
+  agreementLabel?: string
 }>()
 const anchors = {
   privacy_policy: 'privacy', user_agreement: 'agreement',
@@ -37,7 +38,7 @@ function confirm(id: string, event: Event) {
       <label v-if="document.mandatory && !readonly" class="legal-document__confirmation">
         <input type="checkbox" :checked="confirmed[document.document_id] === true" :disabled="disabled"
           @change="confirm(document.document_id, $event)" />
-        {{ words[document.document_type] }}
+        {{ document.document_type === 'user_agreement' && agreementLabel ? agreementLabel : words[document.document_type] }}
       </label>
     </article>
   </div>

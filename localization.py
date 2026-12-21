@@ -8378,12 +8378,12 @@ _ADMIN_CONSOLE_STRINGS = {
     'При регистрации, в том числе по приглашению, логин не может содержать ни одно из этих имён. Регистр букв не важен.': ('Usernames cannot contain any of these names, even when signing up by invitation. The check is case-insensitive.', 'El nombre de usuario no puede contener ninguno de estos nombres, ni siquiera al registrarse por invitación. No se distingue entre mayúsculas y minúsculas.', 'Auch bei der Registrierung per Einladung darf der Benutzername keinen dieser Namen enthalten. Groß- und Kleinschreibung spielt keine Rolle.', 'Même sur invitation, l’identifiant ne peut contenir aucun de ces noms. Les majuscules et les minuscules sont traitées de la même façon.', 'Mesmo no cadastro por convite, o nome de usuário não pode conter nenhum destes nomes. A verificação não diferencia maiúsculas de minúsculas.'),
     'Этот логин или адрес уже используется.': ('This username or email is already in use.', 'El nombre de usuario o correo ya está en uso.', 'Benutzername oder E-Mail bereits vergeben.', 'Ce nom ou cet e-mail est déjà utilisé.', 'Este nome ou e-mail já está em uso.'),
     'Выберите другой логин': ('Choose another username', 'Elige otro nombre de usuario', 'Wähle einen anderen Benutzernamen', 'Choisissez un autre identifiant', 'Escolha outro nome de usuário'),
-    'регистрируясь, вы соглашаетесь с Политикой обработки персональных и принимаете Пользовательское соглашение': (
-        'By signing up, you agree to the Personal Data Processing Policy and accept the User Agreement.',
-        'Al registrarte, das tu conformidad a la Política de tratamiento de datos personales y aceptas el Acuerdo de usuario.',
-        'Mit der Registrierung stimmst du der Richtlinie zur Verarbeitung personenbezogener Daten zu und akzeptierst die Nutzungsvereinbarung.',
-        'En vous inscrivant, vous approuvez la Politique de traitement des données personnelles et acceptez le Contrat d’utilisation.',
-        'Ao se cadastrar, você concorda com a Política de Tratamento de Dados Pessoais e aceita o Contrato do Usuário.',
+    'Принимаю Пользовательское соглашение и соглашаюсь с Политикой обработки персональных данных.': (
+        'I accept the User Agreement and agree to the Personal Data Processing Policy.',
+        'Acepto el Acuerdo de usuario y la Política de tratamiento de datos personales.',
+        'Ich akzeptiere die Nutzungsvereinbarung und stimme der Richtlinie zur Verarbeitung personenbezogener Daten zu.',
+        'J’accepte le Contrat d’utilisation et la Politique de traitement des données personnelles.',
+        'Aceito o Contrato do Usuário e concordo com a Política de Tratamento de Dados Pessoais.',
     ),
     'за период': ('in period', 'en el período', 'im Zeitraum', 'sur la période', 'no período'),
     'из': ('of', 'de', 'von', 'sur', 'de'),

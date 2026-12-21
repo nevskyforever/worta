@@ -30,7 +30,7 @@ const consent = { ...terms, document_id: 'wotra.personal_data_consent', document
 const docs = (documents = [terms]) => json({ documents,
   missing_required_document_ids: documents.filter(item => item.mandatory).map(item => item.document_id) })
 const confirmationForTerms = { document_id: terms.document_id, language: 'ru', revision: '1', content_checksum: terms.content_checksum }
-const registrationNotice = 'регистрируясь, вы соглашаетесь с Политикой обработки персональных и принимаете Пользовательское соглашение'
+const registrationNotice = 'Принимаю Пользовательское соглашение и соглашаюсь с Политикой обработки персональных данных.'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -87,7 +87,7 @@ it.each(['open', 'approval'] as const)('handles the complete %s registration and
   expect(wrapper.find('a[href="/legal/index.html"]').exists()).toBe(false)
   expect(wrapper.get('a[href="/legal/index.html#beta"]').text()).toBe(terms.title)
   expect(wrapper.get('button').text()).toBe(mode === 'open' ? 'Зарегистрироваться' : 'Подать заявку')
-  expect(wrapper.get('button[type=submit]').element.previousElementSibling?.textContent).toBe(registrationNotice)
+  expect(wrapper.find('.registration-terms').exists()).toBe(false)
   await fill()
   await accept()
   const confirmation = wrapper.findAll('input[type=password]')[1]!
@@ -124,6 +124,8 @@ it('links to each public document after the password fields in a separate tab', 
     expect(passwordFields[1]!.element.compareDocumentPosition(link.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   }
   expect(wrapper.findAll('input[type=checkbox]')).toHaveLength(1)
+  expect(wrapper.get('input[type=checkbox]').element.closest('label')?.textContent?.trim()).toBe(registrationNotice)
+  expect(wrapper.text().split(registrationNotice)).toHaveLength(2)
 })
 
 it('shows the policy for reading and requires independent confirmations before sending any credentials', async () => {

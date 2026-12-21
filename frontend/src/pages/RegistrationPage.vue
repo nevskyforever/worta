@@ -170,10 +170,9 @@ async function submit() {
             <button type="button" class="nf-button" @click="retry++">{{ words.retry }}</button>
           </template>
           <p v-else-if="!documents.length" role="status">…</p>
-          <CloudLegalDocuments v-else v-model="confirmed" :documents="documents" :disabled="busy" public-links />
+          <CloudLegalDocuments v-else v-model="confirmed" :documents="documents" :disabled="busy" public-links :agreement-label="words.terms" />
           <RegistrationCaptcha v-if="documents.length && !busy" :key="locale.language"
             :language="locale.language" @proof="captcha = $event" />
-          <p class="registration-terms">{{ words.terms }}</p>
           <button type="submit" class="nf-button" :disabled="busy || !username.trim() || !allConfirmed || !captcha">{{ mode === 'approval' ? words.apply : words.submit }}</button>
         </template>
         <p v-if="error" role="alert">{{ error }}</p>
@@ -190,6 +189,5 @@ h1{font-size:1.75rem;margin:.9rem 0}img{border-radius:1.1rem}
 form,label{display:grid;min-width:0;gap:.45rem;text-align:left}form{gap:.95rem;margin:1.1rem 0}
 input{box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--nf-color-border);padding:.8rem;border-radius:.65rem;background:var(--nf-color-surface);font-size:1rem;color:inherit}
 form button{min-height:2.9rem}p{margin:0;line-height:1.5;text-align:center}p[role=alert]{color:var(--nf-color-danger)}a{color:var(--nf-color-primary)}
-.registration-terms{font-size:.9rem;overflow-wrap:anywhere}
 #username-error{margin-top:-.5rem;text-align:left}
 </style>
