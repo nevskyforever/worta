@@ -47,8 +47,7 @@ const registrationUrl = computed(() => webOrigin.value + '/register')
 const remember = ref(true)
 const trustDevice = ref(false)
 const running = computed(() => cloud.syncingAll || cloud.status === 'syncing')
-// Show one outcome for the exchange. Resource names and reasons belong in
-// the diagnostic journal, including while a retry is already in progress.
+// Show one outcome for the exchange, without project names or technical details.
 const pendingSync = computed(() => cloud.authenticated && cloud.hasProvisionedKey
   && !['key_locked', 'provisioning', 'logged_out'].includes(cloud.status)
   && (cloud.incompleteSync || cloud.blockedEvents.length > 0
@@ -249,7 +248,7 @@ onBeforeUnmount(() => {
       <CloudSyncProgress v-if="running" />
       <strong v-else-if="cloud.status === 'legal_required'">{{ legalCopy.review }}</strong>
       <strong v-else-if="pendingSync" class="cloud-sync-card__warning">
-        {{ t('Часть изменений ещё не синхронизирована.') }}
+        {{ t(cloud.projectBindingWarning ?? 'Часть изменений ещё не синхронизирована.') }}
       </strong>
       <strong v-else-if="cloud.preferenceState === 'error'" class="cloud-sync-card__warning">
         {{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}

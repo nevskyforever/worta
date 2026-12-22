@@ -1906,7 +1906,37 @@ fn progress_result_with_feedback(
 fn run_all_sync_filtered(project_filter: Option<&str>) -> Result<SyncBatchResult, String> {
     let connection = open()?.0;
     let mut targets = Vec::new();
-    let mut statement = connection.prepare("SELECT d.project_id,d.stage_id FROM documents d JOIN document_bindings b ON b.document_id=d.id JOIN projects p ON p.id=d.project_id LEFT JOIN stages s ON s.id=d.stage_id WHERE NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings cb WHERE cb.project_id=d.project_id) AND (?1 IS NULL OR d.project_id=?1) AND ((d.stage_id IS NULL AND json_extract(p.payload_json,'$.status')='активен' AND json_extract(p.payload_json,'$.work_method')='sync') OR (d.stage_id IS NOT NULL AND json_extract(s.payload_json,'$.status')='активен' AND json_extract(s.payload_json,'$.work_method')='sync')) UNION SELECT b.project_id,b.stage_id FROM project_bindings b JOIN projects p ON p.id=b.project_id LEFT JOIN stages s ON s.id=b.stage_id WHERE (b.id LIKE 'external-progress:%' OR (b.binding_type IN ('word','scrivener') AND b.external_path IS NOT NULL AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings cb WHERE cb.project_id=b.project_id))) AND (?1 IS NULL OR b.project_id=?1) AND ((b.stage_id IS NULL AND json_extract(p.payload_json,'$.status')='активен' AND json_extract(p.payload_json,'$.work_method')='sync') OR (b.stage_id IS NOT NULL AND json_extract(s.payload_json,'$.status')='активен' AND json_extract(s.payload_json,'$.work_method')='sync')) ORDER BY 1,2").map_err(|error| error.to_string())?;
+    // A project may retain its old file binding after the first stage is
+    // added. Like get_project_syncs, only poll the stages in that case.
+    let mut statement = connection
+        .prepare(
+            "WITH sources(project_id, stage_id) AS (
+                SELECT d.project_id, d.stage_id
+                FROM documents d JOIN document_bindings b ON b.document_id = d.id
+                WHERE (?1 IS NULL OR d.project_id = ?1)
+                  AND NOT EXISTS (SELECT 1 FROM cloud_sync_project_bindings cb WHERE cb.project_id = d.project_id)
+                UNION
+                SELECT b.project_id, b.stage_id FROM project_bindings b
+                WHERE (?1 IS NULL OR b.project_id = ?1)
+                  AND (b.id LIKE 'external-progress:%' OR (
+                    b.binding_type IN ('word', 'scrivener') AND b.external_path IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM cloud_sync_project_bindings cb WHERE cb.project_id = b.project_id)
+                  ))
+             )
+             SELECT src.project_id, src.stage_id FROM sources src
+             JOIN projects p ON p.id = src.project_id
+             LEFT JOIN stages s ON s.id = src.stage_id AND s.project_id = src.project_id
+             WHERE (src.stage_id IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM stages child WHERE child.project_id = p.id)
+                    AND COALESCE(json_array_length(p.payload_json, '$.stages'), 0) = 0
+                    AND json_extract(p.payload_json, '$.status') IN ('активен', 'active')
+                    AND json_extract(p.payload_json, '$.work_method') = 'sync')
+                OR (src.stage_id IS NOT NULL
+                    AND json_extract(s.payload_json, '$.status') IN ('активен', 'active')
+                    AND json_extract(s.payload_json, '$.work_method') = 'sync')
+             ORDER BY 1, 2",
+        )
+        .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([project_filter], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
@@ -3549,6 +3579,53 @@ mod tests {
         });
         fs::remove_dir_all(root).unwrap();
         result.unwrap();
+    }
+
+    #[test]
+    fn batch_sync_ignores_retained_parent_binding_and_tracks_only_the_stage() {
+        let root = tempfile::tempdir().unwrap();
+        crate::with_test_sqlite_root(root.path(), || -> Result<(), String> {
+            let source = root.path().join("Book.scriv");
+            let item = source.join("Files/Data/CHAPTER");
+            fs::create_dir_all(&item).unwrap();
+            fs::write(source.join("Book.scrivx"),
+                r#"<ScrivenerProject><Binder><BinderItem UUID="CHAPTER"><Title>Chapter</Title></BinderItem></Binder></ScrivenerProject>"#,
+            ).unwrap();
+            fs::write(item.join("content.rtf"), br"{\rtf1 Hello world}").unwrap();
+            let (db, _) = open()?;
+            crate::initialize_fresh_desktop_database(&db, root.path())?;
+            let stage = serde_json::json!({"id":"s","name":"Chapter","status":"активен","unit":"symbols","goal":100,"total":0,"work_method":"sync"});
+            let project = serde_json::json!({"id":"p","name":"Book","status":"активен","unit":"symbols","goal":100,"total":0,"work_method":"sync","stages":[stage]});
+            db.execute("INSERT INTO projects(id,name,goal,infinite,unit,status,payload_json) VALUES('p','Book',100,0,'symbols','активен',?1)", [project.to_string()]).unwrap();
+            db.execute("INSERT INTO stages(id,project_id,name,goal,infinite,unit,status,payload_json) VALUES('s','p','Chapter',100,0,'symbols','активен',?1)", [stage.to_string()]).unwrap();
+            db.execute_batch("INSERT INTO project_order VALUES('p',0);
+                INSERT INTO stage_order(stage_id,project_id,position) VALUES('s','p',0);
+                INSERT INTO project_bindings(id,project_id,binding_type,external_path,source_id,payload_json)
+                VALUES('old','p','scrivener','missing.scriv','OLD','{}');").unwrap();
+            configure_sync(SyncConfigureCommand {
+                project_id: "p".into(),
+                stage_id: Some("s".into()),
+                sync_type: "scrivener".into(),
+                path: source.to_string_lossy().into_owned(),
+                item_id: Some("CHAPTER".into()),
+            })?;
+
+            let batch = run_all_sync()?;
+            assert_eq!((batch.checked, batch.changed, batch.failed), (1, 1, 0));
+            assert_eq!(batch.items[0].stage_id.as_deref(), Some("s"));
+            assert_eq!(batch.items[0].symbols, Some(11));
+            // Cloud snapshots may use English status and store stages only in the stage table.
+            db.execute_batch("UPDATE stages SET payload_json=json_set(payload_json,'$.status','active');
+                UPDATE projects SET payload_json=json_set(payload_json,'$.stages',json('[]'));").unwrap();
+            let repeat = run_project_syncs("p".into())?;
+            assert_eq!((repeat.checked, repeat.changed, repeat.failed), (1, 0, 0));
+            assert_eq!(repeat.items[0].stage_id.as_deref(), Some("s"));
+            assert_eq!(db.query_row("SELECT count(*) FROM project_bindings WHERE id='old' AND content_hash IS NULL", [], |r|r.get::<_,i64>(0)).unwrap(), 1);
+            fs::remove_file(item.join("content.rtf")).unwrap();
+            let missing = run_all_sync()?;
+            assert_eq!((missing.checked, missing.changed, missing.failed), (1, 0, 1));
+            Ok(())
+        }).unwrap();
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cloudProjectsApi, type CloudProjectBootstrapDescriptor } from '@/api/cloudProjects'
 import { NormalUserAuthRuntime, StaleAuthContextError } from '@/auth/userAuth'
+import { safeError } from '@/diagnostics/events'
 import type {
   CloudProjectBootstrapRecord,
   CloudProjectBootstrapRepository,
@@ -127,7 +128,11 @@ describe('safe cloud project bootstrap coordinator', () => {
     const reconciled = await coordinator.reconcile(IDENTITY)
     expect(reconciled).toMatchObject({ readyForCycle: false, readyForNormalCycle: false })
     expect(reconciled.reasons).toContain(`missing_local_binding:${PROJECT}`)
-    await expect(coordinator.runReadyCycle(IDENTITY)).rejects.toBeInstanceOf(CloudProjectBootstrapBlockedError)
+    const cycle = coordinator.runReadyCycle(IDENTITY)
+    await expect(cycle).rejects.toBeInstanceOf(CloudProjectBootstrapBlockedError)
+    expect(await cycle.catch(safeError)).toEqual({
+      error_class: 'CloudProjectBootstrapBlockedError', error_code: 'missing_local_binding',
+    })
     expect(work.runOnce).not.toHaveBeenCalled()
   })
 

@@ -485,6 +485,20 @@ describe('ProjectsPage streak summaries', () => {
     expect(stack.findAll('article')).toHaveLength(1)
     expect(stack.get('.notification--warning').text()).toContain('Не удалось синхронизировать источников: 1')
     expect(stack.text()).not.toContain('Обмен изменениями завершён')
+    await stack.get('button').trigger('click')
+    vi.mocked(integrationsApi.runAllSync).mockResolvedValueOnce({ checked: 3, changed: 0, failed: 1, items: [] })
+    sync.mockImplementationOnce(async () => {
+      cloud.status = 'blocked'
+      cloud.incompleteSync = true
+      cloud.projects = [{ projectId: 'private-id', name: 'PRIVATE_NAME', origin: 'local', status: 'blocked',
+        connectionAvailable: false, mode: null, reasonCode: 'missing_local_binding', reason: 'technical-code' }]
+    })
+    await button.trigger('click')
+    await flushPromises()
+    expect(stack.findAll('article')).toHaveLength(1)
+    expect(stack.get('.notification--warning').text()).toContain('Не удалось синхронизировать источников: 1.')
+    expect(stack.text()).toContain('связь с облачной версией не подтверждена')
+    expect(stack.text()).not.toMatch(/private-id|PRIVATE_NAME|technical-code|Обмен изменениями завершён/)
     sync.mockClear()
     cloud.status = 'key_locked'
     await button.trigger('click')

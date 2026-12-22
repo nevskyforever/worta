@@ -325,9 +325,10 @@ async function synchronizeAll(projectId?: string): Promise<void> {
     }
     if (includeCloud) {
       const connected = () => cloudConnected.value && account === cloud.username
+      const sourceWarning = kind === 'success' ? '' : `${message} `
       if (connected() && cloud.status === 'key_locked') {
         if (kind === 'success') kind = 'warning'
-        message = t('Введите пароль шифрования')
+        message = sourceWarning + t('Введите пароль шифрования')
         if (!disposed) await router.push({ name: 'settings' })
       } else {
         notice.syncPhase = 'cloud'
@@ -340,7 +341,8 @@ async function synchronizeAll(projectId?: string): Promise<void> {
         } else {
           const pending = cloud.status === 'remaining_work' || cloud.status === 'blocked'
           if (kind !== 'error') kind = pending ? 'warning' : 'error'
-          message = t('Часть изменений ещё не синхронизирована.')
+          const warning = connected() ? cloud.projectBindingWarning : null
+          message = sourceWarning + t(warning ?? 'Часть изменений ещё не синхронизирована.')
         }
       }
     }

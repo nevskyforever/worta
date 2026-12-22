@@ -159,7 +159,11 @@ export class CloudProjectBootstrapCoordinator {
 
   async runReadyCycle(identity: BootstrapIdentity): Promise<NoteSyncProductionResult> {
     const registry = await this.reconcile(identity)
-    if (!registry.readyForNormalCycle) throw new CloudProjectBootstrapBlockedError(registry.reasons[0] ?? 'cloud_projects_not_connected')
+    if (!registry.readyForNormalCycle) {
+      // Keep project IDs in the registry. Only the reason code belongs in diagnostics.
+      const code = registry.reasons[0]?.split(':', 1)[0] ?? 'cloud_projects_not_connected'
+      throw new CloudProjectBootstrapBlockedError(code)
+    }
     return this.workers.runOnce(identity.localAccountId, identity.deviceId)
   }
 

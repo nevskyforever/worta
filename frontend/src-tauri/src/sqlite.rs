@@ -725,7 +725,11 @@ pub fn open_database(path: &Path) -> Result<Connection, StorageError> {
     apply_migrations(&connection)?;
     configure_application_metadata(&connection, APPLICATION_VERSION, new_database)?;
     connection.execute_batch(DOMAIN_EVENTS_SCHEMA)?;
-    validate_database(&connection)?;
+    // Validate each table and its ordering against the same committed data,
+    // even if another connection appends progress while this one opens.
+    let snapshot = connection.unchecked_transaction()?;
+    validate_database(&snapshot)?;
+    snapshot.commit()?;
     Ok(connection)
 }
 
@@ -762,9 +766,40 @@ fn configure_application_metadata(
             "invalid nfprogress application version: {application_version}"
         )));
     }
-    let transaction = connection.unchecked_transaction()?;
+    // File polling opens the same database as foreground and cloud commands.
+    // Keep an ordinary reopen read-only, even while another writer is active.
+    let snapshot = connection.unchecked_transaction()?;
+    let (keys, triggers) = application_metadata_repairs(&snapshot, application_version)?;
+    snapshot.commit()?;
+    if keys.is_empty() && triggers.is_empty() {
+        return Ok(());
+    }
+
+    // Upgrading a read lock can fail immediately despite busy_timeout. Take
+    // the writer lock first and recheck in case another opener repaired it.
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let (keys, triggers) = application_metadata_repairs(&transaction, application_version)?;
+    for key in keys {
+        let initial = new_database.then_some(application_version);
+        transaction.execute(
+            "INSERT INTO application_metadata(key,value,updated_at) VALUES(?1,?2,datetime('now'))",
+            rusqlite::params![key, initial],
+        )?;
+    }
+    for sql in triggers {
+        transaction.execute_batch(&sql)?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+fn application_metadata_repairs(
+    connection: &Connection,
+    application_version: &str,
+) -> Result<(Vec<&'static str>, Vec<String>), StorageError> {
+    let mut keys = Vec::new();
     for key in VERSION_KEYS {
-        let saved = transaction
+        let saved = connection
             .query_row(
                 "SELECT value FROM application_metadata WHERE key=?1",
                 [key],
@@ -779,13 +814,17 @@ fn configure_application_metadata(
             }
         }
         if saved.is_none() {
-            let initial = new_database.then_some(application_version);
-            transaction.execute(
-                "INSERT INTO application_metadata(key,value,updated_at) VALUES(?1,?2,datetime('now'))",
-                rusqlite::params![key, initial],
-            )?;
+            keys.push(key);
         }
     }
+    let installed: HashMap<String, String> = connection
+        .prepare(
+            "SELECT name,sql FROM sqlite_master
+             WHERE type='trigger' AND name GLOB 'nfprogress_app_version_*'",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut triggers = Vec::new();
     let quoted_version = application_version.replace('\'', "''");
     for table in USER_DATA_TABLES {
         for operation in ["INSERT", "UPDATE", "DELETE"] {
@@ -793,16 +832,17 @@ fn configure_application_metadata(
                 "nfprogress_app_version_{table}_{}",
                 operation.to_ascii_lowercase()
             );
-            transaction.execute_batch(&format!(
-                "DROP TRIGGER IF EXISTS {trigger};\
-                 CREATE TRIGGER {trigger} AFTER {operation} ON {table} BEGIN \
+            let definition = format!(
+                "CREATE TRIGGER {trigger} AFTER {operation} ON {table} BEGIN \
                  UPDATE application_metadata SET value='{quoted_version}',updated_at=datetime('now') \
-                 WHERE key='data_last_written_by_version'; END;"
-            ))?;
+                 WHERE key='data_last_written_by_version'; END"
+            );
+            if installed.get(&trigger) != Some(&definition) {
+                triggers.push(format!("DROP TRIGGER IF EXISTS {trigger};{definition};"));
+            }
         }
     }
-    transaction.commit()?;
-    Ok(())
+    Ok((keys, triggers))
 }
 
 const DOMAIN_EVENTS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS domain_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, project_id TEXT NOT NULL, stage_id TEXT, progress_id TEXT, effective_date TEXT, delta_symbols REAL, context_json TEXT NOT NULL, created_at TEXT NOT NULL, processed_at TEXT, consumer TEXT NOT NULL DEFAULT 'game', version INTEGER NOT NULL DEFAULT 1); CREATE INDEX IF NOT EXISTS idx_domain_events_pending ON domain_events(consumer, processed_at, created_at);";
@@ -1742,6 +1782,66 @@ mod tests {
             0
         );
         validate_database(&connection).unwrap();
+    }
+
+    #[test]
+    fn application_metadata_reopen_does_not_compete_with_an_active_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("concurrent.db");
+        let mut writer = open_database(&path).unwrap();
+        let transaction = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        transaction
+            .execute(
+                "INSERT INTO settings(key,value_json) VALUES('pending','true')",
+                [],
+            )
+            .unwrap();
+        let reader = open_database(&path).unwrap();
+        let visible = || {
+            reader
+                .query_row(
+                    "SELECT count(*) FROM settings WHERE key='pending'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(visible(), 0);
+        transaction.commit().unwrap();
+        assert_eq!(visible(), 1);
+    }
+
+    #[test]
+    fn application_metadata_repairs_missing_and_incorrect_triggers() {
+        let db = Connection::open_in_memory().unwrap();
+        apply_migrations(&db).unwrap();
+        configure_application_metadata(&db, "1.2.3", true).unwrap();
+        db.execute_batch(
+            "DROP TRIGGER nfprogress_app_version_settings_insert;
+             DROP TRIGGER nfprogress_app_version_settings_update;
+             CREATE TRIGGER nfprogress_app_version_settings_update AFTER UPDATE ON settings BEGIN
+               SELECT '1.2.3'; END;
+             DELETE FROM application_metadata WHERE key='data_last_written_by_version';",
+        )
+        .unwrap();
+        configure_application_metadata(&db, "1.2.3", false).unwrap();
+        for sql in [
+            "INSERT INTO settings(key,value_json) VALUES('test','false')",
+            "UPDATE settings SET value_json='true' WHERE key='test'",
+        ] {
+            db.execute("UPDATE application_metadata SET value=NULL WHERE key='data_last_written_by_version'", []).unwrap();
+            db.execute(sql, []).unwrap();
+            let version: String = db
+                .query_row(
+                    "SELECT value FROM application_metadata WHERE key='data_last_written_by_version'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(version, "1.2.3");
+        }
     }
 
     #[test]

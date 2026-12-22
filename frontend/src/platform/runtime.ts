@@ -1,5 +1,6 @@
 import { diagnostics } from '@/diagnostics/service'
 import { safeError } from '@/diagnostics/events'
+import { announceDataChange } from '@/services/dataChanges'
 import { Capacitor } from '@capacitor/core'
 
 interface DesktopRuntimeInfo {
@@ -88,7 +89,16 @@ async function initializeTauriRuntime(): Promise<void> {
   // Share the post-commit path with manual refresh, including game rewards.
   const { integrationsApi } = await import('@/api/integrations')
   window.setInterval(() => {
-    void integrationsApi.runAllSync().catch(error => { diagnostics.record('documents', 'documents_sync', 'failed', undefined, safeError(error), 'error') })
+    void integrationsApi.runAllSync().then(result => {
+      if (result.changed) announceDataChange('projects')
+      if (result.failed || result.changed) {
+        diagnostics.record('documents', 'documents_sync', 'sync_result', undefined, {
+          count: result.checked, applied: result.changed, pending: result.failed,
+        }, result.failed ? 'warning' : 'info')
+      }
+    }).catch(error => {
+      diagnostics.record('documents', 'documents_sync', 'failed', undefined, safeError(error), 'error')
+    })
   }, 60_000)
 }
 

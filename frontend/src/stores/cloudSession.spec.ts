@@ -1658,6 +1658,7 @@ describe('desktop cloud session owner', () => {
     await store.login('normal-user', 'account-password')
     await store.unlock('e2ee-password')
     expect(store.projects[0]).toMatchObject({ origin: 'remote', status: 'import_available' })
+    expect(store.projectBindingWarning).toBeNull()
 
     localProjects = [{ id: PROJECT, name: 'Импортированный роман' }]
     const changes: string[] = []
@@ -1679,7 +1680,11 @@ describe('desktop cloud session owner', () => {
     await collision.unlock('e2ee-password')
     expect(collision.projects[0]).toMatchObject({ status: 'blocked', connectionAvailable: false })
     expect(collision.projects[0]!.reason).toContain('связь с облачной версией')
+    expect(collision.projectBindingWarning).toBe(collision.projects[0]!.reason)
     expect(collisionInstance.importRemoteProject).not.toHaveBeenCalled()
+    vi.mocked(collisionInstance.reconcileProjects).mockResolvedValueOnce(importedRegistry)
+    await collision.refreshProjects()
+    expect(collision.projectBindingWarning).toBeNull()
   })
 
   it('lets authenticated metadata import proceed without an invented local name', async () => {

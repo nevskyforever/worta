@@ -189,6 +189,8 @@ function safeErrorMessage(error: unknown): string {
 function safeBootstrapReason(code: string): string { return presentStatus('error', code).description }
 function safeRegistryReason(code: string): string { return presentStatus('error', code).description }
 
+const unverifiedProjectMessage = 'На устройстве есть похожий проект, но связь с облачной версией не подтверждена. Импорт и объединение пока недоступны.'
+
 function isAuthenticationFailure(error: unknown): boolean {
   return (error instanceof ApiError && error.status === 401) || error instanceof StaleAuthContextError
 }
@@ -255,6 +257,11 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const coverAuthority=ref<Record<string,CoverAuthorityStatus>>({})
   const metadataAuthority = ref<Record<string, MetadataAuthorityView>>({})
   const canRunCycle = ref(false)
+  // A missing binding by itself is normal when importing on a second device.
+  const projectBindingWarning = computed(() => status.value === 'blocked' && !canRunCycle.value
+    && projects.value.some(project => project.origin === 'local' && project.mode === null
+      && project.status === 'blocked' && project.reasonCode === 'missing_local_binding')
+    ? unverifiedProjectMessage : null)
   const projectBootstrapEnabled = canEnableCloudProjectSync()
   const authenticated = computed(() => username.value !== null)
 
@@ -926,7 +933,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         next.push({
           projectId: project.id, name: project.name, origin: 'local', status: 'blocked',
           connectionAvailable: false, mode: null,
-          reason: 'На устройстве есть похожий проект, но связь с облачной версией не подтверждена. Импорт и объединение пока недоступны.',
+          reasonCode: registry.reasons.includes(`missing_local_binding:${project.id}`) ? 'missing_local_binding' : undefined,
+          reason: unverifiedProjectMessage,
         })
         continue
       }
@@ -1799,7 +1807,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   return {
     supported, status, username, canAdminister, hasProvisionedKey, errorMessage, errorCode, blockedEvents, blockedEventCodes,
     legalDocuments, legalStale, refreshLegalDocuments, acceptLegalDocuments,
-    hasRemainingWork, lastCycleAt, busy, authenticated, projects, canRunCycle,
+    hasRemainingWork, lastCycleAt, busy, authenticated, projects, canRunCycle, projectBindingWarning,
     catalogAuthority,inspectCatalog,beginCatalog,decideCatalog,
     coverAuthority,inspectCover,beginCover,coverPreview,syncSavedCover,
     metadataTransportMode, metadataAuthority, structuralAuthority, inspectStructure, beginStructure, decideStructure,

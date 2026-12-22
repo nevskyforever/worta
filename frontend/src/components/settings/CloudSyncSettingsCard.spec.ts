@@ -194,6 +194,31 @@ describe('CloudSyncSettingsCard', () => {
     wrapper.unmount()
   })
 
+  it('explains an unbound local copy before opening project settings without exposing project data', async () => {
+    const pinia = createPinia(); setActivePinia(pinia)
+    const instance = runtime()
+    ;(instance.unlock as ReturnType<typeof vi.fn>).mockResolvedValue({ identity: {}, registry: {
+      ...REGISTRY, readyForCycle: false, readyForNormalCycle: false,
+      reasons: [`missing_local_binding:${PROJECT}`],
+      remote: [{ project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active' }],
+    } })
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'PRIVATE_NAME' }])
+    const cloud = useCloudSessionStore(); cloud.initialize()
+    await cloud.login('user', 'test')
+    await cloud.unlock('key')
+    const wrapper = mount(CloudSyncSettingsCard, {
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+    })
+    const status = wrapper.get('[role="status"]').text()
+    expect(status).toContain('связь с облачной версией не подтверждена')
+    expect(status).not.toContain('Часть изменений')
+    expect(status).not.toMatch(/PRIVATE_NAME|missing_local_binding/)
+    expect(status).not.toContain(PROJECT)
+    expect(instance.importRemoteProject).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('summarizes incomplete work once and keeps details out of the active exchange', async () => {
     const pinia = createPinia(); setActivePinia(pinia)
     configureCloudSessionRuntimeFactoryForTests(runtime)
