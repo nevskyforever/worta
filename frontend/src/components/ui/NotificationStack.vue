@@ -88,6 +88,13 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
   --sync-bottom: calc(4rem + env(safe-area-inset-bottom) + var(--nf-space-4));
 }
 
+:global(body:has(.quick-note-button) .notification-stack) {
+  --sync-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+}
+:global(body:has(.app-shell--bottom .quick-note-button) .notification-stack) {
+  --sync-bottom: calc(9.5rem + env(safe-area-inset-bottom));
+}
+
 /* Keep the specialization action on the right accessible after saving. */
 @media (min-width: 960px) {
   :global(body:has(.active-ability) .notification-stack) {

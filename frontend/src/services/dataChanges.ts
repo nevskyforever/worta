@@ -1,4 +1,4 @@
-export type DataChangeScope = 'projects' | 'game' | 'game-sync'
+export type DataChangeScope = 'projects' | 'game' | 'game-sync' | 'quick-notes'
 
 const EVENT_NAME = 'nfprogress:data-changed'
 

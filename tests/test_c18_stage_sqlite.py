@@ -68,8 +68,8 @@ def test_populated_28_integration_upgrade_retains_structural_frames_and_cipherte
     tables = ['cloud_sync_structural_events', 'cloud_sync_event_objects', 'projects', 'project_order']
     before = {table: db.execute(f'SELECT * FROM {table}').fetchall() for table in tables}
     db.commit()
-    assert apply_migrations(db) == CURRENT_SCHEMA_VERSION == 38
+    assert apply_migrations(db) == CURRENT_SCHEMA_VERSION == 39
     assert {table: db.execute(f'SELECT * FROM {table}').fetchall() for table in tables} == before
-    assert apply_migrations(db) == 38
+    assert apply_migrations(db) == CURRENT_SCHEMA_VERSION
     assert db.execute('SELECT count(*) FROM cloud_sync_structural_migrations').fetchone()[0] == 0
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []

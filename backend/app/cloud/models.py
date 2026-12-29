@@ -345,6 +345,23 @@ class EncryptedObject(Base):
     stored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=UTC_NOW)
 
 
+class QuickNoteInbox(Base):
+    """Unassigned notes are an encrypted account snapshot outside project history."""
+
+    __tablename__ = 'quick_notes'
+    __table_args__ = (
+        CheckConstraint('revision > 0 AND octet_length(nonce) = 24 '
+                        'AND octet_length(ciphertext) BETWEEN 4112 AND 524304 '
+                        'AND mod(octet_length(ciphertext) - 16, 4096) = 0',
+                        name='ck_quick_notes_envelope'),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
 class WorkPosition(Base):
     """Optional encrypted cursor or map viewport for a particular material event."""
 

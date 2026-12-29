@@ -4,6 +4,9 @@ import { Diagnostics } from '@/diagnostics/service'
 import { writingDate } from './writingDay'
 import { calendarAvailable, nextAutoFreeze } from './autoFreezeWriter'
 import { readPreferences, writePreferences } from '@/cloud/sharedPreferences'
+import { addQuickNote, readQuickNotes, removeQuickNote } from '@/cloud/quickNotes'
+import type { NotesScope, QuickNote } from '@/types/notes'
+import { transferQuickNote } from './quickNoteTransfer'
 import { exchangePosition, type WorkPosition } from '@/cloud/workPositionTransport'
 import type { DocumentProjection } from './documentRecords'
 import type { PreferenceSnapshot } from './webPreferences'
@@ -321,6 +324,27 @@ export class BrowserCloudAccountSession {
 
   async saveWorkPosition(eventId: string, position: WorkPosition) {
     await exchangePosition(this.unlockedSync(AbortSignal.timeout(6000)), eventId, position)
+  }
+
+  async listQuickNotes(signal: AbortSignal) {
+    return (await readQuickNotes(this.unlockedSync(signal))).notes
+  }
+
+  saveQuickNote(note: QuickNote, signal: AbortSignal) {
+    return addQuickNote(this.unlockedSync(signal), note)
+  }
+
+  deleteQuickNote(note: QuickNote, signal: AbortSignal) {
+    return removeQuickNote(this.unlockedSync(signal), note)
+  }
+
+  async moveQuickNote(note: QuickNote, target: NotesScope, signal: AbortSignal) {
+    const op = this.unlockedSync(signal)
+    let updated: BrowserCloudProjectRead | undefined
+    await removeQuickNote(op, note, async () => {
+      updated = await transferQuickNote(this, note, target, op.signal)
+    })
+    return updated
   }
 
   async preferences(signal:AbortSignal): Promise<PreferenceSnapshot> {

@@ -371,6 +371,8 @@ def _validate_sqlite_semantics(connection: sqlite3.Connection, version: int) -> 
         }
         if not required_v23.issubset(available):
             raise RecoveryError("corrupt_sqlite: required applied resolution table is missing")
+    if version >= 39 and "quick_notes" not in available:
+        raise RecoveryError("corrupt_sqlite: required quick notes table is missing")
     for table in ("projects", "stages", "progress_entries", "notes", "settings", "game_state"):
         column = "value_json" if table == "settings" else "payload_json"
         for row in connection.execute(f"SELECT {column} FROM {table}"):

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from nfprogress.core.sqlite.schema import apply_migrations
+from nfprogress.core.sqlite.schema import CURRENT_SCHEMA_VERSION, apply_migrations
 
 _GAME_VECTORS=json.loads((Path(__file__).resolve().parents[1]/'frontend/src/cloud/__fixtures__/gameCodecV1.json').read_text())['examples']
 
@@ -59,8 +59,8 @@ def test_game_populated36_preserves_catalog_blocker_and_ciphertext(tmp_path, mon
     tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_info'")]
     before = {t: db.execute(f'SELECT * FROM "{t}"').fetchall() for t in tables}
     db.commit()
-    monkeypatch.setattr(schema, 'CURRENT_SCHEMA_VERSION', 38)
-    assert apply_migrations(db) == 38
+    monkeypatch.setattr(schema, 'CURRENT_SCHEMA_VERSION', CURRENT_SCHEMA_VERSION)
+    assert apply_migrations(db) == CURRENT_SCHEMA_VERSION
     for table, rows in before.items():
         assert db.execute(f'SELECT * FROM "{table}"').fetchall() == rows
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []

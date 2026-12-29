@@ -10,6 +10,7 @@ import {
   chevronForwardOutline,
   cloudOfflineOutline,
   codeSlashOutline,
+  createOutline,
   documentTextOutline,
   journalOutline,
   folderOpenOutline,
@@ -21,6 +22,9 @@ import {
 } from 'ionicons/icons'
 
 import { currentPlatform } from '@/platform/runtime'
+import QuickNoteCapture from '@/components/notes/QuickNoteCapture.vue'
+import type { QuickNotesRepository } from '@/core/repositories/notes'
+import { sqliteQuickNotes } from '@/infrastructure/sqlite/notesRepository'
 import { useSearchNavigation } from '@/search/navigation'
 import type { SearchLoader } from '@/search/types'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
@@ -47,6 +51,7 @@ const GlobalSearch = defineAsyncComponent(() => import('@/search/GlobalSearch.vu
 const CloudSettings = defineAsyncComponent(() => import('@/pages/SettingsPage.vue'))
 const cloudSettings = inject(webSettingsKey,null)
 const props = defineProps<{
+  cloudQuickNotes?: QuickNotesRepository
   cloudSearch?: SearchLoader
   searchLoading?: boolean
   cloudWorkspace?: boolean
@@ -74,6 +79,17 @@ const theme = useThemeStore()
 const locale = useLocaleStore()
 const t = locale.translate
 const searchModifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
+const quickNoteShortcut = /Mac/.test(navigator.platform) ? '⌘⌥N' : 'Ctrl+Alt+N'
+const quickNoteOpen = ref(false)
+const quickNotes = computed(() => {
+  if (props.locked) return undefined
+  if (props.cloudWorkspace) return props.cloudQuickNotes
+  return currentPlatform() === 'tauri' ? sqliteQuickNotes : undefined
+})
+const showQuickNote = computed(() => quickNotes.value && (props.cloudWorkspace
+  ? !props.projectOpen && (!route.query.section || route.query.section === 'notes')
+  : route.name === 'projects' || route.name === 'notes'))
+watch(quickNotes, repository => { if (!repository) quickNoteOpen.value = false })
 const appIcon = '/icons/icon-192.webp'
 const startupError = props.cloudWorkspace ? '' : window.__NFPROGRESS_RUNTIME__?.startupError ?? ''
 const savingPreference = ref(false)
@@ -235,6 +251,11 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function handleSearchKey(event: KeyboardEvent): void {
+  if (quickNoteOpen.value) {
+    // Let the dialog's native cancel event handle Escape before the underlying editor.
+    if (event.key === 'Escape') event.stopImmediatePropagation()
+    return
+  }
   if (!canSearch.value || event.defaultPrevented || event.isComposing) return
   if (searchOpen.value && event.key === 'Escape') {
     // The document and notes editors also handle Escape in the capture phase.
@@ -250,11 +271,19 @@ function handleSearchKey(event: KeyboardEvent): void {
 }
 
 function handleShortcut(event: KeyboardEvent): void {
-  if (searchOpen.value || isTypingTarget(event.target) || props.locked) return
+  if (searchOpen.value || quickNoteOpen.value || isTypingTarget(event.target) || props.locked) return
   if (props.cloudWorkspace && document.querySelector('ion-modal.show-modal, dialog[open], [role="dialog"][aria-modal="true"]')) return
   const key = shortcutKey(event)
   if (!key) return
   const modified = event.ctrlKey || event.metaKey
+  // Option+N can report a dead key on macOS, even with Command held.
+  if (modified && event.altKey && !event.shiftKey && (key === 'n' || (event.metaKey && event.code === 'KeyN'))) {
+    if (!quickNotes.value || event.defaultPrevented || event.repeat
+      || document.querySelector('ion-modal.show-modal, dialog[open], [role="dialog"][aria-modal="true"]')) return
+    event.preventDefault()
+    quickNoteOpen.value = true
+    return
+  }
   if (modified && key === 'd' && developerAvailable.value) {
     event.preventDefault()
     developerDialogOpen.value = true
@@ -267,7 +296,7 @@ function handleShortcut(event: KeyboardEvent): void {
     else void router.push({ name: 'help' })
     return
   }
-  if (modified && key === 'n') {
+  if (modified && !event.altKey && key === 'n') {
     event.preventDefault()
     if (props.cloudWorkspace) {
       void router.push('/cloud').then(() => {
@@ -586,6 +615,14 @@ watchEffect(() => {
         <span>{{ t(item.mobileLabel) }}</span>
       </RouterLink>
     </nav>
+    <button v-if="showQuickNote" class="nf-button quick-note-button" type="button" aria-haspopup="dialog"
+      aria-keyshortcuts="Control+Alt+N Meta+Alt+N" :title="t('Быстрая заметка') + ' (' + quickNoteShortcut + ')'"
+      @click="quickNoteOpen = true">
+      <IonIcon :icon="createOutline" aria-hidden="true" />
+      {{ t('Быстрая заметка') }}
+      <kbd aria-hidden="true">{{ quickNoteShortcut }}</kbd>
+    </button>
+    <QuickNoteCapture v-if="quickNotes && quickNoteOpen" :repository="quickNotes" @close="quickNoteOpen = false" />
     <GlobalSearch v-if="canSearch && searchOpen" :load="loadSearch" :open-result="openResult"
       :loading="searchLoading" :offline="cloudWorkspace && !online" @close="searchOpen = false" />
     <DeveloperModeDialog
@@ -605,6 +642,22 @@ watchEffect(() => {
 .app-shell--locked { display: block; }
 .app-shell--locked .app-main { height: 100dvh; }
 .app-shell--bottom .mobile-navigation.with-search { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.quick-note-button {
+  position: fixed;
+  z-index: 25;
+  right: max(var(--nf-space-5), env(safe-area-inset-right));
+  bottom: calc(var(--nf-space-5) + env(safe-area-inset-bottom));
+  min-height: 3.25rem;
+  max-width: calc(100vw - 2 * var(--nf-space-5));
+  border-radius: var(--nf-radius-pill);
+  box-shadow: 0 4px 18px rgb(11 19 41 / 22%);
+}
+.quick-note-button ion-icon { flex: none; font-size: 1.3rem; }
+.quick-note-button kbd { padding: .2rem .4rem; border: 1px solid rgb(255 255 255 / 45%); border-radius: .4rem; font: 600 .75rem var(--nf-font-sans); }
+.app-shell--bottom .quick-note-button { bottom: calc(4rem + var(--nf-space-4) + env(safe-area-inset-bottom)); }
+@media (max-width: 40rem), (pointer: coarse) {
+  .quick-note-button kbd { display: none; }
+}
 .mobile-search, .sidebar-search { border: none; background: transparent; cursor: pointer; }
 .mobile-search { padding: 0; }
 .sidebar { overflow-y: auto; }

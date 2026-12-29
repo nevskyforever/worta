@@ -279,6 +279,26 @@ export const encryptedSyncV3Api = {
       nonce: decodeBase64Url(data.nonce, { expectedLength: 24 }),
       ciphertext: decodeBase64Url(data.ciphertext, { expectedLength: 2064 }) }
   },
+  async quickNotes(token: string, signal: AbortSignal) {
+    const data = await apiRequest<{ revision: number; object: Record<string, unknown> } | null>(
+      '/api/v3/sync/encrypted/quick-notes', { headers: headers(token), signal, cache: 'no-store', maxResponseBytes: 710_000 })
+    if (data === null) return null
+    if (!exact(data, ['revision', 'object']) || !safe(data.revision, 1) || data.revision > 2147483647
+      || !exact(data.object, ['crypto_version', 'aad_version', 'nonce', 'ciphertext'])) return fail()
+    const o = data.object
+    if (o.crypto_version !== 2 || o.aad_version !== 2 || typeof o.nonce !== 'string' || typeof o.ciphertext !== 'string') return fail()
+    const ciphertext = decodeBase64Url(o.ciphertext, { minimumLength: 4112, maximumLength: 524304 })
+    if ((ciphertext.length - 16) % 4096) return fail()
+    return { revision: data.revision, object: { crypto_version: 2 as const, aad_version: 2 as const,
+      nonce: decodeBase64Url(o.nonce, { expectedLength: 24 }), ciphertext } }
+  },
+  async saveQuickNotes(token: string, revision: number, object: AccountObjectEnvelope, signal: AbortSignal) {
+    const saved = await apiRequest<unknown>('/api/v3/sync/encrypted/quick-notes', {
+      method: 'PUT', headers: headers(token), signal, body: { revision, object: { ...object,
+        nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext) } },
+    })
+    if (saved !== revision) fail()
+  },
   async preferences(token: string, signal: AbortSignal) {
     const data = await apiRequest<{revision:number; object:Record<string,unknown>} | null>(
       '/api/v3/sync/encrypted/preferences', { headers: headers(token), signal })

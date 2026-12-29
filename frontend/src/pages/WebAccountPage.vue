@@ -158,6 +158,7 @@ function syncRoute(status: typeof session.status): void {
 
 <template>
   <AppShell cloud-workspace :cloud-search="accountCard?.loadSearch"
+    :cloud-quick-notes="accountCard?.quickNotes"
     :search-loading="accountCard?.refreshingProjects || accountCard?.selectionLoading"
     :project-open="accountCard?.projectOpen" :project-resource="accountCard?.projectResource" :cloud-streak="accountCard?.globalStreak" :locked="!unlocked || route.name !== 'web-workspace'" @cloud-navigate="navigate" @new-project="accountCard?.newProject()">
     <template #account>

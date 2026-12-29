@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
-from sqlalchemy import literal, select, text
+from sqlalchemy import literal, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user
@@ -25,7 +25,7 @@ from .schemas import (CompressionReaderCapability, CompressionWriterRequest,Proj
     GameReaderCapabilities, ProgressReaderCapabilities, WebGameWriteGate, WebDocumentWriteGate, WebProgressWriteGate, MapReaderCapabilities, ContentNoteReaderCapabilities, ContentNoteCapabilityGate, V3ReaderReadyRequest, V3CutoverRequest, V3CutoverResponse, V3SyncPullEvent,
                       encode_canonical_base64url, AccountEncryptedPushRequest, AccountSyncPullEvent)
 from .services import SyncProtocolError, SyncService
-from .models import AuthSession, CloudProject, SyncEvent, SyncUserState, User, WorkPosition
+from .models import AuthSession, CloudProject, QuickNoteInbox, SyncEvent, SyncUserState, User, WorkPosition
 from .tokens import utc_now
 from .sync_router import _error, _inline_json_schema, _read_encrypted_push_body
 
@@ -234,6 +234,56 @@ def write_preferences(body: WebPreferences, current: AuthenticatedUser = Depends
     saved = session.scalar(text(statement), params)
     if saved is None:
         raise HTTPException(409, detail={'code': 'preferences_changed'})
+    session.commit()
+    return saved
+
+
+class QuickNotesEnvelope(ObjectEnvelopeDto):
+    crypto_version: int = Field(strict=True, ge=2, le=2)
+    aad_version: int = Field(strict=True, ge=2, le=2)
+    ciphertext: str = Field(max_length=699072)  # 512 KiB plus tag, base64url encoded
+
+
+class QuickNotesSnapshot(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    revision: int = Field(strict=True, ge=1, le=2147483647)
+    object: QuickNotesEnvelope
+
+
+@router.get('/quick-notes', response_model=QuickNotesSnapshot | None)
+def read_quick_notes(response: Response, current: AuthenticatedUser = Depends(get_current_accepted_user),
+                     session: Session = Depends(get_cloud_session)) -> QuickNotesSnapshot | None:
+    response.headers['Cache-Control'] = 'no-store'
+    row = session.get(QuickNoteInbox, current.user.id)
+    if row is None:
+        return None
+    return QuickNotesSnapshot(revision=row.revision, object=QuickNotesEnvelope(
+        crypto_version=2, aad_version=2, nonce=encode_canonical_base64url(row.nonce),
+        ciphertext=encode_canonical_base64url(row.ciphertext)))
+
+
+@router.put('/quick-notes', response_model=int)
+def write_quick_notes(body: QuickNotesSnapshot, response: Response,
+                      current: AuthenticatedUser = Depends(get_current_accepted_user),
+                      session: Session = Depends(get_cloud_session)) -> int:
+    response.headers['Cache-Control'] = 'no-store'
+    ciphertext = decode_canonical_base64url(body.object.ciphertext)
+    if not 4112 <= len(ciphertext) <= 524304 or (len(ciphertext) - 16) % 4096:
+        raise HTTPException(422, detail={'code': 'invalid_quick_notes_envelope'})
+    nonce = decode_canonical_base64url(body.object.nonce)
+    # Compare and swap in one statement, without allocating a project or a sync cursor.
+    if body.revision == 1:
+        statement = insert(QuickNoteInbox).values(user_id=current.user.id).on_conflict_do_nothing()
+    else:
+        statement = update(QuickNoteInbox).where(
+            QuickNoteInbox.user_id == current.user.id,
+            QuickNoteInbox.revision == body.revision - 1,
+            QuickNoteInbox.nonce != nonce,
+        )
+    saved = session.scalar(statement.values(revision=body.revision, nonce=nonce, ciphertext=ciphertext)
+                           .returning(QuickNoteInbox.revision))
+    if saved is None:
+        raise HTTPException(409, detail={'code': 'quick_notes_changed'})
     session.commit()
     return saved
 

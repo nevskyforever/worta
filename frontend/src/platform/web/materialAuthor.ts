@@ -19,7 +19,7 @@ import { BrowserPersistenceError } from './persistence'
 
 export type MaterialEdit = { editedAt?: string; projectId: string; stageId: string | null; cursor: number; eventId: string } & (
   | { kind: 'document'; title: string; content: PortableDocument['content_json'] }
-  | { kind: 'note'; noteId: string; create: boolean; title: string; content: string
+  | { kind: 'note'; noteId: string; create: boolean; title: string; content: string; createdAt?: string
       checklist: NoteSyncRecord['checklist']; tags: string[]; pinned: boolean
       color?: string; archived?: boolean; sortOrder?: number; remove?: boolean }
   | { kind: 'map'; annotations?: Record<string, unknown>; data: Record<string, unknown> }
@@ -115,7 +115,8 @@ export async function sealWebMaterial(scope: BrowserSyncScope, read: BrowserClou
     if (edit.create === !!prior || !!prior !== !!existing) stale()
     if (existing) {
       if (existing.stage_id !== edit.stageId || existing.source_type !== 'project') stale()
-      const { revision: _, ...record } = existing
+      const { revision, ...record } = existing
+      void revision // The wire header carries the revision separately.
       note = record
     }
   }
@@ -151,7 +152,8 @@ async function encodeMaterial(scope: BrowserSyncScope, edit: MaterialEdit, amk: 
         entity_type: 'note', operation: 'upsert', revision, updated_at: header.updated_at, deleted_at: null },
       note: { ...(note ?? { id: entityId, project_id: projectId, stage_id: stageId, source_type: 'project',
         source_map_id: null, source_node_id: null, content_format: 'plain', checklist: [], color: '', pinned: false,
-        archived: false, sort_order: 0, tags: [], metadata: {}, created_at: header.updated_at }),
+        archived: false, sort_order: 0, tags: [], metadata: {},
+        created_at: edit.createdAt ? canonicalizeSyncTimestamp(edit.createdAt) : header.updated_at }),
         title: edit.title, content: edit.content, updated_at: header.updated_at,
         color: edit.color ?? note?.color ?? '', archived: edit.archived ?? note?.archived ?? false,
         sort_order: edit.sortOrder ?? note?.sort_order ?? 0, tags: edit.tags, pinned: edit.pinned, checklist: edit.checklist } },

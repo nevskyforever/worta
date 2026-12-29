@@ -227,6 +227,44 @@ it('provides verified covers on direct game entry and drops an outdated cover wh
   } finally { wrapper.unmount() }
 })
 
+it('offers verified Web quick note destinations outside the current project search and skips paused projects', async () => {
+  const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
+  fixture.status = 'unlocked'
+  fixture.cloudResponse = { cloud_project_ids: ['p', 'paused'], cloud_project_count: 2, max_cloud_projects: 8 }
+  const note = { id: crypto.randomUUID(), content: 'Поворот', createdAt: new Date().toISOString() }
+  const read = (projectId: string) => ({
+    projectId, metadata: { name: projectId, status: 'активен' },
+    structure: { stages: [{ header: { entity_id: 's' }, stage: { name: 'Глава', status: 'активен' } }] },
+  })
+  const session = Object.assign(new BrowserCloudAccountSession(), {
+    cloudSyncMode: async () => 3,
+    projectPauses: async () => ['paused'],
+    readCloudProject: async (id: string) => read(id),
+    listQuickNotes: vi.fn().mockResolvedValue([note]),
+    moveQuickNote: vi.fn().mockResolvedValue(read('p')),
+  })
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'notes' },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, RouterLink: true } },
+  })
+  try {
+    await flushPromises()
+    await wrapper.get('.resource-search input').setValue('paused')
+    await wrapper.get('.notes-sections button:last-child').trigger('click')
+    await flushPromises()
+    expect(session.listQuickNotes).toHaveBeenCalledOnce()
+    await wrapper.get('.inbox article footer button:last-child').trigger('click')
+    const project = wrapper.get('.inbox select')
+    expect(project.findAll('option').map(o => o.attributes('value'))).toEqual(['', 'p'])
+    await project.setValue('p')
+    await wrapper.findAll('.inbox select')[1]!.setValue('s')
+    await wrapper.get('.inbox form').trigger('submit')
+    await flushPromises()
+    expect(session.moveQuickNote).toHaveBeenCalledWith(note, { projectId: 'p', stageId: 's' }, expect.any(AbortSignal))
+    expect(wrapper.text()).toContain('Быстрых заметок пока нет')
+  } finally { wrapper.unmount() }
+})
+
 it('can retry a failed Web catalog read from search without resetting the workspace', async () => {
   const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
   fixture.status = 'unlocked'

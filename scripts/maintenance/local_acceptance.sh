@@ -176,6 +176,7 @@ backend_checks() {
     tests/test_web_replay_native_content_conflict.py \
     tests/test_cloud_encrypted_schema.py \
     tests/test_cloud_work_positions.py \
+    tests/test_cloud_quick_notes.py \
     tests/test_cloud_encrypted_sync.py \
     tests/test_cloud_encrypted_sync_v2.py \
     tests/test_cloud_encrypted_blobs.py \
@@ -217,6 +218,11 @@ frontend_checks() {
     src/platform/web/syncDurability.spec.ts \
     src/cloud/projectMetadataMigrationRuntime.spec.ts \
     src/platform/web/cloudAccountSession.spec.ts \
+    src/cloud/quickNotes.spec.ts \
+    src/platform/web/quickNoteTransfer.spec.ts \
+    src/layouts/AppShell.spec.ts \
+    src/pages/ProjectResourceHubPage.spec.ts \
+    src/infrastructure/sqlite/notesRepository.spec.ts \
     src/components/settings/BrowserCloudAccountCard.spec.ts \
     src/platform/web/localDocuments.spec.ts \
     src/platform/web/localAuthority.spec.ts \

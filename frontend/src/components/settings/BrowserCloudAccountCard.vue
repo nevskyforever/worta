@@ -38,6 +38,8 @@ import { KeyNotProvisionedError } from '@/auth/keyContext'
 import { StaleAuthContextError } from '@/auth/userAuth'
 import { CryptoError } from '@/crypto'
 import { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
+import { quickNoteTargets } from '@/platform/web/quickNoteTransfer'
+import type { QuickNotesRepository } from '@/core/repositories/notes'
 import { BrowserCloudReadError, FolderRevisionConflict, type BrowserCloudProjectRead as CloudProjectMetadata } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { useLocaleStore } from '@/stores/locale'
@@ -996,6 +998,28 @@ function syncEnabled(id: string) {
   if (!paused.value || !cloudProjects.value?.cloud_project_ids.includes(id)) return undefined
   return !paused.value.has(id)
 }
+const noteTargets = computed(() => {
+  if (status.value !== 'unlocked' || refreshingProjects.value || selectionLoading.value || selectionFailed.value
+    || cloudCatalogError.value || syncChanging.value) return []
+  return (cloudProjects.value?.cloud_project_ids ?? []).flatMap(id => {
+    const read = cloudProjectMetadata.value[id]
+    if (!read || read.projectId !== id || !syncEnabled(id) || cloudProjectMetadataError.value[id]) return []
+    return quickNoteTargets(read) ?? []
+  })
+})
+const quickNotes: QuickNotesRepository = {
+  list: () => session.listQuickNotes(AbortSignal.timeout(30_000)),
+  save: note => session.saveQuickNote(note, AbortSignal.timeout(30_000)),
+  remove: note => session.deleteQuickNote(note, AbortSignal.timeout(30_000)),
+  async move(note, target) {
+    const signal = cloudCatalogController?.signal
+    if (!signal || !noteTargets.value.some(item => item.id === target.projectId)) throw new Error('unavailable')
+    const updated = await session.moveQuickNote(note, target, signal)
+    if (signal.aborted || session.status !== 'unlocked') return
+    if (updated) cloudProjectMetadata.value[target.projectId] = updated
+    else await inspectProject(target.projectId)
+  },
+}
 let pauseGeneration = 0
 watch([cloudProjects, status, () => props.workspacePage], async ([projects, state], _, cleanup) => {
   const generation = ++pauseGeneration
@@ -1061,7 +1085,7 @@ async function loadSearch(signal: AbortSignal, retry = false) {
   return result
 }
 
-defineExpose({ loadSearch, notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
+defineExpose({ quickNotes, loadSearch, notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>
@@ -1155,6 +1179,8 @@ defineExpose({ loadSearch, notificationHost, selectionLoading, refreshSelection,
         </template>
       </section>
       <ProjectResourceHubPage class="web-projects__resources" v-else-if="resourceKind && cloudCatalogOpen" data-testid="server-cloud-project-catalog"
+        :quick-notes="quickNotes" :note-targets="noteTargets" :target-error="projectRefreshError"
+        :targets-loading="selectionLoading || (!!cloudProjects?.cloud_project_count && !paused && !pauseError)"
         :key="resourceKind" :cloud="{ kind: resourceKind, search: resourceSearch[resourceKind], projects: resourceProjects, loading: refreshingProjects, error: cloudCatalogError }"
         @search="resourceSearch[resourceKind] = $event" @open="openProject" />
       <TextsList v-else-if="workspacePage && cloudCatalogOpen && section === 'texts'" cloud data-testid="server-cloud-project-catalog"

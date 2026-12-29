@@ -1,7 +1,7 @@
 """Preserve all populated tables during the progress migration."""
 import sqlite3
 
-from nfprogress.core.sqlite.schema import apply_migrations
+from nfprogress.core.sqlite.schema import CURRENT_SCHEMA_VERSION, apply_migrations
 
 
 def test_progress_populated35_preserves_all_tables(tmp_path, monkeypatch):
@@ -24,12 +24,12 @@ def test_progress_populated35_preserves_all_tables(tmp_path, monkeypatch):
     tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_info'")]
     before = {table: db.execute(f'SELECT * FROM "{table}"').fetchall() for table in tables}
     db.commit()
-    assert apply_migrations(db) == 38
+    assert apply_migrations(db) == CURRENT_SCHEMA_VERSION
     for table, rows in before.items():
         assert db.execute(f'SELECT * FROM "{table}"').fetchall() == rows
     db.close()
     db = sqlite3.connect(path)
-    assert apply_migrations(db) == 38
+    assert apply_migrations(db) == CURRENT_SCHEMA_VERSION
     for table, rows in before.items():
         assert db.execute(f'SELECT * FROM "{table}"').fetchall() == rows
     db.close()

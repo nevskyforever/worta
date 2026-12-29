@@ -6,8 +6,19 @@ import type {
   NotesScope,
   ProjectNote,
   ProjectNotePatch,
+  QuickNote,
   XMindImportResponse,
 } from '@/types/notes'
+
+export interface QuickNotesRepository {
+  list(): Promise<QuickNote[]>
+  save(note: QuickNote): Promise<void>
+  remove(note: QuickNote): Promise<void>
+  move(note: QuickNote, target: NotesScope): Promise<void>
+}
+
+export class QuickNotesFullError extends Error {}
+export class QuickNoteCleanupError extends Error {}
 
 export interface NotesRepository {
   list(scope: NotesScope): Promise<NotesResponse>

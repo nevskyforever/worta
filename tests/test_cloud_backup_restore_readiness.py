@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import RuntimeConfig
 from backend.app.cloud.legal_documents import DEFAULT_LEGAL_DOCUMENT_REGISTRY
-from backend.app.cloud.models import EncryptedObject, SyncEvent, UserDocumentAcceptance
+from backend.app.cloud.models import EncryptedObject, QuickNoteInbox, SyncEvent, UserDocumentAcceptance
 from backend.app.main import create_app
 from backend.app.cloud.tokens import utc_now
 from test_cloud_auth import AUTH_SECRET, create_user, login
@@ -99,6 +99,8 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
                 user_id=user_id, event_id=event_id, crypto_version=1, aad_version=1,
                 nonce=b'n' * 24, ciphertext=b'opaque test ciphertext for restore',
             ))
+            inbox = (user_id, 2, secrets.token_bytes(24), secrets.token_bytes(4112))
+            session.add(QuickNoteInbox(user_id=user_id, revision=2, nonce=inbox[2], ciphertext=inbox[3]))
             acceptance = session.query(UserDocumentAcceptance).filter_by(
                 user_id=user_id, document_id=version.document_id,
                 revision=version.revision, content_checksum=version.content_checksum,
@@ -155,7 +157,8 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
                 assert connection.scalar(text('SELECT id FROM users')) == user_id
                 assert connection.scalar(text('SELECT count(*) FROM encrypted_blobs')) == 1
                 assert connection.scalar(text('SELECT count(*) FROM encrypted_objects')) == 1
-                assert connection.scalar(text('SELECT version_num FROM alembic_version')) == 'work_positions'
+                assert connection.scalar(text('SELECT version_num FROM alembic_version')) == 'quick_notes'
+                assert connection.execute(text('SELECT user_id,revision,nonce,ciphertext FROM quick_notes')).one() == inbox
                 restored_encrypted = connection.execute(text(
                     'SELECT user_id,event_id,crypto_version,aad_version,nonce,ciphertext,stored_at '
                     'FROM encrypted_objects WHERE user_id=:user_id'), {'user_id': user_id}).one()

@@ -94,3 +94,17 @@ export interface NotesScope {
   projectId: string
   stageId?: string | null
 }
+
+export interface QuickNote {
+  id: string
+  content: string
+  createdAt: string
+}
+
+export interface QuickNoteTarget {
+  id: string
+  name: string
+  stages: { id: string; name: string }[]
+}
+
+export const QUICK_NOTE_MAX_LENGTH = 16_000

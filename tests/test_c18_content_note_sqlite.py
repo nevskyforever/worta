@@ -1,7 +1,7 @@
 """Schema33 is forward-only; framed Note receipts retain exact source bytes."""
 import sqlite3
 import pytest
-from nfprogress.core.sqlite.schema import apply_migrations
+from nfprogress.core.sqlite.schema import CURRENT_SCHEMA_VERSION, apply_migrations
 
 
 def test_content_note_populated32_preserves_all_existing_tables(tmp_path,monkeypatch):
@@ -17,9 +17,9 @@ def test_content_note_populated32_preserves_all_existing_tables(tmp_path,monkeyp
     db.execute("INSERT INTO cloud_sync_state(account_id,device_id,created_at,updated_at) VALUES('a','123e4567-e89b-42d3-a456-426614174001','now','now')")
     tables=[r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_info'")]
     before={t:db.execute(f'SELECT * FROM "{t}"').fetchall() for t in tables};db.commit()
-    assert apply_migrations(db)==38
+    assert apply_migrations(db) == CURRENT_SCHEMA_VERSION
     for t,rows in before.items():assert db.execute(f'SELECT * FROM "{t}"').fetchall()==rows
-    db.close();db=sqlite3.connect(path);assert apply_migrations(db)==38
+    db.close();db=sqlite3.connect(path);assert apply_migrations(db) == CURRENT_SCHEMA_VERSION
     for t,rows in before.items():assert db.execute(f'SELECT * FROM "{t}"').fetchall()==rows
     db.close()
 

@@ -14,7 +14,7 @@ _APPLICATION_VERSION = re.compile(
 )
 _VERSION_KEYS = ('data_created_by_version', 'data_last_written_by_version')
 _USER_DATA_TABLES = (
-    'projects', 'stages', 'progress_entries', 'notes', 'settings', 'game_state',
+    'projects', 'stages', 'progress_entries', 'notes', 'quick_notes', 'settings', 'game_state',
     'project_order', 'stage_order', 'progress_order', 'project_metadata',
     'project_folders', 'project_folder_members', 'project_bindings',
     'project_extensions', 'documents', 'document_bindings', 'cloud_sync_state',
