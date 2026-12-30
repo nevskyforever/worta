@@ -233,6 +233,16 @@ def test_host_inspection_stops_without_macos_and_selects_windows_build_or_reuse(
         'unzip': 'exit 0',
         'python3': 'exit 0',
         'gh': '''case "$*" in
+          *"/runs/42")
+            sha=1111111111111111111111111111111111111111
+            [ "$SCENARIO" != reuse_wrong_sha ] || sha=invalid
+            printf '{"event":"workflow_dispatch","head_branch":"main","head_repository":{"full_name":"owner/repo"},"head_sha":"%s","path":".github/workflows/build.yml","conclusion":"failure"}' "$sha" ;;
+          *"/runs/42/jobs?per_page=100")
+            echo '{"jobs":[{"name":"Build Tauri/NSIS release","conclusion":"success"}]}' ;;
+          *"/runs/42/artifacts")
+            expired=false
+            [ "$SCENARIO" != reuse_expired ] || expired=true
+            printf '{"artifacts":[{"name":"tauri-windows-5.3.12","expired":%s}]}' "$expired" ;;
           *"release view"*)
             case "$SCENARIO" in
               released|release_mismatch) printf '{"assets":[{"name":"nfprogress-windows-x86_64-5.3.12-setup.exe","digest":"sha256:%s"},{"name":"provenance.txt","digest":"sha256:%s"}]}' "$RELEASE_HASH" "$PROVENANCE_HASH" ;;
@@ -254,7 +264,7 @@ def test_host_inspection_stops_without_macos_and_selects_windows_build_or_reuse(
         done
         case "$url:$SCENARIO" in
           *mac-arm*:missing_mac) exit 22 ;;
-          *setup.exe:missing_windows) printf 404; exit 0 ;;
+          *setup.exe:missing_windows|*setup.exe:reuse_*) printf 404; exit 0 ;;
         esac
         [ -z "$output" ] || printf test-payload > "$output"
         [ "$code" -eq 0 ] || printf 200
@@ -264,7 +274,8 @@ def test_host_inspection_stops_without_macos_and_selects_windows_build_or_reuse(
         path = fake_bin / name
         path.write_text('#!/bin/sh\n' + body + '\n')
         path.chmod(0o755)
-    for scenario in ('missing_tag', 'missing_mac', 'missing_windows', 'hosted', 'untrusted', 'released', 'release_mismatch'):
+    for scenario in ('missing_tag', 'missing_mac', 'missing_windows', 'hosted', 'untrusted', 'released', 'release_mismatch',
+                     'reuse_ok', 'reuse_expired', 'reuse_wrong_sha'):
         work = tmp_path / scenario
         work.mkdir()
         output = work / 'output'
@@ -275,6 +286,7 @@ def test_host_inspection_stops_without_macos_and_selects_windows_build_or_reuse(
         env = dict(os.environ, PATH=f'{fake_bin}:{os.environ["PATH"]}',
                    RUNNER_TEMP=str(work), GITHUB_OUTPUT=str(output),
                    GITHUB_REPOSITORY='owner/repo', SCENARIO=scenario,
+                   WINDOWS_RUN_ID='42' if scenario.startswith('reuse_') else '',
                    CALLS=str(work / 'calls'), SIGN_WINDOWS='false',
                    RELEASE_HASH='0' * 64 if scenario == 'release_mismatch' else payload_hash,
                    PROVENANCE_HASH=provenance_hash)
@@ -287,6 +299,9 @@ def test_host_inspection_stops_without_macos_and_selects_windows_build_or_reuse(
             assert not output.exists()
         elif scenario == 'missing_mac':
             assert result.returncode != 0 and 'Required macOS' in result.stderr
+        elif scenario.startswith('reuse_'):
+            assert (result.returncode == 0) == (scenario == 'reuse_ok'), result.stderr
+            assert ('windows_run_id=42' in output.read_text()) == (scenario == 'reuse_ok')
         elif scenario in ('untrusted', 'release_mismatch'):
             assert result.returncode != 0
             assert not output.exists() or 'windows_available=true' not in output.read_text()

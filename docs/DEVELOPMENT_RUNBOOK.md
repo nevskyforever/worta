@@ -317,10 +317,8 @@ bash "Build Tauri All.sh"
 для намеренно пустого изолированного запуска используйте `Run Tauri.sh --fresh`.
 
 `Build Tauri All.sh` параллельно выполняет ARM- и Intel test-сборку.
-Initial release macOS — только Apple Silicon: `Release Tauri ARM.sh` является
-основной точкой релиза, а `Release Tauri All.sh` по умолчанию запускает только
-ARM. Intel остаётся доступен явно через `Release Tauri All.sh intel` или
-`NFPROGRESS_TAURI_INCLUDE_INTEL=1` для отложенной квалификации.
+Для релиза запустите `Release Tauri All.sh`. Он параллельно собирает Apple
+Silicon и Intel, дожидается обеих проверок и затем публикует архивы по очереди.
 Для каждой архитектуры создаётся отдельный игнорируемый frontend-workspace в
 `.tauri-build-workspaces/`. Обе сборки переиспользуют одну установку npm и после
 завершения удаляют свои копии зависимостей и промежуточные файлы. Расположение
@@ -346,10 +344,15 @@ SQLite хранит версию nfprogress отдельно от `schema_versio
 `Release Tauri All.sh` разделяют build и qualification: проверяют frontend
 typecheck/tests,
 Rust, архитектуру app, отсутствие Python/FastAPI/Nuitka/backend sidecar,
-provenance и SHA-256, но ничего не публикуют по умолчанию. Старый hosting
-handoff можно включить только явно через
-`NFPROGRESS_TAURI_RELEASE_UPLOAD=1`; это переходный legacy-путь, а не Tauri
-updater.
+provenance и SHA-256. При отдельном запуске скриптов ARM и Intel публикация
+выключена по умолчанию.
+
+Если одна архитектура не собралась, сохраните ZIP, DMG и .app успешной
+сборки. На том же чистом коммите после устранения причины сбоя окружения
+повторите `NFPROGRESS_TAURI_REUSE_ARTIFACT=1 "./Release Tauri All.sh"`.
+Скрипт проверит имеющиеся архивы и соберёт отсутствующие. При ошибке проверки
+архива остановитесь и пересоберите соответствующую архитектуру. При изменении
+исходников приложения заново квалифицируйте обе сборки.
 
 На macOS для обычного DMG без Finder/AppleScript-оформления используйте:
 
@@ -366,6 +369,15 @@ NSIS `*-setup.exe`, Tauri updater artifact с обязательной отде�
 GitHub Release запускается только явным `workflow_dispatch` с
 `publish_production=true`. Authenticode включается отдельно через
 `sign_windows=true` и fail-closed при отсутствии credentials.
+
+Если Windows-задание завершилось с временной ошибкой, повторите только
+неудачные задания исходного запуска. Если нужен новый запуск для того же
+тега и коммита, укажите в `windows_run_id` номер неудачного запуска
+`build.yml` из `main` с успешным заданием сборки. Артефакт доступен до
+истечения срока хранения (одни сутки). Workflow повторит тесты и проверит
+происхождение установщика, подпись обновления и контрольные суммы.
+Если артефакт истёк, оставьте поле пустым для новой сборки Windows.
+Не перемещайте тег и не повторяйте успешный релиз.
 
 Перед первым запуском workflow настройте GitHub Actions:
 

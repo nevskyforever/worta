@@ -1,6 +1,6 @@
 import { createPinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { projectsApi } from '@/api/projects'
 import { sqliteQuickNotes } from '@/infrastructure/sqlite/notesRepository'
@@ -26,7 +26,15 @@ vi.mock('@/platform/workspaceWindows', () => ({
 }))
 
 describe('ProjectResourceHubPage', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
   beforeEach(() => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    })
     routeName = 'maps'
     pushRoute.mockReset()
     resolveRoute.mockClear()
@@ -79,6 +87,7 @@ describe('ProjectResourceHubPage', () => {
       await flushPromises()
       expect(list).not.toHaveBeenCalled()
       await wrapper.get('.resource-search input').setValue('Роман')
+      expect(JSON.parse(localStorage.getItem('nfprogress:notes:hub-state')!)).toEqual({ search: 'Роман' })
       await wrapper.get('.notes-sections button:last-child').trigger('click')
       await flushPromises()
       expect(wrapper.findAll('.inbox article')).toHaveLength(2)
