@@ -120,6 +120,7 @@ case "$1" in
       host rollback
       exit 1
     fi
+    remote "python3 - public_html/app --beta --keep 3 --active-beta $release --apply" < scripts/maintenance/release_retention.py
     echo 'https://worta.ru/#beta-downloads' >> "$GITHUB_STEP_SUMMARY"
     ;;
   *) exit 2 ;;

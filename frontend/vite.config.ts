@@ -42,6 +42,10 @@ const stagingProxy: ServerOptions['proxy'] = {
 
 export default defineConfig(({ command, mode }) => ({
   define: {
+    // Use the very same environment that passed publicLegalPage's release check.
+    ...(command === 'build' && {
+      'import.meta.env.VITE_WORTA_ERROR_REPORTS': JSON.stringify(process.env.VITE_WORTA_ERROR_REPORTS === '1' ? '1' : '0'),
+    }),
     __WORTA_E2E_SKIP_LEGAL_GATE__: JSON.stringify(enableE2eLegalGateSkip(command, mode, process.env)),
   },
   plugins: [syncMindMapAssets(), publicLegalPage(command, process.env), vue()],

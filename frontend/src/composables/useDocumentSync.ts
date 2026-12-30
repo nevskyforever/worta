@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { documentsApi } from '@/api/documents'
 import { safeError } from '@/diagnostics/events'
+import { reportFailure } from '@/diagnostics/reports'
 import { diagnostics } from '@/diagnostics/service'
 import { currentPlatform } from '@/platform/runtime'
 import { rememberDesktopPosition } from '@/cloud/desktopWorkPositions'
@@ -97,6 +98,7 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
         return await write(fresh.expected_heads)
       }
     } catch (error) {
+      reportFailure('desktop_editor', 'documents', operation, error)
       diagnostics.record('documents', operation, 'failed', undefined, safeError(error), 'error')
       throw error
     }

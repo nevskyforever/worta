@@ -1,4 +1,5 @@
 import { compareProjects } from '@/core/projects/catalog'
+import { observeFailure } from '@/diagnostics/reports'
 import type { ProjectReadRepository } from '@/core/repositories/projects'
 import type { Project, ProjectListQuery } from '@/types/api'
 import { mapProjects, type SqliteProjectReadModel } from './projectMapper'
@@ -11,7 +12,7 @@ interface SqliteBridge {
 async function bridge(): Promise<SqliteBridge> {
   const { invoke } = await import('@tauri-apps/api/core')
   return {
-    readProjects: () => invoke<SqliteProjectReadModel>('read_sqlite_projects'),
+    readProjects: () => observeFailure('desktop_project_read', 'projects', 'load', invoke<SqliteProjectReadModel>('read_sqlite_projects')),
     projectsOwner: () => invoke<'pickle' | 'sqlite'>('projects_storage_owner'),
   }
 }

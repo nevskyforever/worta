@@ -1489,6 +1489,15 @@ jobs:
             jq -e --arg version "$APP_VERSION" \
               '.version == $version and .status == "sent" and (.message_id | type == "number" and . > 0)' >/dev/null
 
+      - name: Retain the last three hosted builds per platform after verification
+        shell: bash
+        env:
+          SSH_UPLOAD_DIR: /home/n/nevskyfore/worta/public_html/app
+          NFPROGRESS_RELEASE_KEEP_COUNT: '3'
+        run: |
+          set -euo pipefail
+          PUBLISHED_VERSION="$APP_VERSION" ./scripts/prune-release-hosting.sh
+
   cleanup_artifacts:
     name: Remove temporary Windows artifact
     needs: [publish_release]

@@ -11,6 +11,7 @@ import type {MapAuthorityView,MapDecision} from '@/cloud/mapSyncRuntime'
 import type { ContentNoteMigrationView } from '@/cloud/contentNoteRuntime'
 import type { CatalogDecision,CatalogView } from '@/infrastructure/sqlite/accountCatalogRepository'
 import { diagnostics } from '@/diagnostics/service'
+import { reportFailure } from '@/diagnostics/reports'
 import { safeError } from '@/diagnostics/events'
 import { presentStatus, technicalCode } from '@/diagnostics/presentation'
 import type { StructuralDecision, StructuralView } from '@/infrastructure/sqlite/stageStructuralRepository'
@@ -318,6 +319,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         if (needsLegalReview(error)) return setFailure(error)
         preferenceState.value = 'error'
         const retry = isSyncNetworkFailure(error)
+        reportFailure('desktop_sync_phase', 'settings', 'sync_phase', error)
         diagnostics.record('sync', 'sync_phase', 'failed', undefined,
           { target_type: 'phase_preferences', retry, ...safeError(error) }, 'warning')
         if (retry) {
@@ -1460,6 +1462,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       check()
       try { await action() } catch (error) {
         if (isAuthenticationFailure(error) || error instanceof StaleAuthContextError) throw error
+        reportFailure('desktop_sync_phase', 'sync', 'sync_phase', error)
         diagnostics.record('sync', 'sync_phase', 'failed', correlation, {
           target_type: phaseCode(syncProgress.value.phase), project_index: syncProgress.value.project, ...safeError(error),
         }, 'error')
@@ -1710,6 +1713,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       if (current(epoch) && unlocked) {
         incompleteSync.value = true
         failedPhase.value ||= syncProgress.value.phase
+        if (error !== failure) reportFailure('desktop_sync_phase', 'sync', 'sync_phase', error)
         if (error !== failure) diagnostics.record('sync', 'sync_phase', 'failed', correlation, {
           target_type: phaseCode(failedPhase.value), ...safeError(error),
         }, 'error')

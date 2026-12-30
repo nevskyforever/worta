@@ -166,6 +166,8 @@ backend_checks() {
     tests/test_cloud_reserved_usernames.py \
     tests/test_cloud_admin.py \
     tests/test_cloud_monitoring.py \
+    tests/test_cloud_diagnostic_admin.py \
+    tests/test_diagnostics_collector.py \
     tests/test_cloud_totp.py \
     tests/test_cloud_invitations.py \
     tests/test_cloud_legal_acceptance.py \
@@ -198,6 +200,10 @@ frontend_checks() {
   cd "$repo_root/frontend"
   npm test -- --run \
     scripts/publicLegal.spec.ts \
+    src/content/bundledContent.spec.ts \
+    src/diagnostics/reports.spec.ts \
+    src/components/admin/AdminDiagnostics.spec.ts \
+    src/components/settings/DiagnosticsCard.spec.ts \
     src/api/admin.spec.ts \
     src/api/adminIdle.spec.ts \
     src/api/cloudStorage.spec.ts \

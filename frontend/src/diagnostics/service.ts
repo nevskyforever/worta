@@ -1,5 +1,12 @@
 import { currentPlatform, requireDesktopRuntime } from '@/platform/runtime'
 import { correlationId, sanitizeContext, safeError, type DiagnosticEvent, type Operation, type Subsystem } from './events'
+import { reportFailure } from './reports'
+
+// Only instrument known operation boundaries. The support journal itself never leaves the device.
+const desktopLocations: Partial<Record<Subsystem, string>> = {
+  projects: 'desktop_projects', stages: 'desktop_stages', documents: 'desktop_word', migrations: 'desktop_migration',
+  sync: 'desktop_sync',
+}
 export interface DiagnosticStats { count: number; bytes: number; last_event_at: string | null; write_failed?: boolean }
 export interface DiagnosticAdapter {
   append(events: DiagnosticEvent[]): Promise<void>; stats(): Promise<DiagnosticStats>
@@ -39,11 +46,18 @@ export class Diagnostics {
     // A diagnostic write failure never alters the business operation or sync ACK.
     await this.flight.catch(() => { this.writeFailed = true })
   }
-  async run<T>(subsystem: Subsystem, operation: Operation, action: (correlation: string) => Promise<T>, correlation?: string): Promise<T> {
+  async run<T>(subsystem: Subsystem, operation: Operation, action: (correlation: string) => Promise<T>, correlation?: string, location?: string): Promise<T> {
     const id = this.record(subsystem, operation, 'requested', correlation)
     this.record(subsystem, operation, 'started', id)
     try { const result = await action(id); this.record(subsystem, operation, 'succeeded', id); return result }
-    catch (error) { this.record(subsystem, operation, 'failed', id, safeError(error), 'error'); throw error }
+    catch (error) {
+      const site = location ?? (this.adapter === desktop
+        ? operation === 'sync_cycle' ? 'desktop_sync_cycle' : desktopLocations[subsystem]
+        : undefined)
+      if (site) reportFailure(site, subsystem, operation, error)
+      this.record(subsystem, operation, 'failed', id, safeError(error), 'error')
+      throw error
+    }
   }
   async stats() { await this.flush(); return { ...await this.adapter.stats(), write_failed: this.writeFailed } }
   async copy() { await this.flush(); await this.adapter.copy(await this.adapter.text(true)) }

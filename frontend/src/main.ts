@@ -1,4 +1,5 @@
 import { diagnostics } from './diagnostics/service'
+import { reportFailure } from './diagnostics/reports'
 import { safeError } from './diagnostics/events'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
@@ -27,8 +28,18 @@ export async function bootstrap(): Promise<void> {
 
   app.use(pinia)
   diagnostics.record('application', 'runtime_start', 'succeeded')
-  app.config.errorHandler = error => { diagnostics.record('application', 'runtime_start', 'failed', undefined, safeError(error), 'error') }
-  window.addEventListener('unhandledrejection', event => { diagnostics.record('application', 'load', 'failed', undefined, safeError(event.reason), 'error') })
+  app.config.errorHandler = error => {
+    reportFailure('vue_handler', 'application', 'load', error)
+    diagnostics.record('application', 'runtime_start', 'failed', undefined, safeError(error), 'error')
+  }
+  window.addEventListener('unhandledrejection', event => {
+    reportFailure('unhandled_rejection', 'application', 'load', event.reason)
+    diagnostics.record('application', 'load', 'failed', undefined, safeError(event.reason), 'error')
+  })
+  window.addEventListener('error', event => {
+    if (event.error) reportFailure('window_error', 'application', 'load', event.error)
+  })
+  router.onError(error => reportFailure('route_load', 'application', 'load', error))
   app.use(IonicVue)
   app.use(router)
 

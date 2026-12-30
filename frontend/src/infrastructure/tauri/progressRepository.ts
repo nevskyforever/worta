@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { observeFailure } from '@/diagnostics/reports'
 import { afterProgressWrite, afterProjectWrite } from '@/services/localNoteWrites'
 
 import type {
@@ -11,21 +12,21 @@ import type { ProgressResult, Project } from '@/types/api'
 export class TauriProgressRepository implements ProgressRepository {
   add(input: ManualProgressInput): Promise<ProgressResult> {
     const command = input.stageId ? 'add_stage_progress' : 'add_project_progress'
-    return invoke<ProgressResult>(command, { command: {
+    return observeFailure('desktop_progress', input.stageId ? 'stages' : 'projects', 'progress_writer', invoke<ProgressResult>(command, { command: {
       projectId: input.projectId,
       ...(input.stageId ? { stageId: input.stageId } : {}),
       newTotal: input.newTotal,
       ...(input.expectedHeads===undefined?{}:{expectedHeads:input.expectedHeads}),
-    } }).then(afterProgressWrite)
+    } })).then(afterProgressWrite)
   }
 
   remove(input: RemoveProgressInput): Promise<Project> {
-    return invoke<Project>('delete_progress', {
+    return observeFailure('desktop_progress', input.stageId ? 'stages' : 'projects', 'remove', invoke<Project>('delete_progress', {
       command: {
         projectId: input.projectId,
         entryId: input.entryId,
         stageId: input.stageId ?? null,
       },
-    }).then(afterProjectWrite(input.projectId))
+    })).then(afterProjectWrite(input.projectId))
   }
 }

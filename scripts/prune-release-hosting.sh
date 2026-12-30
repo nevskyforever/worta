@@ -32,29 +32,12 @@ fi
 REMOTE_DIR_QUOTED="$(printf '%q' "$SSH_UPLOAD_DIR")"
 KEEP_COUNT_QUOTED="$(printf '%q' "$KEEP_COUNT")"
 
-echo "На хостинге сохраняются последние $KEEP_COUNT версии Windows, macOS ARM и macOS Intel."
-ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
-  "RELEASE_DIR=$REMOTE_DIR_QUOTED RELEASE_KEEP_COUNT=$KEEP_COUNT_QUOTED sh -s" <<'REMOTE_SCRIPT'
-set -eu
-
-cd "$RELEASE_DIR"
-
-prune_versions() {
-  index=0
-  for artifact in $(ls -1t -- "$@" 2>/dev/null || true); do
-    [ -f "$artifact" ] || continue
-    index=$((index + 1))
-    if [ "$index" -le "$RELEASE_KEEP_COUNT" ]; then
-      continue
-    fi
-    rm -f -- "$artifact" "$artifact.sig"
-    printf 'Удалён устаревший релиз: %s\n' "$artifact"
-  done
-}
-
-# macOS variants are kept separately: each architecture needs three usable
-# archives even when a release was built for just one of them.
-prune_versions nfprogress-windows-x86_64-*-setup.exe
-prune_versions nfprogress-mac-arm-*.zip
-prune_versions nfprogress-mac-intel-*.zip
-REMOTE_SCRIPT
+# Run only after successful publication. Always preserve active updater references.
+published=""
+if [ -n "${PUBLISHED_VERSION:-}" ]; then
+  [[ "$PUBLISHED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
+  published="--published $PUBLISHED_VERSION"
+fi
+ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$SSH_TARGET" \
+  "python3 - $REMOTE_DIR_QUOTED --keep $KEEP_COUNT_QUOTED $published --apply" \
+  < "$(dirname "$0")/maintenance/release_retention.py"

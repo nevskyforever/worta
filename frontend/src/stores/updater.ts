@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { reportFailure } from '@/diagnostics/reports'
 import type { Update } from '@tauri-apps/plugin-updater'
 
 import {
@@ -140,6 +141,7 @@ export const useUpdaterStore = defineStore('updater', () => {
       status.value = 'available'
       return true
     } catch (error) {
+      reportFailure('desktop_updater', 'application', 'load', error)
       errorMessage.value = errorText(error)
       status.value = 'error'
       if (manual) notifications.error(locale.translate('Не удалось проверить обновления.'))
@@ -185,6 +187,7 @@ export const useUpdaterStore = defineStore('updater', () => {
         const { exit } = await import('@tauri-apps/plugin-process')
         await exit(0)
       } catch (error) {
+        reportFailure('desktop_updater', 'application', 'update', error)
         errorMessage.value = errorText(error)
         status.value = 'error'
         notifications.error(locale.translate('Не удалось установить обновление.'))
@@ -213,6 +216,7 @@ export const useUpdaterStore = defineStore('updater', () => {
       const { relaunch } = await import('@tauri-apps/plugin-process')
       await relaunch()
     } catch (error) {
+      reportFailure('desktop_updater', 'application', 'update', error)
       errorMessage.value = errorText(error)
       status.value = 'error'
       notifications.error(locale.translate('Не удалось установить обновление.'))

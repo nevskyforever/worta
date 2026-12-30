@@ -1,12 +1,14 @@
 import { ApiError } from '@/api/client'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
+import { diagnosticCopy } from './diagnosticCopy'
 
 const column = { ru: 0, en: 1, es: 2, de: 3, fr: 4, pt_BR: 5 } as const satisfies Record<SupportedLanguage, number>
 type Translation = [ru: string, en: string, es: string, de: string, fr: string, pt_BR: string]
 
 // The admin console is a standalone entry point, including before the workspace loads.
 const copy = {
+  ...diagnosticCopy,
   documentsRequired: ['Для открытия регистрации опубликуйте актуальные условия и политику.', 'Publish the current terms and privacy policy to open registration.', 'Publica las condiciones y la política de privacidad vigentes para abrir el registro.', 'Veröffentlichen Sie die aktuellen Bedingungen und die Datenschutzerklärung, um die Registrierung zu öffnen.', 'Publiez les conditions et la politique de confidentialité en vigueur pour ouvrir les inscriptions.', 'Publique os termos e a política de privacidade vigentes para abrir o cadastro.'],
   title: ['Администрирование', 'Administration', 'Administración', 'Verwaltung', 'Administration', 'Administração'],
   owner: ['Владелец', 'Owner', 'Propietario', 'Inhaber', 'Propriétaire', 'Proprietário'],

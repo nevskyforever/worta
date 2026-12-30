@@ -13,6 +13,10 @@
     {"file": "agreement.closed", "type": "user_agreement", "revision": "2026-12-20.2", "title": "Пользовательское соглашение облачного сервиса worta"},
     {"file": "warning", "type": "beta_terms", "revision": "private-beta-warning-brand-2", "title": "Закрытое тестирование worta"}
   ],
+  "diagnostics": [
+    {"file": "privacy.diagnostics", "type": "privacy_policy", "revision": "2026-12-30.1", "title": "Политика обработки персональных данных worta"},
+    {"file": "agreement.diagnostics", "type": "user_agreement", "revision": "2026-12-30.1", "title": "Пользовательское соглашение облачного сервиса worta"}
+  ],
   "stable": [
     {"file": "privacy.stable", "type": "privacy_policy", "revision": "2026-12-20.7", "title": "Политика обработки персональных данных worta"},
     {"file": "agreement.stable", "type": "user_agreement", "revision": "2026-12-20.7", "title": "Пользовательское соглашение облачного сервиса worta"}

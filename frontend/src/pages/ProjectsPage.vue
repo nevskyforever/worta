@@ -29,6 +29,7 @@ import { integrationsApi } from '@/api/integrations'
 import { settingsApi } from '@/api/settings'
 import { safeError } from '@/diagnostics/events'
 import { diagnostics } from '@/diagnostics/service'
+import { reportFailure } from '@/diagnostics/reports'
 import { useLocaleStore } from '@/stores/locale'
 import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useNotificationsStore } from '@/stores/notifications'
@@ -373,6 +374,7 @@ async function synchronizeSources(projectId?: string) {
   const correlation = diagnostics.record('documents', 'documents_sync', 'started')
   const result = await (projectId ? integrationsApi.runProjectSyncs(projectId) : integrationsApi.runAllSync())
     .catch(error => {
+      reportFailure('desktop_word', 'documents', 'documents_sync', error)
       diagnostics.record('documents', 'documents_sync', 'failed', correlation, safeError(error), 'error')
       throw error
     })

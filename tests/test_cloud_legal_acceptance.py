@@ -414,3 +414,17 @@ def test_release_requires_current_terms_and_binds_an_invitation_atomically(cloud
             UserDocumentAcceptance.user_id == user.id)).all()
         assert len(rows) == required and all(row.acceptance_method == 'invitation' for row in rows)
         assert {row.content_checksum for row in rows} == {doc['content_checksum'] for doc in payload['documents']}
+
+
+def test_diagnostics_release_does_not_conflate_optional_consent_with_cloud_access():
+    from backend.app.cloud.legal_documents import diagnostics_digest
+    assert diagnostics_digest() == '4392c62cb08506e0829161bb77572d5f27965fb4ae7d66bbbb2a90a93958ed59'
+    registry = configured_registry(diagnostics_digest())
+    assert registry.public_registration_ready
+    privacy, agreement = registry.current('ru')
+    assert not privacy.mandatory and not privacy.requires_explicit_acceptance
+    assert '4.1. Краткие отчёты' in privacy.content and 'до 30 дней' in privacy.content
+    assert agreement.mandatory and agreement.requires_explicit_acceptance
+    assert 'отдельного согласия' in agreement.content
+    assert privacy.revision == agreement.revision == '2026-12-30.1'
+    assert configured_registry(stable_digest()).current('ru')[0].revision == '2026-12-20.7'

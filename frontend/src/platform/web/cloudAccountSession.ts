@@ -2,6 +2,7 @@ import { inspectPendingNote, type PendingNote } from './pendingNote'
 import { cachedTransport, clearReadCache } from './verifiedReadCache'
 import { BrowserDiagnostics } from '@/diagnostics/browser'
 import { Diagnostics } from '@/diagnostics/service'
+import { observeFailure, reportFailure } from '@/diagnostics/reports'
 import { writingDate } from './writingDay'
 import { calendarAvailable, nextAutoFreeze } from './autoFreezeWriter'
 import { readPreferences, writePreferences } from '@/cloud/sharedPreferences'
@@ -180,7 +181,7 @@ export class BrowserCloudAccountSession {
     this.assertWebRuntime()
     if (this.status === 'logged_out' || this.status === 'legal_required') throw new StaleAuthContextError()
     const { value, context } = await this.journal.run('projects', 'load', () =>
-      this.auth.authorized(token => cloudProjectsApi.list(token, signal)))
+      this.auth.authorized(token => cloudProjectsApi.list(token, signal)), undefined, 'web_catalog')
     if (!this.auth.isCurrent(context)) throw new StaleAuthContextError()
     if (!value || !Array.isArray(value.cloud_project_ids) || !Number.isSafeInteger(value.cloud_project_count)
       || !Number.isSafeInteger(value.max_cloud_projects) || value.cloud_project_count !== value.cloud_project_ids.length
@@ -223,7 +224,7 @@ export class BrowserCloudAccountSession {
       auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
       projectIds: [...projectIds], signal: operation.signal, cacheTransport: delivery === 'cached-recovery',
       current: () => !this.disposed && operation.lease.isCurrent(),
-    }))
+    }), undefined, 'web_catalog')
   }
 
   async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery' | 'cached-recovery', stageBalance = false,
@@ -236,7 +237,7 @@ export class BrowserCloudAccountSession {
     return this.journal.run('sync', 'load', () => readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, stageBalance, proposedName,
       delivery: delivery === 'cached-recovery' ? 'recovery' : delivery, cacheTransport: delivery === 'cached-recovery',
       signal: active,
-      current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) }))
+      current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) }), undefined, 'web_project_read')
   }
 
   /** Explicit ciphertext receipt only; no owner apply, project opening or background work. */
@@ -348,7 +349,8 @@ export class BrowserCloudAccountSession {
   }
 
   async savePreferences(prior:PreferenceSnapshot, patch:PreferenceSnapshot['values'], signal:AbortSignal) {
-    return writePreferences({...this.unlockedSync(signal), changed: () => new BrowserCloudReadError('server_changed')}, prior, patch)
+    return observeFailure('web_settings', 'settings', 'save',
+      writePreferences({...this.unlockedSync(signal), changed: () => new BrowserCloudReadError('server_changed')}, prior, patch))
   }
 
   private unlockedSync(signal?: AbortSignal) {
@@ -543,6 +545,9 @@ export class BrowserCloudAccountSession {
         canonical_user_id: h.account_id, event_id: h.event_id, entity_type: 'account_game', entity_id: h.entity_id,
         updated_at: h.updated_at, scope: 'account', revision: h.revision, operation: 'upsert', deleted_at: null,
       } }, cursor, current.projectId === null ? current.catalogEpoch : current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 19 || event.version === 17 || event.version === 16 || event.version === 15 || event.version === 22 ? event.version : undefined))
+    } catch (error) {
+      reportFailure('web_game', 'game', 'save', error)
+      throw error
     } finally { frame.fill(0) }
     const verified = await this.readGameSource(projectId, active)
     check()
@@ -587,7 +592,8 @@ export class BrowserCloudAccountSession {
 
   async changeCatalog(source: BrowserCloudProjectRead | EmptyCatalogRead, edit: CatalogEdit, signal: AbortSignal) {
     const editedAt = new Date().toISOString()
-    return this.saveDraft(signal, report => this.commitCatalog(source, edit, signal, editedAt, report))
+    return observeFailure('web_catalog_write', 'projects', 'update',
+      this.saveDraft(signal, report => this.commitCatalog(source, edit, signal, editedAt, report)))
   }
 
   private async commitCatalog(source: BrowserCloudProjectRead | EmptyCatalogRead, edit: CatalogEdit, signal: AbortSignal,
@@ -634,6 +640,9 @@ export class BrowserCloudAccountSession {
     try {
       await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [item],
         { cursor, epoch: planHead.epoch, parentId: structure.order!.header.event_id }, operation.signal))
+    } catch (error) {
+      reportFailure('web_stage', 'stages', 'reorder', error)
+      throw error
     } finally {
       item.object.nonce.fill(0)
       item.object.ciphertext.fill(0)
@@ -647,8 +656,9 @@ export class BrowserCloudAccountSession {
 
   async saveWebStage(edit: StageEdit, signal: AbortSignal, baseline?: BrowserCloudProjectRead) {
     const draft = structuredClone(edit)
-    if (!baseline || edit.complete) return this.commitWebStage(draft, signal)
-    return this.saveDraft(signal, report => this.commitWebStage(draft, signal, baseline, report))
+    return observeFailure('web_stage', 'stages', edit.create ? 'create' : 'update',
+      !baseline || edit.complete ? this.commitWebStage(draft, signal)
+        : this.saveDraft(signal, report => this.commitWebStage(draft, signal, baseline, report)))
   }
 
   private async commitWebStage(edit: StageEdit, signal: AbortSignal, baseline?: BrowserCloudProjectRead, report?: () => void) {
@@ -774,7 +784,7 @@ export class BrowserCloudAccountSession {
     const editedAt = canonicalizeSyncTimestamp(new Date().toISOString())
     const send = (report?: () => void) => this.commitWebProject(projectId, cursor, eventId, name, plan, signal,
       status, cover, balance, editedAt, baseline, report)
-    return baseline && !status ? this.saveDraft(signal, send) : send()
+    return observeFailure('web_project_write', 'projects', 'update', baseline && !status ? this.saveDraft(signal, send) : send())
   }
 
   private async commitWebProject(projectId: string, cursor: number, eventId: string, name: string,
@@ -935,7 +945,7 @@ export class BrowserCloudAccountSession {
     baseline?: BrowserCloudProjectRead) {
     return this.journal.run(first.kind === 'document' ? 'documents' : 'sync',
       first.kind === 'map' ? 'map_writer' : first.kind === 'document' ? 'document_writer' : 'save',
-      () => this.saveDraft(signal, report => this.commitMaterials(first, signal, extra, report, baseline)))
+      () => this.saveDraft(signal, report => this.commitMaterials(first, signal, extra, report, baseline)), undefined, 'web_material')
   }
 
   private async commitMaterials(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map' | 'note'}>[],
@@ -1207,6 +1217,9 @@ export class BrowserCloudAccountSession {
           cursor, head.epoch, parentId, plan.parent, operation.signal)
         : encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, sealed.facts,
           { cursor, epoch: head.epoch, parentId: null, progressParent: parentId }, operation.signal).then(() => undefined))
+    } catch (error) {
+      reportFailure('web_progress', 'projects', 'progress_writer', error)
+      throw error
     } finally {
       for (const item of [...sealed.facts, ...sealed.actions, ...sealed.credits]) {
         item?.object.nonce.fill(0)
@@ -1446,7 +1459,7 @@ export class BrowserCloudAccountSession {
     if (!current()) throw new BrowserCloudReadError('key_locked')
     if (!Number.isFinite(total) || total < 0)
       throw new BrowserCloudReadError('unsupported_history')
-    const online = await this.createOnlineProject(name, signal, plan, total, cover)
+    const online = await observeFailure('web_project_write', 'projects', 'create', this.createOnlineProject(name, signal, plan, total, cover))
     if (online) return online
     if (total || cover) throw new BrowserCloudReadError('unsupported_history')
     if (this.pendingCreate) throw new BrowserPersistenceError('writer_busy')

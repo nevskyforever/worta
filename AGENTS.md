@@ -103,6 +103,23 @@ Production Desktop targets:
   the existing `scripts/upload-release.sh`; the WORTA document root is
   `/home/n/nevskyfore/worta/public_html` and its app directory is `app/`.
 
+### Хранение сборок worta
+
+* После успешной проверки публикации на хостинге оставляйте три последних
+  сборки каждой платформы отдельно (Windows x64, macOS Apple Silicon и Intel).
+  Запускайте `scripts/prune-release-hosting.sh` только после подтверждения
+  публикации и проверки архивов. Порядок задают номера версий. Сохраняйте
+  подписи вместе с установщиками, все цели действующих манифестов и сборки
+  незавершённых выпусков. GitHub Releases остаётся постоянным архивом.
+  Не смешивайте стабильный канал, бета-канал и старый хостинг.
+* После выпуска Web на VPS из проверенной ревизии GitHub оставляйте три
+  последних проверенных комплекта Web, включая действующий. Используйте
+  `scripts/maintenance/web_retention.py` по [инструкции](docs/infra/VPS_DISK_20261214.md).
+  Порядок берите из истории успешных публикаций. Сначала проверяйте списки
+  SHA-256 и полноту архивов для отката. Не удаляйте рабочие ресурсы открытых
+  вкладок и данные, необходимые для восстановления. Ротация сборок никогда
+  не даёт разрешения на удаление пользовательских данных, дампов и ключей.
+
 ## General working rules
 
 * Perform only the task specified by the user.
@@ -316,6 +333,9 @@ opened from the Help menu in `main_UI.py`.
 
 * Do not perform GUI testing without the user's explicit authorization in the current chat. This includes launching an application for visual or interactive testing, computer-use automation, and browser tests through Playwright or similar tools. Once granted, GUI authorization applies to subsequent tasks in this chat within its stated scope. Do not ask again unless the user revokes or limits it.
 * Without that authorization, use non-GUI checks and report any unverified visual or interactive behavior.
+* The `backend`, `frontend` and `prepush` modes of `local_acceptance.sh`
+  include browser scenarios, including through pytest. Without GUI authorization,
+  run `quick` and the relevant non-browser suites separately.
 
 After making changes:
 

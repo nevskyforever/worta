@@ -35,6 +35,7 @@ from .cloud.legal_documents import configured_registry
 from .cloud.registration_captcha import RegistrationCaptcha
 from .cloud.router import SignupThrottle, router as cloud_router
 from .cloud.admin_router import router as cloud_admin_router
+from .cloud.diagnostic_admin import router as diagnostic_admin_router
 from .cloud.aggregate_usage import configured_usage
 from .cloud.monitoring import ApiMeasurements, router as monitoring_router
 from .cloud.projects_router import router as cloud_projects_router
@@ -343,6 +344,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     app.include_router(cloud_recovery_router)
     app.include_router(cloud_encrypted_blobs_router)
     app.include_router(cloud_admin_router)
+    app.include_router(diagnostic_admin_router)
     app.include_router(monitoring_router)
     if services is None:
         from fastapi import Body

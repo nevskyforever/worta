@@ -1,4 +1,5 @@
 import { apiRequest } from './client'
+import { observeFailure, reportConsent, reportFailure } from '@/diagnostics/reports'
 import { currentPlatform } from '@/platform/runtime'
 import { announceProgressWrite } from '@/services/localNoteWrites'
 import type {
@@ -28,6 +29,19 @@ function stageQuery(stageId?: string | null): string {
 async function nativeInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<T>(command, args)
+}
+
+// These file commands reject with strings for invalid, unavailable or changed inputs.
+// Only known technical codes and unexpected JS exceptions are useful for diagnosis.
+function observeFileOperation<T>(location: 'desktop_sync' | 'desktop_word', operation: string, work: Promise<T>): Promise<T> {
+  if (!reportConsent.value) return work
+  return work.catch(error => {
+    if (error === 'sync_failed' || error === 'Database' || error === 'InvalidState' || error === 'storage_failed'
+      || (error instanceof Error && !(error instanceof DOMException))) {
+      reportFailure(location, 'documents', operation, error)
+    }
+    throw error
+  })
 }
 
 async function afterProgressWrite<T extends SyncRunResult | WordImportResult>(result: T): Promise<T> {
@@ -83,11 +97,13 @@ export const integrationsApi = {
 
   confirmSync(projectId: string, stageId?: string | null): Promise<SyncRunResult> {
     if (currentPlatform() !== 'tauri') return Promise.reject(new Error('Доступно только в desktop-приложении.'))
-    return nativeInvoke<SyncRunResult>('confirm_external_progress', { projectId, stageId: stageId ?? null }).then(afterProgressWrite)
+    return observeFileOperation('desktop_sync', 'progress_writer',
+      nativeInvoke<SyncRunResult>('confirm_external_progress', { projectId, stageId: stageId ?? null }).then(afterProgressWrite))
   },
   runSync(projectId: string, stageId?: string | null): Promise<SyncRunResult> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncRunResult>('refresh_external_progress', { projectId, stageId: stageId ?? null }).then(afterProgressWrite)
+      return observeFileOperation('desktop_sync', 'documents_sync',
+        nativeInvoke<SyncRunResult>('refresh_external_progress', { projectId, stageId: stageId ?? null }).then(afterProgressWrite))
     }
     return apiRequest<SyncRunResult>(
       `${projectSyncPath(projectId)}/run${stageQuery(stageId)}`,
@@ -97,7 +113,9 @@ export const integrationsApi = {
 
   runProjectSyncs(projectId: string): Promise<SyncBatchResult> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncBatchResult>('run_project_document_syncs', { projectId }).then(afterProgressBatch)
+      // The batch rejects on database/worker failure only. Individual file errors are resolved items.
+      return observeFailure('desktop_word', 'documents', 'documents_sync',
+        nativeInvoke<SyncBatchResult>('run_project_document_syncs', { projectId }).then(afterProgressBatch))
     }
     return apiRequest<SyncBatchResult>(`${projectSyncPath(projectId)}/run-all`, {
       method: 'POST',
@@ -115,7 +133,7 @@ export const integrationsApi = {
 
   inspectScrivener(path: string): Promise<ScrivenerItem[]> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<ScrivenerItem[]>('inspect_scrivener', { command: { path } })
+      return observeFileOperation('desktop_sync', 'load', nativeInvoke<ScrivenerItem[]>('inspect_scrivener', { command: { path } }))
     }
     const params = new URLSearchParams({ path })
     return apiRequest<ScrivenerItem[]>(`/api/integrations/scrivener/items?${params.toString()}`)
@@ -123,10 +141,11 @@ export const integrationsApi = {
 
   countWord(file: File): Promise<WordCountResult> {
     if (currentPlatform() === 'tauri') {
-      return file.arrayBuffer().then((buffer) => nativeInvoke<number>('count_word_document', { command: {
+      const count = file.arrayBuffer().then((buffer) => nativeInvoke<number>('count_word_document', { command: {
         bytes: Array.from(new Uint8Array(buffer)),
         filename: file.name,
       } }).then((symbols) => ({ symbols })))
+      return observeFileOperation('desktop_word', 'load', count)
     }
     const body = new FormData()
     body.set('file', file, file.name)
@@ -142,12 +161,13 @@ export const integrationsApi = {
     stageId?: string | null,
   ): Promise<WordImportResult> {
     if (currentPlatform() === 'tauri') {
-      return file.arrayBuffer().then((buffer) => nativeInvoke<WordImportResult>('import_word_document', { command: {
+      const imported = file.arrayBuffer().then((buffer) => nativeInvoke<WordImportResult>('import_word_document', { command: {
         projectId,
         stageId: stageId ?? null,
         bytes: Array.from(new Uint8Array(buffer)),
         filename: file.name,
       } })).then(afterProgressWrite)
+      return observeFileOperation('desktop_word', 'project_import', imported)
     }
     const body = new FormData()
     body.set('file', file, file.name)

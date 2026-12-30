@@ -1,0 +1,44 @@
+[Unit]
+Description=worta diagnostics counters
+Requires=worta-diagnostics-report.socket worta-diagnostics-admin.socket
+After=worta-diagnostics-report.socket worta-diagnostics-admin.socket
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+Sockets=worta-diagnostics-report.socket worta-diagnostics-admin.socket
+DynamicUser=yes
+StateDirectory=worta-diagnostics
+StateDirectoryMode=0700
+WorkingDirectory=/opt/worta
+ExecStart=/usr/bin/python3 -EsB -m diagnostics.collector
+Restart=on-failure
+RestartSec=30s
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=-/etc/worta -/opt/worta/staging -/var/lib/worta -/var/lib/postgresql -/var/backups -/run/postgresql
+UMask=0077
+MemoryHigh=48M
+MemoryMax=64M
+CPUQuota=10%
+Nice=15
+TasksMax=8
+LimitNOFILE=64
+LimitCORE=0
+LimitFSIZE=20M
+LogRateLimitIntervalSec=1min
+LogRateLimitBurst=3
+
+[Install]
+WantedBy=multi-user.target
