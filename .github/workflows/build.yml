@@ -752,6 +752,8 @@ jobs:
             $env:VITE_API_BASE_URL = 'https://app.worta.ru'
             $env:VITE_DESKTOP_CLOUD = '1'
             $env:VITE_DESKTOP_BETA = '0'
+            $env:VITE_WORTA_ERROR_REPORTS = '1'
+            $env:WORTA_LEGAL_SET_SHA256 = '19708e41012ab2000714ed2c5bddcf3002799ebd56f9275c4ff23b792c2c2f2f'
           }
           npx tauri build `
             --target x86_64-pc-windows-msvc `
