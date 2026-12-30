@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends { projectId: string; name: string | null; origin: 'local' | 'remote'; status: string }">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { IonIcon } from '@ionic/vue'
 import { closeOutline, cloudOutline } from 'ionicons/icons'
 import { useLocaleStore } from '@/stores/locale'
@@ -12,7 +12,7 @@ const props = defineProps<{
   error?: string | null
   capacity: { used: number; limit: number } | null
 }>()
-const emit = defineEmits<{ open: []; close: []; import: [id: string] }>()
+defineEmits<{ open: []; close: []; import: [id: string] }>()
 const t = useLocaleStore().translate
 const dialog = ref<HTMLDialogElement>()
 const slotsLeft = computed(() => props.capacity
@@ -21,15 +21,17 @@ const slotsLeft = computed(() => props.capacity
     })
   : t('Лимит синхронизации недоступен.'))
 const opened = ref(false)
-function show() {
-  emit('open')
+async function show() {
+  if (opened.value) return
   opened.value = true
+  await nextTick()
   dialog.value?.showModal()
 }
+defineExpose({ show })
 </script>
 
 <template>
-  <button type="button" class="nf-button nf-button--secondary project-picker" data-testid="choose-sync-projects" @click="show">
+  <button type="button" class="nf-button nf-button--secondary project-picker" data-testid="choose-sync-projects" @click="$emit('open'); show()">
     <IonIcon :icon="cloudOutline" aria-hidden="true" />{{ t('Выбрать проекты для синхронизации') }}
   </button>
   <Teleport to="body">

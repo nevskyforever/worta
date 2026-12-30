@@ -6,7 +6,13 @@ import type { NoteSyncProductionResult } from './noteSyncTransportRouter'
 
 export class CloudProjectBootstrapBlockedError extends Error {
   readonly name = 'CloudProjectBootstrapBlockedError'
-  constructor(readonly code: string) { super(code) }
+  // Reuse the exact failed preflight without serializing IDs or bootstrap tokens.
+  readonly #registry?: CloudRegistryReconciliation
+  constructor(readonly code: string, registry?: CloudRegistryReconciliation) {
+    super(code)
+    this.#registry = registry
+  }
+  get registry() { return this.#registry }
 }
 
 export interface CloudRegistryReconciliation {
@@ -83,7 +89,7 @@ export class CloudProjectBootstrapCoordinator {
     const reasons: string[] = []
     for (const project of remoteResult.value.projects) {
       const match = localByProject.get(project.project_id)
-      if (project.state === 'legacy' || project.bootstrap_id === null || project.origin_device_id === null) {
+      if (project.state === 'legacy' || !project.bootstrap_id || !project.origin_device_id) {
         reasons.push(`legacy:${project.project_id}`)
       } else if (!match) {
         reasons.push(`missing_local_binding:${project.project_id}`)
@@ -162,7 +168,7 @@ export class CloudProjectBootstrapCoordinator {
     if (!registry.readyForNormalCycle) {
       // Keep project IDs in the registry. Only the reason code belongs in diagnostics.
       const code = registry.reasons[0]?.split(':', 1)[0] ?? 'cloud_projects_not_connected'
-      throw new CloudProjectBootstrapBlockedError(code)
+      throw new CloudProjectBootstrapBlockedError(code, registry)
     }
     return this.workers.runOnce(identity.localAccountId, identity.deviceId)
   }
@@ -217,17 +223,7 @@ export class CloudProjectBootstrapCoordinator {
     }))
     this.assertCurrent(context)
     project = await this.repository.confirmRegistration(scope(project), 'active', completion.value.current_cursor)
-    const registry = await this.reconcile(identity)
-    if (!registry.readyForCycle) {
-      report?.('remaining_work')
-      return { project, registry, hasRemainingWork: true }
-    }
-    report?.('pulling_remote_notes')
-    const cycle = await this.workers.runOnce(identity.localAccountId, identity.deviceId)
-    try { project = await this.repository.markReady(scope(project)) } catch { /* bounded cycle may need an exact retry */ }
-    const hasRemainingWork = project.phase !== 'ready' || cycle.hasRemainingWork
-    report?.(hasRemainingWork ? 'remaining_work' : 'initial_sync_completed')
-    return { project, registry: await this.reconcile(identity), cycle, hasRemainingWork }
+    return this.finishBootstrap(context, identity, project, report)
   }
 
   private async importRemoteProjectOnce(
@@ -241,26 +237,55 @@ export class CloudProjectBootstrapCoordinator {
     const remote = await this.auth.authorized(token => cloudProjectsApi.listBootstraps(token))
     this.assertCurrent(context)
     const descriptor = remote.value.projects.find(project => project.project_id === projectId)
-    if (!descriptor || descriptor.state !== 'active' || !descriptor.bootstrap_id) {
+    if (!descriptor || descriptor.state !== 'active' || !descriptor.bootstrap_id || !descriptor.origin_device_id) {
       throw new CloudProjectBootstrapBlockedError('remote_project_not_active')
     }
     if (metadataImport?.cursor !== undefined && remote.value.current_cursor > metadataImport.cursor) throw new MetadataImportContinuationError(metadataImport.cursor)
     if (metadataImport && metadataImport.bootstrapId !== descriptor.bootstrap_id) throw new CloudProjectBootstrapBlockedError('metadata_import_lineage')
-    let project = await this.repository.importRemote(
+    const project = await this.repository.importRemote(
       projectId, displayName, identity.localAccountId, identity.deviceId,
       descriptor.bootstrap_id, remote.value.current_cursor, metadataImport?.metadata ?? undefined,
     )
+    return this.finishBootstrap(context, identity, project, report)
+  }
+
+  private async finishBootstrap(
+    context: AuthContextSnapshot,
+    identity: BootstrapIdentity,
+    project: CloudProjectBootstrapRecord,
+    report?: CloudProjectBootstrapReporter,
+  ): Promise<CloudProjectBootstrapProgress> {
+    this.assertCurrent(context)
     const registry = await this.reconcile(identity)
+    this.assertCurrent(context)
     if (!registry.readyForCycle) {
       report?.('remaining_work')
       return { project, registry, hasRemainingWork: true }
     }
     report?.('pulling_remote_notes')
     const cycle = await this.workers.runOnce(identity.localAccountId, identity.deviceId)
-    try { project = await this.repository.markReady(scope(project)) } catch { /* retry after more bounded work */ }
-    const hasRemainingWork = project.phase !== 'ready' || cycle.hasRemainingWork
+    // Earlier confirmed projects had to wait for the last binding. The same
+    // account pull covers them, but SQLite must verify each durable ACK separately.
+    for (const record of registry.local) {
+      if (record.remote_state !== 'active') continue
+      const imported = record.mode === 'import_remote' && record.phase === 'captured'
+      const uploaded = record.mode === 'upload_existing' && record.phase === 'completing'
+      if (!imported && !uploaded) continue
+      this.assertCurrent(context)
+      try {
+        await this.repository.markReady(scope(record))
+      } catch {
+        // A bounded pull can stop short of this project's required cursor.
+        // Keep its durable phase and re-read it below before claiming success.
+      }
+    }
+    this.assertCurrent(context)
+    const refreshed = await this.reconcile(identity)
+    this.assertCurrent(context)
+    const current = refreshed.local.find(item => item.project_id === project.project_id) ?? project
+    const hasRemainingWork = current.phase !== 'ready' || !refreshed.readyForNormalCycle || cycle.hasRemainingWork
     report?.(hasRemainingWork ? 'remaining_work' : 'initial_sync_completed')
-    return { project, registry: await this.reconcile(identity), cycle, hasRemainingWork }
+    return { project: current, registry: refreshed, cycle, hasRemainingWork }
   }
 
   private async runSingleFlight(

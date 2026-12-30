@@ -88,6 +88,13 @@ export interface CloudProjectView {
   readonly reason: string | null
 }
 
+export function canResumeProjectConnection(project: CloudProjectView): boolean {
+  return project.origin === 'local' && project.mode !== null && [
+    'registering', 'preparing_initial_notes', 'uploading_initial_notes',
+    'completing_registration', 'pulling_remote_notes', 'remaining_work',
+  ].includes(project.status)
+}
+
 interface LocalProjectSummary {
   readonly id: string
   readonly name: string
@@ -191,6 +198,7 @@ function safeBootstrapReason(code: string): string { return presentStatus('error
 function safeRegistryReason(code: string): string { return presentStatus('error', code).description }
 
 const unverifiedProjectMessage = 'На устройстве есть похожий проект, но связь с облачной версией не подтверждена. Импорт и объединение пока недоступны.'
+const initializingProjectMessage = 'Первоначальное подключение удалённого проекта выполняется на другом устройстве.'
 
 function isAuthenticationFailure(error: unknown): boolean {
   return (error instanceof ApiError && error.status === 401) || error instanceof StaleAuthContextError
@@ -203,7 +211,7 @@ function needsLegalReview(error: unknown): boolean {
 function statusForRecord(record: CloudProjectBootstrapRecord): CloudProjectUiStatus {
   if (record.phase === 'prepared') return 'registering'
   if (record.phase === 'registered') return 'preparing_initial_notes'
-  if (record.phase === 'captured') return 'uploading_initial_notes'
+  if (record.phase === 'captured') return record.mode === 'import_remote' ? 'pulling_remote_notes' : 'uploading_initial_notes'
   if (record.phase === 'completing') return 'completing_registration'
   if (record.phase === 'ready') return 'initial_sync_completed'
   if (record.phase === 'paused') return 'paused'
@@ -258,11 +266,19 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const coverAuthority=ref<Record<string,CoverAuthorityStatus>>({})
   const metadataAuthority = ref<Record<string, MetadataAuthorityView>>({})
   const canRunCycle = ref(false)
-  // A missing binding by itself is normal when importing on a second device.
-  const projectBindingWarning = computed(() => status.value === 'blocked' && !canRunCycle.value
-    && projects.value.some(project => project.origin === 'local' && project.mode === null
-      && project.status === 'blocked' && project.reasonCode === 'missing_local_binding')
-    ? unverifiedProjectMessage : null)
+  const projectBindingWarning = computed(() => {
+    if (status.value !== 'blocked' || canRunCycle.value) return null
+    if (projects.value.some(project => project.origin === 'local' && project.mode === null
+      && project.status === 'blocked' && project.reasonCode === 'missing_local_binding')) return unverifiedProjectMessage
+    if (projects.value.some(project => project.status === 'import_available')) {
+      return 'Чтобы продолжить синхронизацию, откройте в настройках «Выбрать проекты для синхронизации» и подтвердите импорт облачных проектов.'
+    }
+    if (projects.value.some(project => project.reasonCode === 'initializing')) return initializingProjectMessage
+    if (projects.value.some(canResumeProjectConnection)) {
+      return 'Чтобы продолжить синхронизацию, откройте в настройках «Выбрать проекты для синхронизации» и нажмите «Безопасно продолжить».'
+    }
+    return null
+  })
   const projectBootstrapEnabled = canEnableCloudProjectSync()
   const authenticated = computed(() => username.value !== null)
 
@@ -444,7 +460,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     }
     errorMessage.value = safeErrorMessage(error)
     errorCode.value = technicalCode(error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown_error')
-    hasRemainingWork.value = false
+    hasRemainingWork.value = error instanceof CloudProjectBootstrapBlockedError && !!error.registry
     const loginError = signingIn ? loginErrorMessage(error) : null
     if (loginError || isAuthenticationFailure(error)) {
       lifecycleEpoch += 1
@@ -660,6 +676,13 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   function applyCycle(result: NoteSyncProductionResult, epoch: number, recovery = false): void {
     if (!current(epoch)) return
+    // A project may have appeared between the preflight and the final refresh.
+    // A successful earlier exchange cannot clear the new registry blocker.
+    if (!canRunCycle.value) {
+      status.value = 'blocked'
+      hasRemainingWork.value = true
+      return
+    }
     const cycle = result.transport_version === 3 ? result.cycle : undefined
     const healthy = !!cycle && !result.errors.length && !cycle.errors.length && !cycle.noteApply?.errors.length
     const transfers = Object.values(cycle?.uploads ?? {}).some(count => count > 0)
@@ -857,6 +880,16 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           }
         }
       } catch (error) {
+        if (current(epoch) && error instanceof CloudProjectBootstrapBlockedError && error.registry) {
+          canRunCycle.value = false
+          stopRecovery()
+          try {
+            await applyRegistry(error.registry, epoch)
+          } catch (refreshError) {
+            setFailure(refreshError, epoch)
+            throw refreshError
+          }
+        }
         setFailure(error, epoch)
         if (current(epoch) && recoveryToken === recoveryGeneration) {
           if (isSyncNetworkFailure(error)) scheduleRecovery(epoch, recoveryToken)
@@ -959,24 +992,29 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
     for (const remote of registry.remote) {
       if (recordById.has(remote.project_id) || localById.has(remote.project_id)) continue
-      const importAvailable = remote.state === 'active' && remote.bootstrap_id !== null
+      const importAvailable = remote.state === 'active' && !!remote.bootstrap_id && !!remote.origin_device_id
       next.push({
         projectId: remote.project_id, name: null, origin: 'remote',
         status: importAvailable ? 'import_available' : 'blocked',
         connectionAvailable: importAvailable, mode: 'import_remote',
-        reason: importAvailable ? null : remote.state === 'legacy'
-          ? 'Удалённый проект имеет устаревшее или неизвестное состояние. Безопасный импорт недоступен.'
-          : 'Первоначальное подключение удалённого проекта выполняется на другом устройстве.',
+        reasonCode: importAvailable ? 'missing_local_binding' : remote.state === 'initializing' ? 'initializing' : 'legacy',
+        reason: importAvailable ? null : remote.state === 'initializing' ? initializingProjectMessage
+          : 'Удалённый проект имеет устаревшее или неизвестное состояние. Безопасный импорт недоступен.',
       })
     }
 
-    projects.value = next.sort((left, right) => (left.name ?? left.projectId).localeCompare(right.name ?? right.projectId))
+    // Completing a pending connection must wait for the missing imports.
+    projects.value = next.sort((left, right) => Number(right.status === 'import_available') - Number(left.status === 'import_available')
+      || (left.name ?? left.projectId).localeCompare(right.name ?? right.projectId))
     readyNoteProjects.clear()
     for (const record of registry.local) if (record.phase === 'ready') readyNoteProjects.add(record.project_id)
     blockedEvents.value = [...new Set(registry.reasons.map(safeRegistryReason))]
     blockedEventCodes.value = [...new Set(registry.reasons.map(technicalCode))]
     canRunCycle.value = registry.readyForNormalCycle
-    if (!canRunCycle.value) stopRecovery()
+    if (!canRunCycle.value) {
+      stopRecovery()
+      if (unlocked && status.value !== 'syncing') status.value = 'blocked'
+    }
     hasRemainingWork.value = !registry.readyForNormalCycle
   }
 
@@ -1036,13 +1074,18 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         const result = await operation(report)
         if (!current(epoch)) return
         await applyRegistry(result.registry, epoch)
+        if (!current(epoch)) return
         if (result.cycle) applyCycle(result.cycle, epoch)
-        if (result.hasRemainingWork) setProjectStage(projectId, 'remaining_work', epoch)
-        else setProjectStage(projectId, 'initial_sync_completed', epoch)
+        if (result.hasRemainingWork && !['ready', 'paused', 'blocked'].includes(result.project.phase)) {
+          setProjectStage(projectId, 'remaining_work', epoch)
+        }
       } catch (error) {
         if (error instanceof MetadataImportContinuationError) {
-          if (current(epoch)) projects.value = projects.value.map(project => project.projectId === projectId
-            ? { ...project, status: 'import_available', connectionAvailable: true, reason: null } : project)
+          if (current(epoch)) projects.value = projects.value.map(project => {
+            if (project.projectId !== projectId) return project
+            const remote = project.origin === 'remote'
+            return { ...project, status: remote ? 'import_available' : 'remaining_work', connectionAvailable: remote, reason: null }
+          })
           throw error
         }
         setFailure(error, epoch)
@@ -1069,8 +1112,13 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   async function importProject(projectId: string, displayName: string): Promise<void> {
     if (!projectBootstrapEnabled) throw new CloudProjectBootstrapBlockedError('project_bootstrap_disabled')
     const epoch = lifecycleEpoch
+    const wasBlocked = !canRunCycle.value
     await diagnostics.run('projects', 'project_import', () => runProjectOperation(projectId, report => requireRuntime().importRemoteProject(projectId, displayName.trim(), report)))
-    if (current(epoch)) announceDataChange('projects')
+    if (!current(epoch)) return
+    announceDataChange('projects')
+    // The last confirmed import unblocks all connected projects, including
+    // durable local edits made while the account could not exchange events.
+    if (wasBlocked && canRunCycle.value && readyNoteProjects.has(projectId)) await syncAll()
   }
 
   async function resumeProject(projectId: string): Promise<void> {
@@ -1083,7 +1131,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       if (!project.name) throw new Error('Imported project name is unavailable.')
       return importProject(projectId, project.name)
     }
-    return bootstrapProject(projectId)
+    const epoch = lifecycleEpoch
+    await bootstrapProject(projectId)
+    if (current(epoch) && canRunCycle.value && readyNoteProjects.has(projectId)) await syncAll()
   }
 
   async function changeProjectPause(projectId: string, paused: boolean): Promise<void> {
@@ -1437,9 +1487,21 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       incompleteSync.value = true
       const codes = [...new Set(blockers.map(technicalCode))].slice(0, 8)
       for (const code of codes.length ? codes : [undefined]) {
-        diagnostics.record('sync', 'sync_phase', 'blocker', correlation,
-          { target_type: phaseCode(label), project_index: project, error_code: code }, 'warning')
+        diagnostics.record('sync', 'sync_phase', 'blocker', correlation, {
+          target_type: phaseCode(label), project_index: project, error_code: code,
+          // Distinguish imports, unfinished registrations and local collisions
+          // in a support journal without exposing any project identifiers.
+          ...(code === 'missing_local_binding' && {
+            count: projects.value.filter(p => p.status === 'import_available').length,
+            pending: projects.value.filter(p => p.reasonCode === 'initializing').length,
+            conflicts: projects.value.filter(p => p.origin === 'local' && p.reasonCode === code).length,
+          }),
+        }, 'warning')
       }
+    }
+    function pendingProjects() {
+      status.value = 'blocked'
+      pendingPhase('Проекты', 0, blockedEventCodes.value)
     }
     let count = 0
     let ids: string[] = []
@@ -1471,13 +1533,20 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       }
     }
     try {
+      if (!canRunCycle.value) {
+        // Registrations can finish on a different device without moving the
+        // event cursor. Recheck membership before attempting a normal cycle.
+        await refreshProjects()
+        check()
+        if (!canRunCycle.value) return pendingProjects()
+      }
       await retry()
       check()
       phase('Настройки')
       await (preferenceFlight?.promise ?? syncPreferences())
       check()
       if (preferenceState.value === 'error') pendingPhase('Настройки')
-      if (!canRunCycle.value) { pendingPhase('Проекты'); return }
+      if (!canRunCycle.value) return pendingProjects()
       if (!selected().length) return
       phase('Проекты')
       const mode = await runtime.metadataTransportMode()
@@ -1711,6 +1780,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       }
     } catch (error) {
       if (current(epoch) && unlocked) {
+        if (error instanceof CloudProjectBootstrapBlockedError && error.registry) return pendingProjects()
         incompleteSync.value = true
         failedPhase.value ||= syncProgress.value.phase
         if (error !== failure) reportFailure('desktop_sync_phase', 'sync', 'sync_phase', error)

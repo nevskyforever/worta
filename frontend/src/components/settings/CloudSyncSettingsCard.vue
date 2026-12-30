@@ -18,6 +18,7 @@ import { cloudLegalCopy } from '@/components/agreement/cloudLegalCopy'
 import { registrationWords } from '@/platform/web/registration'
 import { openExternalUrl } from '@/platform/runtime'
 import {
+  canResumeProjectConnection,
   useCloudSessionStore,
 } from '@/stores/cloudSession'
 import { useLocaleStore } from '@/stores/locale'
@@ -46,6 +47,7 @@ const registrationUrl = computed(() => webOrigin.value + '/register')
 const remember = ref(true)
 const trustDevice = ref(false)
 const running = computed(() => cloud.syncingAll || cloud.status === 'syncing')
+const projectBusy = computed(() => cloud.busy || running.value || !!cloud.registryRequests)
 // Show one outcome for the exchange, without project names or technical details.
 const pendingSync = computed(() => cloud.authenticated && cloud.hasProvisionedKey
   && !['key_locked', 'provisioning', 'logged_out'].includes(cloud.status)
@@ -58,6 +60,7 @@ const encryptionPasswordConfirmation = ref('')
 const unlockPassword = ref('')
 const recoveryKey = ref<Uint8Array | null>(null)
 const localError = ref<string | null>(null)
+const projectList = ref<{ show(): Promise<void> }>()
 const pendingImportProjectId = ref<string | null>(null)
 const importProjectName = ref('')
 
@@ -186,11 +189,17 @@ async function logout(): Promise<void> {
 }
 
 async function retry(): Promise<void> {
+  const account = cloud.username
   try {
     await cloud.syncAll()
   } catch {
     // The store reports only a redacted retryable state.
+    return
   }
+  // Only a manual request opens the picker. Sync just checked its contents.
+  if (account === cloud.username && cloud.projectBindingWarning && cloud.projects.some(
+    project => project.status === 'import_available' || canResumeProjectConnection(project),
+  )) await projectList.value?.show()
 }
 
 function requestImport(projectId: string): void {
@@ -200,7 +209,7 @@ function requestImport(projectId: string): void {
 }
 
 async function confirmImport(projectId: string): Promise<void> {
-  if (pendingImportProjectId.value !== projectId || cloud.busy) return
+  if (pendingImportProjectId.value !== projectId || projectBusy.value) return
   pendingImportProjectId.value = null
   try {
     await cloud.importProject(projectId, importProjectName.value)
@@ -213,10 +222,11 @@ async function confirmImport(projectId: string): Promise<void> {
 }
 
 async function resumeProject(projectId: string): Promise<void> {
+  localError.value = null
   try {
     await cloud.resumeProject(projectId)
-  } catch {
-    // Existing token, event IDs and durable progress remain unchanged.
+  } catch (error) {
+    if (error instanceof MetadataImportContinuationError) localError.value = t('Проверенные страницы сохранены. Повторите импорт, чтобы продолжить чтение истории.')
   }
 }
 
@@ -351,16 +361,17 @@ onBeforeUnmount(() => {
         </button>
       </CloudAccountActions>
 
-      <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects" :capacity="cloud.projectCapacity"
+      <CloudProjectList v-if="cloud.projectBootstrapEnabled" ref="projectList" :projects="cloud.projects" :capacity="cloud.projectCapacity"
+        :loading="!!cloud.registryRequests"
         :error="running ? null : localError || (!pendingSync && cloud.errorMessage ? t(cloud.errorMessage) : null)"
-        @open="!cloud.busy && !cloud.registryRequests && cloud.status !== 'syncing' && refreshProjects()" @import="requestImport" @close="clearProjectConfirmations"
+        @open="!projectBusy && refreshProjects()" @import="requestImport" @close="clearProjectConfirmations"
         :empty-message="t('Локальных и облачных проектов для подключения пока нет.')" v-slot="{ project }">
           <FriendlyStatus simple domain="project" :code="project.status" subsystem="projects" />
           <p v-if="project.status === 'local_only' && project.connectionAvailable" class="cloud-project__available">{{ t('Подключение доступно. Проект останется локальным, пока вы явно не подтвердите действие.') }}</p>
           <p v-if="project.reason">{{ t(project.reason) }}</p>
 
           <div v-if="project.status === 'import_available'" class="cloud-sync-card__actions">
-            <button v-if="pendingImportProjectId !== project.projectId" class="nf-button" type="button" :disabled="cloud.busy" @click="requestImport(project.projectId)">{{ t('Импортировать на это устройство') }}</button>
+            <button v-if="pendingImportProjectId !== project.projectId" class="nf-button" type="button" :disabled="projectBusy" @click="requestImport(project.projectId)">{{ t('Импортировать на это устройство') }}</button>
             <form v-else class="cloud-sync-card__inline-form" @submit.prevent="confirmImport(project.projectId)">
               <label>
                 <span>{{ t('Название для проекта без облачных настроек') }}</span>
@@ -369,14 +380,14 @@ onBeforeUnmount(() => {
               <p>{{ t('Проверенные настройки из облака зададут название и параметры проекта. Введите название только при отсутствии этих настроек.') }}</p>
               <p>{{ t('Это название используется только на этом устройстве. Будет создан новый минимальный локальный проект; совпадающий ID или локальное имя блокирует импорт, объединение и перезапись запрещены.') }}</p>
               <div class="cloud-sync-card__actions">
-                <button class="nf-button" type="submit" :disabled="cloud.busy">{{ t('Подтвердить импорт') }}</button>
+                <button class="nf-button" type="submit" :disabled="projectBusy">{{ t('Подтвердить импорт') }}</button>
                 <button class="nf-button nf-button--secondary" type="button" :disabled="cloud.busy" @click="clearProjectConfirmations">{{ t('Отмена') }}</button>
               </div>
             </form>
           </div>
 
-          <div v-else-if="['registering', 'preparing_initial_notes', 'uploading_initial_notes', 'completing_registration', 'pulling_remote_notes', 'remaining_work'].includes(project.status)" class="cloud-sync-card__actions">
-            <button class="nf-button" type="button" :disabled="cloud.busy" @click="resumeProject(project.projectId)">{{ t('Безопасно продолжить') }}</button>
+          <div v-else-if="canResumeProjectConnection(project)" class="cloud-sync-card__actions">
+            <button class="nf-button" type="button" :disabled="projectBusy" @click="resumeProject(project.projectId)">{{ t('Безопасно продолжить') }}</button>
           </div>
       </CloudProjectList>
     </template>

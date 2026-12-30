@@ -130,10 +130,89 @@ describe('safe cloud project bootstrap coordinator', () => {
     expect(reconciled.reasons).toContain(`missing_local_binding:${PROJECT}`)
     const cycle = coordinator.runReadyCycle(IDENTITY)
     await expect(cycle).rejects.toBeInstanceOf(CloudProjectBootstrapBlockedError)
+    const error = await cycle.catch((error: CloudProjectBootstrapBlockedError) => error)
+    expect(error).toMatchObject({ registry: reconciled })
+    expect(JSON.stringify(error)).not.toContain(PROJECT)
+    expect(JSON.stringify(error)).not.toContain(TOKEN)
     expect(await cycle.catch(safeError)).toEqual({
       error_class: 'CloudProjectBootstrapBlockedError', error_code: 'missing_local_binding',
     })
     expect(work.runOnce).not.toHaveBeenCalled()
+  })
+
+  it('finishes every confirmed import after the shared pull, leaving paused projects and ACK gaps alone', async () => {
+    const session = auth(); await session.login('user', 'password')
+    const second = { ...descriptor(), project_id: 'second', bootstrap_id: 'token-2' }
+    const paused = { ...descriptor(), project_id: 'paused', bootstrap_id: 'token-3' }
+    vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({
+      projects: [descriptor(), second, paused], current_cursor: 4,
+    })
+    const { repo, records } = repository([
+      { ...record('ready'), project_id: paused.project_id, bootstrap_id: paused.bootstrap_id, phase: 'paused' },
+    ])
+    vi.mocked(repo.importRemote).mockImplementation(async (id, _name, _account, _device, bootstrap_id) => {
+      const current = records().find(row => row.project_id === id)
+      if (current) return current
+      const row = { ...record('captured'), mode: 'import_remote' as const, remote_state: 'active' as const,
+        project_id: id, bootstrap_id, remote_high_water: 4 }
+      records().push(row)
+      return row
+    })
+    let acknowledged = false
+    vi.mocked(repo.markReady).mockImplementation(async scope => {
+      const row = records().find(row => row.bootstrap_id === scope.bootstrap_id)!
+      if (!acknowledged) throw new Error('ACK pending')
+      row.phase = 'ready'
+      return row
+    })
+    const work = workers()
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repo, work)
+    const first = await coordinator.importRemoteProject(IDENTITY, PROJECT, 'First')
+    expect(first.hasRemainingWork).toBe(true)
+    expect(work.runOnce).not.toHaveBeenCalled()
+    expect(repo.markReady).not.toHaveBeenCalled()
+
+    const pending = await coordinator.importRemoteProject(IDENTITY, second.project_id, 'Second')
+    expect(pending.registry.readyForNormalCycle).toBe(false)
+    expect(pending.hasRemainingWork).toBe(true)
+    expect(work.runOnce).toHaveBeenCalledOnce()
+    expect(repo.markReady).toHaveBeenCalledAfter(work.runOnce)
+    expect(records().map(row => row.phase)).toEqual(['paused', 'captured', 'captured'])
+
+    acknowledged = true
+    const resumed = await coordinator.importRemoteProject(IDENTITY, second.project_id, 'Second')
+    expect(resumed.registry.readyForNormalCycle).toBe(true)
+    expect(resumed.hasRemainingWork).toBe(false)
+    expect(records().map(row => row.phase)).toEqual(['paused', 'ready', 'ready'])
+    expect(work.runOnce).toHaveBeenCalledTimes(2)
+    expect(repo.markReady).not.toHaveBeenCalledWith(expect.objectContaining({ project_id: 'paused' }))
+    expect(repo.prepare).not.toHaveBeenCalled()
+  })
+
+  it('refuses import when an active descriptor lacks its origin device', async () => {
+    const session = auth(); await session.login('user', 'password')
+    vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({
+      projects: [{ ...descriptor(), origin_device_id: null }], current_cursor: 0,
+    })
+    const { repo } = repository()
+    const work = workers()
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repo, work)
+    await expect(coordinator.importRemoteProject(IDENTITY, PROJECT, 'Remote')).rejects.toMatchObject({ code: 'remote_project_not_active' })
+    expect(repo.importRemote).not.toHaveBeenCalled()
+    expect(work.runOnce).not.toHaveBeenCalled()
+  })
+
+  it('does not finish a pending import in a session that ended during pull', async () => {
+    const session = auth(); await session.login('user', 'password')
+    vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [descriptor()], current_cursor: 2 })
+    const pending = { ...record('captured'), mode: 'import_remote' as const, remote_state: 'active' as const }
+    const { repo } = repository([pending])
+    vi.mocked(repo.importRemote).mockResolvedValue(pending)
+    const work = workers()
+    work.runOnce.mockImplementationOnce(async () => { await session.logout(); return EMPTY_CYCLE })
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repo, work)
+    await expect(coordinator.importRemoteProject(IDENTITY, PROJECT, 'Remote')).rejects.toBeInstanceOf(StaleAuthContextError)
+    expect(repo.markReady).not.toHaveBeenCalled()
   })
 
   it('orders registration, atomic capture, durable cohort proof, completion, reconciliation, then the normal cycle', async () => {
