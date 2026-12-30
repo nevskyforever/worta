@@ -85,6 +85,7 @@ BETA_WARNING_RU = DEFAULT_LEGAL_DOCUMENTS[0].content
 REVIEW_DOCUMENTS = _load_documents('review')
 CLOSED_DOCUMENTS = _load_documents('closed')
 STABLE_DOCUMENTS = _load_documents('stable')
+REGISTRATION_DOCUMENTS = _load_documents('registration')
 DIAGNOSTICS_DOCUMENTS = _load_documents('diagnostics')
 
 
@@ -105,6 +106,10 @@ def closed_digest() -> str:
 
 def diagnostics_digest() -> str:
     return _digest(DIAGNOSTICS_DOCUMENTS)
+
+
+def registration_digest() -> str:
+    return _digest(REGISTRATION_DOCUMENTS)
 
 
 def stable_digest() -> str:
@@ -135,7 +140,7 @@ class LegalDocumentRegistry:
             self._approved_digest == _digest(documents)
             and self._versions == tuple(replace(doc, approved=True) for doc in documents)
             and tuple(doc.document_type for doc in documents) == ('privacy_policy', 'user_agreement')
-            for documents in (STABLE_DOCUMENTS, DIAGNOSTICS_DOCUMENTS)
+            for documents in (STABLE_DOCUMENTS, REGISTRATION_DOCUMENTS, DIAGNOSTICS_DOCUMENTS)
         )
 
     def current(self, preferred_language: str) -> tuple[LegalDocumentVersion, ...]:
@@ -193,7 +198,7 @@ DEFAULT_LEGAL_DOCUMENT_REGISTRY = LegalDocumentRegistry()
 def configured_registry(approved_digest: str | None) -> LegalDocumentRegistry:
     if approved_digest is None:
         return DEFAULT_LEGAL_DOCUMENT_REGISTRY
-    for documents in (CLOSED_DOCUMENTS, REVIEW_DOCUMENTS, STABLE_DOCUMENTS, DIAGNOSTICS_DOCUMENTS):
+    for documents in (CLOSED_DOCUMENTS, REVIEW_DOCUMENTS, STABLE_DOCUMENTS, REGISTRATION_DOCUMENTS, DIAGNOSTICS_DOCUMENTS):
         if approved_digest == _digest(documents):
             return LegalDocumentRegistry(tuple(replace(doc, approved=True) for doc in documents),
                                          approved_digest=approved_digest)
