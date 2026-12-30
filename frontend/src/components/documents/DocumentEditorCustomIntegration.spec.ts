@@ -362,7 +362,10 @@ describe('DocumentEditorView custom editor integration', () => {
     finish({ ...documentFixture, revision: 1, content: snapshot })
     await flushPromises()
     const slot = { project_id: 'project-id', stage_id: null, kind: 'document' as const }
-    expect(await localPosition(slot, snapshot)).toEqual({ kind: 'document', selection: 7 })
+    // WebCrypto may finish after flushPromises has drained the current task.
+    await vi.waitFor(async () => {
+      expect(await localPosition(slot, snapshot)).toEqual({ kind: 'document', selection: 7 })
+    })
     wrapper.unmount()
   })
 
