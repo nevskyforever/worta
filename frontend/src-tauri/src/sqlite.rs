@@ -14,7 +14,7 @@ use rusqlite::{
     TransactionBehavior,
 };
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 38;
+pub const CURRENT_SCHEMA_VERSION: i64 = 39;
 
 /// Durable inbox scheduling only: visits cannot prove apply or advance ACK.
 /// Reuse schema37's visit records; event IDs are unique across entity families.
@@ -553,11 +553,12 @@ fn random_remote_apply_capability() -> Result<String, StorageError> {
 
 const APPLICATION_VERSION: &str = env!("CARGO_PKG_VERSION");
 const VERSION_KEYS: [&str; 2] = ["data_created_by_version", "data_last_written_by_version"];
-const USER_DATA_TABLES: [&str; 36] = [
+const USER_DATA_TABLES: [&str; 37] = [
     "projects",
     "stages",
     "progress_entries",
     "notes",
+    "quick_notes",
     "settings",
     "game_state",
     "project_order",
@@ -623,7 +624,7 @@ impl From<rusqlite::Error> for StorageError {
     }
 }
 
-const MIGRATIONS: [(i64, &str); 38] = [
+const MIGRATIONS: [(i64, &str); 39] = [
     (
         1,
         include_str!("../../../nfprogress/core/sqlite/migrations/001_initial.sql"),
@@ -708,6 +709,7 @@ const MIGRATIONS: [(i64, &str); 38] = [
     (36, include_str!("../../../nfprogress/core/sqlite/migrations/036_progress_authority.sql")),
     (37, include_str!("../../../nfprogress/core/sqlite/migrations/037_game_action_ledgers.sql")),
     (38, include_str!("../../../nfprogress/core/sqlite/migrations/038_cover_transfers.sql")),
+    (39, include_str!("../../../nfprogress/core/sqlite/migrations/039_quick_notes.sql")),
 ];
 
 pub fn open_database(path: &Path) -> Result<Connection, StorageError> {
@@ -915,6 +917,7 @@ pub(crate) fn validate_database(connection: &Connection) -> Result<(), StorageEr
         "stages",
         "progress_entries",
         "notes",
+        "quick_notes",
         "settings",
         "game_state",
         "mirror_state",

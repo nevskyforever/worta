@@ -76,6 +76,11 @@ def test_restore_validates_before_activation_and_keeps_previous_profile(tmp_path
     source = tmp_path / "source"
     target = tmp_path / "profile"
     _seed_database(source, marker="restored")
+    with open_database(source) as db:
+        db.execute(
+            "INSERT INTO quick_notes(id,content,created_at) VALUES(?,?,?)",
+            ("123e4567-e89b-42d3-a456-426614174000", "  Идея\n📖", "2026-12-29T08:13:46.123Z"),
+        )
     backup = create_application_backup(source)
     _seed_database(target, marker="current")
 
@@ -83,10 +88,12 @@ def test_restore_validates_before_activation_and_keeps_previous_profile(tmp_path
 
     with open_database(target) as db:
         assert db.execute("SELECT name FROM projects WHERE id='project-1'").fetchone()[0] == "restored"
+        assert db.execute("SELECT content FROM quick_notes").fetchone()[0] == "  Идея\n📖"
         assert db.execute("SELECT schema_version FROM schema_info").fetchone()[0] == CURRENT_SCHEMA_VERSION
     assert rollback.is_dir()
     with open_database(rollback) as db:
         assert db.execute("SELECT name FROM projects WHERE id='project-1'").fetchone()[0] == "current"
+        assert db.execute("SELECT count(*) FROM quick_notes").fetchone()[0] == 0
 
 
 def test_corrupt_backup_is_rejected_without_overwriting_current_profile(tmp_path):
@@ -135,6 +142,13 @@ def test_current_sqlite_validation_requires_applied_resolution_proof_tables(tmp_
 
     with pytest.raises(RecoveryError, match="required applied resolution table"):
         validate_sqlite_file(database)
+
+
+def test_current_sqlite_validation_requires_quick_notes(tmp_path):
+    with open_database(tmp_path) as db:
+        db.execute("DROP TABLE quick_notes")
+    with pytest.raises(RecoveryError, match="required quick notes table"):
+        validate_sqlite_file(tmp_path / "nfprogress.db")
 
 
 @pytest.mark.parametrize("version", range(1, CURRENT_SCHEMA_VERSION + 1))

@@ -1,7 +1,7 @@
 """Forward-only cover support migration; existing portable authority is retained."""
 import sqlite3
 import pytest
-from nfprogress.core.sqlite.schema import apply_migrations
+from nfprogress.core.sqlite.schema import CURRENT_SCHEMA_VERSION, apply_migrations
 
 
 def test_cover_material_write_once_and_verified_monotonic(tmp_path):
@@ -44,9 +44,9 @@ def test_cover_populated37_retains_all_entity_inboxes_and_local_sources(tmp_path
         db.execute("INSERT INTO cloud_sync_account_inbox(account_id,event_id,canonical_user_id,scope,server_sequence,device_id,entity_id,entity_type,operation,sync_revision,updated_at,deleted_at,crypto_version,aad_version,nonce,ciphertext,state,error_code,received_at) VALUES('a',?,'123e4567-e89b-42d3-a456-426614174099','account',?,?,?,?,'upsert',1,'now',NULL,2,2,?,?,'blocked','account_entity_codec_not_activated','now')",(event,sequence,device,kind,kind,b'n'*24,b'c'*32))
     tables=[r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_info'")]
     before={t:db.execute(f'SELECT * FROM "{t}"').fetchall() for t in tables}
-    db.commit();assert apply_migrations(db)==38;db.close()
+    db.commit();assert apply_migrations(db) == CURRENT_SCHEMA_VERSION;db.close()
     with sqlite3.connect(path) as reopened:
-        assert apply_migrations(reopened)==38
+        assert apply_migrations(reopened) == CURRENT_SCHEMA_VERSION
         for table,rows in before.items():
             assert reopened.execute(f'SELECT * FROM "{table}"').fetchall()==rows
         assert reopened.execute('PRAGMA foreign_key_check').fetchall()==[]

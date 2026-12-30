@@ -4,7 +4,7 @@ const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn().mockResolvedValue(undefined), listen: vi.fn() }))
 
-import { SQLiteNotesRepository } from './notesRepository'
+import { sqliteQuickNotes, SQLiteNotesRepository } from './notesRepository'
 
 describe('SQLiteNotesRepository', () => {
   const repository = new SQLiteNotesRepository()
@@ -31,6 +31,22 @@ describe('SQLiteNotesRepository', () => {
     expect(invoke).toHaveBeenNthCalledWith(3, 'update_note', { ...scope, noteId: 'note-id', patch: { title: 'Новая' } })
     expect(invoke).toHaveBeenNthCalledWith(4, 'delete_note', { ...scope, noteId: 'note-id' })
     expect(invoke).toHaveBeenNthCalledWith(5, 'reorder_notes', { ...scope, noteIds: ['note-id'] })
+  })
+
+  it('moves an inbox note in one command without a separate create or delete', async () => {
+    const note = { id: crypto.randomUUID(), content: 'Идея', createdAt: new Date().toISOString() }
+    invoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce([note])
+      .mockRejectedValueOnce(new Error('read_only')).mockResolvedValue(undefined)
+    await sqliteQuickNotes.save(note)
+    expect(await sqliteQuickNotes.list()).toEqual([note])
+    await expect(sqliteQuickNotes.move(note, { projectId: 'p', stageId: 's' })).rejects.toThrow('read_only')
+    await sqliteQuickNotes.move(note, { projectId: 'q' })
+    expect(invoke.mock.calls).toEqual([
+      ['save_quick_note', { note }],
+      ['list_quick_notes'],
+      ['move_quick_note', { noteId: note.id, projectId: 'p', stageId: 's' }],
+      ['move_quick_note', { noteId: note.id, projectId: 'q', stageId: null }],
+    ])
   })
 
   it('creates plain notes through the production typed native command', async () => {

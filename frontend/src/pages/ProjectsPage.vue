@@ -653,6 +653,7 @@ onMounted(() => {
   void initializeWorkspace()
   window.addEventListener('nfprogress:new-project', openCreateDialog)
   stopDataChanges = onDataChange((scope) => {
+    if (scope === 'quick-notes') return
     if (scope === 'projects') {
       loadProjects()
       refreshWorkspaceSummaries()

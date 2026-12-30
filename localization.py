@@ -84,6 +84,7 @@ _HELP_ARTICLE_SOURCES = {
         "quick_start",
         "project_list",
         "settings",
+        "quick_notes",
         "shortcuts",
         "global_search",
         "work_position",
@@ -219,10 +220,25 @@ TRANSLATION_OVERRIDES = {
 <p>Simply opening a document or map or following a search result leaves your place on other devices unchanged.</p>
 <p>Syncing your position requires an updated server and support on both devices. If there is no saved position for this version, worta uses the view settings on this device.</p>
 </body></html>""",
+        "Быстрые заметки и перенос в проект или этап": "Quick notes and how to move them to a project or stage",
+        _HELP_ARTICLE_SOURCES["quick_notes"]: """<html><body>
+<h2>Quick notes and how to move them to a project or stage</h2>
+<p>Jot down an idea now and choose a project later. The “Quick note” button stays at the bottom of the Projects screen and the main Notes list.</p>
+<ol>
+<li>Click the button or press Ctrl+Alt+N (Command+Option+N on Mac). The shortcut works throughout the workspace except when you’re typing or a dialog is open.</li>
+<li>Enter up to 16,000 characters. Click “Save” or press Ctrl+Enter (Command+Enter on Mac).</li>
+<li>Open “Notes”. If the previous project opens, go back to the list. Select “Quick notes” next to the “Projects” tab.</li>
+<li>Click “Move” on the card and choose a project. If stages are available, keep “The whole project” or select a stage. Click “Move” again. Completed projects and stages are unavailable.</li>
+</ol>
+<p>Once moved, the card leaves Quick notes and becomes a regular project or stage note. The project’s sync settings apply. To delete a quick note, click the delete button on the card and confirm.</p>
+<p>The desktop app stores quick notes on this device without linking them to your account. The web version has a separate list. It stores notes encrypted on the server and requires an internet connection.</p>
+</body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Keyboard shortcuts</h2>
 <ul>
 <li><b>Ctrl+Shift+F / Command+Shift+F</b> — open global search.</li>
+<li><b>Ctrl+Alt+N / Command+Option+N</b> — open a quick note in the workspace when you’re not typing and no dialog is open.</li>
+<li><b>Ctrl+Enter / Command+Enter</b> — save a quick note while typing.</li>
 <li><b>Ctrl+N / Command+N:</b> open project creation.</li>
 <li><b>Ctrl+H / Command+H:</b> open Help.</li>
 <li><b>Ctrl+S / Command+S:</b> open synchronization for the selected project or stage.</li>
@@ -233,7 +249,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> archive the selected project.</li>
 </ul>
 <p>Use the same physical keys with the Russian keyboard layout. File sync is available only on Desktop. You cannot delete cloud projects or stages on the web.</p>
-<p>In Help, Ctrl+F or Command+F moves focus to search. Shortcuts are not intercepted while typing in a field, editor, or drop-down list.</p>
+<p>In Help, Ctrl+F or Command+F moves focus to search. Global shortcuts are not intercepted while typing in a field, editor, or drop-down list.</p>
 <p>All interactive elements are available from the keyboard in the normal Tab order. Enter or Space activates the selected button, and Escape closes supported dialogs and menus.</p>
 </body></html>""",
         "Доступна версия {version}.": "Version {version} is available.",
@@ -600,10 +616,25 @@ TRANSLATION_OVERRIDES = {
 <p>Abrir un documento o un mapa o seguir un resultado de búsqueda no cambia tu posición en otros dispositivos.</p>
 <p>Para sincronizar la posición, el servidor debe estar actualizado y ambos dispositivos deben admitir la función. Si no hay una posición guardada para esta versión, worta usa los ajustes de vista de este dispositivo.</p>
 </body></html>""",
+        "Быстрые заметки и перенос в проект или этап": "Cómo crear notas rápidas y moverlas a un proyecto o etapa",
+        _HELP_ARTICLE_SOURCES["quick_notes"]: """<html><body>
+<h2>Cómo crear notas rápidas y moverlas a un proyecto o etapa</h2>
+<p>Anota una idea ahora y elige el proyecto más tarde. El botón «Nota rápida» permanece en la parte inferior de la pantalla «Proyectos» y de la lista general de «Notas».</p>
+<ol>
+<li>Pulsa el botón o usa Ctrl+Alt+N (Command+Option+N en Mac). El atajo funciona en todo el espacio de trabajo, salvo cuando escribes o hay un cuadro de diálogo abierto.</li>
+<li>Escribe hasta 16 000 caracteres. Pulsa «Guardar» o Ctrl+Enter (Command+Enter en Mac).</li>
+<li>Abre «Notas». Si se abre el proyecto anterior, vuelve a la lista. Selecciona «Notas rápidas» junto a la pestaña «Proyectos».</li>
+<li>Pulsa «Mover» en la tarjeta y elige un proyecto. Si hay etapas disponibles, deja «todo el proyecto» o selecciona una etapa. Vuelve a pulsar «Mover». Los proyectos y las etapas completados no están disponibles.</li>
+</ol>
+<p>La tarjeta sale de «Notas rápidas» y pasa a ser una nota normal del proyecto o de la etapa. Se aplican los ajustes de sincronización del proyecto. Para eliminar una nota rápida, pulsa el botón de eliminar en la tarjeta y confirma la acción.</p>
+<p>La aplicación de escritorio guarda las notas rápidas en este dispositivo sin vincularlas a tu cuenta. La versión web tiene una lista independiente. Las notas se guardan cifradas en el servidor y necesitas conexión a internet para acceder a ellas.</p>
+</body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Atajos de teclado</h2>
 <ul>
 <li><b>Ctrl+Shift+F / Command+Shift+F</b> — abrir la búsqueda global.</li>
+<li><b>Ctrl+Alt+N / Command+Option+N</b> — abrir una nota rápida en el espacio de trabajo si no estás escribiendo y no hay ningún cuadro de diálogo abierto.</li>
+<li><b>Ctrl+Enter / Command+Enter</b> — guardar una nota rápida mientras escribes.</li>
 <li><b>Ctrl+N / Command+N:</b> abrir la creación de proyectos.</li>
 <li><b>Ctrl+H / Command+H:</b> abrir la ayuda.</li>
 <li><b>Ctrl+S / Command+S:</b> abrir la sincronización del proyecto o etapa seleccionados.</li>
@@ -614,7 +645,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> archivar el proyecto seleccionado.</li>
 </ul>
 <p>Con la distribución de teclado rusa, usa las mismas teclas físicas. La sincronización de archivos solo está disponible en Desktop. En la web no puedes eliminar proyectos ni etapas de la nube.</p>
-<p>En la ayuda, Ctrl+F o Command+F lleva el foco a la búsqueda. Los atajos no se interceptan al escribir en un campo, editor o lista desplegable.</p>
+<p>En la ayuda, Ctrl+F o Command+F lleva el foco a la búsqueda. Los atajos globales no se interceptan al escribir en un campo, editor o lista desplegable.</p>
 <p>Todos los elementos interactivos son accesibles con el teclado en el orden habitual de Tab. Enter o la barra espaciadora activa el botón seleccionado, y Escape cierra los diálogos y menús compatibles.</p>
 </body></html>""",
         "Доступна версия {version}.": "La versión {version} está disponible.",
@@ -982,10 +1013,25 @@ TRANSLATION_OVERRIDES = {
 <p>Wenn du ein Dokument oder eine Mindmap nur öffnest oder einem Suchergebnis folgst, bleibt die Position auf anderen Geräten unverändert.</p>
 <p>Die Synchronisierung der Position erfordert einen aktualisierten Server und Unterstützung auf beiden Geräten. Gibt es für diese Version keine gespeicherte Position, verwendet worta die Ansichtseinstellungen dieses Geräts.</p>
 </body></html>""",
+        "Быстрые заметки и перенос в проект или этап": "Schnellnotizen erstellen und in ein Projekt oder eine Etappe verschieben",
+        _HELP_ARTICLE_SOURCES["quick_notes"]: """<html><body>
+<h2>Schnellnotizen erstellen und in ein Projekt oder eine Etappe verschieben</h2>
+<p>Halte eine Idee sofort fest und wähle das Projekt später aus. Die Schaltfläche „Schnellnotiz“ bleibt in der Ansicht „Projekte“ und in der Notizübersicht am unteren Bildschirmrand sichtbar.</p>
+<ol>
+<li>Klicke auf die Schaltfläche oder drücke Ctrl+Alt+N (auf dem Mac Command+Option+N). Das Kürzel funktioniert im gesamten Arbeitsbereich, außer wenn du Text eingibst oder ein Dialog geöffnet ist.</li>
+<li>Gib bis zu 16.000 Zeichen ein. Klicke auf „Speichern“ oder drücke Ctrl+Enter (auf dem Mac Command+Enter).</li>
+<li>Öffne „Notizen“. Falls das zuletzt verwendete Projekt erscheint, gehe zurück zur Liste. Wähle neben „Projekte“ den Tab „Schnellnotizen“.</li>
+<li>Klicke auf der Karte auf „Verschieben“ und wähle ein Projekt. Sind Etappen verfügbar, behalte „Das ganze Projekt“ bei oder wähle eine Etappe. Klicke erneut auf „Verschieben“. Abgeschlossene Projekte und Etappen sind nicht verfügbar.</li>
+</ol>
+<p>Die Karte verschwindet aus den Schnellnotizen und wird zu einer regulären Notiz im Projekt oder in der Etappe. Es gelten die Synchronisierungseinstellungen des Projekts. Um eine Schnellnotiz zu löschen, klicke auf die Löschtaste der Karte und bestätige den Vorgang.</p>
+<p>Die Desktop-App speichert Schnellnotizen auf diesem Gerät ohne Verknüpfung mit deinem Konto. Die Webversion hat eine eigene Liste. Sie speichert die Notizen verschlüsselt auf dem Server und benötigt eine Internetverbindung.</p>
+</body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Tastenkürzel</h2>
 <ul>
 <li><b>Ctrl+Shift+F / Command+Shift+F</b> — globale Suche öffnen.</li>
+<li><b>Ctrl+Alt+N / Command+Option+N</b> — eine Schnellnotiz im Arbeitsbereich öffnen, wenn du keinen Text eingibst und kein Dialog geöffnet ist.</li>
+<li><b>Ctrl+Enter / Command+Enter</b> — eine Schnellnotiz während der Eingabe speichern.</li>
 <li><b>Ctrl+N / Command+N:</b> Projekterstellung öffnen.</li>
 <li><b>Ctrl+H / Command+H:</b> Hilfe öffnen.</li>
 <li><b>Ctrl+S / Command+S:</b> Synchronisierung des ausgewählten Projekts oder Abschnitts öffnen.</li>
@@ -996,7 +1042,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> ausgewähltes Projekt archivieren.</li>
 </ul>
 <p>Bei russischer Tastaturbelegung gelten dieselben physischen Tasten. Die Dateisynchronisierung ist nur in Desktop verfügbar. Cloud-Projekte und ihre Etappen lassen sich im Web nicht löschen.</p>
-<p>In der Hilfe verschiebt Ctrl+F oder Command+F den Fokus auf die Suche. Tastenkürzel werden beim Tippen in einem Feld, Editor oder einer Auswahlliste nicht abgefangen.</p>
+<p>In der Hilfe verschiebt Ctrl+F oder Command+F den Fokus auf die Suche. Globale Tastenkürzel werden beim Tippen in einem Feld, Editor oder einer Auswahlliste nicht abgefangen.</p>
 <p>Alle interaktiven Elemente sind in der normalen Tab-Reihenfolge per Tastatur erreichbar. Enter oder die Leertaste aktiviert die ausgewählte Schaltfläche, Escape schließt unterstützte Dialoge und Menüs.</p>
 </body></html>""",
         "Доступна версия {version}.": "Version {version} ist verfügbar.",
@@ -1365,10 +1411,25 @@ TRANSLATION_OVERRIDES = {
 <p>Le simple fait d’ouvrir un document ou une carte ou de suivre un résultat de recherche ne change pas votre position sur les autres appareils.</p>
 <p>La synchronisation de la position nécessite un serveur à jour et la prise en charge de cette fonction sur les deux appareils. Si aucune position n’est enregistrée pour cette version, worta utilise les paramètres d’affichage de cet appareil.</p>
 </body></html>""",
+        "Быстрые заметки и перенос в проект или этап": "Créer des notes rapides et les déplacer vers un projet ou une étape",
+        _HELP_ARTICLE_SOURCES["quick_notes"]: """<html><body>
+<h2>Créer des notes rapides et les déplacer vers un projet ou une étape</h2>
+<p>Notez une idée tout de suite et choisissez le projet plus tard. Le bouton « Note rapide » reste visible en bas de l’écran « Projets » et de la liste générale des notes.</p>
+<ol>
+<li>Cliquez sur le bouton ou appuyez sur Ctrl+Alt+N (Command+Option+N sur Mac). Ce raccourci fonctionne dans tout l’espace de travail, sauf pendant la saisie de texte ou lorsqu’une boîte de dialogue est ouverte.</li>
+<li>Saisissez jusqu’à 16 000 caractères. Cliquez sur « Enregistrer » ou appuyez sur Ctrl+Enter (Command+Enter sur Mac).</li>
+<li>Ouvrez « Notes ». Si le dernier projet s’ouvre, revenez à la liste. Sélectionnez « Notes rapides » à côté de l’onglet « Projets ».</li>
+<li>Cliquez sur « Déplacer » sur la fiche et choisissez un projet. Si des étapes sont disponibles, gardez « L’ensemble du projet » ou sélectionnez une étape. Cliquez de nouveau sur « Déplacer ». Les projets et les étapes terminés ne sont pas disponibles.</li>
+</ol>
+<p>La fiche quitte la liste des notes rapides et devient une note ordinaire du projet ou de l’étape. Les règles de synchronisation du projet s’appliquent. Pour supprimer une note rapide, cliquez sur le bouton de suppression de la fiche et confirmez.</p>
+<p>L’application de bureau conserve les notes rapides sur cet appareil sans les associer à votre compte. La version web dispose d’une liste distincte. Les notes sont stockées sous forme chiffrée sur le serveur et nécessitent une connexion internet.</p>
+</body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Raccourcis clavier</h2>
 <ul>
 <li><b>Ctrl+Shift+F / Command+Shift+F</b> — ouvrir la recherche globale.</li>
+<li><b>Ctrl+Alt+N / Command+Option+N</b> — ouvrir une note rapide dans l’espace de travail, sauf pendant la saisie de texte ou lorsqu’une boîte de dialogue est ouverte.</li>
+<li><b>Ctrl+Enter / Command+Enter</b> — enregistrer une note rapide pendant la saisie.</li>
 <li><b>Ctrl+N / Command+N:</b> ouvrir la création d’un projet.</li>
 <li><b>Ctrl+H / Command+H:</b> ouvrir l’aide.</li>
 <li><b>Ctrl+S / Command+S:</b> ouvrir la synchronisation du projet ou de l’étape sélectionnés.</li>
@@ -1379,7 +1440,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> archiver le projet sélectionné.</li>
 </ul>
 <p>Avec un clavier russe, utilisez les mêmes touches physiques. La synchronisation des fichiers est réservée à Desktop. Sur le Web, vous ne pouvez pas supprimer de projets ni d’étapes dans le cloud.</p>
-<p>Dans l’aide, Ctrl+F ou Command+F place le focus dans la recherche. Les raccourcis ne sont pas interceptés lors de la saisie dans un champ, un éditeur ou une liste déroulante.</p>
+<p>Dans l’aide, Ctrl+F ou Command+F place le focus dans la recherche. Les raccourcis globaux ne sont pas interceptés lors de la saisie dans un champ, un éditeur ou une liste déroulante.</p>
 <p>Tous les éléments interactifs sont accessibles au clavier dans l’ordre normal de tabulation. Entrée ou Espace active le bouton sélectionné, et Échap ferme les boîtes de dialogue et menus compatibles.</p>
 </body></html>""",
         "Доступна версия {version}.": "La version {version} est disponible.",
@@ -1749,10 +1810,25 @@ TRANSLATION_OVERRIDES = {
 <p>Abrir um documento ou um mapa ou acessar um resultado de pesquisa não altera sua posição nos outros dispositivos.</p>
 <p>Para sincronizar a posição, o servidor precisa estar atualizado e os dois dispositivos precisam oferecer suporte ao recurso. Se não houver uma posição salva para esta versão, o worta usará as configurações de exibição deste dispositivo.</p>
 </body></html>""",
+        "Быстрые заметки и перенос в проект или этап": "Como criar notas rápidas e movê-las para um projeto ou uma etapa",
+        _HELP_ARTICLE_SOURCES["quick_notes"]: """<html><body>
+<h2>Como criar notas rápidas e movê-las para um projeto ou uma etapa</h2>
+<p>Anote uma ideia agora e escolha o projeto depois. O botão “Nota rápida” fica fixo na parte inferior da tela “Projetos” e da lista geral de notas.</p>
+<ol>
+<li>Clique no botão ou pressione Ctrl+Alt+N (Command+Option+N no Mac). O atalho funciona em toda a área de trabalho, exceto quando você está digitando ou há uma caixa de diálogo aberta.</li>
+<li>Digite até 16.000 caracteres. Clique em “Salvar” ou pressione Ctrl+Enter (Command+Enter no Mac).</li>
+<li>Abra “Notas”. Se o projeto anterior abrir, volte à lista. Selecione “Notas rápidas” ao lado da aba “Projetos”.</li>
+<li>Clique em “Mover” no cartão e escolha um projeto. Se houver etapas disponíveis, mantenha “Todo o projeto” ou selecione uma etapa. Clique em “Mover” novamente. Projetos e etapas concluídos ficam indisponíveis.</li>
+</ol>
+<p>O cartão sai da lista de notas rápidas e passa a ser uma nota comum do projeto ou da etapa. As regras de sincronização do projeto passam a valer para a nota. Para excluir uma nota rápida, clique no botão de exclusão do cartão e confirme.</p>
+<p>O aplicativo para computador armazena as notas rápidas neste dispositivo sem vinculá-las à sua conta. A versão web tem uma lista separada. As notas ficam criptografadas no servidor e você precisa de uma conexão com a internet para acessá-las.</p>
+</body></html>""",
         _HELP_ARTICLE_SOURCES["shortcuts"]: """<html><body>
 <h2>Atalhos de teclado</h2>
 <ul>
 <li><b>Ctrl+Shift+F / Command+Shift+F</b> — abrir a pesquisa global.</li>
+<li><b>Ctrl+Alt+N / Command+Option+N</b> — abrir uma nota rápida na área de trabalho quando você não estiver digitando e não houver uma caixa de diálogo aberta.</li>
+<li><b>Ctrl+Enter / Command+Enter</b> — salvar uma nota rápida enquanto digita.</li>
 <li><b>Ctrl+N / Command+N:</b> abrir a criação de projeto.</li>
 <li><b>Ctrl+H / Command+H:</b> abrir a ajuda.</li>
 <li><b>Ctrl+S / Command+S:</b> abrir a sincronização do projeto ou etapa selecionados.</li>
@@ -1763,7 +1839,7 @@ TRANSLATION_OVERRIDES = {
 <li><b>Ctrl+Shift+H / Command+Shift+H:</b> arquivar o projeto selecionado.</li>
 </ul>
 <p>No layout de teclado russo, use as mesmas teclas físicas. A sincronização de arquivos só está disponível no Desktop. Na web, não é possível excluir projetos ou etapas da nuvem.</p>
-<p>Na ajuda, Ctrl+F ou Command+F move o foco para a pesquisa. Os atalhos não são interceptados durante a digitação em um campo, editor ou lista suspensa.</p>
+<p>Na ajuda, Ctrl+F ou Command+F move o foco para a pesquisa. Os atalhos globais não são interceptados durante a digitação em um campo, editor ou lista suspensa.</p>
 <p>Todos os elementos interativos podem ser acessados pelo teclado na ordem normal de Tab. Enter ou Espaço ativa o botão selecionado, e Escape fecha caixas de diálogo e menus compatíveis.</p>
 </body></html>""",
         "Доступна версия {version}.": "A versão {version} está disponível.",
@@ -3542,6 +3618,87 @@ for _source, _values in _CATALOG_UI_TRANSLATIONS.items():
 
 for _language, _value in zip(('en','es','de','fr','pt_BR'), ('Folder','Carpeta','Ordner','Dossier','Pasta')):
     TRANSLATION_OVERRIDES[_language]['Папка'] = _value
+
+_QUICK_NOTE_UI_TRANSLATIONS = {
+    "Быстрая заметка": ("Quick note", "Nota rápida", "Schnellnotiz", "Note rapide", "Nota rápida"),
+    "Быстрые заметки": ("Quick notes", "Notas rápidas", "Schnellnotizen", "Notes rapides", "Notas rápidas"),
+    "Быстрых заметок пока нет": (
+        "No quick notes yet", "Aún no hay notas rápidas", "Noch keine Schnellnotizen",
+        "Aucune note rapide pour le moment", "Ainda não há notas rápidas",
+    ),
+    "Выберите, в какой проект или этап перенести заметку.": (
+        "Choose a project or stage for your note.",
+        "Elige un proyecto o una etapa para la nota.",
+        "Wähle ein Projekt oder eine Etappe für deine Notiz aus.",
+        "Choisissez un projet ou une étape pour votre note.",
+        "Escolha um projeto ou uma etapa para a nota.",
+    ),
+    "Заметка перенесена.": (
+        "Note moved.", "Nota movida.", "Notiz verschoben.", "Note déplacée.", "Nota movida.",
+    ),
+    "Заметка сохранена в разделе «Быстрые заметки».": (
+        "Note saved in Quick notes.", "Nota guardada en «Notas rápidas».",
+        "Notiz unter „Schnellnotizen“ gespeichert.", "Note enregistrée dans « Notes rapides ».",
+        "Nota salva em “Notas rápidas”.",
+    ),
+    "Заметка уже в проекте. Обновите список и повторите перенос в то же место, если она осталась здесь.": (
+        "The note is already in the project. Refresh the list. If the note is still here, move it to the same place again.",
+        "La nota ya está en el proyecto. Actualiza la lista. Si la nota sigue aquí, vuelve a moverla al mismo lugar.",
+        "Die Notiz ist bereits im Projekt. Aktualisiere die Liste. Ist die Notiz noch hier, verschiebe sie erneut an dasselbe Ziel.",
+        "La note est déjà dans le projet. Actualisez la liste. Si elle apparaît toujours ici, déplacez-la à nouveau au même endroit.",
+        "A nota já está no projeto. Atualize a lista. Se ela ainda aparecer aqui, mova-a de novo para o mesmo lugar.",
+    ),
+    "Нажмите «Быстрая заметка» внизу экрана, чтобы записать мысль.": (
+        "Select Quick note at the bottom of the screen to jot down an idea.",
+        "Pulsa «Nota rápida» en la parte inferior de la pantalla para anotar una idea.",
+        "Klicke unten auf „Schnellnotiz“, um eine Idee festzuhalten.",
+        "Sélectionnez « Note rapide » en bas de l’écran pour noter une idée.",
+        "Selecione “Nota rápida” na parte inferior da tela para anotar uma ideia.",
+    ),
+    "Не удалось подтвердить перенос. Проверьте проект и повторите попытку.": (
+        "Couldn’t confirm the move. Check the project and try again.",
+        "No se pudo confirmar el traslado. Revisa el proyecto e inténtalo de nuevo.",
+        "Das Verschieben konnte nicht bestätigt werden. Prüfe das Projekt und versuche es erneut.",
+        "Impossible de confirmer le déplacement. Vérifiez le projet et réessayez.",
+        "Não foi possível confirmar a transferência. Confira o projeto e tente de novo.",
+    ),
+    "Не удалось подтвердить сохранение заметки. Повторите попытку.": (
+        "Couldn’t confirm that the note was saved. Try again.",
+        "No se pudo confirmar que se guardó la nota. Inténtalo de nuevo.",
+        "Das Speichern der Notiz konnte nicht bestätigt werden. Versuche es erneut.",
+        "Impossible de confirmer l’enregistrement de la note. Réessayez.",
+        "Não foi possível confirmar se a nota foi salva. Tente de novo.",
+    ),
+    "Не удалось удалить заметку. Повторите попытку.": (
+        "Couldn’t delete the note. Try again.", "No se pudo eliminar la nota. Inténtalo de nuevo.",
+        "Die Notiz konnte nicht gelöscht werden. Versuche es erneut.",
+        "Impossible de supprimer la note. Réessayez.", "Não foi possível excluir a nota. Tente de novo.",
+    ),
+    "Перенести": ("Move", "Mover", "Verschieben", "Déplacer", "Mover"),
+    "Пока нет доступных проектов для переноса.": (
+        "There are no projects you can move notes to yet.",
+        "Todavía no hay proyectos a los que puedas mover notas.",
+        "Es gibt noch keine Projekte, in die du Notizen verschieben kannst.",
+        "Aucun projet ne peut encore recevoir de notes.",
+        "Ainda não há projetos para os quais você possa mover notas.",
+    ),
+    "Список заполнен. Перенесите часть заметок в проекты или удалите ненужные.": (
+        "The list is full. Move some notes to projects or delete the ones you no longer need.",
+        "La lista está llena. Mueve algunas notas a proyectos o elimina las que ya no necesites.",
+        "Die Liste ist voll. Verschiebe einige Notizen in Projekte oder lösche nicht mehr benötigte Notizen.",
+        "La liste est pleine. Déplacez des notes vers des projets ou supprimez celles dont vous n’avez plus besoin.",
+        "A lista está cheia. Mova algumas notas para projetos ou exclua as que não usa mais.",
+    ),
+    "Удалить быструю заметку? Это действие нельзя отменить.": (
+        "Delete this quick note? This can’t be undone.", "¿Eliminar esta nota rápida? Esta acción no se puede deshacer.",
+        "Schnellnotiz löschen? Das lässt sich nicht rückgängig machen.",
+        "Supprimer cette note rapide ? Cette action est irréversible.",
+        "Excluir esta nota rápida? Não é possível desfazer esta ação.",
+    ),
+}
+for _source, _values in _QUICK_NOTE_UI_TRANSLATIONS.items():
+    for _language, _value in zip(("en", "es", "de", "fr", "pt_BR"), _values, strict=True):
+        TRANSLATION_OVERRIDES[_language][_source] = _value
 
 # C18.5.02: extend the existing localized article without changing its terminology.
 _CONTENT_NOTE_HELP_PARAGRAPHS = {'ru': '<p>Заметки подключённых проектов и этапов отправляются автоматически после сохранения. Все устройства аккаунта должны поддерживать этот формат. Заметки интеллект-карт передаются вместе с картами. Для заметки этапа нужен действующий этап. Удаление этапа не удаляет заметки. Если одну заметку изменили на нескольких устройствах, worta применит последнюю проверенную правку. Удалённая заметка останется удалённой.</p>', 'en': '<p>Saved notes in connected projects and stages sync automatically. All account devices must support the format. Mind map notes sync with the map. A stage note requires an active stage. Deleting a stage preserves its notes. If several devices edit a note, worta applies the latest verified change. Deleted notes stay deleted.</p>', 'es': '<p>Las notas de proyectos y etapas conectados se sincronizan automáticamente al guardar. Todos los dispositivos de la cuenta deben admitir el formato. Las notas del mapa mental se sincronizan con el mapa. Una nota de etapa requiere una etapa activa. Al borrar una etapa se conservan sus notas. Si varios dispositivos editan una nota, worta aplica el último cambio verificado. Las notas eliminadas no se restauran.</p>', 'de': '<p>Gespeicherte Notizen in verbundenen Projekten und Etappen werden automatisch synchronisiert. Alle Geräte müssen das Format unterstützen. Mindmap-Notizen werden zusammen mit der Karte übertragen. Eine Etappennotiz setzt eine aktive Etappe voraus. Beim Löschen einer Etappe bleiben ihre Notizen erhalten. Bei Änderungen auf mehreren Geräten übernimmt worta die letzte geprüfte Änderung. Gelöschte Notizen bleiben gelöscht.</p>', 'fr': '<p>Les notes des projets et étapes connectés se synchronisent automatiquement à l’enregistrement. Tous les appareils du compte doivent prendre en charge ce format. Les notes des cartes mentales sont synchronisées avec les cartes. Une note d’étape nécessite une étape active. La suppression d’une étape conserve ses notes. Si plusieurs appareils modifient une note, worta applique la dernière modification vérifiée. Les notes supprimées restent supprimées.</p>', 'pt_BR': '<p>As notas dos projetos e etapas conectados são sincronizadas automaticamente ao salvar. Todos os dispositivos da conta devem aceitar o formato. As notas dos mapas mentais são sincronizadas com os mapas. Uma nota de etapa exige uma etapa ativa. Excluir a etapa preserva as notas. Se vários dispositivos editarem a mesma nota, o worta aplicará a última alteração verificada. Notas excluídas continuam excluídas.</p>'}

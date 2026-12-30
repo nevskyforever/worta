@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { contentApi } from '@/api/content'
 import { projectsApi } from '@/api/projects'
 import { settingsApi } from '@/api/settings'
+import { sqliteQuickNotes } from '@/infrastructure/sqlite/notesRepository'
 import { announceDataChange } from '@/services/dataChanges'
 import { useLocaleStore } from '@/stores/locale'
 import { useThemeStore } from '@/stores/theme'
@@ -152,6 +153,88 @@ describe('AppShell preferences', () => {
       expect(press('F')).toBe(true)
       expect(wrapper.find('.sidebar-search, .mobile-search, dialog.global-search').exists()).toBe(false)
     } finally { field.remove(); wrapper.unmount() }
+  })
+
+  it.each([false, true])('captures a quick note from the bottom button or shortcut without navigating (cloud %s)', async cloud => {
+    const { wrapper } = mountShell(cloud)
+    const save = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue(undefined)
+    const repository = { save, list: vi.fn(), move: vi.fn(), remove: vi.fn() }
+    const native = vi.spyOn(sqliteQuickNotes, 'save').mockImplementation(cloud ? vi.fn() : save)
+    const field = document.createElement('input')
+    document.body.append(field)
+    const press = (key = 'т', target: EventTarget = window, options: KeyboardEventInit = {}) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', {
+        bubbles: true, cancelable: true, ctrlKey: true, altKey: true, code: 'KeyN', key, ...options,
+      }))
+    try {
+      if (cloud) await wrapper.setProps({ cloudQuickNotes: repository })
+      expect(press('n', field)).toBe(true)
+      expect(press('n', window, { repeat: true })).toBe(true)
+      expect(press('n', window, { isComposing: true })).toBe(true)
+      const button = wrapper.get('.quick-note-button')
+      expect(button.attributes('aria-keyshortcuts')).toContain('Meta+Alt+N')
+      await button.trigger('click')
+      const input = wrapper.get('.quick-note-modal textarea')
+      const tooLong = '📖'.repeat(8001)
+      await input.setValue(tooLong)
+      expect(input.attributes('maxlength')).toBeUndefined()
+      expect(wrapper.get('.quick-note-modal [role="alert"]').text()).toBe('16002 / 16000')
+      await input.trigger('keydown', { key: 'Enter', ctrlKey: true })
+      expect(save).not.toHaveBeenCalled()
+      await input.setValue('  ')
+      expect(wrapper.get('.quick-note-modal button[type="submit"]').attributes('disabled')).toBeDefined()
+      const text = '  Идея\n<b>глава</b>  '
+      await input.setValue(text)
+      await input.trigger('keydown', { key: 'Enter', ctrlKey: true })
+      await flushPromises()
+      expect(wrapper.get('.quick-note-modal [role="alert"]').text()).toContain('Не удалось')
+      expect((input.element as HTMLTextAreaElement).value).toBe(text)
+      await input.trigger('keydown', { key: 'Enter', metaKey: true })
+      await flushPromises()
+      expect(save).toHaveBeenCalledTimes(2)
+      expect(save.mock.calls[0]?.[0]).toEqual(save.mock.calls[1]?.[0])
+      expect(save.mock.calls[0]?.[0]).toMatchObject({ content: text, id: expect.any(String), createdAt: expect.any(String) })
+      expect(wrapper.find('.quick-note-modal').exists()).toBe(false)
+      if (cloud) expect(native).not.toHaveBeenCalled()
+      expect(press()).toBe(false)
+      await flushPromises()
+      expect(wrapper.get('.quick-note-modal textarea').element).toHaveProperty('value', '')
+      await wrapper.get('.quick-note-modal').trigger('cancel')
+      expect(press('Dead', window, { ctrlKey: false, metaKey: true })).toBe(false)
+      await flushPromises()
+      expect(wrapper.find('.quick-note-modal').exists()).toBe(true)
+      await wrapper.setProps({ locked: true })
+      expect(wrapper.find('.quick-note-button, .quick-note-modal').exists()).toBe(false)
+      expect(press()).toBe(true)
+      expect(routerMock.push).not.toHaveBeenCalled()
+    } finally { native.mockRestore(); field.remove(); wrapper.unmount() }
+  })
+
+  it('keeps new project and quick note shortcuts distinct, including outside the catalog', async () => {
+    routerMock.route.name = 'project-detail'
+    const { wrapper } = mountShell()
+    try {
+      expect(wrapper.find('.quick-note-button').exists()).toBe(false)
+      const press = (altKey: boolean) => window.dispatchEvent(new KeyboardEvent('keydown', {
+        bubbles: true, cancelable: true, ctrlKey: true, altKey, code: 'KeyN', key: 'n',
+      }))
+      expect(press(false)).toBe(false)
+      expect(routerMock.push).toHaveBeenCalledWith({ name: 'projects' })
+      const modal = document.createElement('dialog')
+      modal.open = true
+      document.body.append(modal)
+      try { expect(press(true)).toBe(true) } finally { modal.remove() }
+      expect(press(true)).toBe(false)
+      await flushPromises()
+      expect(wrapper.find('.quick-note-modal').exists()).toBe(true)
+      const leaveWorkspace = vi.fn()
+      window.addEventListener('keydown', leaveWorkspace, true)
+      try {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+        expect(leaveWorkspace).not.toHaveBeenCalled()
+      } finally { window.removeEventListener('keydown', leaveWorkspace, true) }
+      expect(routerMock.push).toHaveBeenCalledOnce()
+    } finally { wrapper.unmount() }
   })
 
   it('handles Russian project accelerators without overriding Latin layouts or editing', () => {

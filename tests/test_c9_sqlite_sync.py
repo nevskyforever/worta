@@ -68,7 +68,7 @@ def test_c18_every_prefix_upgrade_and_reopen(version, tmp_path):
     empty_tables = (
         'projects', 'cloud_sync_stage_candidates', 'cloud_sync_account_inbox', 'cloud_catalog_events',
         'cloud_content_note_receipts', 'cloud_map_events', 'cloud_document_events',
-        'cloud_progress_events', 'cloud_game_rewards', 'cloud_cover_intents',
+        'cloud_progress_events', 'cloud_game_rewards', 'cloud_cover_intents', 'quick_notes',
     )
 
     def check_upgrade(connection):
@@ -103,6 +103,44 @@ def test_c18_every_prefix_upgrade_and_reopen(version, tmp_path):
         check_upgrade(db)
     with closing(sqlite3.connect(path)) as reopened:
         check_upgrade(reopened)
+
+
+def test_quick_notes_upgrade_preserves_notes_and_refuses_downgrade(tmp_path, monkeypatch):
+    from nfprogress.core.sqlite import schema
+
+    path = tmp_path / 'notes.db'
+    with closing(sqlite3.connect(path)) as db:
+        with monkeypatch.context() as old:
+            old.setattr(schema, 'CURRENT_SCHEMA_VERSION', 38)
+            assert apply_migrations(db) == 38
+        db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES('P','Book',1,'symbols','active','{}')")
+        db.execute("INSERT INTO project_order VALUES('P',0)")
+        prior = ('N', 'P', None, 'now', '{"content":"Сцена"}')
+        db.execute('INSERT INTO notes VALUES(?,?,?,?,?)', prior)
+        db.commit()
+        # A failed CREATE TRIGGER must roll back both the table and the version.
+        db.execute('CREATE TRIGGER quick_notes_immutable BEFORE UPDATE ON settings BEGIN SELECT 1; END')
+        with pytest.raises(sqlite3.OperationalError, match='already exists'):
+            apply_migrations(db)
+        assert db.execute('SELECT schema_version FROM schema_info').fetchone() == (38,)
+        assert not db.execute("SELECT name FROM sqlite_master WHERE name='quick_notes'").fetchall()
+        db.execute('DROP TRIGGER quick_notes_immutable')
+        assert apply_migrations(db) == CURRENT_SCHEMA_VERSION
+        note = (UUID_1, '  Идея\n📖', '2026-12-29T08:13:46.123Z')
+        db.execute('INSERT INTO quick_notes VALUES(?,?,?)', note)
+        db.commit()
+        with pytest.raises(sqlite3.IntegrityError, match='immutable quick note'):
+            db.execute("UPDATE quick_notes SET content='other'")
+        db.rollback()
+    with closing(sqlite3.connect(path)) as db:
+        with monkeypatch.context() as old:
+            old.setattr(schema, 'CURRENT_SCHEMA_VERSION', 38)
+            with pytest.raises(RuntimeError, match='unsupported future SQLite schema'):
+                apply_migrations(db)
+        assert apply_migrations(db) == CURRENT_SCHEMA_VERSION
+        assert db.execute('SELECT * FROM notes').fetchall() == [prior]
+        assert db.execute('SELECT * FROM quick_notes').fetchall() == [note]
+        assert db.execute('SELECT * FROM cloud_sync_outbox').fetchall() == []
 
 
 def test_c17_upgrade_from_v16_preserves_existing_inbox_rows():
@@ -175,7 +213,7 @@ def test_c15_sqlite_sync_substrate_fresh_schema_is_metadata_only():
     )""")
     connection.execute("INSERT INTO domain_events(event_id,event_type,project_id,context_json,created_at) VALUES ('game-1','Game','p','{\"coins\": 1}','2026-09-21T00:00:00Z')")
 
-    assert apply_migrations(connection) == CURRENT_SCHEMA_VERSION == 38
+    assert apply_migrations(connection) == CURRENT_SCHEMA_VERSION == 39
     assert connection.execute("SELECT context_json FROM domain_events WHERE event_id='game-1'").fetchone()[0] == '{"coins": 1}'
     tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {
@@ -800,6 +838,7 @@ def test_c17_upgrade_from_populated_v23_replaces_only_generation_guards(tmp_path
     assert {name for name in current_triggers if name.startswith('cover_')} == cover_triggers
     for name in cover_triggers:
         current_triggers.pop(name)
+    assert 'BEFORE UPDATE ON quick_notes' in current_triggers.pop('quick_notes_immutable')
     current_triggers.pop('cloud_sync_note_applied_resolution_insert_guard')
     preserved_triggers.pop('cloud_sync_note_applied_resolution_insert_guard')
     assert current_triggers == preserved_triggers

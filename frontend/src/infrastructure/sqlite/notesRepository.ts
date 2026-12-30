@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 
-import type { NotesRepository } from '@/core/repositories/notes'
+import type { NotesRepository, QuickNotesRepository } from '@/core/repositories/notes'
 import type {
   JsonObject,
   MindMapResponse,
@@ -9,6 +9,7 @@ import type {
   NotesScope,
   ProjectNote,
   ProjectNotePatch,
+  QuickNote,
   XMindImportResponse,
 } from '@/types/notes'
 import { normalizeMindMapData } from '@/core/mindmap/normalization'
@@ -16,6 +17,16 @@ import { announceLocalNoteWrite } from '@/services/localNoteWrites'
 
 function nativeScope(scope: NotesScope): { projectId: string; stageId: string | null } {
   return { projectId: scope.projectId, stageId: scope.stageId ?? null }
+}
+
+export const sqliteQuickNotes: QuickNotesRepository = {
+  list: () => invoke<QuickNote[]>('list_quick_notes'),
+  save: note => invoke<void>('save_quick_note', { note }),
+  remove: note => invoke<void>('delete_quick_note', { noteId: note.id }),
+  async move(note, target) {
+    await invoke('move_quick_note', { noteId: note.id, ...nativeScope(target) })
+    announceLocalNoteWrite(target.projectId)
+  },
 }
 
 export class SQLiteNotesRepository implements NotesRepository {

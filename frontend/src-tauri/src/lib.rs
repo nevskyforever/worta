@@ -50,6 +50,7 @@ mod project_cover_sync;
 mod project_metadata_sync;
 #[allow(dead_code)]
 mod project_repository;
+mod quick_notes;
 mod remembered_session;
 mod search;
 mod sqlite;
@@ -161,7 +162,7 @@ fn initialize_fresh_desktop_database(
     }
     let populated: i64 = connection
         .query_row(
-            "SELECT (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM stages) + (SELECT COUNT(*) FROM progress_entries) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM settings) + (SELECT COUNT(*) FROM game_state) + (SELECT COUNT(*) FROM documents)",
+            "SELECT (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM stages) + (SELECT COUNT(*) FROM progress_entries) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM quick_notes) + (SELECT COUNT(*) FROM settings) + (SELECT COUNT(*) FROM game_state) + (SELECT COUNT(*) FROM documents)",
             [],
             |row| row.get(0),
         )
@@ -3974,23 +3975,45 @@ fn create_note_with_format_in_connection(
     note_id: &str,
     content_format: &str,
 ) -> Result<String, String> {
-    if !matches!(content_format, "plain" | "html") {
-        return Err("invalid_note_payload".into());
-    }
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
-    require_note_relation(&transaction, project_id, stage_id)?;
-    require_note_writable(&transaction, project_id, stage_id)?;
-    let now = note_time(&transaction)?;
+    let snapshot = insert_note(
+        &transaction,
+        project_id,
+        stage_id,
+        note_id,
+        content_format,
+        "",
+        None,
+    )?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(snapshot)
+}
+
+fn insert_note(
+    transaction: &rusqlite::Transaction<'_>,
+    project_id: &str,
+    stage_id: Option<&str>,
+    note_id: &str,
+    content_format: &str,
+    content: &str,
+    created_at: Option<&str>,
+) -> Result<String, String> {
+    if !matches!(content_format, "plain" | "html") {
+        return Err("invalid_note_payload".into());
+    }
+    require_note_relation(transaction, project_id, stage_id)?;
+    require_note_writable(transaction, project_id, stage_id)?;
+    let now = note_time(transaction)?;
     let sort_order: i64 = transaction.query_row(
         "SELECT COALESCE(MAX(json_extract(payload_json, '$.sort_order')), -1) + 1 FROM notes WHERE project_id = ?1",
         [project_id], |row| row.get(0),
     ).map_err(|error| error.to_string())?;
-    let payload = serde_json::json!({"id": note_id, "project_id": project_id, "stage_id": stage_id, "title": "", "content": "", "content_format": content_format, "checklist": [], "color": "default", "pinned": false, "archived": false, "sort_order": sort_order, "tags": [], "source_type": "project", "source_map_id": null, "source_node_id": null, "created_at": now, "updated_at": now, "revision": 0, "metadata": {}});
+    let payload = serde_json::json!({"id": note_id, "project_id": project_id, "stage_id": stage_id, "title": "", "content": content, "content_format": content_format, "checklist": [], "color": "default", "pinned": false, "archived": false, "sort_order": sort_order, "tags": [], "source_type": "project", "source_map_id": null, "source_node_id": null, "created_at": created_at.unwrap_or(&now), "updated_at": now, "revision": 0, "metadata": {}});
     let snapshot = payload.to_string();
     prepare_direct_note_intent(
-        &transaction,
+        transaction,
         project_id,
         note_id,
         note_sync::NoteSyncOperation::Upsert,
@@ -4005,7 +4028,6 @@ fn create_note_with_format_in_connection(
             rusqlite::params![note_id, project_id, stage_id, now, snapshot],
         )
         .map_err(|_| "Не удалось сохранить новую заметку.".to_string())?;
-    transaction.commit().map_err(|error| error.to_string())?;
     Ok(snapshot)
 }
 
@@ -8005,6 +8027,10 @@ pub fn run() {
             get_settings,
             get_current_writing_day,
             set_settings,
+            quick_notes::list_quick_notes,
+            quick_notes::save_quick_note,
+            quick_notes::delete_quick_note,
+            quick_notes::move_quick_note,
             list_notes,
             get_note,
             list_unsealed_note_sync_intents,
