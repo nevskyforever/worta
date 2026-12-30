@@ -311,3 +311,50 @@ def test_host_inspection_stops_without_macos_and_selects_windows_build_or_reuse(
             assert f'windows_available={flag}' in output.read_text()
             if scenario == 'hosted':
                 assert '--source-digest 1111111111111111111111111111111111111111' in (work / 'calls').read_text()
+
+
+def test_release_dispatch_accepts_only_descendants_with_non_product_changes(tmp_path):
+    import os
+    import subprocess
+    import yaml
+
+    workflow = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())
+    steps = workflow['jobs']['inspect_host']['steps']
+    policy = next(step['run'] for step in steps if step.get('id') == 'source_policy')
+
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=tmp_path, text=True).strip()
+
+    def commit(path):
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text('change')
+        git('add', path)
+        git('commit', '-qm', path)
+        return git('rev-parse', 'HEAD')
+
+    git('init', '-q')
+    git('config', 'user.name', 'test')
+    git('config', 'user.email', 'test@example.invalid')
+    script = tmp_path / 'scripts/sync-tauri-versions.mjs'
+    script.parent.mkdir()
+    script.write_text("console.log('1.2.3')")
+    git('add', 'scripts')
+    base = commit('engine.py')
+    tag = commit('release.txt')
+    git('tag', '-a', 'v1.2.3', '-m', 'release')
+
+    def allowed(sha, digest='a' * 64):
+        env = dict(os.environ, GITHUB_SHA=sha, TAG_SHA=tag, ARM_SHA256=digest, INTEL_SHA256='b' * 64)
+        return subprocess.run(['bash', '-c', policy], cwd=tmp_path, env=env).returncode == 0
+
+    assert allowed(tag)
+    assert not allowed(base)
+    assert not allowed(tag, 'bad')
+    for path in ('AGENTS.md', '.github/workflows/build.yml', 'frontend/src/pages/Hub.spec.ts',
+                 'tests/test_release.py', 'docs/DEVELOPMENT_RUNBOOK.md'):
+        assert allowed(commit(path))
+    for path in ('frontend/src/pages/Hub.vue', 'frontend/package-lock.json',
+                 'frontend/src-tauri/tauri.conf.json', 'scripts/build-tauri-local.sh'):
+        git('checkout', '-q', '--detach', tag)
+        assert not allowed(commit(path))

@@ -57,13 +57,21 @@ Production Desktop targets:
   specific tag, and verify the remote tag resolves to the release SHA. The workflow requires
   this tag before it inspects hosted artifacts; publishing macOS alone does not
   create it. Never move an existing release tag to repair a mismatch.
-* Keep the dispatch commit and version tag identical. If application build
-  inputs change after macOS qualification, rebuild and qualify both archives
-  from the new release commit. For publication-only fixes, reuse both qualified
-  archives when Actions verifies that the build inputs are unchanged and
-  verifies both archive hashes against the qualified copies. Record the actual
-  macOS build revision and the release revision in GitHub Release provenance.
-  Check the hosted hashes on the server without downloading files again.
+* The immutable annotated version tag identifies the application source.
+  Dispatch from that commit or a descendant on main. A later dispatch is
+  allowed for all versions only if Actions verifies ancestry and a full tree
+  diff limited to release orchestration, tests and documentation on the
+  workflow allowlist. Reject other changes. If application build inputs
+  change, use a new version/tag and requalify all affected builds.
+* Resume failed jobs where possible. Retain qualified macOS archives and
+  Windows installers. Before dispatch verify both macOS revisions against
+  the tag and compare SHA-256 with the hosted files on the server. Pass
+  macos_arm_sha256 and macos_intel_sha256 to build.yml. For an unpublished
+  Windows installer pass windows_run_id from a failed main run with a
+  successful build, matching source and valid GitHub attestation. If it
+  expired, rebuild Windows from the tagged tree. Keep tests, provenance,
+  hashes, updater signatures and publication checks mandatory. Record the
+  tagged release, actual platform builds and dispatch SHA separately.
   If a run failed only because its matching tag was absent, publish the verified
   tag and rerun failed jobs of that original run instead of dispatching from a
   newer commit. Do not rerun an already successful release.

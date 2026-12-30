@@ -21,6 +21,15 @@ on:
         default: true
         type: boolean
 
+      macos_arm_sha256:
+        description: 'SHA-256 проверенного архива Apple Silicon'
+        required: true
+        type: string
+      macos_intel_sha256:
+        description: 'SHA-256 проверенного архива Intel'
+        required: true
+        type: string
+
       windows_run_id:
         description: 'ID неудачного запуска с готовым установщиком из того же тега (необязательно)'
         required: false
@@ -71,6 +80,7 @@ jobs:
       contents: read
       attestations: read
     outputs:
+      release_sha: ${{ steps.inspect.outputs.release_sha }}
       macos_source: ${{ steps.inspect.outputs.macos_source }}
       windows_run_id: ${{ steps.inspect.outputs.windows_run_id }}
       windows_available: ${{ steps.inspect.outputs.windows_available }}
@@ -96,6 +106,7 @@ jobs:
             echo "::error::Required release tag ${tag} is missing. Verify the published macOS archives against their source SHA, create and push ${tag} on that exact commit, then rerun the failed jobs of this run. Never move an existing release tag."
             exit 1
           fi
+          echo "release_sha=$tag_sha" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/host-inspection"
           macos_source="$tag_sha"
           if [[ "$version" == 5.3.20 ]]; then
@@ -225,6 +236,27 @@ jobs:
           echo "windows_commit=$source_sha" >> "$GITHUB_OUTPUT"
           echo 'Hosted Windows build provenance verified; it will be reused.'
 
+      - name: Validate tagged source and dispatch changes
+        id: source_policy
+        shell: bash
+        env:
+          TAG_SHA: ${{ steps.inspect.outputs.release_sha }}
+          ARM_SHA256: ${{ inputs.macos_arm_sha256 }}
+          INTEL_SHA256: ${{ inputs.macos_intel_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ARM_SHA256" =~ ^[0-9a-f]{64}$ && "$INTEL_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          version=$(node scripts/sync-tauri-versions.mjs --version-only)
+          [[ "$(git cat-file -t "refs/tags/v$version")" == tag ]] || exit 1
+          [[ "$(git rev-parse "refs/tags/v$version^{commit}")" == "$TAG_SHA" ]] || exit 1
+          git merge-base --is-ancestor "$TAG_SHA" "$GITHUB_SHA"
+          git diff --exit-code --no-renames --no-ext-diff --ignore-submodules=none "$TAG_SHA" "$GITHUB_SHA" -- . \
+            ':(exclude,top).github/workflows/build.yml' \
+            ':(exclude,top)AGENTS.md' \
+            ':(exclude,top)docs/DEVELOPMENT_RUNBOOK.md' \
+            ':(exclude,top,glob)tests/test_*.py' \
+            ':(exclude,top,glob)frontend/src/**/*.spec.ts'
+
   frontend_tests:
     needs: [inspect_host]
     name: Windows frontend tests (${{ matrix.shard }}/4)
@@ -302,6 +334,8 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.inspect_host.outputs.release_sha }}
 
       - name: Record exact checkout provenance
         id: provenance
@@ -946,38 +980,9 @@ jobs:
           fi
           git fetch --no-tags origin refs/tags/v"$APP_VERSION":refs/tags/v"$APP_VERSION"
           tag_sha=$(git rev-parse "refs/tags/v${APP_VERSION}^{commit}")
-          if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
-            if [[ "$APP_VERSION" == "5.3.12" && "$tag_sha" == "ad67da2ed9d253a4a98638cc21f187fb4e1e373e" ]]; then
-              # The fixed baseline differs from the tag only in CI, tests, and
-              # macOS release orchestration, not application build sources.
-              # Permit only this task's reviewed publication changes afterward.
-              baseline=6612e656580f685138079ea84ddaa07bfcd3a1a8
-              git merge-base --is-ancestor "$tag_sha" "$baseline"
-              git merge-base --is-ancestor "$baseline" "$GITHUB_SHA"
-              changes=$(git diff --name-status --no-renames "$baseline" "$GITHUB_SHA")
-              while IFS=$'\t' read -r status path; do
-                [[ "$status" == M ]] || { echo 'Unexpected release change.' >&2; exit 1; }
-                case "$path" in
-                  .github/workflows/build.yml|AGENTS.md|docs/DEVELOPMENT_RUNBOOK.md|tests/test_f10_release_engineering.py|frontend/src/platform/web/historicalMetadataDependency.spec.ts) ;;
-                  *) echo "Unexpected release source change: $path" >&2; exit 1 ;;
-                esac
-              done <<< "$changes"
-            elif [[ "$APP_VERSION" == "5.3.11" && "$tag_sha" == "8017ab1bbd3a2b789acfd38c5d84c84351453468" ]]; then
-            git merge-base --is-ancestor "$tag_sha" "$GITHUB_SHA"
-            changes=$(git diff --name-status --no-renames "$tag_sha" "$GITHUB_SHA")
-            [[ -n "$changes" ]] || { echo 'Expected release qualification changes.' >&2; exit 1; }
-            while IFS=$'\t' read -r status path; do
-              [[ "$status" == M ]] || { echo 'Unexpected release source change.' >&2; exit 1; }
-              case "$path" in
-                .github/workflows/build.yml|frontend/src/cloud/syncNetworkFailure.http.spec.ts|frontend/src/platform/web/localSourceKernel.spec.ts|frontend/src/platform/web/resolutionMixedContinuation.spec.ts) ;;
-                *) echo "Unexpected release source change: $path" >&2; exit 1 ;;
-              esac
-            done <<< "$changes"
-            else
-              echo 'The release tag must match the qualified revision.' >&2
-              exit 1
-            fi
-          fi
+          [[ "$tag_sha" == "${{ needs.inspect_host.outputs.release_sha }}" ]]
+          [[ "$tag_sha" == "${{ needs.build_windows.outputs.commit_sha }}" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           echo "tag_sha=$tag_sha" >> "$GITHUB_OUTPUT"
 
       - name: Download release files
@@ -1048,12 +1053,15 @@ jobs:
         env:
           MACOS_SOURCE: ${{ needs.inspect_host.outputs.macos_source }}
           RELEASE_REVISION: ${{ steps.release_provenance.outputs.tag_sha }}
+          ARM_SHA256: ${{ inputs.macos_arm_sha256 }}
+          INTEL_SHA256: ${{ inputs.macos_intel_sha256 }}
         run: |
           set -euo pipefail
           [[ "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$MACOS_SOURCE" =~ ^[0-9a-f]{40}$ ]]
           mkdir -p release-assets
           printf 'macos_commit_sha=%s\nrelease_commit_sha=%s\nversion=%s\n' \
             "$MACOS_SOURCE" "$RELEASE_REVISION" "$APP_VERSION" > release-assets/macos-provenance.txt
+          printf 'dispatch_commit_sha=%s\n' "$GITHUB_SHA" >> release-assets/macos-provenance.txt
           for arch in arm intel; do
             file="nfprogress-mac-${arch}-${APP_VERSION}.zip"
             scp -i "$SSH_UPLOAD_KEY_PATH" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 \
@@ -1061,6 +1069,9 @@ jobs:
             unzip -tq "release-assets/$file"
             python3 scripts/verify-tauri-artifact.py "release-assets/$file" "$MACOS_SOURCE"
             digest=$(sha256sum "release-assets/$file" | cut -d ' ' -f 1)
+            expected="$ARM_SHA256"
+            if [[ "$arch" == intel ]]; then expected="$INTEL_SHA256"; fi
+            [[ "$digest" == "$expected" ]] || { echo "Qualified macOS $arch checksum mismatch." >&2; exit 1; }
             if [[ "$APP_VERSION" == 5.3.20 ]]; then
               case "$arch" in
                 arm) expected=fadc8fcf467a66e1bdfb0b0f7691e8e82cd72b5175887b524b1c202cbcba46d8 ;;
@@ -1093,7 +1104,7 @@ jobs:
             grep -Fx "commit_sha=${{ steps.release_provenance.outputs.tag_sha }}" <(tr -d '\r' < release-assets/provenance.txt)
           else
             grep -Fx "commit_sha=${{ needs.build_windows.outputs.commit_sha }}" <(tr -d '\r' < release-assets/provenance.txt)
-            [[ "${{ needs.build_windows.outputs.commit_sha }}" == "$GITHUB_SHA" ]]
+            [[ "${{ needs.build_windows.outputs.commit_sha }}" == "${{ steps.release_provenance.outputs.tag_sha }}" ]]
           fi
 
           jq \
@@ -1165,6 +1176,18 @@ jobs:
       # ------------------------------------------------------------
       # GitHub Release
       # ------------------------------------------------------------
+
+      - name: Check release hosting capacity
+        id: disk_before
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote=(ssh -i "$SSH_UPLOAD_KEY_PATH" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 nevskyfore@77.222.62.219)
+          for site in worta nfproject; do
+            root="/home/n/nevskyfore/$site/public_html"
+            "${remote[@]}" "df -B1 $root && df -i $root"
+            "${remote[@]}" "python3 - --path $root --shared-hosting before --peak-mib 256 --peak-inodes 128 --growth-mib 128 --growth-inodes 64" < scripts/maintenance/vps_disk_guard.py | tee "$RUNNER_TEMP/$site-before.json"
+          done
 
       - name: Publish GitHub release and updater manifest
         shell: bash
@@ -1329,6 +1352,20 @@ jobs:
           if [[ "${{ steps.telegram_receipt.outputs.already_sent }}" == true ]]; then
             echo 'Existing release description and manifests refreshed; Telegram post will be edited, not resent.'
           fi
+
+      - name: Check release hosting growth even on upload failure
+        if: always() && steps.disk_before.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          for site in worta nfproject; do
+            baseline=$(jq -ce 'select(all(.[]; type == "number"))' "$RUNNER_TEMP/$site-before.json")
+            ssh -i "$SSH_UPLOAD_KEY_PATH" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 \
+              nevskyfore@77.222.62.219 "python3 - --path /home/n/nevskyfore/$site/public_html --shared-hosting after --baseline '$baseline'" \
+              < scripts/maintenance/vps_disk_guard.py || status=1
+          done
+          exit "$status"
 
       - name: Verify published release and hosting
         shell: bash
