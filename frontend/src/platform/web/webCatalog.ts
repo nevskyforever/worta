@@ -1,5 +1,5 @@
 import type { AccountDescriptor, AccountPushItem } from '@/api/encryptedSyncV3'
-import { sealCatalogEvent, type CatalogDependencies, type CatalogEvent, type CatalogPayload, type CatalogType } from '@/cloud/accountCatalogCodec'
+import { CATALOG_LIMITS, sealCatalogEvent, validateCatalogEvent, type CatalogDependencies, type CatalogEvent, type CatalogPayload, type CatalogType } from '@/cloud/accountCatalogCodec'
 import { canonical, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import type { AccountMasterKey } from '@/crypto'
@@ -18,24 +18,35 @@ const key = (kind: CatalogType, id: string) => kind + ':' + id
 function invalid(): never { throw new Error('catalog_snapshot_changed') }
 
 export function readCatalog(rows: {event: CatalogEvent; descriptor: AccountDescriptor}[], histories: Map<string, ProjectMetadataEvent[]>): WebCatalog {
-  const heads = new Map<string, CatalogEvent>()
   const projects = Object.fromEntries([...histories].map(([id, events]) => {
     const h = events.at(-1)!.header
     return [id, { bootstrap_id: h.bootstrap_id, metadata_event_id: h.event_id }]
   }))
   const seen = new Map<string, CatalogEvent>()
+  const tips = new Map<string, Map<string, CatalogEvent>>()
+  const account = rows[0]?.descriptor.canonical_user_id
   for (const {event, descriptor: d} of rows) {
+    validateCatalogEvent(event)
     const h = event.header, owner = key(h.entity_type, h.entity_id)
-    const prior = heads.get(owner)?.header
-    if (h.account_id !== d.canonical_user_id || h.entity_id !== d.entity_id || h.entity_type !== d.entity_type
+    if (seen.has(h.event_id) || h.account_id !== account || h.scope !== d.scope
+      || h.account_id !== d.canonical_user_id || h.entity_id !== d.entity_id || h.entity_type !== d.entity_type
       || h.device_id !== d.device_id || h.event_id !== d.event_id || h.revision !== d.revision
       || h.updated_at !== canonicalizeSyncTimestamp(d.updated_at)
       || event.deleted_at !== (d.deleted_at ? canonicalizeSyncTimestamp(d.deleted_at) : null)
-      || d.operation !== (event.deleted_at ? 'delete' : 'upsert')
-      || h.revision !== (prior?.revision ?? 0) + 1 || h.generation !== (prior?.generation ?? 0) + 1
-      || canonical(h.parent_event_ids) !== canonical(prior ? [prior.event_id] : [])) invalid()
+      || d.operation !== (event.deleted_at ? 'delete' : 'upsert')) invalid()
+    // Concurrent edits can refer to the same parent. A later Desktop resolution
+    // joins those branches, with counters based on the parents it actually names.
+    let revision = 0, generation = 0
+    for (const ref of h.parent_event_ids) {
+      const parent = seen.get(ref)?.header
+      if (!parent || parent.entity_type !== h.entity_type || parent.entity_id !== h.entity_id) invalid()
+      revision = Math.max(revision, parent.revision)
+      generation = Math.max(generation, parent.generation)
+    }
+    if (h.revision !== revision + 1 || h.generation !== generation + 1) invalid()
     for (const [id, dep] of Object.entries(event.dependencies.projects)) {
-      if (!histories.get(id)?.some(m => m.header.event_id === dep.metadata_event_id && m.header.bootstrap_id === dep.bootstrap_id)) invalid()
+      if (!histories.get(id)?.some(m => m.header.account_id === account && m.header.project_id === id
+        && m.header.event_id === dep.metadata_event_id && m.header.bootstrap_id === dep.bootstrap_id)) invalid()
     }
     for (const [type, deps] of [['folder', event.dependencies.folders], ['folder_membership', event.dependencies.memberships]] as const) {
       for (const [id, refs] of Object.entries(deps)) for (const ref of refs) {
@@ -44,7 +55,16 @@ export function readCatalog(rows: {event: CatalogEvent; descriptor: AccountDescr
       }
     }
     seen.set(h.event_id, event)
-    heads.set(owner, event)
+    const active = tips.get(owner) ?? new Map<string, CatalogEvent>()
+    for (const ref of h.parent_event_ids) active.delete(ref)
+    active.set(h.event_id, event)
+    if (active.size > CATALOG_LIMITS.parents) invalid()
+    tips.set(owner, active)
+  }
+  const heads = new Map<string, CatalogEvent>()
+  for (const [owner, active] of tips) {
+    if (active.size !== 1) invalid()
+    heads.set(owner, active.values().next().value!)
   }
   return { heads, projects }
 }

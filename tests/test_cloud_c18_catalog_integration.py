@@ -164,7 +164,17 @@ def test_account_catalog_explicit_migration_two_native_devices_v2_postgresql(clo
         resolution=push(tmp_path,client,token,a,ia,user,amk,lost=True)[0]
         assert resolution['header']['parent_event_ids']==sorted(e['header']['event_id'] for e in edits)
         for path,i in ((a,ia),(b,ib)):
-            pull(tmp_path,client,token,path,i,user,amk);assert native(tmp_path,path,i,user)['state']=='active'
+            assert pull(tmp_path,client,token,path,i,user,amk)==['applied']
+            view=native(tmp_path,path,i,user)
+            assert view['state']=='active'
+            if t=='project_order':
+                order=next(e for e in view['entities'] if e['entity_type']==t)
+                assert order['tips']==[resolution['header']['event_id']]
+                assert order['local']==pa and not order['conflict']
+                assert native(tmp_path,path,i,user,step='pending',sealed=False)==[]
+                with sqlite3.connect(path) as db:
+                    visible=[r[0] for r in db.execute('SELECT project_id FROM project_order ORDER BY position')]
+                    assert visible==(['L1'] if path==a else [])+pa['ids']
     def freeze_catalog(t, entity, payload):
         assert native(tmp_path,a,ia,user,step='normal',entity_type=t,entity_id=entity,payload=payload)
         pending=native(tmp_path,a,ia,user,step='pending',sealed=False)

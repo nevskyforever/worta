@@ -1268,12 +1268,11 @@ pub(crate) fn apply(
         "folder_membership" => visible["folder_id"].is_null(),
         _ => visible["ids"].as_array().is_some_and(Vec::is_empty),
     };
-    let compatible = decided
-        || visible == e.payload
-        || previous
-            .as_ref()
-            .is_some_and(|p| serde_json::from_str::<Value>(p).ok().as_ref() == Some(&visible))
-        || previous.is_none() && empty_local;
+    let matches_projection = previous
+        .as_ref()
+        .is_some_and(|p| serde_json::from_str::<Value>(p).ok().as_ref() == Some(&visible));
+    let compatible =
+        decided || visible == e.payload || matches_projection || previous.is_none() && empty_local;
     let local_conflict:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_catalog_local_conflicts WHERE account_id=?1 AND entity_type=?2 AND entity_id=?3)",params![a,h.entity_type,h.entity_id],|r|r.get(0))?;
     let stale = decision.is_some() && !decided;
     let conflict = dependency_conflict
@@ -1281,7 +1280,13 @@ pub(crate) fn apply(
         || !compatible
         || local_conflict && !decided
         || stale;
-    if !compatible || dependency_conflict || stale {
+    // A peer's reorder can arrive before our own earlier decision echoes.
+    // Both branches remain in tips. If the screen still shows the applied
+    // order, there is no additional device-only edit to preserve.
+    let concurrent_order = matches!(h.entity_type.as_str(), "project_order" | "folder_order")
+        && current.len() > 1
+        && matches_projection;
+    if !compatible || dependency_conflict || (stale && !concurrent_order) {
         tx.execute(
             "INSERT OR IGNORE INTO cloud_catalog_local_conflicts VALUES(?1,?2,?3,?4)",
             params![a, h.entity_type, h.entity_id, visible.to_string()],
@@ -1463,7 +1468,7 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     scope(&tx, s)?;
     let a = &s.account_id;
-    let pending = has_conflicts(&tx, a)?;
+    let mut repaired = false;
     let owners = rows(
         &tx,
         &format!(
@@ -1514,6 +1519,35 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
         if visible != previous.payload {
             continue;
         }
+        // Older clients also saved the already applied order as a local
+        // conflict. Retire only that exact snapshot after a proven merge.
+        // Keep the historical apply result and ACK evidence immutable.
+        if current.len() == 1 && matches!(t.as_str(), "project_order" | "folder_order") {
+            let winner = event(&tx, a, &selected)?.ok_or_else(invalid)?;
+            if winner.header.operation == "resolution"
+                && winner.header.parent_event_ids.len() > 1
+                && winner
+                    .header
+                    .parent_event_ids
+                    .contains(&previous.header.event_id)
+                && winner.payload == visible
+            {
+                match dependencies_ready(&tx, a, &winner) {
+                    Ok(false) => {}
+                    Ok(true) | Err(Error::Code(_)) => continue,
+                    Err(err) => return Err(err),
+                }
+                repaired |= tx.execute(
+                    "DELETE FROM cloud_catalog_local_conflicts
+                     WHERE account_id=?1 AND entity_type=?2 AND entity_id=?3 AND candidate_json=?4
+                     AND EXISTS(SELECT 1 FROM cloud_catalog_projection
+                       WHERE account_id=?1 AND entity_type=?2 AND entity_id=?3
+                         AND head_event_id=?5 AND payload_json=?4 AND deleted=0)",
+                    params![a, t, id, visible.to_string(), selected],
+                )? == 1;
+                continue;
+            }
+        }
         if t == "folder"
             && event(&tx, a, &selected)?
                 .ok_or_else(invalid)?
@@ -1548,6 +1582,10 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
             break;
         }
     }
+    if repaired {
+        refresh(&tx, a)?;
+    }
+    let pending = has_conflicts(&tx, a)?;
     tx.commit()?;
     Ok(json!({"queued":queued,"pending":pending}))
 }
@@ -1944,6 +1982,116 @@ pub(crate) mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+    // The local decision was based on the original order. Another device's
+    // change arrives first, followed by our own echo, then the peer's merge.
+    fn concurrent_orders(db: &mut Connection, kind: &str) -> (Event, Event, Event) {
+        seed(db);
+        let base = migrate(db)
+            .into_iter()
+            .find(|e| e.header.entity_type == kind)
+            .unwrap();
+        let decision = Decision {
+            entity_type: kind.into(),
+            entity_id: kind.into(),
+            expected_tips: vec![base.header.event_id.clone()],
+            expected_local: base.payload.clone(),
+            proposed: base.payload.clone(),
+            selected_event_id: None,
+        };
+        let own = decide(db, &scope(), &decision, NOW).unwrap();
+        let echo = event(db, "a", &own).unwrap().unwrap();
+        let mut reversed = base.payload.clone();
+        reversed["ids"].as_array_mut().unwrap().reverse();
+        let mut peer = update(&base, 701, reversed);
+        peer.header.device_id = id(700);
+        assert_eq!(arrival(db, &peer, 9), "applied");
+        assert_eq!(arrival(db, &echo, 10), "conflict_preserved");
+        assert!(ack_proven(db, "a", 10).unwrap());
+        assert_eq!(authority(db, &scope()).unwrap()["state"], "conflict");
+        let mut merge = update(&peer, 702, peer.payload.clone());
+        merge.header.operation = "resolution".into();
+        merge.header.parent_event_ids = tips(db, "a", kind, kind).unwrap();
+        assert_eq!(merge.header.parent_event_ids.len(), 2);
+        assert!(merge.header.parent_event_ids.contains(&own));
+        (base, peer, merge)
+    }
+
+    #[test]
+    fn account_catalog_peer_resolution_releases_both_orders_after_late_decision() {
+        for kind in ["project_order", "folder_order"] {
+            for keep_peer in [false, true] {
+                let (mut db, path) = setup();
+                let (base, peer, mut merge) = concurrent_orders(&mut db, kind);
+                if !keep_peer {
+                    merge.payload = base.payload.clone();
+                }
+                assert_eq!(arrival(&mut db, &merge, 11), "applied");
+                assert_eq!(arrival(&mut db, &merge, 11), "applied");
+                assert!(ack_proven(&db, "a", 11).unwrap());
+                assert_eq!(local(&db, "a", kind, kind).unwrap(), merge.payload);
+                assert_eq!(authority(&db, &scope()).unwrap()["state"], "active");
+                assert!(!has_conflicts(&db, "a").unwrap());
+                assert!(pending(&db, &scope(), false).unwrap().is_empty());
+                let next = if keep_peer { base } else { peer };
+                assert!(normal(&mut db, kind, kind, next.payload, NOW).unwrap());
+                let edits = pending(&db, &scope(), false).unwrap();
+                assert_eq!(edits.len(), 1);
+                assert_eq!(
+                    edits[0]["event"]["header"]["parent_event_ids"],
+                    json!([merge.header.event_id])
+                );
+                drop(db);
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn account_catalog_repairs_prior_order_marker_only_for_the_unchanged_verified_order() {
+        for scenario in ["matching", "local_edit", "different_candidate", "unread"] {
+            let (mut db, path) = setup();
+            let kind = "project_order";
+            let (base, peer, merge) = concurrent_orders(&mut db, kind);
+            // Recreate the extra conflict snapshot stored by the old reader.
+            let candidate = if scenario == "different_candidate" {
+                &base
+            } else {
+                &peer
+            };
+            db.execute(
+                "INSERT INTO cloud_catalog_local_conflicts VALUES('a',?1,?1,?2)",
+                params![kind, candidate.payload.to_string()],
+            )
+            .unwrap();
+            assert_eq!(arrival(&mut db, &merge, 11), "conflict_preserved");
+            if scenario == "local_edit" {
+                materialize(&db, "a", &base).unwrap();
+            } else if scenario == "unread" {
+                persist_arrival(&mut db, &update(&merge, 703, base.payload.clone()), 12);
+            }
+            drop(db);
+            let mut db = crate::sqlite::open_database(&path).unwrap();
+            let before = local(&db, "a", kind, kind).unwrap();
+            let unresolved = scenario != "matching";
+            for _ in 0..2 {
+                assert_eq!(
+                    reconcile_latest(&mut db, &scope()).unwrap(),
+                    json!({"pending":unresolved, "queued":0}),
+                    "{scenario}"
+                );
+                assert_eq!(has_conflicts(&db, "a").unwrap(), unresolved);
+                assert_eq!(local(&db, "a", kind, kind).unwrap(), before);
+                assert!(pending(&db, &scope(), false).unwrap().is_empty());
+                assert_eq!(arrival(&mut db, &merge, 11), "conflict_preserved");
+                assert!(ack_proven(&db, "a", 11).unwrap());
+            }
+            let state = if unresolved { "conflict" } else { "active" };
+            assert_eq!(authority(&db, &scope()).unwrap()["state"], state);
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     #[test]
     fn account_catalog_automatic_catalog_uses_verified_latest_and_preserves_late_branches() {
         let (mut db, path) = setup();
