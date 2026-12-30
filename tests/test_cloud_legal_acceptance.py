@@ -440,15 +440,17 @@ def test_registration_release_keeps_reporting_off_and_preserves_prior_acceptance
     client.app.state.legal_document_registry = configured_registry(stable_digest())
     old = _registration_documents(client)
     assert client.post(url + '/accept', headers=headers, json={'documents': old}).status_code == 200
-    assert registration_digest() == '8274b9d010ad755181cbcffc48feee4575c4950bc44d40903de14b84965d35ae'
+    assert registration_digest() == '2c46b430e77163905db5e914a4b0bff7b4d9940477853bd575477a10dce26526'
     registry = configured_registry(registration_digest())
     assert registry.public_registration_ready
     client.app.state.legal_document_registry = registry
     privacy, agreement = registry.current('ru')
-    assert privacy.revision == agreement.revision == '2026-12-30.2'
+    assert privacy.revision == agreement.revision == '2026-12-30.3'
     assert not privacy.mandatory and not privacy.requires_explicit_acceptance
     assert agreement.mandatory and agreement.requires_explicit_acceptance
     assert 'IP-адрес, его хеш' in privacy.content and 'без привязки к IP-адресу' in agreement.content
+    assert 'не записывают IP-адреса посетителей в журналы запросов и ошибок' in privacy.content
+    assert 'могут содержать сетевой адрес' not in privacy.content
     for doc in (privacy, agreement):
         assert 'Автоматическая отправка отчётов об ошибках с' in doc.content
         assert 'отключена' in doc.content

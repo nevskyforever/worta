@@ -8,7 +8,7 @@ import TotpChallenge from '@/components/TotpChallenge.vue'
 import { totpCopy } from '@/components/totpCopy'
 import { canConfirmDocuments, confirmationFor, type LegalDocument } from '@/api/legalDocuments'
 import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
-import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
+import PublicLegalFooter from '@/components/agreement/PublicLegalFooter.vue'
 import { cloudLegalCopy } from '@/components/agreement/cloudLegalCopy'
 import { registrationWords } from '@/platform/web/registration'
 import { useLocaleStore } from '@/stores/locale'
@@ -219,7 +219,6 @@ async function submit(): Promise<void> {
           </svg>
       </aside>
       <div class="invite-form">
-        <PublicLegalLink v-if="!complete" />
         <p v-if="loading" role="status">{{ words.loading }}</p>
         <div v-else-if="complete" role="status">
           <h2>{{ username }}</h2>
@@ -265,17 +264,18 @@ async function submit(): Promise<void> {
         </form>
       </div>
     </section>
+    <PublicLegalFooter />
   </main>
 </template>
 
 <style scoped>
 .invitation-page {
-  display: block; height: 100%; overflow: auto; box-sizing: border-box;
+  display: flex; flex-direction: column; height: 100%; overflow: auto; box-sizing: border-box;
   background: var(--nf-color-canvas); color: var(--nf-color-text);
-  padding: max(1rem, 6vh) clamp(.75rem, 3vw, 2rem);
+  padding: max(1rem, 6vh) clamp(.75rem, 3vw, 2rem) 0;
 }
 .invite-panel {
-  width: min(58rem, 100%); margin: 0 auto; display: grid;
+  flex: none; width: min(58rem, 100%); margin: 0 auto auto; display: grid;
   grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr);
   border-radius: 1.375rem; overflow: hidden; background: var(--nf-color-surface);
   border: 1px solid var(--nf-color-border); box-shadow: 0 7px 28px #1429620a;
@@ -314,7 +314,7 @@ async function submit(): Promise<void> {
 #invitation-name-state.free { color: var(--nf-color-success, #16866c); }
 #invitation-name-state.taken, [role="alert"] { color: var(--nf-color-danger, #bf4141); }
 @media (max-width: 740px) {
-  .invitation-page { padding-block: 1rem; }
+  .invitation-page { padding-top: 1rem; }
   .invite-panel { grid-template-columns: minmax(0, 1fr); }
   .invite-brand, .invite-form { padding: 1.25rem; }
   .invite-logo { font-size: 1.25rem; }

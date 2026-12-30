@@ -26,7 +26,6 @@ import { progressPercentage } from '@/core/projects/calculations'
 import type { UnitCode } from '@/types/api'
 import { RouterLink } from 'vue-router'
 import WebRegistrationLink from './WebRegistrationLink.vue'
-import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
 import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { documentViewsKey, type DocumentViewState } from './documentViewState'
@@ -1119,7 +1118,6 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, notificationHost, se
     </p>
     <p v-if="connectedUsername && !workspacePage && status !== 'authenticated'" style="text-align: center">{{ t('Подключён аккаунт') }}: <strong>{{ connectedUsername }}</strong></p>
     <p v-if="error" role="alert">{{ error }}</p>
-    <PublicLegalLink v-if="!workspacePage" class="browser-cloud-account__documents" />
     <form v-if="status === 'logged_out'" class="browser-cloud-account__inputs" @submit.prevent="signIn">
       <label>{{ t('Имя пользователя или e-mail') }} <input v-model="username" autocomplete="username" /></label>
       <label>{{ t('Пароль аккаунта') }} <input ref="accountPasswordInput" type="password" autocomplete="current-password" required /></label>
@@ -1318,7 +1316,6 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, notificationHost, se
 .browser-cloud-account__inputs { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
 .browser-cloud-account__inputs label { display: grid; gap: .25rem; min-width: 14rem; }
 .browser-cloud-account__legal { display: grid; gap: 1rem; }
-.browser-cloud-account__documents { display: block; text-align: center; margin-bottom: 1rem; text-wrap: balance; }
 .browser-cloud-account__create { flex-basis: 100%; }
 .browser-cloud-account__online-policy { flex-basis: 100%; }
 .browser-cloud-account__catalog { flex-basis: 100%; display: grid; gap: .5rem; padding: 1rem; border: 1px solid var(--nf-color-border); border-radius: .5rem; }

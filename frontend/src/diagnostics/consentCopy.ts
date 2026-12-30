@@ -1,3 +1,4 @@
+import { publicLegalUrl } from '@/components/agreement/publicLegalUrl'
 import type { SupportedLanguage } from '@/types/api'
 
 interface ConsentCopy {
@@ -32,7 +33,7 @@ export const consentCopy: Record<SupportedLanguage, ConsentCopy> = {
     handling: 'При соединении сервер видит IP-адрес. В России оператор подсчитывает сбои по дням и хранит сводки до 30 дней без привязки к аккаунту. Выбор действует для этого профиля на устройстве до отключения. Отозвать согласие можно здесь. Отказ не ограничивает работу worta. Вопросы и отзывы согласия можно направить на contact@worta.ru.',
     privacy: 'Политика обработки персональных данных',
     failed: 'Не удалось сохранить выбор. Отправка в этом окне выключена. Проверьте доступ к локальному хранилищу и повторите попытку.',
-    linkFailed: 'Не удалось открыть политику. Адрес страницы https://app.worta.ru/legal/index.html#privacy',
+    linkFailed: 'Не удалось открыть политику. Адрес страницы ' + publicLegalUrl,
   },
   en: {
     journalDesktop: 'The log stays on this computer. It does not record texts, names, passwords or keys.',
@@ -48,7 +49,7 @@ export const consentCopy: Record<SupportedLanguage, ConsentCopy> = {
     handling: 'The server sees the IP address during the connection. In Russia, the operator counts errors by day and keeps summaries for up to 30 days without linking them to an account. This choice applies to this device profile until you turn it off. You can withdraw consent here. Declining does not limit worta. Send questions or consent withdrawals to contact@worta.ru.',
     privacy: 'Privacy policy',
     failed: 'Could not save your choice. Sending is off in this window. Check access to local storage and try again.',
-    linkFailed: 'Could not open the policy. Visit https://app.worta.ru/legal/index.html#privacy',
+    linkFailed: 'Could not open the policy. Visit ' + publicLegalUrl,
   },
   es: {
     journalDesktop: 'El registro permanece en este equipo. No guarda textos, nombres, contraseñas ni claves.',
@@ -64,7 +65,7 @@ export const consentCopy: Record<SupportedLanguage, ConsentCopy> = {
     handling: 'El servidor ve la dirección IP durante la conexión. En Rusia, el operador cuenta los fallos por día y guarda resúmenes hasta 30 días sin vincularlos a una cuenta. Tu elección se aplica a este perfil del dispositivo hasta que desactives el envío. Puedes retirar tu consentimiento aquí. Negarte no limita el uso de worta. Envía tus preguntas o la retirada del consentimiento a contact@worta.ru.',
     privacy: 'Política de protección de datos personales',
     failed: 'No se pudo guardar tu elección. Se desactivó el envío en esta ventana. Comprueba el acceso al almacenamiento local e inténtalo de nuevo.',
-    linkFailed: 'No se pudo abrir la política. Visita https://app.worta.ru/legal/index.html#privacy',
+    linkFailed: 'No se pudo abrir la política. Visita ' + publicLegalUrl,
   },
   de: {
     journalDesktop: 'Das Protokoll bleibt auf diesem Computer. Texte, Namen, Passwörter und Schlüssel werden darin nicht erfasst.',
@@ -80,7 +81,7 @@ export const consentCopy: Record<SupportedLanguage, ConsentCopy> = {
     handling: 'Beim Verbindungsaufbau sieht der Server die IP-Adresse. Der Betreiber zählt die Fehler pro Tag und speichert die Zusammenfassungen bis zu 30 Tage in Russland ohne Kontobezug. Deine Wahl gilt für dieses Geräteprofil bis zur Deaktivierung. Du kannst hier jederzeit widerrufen. Eine Ablehnung schränkt worta nicht ein. Fragen und Widerrufe kannst du an contact@worta.ru senden.',
     privacy: 'Datenschutzerklärung',
     failed: 'Die Auswahl konnte nicht gespeichert werden. Der Versand ist in diesem Fenster deaktiviert. Prüfe den lokalen Speicher und versuche es erneut.',
-    linkFailed: 'Die Datenschutzerklärung konnte nicht geöffnet werden. Besuche https://app.worta.ru/legal/index.html#privacy',
+    linkFailed: 'Die Datenschutzerklärung konnte nicht geöffnet werden. Besuche ' + publicLegalUrl,
   },
   fr: {
     journalDesktop: 'Le journal reste sur cet ordinateur. Il ne contient ni textes, ni noms, ni mots de passe, ni clés.',
@@ -96,7 +97,7 @@ export const consentCopy: Record<SupportedLanguage, ConsentCopy> = {
     handling: 'Le serveur voit l’adresse IP lors de la connexion. En Russie, l’opérateur compte les erreurs par jour et conserve les synthèses pendant 30 jours au maximum sans les associer à un compte. Ce choix vaut pour ce profil sur cet appareil jusqu’à sa désactivation. Vous pouvez retirer votre consentement ici. Le refus ne limite pas worta. Envoyez vos questions ou votre demande de retrait à contact@worta.ru.',
     privacy: 'Politique de confidentialité',
     failed: 'Impossible d’enregistrer votre choix. L’envoi est désactivé dans cette fenêtre. Vérifiez le stockage local et réessayez.',
-    linkFailed: 'Impossible d’ouvrir la politique. Consultez https://app.worta.ru/legal/index.html#privacy',
+    linkFailed: 'Impossible d’ouvrir la politique. Consultez ' + publicLegalUrl,
   },
   pt_BR: {
     journalDesktop: 'O registro permanece neste computador. Ele não inclui textos, nomes, senhas ou chaves.',
@@ -112,6 +113,6 @@ export const consentCopy: Record<SupportedLanguage, ConsentCopy> = {
     handling: 'O servidor vê o endereço IP durante a conexão. Na Rússia, o operador conta as falhas por dia e armazena resumos por até 30 dias sem vinculá-los a uma conta. A escolha vale para este perfil no dispositivo até a desativação. Você pode retirar o consentimento aqui. Recusar não limita o uso do worta. Envie perguntas ou pedidos de retirada para contact@worta.ru.',
     privacy: 'Política de privacidade',
     failed: 'Não foi possível salvar sua escolha. O envio está desativado nesta janela. Verifique o acesso ao armazenamento local e tente de novo.',
-    linkFailed: 'Não foi possível abrir a política. Acesse https://app.worta.ru/legal/index.html#privacy',
+    linkFailed: 'Não foi possível abrir a política. Acesse ' + publicLegalUrl,
   },
 }

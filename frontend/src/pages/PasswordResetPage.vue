@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ApiError } from '@/api/client'
 import { passwordResetApi } from '@/api/passwordReset'
-import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
+import PublicLegalFooter from '@/components/agreement/PublicLegalFooter.vue'
 import { webAccountSession } from '@/platform/web/webAccountSession'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
@@ -91,7 +91,6 @@ async function submit(): Promise<void> {
   <main class="ion-page password-reset">
     <section>
       <h1>{{ t('Восстановление пароля') }} · worta</h1>
-      <PublicLegalLink />
       <p>{{ words.e2ee }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-if="result" role="status">{{ result === 'sent' ? words.sent : words.done }}</p>
@@ -111,11 +110,12 @@ async function submit(): Promise<void> {
       </form>
       <RouterLink :to="{ name: 'web-login' }">{{ t('Войти в облачный аккаунт') }}</RouterLink>
     </section>
+    <PublicLegalFooter />
   </main>
 </template>
 
 <style scoped>
-.password-reset { display: block; height: 100%; overflow: auto; padding: clamp(1rem, 4vw, 3rem); }
-.password-reset section { max-width: 30rem; margin: 0 auto; display: grid; gap: 1rem; }
+.password-reset { display: flex; flex-direction: column; height: 100%; overflow: auto; box-sizing: border-box; padding: clamp(1rem, 4vw, 3rem); padding-bottom: 0; }
+.password-reset section { flex: none; width: 100%; max-width: 30rem; margin: 0 auto auto; display: grid; gap: 1rem; }
 .password-reset form, .password-reset label { display: grid; gap: .75rem; }
 </style>

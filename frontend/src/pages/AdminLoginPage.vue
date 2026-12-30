@@ -6,7 +6,7 @@ import { adminSession } from '@/api/admin'
 import { ApiError } from '@/api/client'
 import { loginErrorMessage } from '@/api/userAuth'
 import { totpCopy } from '@/components/totpCopy'
-import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
+import PublicLegalFooter from '@/components/agreement/PublicLegalFooter.vue'
 import { useLocaleStore } from '@/stores/locale'
 
 const router = useRouter()
@@ -43,7 +43,6 @@ async function submit(event: Event): Promise<void> {
     <form @submit.prevent="submit">
       <div class="brand"><img :src="appIcon" alt="">worta</div>
       <h1>{{ t('Администрирование') }}</h1>
-      <PublicLegalLink />
       <label>{{ t('Имя пользователя') }}
         <input name="username" autocapitalize="none" spellcheck="false" autocomplete="username" required />
       </label>
@@ -54,11 +53,12 @@ async function submit(event: Event): Promise<void> {
       <p v-if="error" role="alert">{{ error }}</p>
       <button type="submit" class="nf-button" :disabled="loading">{{ loading ? t('Входим…') : t('Войти') }}</button>
     </form>
+    <PublicLegalFooter />
   </main>
 </template>
 
 <style scoped>
-.admin-login { min-height: 100dvh; display: grid; place-items: center; padding: 1.25rem; color: var(--nf-color-text); background: var(--nf-color-surface-muted); }
+.admin-login { height: 100dvh; box-sizing: border-box; overflow-y: auto; display: grid; grid-template: minmax(min-content, 1fr) auto / minmax(0, 1fr); place-items: center; padding: 1.25rem 1.25rem 0; color: var(--nf-color-text); background: var(--nf-color-surface-muted); }
 .admin-login form { box-sizing: border-box; display: grid; gap: 1rem; width: min(28rem, 100%); min-width: 0; padding: clamp(1.25rem, 4vw, 2rem); border: 1px solid var(--nf-color-border); border-radius: 1rem; background: var(--nf-color-surface); }
 .brand { display: flex; align-items: center; gap: .55rem; font-size: 1.5rem; font-weight: 700; letter-spacing: -.05em; }
 .brand img { width: 2rem; height: 2rem; }

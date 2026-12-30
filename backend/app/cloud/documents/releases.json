@@ -22,7 +22,7 @@
     {"file": "agreement.stable", "type": "user_agreement", "revision": "2026-12-20.7", "title": "Пользовательское соглашение облачного сервиса worta"}
   ],
   "registration": [
-    {"file": "privacy.registration", "type": "privacy_policy", "revision": "2026-12-30.2", "title": "Политика обработки персональных данных worta"},
-    {"file": "agreement.registration", "type": "user_agreement", "revision": "2026-12-30.2", "title": "Пользовательское соглашение облачного сервиса worta"}
+    {"file": "privacy.registration", "type": "privacy_policy", "revision": "2026-12-30.3", "title": "Политика обработки персональных данных worta"},
+    {"file": "agreement.registration", "type": "user_agreement", "revision": "2026-12-30.3", "title": "Пользовательское соглашение облачного сервиса worta"}
   ]
 }

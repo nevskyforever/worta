@@ -4,6 +4,7 @@ import { diagnostics as desktopJournal, type Diagnostics, type DiagnosticStats }
 import { consentCopy } from '@/diagnostics/consentCopy'
 import { consentRevision, reportConsent, reportsAvailable, setReportConsent } from '@/diagnostics/reports'
 import { openExternalUrl } from '@/platform/runtime'
+import { publicLegalUrl } from '@/components/agreement/publicLegalUrl'
 import { useLocaleStore } from '@/stores/locale'
 import FriendlyStatus from './FriendlyStatus.vue'
 const props = defineProps<{ journal?: Diagnostics }>()
@@ -19,7 +20,7 @@ function choose(grant: boolean) {
   review.value = !saved
 }
 async function openPrivacy() {
-  try { await openExternalUrl('https://app.worta.ru/legal/index.html#privacy') }
+  try { await openExternalUrl(publicLegalUrl) }
   catch { reportError.value = 'linkFailed' }
 }
 const stats = ref<DiagnosticStats>({ count: 0, bytes: 0, last_event_at: null })
@@ -62,7 +63,7 @@ onMounted(() => { void refresh().catch(() => { error.value = true }) })
       <div v-show="review" id="report-terms">
         <p>{{ copy.consent }}</p>
         <p>{{ copy.handling }}</p>
-        <p><a href="https://app.worta.ru/legal/index.html#privacy" target="_blank" rel="noopener noreferrer"
+        <p><a :href="publicLegalUrl" target="_blank" rel="noopener noreferrer"
           @click.prevent="openPrivacy">{{ copy.privacy }}</a> · {{ consentRevision }}</p>
         <div v-if="!reportConsent" class="report-actions">
           <button type="button" class="nf-button nf-button--secondary" @click="choose(false)">{{ copy.decline }}</button>

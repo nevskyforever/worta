@@ -11,13 +11,16 @@ vi.mock('@/api/admin', () => ({ adminSession: { login: vi.fn() } }))
 afterEach(() => { history.replaceState({}, '', '/') })
 
 it.each(['/reset-password', '/reset-password#token=test', '/admin/login'])(
-  'links to the public documents before data entry on %s', path => {
+  'offers the documents footer outside the form before any data entry on %s', path => {
     history.replaceState({}, '', path)
     const wrapper = mount(path.startsWith('/admin') ? AdminLoginPage : PasswordResetPage,
       { global: { plugins: [createPinia()] } })
-    const link = wrapper.get('a[href="/legal/index.html"]')
+    expect(wrapper.findAll('a[href="/legal/index.html"]')).toHaveLength(1)
+    expect(wrapper.get('footer.public-legal-footer').element).toBe(wrapper.element.lastElementChild)
+    const link = wrapper.get('footer.public-legal-footer:last-child a[href="/legal/index.html"]')
     expect(link.attributes('rel')).toBe('noopener noreferrer')
-    expect(link.element.compareDocumentPosition(wrapper.get('input').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(wrapper.find('form a[href="/legal/index.html"]').exists()).toBe(false)
+    expect((wrapper.get('input').element as HTMLInputElement).value).toBe('')
     expect(location.hash).toBe('')
     wrapper.unmount()
   })
