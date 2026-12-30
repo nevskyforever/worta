@@ -90,7 +90,9 @@ describe('optional diagnostic reports', () => {
     })
     web()
     expect(reportConsent.value).toBe(true)
-    for (const corrupt of ['true', '{}', 'malformed', '{"granted":true,"revision":"old"}']) {
+    const valid = JSON.parse(window.localStorage.getItem(KEY)!)
+    for (const corrupt of [JSON.stringify({ ...valid, revision: 'diagnostics-1' }),
+      JSON.stringify({ ...valid, user: 'extra' }), 'true', '{}', 'malformed', '{"granted":true,"revision":"old"}']) {
       window.localStorage.setItem(KEY, corrupt)
       web()
       expect(reportConsent.value).toBe(false)
@@ -125,9 +127,10 @@ describe('optional diagnostic reports', () => {
     await expect(new TauriProgressRepository().add({ projectId: PRIVATE, newTotal: 101, kind: 'manual' })).rejects.toBe(PRIVATE)
     await vi.runAllTimersAsync()
     expect(send).toHaveBeenCalledTimes(2)
-    expect(payload()).toEqual({ version: '6.1.1', platform, subsystem: 'notes', operation: 'update',
+    const packets = [payload(), payload(1)]
+    expect(packets).toContainEqual({ version: '6.1.1', platform, subsystem: 'notes', operation: 'update',
       location: 'desktop_notes', error: 'Database' })
-    expect(payload(1)).toMatchObject({ location: 'desktop_progress', error: 'unknown_error' })
+    expect(packets).toContainEqual(expect.objectContaining({ location: 'desktop_progress', error: 'unknown_error' }))
     expect(JSON.stringify(send.mock.calls)).not.toContain(PRIVATE)
   })
 
@@ -153,10 +156,11 @@ describe('optional diagnostic reports', () => {
     await expect(integrationsApi.runSync(PRIVATE)).rejects.toBe('sync_failed')
     await vi.runAllTimersAsync()
     expect(send).toHaveBeenCalledTimes(operations.length + 1)
-    operations.forEach(([, location, operation], i) => {
-      expect(payload(i)).toMatchObject({ location, operation, subsystem: 'documents', error: 'TypeError' })
-    })
-    expect(payload(operations.length)).toMatchObject({ location: 'desktop_sync', error: 'unknown_error' })
+    const packets = send.mock.calls.map((_, i) => payload(i))
+    for (const [, location, operation] of operations) {
+      expect(packets).toContainEqual(expect.objectContaining({ location, operation, subsystem: 'documents', error: 'TypeError' }))
+    }
+    expect(packets).toContainEqual(expect.objectContaining({ location: 'desktop_sync', error: 'unknown_error' }))
     expect(JSON.stringify(send.mock.calls)).not.toContain(PRIVATE)
   })
 
@@ -199,9 +203,14 @@ describe('optional diagnostic reports', () => {
     await journal.clear()
     await vi.runAllTimersAsync()
     expect(send).toHaveBeenCalledExactlyOnceWith('https://app.worta.ru/diagnostics/v1/report', expect.objectContaining({
-      credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', method: 'POST', cache: 'no-store',
+      credentials: 'omit', referrer: '', referrerPolicy: 'strict-origin', redirect: 'error', method: 'POST', cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
     }))
+    const [url, options] = send.mock.calls[0]!
+    const request = new Request(url, options)
+    expect(request.referrer).toBe('')
+    expect(request.credentials).toBe('omit')
+    expect(request.headers.has('authorization')).toBe(false)
     expect(payload()).toEqual({ version, platform: 'web', subsystem: 'documents', operation: 'document_writer',
       location: 'web_material', error: 'http_5xx' })
     expect(JSON.stringify(send.mock.calls)).not.toContain(PRIVATE)
@@ -229,11 +238,34 @@ describe('optional diagnostic reports', () => {
     expect(send).toHaveBeenCalledTimes(9)
   })
 
+  it('delays delivery, rechecks permission, and forgets failures on page exit or disconnection', async () => {
+    web()
+    setReportConsent(true, 'de')
+    fail('Database')
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(send).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(20_001)
+    expect(send).toHaveBeenCalledTimes(1)
+    for (const type of ['pagehide', 'offline']) {
+      await vi.advanceTimersByTimeAsync(60_000)
+      fail()
+      expect(vi.getTimerCount()).toBe(1)
+      window.dispatchEvent(new Event(type))
+      expect(vi.getTimerCount()).toBe(0)
+    }
+    await vi.advanceTimersByTimeAsync(60_000)
+    fail()
+    window.localStorage.removeItem(KEY) // Another tab, before its storage event arrives.
+    await vi.runAllTimersAsync()
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
   it('drops pending reports and aborts in-flight requests on local and cross-tab withdrawal', async () => {
     web()
     setReportConsent(true, 'fr')
     fail()
     expect(setReportConsent(false, 'fr')).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
     setReportConsent(true, 'fr')
     await vi.runAllTimersAsync()
     expect(send).not.toHaveBeenCalled()
@@ -241,7 +273,7 @@ describe('optional diagnostic reports', () => {
       init?.signal?.addEventListener('abort', () => reject(new DOMException('timeout', 'AbortError')))
     }))
     fail()
-    await vi.advanceTimersByTimeAsync(1)
+    await vi.advanceTimersToNextTimerAsync()
     const signal = send.mock.calls[0]?.[1]?.signal
     expect(signal?.aborted).toBe(false)
     window.localStorage.removeItem(KEY)
@@ -282,6 +314,8 @@ describe('optional diagnostic reports', () => {
     fail()
     await vi.runAllTimersAsync()
     expect(send).not.toHaveBeenCalled()
+    web()
+    expect(reportConsent.value).toBe(false)
     card.unmount()
   })
 })

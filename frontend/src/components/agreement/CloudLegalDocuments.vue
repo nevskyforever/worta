@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { LegalDocument } from '@/api/legalDocuments'
+import { canConfirmDocuments, confirmationFor, type LegalDocument } from '@/api/legalDocuments'
+import { reportsAvailable } from '@/diagnostics/reports'
 import { useLocaleStore } from '@/stores/locale'
 import { cloudLegalCopy } from './cloudLegalCopy'
+import OptionalReportConsent from './OptionalReportConsent.vue'
 
-defineProps<{
+const props = defineProps<{
   documents: readonly LegalDocument[]
   readonly?: boolean
   disabled?: boolean
@@ -13,6 +15,13 @@ defineProps<{
 const confirmed = defineModel<Record<string, boolean>>({ default: () => ({}) })
 const locale = useLocaleStore()
 const words = computed(() => cloudLegalCopy[locale.language])
+const reportContext = computed(() => {
+  if (props.readonly || !reportsAvailable.value || !canConfirmDocuments(props.documents)
+    || !props.documents.some(item => item.mandatory && item.document_type === 'user_agreement'
+      && item.revision === '2026-12-30.4')) return
+  // The browser session returns a fresh array on each read. Reset only for changed documents.
+  return JSON.stringify(props.documents.map(confirmationFor))
+})
 
 function confirm(id: string, event: Event) {
   confirmed.value = { ...confirmed.value, [id]: (event.target as HTMLInputElement).checked }
@@ -33,6 +42,7 @@ function confirm(id: string, event: Event) {
         {{ words[document.document_type] }}
       </label>
     </article>
+    <OptionalReportConsent v-if="reportContext" :key="reportContext" :disabled="disabled" />
   </div>
 </template>
 

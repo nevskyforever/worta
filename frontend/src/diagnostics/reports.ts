@@ -7,7 +7,7 @@ import catalog from './reportCatalog.json'
 
 const ORIGIN = 'https://app.worta.ru'
 const CONSENT_KEY = 'worta.diagnostics.consent'
-export const consentRevision = 'diagnostics-1'
+export const consentRevision = 'diagnostics-2026-12-30.4'
 
 interface Target { platform: string; version: string }
 interface Receipt { serialized: string }
@@ -22,19 +22,26 @@ function readConsent(): string | undefined {
     const value = window.localStorage.getItem(CONSENT_KEY)
     if (!value || value.length > 200) return
     const saved = JSON.parse(value)
-    if (saved.revision === consentRevision && saved.granted === true && isSupportedLanguage(saved.language)
+    if (saved && Object.keys(saved).length === 4 && saved.revision === consentRevision && saved.granted === true && isSupportedLanguage(saved.language)
       && typeof saved.acceptedAt === 'string' && new Date(saved.acceptedAt).toISOString() === saved.acceptedAt) return value
   } catch { /* Corrupt or inaccessible preferences must never enable reporting. */ }
 }
 
+const pending = new Set<number>()
 const active = new Set<AbortController>()
 const recent = new Map<string, number>()
 let reported = new WeakSet<object>()
 
+function cancelDelivery() {
+  for (const timer of pending) window.clearTimeout(timer)
+  pending.clear()
+  for (const controller of active) controller.abort()
+}
+
 function applyConsent(saved?: string) {
   if (receipt.value?.serialized === saved) return
   receipt.value = saved ? { serialized: saved } : undefined
-  for (const controller of active) controller.abort()
+  cancelDelivery()
   recent.clear()
   reported = new WeakSet()
 }
@@ -63,23 +70,35 @@ export function initializeErrorReports(platform: RuntimePlatform) {
   target.value = build && /^(?:0|[1-9]\d{0,3})(?:\.(?:0|[1-9]\d{0,3})){2}$/.test(build.version)
     && catalog.platform.includes(build.platform) ? build : undefined
   window.removeEventListener('storage', storageChanged)
-  if (target.value) window.addEventListener('storage', storageChanged)
+  window.removeEventListener('pagehide', cancelDelivery)
+  window.removeEventListener('offline', cancelDelivery)
+  if (target.value) {
+    window.addEventListener('storage', storageChanged)
+    window.addEventListener('pagehide', cancelDelivery)
+    window.addEventListener('offline', cancelDelivery)
+  }
   applyConsent(target.value && readConsent())
 }
 
 export function setReportConsent(granted: boolean, language: SupportedLanguage): boolean {
-  if (granted && !target.value) return false
+  if (granted) {
+    if (!target.value || !isSupportedLanguage(language)) return false
+    const saved = JSON.stringify({ revision: consentRevision, granted, language, acceptedAt: new Date().toISOString() })
+    try {
+      window.localStorage.setItem(CONSENT_KEY, saved)
+      if (readConsent() !== saved) throw new Error('Unconfirmed local preference')
+      applyConsent(saved)
+      return true
+    } catch { /* No verified receipt. Stop reporting and clear any partial write. */ }
+  }
   // Stop immediately, even when removing the stored choice fails.
-  if (!granted) applyConsent()
+  applyConsent()
   try {
-    if (granted) {
-      window.localStorage.setItem(CONSENT_KEY, JSON.stringify({
-        revision: consentRevision, granted, language, acceptedAt: new Date().toISOString(),
-      }))
-    } else window.localStorage.removeItem(CONSENT_KEY)
-    if (granted) applyConsent(readConsent())
-    return Boolean(receipt.value) === granted
-  } catch { return false }
+    window.localStorage.removeItem(CONSENT_KEY)
+    if (window.localStorage.getItem(CONSENT_KEY) === null) return !granted
+  } catch { /* Try to invalidate a stale grant before reporting the storage failure. */ }
+  try { window.localStorage.setItem(CONSENT_KEY, 'false') } catch { /* The UI reports the failure. */ }
+  return false
 }
 
 // Expected user decisions, auth boundaries, conflicts and cancellations are not malfunctions.
@@ -112,7 +131,9 @@ async function send(body: string, accepted: Receipt) {
   try {
     // Separate from the authenticated API client. Never retry or read the response body.
     await fetch(ORIGIN + '/diagnostics/v1/report', {
-      method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+      // An empty referrer strips Referer. The no-referrer *policy* would also turn
+      // Origin into "null" on same-origin POSTs, which the intake correctly rejects.
+      method: 'POST', credentials: 'omit', redirect: 'error', referrer: '', referrerPolicy: 'strict-origin',
       cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body, signal: controller.signal,
     })
   } finally {
@@ -121,12 +142,23 @@ async function send(body: string, accepted: Receipt) {
   }
 }
 
+// Keep only the allowlisted payload and local receipt while waiting. Varying the delay
+// reduces direct timing correlation with an account request. Never replay a suspended tab.
+function schedule(body: string, accepted: Receipt, created: number) {
+  const timer = window.setTimeout(() => {
+    pending.delete(timer)
+    if (performance.now() - created < 60_000) void send(body, accepted).catch(() => undefined)
+  }, 10_000 + Math.random() * 20_000)
+  pending.add(timer)
+}
+
 export function reportFailure(location: string, subsystem: string, operation: string, cause: unknown): void {
   const accepted = receipt.value
   const build = target.value
   if (!accepted || !build || !catalog.location.includes(location) || !catalog.operation.includes(operation)
     || !catalog.subsystem.includes(subsystem)) return
   try {
+    if (navigator.onLine === false || pending.size + active.size >= 8) return
     if (cause && typeof cause === 'object') {
       if (reported.has(cause)) return
       reported.add(cause)
@@ -142,7 +174,7 @@ export function reportFailure(location: string, subsystem: string, operation: st
     if (body.length > 1024) return
     recent.set(key, now)
     // Only the six allowlisted fields cross the scheduling boundary. No offline queue or journal scans.
-    setTimeout(() => { void send(body, accepted).catch(() => undefined) }, 0)
+    schedule(body, accepted, now)
   } catch { /* A third-party rejection may even have throwing getters. Never replace the original error. */ }
 }
 

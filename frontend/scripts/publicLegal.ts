@@ -47,7 +47,7 @@ function digest(items: Document[]): string {
 function selectedDocuments(approval?: string) {
   const releases: Record<string, DocumentSource[]> = JSON.parse(readFileSync(new URL('releases.json', documents), 'utf8'))
   if (approval === undefined) return { name: 'warning', items: releases.warning.map(loadDocument) }
-  for (const name of ['closed', 'review', 'stable', 'registration', 'diagnostics']) {
+  for (const name of ['closed', 'review', 'stable', 'registration', 'choice', 'diagnostics']) {
     const items = releases[name].map(loadDocument)
     if (digest(items) === approval) return { name, items }
   }
@@ -80,7 +80,7 @@ export function publicLegalHtml(approval?: string): string {
   const { name, items } = selectedDocuments(approval)
   const links = items.map(({ type, title }) => `<a href="#${anchors[type]}">${escapeText(title)}</a>`)
   let owner = ''
-  if (name === 'stable' || name === 'registration' || name === 'diagnostics') {
+  if (name === 'stable' || name === 'registration' || name === 'choice' || name === 'diagnostics') {
     links.push('<a href="#owner">Связь с оператором</a>')
     owner = '<address id="owner"><strong>Связь с оператором</strong><br><a href="mailto:contact@worta.ru">contact@worta.ru</a></address>'
   }
@@ -93,9 +93,9 @@ export function publicLegalHtml(approval?: string): string {
 }
 
 export function publicLegalPage(command: 'build' | 'serve', env: NodeJS.ProcessEnv): Plugin | false {
-  if (command === 'build' && env.VITE_WORTA_ERROR_REPORTS === '1'
-    && selectedDocuments(env.WORTA_LEGAL_SET_SHA256).name !== 'diagnostics') {
-    throw new Error('Error reports require approval of the diagnostics documents.')
+  if (command === 'build' && (env.VITE_WORTA_ERROR_REPORTS === '1')
+    !== (selectedDocuments(env.WORTA_LEGAL_SET_SHA256).name === 'choice')) {
+    throw new Error('Error reports require matching approval and the explicit build flag.')
   }
   // Desktop opens the public site in a browser.
   if (env.TAURI_ENV_PLATFORM || env.VITE_DESKTOP_CLOUD !== undefined || env.WORTA_DESKTOP_STAGING === '1') {

@@ -10,6 +10,7 @@ const closed = '69e4205114e118ed62c459741518a405a1df75f8b6babcf8ad3c7410f142473d
 const review = 'e0e40e3a69b2214b46e84c4690fd87b96d750ebc6aebbe31fc2bb5f2f4b2e04b'
 const stable = '3fd2a58cf2e4712fcf0a4e25e8a6114c4b5a37b36548596126a2f3667b4890c5'
 const registration = '2c46b430e77163905db5e914a4b0bff7b4d9940477853bd575477a10dce26526'
+const choice = '19708e41012ab2000714ed2c5bddcf3002799ebd56f9275c4ff23b792c2c2f2f'
 const address = 'Город тестов, <script>test()</script> & "Тестовый дом" $&'
 
 it.each([
@@ -18,6 +19,7 @@ it.each([
   { approval: review, files: ['privacy', 'agreement', 'consent', 'beta'] },
   { approval: stable, files: ['privacy.stable', 'agreement.stable'] },
   { approval: registration, files: ['privacy.registration', 'agreement.registration'] },
+  { approval: choice, files: ['privacy.choice', 'agreement.choice'] },
 ])('publishes the matching documents without scripts, forms or third-party assets for $files', ({ approval, files }) => {
   const page = new JSDOM(publicLegalHtml(approval)).window.document
   expect(page.querySelectorAll('script,form,iframe,img,link,object').length).toBe(0)
@@ -35,8 +37,8 @@ it.each([
     expect(content).toBe(expected)
     expect(page.querySelector('nav a[href="#' + article.id + '"]')).not.toBeNull()
   }
-  if (approval === stable || approval === registration) {
-    const revision = approval === registration ? '2026-12-30.3' : '2026-12-20.7'
+  if (approval === stable || approval === registration || approval === choice) {
+    const revision = approval === choice ? '2026-12-30.4' : approval === registration ? '2026-12-30.3' : '2026-12-20.7'
     expect(page.querySelector('nav a[href="#owner"]')).not.toBeNull()
     expect(page.querySelector('address#owner a')?.getAttribute('href')).toBe('mailto:contact@worta.ru')
     expect(page.querySelector('#privacy time')?.textContent).toContain(revision)
@@ -76,11 +78,13 @@ it('requires the separately approved diagnostics release on Desktop and Web', ()
   expect(page.querySelector('#owner')).not.toBeNull()
   expect(page.querySelector('#privacy')?.textContent).toContain('4.1. Краткие отчёты')
   expect(page.querySelector('#agreement')?.textContent).toContain('отдельного согласия')
-  for (const platform of [undefined, 'macos']) {
+  for (const platform of [undefined, 'windows', 'macos']) {
     const env = { VITE_WORTA_ERROR_REPORTS: '1', TAURI_ENV_PLATFORM: platform }
     expect(() => publicLegalPage('build', env)).toThrow('approval')
     expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: stable })).toThrow('approval')
     expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: registration })).toThrow('approval')
-    expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: digest })).not.toThrow()
+    expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: digest })).toThrow('approval')
+    expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: choice })).not.toThrow()
+    expect(() => publicLegalPage('build', { TAURI_ENV_PLATFORM: platform, WORTA_LEGAL_SET_SHA256: choice })).toThrow('approval')
   }
 })

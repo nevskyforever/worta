@@ -1,6 +1,12 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { bundledAgreement, bundledHelp, bundledLanguages } from './bundledContent'
+import { consentCopy } from '@/diagnostics/consentCopy'
+import { bundledAgreement, bundledHelp, bundledLanguages, diagnosticsAgreementId } from './bundledContent'
+
+beforeEach(() => {
+  vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '0')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('local desktop agreement', () => {
   it('keeps cloud choices separate and uses one English text for every non-Russian locale', async () => {
@@ -22,34 +28,53 @@ describe('local desktop agreement', () => {
     }
   })
 
-  it('only offers the updated agreement when reporting has been enabled in the build', async () => {
+  it('only offers the separate reporting choice under the new revision in enabled builds', async () => {
     vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '1')
-    try {
-      const english = await bundledAgreement('en')
-      for (const { code } of bundledLanguages()) {
-        const current = await bundledAgreement(code)
-        expect(current.id).toBe('worta-desktop-2026-12-30.1')
-        expect(current.language).toBe(code)
-        expect(current.html).toContain(code === 'ru' ? 'Краткие отчёты об ошибках' : 'Brief error reports')
-        if (code !== 'ru') expect(current.html).toBe(english.html)
-      }
-    } finally { vi.unstubAllEnvs() }
+    const ru = await bundledAgreement('ru')
+    const en = await bundledAgreement('en')
+    expect(diagnosticsAgreementId).toBe('worta-desktop-2026-12-30.4')
+    expect(ru.html).toContain('Принятие соглашения не включает отправку отчётов')
+    expect(ru.html).toContain('По умолчанию она выключена')
+    expect(en.html).toContain('Accepting this agreement does not enable reporting')
+    expect(en.html).toContain('Reporting is off by default')
+    for (const { code } of bundledLanguages()) {
+      const current = await bundledAgreement(code)
+      const copy = consentCopy[code === 'ru' ? 'ru' : 'en']
+      expect(current.id).toBe(diagnosticsAgreementId)
+      expect(current.language).toBe(code)
+      expect(current.html).toBe(code === 'ru' ? ru.html : en.html)
+      expect(current.html).toContain(copy.title)
+      expect(current.html).toContain(copy.grant)
+      expect(current.html).toContain(copy.withdraw)
+      expect(current.html).toContain('2026-12-30.4')
+      expect(current.html).toContain('GPLv3')
+      expect(current.html).toContain('contact@worta.ru')
+      expect(current.html).toContain('IP')
+      expect(current.html).toContain(code === 'ru' ? 'до 30 дней' : 'up to 30 days')
+    }
   })
 })
 
-it('only changes the Vue diagnostics introduction in enabled builds for all six languages', async () => {
-  try {
-    for (const { code } of bundledLanguages()) {
-      const help = async () => (await bundledHelp(code)).find(item => item.key === 'application_diagnostics')!.content
-      vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '0')
-      const original = await help()
-      vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '1')
-      const enabled = await help()
-      expect(enabled).not.toBe(original)
-      expect(enabled).toContain(original.slice(original.indexOf('<ol>')))
-      expect(enabled).not.toContain('Автоматической отправки нет.')
-      vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '0')
-      expect(await help()).toBe(original)
-    }
-  } finally { vi.unstubAllEnvs() }
+it('explains the opt-in and withdrawal in all six languages and preserves manual log instructions', async () => {
+  for (const { code } of bundledLanguages()) {
+    vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '0')
+    const original = await bundledHelp(code)
+    vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '1')
+    const updated = await bundledHelp(code)
+    const copy = consentCopy[code]
+    const guide = updated.find(section => section.key === 'application_diagnostics')!.content
+    const manual = original.find(section => section.key === 'application_diagnostics')!.content
+    expect(guide).toContain(copy.grant)
+    expect(guide).toContain(copy.review)
+    expect(guide).toContain(copy.withdraw)
+    expect(guide).toContain(manual.slice(manual.indexOf('<ol>')))
+    expect(guide).not.toContain('Автоматической отправки нет.')
+    expect(updated.filter(section => section.key !== 'application_diagnostics'))
+      .toEqual(original.filter(section => section.key !== 'application_diagnostics'))
+    expect(copy.handling).toContain('IP')
+    expect(copy.handling).toContain('30')
+    expect(copy.handling).toContain('contact@worta.ru')
+    vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '0')
+    expect(await bundledHelp(code)).toEqual(original)
+  }
 })
