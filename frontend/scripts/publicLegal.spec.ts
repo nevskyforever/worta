@@ -9,6 +9,7 @@ import { publicLegalHtml, publicLegalPage } from './publicLegal'
 const closed = '69e4205114e118ed62c459741518a405a1df75f8b6babcf8ad3c7410f142473d'
 const review = 'e0e40e3a69b2214b46e84c4690fd87b96d750ebc6aebbe31fc2bb5f2f4b2e04b'
 const stable = '3fd2a58cf2e4712fcf0a4e25e8a6114c4b5a37b36548596126a2f3667b4890c5'
+const registration = '8274b9d010ad755181cbcffc48feee4575c4950bc44d40903de14b84965d35ae'
 const address = 'Город тестов, <script>test()</script> & "Тестовый дом" $&'
 
 it.each([
@@ -16,6 +17,7 @@ it.each([
   { approval: closed, files: ['privacy.closed', 'agreement.closed', 'warning'] },
   { approval: review, files: ['privacy', 'agreement', 'consent', 'beta'] },
   { approval: stable, files: ['privacy.stable', 'agreement.stable'] },
+  { approval: registration, files: ['privacy.registration', 'agreement.registration'] },
 ])('publishes the matching documents without scripts, forms or third-party assets for $files', ({ approval, files }) => {
   const page = new JSDOM(publicLegalHtml(approval)).window.document
   expect(page.querySelectorAll('script,form,iframe,img,link,object').length).toBe(0)
@@ -33,11 +35,12 @@ it.each([
     expect(content).toBe(expected)
     expect(page.querySelector('nav a[href="#' + article.id + '"]')).not.toBeNull()
   }
-  if (approval === stable) {
+  if (approval === stable || approval === registration) {
+    const revision = approval === registration ? '2026-12-30.2' : '2026-12-20.7'
     expect(page.querySelector('nav a[href="#owner"]')).not.toBeNull()
     expect(page.querySelector('address#owner a')?.getAttribute('href')).toBe('mailto:contact@worta.ru')
-    expect(page.querySelector('#privacy time')?.textContent).toContain('2026-12-20.7')
-    expect(page.querySelector('#agreement time')?.textContent).toContain('2026-12-20.7')
+    expect(page.querySelector('#privacy time')?.textContent).toContain(revision)
+    expect(page.querySelector('#agreement time')?.textContent).toContain(revision)
     expect(page.body.textContent).not.toMatch(/закрыт[оа-я]* тестирован|регистрация закрыта/i)
   } else {
     expect(page.getElementById('owner')).toBeNull()
@@ -77,6 +80,7 @@ it('requires the separately approved diagnostics release on Desktop and Web', ()
     const env = { VITE_WORTA_ERROR_REPORTS: '1', TAURI_ENV_PLATFORM: platform }
     expect(() => publicLegalPage('build', env)).toThrow('approval')
     expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: stable })).toThrow('approval')
+    expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: registration })).toThrow('approval')
     expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: digest })).not.toThrow()
   }
 })

@@ -465,3 +465,135 @@ def test_captcha_expiry_and_concurrent_single_use(monkeypatch):
     later = registration_captcha.time.time() + captcha.lifetime + 1
     monkeypatch.setattr(registration_captcha.time, 'time', lambda: later)
     assert not captcha.consume(expired)
+
+
+def test_signup_window_is_atomic_and_forgets_expired_attempts(monkeypatch):
+    from fastapi import HTTPException
+    from backend.app.cloud import router
+
+    clock = Mock()
+    clock.monotonic.return_value = 10.0
+    monkeypatch.setattr(router, 'time', clock)
+    throttle = router.SignupThrottle(12)
+
+    def attempt(_):
+        try:
+            throttle.check()
+        except HTTPException as error:
+            assert error.status_code == 429
+            assert error.detail == {'code': 'registration_rate_limited'}
+            assert error.headers == {'Retry-After': '60'}
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        assert sum(pool.map(attempt, range(75))) == 12
+    assert list(throttle._attempts) == [10.0] * 12
+    clock.monotonic.return_value = 69.999
+    assert not attempt(None)
+    clock.monotonic.return_value = 70.0
+    assert attempt(None)
+    assert list(throttle._attempts) == [70.0]
+
+
+def test_signup_removes_peer_and_untrusted_headers_only_on_public_paths():
+    import asyncio
+    from backend.app.main import _ApiResponseHeaders, _PUBLIC_SIGNUP_PATHS
+
+    received = []
+
+    async def record(scope, receive, send):
+        received.append(scope)
+
+    app = _ApiResponseHeaders(record)
+    safe = [(b'host', b'app.worta.ru'), (b'origin', b'https://worta.ru'),
+            (b'content-type', b'application/json')]
+    private = [(b'forwarded', b'for=192.0.2.10'), (b'x-forwarded-for', b'192.0.2.11'),
+               (b'X-Real-IP', b'192.0.2.12'), (b'x-client-ip', b'192.0.2.13'),
+               (b'cookie', b'test'), (b'authorization', b'test'), (b'user-agent', b'browser')]
+    assert {'/api/v1/auth/register', '/api/v1/auth/registration/captcha',
+            '/api/v1/auth/email/verification/request'} <= _PUBLIC_SIGNUP_PATHS
+    for path in (*_PUBLIC_SIGNUP_PATHS, '/api/v1/auth/register/', '/internal/metrics',
+                 '/api/v1/legal/documents/status', '/api/v1/account/email/verification/request'):
+        scope = {'type': 'http', 'path': path, 'client': ('192.0.2.1', 42), 'headers': safe + private}
+        asyncio.run(app(scope, None, None))
+        seen = received.pop()
+        if path.rstrip('/') in _PUBLIC_SIGNUP_PATHS:
+            assert seen['client'] is None and seen['headers'] == safe
+        else:
+            assert seen['client'] == ('192.0.2.1', 42) and seen['headers'] == safe + private
+
+
+def test_captcha_burst_is_separate_from_post_and_does_not_evict_a_proof(cloud_client, monkeypatch):
+    from backend.app.cloud import router
+
+    client, engine = cloud_client
+    _publish_registration_documents(client)
+    _set_policy(engine, mode='open')
+    clock = Mock()
+    clock.monotonic.return_value = 123.0
+    monkeypatch.setattr(router, 'time', clock)
+    url = '/api/v1/auth/registration/captcha'
+    proof = _captcha(client)
+    for i in range(11):
+        assert client.get(url, headers={'X-Forwarded-For': f'192.0.2.{i}'}).status_code == 200
+    assert len(client.app.state.registration_captcha._pending) == 12
+    limited = client.get(url)
+    assert limited.status_code == 429 and limited.headers['retry-after'] == '6'
+    assert len(client.app.state.registration_captcha._pending) == 12
+    assert client.post('/api/v1/auth/register', json={
+        'captcha': proof, 'username': 'Writer', 'email': 'writer@example.com',
+        'password': 'this is a secure test password', 'documents': _registration_documents(client),
+    }).status_code == 202
+    clock.monotonic.return_value = 129.0
+    assert client.get(url).status_code == 200
+
+
+def test_resends_and_invalid_proofs_cannot_spend_all_signup_slots(cloud_client):
+    client, engine = cloud_client
+    _publish_registration_documents(client)
+    _set_policy(engine, mode='approval')
+    resend = '/api/v1/auth/email/verification/request'
+    for i in range(6):
+        assert client.post(resend, json={'email': f'resend{i}@example.com'}).status_code == 202
+    assert client.post(resend, json={'email': 'unknown@example.com'}).status_code == 429
+    for _ in range(6):
+        assert client.post('/api/v1/auth/register', json={
+            'captcha': 'invalid', 'username': 'Writer', 'email': 'writer@example.com',
+            'password': 'this is a secure test password', 'documents': _registration_documents(client),
+        }).status_code == 422
+    assert not client.app.state.email_sender.messages
+    assert _register(client).status_code == 202
+    assert len(client.app.state.email_sender.messages) == 1
+    # Use up the remaining five expensive slots without hashing real passwords.
+    for _ in range(5):
+        client.app.state.signup_throttle.check()
+    blocked = _register(client, username='OverBudget', email='second@example.com')
+    assert blocked.status_code == 429 and blocked.headers['retry-after'] == '60'
+    assert len(client.app.state.email_sender.messages) == 1
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(User)) == 1
+
+
+def test_proof_burst_recovers_without_consuming_the_throttled_proof(cloud_client, monkeypatch):
+    from backend.app.cloud import router
+
+    client, engine = cloud_client
+    _publish_registration_documents(client)
+    _set_policy(engine, mode='open')
+    clock = Mock()
+    clock.monotonic.return_value = 10.0
+    monkeypatch.setattr(router, 'time', clock)
+    url = '/api/v1/auth/register'
+    body = dict(username='Writer', email='writer@example.com', password='a valid private passphrase',
+                documents=_registration_documents(client))
+    for _ in range(9):
+        assert client.post(url, json=dict(body, captcha='invalid')).status_code == 422
+    proof = _captcha(client)
+    limited = client.post(url, json=dict(body, captcha=proof))
+    assert limited.status_code == 429 and limited.headers['retry-after'] == '5'
+    assert not client.app.state.email_sender.messages
+    assert not client.app.state.signup_throttle._attempts
+    clock.monotonic.return_value = 15.0
+    assert client.post(url, json=dict(body, captcha=proof)).status_code == 202
+    assert len(client.app.state.email_sender.messages) == 1

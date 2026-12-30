@@ -1,0 +1,74 @@
+# Inactive site fragment for the public app.worta.ru HTTPS site only.
+# Insert before the existing handle /api/*, after any host and access controls.
+# Caddy 2.6.2 resolves escaped and cleaned paths for this match. Check the
+# original URI again below to reject aliases instead of forwarding them.
+@signup {
+	path /api/v1/auth/registration /api/v1/auth/registration/
+	path /api/v1/auth/registration/captcha /api/v1/auth/registration/captcha/
+	path /api/v1/auth/register /api/v1/auth/register/
+	path /api/v1/auth/email/verification/request /api/v1/auth/email/verification/request/
+	path /api/v1/auth/email/verify /api/v1/auth/email/verify/
+	path /api/v1/auth/invitations/documents /api/v1/auth/invitations/documents/
+	path /api/v1/auth/invitations/username /api/v1/auth/invitations/username/
+	path /api/v1/auth/invitations/accept /api/v1/auth/invitations/accept/
+	path /api/v1/legal/documents/public /api/v1/legal/documents/public/
+}
+handle @signup {
+	@unexpectedURI expression `!{http.request.uri}.matches(r'^/api/v1/(auth/(registration(/captcha)?|register|email/(verification/request|verify)|invitations/(documents|username|accept))|legal/documents/public([?]language=(ru|en|de|es|fr|pt_BR))?)$')`
+	respond @unexpectedURI 400
+
+	# Capture only the minimum inputs for JSON and CORS, validate them before
+	# use. The application remains responsible for authorization and CORS.
+	vars {
+		signup_origin {http.request.header.Origin}
+		signup_method {http.request.header.Access-Control-Request-Method}
+		signup_headers {http.request.header.Access-Control-Request-Headers}
+		signup_type {http.request.header.Content-Type}
+		signup_length {http.request.header.Content-Length}
+		signup_encoding {http.request.header.Content-Encoding}
+	}
+	@unexpectedOrigin expression `!({vars.signup_origin} in ["", "null", "https://app.worta.ru", "https://worta.ru", "https://www.worta.ru", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "capacitor://localhost", "http://localhost", "https://localhost"])`
+	respond @unexpectedOrigin 403
+	@unexpectedCors expression `!({vars.signup_method} in ["", "GET", "POST"]) || !{vars.signup_headers}.matches(r'(?i)^(content-type)?$')`
+	respond @unexpectedCors 403
+	@unexpectedType expression `{vars.signup_encoding} != "" || ({http.request.method} == "POST" && !{vars.signup_type}.matches(r'(?i)^application/json(; *charset=utf-8)?$'))`
+	respond @unexpectedType 415
+
+	@smallRequest path /api/v1/auth/email/verification/request /api/v1/auth/email/verify /api/v1/auth/registration /api/v1/auth/registration/captcha
+	@tooLarge expression `{vars.signup_length} != "" && int({vars.signup_length}) > 65536`
+	@smallTooLarge {
+		path /api/v1/auth/email/verification/request /api/v1/auth/email/verify /api/v1/auth/registration /api/v1/auth/registration/captcha
+		expression `{vars.signup_length} != "" && int({vars.signup_length}) > 8192`
+	}
+	respond @tooLarge 413
+	respond @smallTooLarge 413
+	request_body @smallRequest {
+		max_size 8192
+	}
+	request_body {
+		max_size 65536
+	}
+	# On Caddy 2.6.2 this is the contains-wildcard with an empty pattern.
+	# Drop all client headers before rebuilding the minimal upstream set.
+	request_header -**
+	reverse_proxy 127.0.0.1:8000 {
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Host
+		header_up Host app.worta.ru
+		header_up User-Agent worta
+		header_up Origin {vars.signup_origin}
+		header_up Access-Control-Request-Method {vars.signup_method}
+		header_up Access-Control-Request-Headers {vars.signup_headers}
+		header_up Content-Type application/json
+	}
+}
+
+# Even without access logs, an upstream failure normally includes the
+# original headers and IP in Caddy's error log. Keep other 5xx visible.
+handle_errors {
+	route {
+		respond @signup "" {err.status_code}
+		@otherUpstreamError expression `{http.error.status_code} >= 500`
+		error @otherUpstreamError "upstream error" {err.status_code}
+	}
+}

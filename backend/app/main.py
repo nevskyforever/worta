@@ -52,6 +52,18 @@ from .content_schemas import SettingsResponse
 _LOGGER = logging.getLogger(__name__)
 
 
+_PUBLIC_SIGNUP_PATHS = frozenset({
+    '/api/v1/auth/registration', '/api/v1/auth/registration/captcha', '/api/v1/auth/register',
+    '/api/v1/auth/email/verification/request', '/api/v1/auth/email/verify',
+    '/api/v1/auth/invitations/documents', '/api/v1/auth/invitations/username',
+    '/api/v1/auth/invitations/accept', '/api/v1/legal/documents/public',
+})
+_PUBLIC_SIGNUP_HEADERS = frozenset({
+    b'host', b'content-type', b'content-length', b'origin',
+    b'access-control-request-method', b'access-control-request-headers',
+})
+
+
 class _ApiResponseHeaders:
     """Apply API defaults to responses and handled errors without buffering blobs."""
 
@@ -62,6 +74,13 @@ class _ApiResponseHeaders:
         if scope['type'] != 'http' or not scope['path'].startswith('/api/'):
             await self.app(scope, receive, send)
             return
+
+        # Also protect direct ASGI deployments and requests forwarded by a
+        # different proxy. Keep the peer check for /internal/metrics intact.
+        if scope['path'].rstrip('/') in _PUBLIC_SIGNUP_PATHS:
+            scope = dict(scope, client=None, headers=[
+                (key, value) for key, value in scope['headers'] if key.lower() in _PUBLIC_SIGNUP_HEADERS
+            ])
 
         async def send_with_headers(message: Message) -> None:
             if message['type'] == 'http.response.start':
@@ -252,8 +271,15 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.runtime_config = runtime_config
-    app.state.signup_throttle = SignupThrottle()
-    app.state.captcha_throttle = SignupThrottle()
+    # Short windows smooth incoming bursts: at most 120 challenges and
+    # 108 proof submissions + 12 attempts without proof per rolling minute.
+    app.state.captcha_throttle = SignupThrottle(12, window=6)
+    app.state.proof_throttle = SignupThrottle(9, window=5)
+    app.state.unverified_throttle = SignupThrottle(12)
+    # Reserve at least half the expensive work budget for verified signups.
+    # The DB separately limits delivery to each eligible mailbox.
+    app.state.resend_throttle = SignupThrottle(6)
+    app.state.signup_throttle = SignupThrottle(12)
     app.state.registration_captcha = RegistrationCaptcha()
     app.state.legal_document_registry = configured_registry(os.environ.get('WORTA_LEGAL_SET_SHA256'))
     app.state.aggregate_usage = configured_usage(

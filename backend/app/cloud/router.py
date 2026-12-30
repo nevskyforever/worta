@@ -44,23 +44,23 @@ router = APIRouter(prefix='/api/v1', tags=['cloud authentication'])
 
 
 class SignupThrottle:
-    """Bound anonymous email and Argon2 work in the single backend process."""
+    """Single-process sliding window. Only monotonic timestamps are retained."""
 
-    def __init__(self) -> None:
+    def __init__(self, limit: int, *, window: int = 60) -> None:
+        self._limit = limit
+        self._window = window
         self._lock = Lock()
-        self._attempts: deque[tuple[float, str]] = deque()
+        self._attempts: deque[float] = deque()
 
-    def check(self, request: Request) -> None:
-        # Uvicorn resolves the trusted reverse proxy. Ignore arbitrary forwarded headers.
-        address = request.client.host if request.client else ''
+    def check(self) -> None:
         with self._lock:
             now = time.monotonic()
-            while self._attempts and self._attempts[0][0] <= now - 60:
+            while self._attempts and self._attempts[0] <= now - self._window:
                 self._attempts.popleft()
-            if len(self._attempts) >= 120 or sum(peer == address for _, peer in self._attempts) >= 12:
+            if len(self._attempts) >= self._limit:
                 raise HTTPException(429, detail={'code': 'registration_rate_limited'},
-                                    headers={'Retry-After': '60'})
-            self._attempts.append((now, address))
+                                    headers={'Retry-After': str(self._window)})
+            self._attempts.append(now)
 
 
 def _legal_registry(request: Request):
@@ -192,7 +192,7 @@ def _require_registration(request: Request, session: Session) -> None:
 @router.get('/auth/registration/captcha')
 def registration_captcha(request: Request, response: Response,
                          session: Session = Depends(get_cloud_session)) -> dict:
-    request.app.state.captcha_throttle.check(request)
+    request.app.state.captcha_throttle.check()
     _require_registration(request, session)
     response.headers['Cache-Control'] = 'no-store'
     return request.app.state.registration_captcha.issue()
@@ -201,7 +201,11 @@ def registration_captcha(request: Request, response: Response,
 @router.post('/auth/register', status_code=status.HTTP_202_ACCEPTED)
 def register(payload: RegistrationRequest, background: BackgroundTasks, request: Request,
         session: Session = Depends(get_cloud_session), sender: EmailSender = Depends(get_email_sender)) -> dict[str, str]:
-    request.app.state.signup_throttle.check(request)
+    state = request.app.state
+    if payload.captcha:
+        state.proof_throttle.check()
+    else:
+        state.unverified_throttle.check()
     config = request.app.state.runtime_config
     try:
         registration = _registration_service(request)
@@ -214,6 +218,8 @@ def register(payload: RegistrationRequest, background: BackgroundTasks, request:
         _legal_registry(request).verify(_confirmations(payload), payload.language)
         if not request.app.state.registration_captcha.consume(payload.captcha):
             raise HTTPException(422, detail={'code': 'invalid_captcha'})
+        # An invalid proof must never spend a slot for password hashing or mail.
+        state.signup_throttle.check()
         result = registration.register(
             session, username=payload.username, email=payload.email, password=payload.password,
             email_delivery_available=config.environment != 'production' or config.email_delivery_configured,
@@ -561,7 +567,10 @@ def request_verification(background: BackgroundTasks, request: Request,
 @router.post('/auth/email/verification/request', status_code=status.HTTP_202_ACCEPTED)
 def request_public_verification(payload: PublicVerificationRequest, background: BackgroundTasks, request: Request,
         session: Session = Depends(get_cloud_session), sender: EmailSender = Depends(get_email_sender)) -> dict[str, str]:
-    request.app.state.signup_throttle.check(request)
+    state = request.app.state
+    state.unverified_throttle.check()
+    state.resend_throttle.check()
+    state.signup_throttle.check()
     issued = _registration_service(request).issue_public_verification(session, payload.email)
     if issued is not None:
         email, token = issued

@@ -46,7 +46,7 @@ function digest(items: Document[]): string {
 function selectedDocuments(approval?: string) {
   const releases: Record<string, DocumentSource[]> = JSON.parse(readFileSync(new URL('releases.json', documents), 'utf8'))
   if (approval === undefined) return { name: 'warning', items: releases.warning.map(loadDocument) }
-  for (const name of ['closed', 'review', 'stable', 'diagnostics']) {
+  for (const name of ['closed', 'review', 'stable', 'registration', 'diagnostics']) {
     const items = releases[name].map(loadDocument)
     if (digest(items) === approval) return { name, items }
   }
@@ -79,7 +79,7 @@ export function publicLegalHtml(approval?: string): string {
   const { name, items } = selectedDocuments(approval)
   const links = items.map(({ type, title }) => `<a href="#${anchors[type]}">${escapeText(title)}</a>`)
   let owner = ''
-  if (name === 'stable' || name === 'diagnostics') {
+  if (name === 'stable' || name === 'registration' || name === 'diagnostics') {
     links.push('<a href="#owner">Связь с оператором</a>')
     owner = '<address id="owner"><strong>Связь с оператором</strong><br><a href="mailto:contact@worta.ru">contact@worta.ru</a></address>'
   }

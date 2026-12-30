@@ -35,9 +35,20 @@ Production OPEN/APPROVAL registration fails closed with `503 registration_unavai
 
 CLOSED and unavailable production policy is checked before password hashing or verification-token generation, avoiding avoidable Argon2 work for a publicly known unavailable registration service. OPEN/APPROVAL performs C2's password work before the final locked insert decision for both accepted and duplicate requests, so duplicate detection is still not a cheap identifier probe.
 
-`POST /api/v1/auth/email/verification/request` accepts an email without authentication and always returns `202 {"code":"verification_request_accepted"}`. It sends only to a C4 public, pending, unverified registrant. Unknown, verified, active, blocked, rejected, internal, and throttled accounts all receive the same public response and no inappropriate mail. It reuses C3's PostgreSQL per-account 60-second / five-per-hour throttle and row-lock serialization.
+`POST /api/v1/auth/email/verification/request` accepts an email without authentication. Within the public rate limits it returns `202 {"code":"verification_request_accepted"}`. It sends only to a C4 public, pending, unverified registrant. Unknown, verified, active, blocked, rejected, internal, and throttled accounts all receive the same public response and no inappropriate mail. It reuses C3's PostgreSQL per-account 60-second / five-per-hour throttle and row-lock serialization.
 
-Public deployments still need reverse-proxy/WAF signup velocity limits, especially per-IP. C4 intentionally adds no CAPTCHA, phone verification, client-IP storage, Redis, or third-party anti-bot product.
+The single-process backend uses local single-use ALTCHA challenges and locked
+sliding windows of monotonic timestamps. The public paths use no IP, cookies
+or device fingerprint for throttling. Issue at most 12 challenges in six
+seconds, admit nine proof submissions in five seconds and 12 submissions
+without proof (including resends) per minute. Invalid proofs never spend the
+12 shared slots per minute for registration and public email. Resends can take
+at most six slots. On exhaustion return 429 with Retry-After before account
+lookup, password hashing or mail delivery. Windows are shared by all clients,
+so a burst can delay other users. Deploy the [registration proxy](../../deploy/vps/registration/README.md)
+to limit request sizes, strip forwarding headers and omit these requests from
+upstream error logs. Retain the single worker until challenges and limits
+can both be shared atomically.
 
 ## Deferred boundaries
 

@@ -15,7 +15,7 @@ from backend.app.cloud.legal_documents import (BETA_WARNING_RU,
                                                LegalDocumentVersion,
                                                REVIEW_DOCUMENTS,
                                                STABLE_DOCUMENTS, closed_digest,
-                                               configured_registry, review_digest,
+                                               configured_registry, registration_digest, review_digest,
                                                stable_digest)
 from backend.app.cloud.models import AdminInvitation, User, UserDocumentAcceptance
 from test_cloud_auth import cloud_client, create_user, login, migrated_database
@@ -389,7 +389,9 @@ def test_active_session_requires_stable_agreement_and_preserves_closed_acceptanc
         }
 
 
-@pytest.mark.parametrize(('digest', 'required'), [(review_digest, 3), (closed_digest, 2), (stable_digest, 1)])
+@pytest.mark.parametrize(('digest', 'required'), [
+    (review_digest, 3), (closed_digest, 2), (stable_digest, 1), (registration_digest, 1),
+])
 def test_release_requires_current_terms_and_binds_an_invitation_atomically(cloud_client, digest, required):
     client, engine = cloud_client
     create_user(engine, username='LegacyTester', email='oldtester@example.com')
@@ -428,3 +430,38 @@ def test_diagnostics_release_does_not_conflate_optional_consent_with_cloud_acces
     assert 'отдельного согласия' in agreement.content
     assert privacy.revision == agreement.revision == '2026-12-30.1'
     assert configured_registry(stable_digest()).current('ru')[0].revision == '2026-12-20.7'
+
+
+def test_registration_release_keeps_reporting_off_and_preserves_prior_acceptance(cloud_client):
+    client, engine = cloud_client
+    identity = create_user(engine, username='PriorWriter', email='writer@example.test', accept_legal=False)
+    headers = _headers(client, 'PriorWriter')
+    url = '/api/v1/legal/documents'
+    client.app.state.legal_document_registry = configured_registry(stable_digest())
+    old = _registration_documents(client)
+    assert client.post(url + '/accept', headers=headers, json={'documents': old}).status_code == 200
+    assert registration_digest() == '8274b9d010ad755181cbcffc48feee4575c4950bc44d40903de14b84965d35ae'
+    registry = configured_registry(registration_digest())
+    assert registry.public_registration_ready
+    client.app.state.legal_document_registry = registry
+    privacy, agreement = registry.current('ru')
+    assert privacy.revision == agreement.revision == '2026-12-30.2'
+    assert not privacy.mandatory and not privacy.requires_explicit_acceptance
+    assert agreement.mandatory and agreement.requires_explicit_acceptance
+    assert 'IP-адрес, его хеш' in privacy.content and 'без привязки к IP-адресу' in agreement.content
+    for doc in (privacy, agreement):
+        assert 'Автоматическая отправка отчётов об ошибках с' in doc.content
+        assert 'отключена' in doc.content
+    public = client.get(url + '/public?language=pt_BR').json()
+    assert not public.get('activity_mode')
+    assert client.get('/api/v1/account/crypto', headers=headers).status_code == 451
+    assert client.post(url + '/accept', headers=headers, json={'documents': old}).status_code == 409
+    current = _registration_documents(client)
+    assert [doc['document_id'] for doc in current] == ['wotra.user_agreement']
+    assert client.post(url + '/accept', headers=headers, json={'documents': current}).status_code == 200
+    assert client.get('/api/v1/account/crypto', headers=headers).status_code == 200
+    with Session(engine) as session:
+        rows = session.scalars(select(UserDocumentAcceptance).where(
+            UserDocumentAcceptance.user_id == identity)).all()
+        assert len(rows) == 2
+        assert {row.content_checksum for row in rows} == {item['content_checksum'] for item in old + current}
