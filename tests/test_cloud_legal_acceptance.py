@@ -14,7 +14,7 @@ from backend.app.cloud.legal_documents import (BETA_WARNING_RU,
                                                LegalDocumentRegistry,
                                                LegalDocumentVersion,
                                                REVIEW_DOCUMENTS,
-                                               STABLE_DOCUMENTS, closed_digest,
+                                               STABLE_DOCUMENTS, choice_digest, closed_digest,
                                                configured_registry, registration_digest, review_digest,
                                                stable_digest)
 from backend.app.cloud.models import AdminInvitation, User, UserDocumentAcceptance
@@ -391,6 +391,7 @@ def test_active_session_requires_stable_agreement_and_preserves_closed_acceptanc
 
 @pytest.mark.parametrize(('digest', 'required'), [
     (review_digest, 3), (closed_digest, 2), (stable_digest, 1), (registration_digest, 1),
+    (choice_digest, 1),
 ])
 def test_release_requires_current_terms_and_binds_an_invitation_atomically(cloud_client, digest, required):
     client, engine = cloud_client
@@ -467,3 +468,48 @@ def test_registration_release_keeps_reporting_off_and_preserves_prior_acceptance
             UserDocumentAcceptance.user_id == identity)).all()
         assert len(rows) == 2
         assert {row.content_checksum for row in rows} == {item['content_checksum'] for item in old + current}
+
+
+def test_local_report_choice_never_becomes_an_account_confirmation(cloud_client):
+    client, engine = cloud_client
+    identity = create_user(engine, username='Optional', email='optional@example.test', accept_legal=False)
+    headers = _headers(client, 'Optional')
+    url = '/api/v1/legal/documents'
+    client.app.state.legal_document_registry = configured_registry(registration_digest())
+    old = _registration_documents(client)
+    assert client.post(url + '/accept', headers=headers, json={'documents': old}).status_code == 200
+    assert choice_digest() == '19708e41012ab2000714ed2c5bddcf3002799ebd56f9275c4ff23b792c2c2f2f'
+    registry = configured_registry(choice_digest())
+    assert registry.public_registration_ready
+    client.app.state.legal_document_registry = registry
+    privacy, agreement = registry.current('ru')
+    assert privacy.revision == agreement.revision == '2026-12-30.4'
+    assert not privacy.mandatory and not privacy.requires_explicit_acceptance
+    assert agreement.mandatory and agreement.requires_explicit_acceptance
+    assert 'не записывают IP-адреса посетителей' in privacy.content
+    assert 'не передаёт отметку на сервер' in privacy.content
+    assert 'Принятие соглашения само по себе её не включает' in agreement.content
+    assert 'из шести полей' in privacy.content and 'до 30 дней' in privacy.content
+    assert 'не сохраняет отдельные отчёты' in privacy.content
+    assert all('Отключить и отозвать согласие' in doc.content for doc in (privacy, agreement))
+    assert all('отдельное подтверждение' in doc.content for doc in (privacy, agreement))
+    for language in ('ru', 'en', 'fr', 'es', 'de', 'pt_BR'):
+        response = client.get(url + '/public', params={'language': language})
+        assert response.status_code == 200 and not response.json().get('activity_mode')
+        assert [doc['content_checksum'] for doc in response.json()['documents']] == [
+            privacy.content_checksum, agreement.content_checksum,
+        ]
+    assert client.get('/api/v1/account/crypto', headers=headers).status_code == 451
+    current = _registration_documents(client)
+    assert [doc['document_id'] for doc in current] == ['wotra.user_agreement']
+    extra = dict(current[0], document_id='wotra.optional_reports')
+    for rejected in (old, current + [extra]):
+        assert client.post(url + '/accept', headers=headers, json={'documents': rejected}).status_code == 409
+    assert client.post(url + '/accept', headers=headers, json={'documents': current}).status_code == 200
+    assert client.get('/api/v1/account/crypto', headers=headers).status_code == 200
+    with Session(engine) as session:
+        rows = session.scalars(select(UserDocumentAcceptance).where(
+            UserDocumentAcceptance.user_id == identity)).all()
+        assert sorted((row.document_id, row.revision) for row in rows) == [
+            ('wotra.user_agreement', '2026-12-30.3'), ('wotra.user_agreement', '2026-12-30.4'),
+        ]

@@ -24,5 +24,9 @@
   "registration": [
     {"file": "privacy.registration", "type": "privacy_policy", "revision": "2026-12-30.3", "title": "Политика обработки персональных данных worta"},
     {"file": "agreement.registration", "type": "user_agreement", "revision": "2026-12-30.3", "title": "Пользовательское соглашение облачного сервиса worta"}
+  ],
+  "choice": [
+    {"file": "privacy.choice", "type": "privacy_policy", "revision": "2026-12-30.4", "title": "Политика обработки персональных данных worta"},
+    {"file": "agreement.choice", "type": "user_agreement", "revision": "2026-12-30.4", "title": "Пользовательское соглашение облачного сервиса worta"}
   ]
 }

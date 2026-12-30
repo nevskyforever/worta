@@ -1,41 +1,61 @@
-# Inactive site fragment for app.worta.ru. Insert before the Web fallback.
-# Keep the owner socket private. Never route /summary or /statuses through Caddy.
+# Inactive. Import inside the HTTPS app.worta.ru site, after access controls
+# and alongside registration/Caddyfile.example (one shared handle_errors).
 handle /diagnostics/v1/report {
-    @invalid expression `{http.request.uri} != "/diagnostics/v1/report"`
-    respond @invalid 400
-    @unsupported not method POST OPTIONS
-    respond @unsupported 405
-    request_body {
-        max_size 1024
-    }
-    reverse_proxy unix//run/worta-diagnostics-report.sock {
-        header_up -Authorization
-        header_up -Cookie
-        header_up -Referer
-        header_up -Forwarded
-        # Includes X-Forwarded-For and X-Real-IP added by a proxy.
-        header_up -X-*
-        header_up -Sec-*
-        header_up -CF-*
-        header_up -Accept-Language
-        header_up User-Agent worta
-        transport http {
-            dial_timeout 1s
-            response_header_timeout 2s
-            keepalive off
-        }
-    }
-}
+	route {
+		@diagAlias expression `{http.request.uri} != "/diagnostics/v1/report"`
+		respond @diagAlias 400
+		@diagUnsupported not method POST OPTIONS
+		respond @diagUnsupported 405
 
-# Caddy 2.6.2 otherwise logs IP, original headers and URL even with access
-# logs disabled when the socket is down or the request body exceeds 1 KiB.
-# If an error handler already exists, merge only the diagnostic response.
-handle_errors {
-    @diagnosticsError path /diagnostics/v1/report
-    respond @diagnosticsError "" {err.status_code}
-    @otherError {
-        not path /diagnostics/v1/report
-        expression `{http.error.status_code} >= 500`
-    }
-    error @otherError "upstream error" {err.status_code}
+		vars {
+			diag_origin {http.request.header.Origin}
+			diag_method {http.request.header.Access-Control-Request-Method}
+			diag_headers {http.request.header.Access-Control-Request-Headers}
+			diag_type {http.request.header.Content-Type}
+			diag_length {http.request.header.Content-Length}
+			diag_encoding {http.request.header.Content-Encoding}
+		}
+		@diagBadOrigin expression `!({vars.diag_origin} in ["https://app.worta.ru", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"])`
+		respond @diagBadOrigin 403
+		@diagTooLarge expression `{vars.diag_length} != "" && int({vars.diag_length}) > 1024`
+		respond @diagTooLarge 413
+		request_body {
+			max_size 1024
+		}
+
+		# Terminate OPTIONS here, including when the report socket is down.
+		@diagPreflight method OPTIONS
+		@diagBadCors expression `{http.request.method} == "OPTIONS" && ({vars.diag_method} != "POST" || !{vars.diag_headers}.matches(r'(?i)^(content-type)?$') || !({vars.diag_length} in ["", "0"]))`
+		respond @diagBadCors 403
+		header @diagPreflight {
+			Access-Control-Allow-Origin {vars.diag_origin}
+			Access-Control-Allow-Methods POST
+			Access-Control-Allow-Headers Content-Type
+			Vary Origin
+			Cache-Control no-store
+		}
+		respond @diagPreflight 204
+
+		@diagUnknownLength expression `{vars.diag_length} == ""`
+		respond @diagUnknownLength 411
+		@diagBadType expression `{vars.diag_type} != "application/json" || {vars.diag_encoding} != ""`
+		respond @diagBadType 415
+
+		# Caddy 2.6.2: an empty contains-wildcard drops ALL client headers.
+		# Go reconstructs Content-Length. Strip proxy-generated forwarding fields.
+		request_header -**
+		reverse_proxy unix//run/worta-diagnostics-report.sock {
+			header_up -X-*
+			header_up User-Agent ""
+			header_up Host app.worta.ru
+			header_up Origin {vars.diag_origin}
+			header_up Content-Type application/json
+			transport http {
+				compression off
+				dial_timeout 1s
+				response_header_timeout 2s
+				keepalive off
+			}
+		}
+	}
 }

@@ -4,6 +4,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiErrorMessage } from '@/api/client'
 import { contentApi } from '@/api/content'
 import { settingsApi } from '@/api/settings'
+import { diagnosticsAgreementId } from '@/content/bundledContent'
+import { reportsAvailable } from '@/diagnostics/reports'
 import { requestApplicationClose } from '@/platform/runtime'
 import {
   SUPPORTED_LANGUAGES,
@@ -12,6 +14,7 @@ import {
 } from '@/stores/locale'
 import { useThemeStore } from '@/stores/theme'
 import type { AgreementContent, SettingsResponse } from '@/types/content'
+import OptionalReportConsent from './OptionalReportConsent.vue'
 
 const emit = defineEmits<{
   accepted: [settings: SettingsResponse]
@@ -194,6 +197,9 @@ onBeforeUnmount(() => controller.abort())
           <input v-model="acceptedTerms" type="checkbox" />
           <span>{{ t('Я ознакомился с условиями пользовательского соглашения и принимаю их.') }}</span>
         </label>
+
+        <OptionalReportConsent v-if="reportsAvailable && agreement.id === diagnosticsAgreementId"
+          :disabled="accepting || declining || savingLanguage" />
 
         <p v-if="error" class="agreement-error" role="alert">{{ error }}</p>
 
@@ -386,6 +392,8 @@ onBeforeUnmount(() => controller.abort())
 @media (max-width: 40rem) {
   .agreement-gate {
     display: block;
+    height: 100dvh;
+    overflow-y: auto;
     padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   }
 
