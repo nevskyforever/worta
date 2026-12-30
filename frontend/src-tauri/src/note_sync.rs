@@ -40,6 +40,7 @@ pub(crate) enum NoteSyncError {
     InvalidOutboxRead(&'static str),
     InvalidEnvelope(&'static str),
     InvalidSealState(&'static str),
+    UnprovenLocalBinding,
     MissingEvent,
     MissingIntent,
     UnexpectedLifecycle,
@@ -515,6 +516,8 @@ mod cloud_project_bootstrap_tests {
                 .phase,
             "paused"
         );
+        // A late completion of a previous pull cannot cancel a later pause.
+        assert!(mark_cloud_project_bootstrap_ready(&mut connection, &scope(&ready)).is_err());
         assert_eq!(
             set_cloud_project_bootstrap_paused(&mut connection, &scope(&ready), false)
                 .unwrap()
@@ -538,8 +541,22 @@ mod cloud_project_bootstrap_tests {
             bootstrap_id: generate_bootstrap_id().unwrap(),
             remote_high_water: 0,
             authenticated_metadata: None,
+            recover_existing: None,
         };
         assert!(import_remote_cloud_project(&mut collision, &command).is_err());
+        let recovery = ImportRemoteCloudProjectCommand {
+            display_name: "Project".into(),
+            recover_existing: Some(CloudProjectRecovery {
+                origin_device_id: DEVICE.into(),
+                initial_event_count: 0,
+                initial_max_server_sequence: 0,
+            }),
+            ..command.clone()
+        };
+        assert!(matches!(
+            import_remote_cloud_project(&mut collision, &recovery),
+            Err(NoteSyncError::UnprovenLocalBinding)
+        ));
 
         let mut clean = Connection::open_in_memory().unwrap();
         apply_migrations(&clean).unwrap();
@@ -8045,6 +8062,7 @@ impl std::fmt::Display for NoteSyncError {
             Self::InvalidSealState(message) => {
                 write!(formatter, "Invalid durable Note sealing state: {message}")
             }
+            Self::UnprovenLocalBinding => formatter.write_str("local_binding_unproven"),
             Self::MissingEvent => write!(formatter, "Note sync outbox event does not exist"),
             Self::MissingIntent => write!(formatter, "Unsealed Note sync intent is missing"),
             Self::UnexpectedLifecycle => {
@@ -8088,6 +8106,7 @@ impl NoteSyncError {
             | Self::InvalidOutboxRead(_)
             | Self::InvalidEnvelope(_)
             | Self::InvalidSealState(_)
+            | Self::UnprovenLocalBinding
             | Self::MissingEvent
             | Self::MissingIntent
             | Self::UnexpectedLifecycle
@@ -8378,6 +8397,14 @@ pub(crate) struct CloudProjectBootstrapScopeCommand {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct CloudProjectRecovery {
+    pub origin_device_id: String,
+    pub initial_event_count: i64,
+    pub initial_max_server_sequence: i64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ImportRemoteCloudProjectCommand {
     pub project_id: String,
     pub display_name: String,
@@ -8387,6 +8414,8 @@ pub(crate) struct ImportRemoteCloudProjectCommand {
     pub remote_high_water: i64,
     #[serde(default)]
     pub authenticated_metadata: Option<serde_json::Value>,
+    #[serde(default)]
+    pub recover_existing: Option<CloudProjectRecovery>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -9818,7 +9847,10 @@ pub(crate) fn mark_cloud_project_bootstrap_ready(
         NoteSyncError::InvalidSealState("local bootstrap is missing"),
     )?;
     if current.bootstrap_id != command.bootstrap_id
+        || current.account_id != command.account_id
+        || current.device_id != command.device_id
         || current.remote_state.as_deref() != Some("active")
+        || matches!(current.phase.as_str(), "paused" | "blocked")
     {
         return Err(NoteSyncError::InvalidSealState(
             "active remote bootstrap is not confirmed",
@@ -9914,6 +9946,103 @@ pub(crate) fn list_cloud_project_bootstraps(
     Ok(records)
 }
 
+/// Recover only the lost bootstrap row. Never recreate the project, write the
+/// incoming metadata over local edits, or advance either account cursor.
+fn recover_project_bootstrap(
+    tx: &Transaction<'_>,
+    command: &ImportRemoteCloudProjectCommand,
+    descriptor: &CloudProjectRecovery,
+) -> Result<CloudProjectBootstrapRecord, NoteSyncError> {
+    let origin = &descriptor.origin_device_id;
+    let count = descriptor.initial_event_count;
+    let max_sequence = descriptor.initial_max_server_sequence;
+    if command.authenticated_metadata.is_some()
+        || !crate::project_metadata_sync::uuid(origin)
+        || !(0..=command.remote_high_water).contains(&max_sequence)
+        || !(0..=max_sequence).contains(&count)
+        || (count == 0) != (max_sequence == 0)
+    {
+        return Err(NoteSyncError::UnprovenLocalBinding);
+    }
+    let available: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND name=?2)
+            AND NOT EXISTS(SELECT 1 FROM projects WHERE id!=?1 AND name=?2)
+            AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bootstraps
+                           WHERE account_id=?3 AND bootstrap_id=?4)",
+        rusqlite::params![
+            command.project_id,
+            command.display_name,
+            command.account_id,
+            command.bootstrap_id
+        ],
+        |r| r.get(0),
+    )?;
+    if !available
+        || !crate::project_metadata_sync::has_bootstrap_history(
+            tx,
+            &command.account_id,
+            &command.project_id,
+            &command.device_id,
+            &command.bootstrap_id,
+            origin,
+            command.remote_high_water,
+        )?
+    {
+        return Err(NoteSyncError::UnprovenLocalBinding);
+    }
+    // On the originating device, recover the original frozen cohort boundary
+    // only from the accepted prefix of local Note intents, never later edits.
+    let (mode, phase, initial_count, hi, initial_max) =
+        if origin == &command.device_id {
+            let (accepted, ordinal, sequence): (i64, i64, i64) = tx.query_row(
+            "SELECT count(*), COALESCE(max(e.local_ordinal),0), COALESCE(max(r.server_sequence),0)
+             FROM (SELECT event_id, local_ordinal, lifecycle FROM cloud_sync_outbox
+                   WHERE account_id=?1 AND device_id=?2 AND project_id=?3
+                     AND entity_type='note' AND local_ordinal>0
+                   ORDER BY local_ordinal LIMIT ?4) e
+             JOIN cloud_sync_upload_receipts r ON r.event_id=e.event_id
+             WHERE e.lifecycle='accepted' AND r.account_id=?1 AND r.device_id=?2",
+            rusqlite::params![
+                command.account_id, command.device_id, command.project_id, count
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+            if accepted != count || sequence != max_sequence {
+                return Err(NoteSyncError::UnprovenLocalBinding);
+            }
+            (
+                "upload_existing",
+                "completing",
+                count,
+                ordinal,
+                Some(sequence),
+            )
+        } else {
+            ("import_remote", "captured", 0, 0, None)
+        };
+    tx.execute(
+        "INSERT INTO cloud_sync_project_bootstraps(
+            project_id,account_id,device_id,bootstrap_id,mode,phase,remote_state,
+            initial_event_count,initial_local_ordinal_hi,remote_high_water,
+            initial_max_server_sequence,created_at,updated_at
+         ) VALUES(?1,?2,?3,?4,?5,?6,'active',?7,?8,?9,?10,
+                  strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+        rusqlite::params![
+            command.project_id,
+            command.account_id,
+            command.device_id,
+            command.bootstrap_id,
+            mode,
+            phase,
+            initial_count,
+            hi,
+            command.remote_high_water,
+            initial_max
+        ],
+    )?;
+    read_bootstrap_record(tx, &command.project_id)?.ok_or(NoteSyncError::UnprovenLocalBinding)
+}
+
 pub(crate) fn import_remote_cloud_project(
     connection: &mut Connection,
     command: &ImportRemoteCloudProjectCommand,
@@ -9935,15 +10064,24 @@ pub(crate) fn import_remote_cloud_project(
     )?;
     if let Some(existing) = read_bootstrap_record(&transaction, &command.project_id)? {
         if existing.account_id == command.account_id
+            && existing.device_id == command.device_id
             && existing.bootstrap_id == command.bootstrap_id
-            && existing.mode == "import_remote"
+            && (existing.mode == "import_remote" || command.recover_existing.is_some())
         {
             transaction.commit()?;
             return Ok(existing);
         }
+        if command.recover_existing.is_some() {
+            return Err(NoteSyncError::UnprovenLocalBinding);
+        }
         return Err(NoteSyncError::InvalidSealState(
             "local project has conflicting bootstrap lineage",
         ));
+    }
+    if let Some(descriptor) = &command.recover_existing {
+        let record = recover_project_bootstrap(&transaction, command, descriptor)?;
+        transaction.commit()?;
+        return Ok(record);
     }
     if transaction
         .query_row(

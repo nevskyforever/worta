@@ -33,6 +33,12 @@ export interface CloudProjectBootstrapScope {
   bootstrap_id: string
 }
 
+export interface CloudProjectRecovery {
+  origin_device_id: string
+  initial_event_count: number
+  initial_max_server_sequence: number
+}
+
 export interface CloudProjectBootstrapRepository {
   preflight(projectId: string): Promise<Array<{ note_id: string, code: string }>>
   prepare(projectId: string, accountId: string, deviceId: string, mode: CloudProjectBootstrapMode): Promise<CloudProjectBootstrapRecord>
@@ -42,7 +48,7 @@ export interface CloudProjectBootstrapRepository {
   markCompleting(scope: CloudProjectBootstrapScope): Promise<CloudProjectBootstrapRecord>
   markReady(scope: CloudProjectBootstrapScope): Promise<CloudProjectBootstrapRecord>
   list(accountId: string): Promise<CloudProjectBootstrapRecord[]>
-  importRemote(projectId: string, displayName: string, accountId: string, deviceId: string, bootstrapId: string, remoteHighWater: number, authenticatedMetadata?: ProjectMetadata): Promise<CloudProjectBootstrapRecord>
+  importRemote(projectId: string, displayName: string, accountId: string, deviceId: string, bootstrapId: string, remoteHighWater: number, authenticatedMetadata?: ProjectMetadata, recoverExisting?: CloudProjectRecovery): Promise<CloudProjectBootstrapRecord>
   setPaused(scope: CloudProjectBootstrapScope, paused: boolean): Promise<CloudProjectBootstrapRecord>
 }
 
@@ -83,11 +89,12 @@ export class SQLiteCloudProjectBootstrapRepository implements CloudProjectBootst
     return invoke<CloudProjectBootstrapRecord[]>('list_cloud_project_bootstraps', { accountId })
   }
 
-  importRemote(projectId: string, displayName: string, accountId: string, deviceId: string, bootstrapId: string, remoteHighWater: number, authenticatedMetadata?: ProjectMetadata) {
+  importRemote(projectId: string, displayName: string, accountId: string, deviceId: string, bootstrapId: string, remoteHighWater: number, authenticatedMetadata?: ProjectMetadata, recoverExisting?: CloudProjectRecovery) {
     return invoke<CloudProjectBootstrapRecord>('import_remote_cloud_project', {
       command: {
         project_id: projectId, display_name: displayName, account_id: accountId,
         device_id: deviceId, bootstrap_id: bootstrapId, remote_high_water: remoteHighWater,
+        ...(recoverExisting ? { recover_existing: recoverExisting } : {}),
         ...(authenticatedMetadata ? { authenticated_metadata: authenticatedMetadata } : {}),
       },
     })

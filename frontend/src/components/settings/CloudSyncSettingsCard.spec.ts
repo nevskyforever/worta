@@ -50,7 +50,7 @@ function runtime(): CloudSessionRuntime {
     beginCryptoProvisioning: vi.fn(), submitCryptoProvisioning: vi.fn(), reconcileCryptoProvisioning: vi.fn(),
     unlock: vi.fn().mockResolvedValue({ identity: {}, registry: REGISTRY }),
     reconcileProjects: vi.fn().mockResolvedValue(REGISTRY), preflightLocalProject: vi.fn().mockResolvedValue([]),
-    bootstrapLocalProject: vi.fn(), importRemoteProject: vi.fn(), setProjectPaused: vi.fn().mockResolvedValue(REGISTRY),
+    bootstrapLocalProject: vi.fn(), importRemoteProject: vi.fn(), recoverExistingProject: vi.fn(), setProjectPaused: vi.fn().mockResolvedValue(REGISTRY),
     retry: vi.fn().mockResolvedValue(CYCLE),
     lock: vi.fn().mockResolvedValue(undefined), logout: vi.fn().mockResolvedValue(undefined), dispose: vi.fn().mockResolvedValue(undefined),
   } as unknown as CloudSessionRuntime
@@ -196,16 +196,22 @@ describe('CloudSyncSettingsCard', () => {
   it('explains an unbound local copy before opening project settings without exposing project data', async () => {
     const pinia = createPinia(); setActivePinia(pinia)
     const instance = runtime()
-    ;(instance.unlock as ReturnType<typeof vi.fn>).mockResolvedValue({ identity: {}, registry: {
+    const missing = {
       ...REGISTRY, readyForCycle: false, readyForNormalCycle: false,
       reasons: [`missing_local_binding:${PROJECT}`],
-      remote: [{ project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active' }],
-    } })
+      remote: [{ project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active' as const,
+        initial_event_count: 0, initial_max_server_sequence: 0 }],
+    }
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: missing })
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(missing)
+    vi.mocked(instance.recoverExistingProject).mockRejectedValue('local_binding_unproven')
     configureCloudSessionRuntimeFactoryForTests(() => instance)
     configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'PRIVATE_NAME' }])
     const cloud = useCloudSessionStore(); cloud.initialize()
     await cloud.login('user', 'test')
     await cloud.unlock('key')
+    await flushPromises()
+    expect(instance.recoverExistingProject).toHaveBeenCalledOnce()
     const wrapper = mount(CloudSyncSettingsCard, {
       global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
     })
@@ -371,7 +377,7 @@ describe('CloudSyncSettingsCard', () => {
     wrapper.unmount()
   })
 
-  it('opens the current project list on manual sync and waits for explicit import confirmation', async () => {
+  it('imports automatically on unlock and keeps the picker and confirmation closed during sync', async () => {
     const pinia = createPinia(); setActivePinia(pinia)
     const instance = runtime()
     const missing = {
@@ -380,7 +386,19 @@ describe('CloudSyncSettingsCard', () => {
         initial_event_count: 0, initial_max_server_sequence: 0 }],
     }
     vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: missing })
-    vi.mocked(instance.reconcileProjects).mockResolvedValue(missing)
+    const imported = { project_id: PROJECT, account_id: 'account', device_id: DEVICE, bootstrap_id: TOKEN,
+      mode: 'import_remote' as const, phase: 'ready' as const, remote_state: 'active' as const, initial_event_count: 0,
+      initial_local_ordinal_hi: 0, remote_high_water: 0, initial_max_server_sequence: null, blocked_reason: null }
+    const ready = { ...REGISTRY, remote: missing.remote, local: [imported] }
+    vi.mocked(instance.reconcileProjects).mockResolvedValueOnce(missing).mockResolvedValue(ready)
+    vi.mocked(instance.importRemoteProject).mockImplementation(async () => {
+      configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Book' }])
+      return { project: imported, registry: ready, hasRemainingWork: false }
+    })
+    Object.assign(instance, {
+      metadataTransportMode: async () => 3, declareMetadataReaderReady: vi.fn(),
+      catalogAuthority: async () => ({ state: 'active' }), gameAuthority: async () => ({ owners: [{ state: 'active' }] }),
+    })
     configureCloudSessionRuntimeFactoryForTests(() => instance)
     const cloud = useCloudSessionStore(); cloud.initialize()
     const wrapper = mount(CloudSyncSettingsCard, {
@@ -389,21 +407,17 @@ describe('CloudSyncSettingsCard', () => {
     await cloud.login('user', 'test')
     await cloud.unlock('key')
     await flushPromises()
-    const status = wrapper.get('[role="status"]').text()
-    expect(status).toContain('Выбрать проекты для синхронизации')
-    expect(status).not.toContain(PROJECT)
+    expect(cloud.status).toBe('completed')
+    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith(PROJECT)
     expect(wrapper.get<HTMLDialogElement>('dialog.sync-selection').element.open).toBe(false)
     await wrapper.findAll('button').find(button => button.text() === 'Синхронизировать')!.trigger('click')
     await flushPromises()
-    expect(instance.reconcileProjects).toHaveBeenCalledOnce()
-    expect(instance.retry).not.toHaveBeenCalled()
-    expect(cloud.status).toBe('blocked')
-    expect(cloud.projectBindingWarning).toContain('подтвердите импорт')
-    expect(wrapper.get<HTMLDialogElement>('dialog.sync-selection').element.open).toBe(true)
-    await wrapper.findAll('button').find(button => button.text() === 'Импортировать на это устройство')!.trigger('click')
-    expect(wrapper.get('form.cloud-sync-card__inline-form').text()).toContain('Подтвердить импорт')
-    expect(instance.importRemoteProject).not.toHaveBeenCalled()
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(cloud.projectBindingWarning).toBeNull()
+    expect(wrapper.get<HTMLDialogElement>('dialog.sync-selection').element.open).toBe(false)
+    expect(wrapper.find('form.cloud-sync-card__inline-form').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(TOKEN)
+    await cloud.dispose()
     wrapper.unmount()
   })
 

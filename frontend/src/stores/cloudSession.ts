@@ -34,6 +34,7 @@ import {
   PendingAccountCryptoProvisioning,
 } from '@/cloud/accountCryptoProvisioning'
 import {
+  automaticBindingWork,
   CloudProjectBootstrapBlockedError,
   type CloudProjectBootstrapProgress,
   type CloudProjectBootstrapReporter,
@@ -128,7 +129,8 @@ export interface CloudSessionRuntime {
   reconcileProjects(): Promise<CloudRegistryReconciliation>
   preflightLocalProject(projectId: string): Promise<Array<{ note_id: string, code: string }>>
   bootstrapLocalProject(projectId: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress>
-  importRemoteProject(projectId: string, displayName: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress>
+  recoverExistingProject(projectId: string, localName: string): Promise<CloudProjectBootstrapProgress>
+  importRemoteProject(projectId: string, displayName?: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress>
   setProjectPaused(projectId: string, paused: boolean): Promise<CloudRegistryReconciliation>
   retry(): Promise<NoteSyncProductionResult>
   catalogAuthority?():Promise<CatalogView>
@@ -266,17 +268,15 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const coverAuthority=ref<Record<string,CoverAuthorityStatus>>({})
   const metadataAuthority = ref<Record<string, MetadataAuthorityView>>({})
   const canRunCycle = ref(false)
+  const bindingPending = ref(false)
   const projectBindingWarning = computed(() => {
-    if (status.value !== 'blocked' || canRunCycle.value) return null
+    if (canRunCycle.value || !['blocked', 'retryable_error'].includes(status.value)) return null
+    if (bindingPending.value) {
+      if (projects.value.some(project => project.reasonCode === 'initializing')) return initializingProjectMessage
+      return 'Восстанавливаем связь с облачными проектами. Синхронизация продолжится автоматически.'
+    }
     if (projects.value.some(project => project.origin === 'local' && project.mode === null
       && project.status === 'blocked' && project.reasonCode === 'missing_local_binding')) return unverifiedProjectMessage
-    if (projects.value.some(project => project.status === 'import_available')) {
-      return 'Чтобы продолжить синхронизацию, откройте в настройках «Выбрать проекты для синхронизации» и подтвердите импорт облачных проектов.'
-    }
-    if (projects.value.some(project => project.reasonCode === 'initializing')) return initializingProjectMessage
-    if (projects.value.some(canResumeProjectConnection)) {
-      return 'Чтобы продолжить синхронизацию, откройте в настройках «Выбрать проекты для синхронизации» и нажмите «Безопасно продолжить».'
-    }
     return null
   })
   const projectBootstrapEnabled = canEnableCloudProjectSync()
@@ -359,6 +359,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     legalDocuments.value = []
     legalStale.value = false
     unlocked = false
+    bindingPending.value = false
     pendingWrites.clear()
     readyNoteProjects.clear()
     incompleteSync.value = false
@@ -415,16 +416,16 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   function resumeOnline(): void {
-    if (recoveryTimer === null || !unlocked || !authenticated.value || !canRunCycle.value
+    if (recoveryTimer === null || !unlocked || !authenticated.value || (!canRunCycle.value && !bindingPending.value)
       || busy.value || syncingAll.value || syncFlight) return
     stopRecovery()
-    if (incompleteSync.value) void syncAll()
+    if (bindingPending.value || incompleteSync.value) void syncAll()
     else void retry(undefined, recoveryGeneration).catch(() => undefined)
   }
 
   function scheduleRecovery(epoch: number, generation: number, networkFailure = true): void {
     if (!current(epoch) || generation !== recoveryGeneration || !unlocked || !authenticated.value
-      || !canRunCycle.value) return
+      || (!canRunCycle.value && !bindingPending.value)) return
     // A single deferred outbox entry must not delay unrelated new writes.
     recoveringNetwork = networkFailure
     if (recoveryTimer !== null) return
@@ -432,13 +433,14 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     // including across restarts. Do not report a successful recovery before
     // those durable rows become eligible for another upload.
     if (typeof window !== 'undefined') window.addEventListener('online', resumeOnline)
-    const delay = 300_000
+    // A remote registration can become active without changing the account cursor.
+    const delay = bindingPending.value ? 30_000 : 300_000
     recoveryTimer = setTimeout(() => {
       recoveryTimer = null
       if (!current(epoch) || generation !== recoveryGeneration || !unlocked || !authenticated.value
-        || !canRunCycle.value) return
-      if (incompleteSync.value) {
-        if (busy.value || syncingAll.value) scheduleRecovery(epoch, generation, recoveringNetwork)
+        || (!canRunCycle.value && !bindingPending.value)) return
+      if (bindingPending.value || incompleteSync.value) {
+        if (busy.value || syncingAll.value || syncFlight) scheduleRecovery(epoch, generation, recoveringNetwork)
         else void syncAll()
       } else void retry(undefined, generation).catch(() => undefined)
     }, delay)
@@ -776,11 +778,61 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     }
   }
 
+  // Run inside the existing sync flight. Calling a public project action here
+  // would wait on the very exchange that is trying to restore the bindings.
+  async function restoreBindings(registry: CloudRegistryReconciliation, epoch: number): Promise<void> {
+    function check() {
+      if (!current(epoch) || !unlocked) throw new StaleAuthContextError()
+    }
+    function blocked(code = registry.reasons[0]?.split(':', 1)[0] ?? 'cloud_projects_not_connected') {
+      return new CloudProjectBootstrapBlockedError(code, registry)
+    }
+    check()
+    const work = projectBootstrapEnabled ? automaticBindingWork(registry) : null
+    if (!registry.readyForNormalCycle && !work?.length) throw blocked()
+    await applyRegistry(registry, epoch)
+    check()
+    if (registry.readyForNormalCycle) return
+    const runtime = requireRuntime()
+    // Bound a pass to its original set. Each import reconciles again, so a
+    // newly paused project or changed registration is not replayed blindly.
+    for (const id of work ?? []) {
+      check()
+      if (!automaticBindingWork(registry)?.includes(id)) break
+      const project = projects.value.find(item => item.projectId === id)
+      if (!project) throw blocked('local_binding_unproven')
+      let result: CloudProjectBootstrapProgress
+      try {
+        result = await diagnostics.run('projects', 'project_import', () => {
+          if (project.origin === 'remote') return runtime.importRemoteProject(id)
+          if (!project.name) throw blocked('local_binding_unproven')
+          return runtime.recoverExistingProject(id, project.name)
+        })
+      } catch (error) {
+        // Keep the durable cursor and give the other projects a turn.
+        if (error instanceof MetadataImportContinuationError) continue
+        if (error === 'local_binding_unproven'
+          || (error instanceof CloudProjectBootstrapBlockedError && error.code === 'local_binding_unproven')) {
+          throw blocked('local_binding_unproven')
+        }
+        throw error
+      }
+      check()
+      registry = result.registry
+      announceDataChange('projects')
+      if (registry.readyForNormalCycle) break
+    }
+    check()
+    if (!registry.readyForNormalCycle) throw blocked()
+    await applyRegistry(registry, epoch)
+    check()
+  }
+
   async function runCycle(operation: () => Promise<NoteSyncProductionResult>, correlation?: string, requiredRecovery?: number): Promise<void> {
     const epoch = lifecycleEpoch
     if (syncFlight?.epoch === epoch) return syncFlight.promise
     if (fullSync?.epoch === epoch) fullSync.more = false
-    const recoveryToken = recoveryGeneration
+    let recoveryToken = recoveryGeneration
     const previousProject = projectFlight?.epoch === epoch ? projectFlight.promise : null
     startCycle(syncingAll.value)
     status.value = 'syncing'
@@ -794,9 +846,25 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           if (status.value === 'syncing') status.value = canRunCycle.value ? 'ready' : 'blocked'
           return
         }
+        async function exchangeWithBindings() {
+          if (!canRunCycle.value) {
+            await restoreBindings(await requireRuntime().reconcileProjects(), epoch)
+          } else {
+            try {
+              return await operation()
+            } catch (error) {
+              if (!(error instanceof CloudProjectBootstrapBlockedError && error.registry)) throw error
+              await restoreBindings(error.registry, epoch)
+            }
+          }
+          // Re-enter the normal gate once. A concurrent registry change must
+          // not start a recursive chain of imports or bypass the regular checks.
+          recoveryToken = recoveryGeneration
+          return operation()
+        }
         const exchange = () => diagnostics.run('sync', 'sync_cycle', async correlation => {
           if (fullSync?.epoch === epoch && pendingWrites.size && canRunCycle.value) takeConnectedWrites()
-          const result = await operation()
+          const result = await exchangeWithBindings()
           diagnostics.record('sync', 'sync_cycle', 'sync_result', correlation, { duration_ms: Date.now() - syncActivity.value.started, cycle: syncActivity.value.cycle, count: result.blocked.length, pending: result.errors.length, retry: result.hasRemainingWork }, result.blocked.length || result.errors.length ? 'warning' : 'info')
           if (result.transport_version === 3) {
             diagnostics.record('sync', 'sync_cycle', 'pull_result', correlation, { count: result.cycle.pulled.reduce((sum, page) => sum + page.new_events, 0) })
@@ -884,11 +952,16 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           canRunCycle.value = false
           stopRecovery()
           try {
-            await applyRegistry(error.registry, epoch)
+            await applyRegistry(error.registry, epoch, error.code !== 'local_binding_unproven')
           } catch (refreshError) {
             setFailure(refreshError, epoch)
             throw refreshError
           }
+        }
+        if (current(epoch) && bindingPending.value && !isSyncNetworkFailure(error)
+          && !(error instanceof CloudProjectBootstrapBlockedError && error.registry)) {
+          bindingPending.value = false
+          stopRecovery()
         }
         setFailure(error, epoch)
         if (current(epoch) && recoveryToken === recoveryGeneration) {
@@ -919,7 +992,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       if (!current(epoch)) return
       unlocked = true
       status.value = result.registry.readyForNormalCycle ? 'ready' : 'blocked'
-      if (result.registry.readyForNormalCycle && result.registry.local.some(project => project.phase === 'ready')) {
+      if (bindingPending.value && !automaticBindingWork(result.registry)?.length) {
+        scheduleRecovery(epoch, recoveryGeneration, false)
+        void syncPreferences()
+      } else if (bindingPending.value || (result.registry.readyForNormalCycle && result.registry.local.some(project => project.phase === 'ready'))) {
         // Release the unlock form before starting the same exchange as the Sync button.
         busy.value = false
         void syncAll()
@@ -941,7 +1017,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     return promise
   }
 
-  async function applyRegistry(registry: CloudRegistryReconciliation, epoch: number): Promise<void> {
+  async function applyRegistry(registry: CloudRegistryReconciliation, epoch: number, allowRecovery = true): Promise<void> {
     const [localProjects, capacity] = await Promise.all([
       projectLoader(), requireRuntime().projectCapacity?.().catch(() => null),
     ])
@@ -1011,8 +1087,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     blockedEvents.value = [...new Set(registry.reasons.map(safeRegistryReason))]
     blockedEventCodes.value = [...new Set(registry.reasons.map(technicalCode))]
     canRunCycle.value = registry.readyForNormalCycle
+    if (!canRunCycle.value || bindingPending.value) stopRecovery()
+    bindingPending.value = allowRecovery && projectBootstrapEnabled && automaticBindingWork(registry) !== null
     if (!canRunCycle.value) {
-      stopRecovery()
+      if (bindingPending.value) scheduleRecovery(epoch, recoveryGeneration, false)
       if (unlocked && status.value !== 'syncing') status.value = 'blocked'
     }
     hasRemainingWork.value = !registry.readyForNormalCycle
@@ -1533,13 +1611,6 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       }
     }
     try {
-      if (!canRunCycle.value) {
-        // Registrations can finish on a different device without moving the
-        // event cursor. Recheck membership before attempting a normal cycle.
-        await refreshProjects()
-        check()
-        if (!canRunCycle.value) return pendingProjects()
-      }
       await retry()
       check()
       phase('Настройки')
@@ -1816,6 +1887,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const epoch = ++lifecycleEpoch
     stopRecovery()
     unlocked = false
+    bindingPending.value = false
     pendingWrites.clear()
     readyNoteProjects.clear()
     clearPending()
@@ -1842,6 +1914,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const epoch = ++lifecycleEpoch
     stopRecovery()
     unlocked = false
+    bindingPending.value = false
     pendingWrites.clear()
     readyNoteProjects.clear()
     clearPending()
@@ -1862,6 +1935,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     ++lifecycleEpoch
     stopRecovery()
     unlocked = false
+    bindingPending.value = false
     pendingWrites.clear()
     readyNoteProjects.clear()
     const listener = noteListener

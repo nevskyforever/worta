@@ -43,7 +43,7 @@ import { NoteSyncV2Cycle, type NoteSyncV2CycleResult } from './noteSyncV2Cycle'
 import { NoteSyncV3Cycle } from './noteSyncV3Cycle'
 import { StageStructuralRuntime } from './stageStructuralRuntime'
 import type { StructuralView, StructuralDecision } from '@/infrastructure/sqlite/stageStructuralRepository'
-import { ProjectMetadataMigrationRuntime } from './projectMetadataMigrationRuntime'
+import { MetadataImportContinuationError, ProjectMetadataMigrationRuntime } from './projectMetadataMigrationRuntime'
 import type { MetadataMigrationStatus, MetadataAuthorityView, MetadataDecisionKind } from '@/infrastructure/sqlite/projectMetadataMigrationRepository'
 import type { ProjectMetadata } from './projectMetadataCodec'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
@@ -83,7 +83,7 @@ interface ProjectBootstrapGate {
   preflightLocalProject(projectId: string): Promise<Array<{ note_id: string, code: string }>>
   runReadyCycle(identity: { localAccountId: string, deviceId: string }): Promise<NoteSyncProductionResult>
   bootstrapLocalProject(identity: { localAccountId: string, deviceId: string }, projectId: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress>
-  importRemoteProject(identity: { localAccountId: string, deviceId: string }, projectId: string, displayName: string, report?: CloudProjectBootstrapReporter, metadataImport?: import('./projectMetadataMigrationRuntime').MetadataImportSnapshot | null): Promise<CloudProjectBootstrapProgress>
+  importRemoteProject: CloudProjectBootstrapCoordinator['importRemoteProject']
   setPaused(identity: { localAccountId: string, deviceId: string }, projectId: string, paused: boolean): Promise<CloudRegistryReconciliation>
 }
 
@@ -306,14 +306,29 @@ export class NoteSyncRuntime {
     return this.bootstrap.bootstrapLocalProject(this.bootstrapIdentity(identity), projectId, report)
   }
 
-  async importRemoteProject(projectId: string, displayName: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress> {
+  async recoverExistingProject(projectId: string, localName: string): Promise<CloudProjectBootstrapProgress> {
+    this.assertNotDisposed()
+    const context = this.auth.requireContext()
+    const identity = await this.readFor(context)
+    this.assertUnlocked(context, identity)
+    const result = await this.bootstrap.importRemoteProject(this.bootstrapIdentity(identity), projectId, localName, undefined, 'recover_existing')
+    this.assertUnlocked(context, identity)
+    return result
+  }
+
+  async importRemoteProject(projectId: string, displayName?: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress> {
     this.assertNotDisposed()
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
     this.assertUnlocked(context, identity)
     const snapshot = await this.metadata.importSnapshot(identity.local_account_id, identity.device_id, projectId)
     this.assertUnlocked(context, identity)
-    const name = snapshot?.metadata?.name ?? (snapshot ? projectId : displayName)
+    // Registration can precede publication of the encrypted project settings.
+    // An automatic import must not freeze a UUID as the permanent local name.
+    if (displayName === undefined && (!snapshot?.head || !snapshot.metadata)) {
+      throw new MetadataImportContinuationError(snapshot?.cursor ?? 0)
+    }
+    const name = snapshot?.metadata?.name ?? (snapshot ? projectId : displayName ?? '')
     if (!name.trim()) throw new TypeError('legacy_import_name_required')
     const result = await this.bootstrap.importRemoteProject(this.bootstrapIdentity(identity), projectId, name, report, snapshot)
     this.assertUnlocked(context, identity)
@@ -550,6 +565,9 @@ export class NoteSyncRuntime {
       this.auth,
       new SQLiteCloudProjectBootstrapRepository(),
       {
+        assertUnlocked: (context, identity) => this.assertUnlocked(context, {
+          local_account_id: identity.localAccountId, device_id: identity.deviceId,
+        }),
         registerDevice: (localAccountId, deviceId) => deviceAck.registerOnce(localAccountId, deviceId),
         sealOnce: () => sealPendingNoteSyncIntents(intents, this.keys as RuntimeKeyContext),
         uploadOnce: localAccountId => router.uploadOnce(localAccountId),

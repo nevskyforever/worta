@@ -70,6 +70,53 @@ def sync(client, tmp_path, token, path, identity, user, amk):
     return native(tmp_path, path, identity, user, 'read')
 
 
+def _recover_project_binding(client, tmp_path, token, path, identity, user):
+    response = client.get('/api/v1/cloud/projects/bootstrap', headers=_headers(token))
+    assert response.status_code == 200
+    registry = response.json()
+    project, = registry['projects']
+    assert project['project_id'] == PROJECT_ID and project['state'] == 'active'
+    cursor = registry['current_cursor']
+    before = native(tmp_path, path, identity, user, 'read')
+
+    # Lose only the bootstrap row after authenticated apply and before the first ACK.
+    ledger = 'SELECT event_id, outcome, canonical_payload FROM cloud_sync_metadata_apply_ledger ORDER BY event_id'
+    with sqlite3.connect(path) as db:
+        applied = db.execute(ledger).fetchall()
+        assert applied
+        removed = db.execute('DELETE FROM cloud_sync_project_bootstraps WHERE project_id=?', (PROJECT_ID,))
+        assert removed.rowcount == 1
+    restored = bootstrap(
+        tmp_path, path, identity, 'bootstrap_import', bootstrap_id=project['bootstrap_id'],
+        remote_high_water=cursor, display_name=before['view']['local']['name'],
+        recover_existing={key: project[key] for key in (
+            'origin_device_id', 'initial_event_count', 'initial_max_server_sequence',
+        )},
+    )
+    if project['origin_device_id'] == identity['device_id']:
+        assert (restored['mode'], restored['phase']) == ('upload_existing', 'completing')
+    else:
+        assert (restored['mode'], restored['phase']) == ('import_remote', 'captured')
+    assert restored['bootstrap_id'] == project['bootstrap_id'] and restored['remote_high_water'] == cursor
+    assert native(tmp_path, path, identity, user, 'read') == before
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT pull_cursor,ack_cursor FROM cloud_sync_state').fetchone() == (cursor, 0)
+        assert db.execute(ledger).fetchall() == applied
+
+    # Only a confirmed ACK can complete the restored binding.
+    proof = bootstrap(tmp_path, path, identity, 'structural', step='ack', canonical_user_id=user)
+    assert proof['candidate_cursor'] == cursor
+    response = client.post('/api/v3/sync/encrypted/ack', headers=_headers(token), json={
+        'protocol_version': 3, 'encrypted_sync_version': 3, 'device_id': identity['device_id'], 'cursor': cursor,
+    })
+    assert response.status_code == 204
+    committed = bootstrap(tmp_path, path, identity, 'commit_ack', canonical_user_id=user,
+        expected_old_ack_cursor=proof['current_ack_cursor'], acknowledged_cursor=cursor)
+    assert committed['ack_cursor'] == cursor
+    ready = bootstrap(tmp_path, path, identity, 'bootstrap_mark_ready', bootstrap_id=project['bootstrap_id'])
+    assert ready['phase'] == 'ready'
+
+
 def test_metadata_migration_import_mismatch_and_concurrent_rename(cloud_client, tmp_path: Path):
     client, engine = cloud_client
     user = str(create_user(engine)); token = login(client).json()['access_token']; headers = _headers(token)
@@ -104,6 +151,7 @@ def test_metadata_migration_import_mismatch_and_concurrent_rename(cloud_client, 
         display_name=genesis['metadata']['name'], authenticated_metadata=genesis['metadata'])
     rb = sync(client, tmp_path, token, b, ib, user, amk)
     assert rb['view']['state'] == 'active' and rb['view']['local'] == genesis['metadata']
+    _recover_project_binding(client, tmp_path, token, b, ib, user)
     # A pre-existing legacy import shell remains visible until its explicit decision.
     bootstrap(tmp_path, c, ic, 'bootstrap_import', bootstrap_id=boot, remote_high_water=1, display_name='Different legacy name')
     rc = sync(client, tmp_path, token, c, ic, user, amk)
@@ -120,6 +168,8 @@ def test_metadata_migration_import_mismatch_and_concurrent_rename(cloud_client, 
         proposed = native(tmp_path, path, identity, user, 'read')['view']['local']
         proposed['name'] = name
         native(tmp_path, path, identity, user, 'normal_edit', proposed=proposed)
+    # The origin must retain its pending local rename and publish it exactly once.
+    _recover_project_binding(client, tmp_path, token, a, ia, user)
     beta, _ = publish(client, tmp_path, token, a, ia, user, amk)
     gamma, _ = publish(client, tmp_path, token, b, ib, user, amk)
     assert beta['header']['parent_event_ids'] == gamma['header']['parent_event_ids']

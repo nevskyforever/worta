@@ -33,6 +33,15 @@ describe('cloud project bootstrap SQLite IPC boundary', () => {
     ])
   })
 
+  it('requests recovery with a verified cohort and no replacement metadata', async () => {
+    const repository = new SQLiteCloudProjectBootstrapRepository()
+    const recovery = { origin_device_id: SCOPE.device_id, initial_event_count: 2, initial_max_server_sequence: 3 }
+    await repository.importRemote(SCOPE.project_id, 'Local', SCOPE.account_id, SCOPE.device_id, SCOPE.bootstrap_id, 12, undefined, recovery)
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('import_remote_cloud_project', { command: {
+      ...SCOPE, display_name: 'Local', remote_high_water: 12, recover_existing: recovery,
+    } })
+  })
+
   it('keeps local creation and explicit remote import as separate operations', async () => {
     const repository = new SQLiteCloudProjectBootstrapRepository()
     await repository.prepare('project', 'account', SCOPE.device_id, 'upload_existing')

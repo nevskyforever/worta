@@ -368,6 +368,92 @@ pub(crate) fn prepare_metadata_genesis(
     Ok(event_id)
 }
 
+/// A registry descriptor or a freshly downloaded import snapshot alone cannot
+/// prove this local project's lineage. Require the previous reconciled head,
+/// its authenticated apply ledger and the retained envelope in the same scope.
+/// The current editor values can differ from this head (a pending local edit).
+pub(crate) fn has_bootstrap_history(
+    tx: &rusqlite::Transaction<'_>,
+    account: &str,
+    project: &str,
+    device: &str,
+    bootstrap: &str,
+    origin: &str,
+    remote_cursor: i64,
+) -> rusqlite::Result<bool> {
+    let mut statement = tx.prepare(
+        "SELECT a.canonical_user_id, l.canonical_payload, e.event_id, e.device_id,
+                e.revision, e.generation, e.operation, e.parent_event_ids_json,
+                e.payload_json, i.updated_at
+         FROM cloud_sync_project_bindings b
+         JOIN cloud_account_bindings a ON a.local_account_id=b.account_id
+         JOIN cloud_sync_state s USING(account_id)
+         JOIN cloud_sync_metadata_reconciliation r USING(account_id,project_id)
+         JOIN cloud_sync_metadata_projection p USING(account_id,project_id,head_event_id)
+         JOIN cloud_sync_metadata_tips t USING(account_id,project_id)
+         JOIN cloud_sync_metadata_events e USING(account_id,project_id,event_id)
+         JOIN cloud_sync_metadata_apply_ledger l USING(account_id,project_id,event_id)
+         JOIN cloud_sync_inbox i USING(account_id,project_id,event_id)
+         JOIN cloud_sync_event_objects o USING(account_id,event_id)
+         WHERE b.account_id=?1 AND b.project_id=?2 AND s.device_id=?3
+           AND s.ack_cursor<=s.pull_cursor AND s.pull_cursor<=?6
+           AND e.bootstrap_id=?4 AND e.state='applied' AND l.outcome='applied'
+           AND e.event_id=r.head_event_id AND e.payload_json=r.portable_json
+           AND p.payload_json=e.payload_json AND p.revision=e.revision
+           AND p.deleted_at IS NULL AND e.deleted_at IS NULL
+           AND i.entity_type='project_metadata' AND i.entity_id=?2 AND i.state='applied'
+           AND i.operation='upsert' AND i.deleted_at IS NULL AND i.sync_revision=e.revision
+           AND i.device_id=e.device_id AND i.server_sequence=e.server_sequence
+           AND i.server_sequence<=s.pull_cursor AND o.crypto_version=1 AND o.aad_version=1
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_tips
+                          WHERE account_id=?1 AND project_id=?2 AND event_id!=e.event_id)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_events
+                          WHERE project_id=?2 AND (account_id!=?1 OR bootstrap_id!=?4))
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_candidates WHERE project_id=?2
+                          AND (account_id!=?1 OR device_id!=?3 OR bootstrap_id IS NOT ?4))
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_imports
+                          WHERE account_id=?1 AND project_id=?2 AND bootstrap_id!=?4)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_outbox WHERE project_id=?2
+                          AND (account_id!=?1 OR device_id!=?3))
+           AND EXISTS(SELECT 1 FROM cloud_sync_metadata_events g
+                      JOIN cloud_sync_metadata_apply_ledger gl USING(account_id,project_id,event_id)
+                      WHERE g.account_id=?1 AND g.project_id=?2 AND g.bootstrap_id=?4
+                        AND g.operation='create' AND g.device_id=?5 AND g.state='applied'
+                        AND gl.outcome='applied' AND g.server_sequence<=s.pull_cursor
+                        AND ((?3!=?5 AND g.candidate_id IS NULL) OR
+                             (?3=?5 AND g.candidate_id IS NOT NULL AND EXISTS(
+                                SELECT 1 FROM cloud_sync_upload_receipts u
+                                WHERE u.account_id=?1 AND u.event_id=g.event_id
+                                  AND u.device_id=?3 AND u.server_sequence=g.server_sequence))))",
+    )?;
+    let mut rows = statement.query(params![
+        account,
+        project,
+        device,
+        bootstrap,
+        origin,
+        remote_cursor
+    ])?;
+    let Some(row) = rows.next()? else {
+        return Ok(false);
+    };
+    let bytes: Vec<u8> = row.get(1)?;
+    let Ok(payload) = decode_metadata_event(&bytes, project) else {
+        return Ok(false);
+    };
+    let h = &payload["header"];
+    Ok(h["account_id"] == row.get::<_, String>(0)?
+        && h["bootstrap_id"] == bootstrap
+        && h["event_id"] == row.get::<_, String>(2)?
+        && h["device_id"] == row.get::<_, String>(3)?
+        && h["revision"] == row.get::<_, i64>(4)?
+        && h["generation"] == row.get::<_, i64>(5)?
+        && h["operation"] == row.get::<_, String>(6)?
+        && h["parent_event_ids"].to_string() == row.get::<_, String>(7)?
+        && payload["metadata"].to_string() == row.get::<_, String>(8)?
+        && h["updated_at"] == row.get::<_, String>(9)?)
+}
+
 /// Stores an authenticated plaintext event in a transaction. The visible
 /// project row is untouched; concurrent genesis tips remain explicit.
 pub(crate) fn preserve_authenticated_event(
@@ -1957,6 +2043,240 @@ mod tests {
         .unwrap()
         .candidate_cursor
     }
+    fn recovery_command(origin: &str) -> note_sync::ImportRemoteCloudProjectCommand {
+        note_sync::ImportRemoteCloudProjectCommand {
+            account_id: ACCOUNT.into(),
+            device_id: DEVICE.into(),
+            project_id: "project".into(),
+            bootstrap_id: BOOT.into(),
+            display_name: "Local name".into(),
+            remote_high_water: 2,
+            authenticated_metadata: None,
+            recover_existing: Some(note_sync::CloudProjectRecovery {
+                origin_device_id: origin.into(),
+                initial_event_count: 0,
+                initial_max_server_sequence: 0,
+            }),
+        }
+    }
+
+    #[test]
+    fn bootstrap_recovery_preserves_local_edits_and_requires_real_ack() {
+        let (mut db, path) = database();
+        let peer = "123e4567-e89b-42d3-a456-426614174004";
+        let head = new_event_id().unwrap();
+        inbound(&db, &head, peer, 1);
+        preserve_authenticated_event(
+            &mut db,
+            ACCOUNT,
+            "project",
+            &event(&head, peer, "Local name"),
+            NOW,
+        )
+        .unwrap();
+        db.execute("UPDATE cloud_sync_state SET pull_cursor=1", [])
+            .unwrap();
+        let local = visible_metadata(&db, "project").unwrap();
+        let mut edited = local.clone();
+        edited["name"] = json!("Unsynced rename");
+        let pending = prepare_authoritative_change(
+            &mut db,
+            ACCOUNT,
+            "project",
+            DEVICE,
+            "edit",
+            None,
+            Some(&edited),
+            &local,
+            &[head],
+            NOW,
+        )
+        .unwrap();
+        db.execute("DELETE FROM cloud_sync_project_bootstraps", [])
+            .unwrap();
+        drop(db);
+        let mut db = sqlite::open_database(&path).unwrap();
+        let mut command = recovery_command(peer);
+        command.display_name = "Unsynced rename".into();
+        let record = note_sync::import_remote_cloud_project(&mut db, &command).unwrap();
+        assert_eq!(
+            (record.mode.as_str(), record.phase.as_str()),
+            ("import_remote", "captured")
+        );
+        assert_eq!(record.remote_high_water, Some(2));
+        assert_eq!(
+            note_sync::import_remote_cloud_project(&mut db, &command).unwrap(),
+            record
+        );
+        let scope = note_sync::CloudProjectBootstrapScopeCommand {
+            account_id: ACCOUNT.into(),
+            device_id: DEVICE.into(),
+            project_id: "project".into(),
+            bootstrap_id: BOOT.into(),
+        };
+        assert!(note_sync::mark_cloud_project_bootstrap_ready(&mut db, &scope).is_err());
+        assert_eq!(visible_metadata(&db, "project").unwrap(), edited);
+        assert_eq!(
+            authority_view(&db, ACCOUNT, "project")
+                .unwrap()
+                .pending_event_id,
+            Some(pending)
+        );
+        let cursors: (i64, i64) = db
+            .query_row(
+                "SELECT pull_cursor,ack_cursor FROM cloud_sync_state",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(cursors, (1, 0));
+        db.execute(
+            "UPDATE cloud_sync_project_bootstraps SET phase='paused'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            note_sync::import_remote_cloud_project(&mut db, &command)
+                .unwrap()
+                .phase,
+            "paused"
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn bootstrap_recovery_restores_only_the_receipted_origin_cohort() {
+        let (mut db, path) = database();
+        let note = new_event_id().unwrap();
+        db.execute("INSERT INTO cloud_sync_outbox(event_id,account_id,device_id,project_id,entity_id,entity_type,operation,revision,updated_at,created_at,local_ordinal,lifecycle)
+                    VALUES(?1,?2,?3,'project','note','note','upsert',1,?4,?4,3,'accepted')",
+            params![note, ACCOUNT, DEVICE, NOW]).unwrap();
+        db.execute("INSERT INTO cloud_sync_upload_receipts(account_id,event_id,device_id,server_sequence,duplicate,accepted_at)
+                    VALUES(?1,?2,?3,1,0,?4)", params![ACCOUNT, note, DEVICE, NOW]).unwrap();
+        let candidate = capture_legacy_candidate(&mut db, ACCOUNT, "project", NOW).unwrap();
+        let id = prepare_metadata_genesis(&mut db, ACCOUNT, &candidate, NOW).unwrap();
+        commit_sealed_genesis(&mut db, ACCOUNT, DEVICE, &id, &[0; 24], &[1; 32]).unwrap();
+        inbox_for_sealed(&db, &id, DEVICE, 2);
+        preserve_authenticated_event(
+            &mut db,
+            ACCOUNT,
+            "project",
+            &event(&id, DEVICE, "Local name"),
+            NOW,
+        )
+        .unwrap();
+        db.execute("UPDATE cloud_sync_state SET pull_cursor=2", [])
+            .unwrap();
+        db.execute("DELETE FROM cloud_sync_project_bootstraps", [])
+            .unwrap();
+        let mut command = recovery_command(DEVICE);
+        command
+            .recover_existing
+            .as_mut()
+            .unwrap()
+            .initial_event_count = 1;
+        command
+            .recover_existing
+            .as_mut()
+            .unwrap()
+            .initial_max_server_sequence = 2;
+        assert!(matches!(
+            note_sync::import_remote_cloud_project(&mut db, &command),
+            Err(note_sync::NoteSyncError::UnprovenLocalBinding)
+        ));
+        command
+            .recover_existing
+            .as_mut()
+            .unwrap()
+            .initial_max_server_sequence = 1;
+        let record = note_sync::import_remote_cloud_project(&mut db, &command).unwrap();
+        assert_eq!(
+            (record.mode.as_str(), record.phase.as_str()),
+            ("upload_existing", "completing")
+        );
+        assert_eq!(record.initial_event_count, 1);
+        assert_eq!(record.initial_local_ordinal_hi, 3);
+        assert_eq!(record.initial_max_server_sequence, Some(1));
+        assert_eq!(
+            note_sync::import_remote_cloud_project(&mut db, &command).unwrap(),
+            record
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn bootstrap_recovery_rejects_unproven_or_mismatched_history_without_creating_a_shell() {
+        let (mut db, path) = database();
+        let peer = "123e4567-e89b-42d3-a456-426614174004";
+        let head = new_event_id().unwrap();
+        inbound(&db, &head, peer, 1);
+        preserve_authenticated_event(
+            &mut db,
+            ACCOUNT,
+            "project",
+            &event(&head, peer, "Local name"),
+            NOW,
+        )
+        .unwrap();
+        db.execute("UPDATE cloud_sync_state SET pull_cursor=1", [])
+            .unwrap();
+        db.execute("DELETE FROM cloud_sync_project_bootstraps", [])
+            .unwrap();
+        db.execute("INSERT INTO cloud_sync_state(account_id,device_id,pull_cursor,ack_cursor,created_at,updated_at)
+                    VALUES('foreign',?1,1,0,?2,?2)", params![DEVICE, NOW]).unwrap();
+        let command = recovery_command(peer);
+        for invalid in [
+            note_sync::ImportRemoteCloudProjectCommand {
+                project_id: "missing".into(),
+                ..command.clone()
+            },
+            note_sync::ImportRemoteCloudProjectCommand {
+                display_name: "Another local name".into(),
+                ..command.clone()
+            },
+            note_sync::ImportRemoteCloudProjectCommand {
+                account_id: "foreign".into(),
+                ..command.clone()
+            },
+            note_sync::ImportRemoteCloudProjectCommand {
+                bootstrap_id: new_event_id().unwrap(),
+                ..command.clone()
+            },
+            note_sync::ImportRemoteCloudProjectCommand {
+                remote_high_water: 0,
+                ..command.clone()
+            },
+            recovery_command(DEVICE),
+        ] {
+            let error = note_sync::import_remote_cloud_project(&mut db, &invalid).unwrap_err();
+            assert_eq!(error.to_string(), "local_binding_unproven");
+        }
+        let mut foreign_device = command.clone();
+        foreign_device.device_id = peer.into();
+        assert!(note_sync::import_remote_cloud_project(&mut db, &foreign_device).is_err());
+        db.execute(
+            "UPDATE cloud_sync_metadata_apply_ledger SET canonical_payload=?1",
+            [event(&head, peer, "Different payload")],
+        )
+        .unwrap();
+        assert!(matches!(
+            note_sync::import_remote_cloud_project(&mut db, &command),
+            Err(note_sync::NoteSyncError::UnprovenLocalBinding)
+        ));
+        assert!(note_sync::list_cloud_project_bootstraps(&mut db, ACCOUNT)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM projects", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn project_metadata_lost_upload_response_self_echo_is_durable_and_ack_safe() {
         let (mut db, path) = database();

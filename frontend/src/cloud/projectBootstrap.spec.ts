@@ -8,7 +8,7 @@ import type {
   CloudProjectBootstrapRepository,
 } from '@/infrastructure/sqlite/cloudProjectBootstrapRepository'
 import { MetadataImportContinuationError } from './projectMetadataMigrationRuntime'
-import { CloudProjectBootstrapBlockedError, CloudProjectBootstrapCoordinator } from './projectBootstrap'
+import { automaticBindingWork, CloudProjectBootstrapBlockedError, CloudProjectBootstrapCoordinator } from './projectBootstrap'
 import { NoteSyncTransportRouter } from './noteSyncTransportRouter'
 
 const USER = '123e4567-e89b-42d3-a456-426614174099'
@@ -90,7 +90,7 @@ function repository(initial: CloudProjectBootstrapRecord[] = []) {
 
 function workers() {
   return {
-    registerDevice: vi.fn().mockResolvedValue(undefined),
+    assertUnlocked: vi.fn(), registerDevice: vi.fn().mockResolvedValue(undefined),
     sealOnce: vi.fn().mockResolvedValue(undefined), uploadOnce: vi.fn().mockResolvedValue(undefined),
     runOnce: vi.fn().mockResolvedValue(EMPTY_CYCLE),
   }
@@ -106,7 +106,7 @@ function routedWorkers(session: NormalUserAuthRuntime) {
     writer_transport_version: mode, cutover_epoch: mode === 1 ? 0 : 1 })) }
   const router = new NoteSyncTransportRouter(session, v1, v2, v1Upload, v2Upload, capabilities)
   return {
-    registerDevice: vi.fn().mockResolvedValue(undefined),
+    assertUnlocked: vi.fn(), registerDevice: vi.fn().mockResolvedValue(undefined),
     sealOnce: vi.fn().mockResolvedValue(undefined),
     uploadOnce: (accountId: string) => router.uploadOnce(accountId),
     runOnce: (accountId: string, deviceId: string) => router.runOnce(accountId, deviceId),
@@ -138,6 +138,69 @@ describe('safe cloud project bootstrap coordinator', () => {
       error_class: 'CloudProjectBootstrapBlockedError', error_code: 'missing_local_binding',
     })
     expect(work.runOnce).not.toHaveBeenCalled()
+  })
+
+  it('requires a current active descriptor and native history proof for existing local data', async () => {
+    const session = auth(); await session.login('user', 'password')
+    const list = vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [descriptor()], current_cursor: 4 })
+    const { repo } = repository()
+    vi.mocked(repo.importRemote).mockRejectedValue('local_binding_unproven')
+    const work = workers()
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repo, work)
+    const recover = () => coordinator.importRemoteProject(IDENTITY, PROJECT, 'Local', undefined, 'recover_existing')
+    list.mockResolvedValueOnce({ projects: [{ ...descriptor(), initial_event_count: null }], current_cursor: 4 })
+    await expect(recover()).rejects.toMatchObject({ code: 'local_binding_unproven' })
+    expect(repo.importRemote).not.toHaveBeenCalled()
+    await expect(recover()).rejects.toBe('local_binding_unproven')
+    expect(repo.importRemote).toHaveBeenCalledExactlyOnceWith(PROJECT, 'Local', IDENTITY.localAccountId, DEVICE,
+      TOKEN, 4, undefined, { origin_device_id: DEVICE, initial_event_count: 2, initial_max_server_sequence: 2 })
+    expect(repo.prepare).not.toHaveBeenCalled()
+    expect(work.runOnce).not.toHaveBeenCalled()
+  })
+
+  it('finishes a lost registration response only for the matching accepted cohort, without another upload', async () => {
+    const session = auth(); await session.login('user', 'password')
+    const list = vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [descriptor()], current_cursor: 4 })
+    const pending = { ...record('completing'), initial_max_server_sequence: 2 }
+    const { repo } = repository([pending])
+    vi.mocked(repo.importRemote).mockResolvedValue(pending)
+    const work = workers()
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repo, work)
+    expect(automaticBindingWork(await coordinator.reconcile(IDENTITY))).toEqual([PROJECT])
+    const recover = () => coordinator.importRemoteProject(IDENTITY, PROJECT, 'Local', undefined, 'recover_existing')
+    list.mockResolvedValueOnce({ projects: [{ ...descriptor(), initial_event_count: 1 }], current_cursor: 4 })
+    await expect(recover()).rejects.toMatchObject({ code: 'local_binding_unproven' })
+    expect(repo.confirmRegistration).not.toHaveBeenCalled()
+    expect(work.runOnce).not.toHaveBeenCalled()
+    await expect(recover()).resolves.toMatchObject({ registry: { readyForNormalCycle: true } })
+    expect(repo.confirmRegistration).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ bootstrap_id: TOKEN }), 'active', 4)
+    expect(repo.markReady).toHaveBeenCalledAfter(work.runOnce)
+    expect(work.uploadOnce).not.toHaveBeenCalled()
+  })
+
+  it('checks for a lock after fetching the descriptor and before touching local data', async () => {
+    const session = auth(); await session.login('user', 'password')
+    vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [descriptor()], current_cursor: 4 })
+    const { repo } = repository()
+    const work = { ...workers(), assertUnlocked() { throw new StaleAuthContextError() } }
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repo, work)
+    await expect(coordinator.importRemoteProject(IDENTITY, PROJECT, 'Local', undefined, 'recover_existing'))
+      .rejects.toBeInstanceOf(StaleAuthContextError)
+    expect(repo.importRemote).not.toHaveBeenCalled()
+    expect(work.runOnce).not.toHaveBeenCalled()
+  })
+
+  it('never restores over foreign lineage, legacy registrations or a pause', async () => {
+    const session = auth(); await session.login('user', 'password')
+    const list = vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [descriptor()], current_cursor: 4 })
+    for (const local of [{ ...record('ready'), bootstrap_id: 'other' }, { ...record('ready'), device_id: 'foreign' },
+      { ...record('paused'), remote_state: 'active' as const }, record('blocked')]) {
+      const coordinator = new CloudProjectBootstrapCoordinator(session, repository([local]).repo, workers())
+      expect(automaticBindingWork(await coordinator.reconcile(IDENTITY))).toBeNull()
+    }
+    list.mockResolvedValue({ projects: [descriptor('legacy')], current_cursor: 4 })
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repository().repo, workers())
+    expect(automaticBindingWork(await coordinator.reconcile(IDENTITY))).toBeNull()
   })
 
   it('finishes every confirmed import after the shared pull, leaving paused projects and ACK gaps alone', async () => {

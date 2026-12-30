@@ -190,6 +190,7 @@ describe('headless normal-user Notes sync runtime', () => {
   it('keeps project preflight, bootstrap, import and pause behind current auth and key authority', async () => {
     const h = harness(); await h.runtime.login('user', 'account-password')
     await expect(h.runtime.preflightLocalProject('project')).rejects.toBeInstanceOf(KeyNotProvisionedError)
+    await expect(h.runtime.recoverExistingProject('project', 'Local')).rejects.toBeInstanceOf(KeyNotProvisionedError)
     await h.runtime.unlock('passphrase')
     const report = vi.fn()
     h.bootstrap.bootstrapLocalProject.mockResolvedValue({ project: {}, registry: READY_REGISTRY, hasRemainingWork: true })
@@ -198,6 +199,8 @@ describe('headless normal-user Notes sync runtime', () => {
     await h.runtime.preflightLocalProject('project')
     await h.runtime.bootstrapLocalProject('project', report)
     const preview = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'importSnapshot').mockResolvedValue(null)
+    await h.runtime.recoverExistingProject('project', 'Local')
+    expect(preview).not.toHaveBeenCalled()
     await h.runtime.importRemoteProject('remote', 'Импорт', report)
     preview.mockRestore()
     await h.runtime.setProjectPaused('project', true)
@@ -205,8 +208,28 @@ describe('headless normal-user Notes sync runtime', () => {
     const identity = { localAccountId: IDENTITY.local_account_id, deviceId: IDENTITY.device_id }
     expect(h.bootstrap.preflightLocalProject).toHaveBeenCalledWith('project')
     expect(h.bootstrap.bootstrapLocalProject).toHaveBeenCalledWith(identity, 'project', report)
+    expect(h.bootstrap.importRemoteProject).toHaveBeenCalledWith(identity, 'project', 'Local', undefined, 'recover_existing')
     expect(h.bootstrap.importRemoteProject).toHaveBeenCalledWith(identity, 'remote', 'Импорт', report, null)
     expect(h.bootstrap.setPaused).toHaveBeenCalledWith(identity, 'project', true)
+  })
+
+  it('waits for the authenticated project name before automatic import, including after a partial registration', async () => {
+    const h = harness(); await h.runtime.login('user', 'account-password'); await h.runtime.unlock('passphrase')
+    const snapshot = { bootstrapId: 'token', cursor: 15, metadata: { name: 'Verified' } as never, head: 'head', tips: ['head'] }
+    const preview = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'importSnapshot')
+      .mockResolvedValueOnce(null).mockResolvedValueOnce({ ...snapshot, metadata: null, head: null }).mockResolvedValueOnce(snapshot)
+    const authority = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'authority').mockResolvedValue({ state: 'active' } as never)
+    try {
+      await expect(h.runtime.importRemoteProject('remote')).rejects.toThrow('metadata_import_continuation_required')
+      await expect(h.runtime.importRemoteProject('remote')).rejects.toThrow('metadata_import_continuation_required')
+      expect(h.bootstrap.importRemoteProject).not.toHaveBeenCalled()
+      await h.runtime.importRemoteProject('remote')
+      expect(h.bootstrap.importRemoteProject).toHaveBeenCalledExactlyOnceWith(
+        { localAccountId: IDENTITY.local_account_id, deviceId: IDENTITY.device_id }, 'remote', 'Verified', undefined, snapshot)
+    } finally {
+      preview.mockRestore()
+      authority.mockRestore()
+    }
   })
 
   it('does not run when passphrase unlock fails or the wrapped key is unprovisioned', async () => {

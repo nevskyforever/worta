@@ -12,7 +12,7 @@ const props = defineProps<{
   error?: string | null
   capacity: { used: number; limit: number } | null
 }>()
-defineEmits<{ open: []; close: []; import: [id: string] }>()
+const emit = defineEmits<{ open: []; close: []; import: [id: string] }>()
 const t = useLocaleStore().translate
 const dialog = ref<HTMLDialogElement>()
 const slotsLeft = computed(() => props.capacity
@@ -23,15 +23,15 @@ const slotsLeft = computed(() => props.capacity
 const opened = ref(false)
 async function show() {
   if (opened.value) return
+  emit('open')
   opened.value = true
   await nextTick()
   dialog.value?.showModal()
 }
-defineExpose({ show })
 </script>
 
 <template>
-  <button type="button" class="nf-button nf-button--secondary project-picker" data-testid="choose-sync-projects" @click="$emit('open'); show()">
+  <button type="button" class="nf-button nf-button--secondary project-picker" data-testid="choose-sync-projects" @click="show">
     <IonIcon :icon="cloudOutline" aria-hidden="true" />{{ t('Выбрать проекты для синхронизации') }}
   </button>
   <Teleport to="body">

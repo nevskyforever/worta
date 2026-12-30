@@ -328,6 +328,9 @@ fn bootstrap_import(request: &Value) -> Value {
                 bootstrap_id: required_string(request, "bootstrap_id").to_string(),
                 remote_high_water: required_i64(request, "remote_high_water"),
                 authenticated_metadata: request.get("authenticated_metadata").cloned(),
+                recover_existing: request.get("recover_existing").map(|value| {
+                    serde_json::from_value(value.clone()).expect("bootstrap recovery descriptor")
+                }),
             },
         )
         .expect("import active remote project"),

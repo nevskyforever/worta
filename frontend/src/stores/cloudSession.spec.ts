@@ -118,7 +118,7 @@ function runtime(record: CurrentUserCryptoRecord = PROVISIONED): CloudSessionRun
     reconcileProjects: vi.fn().mockResolvedValue(READY_REGISTRY),
     preflightLocalProject: vi.fn().mockResolvedValue([]),
     bootstrapLocalProject: vi.fn(),
-    importRemoteProject: vi.fn(),
+    importRemoteProject: vi.fn(), recoverExistingProject: vi.fn(),
     setProjectPaused: vi.fn().mockResolvedValue(READY_REGISTRY),
     projectStructuralAuthority: vi.fn(), beginStageMigration: vi.fn(), decideStructure: vi.fn(),
     metadataTransportMode: vi.fn().mockResolvedValue(3),
@@ -1642,60 +1642,107 @@ describe('desktop cloud session owner', () => {
     expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
   })
 
-  it('picks up a second-device project during sync, waits for consent and resumes after the verified import', async () => {
+  it.each(['manual', 'write'])('repairs a new second-device binding during %s sync and retries the interrupted exchange', async trigger => {
     const { instance, store, connected } = await noteSetup()
     const id = 'private-remote-project'
     const remote = { project_id: id, bootstrap_id: 'private-token', origin_device_id: 'other', state: 'active' as const,
       initial_event_count: 0, initial_max_server_sequence: 0 }
     const missing = registry({ ...connected, remote: [remote], readyForCycle: false, readyForNormalCycle: false,
       reasons: [`missing_local_binding:${id}`] })
-    vi.mocked(instance.retry).mockRejectedValueOnce(new CloudProjectBootstrapBlockedError('missing_local_binding', missing))
-    vi.mocked(instance.reconcileProjects).mockResolvedValue(missing)
-    await store.syncAll()
-    expect(store.canRunCycle).toBe(false)
-    expect(store.projects).toContainEqual(expect.objectContaining({ projectId: id, status: 'import_available' }))
-    expect(store.incompleteSync).toBe(true)
-    expect(store.projectBindingWarning).toContain('подтвердите импорт')
-    expect(store.projectBindingWarning).not.toContain(id)
-    expect(JSON.stringify(store.$state)).not.toContain('private-token')
-    for (const listener of bridge.listeners) listener({ payload: PROJECT })
-    await store.syncAll()
-    expect(instance.retry).toHaveBeenCalledOnce()
-    expect(instance.importRemoteProject).not.toHaveBeenCalled()
-    expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
     const imported = { ...bootstrapRecord('ready', 'import_remote'), project_id: id, bootstrap_id: remote.bootstrap_id }
     const ready = registry({ remote: [remote], local: [...connected.local, imported] })
+    vi.mocked(instance.retry).mockRejectedValueOnce(new CloudProjectBootstrapBlockedError('missing_local_binding', missing))
     vi.mocked(instance.reconcileProjects).mockResolvedValue(ready)
-    vi.mocked(instance.importRemoteProject).mockResolvedValue(progress(ready, imported))
-    configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Project' }, { id, name: 'New' }])
-    await store.importProject(id, '')
-    expect(instance.importRemoteProject).toHaveBeenCalledOnce()
-    expect(instance.declareMetadataReaderReady).toHaveBeenCalledOnce()
+    vi.mocked(instance.importRemoteProject).mockImplementation(async () => {
+      expect(store.canRunCycle).toBe(false)
+      configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Project' }, { id, name: 'New' }])
+      return progress(ready, imported)
+    })
+    if (trigger === 'manual') await Promise.all([store.syncAll(), store.syncAll()])
+    else {
+      for (const listener of bridge.listeners) listener({ payload: PROJECT })
+      await vi.waitFor(() => expect(instance.retry).toHaveBeenCalledTimes(2))
+    }
+    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith(id)
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
+    expect(instance.recoverExistingProject).not.toHaveBeenCalled()
+    expect(JSON.stringify(store.$state)).not.toContain('private-token')
     expect(store.projectBindingWarning).toBeNull()
     expect(store.incompleteSync).toBe(false)
     expect(store.status).toBe('completed')
     await store.dispose()
   })
 
-  it('rechecks an initializing registration without a cursor change or an early pull', async () => {
+  it('waits for registration, resumes bounded history and retries after reconnect without manual input', async () => {
+    vi.useFakeTimers()
     const instance = runtime()
+    activeOwners(instance)
     const remote = { project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'initializing' as const,
       initial_event_count: null, initial_max_server_sequence: null }
     const missing = registry({ remote: [remote], readyForCycle: false, readyForNormalCycle: false,
       reasons: [`missing_local_binding:${PROJECT}`] })
+    const active = { ...missing, remote: [{ ...remote, state: 'active' as const, initial_event_count: 0, initial_max_server_sequence: 0 }] }
+    const ready = registry({ remote: active.remote, local: [bootstrapRecord('ready', 'import_remote')] })
     vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: missing })
-    vi.mocked(instance.reconcileProjects).mockResolvedValue({ ...missing, remote: [{ ...remote, state: 'active' }] })
+    vi.mocked(instance.reconcileProjects).mockResolvedValueOnce(missing).mockResolvedValue(active)
+    vi.mocked(instance.importRemoteProject).mockRejectedValueOnce(new MetadataImportContinuationError(16))
+      .mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
+      .mockImplementationOnce(async () => {
+        configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Book' }])
+        vi.mocked(instance.reconcileProjects).mockResolvedValue(ready)
+        return progress(ready, ready.local[0]!)
+      })
     configureCloudSessionRuntimeFactoryForTests(() => instance)
     const store = useCloudSessionStore(); store.initialize()
     await store.login('user', 'password')
     await store.unlock('key')
+    await vi.advanceTimersByTimeAsync(30_000)
     expect(store.projectBindingWarning).toContain('на другом устройстве')
     expect(store.projects[0]?.connectionAvailable).toBe(false)
-    await store.syncAll()
-    expect(store.projectBindingWarning).toContain('подтвердите импорт')
-    expect(instance.retry).not.toHaveBeenCalled()
     expect(instance.importRemoteProject).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(store.projectBindingWarning).toContain('автоматически')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(instance.retry).not.toHaveBeenCalled()
     expect(store.lastCycleAt).toBeNull()
+    expect(store.projectBindingWarning).toContain('автоматически')
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.importRemoteProject).toHaveBeenCalledTimes(3)
+    expect(instance.retry).toHaveBeenCalledOnce()
+    expect(store.status).toBe('completed')
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.retry).toHaveBeenCalledOnce()
+    await store.dispose()
+  })
+
+  it('schedules missing projects discovered after the pull and stops on lock even after a partial import', async () => {
+    const { instance, store, connected } = await noteSetup()
+    vi.useFakeTimers()
+    const remote = ['first', 'second'].map(id => ({
+      project_id: id, bootstrap_id: id, origin_device_id: DEVICE, state: 'active' as const,
+      initial_event_count: 0, initial_max_server_sequence: 0,
+    }))
+    const missing = registry({ ...connected, remote, readyForCycle: false, readyForNormalCycle: false,
+      reasons: remote.map(item => `missing_local_binding:${item.project_id}`) })
+    const imported = { ...bootstrapRecord('captured', 'import_remote'), bootstrap_id: 'second', project_id: 'second' }
+    const partial = { ...missing, local: [...connected.local, imported], reasons: ['missing_local_binding:first'] }
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(missing)
+    vi.mocked(instance.importRemoteProject).mockRejectedValueOnce(new MetadataImportContinuationError(16))
+      .mockResolvedValueOnce({ project: imported, registry: partial, hasRemainingWork: true })
+    await store.syncAll()
+    expect(instance.importRemoteProject).not.toHaveBeenCalled()
+    expect(store.projectBindingWarning).toContain('автоматически')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(vi.mocked(instance.importRemoteProject).mock.calls).toEqual([['first'], ['second']])
+    expect(store.canRunCycle).toBe(false)
+    expect(instance.retry).toHaveBeenCalledOnce()
+    await store.lock()
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.importRemoteProject).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('key_locked')
     await store.dispose()
   })
 
@@ -1717,7 +1764,7 @@ describe('desktop cloud session owner', () => {
       await store.syncAll()
       expect(store.status).toBe('blocked')
       expect(store.canRunCycle).toBe(false)
-      expect(store.projectBindingWarning).toContain('связь с облачной версией не подтверждена')
+      expect(store.projectBindingWarning).toContain('на другом устройстве')
       expect(instance.importRemoteProject).not.toHaveBeenCalled()
       expect(instance.declareMetadataReaderReady).not.toHaveBeenCalled()
       expect(record).toHaveBeenCalledWith('sync', 'sync_phase', 'blocker', expect.any(String),
@@ -1755,79 +1802,93 @@ describe('desktop cloud session owner', () => {
     activeOwners(instance)
     const project = bootstrapRecord(mode === 'import_remote' ? 'captured' : 'completing', mode)
     const ready = bootstrapRecord('ready', mode)
-    const initial = registry({ readyForNormalCycle: false, local: [project] })
-    const connected = registry({ local: [ready] })
+    const remote = [{ project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active' as const,
+      initial_event_count: 1, initial_max_server_sequence: 1 }]
+    const initial = registry({ readyForNormalCycle: false, local: [project], remote })
+    const connected = registry({ local: [ready], remote })
     vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: initial })
-    vi.mocked(instance.reconcileProjects).mockResolvedValue(connected)
+    vi.mocked(instance.reconcileProjects).mockResolvedValueOnce(initial).mockResolvedValue(connected)
+    vi.mocked(instance.recoverExistingProject).mockResolvedValue(progress(connected, ready))
     configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Local' }])
     configureCloudSessionRuntimeFactoryForTests(() => instance)
     const store = useCloudSessionStore(); store.initialize()
     await store.login('user', 'password')
     await store.unlock('key')
-    expect(store.projectBindingWarning).toContain('Безопасно продолжить')
-    expect(instance.retry).not.toHaveBeenCalled()
-    if (mode === 'import_remote') {
-      vi.mocked(instance.importRemoteProject).mockRejectedValueOnce(new MetadataImportContinuationError(16))
-        .mockResolvedValueOnce(progress(connected, ready))
-      await expect(store.resumeProject(PROJECT)).rejects.toBeInstanceOf(MetadataImportContinuationError)
-      expect(store.projects[0]).toMatchObject({ origin: 'local', status: 'remaining_work', connectionAvailable: false })
-      expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
-    } else {
-      vi.mocked(instance.bootstrapLocalProject).mockResolvedValueOnce(progress(connected, ready))
-    }
-    await store.resumeProject(PROJECT)
+    await vi.waitFor(() => expect(store.syncingAll).toBe(false))
+    expect(instance.recoverExistingProject).toHaveBeenCalledExactlyOnceWith(PROJECT, 'Local')
+    expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
+    expect(instance.importRemoteProject).not.toHaveBeenCalled()
     expect(instance.declareMetadataReaderReady).toHaveBeenCalledOnce()
     expect(store.status).toBe('completed')
     expect(store.projects[0]?.status).toBe('initial_sync_completed')
     await store.dispose()
   })
 
-  it('offers explicit second-device import but blocks an unproven same-ID local collision', async () => {
-    const remoteRegistry = registry({
-      readyForCycle: false, readyForNormalCycle: false,
-      reasons: [`missing_local_binding:${PROJECT}`],
-      remote: [{ project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active', initial_event_count: 1, initial_max_server_sequence: 1 }],
-    })
-    const importedRegistry = registry({ remote: remoteRegistry.remote, local: [bootstrapRecord('ready', 'import_remote')] })
+  it('automatically restores proven local and missing remote copies on unlock, then exchanges all projects', async () => {
     const instance = runtime()
-    ;(instance.unlock as ReturnType<typeof vi.fn>).mockResolvedValue({ identity: {}, registry: remoteRegistry })
-    ;(instance.importRemoteProject as ReturnType<typeof vi.fn>).mockResolvedValue(progress(importedRegistry, bootstrapRecord('ready', 'import_remote')))
-    let localProjects: Array<{ id: string, name: string }> = []
+    activeOwners(instance)
+    const remote = { project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active' as const,
+      initial_event_count: 1, initial_max_server_sequence: 1 }
+    const other = { ...remote, project_id: 'new', bootstrap_id: 'new-token' }
+    const missing = registry({ readyForCycle: false, readyForNormalCycle: false,
+      reasons: [`missing_local_binding:${PROJECT}`, 'missing_local_binding:new'], remote: [remote, other] })
+    const captured = bootstrapRecord('completing')
+    const partial = { ...missing, reasons: ['missing_local_binding:new'], local: [captured] }
+    const imported = { ...bootstrapRecord('ready', 'import_remote'), project_id: 'new', bootstrap_id: other.bootstrap_id }
+    const ready = registry({ remote: missing.remote, local: [bootstrapRecord(), imported] })
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: missing })
+    vi.mocked(instance.reconcileProjects).mockResolvedValueOnce(missing).mockResolvedValue(ready)
+    vi.mocked(instance.recoverExistingProject).mockResolvedValue({ project: captured, registry: partial, hasRemainingWork: true })
+    const local = [{ id: PROJECT, name: 'Unsent rename' }, { id: 'offline', name: 'Private' }]
+    vi.mocked(instance.importRemoteProject).mockImplementation(async () => {
+      expect(instance.retry).not.toHaveBeenCalled()
+      local.push({ id: 'new', name: 'Authenticated' })
+      return progress(ready, imported)
+    })
     configureCloudSessionRuntimeFactoryForTests(() => instance)
-    configureCloudSessionProjectLoaderForTests(async () => localProjects)
+    configureCloudSessionProjectLoaderForTests(async () => local)
     const store = useCloudSessionStore(); store.initialize()
-    await store.login('normal-user', 'account-password')
-    await store.unlock('e2ee-password')
-    expect(store.projects[0]).toMatchObject({ origin: 'remote', status: 'import_available' })
-    expect(store.projectBindingWarning).toContain('подтвердите импорт')
-
-    localProjects = [{ id: PROJECT, name: 'Импортированный роман' }]
+    await store.login('user', 'password')
     const changes: string[] = []
     const onChange = (event: Event) => changes.push((event as CustomEvent<string>).detail)
     window.addEventListener('nfprogress:data-changed', onChange)
-    activeOwners(instance)
-    vi.mocked(instance.reconcileProjects).mockResolvedValue(importedRegistry)
-    await store.importProject(PROJECT, 'Импортированный роман')
+    await store.unlock('key')
+    await vi.waitFor(() => expect(store.syncingAll).toBe(false))
     window.removeEventListener('nfprogress:data-changed', onChange)
     expect(changes).toContain('projects')
-    expect(instance.importRemoteProject).toHaveBeenCalledWith(PROJECT, 'Импортированный роман', expect.any(Function))
-    expect(store.projects[0]).toMatchObject({ status: 'initial_sync_completed', mode: 'import_remote' })
+    expect(instance.recoverExistingProject).toHaveBeenCalledExactlyOnceWith(PROJECT, 'Unsent rename')
+    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith('new')
+    expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
+    expect(store.projects).toContainEqual(expect.objectContaining({ projectId: 'offline', status: 'local_only' }))
+    expect(store.projects).toContainEqual(expect.objectContaining({ projectId: 'new', status: 'initial_sync_completed' }))
+    expect(instance.retry).toHaveBeenCalledOnce()
+    expect(store.status).toBe('completed')
+    await store.dispose()
+  })
 
-    const collisionInstance = runtime()
-    ;(collisionInstance.unlock as ReturnType<typeof vi.fn>).mockResolvedValue({ identity: {}, registry: remoteRegistry })
-    configureCloudSessionRuntimeFactoryForTests(() => collisionInstance)
+  it('keeps an unproven same-ID copy blocked without retries, overwrite or a fallback import', async () => {
+    vi.useFakeTimers()
+    const missing = registry({
+      readyForCycle: false, readyForNormalCycle: false, reasons: [`missing_local_binding:${PROJECT}`],
+      remote: [{ project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active', initial_event_count: 1, initial_max_server_sequence: 1 }],
+    })
+    const instance = runtime()
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: missing })
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(missing)
+    vi.mocked(instance.recoverExistingProject).mockRejectedValue('local_binding_unproven')
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
     configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Другой локальный проект' }])
-    setActivePinia(createPinia())
-    const collision = useCloudSessionStore(); collision.initialize()
-    await collision.login('normal-user', 'account-password')
-    await collision.unlock('e2ee-password')
-    expect(collision.projects[0]).toMatchObject({ status: 'blocked', connectionAvailable: false })
-    expect(collision.projects[0]!.reason).toContain('связь с облачной версией')
-    expect(collision.projectBindingWarning).toBe(collision.projects[0]!.reason)
-    expect(collisionInstance.importRemoteProject).not.toHaveBeenCalled()
-    vi.mocked(collisionInstance.reconcileProjects).mockResolvedValueOnce(importedRegistry)
-    await collision.refreshProjects()
-    expect(collision.projectBindingWarning).toBeNull()
+    const store = useCloudSessionStore(); store.initialize()
+    await store.login('user', 'password')
+    await store.unlock('key')
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.recoverExistingProject).toHaveBeenCalledOnce()
+    expect(store.projects[0]).toMatchObject({ status: 'blocked', connectionAvailable: false })
+    expect(store.projectBindingWarning).toContain('связь с облачной версией')
+    expect(instance.importRemoteProject).not.toHaveBeenCalled()
+    expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
+    expect(instance.retry).not.toHaveBeenCalled()
+    await store.dispose()
   })
 
   it('lets authenticated metadata import proceed without an invented local name', async () => {

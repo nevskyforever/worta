@@ -60,7 +60,6 @@ const encryptionPasswordConfirmation = ref('')
 const unlockPassword = ref('')
 const recoveryKey = ref<Uint8Array | null>(null)
 const localError = ref<string | null>(null)
-const projectList = ref<{ show(): Promise<void> }>()
 const pendingImportProjectId = ref<string | null>(null)
 const importProjectName = ref('')
 
@@ -189,17 +188,11 @@ async function logout(): Promise<void> {
 }
 
 async function retry(): Promise<void> {
-  const account = cloud.username
   try {
     await cloud.syncAll()
   } catch {
     // The store reports only a redacted retryable state.
-    return
   }
-  // Only a manual request opens the picker. Sync just checked its contents.
-  if (account === cloud.username && cloud.projectBindingWarning && cloud.projects.some(
-    project => project.status === 'import_available' || canResumeProjectConnection(project),
-  )) await projectList.value?.show()
 }
 
 function requestImport(projectId: string): void {
@@ -361,7 +354,7 @@ onBeforeUnmount(() => {
         </button>
       </CloudAccountActions>
 
-      <CloudProjectList v-if="cloud.projectBootstrapEnabled" ref="projectList" :projects="cloud.projects" :capacity="cloud.projectCapacity"
+      <CloudProjectList v-if="cloud.projectBootstrapEnabled" :projects="cloud.projects" :capacity="cloud.projectCapacity"
         :loading="!!cloud.registryRequests"
         :error="running ? null : localError || (!pendingSync && cloud.errorMessage ? t(cloud.errorMessage) : null)"
         @open="!projectBusy && refreshProjects()" @import="requestImport" @close="clearProjectConfirmations"

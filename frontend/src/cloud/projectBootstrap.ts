@@ -24,6 +24,26 @@ export interface CloudRegistryReconciliation {
   readonly currentCursor: number
 }
 
+/** Null means no automatic work. An empty list waits for another device to finish registration. */
+export function automaticBindingWork(registry: CloudRegistryReconciliation): string[] | null {
+  if (registry.readyForNormalCycle || registry.reasons.some(reason =>
+    !reason.startsWith('missing_local_binding:') && !reason.startsWith('paused:'))) return null
+  const missing = registry.remote.filter(remote => remote.bootstrap_id && remote.origin_device_id
+    && registry.reasons.includes(`missing_local_binding:${remote.project_id}`)
+    && !registry.local.some(local => local.project_id === remote.project_id))
+  if (missing.length) return missing.filter(remote => remote.state === 'active').map(remote => remote.project_id)
+
+  // A previous attempt may have committed the binding before the shared
+  // account pull reached its ACK. One continuation covers all such records.
+  if (!registry.readyForCycle) return null
+  const pending = registry.local.find(local =>
+    ((local.mode === 'import_remote' && local.phase === 'captured' && local.remote_state === 'active')
+      || (local.mode === 'upload_existing' && local.phase === 'completing'))
+    && registry.remote.some(remote => remote.project_id === local.project_id && remote.state === 'active'
+      && remote.bootstrap_id === local.bootstrap_id && remote.origin_device_id))
+  return pending ? [pending.project_id] : null
+}
+
 export interface CloudProjectBootstrapProgress {
   readonly project: CloudProjectBootstrapRecord
   readonly registry: CloudRegistryReconciliation
@@ -48,6 +68,7 @@ interface BootstrapIdentity {
 }
 
 interface BootstrapWorkers {
+  assertUnlocked(context: AuthContextSnapshot, identity: BootstrapIdentity): void
   registerDevice(localAccountId: string, deviceId: string): Promise<unknown>
   sealOnce(): Promise<unknown>
   uploadOnce(localAccountId: string): Promise<unknown>
@@ -142,11 +163,11 @@ export class CloudProjectBootstrapCoordinator {
     projectId: string,
     displayName: string,
     report?: CloudProjectBootstrapReporter,
-    metadataImport?: MetadataImportSnapshot | null,
+    source?: MetadataImportSnapshot | 'recover_existing' | null,
   ): Promise<CloudProjectBootstrapProgress> {
     return this.runSingleFlight(
-      `import:${identity.localAccountId}:${identity.deviceId}:${projectId}`,
-      () => this.importRemoteProjectOnce(identity, projectId, displayName, report, metadataImport),
+      `${source === 'recover_existing' ? 'recover' : 'import'}:${identity.localAccountId}:${identity.deviceId}:${projectId}`,
+      () => this.importRemoteProjectOnce(identity, projectId, displayName, report, source),
     )
   }
 
@@ -231,7 +252,7 @@ export class CloudProjectBootstrapCoordinator {
     projectId: string,
     displayName: string,
     report?: CloudProjectBootstrapReporter,
-    metadataImport?: MetadataImportSnapshot | null,
+    source?: MetadataImportSnapshot | 'recover_existing' | null,
   ): Promise<CloudProjectBootstrapProgress> {
     const context = this.auth.requireContext()
     const remote = await this.auth.authorized(token => cloudProjectsApi.listBootstraps(token))
@@ -240,12 +261,36 @@ export class CloudProjectBootstrapCoordinator {
     if (!descriptor || descriptor.state !== 'active' || !descriptor.bootstrap_id || !descriptor.origin_device_id) {
       throw new CloudProjectBootstrapBlockedError('remote_project_not_active')
     }
+    const metadataImport = source === 'recover_existing' ? null : source
     if (metadataImport?.cursor !== undefined && remote.value.current_cursor > metadataImport.cursor) throw new MetadataImportContinuationError(metadataImport.cursor)
     if (metadataImport && metadataImport.bootstrapId !== descriptor.bootstrap_id) throw new CloudProjectBootstrapBlockedError('metadata_import_lineage')
-    const project = await this.repository.importRemote(
+    // Existing local data must never fall back to creating an imported shell.
+    // Only the native transaction can verify its previously applied history.
+    let recovery
+    if (source === 'recover_existing') {
+      const { initial_event_count: count, initial_max_server_sequence: sequence } = descriptor
+      if (count === null || sequence === null || !Number.isSafeInteger(count)
+        || !Number.isSafeInteger(sequence) || count < 0 || sequence < count || sequence > remote.value.current_cursor) {
+        throw new CloudProjectBootstrapBlockedError('local_binding_unproven')
+      }
+      recovery = { origin_device_id: descriptor.origin_device_id, initial_event_count: count, initial_max_server_sequence: sequence }
+    }
+    this.workers.assertUnlocked(context, identity)
+    let project = await this.repository.importRemote(
       projectId, displayName, identity.localAccountId, identity.deviceId,
-      descriptor.bootstrap_id, remote.value.current_cursor, metadataImport?.metadata ?? undefined,
+      descriptor.bootstrap_id, remote.value.current_cursor, metadataImport?.metadata ?? undefined, recovery,
     )
+    // A lost completion response can leave the originating device waiting
+    // even though the server already accepted exactly its frozen cohort.
+    if (recovery && project.mode === 'upload_existing' && project.phase === 'completing' && project.remote_state !== 'active') {
+      this.assertCurrent(context)
+      this.workers.assertUnlocked(context, identity)
+      if (identity.deviceId !== recovery.origin_device_id || project.initial_event_count !== recovery.initial_event_count
+        || project.initial_max_server_sequence !== recovery.initial_max_server_sequence) {
+        throw new CloudProjectBootstrapBlockedError('local_binding_unproven')
+      }
+      project = await this.repository.confirmRegistration(scope(project), 'active', remote.value.current_cursor)
+    }
     return this.finishBootstrap(context, identity, project, report)
   }
 
@@ -262,6 +307,7 @@ export class CloudProjectBootstrapCoordinator {
       report?.('remaining_work')
       return { project, registry, hasRemainingWork: true }
     }
+    this.workers.assertUnlocked(context, identity)
     report?.('pulling_remote_notes')
     const cycle = await this.workers.runOnce(identity.localAccountId, identity.deviceId)
     // Earlier confirmed projects had to wait for the last binding. The same
@@ -272,6 +318,7 @@ export class CloudProjectBootstrapCoordinator {
       const uploaded = record.mode === 'upload_existing' && record.phase === 'completing'
       if (!imported && !uploaded) continue
       this.assertCurrent(context)
+      this.workers.assertUnlocked(context, identity)
       try {
         await this.repository.markReady(scope(record))
       } catch {
