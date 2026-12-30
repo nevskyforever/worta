@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { settingsApi } from '@/api/settings'
 import { ApiError } from '@/api/client'
-import { supportsNativeUpdates, supportsUpdateChecks } from '@/platform/runtime'
+import { currentPlatform, openExternalUrl, supportsNativeUpdates, supportsUpdateChecks } from '@/platform/runtime'
 import { webSettingsAdapter, webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import { useUpdaterStore } from '@/stores/updater'
@@ -22,6 +22,7 @@ vi.mock('@/api/settings', () => ({
 
 vi.mock('@/platform/runtime', () => ({
   currentPlatform: vi.fn(() => 'web'),
+  openExternalUrl: vi.fn(),
   supportsNativeUpdates: vi.fn(() => false),
   supportsUpdateChecks: vi.fn(() => false),
 }))
@@ -91,6 +92,8 @@ describe('SettingsPage', () => {
   afterEach(() => { vi.unstubAllEnvs() })
 
   beforeEach(() => {
+    vi.mocked(currentPlatform).mockReturnValue('web')
+    vi.mocked(openExternalUrl).mockClear()
     vi.mocked(settingsApi.get).mockReset()
     vi.mocked(settingsApi.update).mockReset()
     vi.mocked(supportsNativeUpdates).mockReset()
@@ -102,6 +105,44 @@ describe('SettingsPage', () => {
       ...webSettings,
       values: { ...webSettings.values, game_mode: true },
     })
+  })
+
+  it('keeps one public link below Web settings during loading, failure and retry', async () => {
+    const { wrapper, session } = mountCloudSettings()
+    const link = '.settings-page > .public-legal-footer:last-child a[href="/legal/index.html"]'
+    expect(wrapper.get(link).attributes('rel')).toBe('noopener noreferrer')
+    session.preferences.mockRejectedValueOnce(new Error('unavailable'))
+    await flushPromises()
+    expect(wrapper.text()).toContain('Не удалось открыть настройки')
+    expect(wrapper.find(link).exists()).toBe(true)
+    await wrapper.get('.settings-page button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.settings-layout').exists()).toBe(true)
+    expect(wrapper.findAll('a[href="/legal/index.html"]')).toHaveLength(1)
+    expect(wrapper.get(link).attributes('target')).toBe('_blank')
+    wrapper.unmount()
+  })
+
+  it('opens the public documents from the Desktop footer without a cloud account', async () => {
+    vi.mocked(currentPlatform).mockReturnValue('tauri')
+    vi.stubEnv('VITE_DESKTOP_CLOUD', '0')
+    vi.mocked(settingsApi.get).mockResolvedValue(desktopSettings)
+    const wrapper = mount(SettingsPage, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          IonContent: { template: '<div><slot /></div>' },
+          IonPage: { template: '<div><slot /></div>' },
+          IonIcon: true, IonSpinner: true,
+        },
+      },
+    })
+    await flushPromises()
+    const link = wrapper.get('.settings-page > .public-legal-footer:last-child a')
+    expect(link.attributes('href')).toBe('https://app.worta.ru/legal/index.html')
+    await link.trigger('click')
+    expect(openExternalUrl).toHaveBeenCalledWith(link.attributes('href'))
+    wrapper.unmount()
   })
 
   it('keeps unsaved desktop changes separate from incoming account settings', async () => {
@@ -268,6 +309,8 @@ describe('SettingsPage', () => {
     expect(wrapper.find('#settings-motion').exists()).toBe(true)
     expect(wrapper.find('[data-testid="browser-cloud-account"]').exists()).toBe(true)
     const cloudAccount = wrapper.get('[data-testid="browser-cloud-account"]')
+    expect(wrapper.findAll('a[href="/legal/index.html"]')).toHaveLength(1)
+    expect(wrapper.find('.settings-page > .public-legal-footer:last-child a[href="/legal/index.html"]').exists()).toBe(true)
     expect(cloudAccount.text()).toContain('Облачные проекты worta')
     expect(cloudAccount.get('[data-status="logged_out"]').text()).toContain('Войдите в аккаунт')
     expect(cloudAccount.find('input[autocomplete="username"]').exists()).toBe(true)

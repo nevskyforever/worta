@@ -9,7 +9,7 @@ import { publicLegalHtml, publicLegalPage } from './publicLegal'
 const closed = '69e4205114e118ed62c459741518a405a1df75f8b6babcf8ad3c7410f142473d'
 const review = 'e0e40e3a69b2214b46e84c4690fd87b96d750ebc6aebbe31fc2bb5f2f4b2e04b'
 const stable = '3fd2a58cf2e4712fcf0a4e25e8a6114c4b5a37b36548596126a2f3667b4890c5'
-const registration = '8274b9d010ad755181cbcffc48feee4575c4950bc44d40903de14b84965d35ae'
+const registration = '2c46b430e77163905db5e914a4b0bff7b4d9940477853bd575477a10dce26526'
 const address = 'Город тестов, <script>test()</script> & "Тестовый дом" $&'
 
 it.each([
@@ -36,7 +36,7 @@ it.each([
     expect(page.querySelector('nav a[href="#' + article.id + '"]')).not.toBeNull()
   }
   if (approval === stable || approval === registration) {
-    const revision = approval === registration ? '2026-12-30.2' : '2026-12-20.7'
+    const revision = approval === registration ? '2026-12-30.3' : '2026-12-20.7'
     expect(page.querySelector('nav a[href="#owner"]')).not.toBeNull()
     expect(page.querySelector('address#owner a')?.getAttribute('href')).toBe('mailto:contact@worta.ru')
     expect(page.querySelector('#privacy time')?.textContent).toContain(revision)

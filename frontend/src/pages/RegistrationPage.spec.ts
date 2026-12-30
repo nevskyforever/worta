@@ -71,7 +71,7 @@ async function page(mode: 'approval' | 'open' | 'closed', link?: string, documen
 it('does not expose a form or send credentials when registration is closed', async () => {
   const { wrapper, submit, transport } = await page('closed')
   expect(wrapper.text()).toContain('только по приглашению')
-  expect(wrapper.get('a[href="/legal/index.html"]').text()).toContain('Политика обработки')
+  expect(wrapper.get('footer.public-legal-footer:last-child a[href="/legal/index.html"]').text()).toContain('Политика обработки')
   expect(wrapper.find('input').exists()).toBe(false)
   await submit()
   expect(transport).toHaveBeenCalledTimes(1)
@@ -81,7 +81,9 @@ it.each(['open', 'approval'] as const)('handles the complete %s registration and
   const { wrapper, transport, submit, fill, accept } = await page(mode)
   expect(transport.mock.calls[1]?.[0]).toBe(publicDocs)
   expect(transport.mock.calls[1]?.[1]).toMatchObject({ cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
-  expect(wrapper.html().indexOf('href="/legal/index.html"')).toBeLessThan(wrapper.html().indexOf('<input'))
+  expect(wrapper.findAll('a[href="/legal/index.html"]')).toHaveLength(1)
+  expect(wrapper.get('footer.public-legal-footer').element).toBe(wrapper.element.lastElementChild)
+  expect(wrapper.get('footer.public-legal-footer:last-child a[href="/legal/index.html"]').attributes('rel')).toBe('noopener noreferrer')
   expect(wrapper.get('.legal-document__content').text()).toBe(terms.content)
   expect(wrapper.get('button').text()).toBe(mode === 'open' ? 'Зарегистрироваться' : 'Подать заявку')
   await fill()
@@ -183,6 +185,7 @@ it.each([
 ])('confirms email only on request and shows the server result %s / %s after closure', async (status, activation, notice) => {
   const { wrapper, transport, submit } = await page('closed', '/verify-email#token=demo')
   expect(location.hash).toBe('')
+  expect(wrapper.get('footer.public-legal-footer:last-child a').attributes('href')).toBe('/legal/index.html')
   expect(transport).toHaveBeenCalledTimes(1)
   transport.mockResolvedValueOnce(json({ code: 'email_verified', account_status: status, activation }))
   await submit()

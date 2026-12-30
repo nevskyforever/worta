@@ -63,12 +63,9 @@ handle @signup {
 	}
 }
 
-# Even without access logs, an upstream failure normally includes the
-# original headers and IP in Caddy's error log. Keep other 5xx visible.
+# Caddy 2.6.2 otherwise logs IP and headers on upstream errors even
+# with access logs disabled. Keep the original status on the entire site.
+# HTTP responses returned by the application are passed through as usual.
 handle_errors {
-	route {
-		respond @signup "" {err.status_code}
-		@otherUpstreamError expression `{http.error.status_code} >= 500`
-		error @otherUpstreamError "upstream error" {err.status_code}
-	}
+	respond "" {err.status_code}
 }

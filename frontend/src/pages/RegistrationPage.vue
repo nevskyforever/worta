@@ -6,7 +6,7 @@ import { ApiError, apiRequest } from '@/api/client'
 import { canConfirmDocuments, confirmationFor, publicLegalDocuments, type LegalDocument } from '@/api/legalDocuments'
 import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
 import RegistrationCaptcha from '@/components/agreement/RegistrationCaptcha.vue'
-import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
+import PublicLegalFooter from '@/components/agreement/PublicLegalFooter.vue'
 import { cloudLegalCopy } from '@/components/agreement/cloudLegalCopy'
 import { useLocaleStore } from '@/stores/locale'
 import { registrationWords, useRegistrationMode } from '@/platform/web/registration'
@@ -134,7 +134,6 @@ async function submit() {
     <section>
       <img :src="appIcon" width="72" height="72" alt="worta">
       <h1>{{ verification ? words.verify : words.title }}</h1>
-      <PublicLegalLink />
       <form @submit.prevent="submit">
         <template v-if="result">
           <p role="status">{{ words[result] }}</p>
@@ -170,11 +169,13 @@ async function submit() {
       </form>
       <RouterLink :to="{ name: 'web-login' }">{{ words.login }}</RouterLink>
     </section>
+    <PublicLegalFooter />
   </main>
 </template>
 
 <style scoped>
-.join-page {display:flex;min-height:0;height:100dvh;overflow-y:auto;padding:clamp(.8rem,4vw,2rem);background:var(--nf-color-background);color:var(--nf-color-text)}
+.join-page {display:flex;flex-direction:column;box-sizing:border-box;min-height:0;height:100dvh;overflow-y:auto;padding:clamp(.8rem,4vw,2rem);padding-bottom:0;background:var(--nf-color-background);color:var(--nf-color-text)}
+.join-page > section {flex:none}
 section{margin:auto;box-sizing:border-box;width:min(100%,28rem);padding:clamp(1.3rem,5vw,2.4rem);background:var(--nf-color-surface);border:1px solid var(--nf-color-border);border-radius:1.45rem;text-align:center;box-shadow:0 12px 36px #1527560a}
 h1{font-size:1.75rem;margin:.9rem 0}img{border-radius:1.1rem}
 form,label{display:grid;min-width:0;gap:.45rem;text-align:left}form{gap:.95rem;margin:1.1rem 0}

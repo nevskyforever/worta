@@ -6,10 +6,10 @@ import * as web from '@/platform/web/webAccountSession'
 import { useLocaleStore } from '@/stores/locale'
 import WebAccountPage from './WebAccountPage.vue'
 
-async function workspace(enabled: boolean, visibility: DocumentVisibilityState = 'visible') {
+async function workspace(enabled: boolean, visibility: DocumentVisibilityState = 'visible', path = '/cloud?section=settings') {
   let controller: AbortController
   const session = {
-    status: 'unlocked',
+    status: path === '/login' ? 'logged_out' : 'unlocked',
     aggregateActivityAvailable: enabled,
     startActivity: vi.fn(() => {
       controller = new AbortController()
@@ -21,8 +21,9 @@ async function workspace(enabled: boolean, visibility: DocumentVisibilityState =
   const owner = vi.spyOn(web, 'webAccountSession').mockReturnValue(session as never)
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { name: 'web-workspace', path: '/cloud', meta: { webAccount: true }, component: { template: '<div />' } },
+    { name: 'web-login', path: '/login', meta: { webAccount: true }, component: { template: '<div />' } },
   ] })
-  await router.push('/cloud?section=settings')
+  await router.push(path)
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'
   const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visibility)
@@ -52,10 +53,21 @@ async function workspace(enabled: boolean, visibility: DocumentVisibilityState =
   }
 }
 
-it('keeps the legal link but installs no activity listeners on a legacy server', async () => {
+it('offers a single public documents link below the account card on the sign-in page', async () => {
+  const page = await workspace(false, 'visible', '/login')
+  try {
+    expect(page.wrapper.get('.web-account h1').text()).toBe('worta')
+    expect(page.wrapper.findAll('a[href="/legal/index.html"]')).toHaveLength(1)
+    const link = page.wrapper.get('.web-account > footer.public-legal-footer:last-child a[href="/legal/index.html"]')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+    expect(page.session.startActivity).not.toHaveBeenCalled()
+  } finally { page.close() }
+})
+
+it('leaves the documents footer to the settings page and installs no activity listeners on a legacy server', async () => {
   const page = await workspace(false)
   try {
-    expect(page.wrapper.find('a[href*="/legal/"]').exists()).toBe(true)
+    expect(page.wrapper.find('a[href*="/legal/"]').exists()).toBe(false)
     expect(page.wrapper.find('input[type=checkbox]').exists()).toBe(false)
     expect(page.session.startActivity).not.toHaveBeenCalled()
     expect(page.listeners()).toHaveLength(0)

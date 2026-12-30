@@ -65,7 +65,7 @@ describe('CloudSyncSettingsCard', () => {
     configureCloudSessionProjectLoaderForTests(async () => [])
   })
 
-  it('opens the public policy before sign-in and resets every checkbox on a revision change', async () => {
+  it('keeps the public link outside the sign-in card and resets every checkbox on a revision change', async () => {
     const instance = runtime()
     const consent: LegalDocument = { ...AGREEMENT, document_id: 'wotra.personal_data_consent', accepted: false,
       document_type: 'personal_data_consent', title: 'Согласие', content: 'Отдельный текст согласия', content_checksum: '2'.repeat(64) }
@@ -90,8 +90,7 @@ describe('CloudSyncSettingsCard', () => {
     expect(signup.text()).toBe('Регистрация')
     await signup.trigger('click')
     expect(openExternalUrl).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/[^/]+\/register$/))
-    await wrapper.get('a[href$="/legal/index.html"]').trigger('click')
-    expect(openExternalUrl).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/[^/]+\/legal\/index\.html$/))
+    expect(wrapper.find('a[href*="/legal/"]').exists()).toBe(false)
     await cloud.login('user', 'test')
     expect(wrapper.find('a[href$="/register"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('Последний абзац')

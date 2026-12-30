@@ -15,6 +15,7 @@ import {
 
 import { apiErrorMessage } from '@/api/client'
 import { settingsApi } from '@/api/settings'
+import PublicLegalFooter from '@/components/agreement/PublicLegalFooter.vue'
 import DeveloperModeDialog from '@/components/developer/DeveloperModeDialog.vue'
 import CloudSyncSettingsCard from '@/components/settings/CloudSyncSettingsCard.vue'
 import { desktopCloudEnabled } from '@/platform/desktopCloud'
@@ -264,7 +265,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <component :is="cloudSettings ? 'div' : IonPage">
+  <component :is="cloudSettings ? 'div' : IonPage" :class="{ 'web-settings': cloudSettings }">
     <component :is="cloudSettings ? 'div' : IonContent" :fullscreen="true" class="settings-content">
       <main class="settings-page">
         <header class="settings-header">
@@ -507,6 +508,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </form>
+        <PublicLegalFooter />
       </main>
     </component>
     <DeveloperModeDialog
@@ -517,16 +519,26 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.web-settings,
+.web-settings > .settings-content {
+  height: 100%;
+}
+
 .settings-content {
   --background: var(--nf-color-canvas);
 }
 
 .settings-page {
+  display: flex;
+  flex-direction: column;
   width: min(100%, 78rem);
   min-height: 100%;
   margin: 0 auto;
-  padding: calc(var(--nf-space-7) + env(safe-area-inset-top)) clamp(1rem, 3vw, 3.5rem)
-    calc(var(--nf-space-7) + env(safe-area-inset-bottom));
+  padding: calc(var(--nf-space-7) + env(safe-area-inset-top)) clamp(1rem, 3vw, 3.5rem) 0;
+}
+
+.settings-page > .public-legal-footer {
+  margin-top: auto;
 }
 
 .settings-header {

@@ -10,7 +10,7 @@ import ProjectMetadataSummary from '@/components/settings/ProjectMetadataSummary
 import { webProjectSyncKey } from '@/components/settings/projectSync'
 import CloudStorageMeter from '@/components/settings/CloudStorageMeter.vue'
 import AdminPanelButton from '@/components/settings/AdminPanelButton.vue'
-import PublicLegalLink from '@/components/agreement/PublicLegalLink.vue'
+import PublicLegalFooter from '@/components/agreement/PublicLegalFooter.vue'
 import CloudProjectList from '@/components/settings/CloudProjectList.vue'
 import FriendlyStatus from '@/components/settings/FriendlyStatus.vue'
 import CloudAccountActions from '@/components/settings/CloudAccountActions.vue'
@@ -174,7 +174,6 @@ function syncRoute(status: typeof session.status): void {
     <template #account>
       <section v-if="accountCard" class="cloud-sync-card" aria-labelledby="web-account-heading">
         <div class="settings-card__heading"><h2 id="web-account-heading">{{ t('Облачная синхронизация') }}</h2></div>
-        <PublicLegalLink />
         <p v-if="accountCard.connectedUsername" class="cloud-sync-card__account">{{ t('Подключён аккаунт') }}: <strong>{{ accountCard.connectedUsername }}</strong></p>
         <CloudStorageMeter v-if="unlocked" :key="accountCard.connectedUsername ?? ''"
           :read="signal => session.storageUsage(signal)" :refreshing="accountCard.refreshingProjects" />
@@ -203,6 +202,7 @@ function syncRoute(status: typeof session.status): void {
       <HelpPage v-if="helpOpen" />
       <BrowserCloudAccountCard v-show="!helpOpen" ref="accountCard" :checkpoint="checkpoint" :session="session" :section="section" :workspace-page="route.name === 'web-workspace'" @status-change="syncRoute"
         @navigate="router.push({ query: { ...route.query, section: $event === 'project' ? undefined : $event } })" />
+      <PublicLegalFooter v-if="route.name === 'web-login'" />
     </div>
   </AppShell>
   <template v-if="unlocked && route.name === 'web-workspace'">
@@ -221,6 +221,8 @@ function syncRoute(status: typeof session.status): void {
 .cloud-sync-card__account { margin: 0; overflow-wrap: anywhere; }
 .web-account--workspace :deep(.document-editor-view__header) { padding-inline-end: 3.75rem; }
 .web-account { max-width: 32rem; width: 100%; margin: 0 auto; padding: clamp(2rem, 7vh, 5rem) 1.25rem; }
+.web-account:not(.web-account--workspace) { display: flex; flex-direction: column; min-height: 100dvh; box-sizing: border-box; padding-bottom: 0; }
+.web-account > .public-legal-footer { margin-top: auto; }
 .web-account h1 { display: grid; justify-items: center; gap: .5rem; margin: 0 0 .5rem; color: var(--worta-wordmark); font: 700 clamp(2.2rem, 6vw, 3rem) Arial, sans-serif; }
 .web-account h1::before { content: ''; width: 6rem; height: 6rem; border-radius: 1.35rem; background: url('/icons/icon-192.webp') center / cover no-repeat; box-shadow: 0 12px 30px rgb(0 0 0 / 12%); }
 .web-account:not(.web-account--workspace) :deep(.settings-card) { padding: clamp(1.5rem, 5vw, 2.5rem); border-radius: 1.25rem; box-shadow: 0 16px 48px rgb(0 0 0 / 7%); }

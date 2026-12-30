@@ -41,7 +41,6 @@ const webOrigin = computed(() => {
   }
   return 'https://app.worta.ru'
 })
-const legalUrl = computed(() => webOrigin.value + '/legal/index.html')
 const registrationUrl = computed(() => webOrigin.value + '/register')
 
 const remember = ref(true)
@@ -240,8 +239,6 @@ onBeforeUnmount(() => {
     <div class="settings-card__heading">
       <h2 id="cloud-sync-title">{{ t('Облачная синхронизация') }}</h2>
     </div>
-    <a class="cloud-sync-card__legal-link" :href="legalUrl" rel="noopener noreferrer" target="_blank"
-      @click.prevent="openExternalUrl(legalUrl)">{{ legalCopy.link }}</a>
 
     <div class="cloud-sync-card__status" :data-status="cloud.status" role="status">
       <IonIcon :icon="cloud.status === 'key_locked' ? lockClosedOutline : cloudOutline" aria-hidden="true" />
@@ -394,7 +391,6 @@ onBeforeUnmount(() => {
 .cloud-sync-card__form label.remember { display: flex; align-items: center; gap: .5rem; }
 .cloud-sync-card__form .remember input { width: 1.15rem; height: 1.15rem; }
 .cloud-sync-card { display: grid; gap: var(--nf-space-3); }
-.cloud-sync-card__legal-link { color: var(--nf-color-primary); justify-self: start; overflow-wrap: anywhere; }
 .cloud-sync-card__legal { display: grid; min-width: 0; gap: var(--nf-space-3); }
 .cloud-sync-card__status, .cloud-sync-card__warning { display: flex; gap: var(--nf-space-2); align-items: flex-start; }
 .cloud-sync-card__status p, .cloud-sync-card__warning, .cloud-sync-card__account, .cloud-project p { margin: 0; }

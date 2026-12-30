@@ -41,6 +41,12 @@ SITE = """{
 https://app.worta.ru:8443 {
 	tls internal
 	import Caddyfile.example
+	handle /synthetic/gateway-4xx {
+		error "test failure" 429
+	}
+	handle /synthetic/gateway-5xx {
+		error "test failure" 503
+	}
 	handle /api/* {
 		reverse_proxy 127.0.0.1:8000
 	}
@@ -56,6 +62,13 @@ class Upstream(BaseHTTPRequestHandler):
         return
 
     def do_GET(self):
+        if self.path.startswith('/api/synthetic/'):
+            status = int(self.path.split('/')[-1])
+            self.send_response(status)
+            self.send_header('Retry-After', '60')
+            self.end_headers()
+            self.wfile.write(b'upstream response')
+            return
         size = int(self.headers.get('Content-Length', 0))
         data = self.rfile.read(size)
         if len(data) != size:
@@ -87,6 +100,8 @@ def exercise(context: ssl.SSLContext, upstream: ThreadingHTTPServer) -> None:
             response = client.getresponse()
             data = response.read()
             assert response.status == expected, (method, path, expected, response.status)
+            if path.startswith('/api/synthetic/'):
+                assert data == b'upstream response' and response.getheader('Retry-After') == '60'
             if expected == 200:
                 result = json.loads(data)
                 assert (result['path'], result['length']) == (path, size)
@@ -143,6 +158,11 @@ def exercise(context: ssl.SSLContext, upstream: ThreadingHTTPServer) -> None:
     # This route requires the existing authenticated headers. Do not disturb it.
     login = send(PREFIX + 'browser/login', 'POST', headers={**PRIVATE, 'X-Worta-Browser': '1'}, size=2)
     assert login['x-worta-browser'] == '1' and login['cookie'] == PRIVATE['Cookie']
+    assert login['authorization'] == PRIVATE['Authorization']
+    for status in (400, 401, 403, 404, 429, 500, 503):
+        send(f'/api/synthetic/{status}', expected=status)
+    send('/synthetic/gateway-4xx', expected=429)
+    send('/synthetic/gateway-5xx', expected=503)
     for path in ('/internal/metrics', '/summary', '/statuses', '/diagnostics/v1/report'):
         send(path, expected=404)
     upstream.shutdown()
@@ -151,7 +171,7 @@ def exercise(context: ssl.SSLContext, upstream: ThreadingHTTPServer) -> None:
         send(path, expected=502)
     for path in POST:
         send(path, 'POST', 502, headers={**PRIVATE, 'Content-Type': 'application/json'}, size=2)
-    send('/api/unrelated', expected=502, headers={})
+    send('/api/unrelated?hidden=PRIVATE', expected=502)
 
 
 def isolated_check() -> None:
@@ -180,10 +200,12 @@ def isolated_check() -> None:
                 proxy.terminate()
                 proxy.wait(timeout=5)
     logs = Path('runtime.log').read_text()
-    requests = [json.loads(line)['request'] for line in logs.splitlines() if '"request":' in line]
-    assert [r['uri'] for r in requests] == ['/api/unrelated']
-    assert all(t not in logs for t in (PREFIX, PUBLIC_DOCS, IPV4, IPV6, 'PRIVATE'))
-    print('OK: nine registration endpoints, HTTPS, CORS, body limits, isolated headers and error logs')
+    assert 'serving initial configuration' in logs
+    assert all(t not in logs for t in (
+        '"request":', '"remote_ip":', '"client_ip":', '"headers":',
+        PREFIX, PUBLIC_DOCS, '/synthetic/', '/api/unrelated', IPV4, IPV6, 'PRIVATE',
+    ))
+    print('OK: nine registration endpoints, HTTPS, CORS, body limits and site-wide 4xx/5xx privacy')
 
 
 def docker_check() -> None:

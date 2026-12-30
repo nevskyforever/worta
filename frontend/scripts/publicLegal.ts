@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { Plugin } from 'vite'
+import { publicLegalPath } from '../src/components/agreement/publicLegalUrl.ts'
 
-const output = 'legal/index.html'
+const output = publicLegalPath.slice(1)
 const documents = new URL('../../backend/app/cloud/documents/', import.meta.url)
 const anchors = {
   privacy_policy: 'privacy', user_agreement: 'agreement',
