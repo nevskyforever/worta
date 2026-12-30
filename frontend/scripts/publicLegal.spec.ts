@@ -66,3 +66,17 @@ it('rejects outdated or empty release approvals instead of falling back', () => 
     expect(() => publicLegalHtml(invalid)).toThrow('does not match')
   }
 })
+
+it('requires the separately approved diagnostics release on Desktop and Web', () => {
+  const digest = '4392c62cb08506e0829161bb77572d5f27965fb4ae7d66bbbb2a90a93958ed59'
+  const page = new JSDOM(publicLegalHtml(digest)).window.document
+  expect(page.querySelector('#owner')).not.toBeNull()
+  expect(page.querySelector('#privacy')?.textContent).toContain('4.1. Краткие отчёты')
+  expect(page.querySelector('#agreement')?.textContent).toContain('отдельного согласия')
+  for (const platform of [undefined, 'macos']) {
+    const env = { VITE_WORTA_ERROR_REPORTS: '1', TAURI_ENV_PLATFORM: platform }
+    expect(() => publicLegalPage('build', env)).toThrow('approval')
+    expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: stable })).toThrow('approval')
+    expect(() => publicLegalPage('build', { ...env, WORTA_LEGAL_SET_SHA256: digest })).not.toThrow()
+  }
+})

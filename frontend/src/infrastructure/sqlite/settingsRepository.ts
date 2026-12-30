@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { observeFailure } from '@/diagnostics/reports'
 
 import type { SettingsValues } from '@/types/content'
 
@@ -10,7 +11,7 @@ export interface SettingsRepository {
 
 export class SQLiteSettingsRepository implements SettingsRepository {
   getAll(): Promise<SettingsValues> {
-    return invoke<SettingsValues>('get_settings')
+    return observeFailure('desktop_settings', 'settings', 'load', invoke<SettingsValues>('get_settings'))
   }
 
   set<K extends keyof SettingsValues>(key: K, value: SettingsValues[K]): Promise<void> {
@@ -18,6 +19,6 @@ export class SQLiteSettingsRepository implements SettingsRepository {
   }
 
   setAll(values: SettingsValues): Promise<void> {
-    return invoke('set_settings', { values })
+    return observeFailure('desktop_settings', 'settings', 'save', invoke<void>('set_settings', { values }))
   }
 }

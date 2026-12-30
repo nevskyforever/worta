@@ -1,0 +1,12 @@
+[Unit]
+Description=worta diagnostics intake from Caddy
+
+[Socket]
+ListenStream=/run/worta-diagnostics-report.sock
+FileDescriptorName=report
+Service=worta-diagnostics.service
+SocketUser=root
+SocketGroup=caddy
+SocketMode=0660
+Backlog=12
+RemoveOnStop=yes

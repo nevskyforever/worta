@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { appIcon } from '@/platform/appIcon'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { IonIcon } from '@ionic/vue'
 import {
   fileTrayOutline,
+  bugOutline,
   logOutOutline,
   mailOutline,
   moonOutline,
@@ -23,10 +24,11 @@ import { useAdminText } from '@/components/admin/copy'
 import '@/components/admin/admin.css'
 
 const { t, errorText } = useAdminText()
+const AdminDiagnostics = defineAsyncComponent(() => import('@/components/admin/AdminDiagnostics.vue'))
 const router = useRouter()
 const access = ref<AdminAccess>()
 const error = ref('')
-const tab = ref<'monitor' | 'users' | 'invitations' | 'registration' | 'mail'>('monitor')
+const tab = ref<'monitor' | 'users' | 'invitations' | 'registration' | 'mail' | 'errors'>('monitor')
 const pending = ref<number>()
 const dark = ref(window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false)
 const tabs = computed(
@@ -37,6 +39,7 @@ const tabs = computed(
       { id: 'invitations', icon: mailOutline, visible: true },
       { id: 'registration', icon: optionsOutline, visible: (access.value?.admin_level ?? 0) >= 2 },
       { id: 'mail', icon: fileTrayOutline, visible: access.value?.is_owner === true },
+      { id: 'errors', icon: bugOutline, visible: access.value?.is_owner === true },
     ] as const,
 )
 
@@ -124,6 +127,7 @@ onBeforeUnmount(() => interactions.abort())
         @invite="tab = 'invitations'"
       />
       <AdminInbox v-else-if="tab === 'mail' && access.is_owner" :key="access.user_id" :access="access" />
+      <AdminDiagnostics v-else-if="tab === 'errors' && access.is_owner" :key="access.user_id" :access="access" />
     </template>
     <div v-else-if="error" class="ua-empty">
       <p class="ua-error" role="alert">{{ error }}</p>

@@ -1,0 +1,12 @@
+[Unit]
+Description=worta diagnostics bridge for the cloud owner panel
+
+[Socket]
+ListenStream=/run/worta-diagnostics-admin.sock
+FileDescriptorName=admin
+Service=worta-diagnostics.service
+SocketUser=root
+SocketGroup=worta_stage
+SocketMode=0660
+Backlog=2
+RemoveOnStop=yes

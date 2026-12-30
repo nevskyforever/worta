@@ -1,4 +1,5 @@
 import { diagnostics } from '@/diagnostics/service'
+import { initializeErrorReports, reportFailure } from '@/diagnostics/reports'
 import { safeError } from '@/diagnostics/events'
 import { Capacitor } from '@capacitor/core'
 
@@ -82,13 +83,18 @@ async function initializeTauriRuntime(): Promise<void> {
         error instanceof Error ? error.message : String(error || 'Не удалось запустить приложение.'),
     }
   }
+  initializeErrorReports('tauri')
+  if (window.__NFPROGRESS_RUNTIME__?.startupError) reportFailure('desktop_start', 'migrations', 'runtime_start', null)
   diagnostics.record('migrations', 'runtime_start', window.__NFPROGRESS_RUNTIME__?.startupError ? 'failed' : 'succeeded', undefined, {}, window.__NFPROGRESS_RUNTIME__?.startupError ? 'error' : 'info')
   const { isWorkspaceWindow } = await import('./workspaceWindows')
   if (isWorkspaceWindow()) return
   // Share the post-commit path with manual refresh, including game rewards.
   const { integrationsApi } = await import('@/api/integrations')
   window.setInterval(() => {
-    void integrationsApi.runAllSync().catch(error => { diagnostics.record('documents', 'documents_sync', 'failed', undefined, safeError(error), 'error') })
+    void integrationsApi.runAllSync().catch(error => {
+      reportFailure('desktop_sync_background', 'documents', 'documents_sync', error)
+      diagnostics.record('documents', 'documents_sync', 'failed', undefined, safeError(error), 'error')
+    })
   }, 60_000)
 }
 
@@ -137,6 +143,7 @@ export async function initializePlatformRuntime(): Promise<void> {
     return
   }
   document.documentElement.dataset.platform = runtimePlatform
+  initializeErrorReports(runtimePlatform)
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

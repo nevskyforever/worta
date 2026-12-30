@@ -2,6 +2,7 @@ import { reportStage } from './syncActivity'
 import type { ContentNoteReader } from './contentNoteReader'
 import { syncStageErrorCode } from './syncNetworkFailure'
 import { diagnostics } from '@/diagnostics/service'
+import { reportFailure } from '@/diagnostics/reports'
 import type { AccountObjectReader } from './accountObjectReader'
 import { encryptedSyncV2Api, parseV2Capabilities } from '@/api/encryptedSyncV2'
 import type { AuthoritativeAccountBinding } from '@/auth/accountBinding'
@@ -114,6 +115,7 @@ export class NoteSyncV3Cycle {
       try { await action(); return true }
       catch (error) {
         const code = syncStageErrorCode(error)
+        reportFailure('v3_' + name, 'sync', 'sync_phase', error)
         diagnostics.record('sync', 'sync_phase', 'failed', undefined,
           { target_type: 'v3_' + name, error_code: code, duration_ms: Date.now() - started }, 'error')
         errors.push({ stage: name, code })

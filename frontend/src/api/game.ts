@@ -1,6 +1,7 @@
 import { announceAccountWrite } from '@/services/localNoteWrites'
 import { apiRequest } from './client'
 import { invoke } from '@tauri-apps/api/core'
+import { observeFailure } from '@/diagnostics/reports'
 import { currentPlatform } from '@/platform/runtime'
 import type {
   BankProductRequest,
@@ -330,7 +331,7 @@ function nativeCommand(
   commandName: string,
   args?: { payload: Record<string, unknown>; correlationId?: string },
 ): Promise<GameCommandResponse> {
-  return nativeGame<GameCommandResponse>(commandName, args).then(result => {
+  return observeFailure('desktop_game', 'game', 'save', nativeGame<GameCommandResponse>(commandName, args)).then(result => {
     if (result.ok) announceAccountWrite()
     return result
   })
