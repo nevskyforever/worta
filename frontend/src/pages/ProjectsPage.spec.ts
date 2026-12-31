@@ -521,6 +521,33 @@ describe('ProjectsPage streak summaries', () => {
     wrapper.unmount()
   })
 
+  it('shows live history only during the cloud phase of a sync notification', async () => {
+    const pinia = createPinia()
+    const cloud = useCloudSessionStore(pinia)
+    cloud.$patch({ supported: true, username: 'test', hasProvisionedKey: true, status: 'syncing', syncingAll: true })
+    cloud.bindingProgress = { state: 'checking', confirmed: 2, total: 5 }
+    const notice = useNotificationsStore(pinia).beginSync()!
+    const stack = mount(NotificationStack, { global: { plugins: [pinia], stubs: { IonIcon: true } } })
+    const live = stack.get('article').element
+    expect(stack.text()).not.toContain('История изменений')
+    expect(stack.get('progress').attributes('value')).toBeUndefined()
+    notice.syncPhase = 'cloud'
+    await flushPromises()
+    expect(stack.text()).toContain('История изменений')
+    expect(stack.text()).toContain('Подтверждено 2 из 5')
+    expect(stack.text()).toMatch(/40\s*%/)
+    cloud.bindingProgress = { state: 'applying', confirmed: 4, total: 5 }
+    await flushPromises()
+    expect(stack.get('article').element).toBe(live)
+    expect(stack.text()).toMatch(/80\s*%/)
+    expect(stack.get('progress').attributes('value')).toBe('4')
+    notice.syncPhase = 'refresh'
+    await flushPromises()
+    expect(stack.text()).not.toMatch(/История изменений|Подтверждено|%/)
+    expect(stack.get('progress').attributes('value')).toBeUndefined()
+    stack.unmount()
+  })
+
   it('joins a cloud-only exchange and keeps progress until confirmation after leaving the page', async () => {
     const pinia = createPinia()
     const cloud = useCloudSessionStore(pinia)

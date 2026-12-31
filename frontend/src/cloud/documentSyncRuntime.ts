@@ -15,7 +15,11 @@ import { selectMaterialFrame } from './materialFrame'
 import {canonicalizeSyncTimestamp} from './syncTimestamp'
 import type {MetadataScope} from '@/infrastructure/sqlite/projectMetadataMigrationRepository'
 export interface DocumentOwnerView {entity_id:string;stage_id:string|null;state:string;blocker:string|null;tips:string[];versions:Array<{event_id:string;revision:number;stage_id?:string|null;mutation:string;document:DocumentEvent['document']}>;local:unknown}
-export interface DocumentApplyResult {blocked:string[];hasRemainingWork:boolean;listed:number;applied:number;conflicts:number}
+export interface DocumentApplyResult {
+ blocked:string[];hasRemainingWork:boolean;listed:number;applied:number;conflicts:number
+ /** A full scan can reach new versions while their parents are still waiting. Never an ACK. */
+ waitingThrough?:number
+}
 export interface DocumentAuthorityView {owners:DocumentOwnerView[];blocker?:string|null}
 export interface DocumentDecision {project_id:string;expected_tips:string[];expected_local:unknown;document_id:string;selected_event_id:string}
 interface Pending{event:DocumentEvent;frame:number[];nonce:number[]|null;ciphertext:number[]|null}
@@ -110,6 +114,9 @@ export class DocumentSyncRuntime extends ProjectMetadataMigrationRuntime{
    });if(status==='applied'||status==='conflict_preserved'){progressed=true;if(status==='applied')applied++;else conflicts++}else{blocked.push(status);remaining=true}diagnostics.record('sync','document_apply','apply_result',undefined,{status,count:1})}catch(error){if(error instanceof StaleAuthContextError)throw error;this.assertCurrent(context);const known=['document_parent_unknown','document_parent_invalid','document_codec_unsupported','document_resource_limit','document_unsupported_extension','document_unsupported_structure','document_scope_mismatch'];const candidate=error instanceof Error?error.message:typeof error==='string'?error:'';const code=compressionBlocker(error) ?? (known.includes(candidate)?candidate:bytes?'invalid_document_payload':'decrypt_failed');blocked.push(code);remaining=true;await native(scope,{action:'block',event_id:row.event_id,nonce:row.nonce,ciphertext:row.ciphertext,code});this.assertCurrent(context)}finally{bytes?.fill(0)}}
    after=items[items.length-1]!.server_sequence;
    if(items.length<limit){if(!progressed)break;after=0}
-  }return {blocked,hasRemainingWork:remaining||blocked.length>0,listed,applied,conflicts}
+  }
+  const fullWaitingPage = listed === limit * passes && blocked.includes('waiting')
+  return {blocked,hasRemainingWork:remaining||blocked.length>0,listed,applied,conflicts,
+   ...(fullWaitingPage && after > 0 ? {waitingThrough:after} : {})}
  }
 }

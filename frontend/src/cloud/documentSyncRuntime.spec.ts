@@ -65,6 +65,26 @@ describe('document authority production orchestration',()=>{
   await expect(runtime.uploadDocuments('a',DEVICE)).rejects.toThrow('lost_response');expect(await runtime.uploadDocuments('a',DEVICE)).toBe(1)
   expect(push.mock.calls[0]).toEqual(push.mock.calls[1]);expect(push.mock.calls[0]![2][0]!.object.crypto_version).toBe(1)
  })
+ it('distinguishes a full page of waiting versions from an exhausted reader', async () => {
+  const { runtime, amk } = await setup()
+  const event = fixture.examples[0]!.event as DocumentEvent
+  const h = event.header
+  const sealed = await encryptObjectBytes(amk, {
+   userId: USER, projectId: h.project_id, entityType: 'document', entityId: h.entity_id,
+  }, await frameDocumentEvent(event))
+  const row = { event_id: h.event_id, server_sequence: 66, project_id: h.project_id, entity_id: h.entity_id,
+   source_device_id: h.device_id, revision: h.revision, updated_at: h.updated_at,
+   nonce: [...sealed.nonce], ciphertext: [...sealed.ciphertext] }
+  vi.mocked(invoke).mockImplementation(async (_command, args) => {
+   const request = (args as { request: { action: string; after: number } }).request
+   if (request.action === 'apply') return 'waiting'
+   return request.action === 'received' && request.after === 0 ? [row] : []
+  })
+  expect(await runtime.readOnce('a', DEVICE, 1, 1)).toMatchObject({
+   waitingThrough: 66, applied: 0, conflicts: 0, blocked: ['waiting'],
+  })
+  expect((await runtime.readOnce('a', DEVICE, 1, 2)).waitingThrough).toBeUndefined()
+ })
  it('applies the next document owner after a blocked first page',async()=>{
   const {runtime}=await setup()
   const event=fixture.examples[0]!.event as DocumentEvent

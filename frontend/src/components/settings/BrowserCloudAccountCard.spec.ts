@@ -8,13 +8,14 @@ import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
 import { storageCopy } from '@/content/cloudStorage'
 import { CryptoError } from '@/crypto'
-import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
+import { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import { BrowserCloudReadError } from '@/platform/web/cloudRead'
 
 const fixture = vi.hoisted(() => ({
   status: 'logged_out' as 'logged_out' | 'legal_required' | 'authenticated' | 'unlocked' | 'locked',
   username: null as string | null,
   requireLegal: false,
+  revision: '1',
   cloudResponse: { cloud_project_ids: ['server-project-1'], cloud_project_count: 1, max_cloud_projects: 8 },
   cloudFailure: false,
   createCloudProject: vi.fn(), login: vi.fn(), acceptLegal: vi.fn(), unlock: vi.fn(), lock: vi.fn(), logout: vi.fn(), dispose: vi.fn(),
@@ -25,7 +26,7 @@ vi.mock('@/platform/web/cloudAccountSession', () => ({
     get status() { return fixture.status }
     get username() { return fixture.username }
     get legalDocuments() { return fixture.status === 'legal_required' ? [{
-      document_id: 'wotra.beta_terms', document_type: 'beta_terms', revision: '1',
+      document_id: 'wotra.beta_terms', document_type: 'beta_terms', revision: fixture.revision,
       content_checksum: 'a'.repeat(64), language: 'ru', title: 'Закрытое тестирование worta',
       content: 'Возможны ошибки и потеря данных.', mandatory: true,
       requires_explicit_acceptance: true, accepted: false,
@@ -58,7 +59,9 @@ vi.mock('@/platform/web/cloudAccountSession', () => ({
 import BrowserCloudAccountCard from './BrowserCloudAccountCard.vue'
 
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
   fixture.status = 'logged_out'
+  fixture.revision = '1'
   fixture.username = null
   fixture.requireLegal = false
   fixture.cloudResponse = { cloud_project_ids: ['server-project-1'], cloud_project_count: 1, max_cloud_projects: 8 }
@@ -71,7 +74,7 @@ it('checks legal status at login and gates the encrypted account until explicit 
   fixture.requireLegal = true
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'
-  const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [pinia] } })
+  const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [pinia], stubs: { teleport: true } } })
   expect(wrapper.find('a[href*="/legal/"]').exists()).toBe(false)
   await wrapper.get('input[autocomplete="username"]').setValue('one')
   await wrapper.get('input[autocomplete="current-password"]').setValue('account-pass')
@@ -80,13 +83,55 @@ it('checks legal status at login and gates the encrypted account until explicit 
   expect(wrapper.get('[data-status]').attributes('data-status')).toBe('legal_required')
   expect(wrapper.text()).toContain('Закрытое тестирование worta')
   expect(wrapper.text()).toContain('потеря данных')
-  const accept = wrapper.findAll('button').find(button => button.text().includes('Принять действующие'))!
+  const accept = wrapper.get('dialog[open] button[type=submit]')
+  expect(accept.text()).toBe('Подтвердить выбор')
   expect(accept.attributes('disabled')).toBeDefined()
+  await wrapper.get('dialog form').trigger('submit')
+  expect(fixture.acceptLegal).not.toHaveBeenCalled()
   await wrapper.get('input[type="checkbox"]').setValue(true)
-  await accept.trigger('click')
+  expect(wrapper.get<HTMLButtonElement>('dialog button[type=submit]').element.disabled).toBe(false)
+  await wrapper.get('dialog form').trigger('submit')
   await flushPromises()
   expect(fixture.acceptLegal).toHaveBeenCalledOnce()
+  expect(wrapper.find('dialog').exists()).toBe(false)
   expect(wrapper.get('[data-status]').attributes('data-status')).toBe('authenticated')
+  wrapper.unmount()
+})
+
+it('re-opens the same account review and requires new checks after Web refreshes stale documents', async () => {
+  fixture.status = 'legal_required'
+  fixture.acceptLegal.mockImplementationOnce(() => {
+    fixture.revision = '2'
+    throw new ApiError(409, 'legal_document_version_changed', 'private detail')
+  })
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session: new BrowserCloudAccountSession() },
+    global: { plugins: [pinia], stubs: { teleport: true } },
+  })
+  await wrapper.get('dialog .nf-button--secondary').trigger('click')
+  expect(wrapper.find('dialog').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('потеря данных')
+  expect(fixture.acceptLegal).not.toHaveBeenCalled()
+  expect(fixture.logout).not.toHaveBeenCalled()
+  await wrapper.get('button[aria-haspopup=dialog]').trigger('click')
+  expect(wrapper.findAll('dialog[open]')).toHaveLength(1)
+  await wrapper.get('dialog input[type=checkbox]').setValue(true)
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.get('dialog [role=alert]').text()).not.toContain('private detail')
+  expect(wrapper.get('dialog .legal-document__meta').text()).toContain('2')
+  expect(wrapper.get<HTMLInputElement>('dialog input[type=checkbox]').element.checked).toBe(false)
+  await wrapper.get('dialog form').trigger('submit')
+  expect(fixture.acceptLegal).toHaveBeenCalledOnce()
+  await wrapper.get('dialog input[type=checkbox]').setValue(true)
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(fixture.acceptLegal).toHaveBeenLastCalledWith('ru', [{
+    document_id: 'wotra.beta_terms', language: 'ru', revision: '2', content_checksum: 'a'.repeat(64),
+  }])
+  expect(wrapper.find('dialog').exists()).toBe(false)
   wrapper.unmount()
 })
 

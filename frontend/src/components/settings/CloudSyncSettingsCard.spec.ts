@@ -10,6 +10,7 @@ import type { CurrentUserCryptoRecord } from '@/api/accountCrypto'
 import { ApiError } from '@/api/client'
 import { confirmationFor, type LegalDocument } from '@/api/legalDocuments'
 import { openExternalUrl } from '@/platform/runtime'
+import DesktopLegalReview from '@/components/agreement/DesktopLegalReview.vue'
 import { useLocaleStore } from '@/stores/locale'
 import type { NoteSyncOrchestratorResult } from '@/cloud/noteSyncOrchestrator'
 import {
@@ -83,7 +84,8 @@ describe('CloudSyncSettingsCard', () => {
     useLocaleStore(pinia).language = 'ru'
     const cloud = useCloudSessionStore(pinia)
     cloud.initialize()
-    const wrapper = mount(CloudSyncSettingsCard, {
+    const wrapper = mount(DesktopLegalReview, {
+      slots: { default: CloudSyncSettingsCard },
       global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
     })
     const signup = wrapper.get('a[href$="/register"]')
@@ -93,11 +95,23 @@ describe('CloudSyncSettingsCard', () => {
     expect(wrapper.find('a[href*="/legal/"]').exists()).toBe(false)
     await cloud.login('user', 'test')
     expect(wrapper.find('a[href$="/register"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('Последний абзац')
-    expect(wrapper.text()).toContain('Отдельный текст согласия')
+    expect(wrapper.get('.cloud-sync-card').text()).not.toContain('Последний абзац')
+    expect(wrapper.findAll('dialog[open]')).toHaveLength(1)
+    const currentText = () => wrapper.get('[role=tabpanel]:not([hidden])').text()
+    expect(currentText()).toContain('Последний абзац')
+    await wrapper.findAll('[role=tab]')[2]!.trigger('click')
+    expect(currentText()).toContain('Отдельный текст согласия')
     expect(wrapper.find('input[type=password]').exists()).toBe(false)
     const fields = () => wrapper.findAll<HTMLInputElement>('input[type=checkbox]')
     expect(fields()).toHaveLength(2)
+    expect(fields().every(field => !field.element.checked)).toBe(true)
+    await fields()[0]!.setValue(true)
+    await wrapper.get('dialog').trigger('cancel')
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(cloud.status).toBe('legal_required')
+    expect(instance.acceptLegalDocuments).not.toHaveBeenCalled()
+    await wrapper.get('button[aria-haspopup=dialog]').trigger('click')
+    expect(wrapper.findAll('dialog[open]')).toHaveLength(1)
     expect(fields().every(field => !field.element.checked)).toBe(true)
     await fields()[0]!.setValue(true)
     expect(wrapper.get<HTMLButtonElement>('button[type=submit]').element.disabled).toBe(true)
@@ -107,16 +121,50 @@ describe('CloudSyncSettingsCard', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.text()).toContain('Редакция условий изменилась')
-    expect(wrapper.text()).toContain('Новый текст согласия')
+    await wrapper.findAll('[role=tab]')[2]!.trigger('click')
+    expect(currentText()).toContain('Новый текст согласия')
     expect(wrapper.text()).not.toContain('private detail')
     expect(fields().every(field => !field.element.checked)).toBe(true)
     expect(instance.cryptoRecord).not.toHaveBeenCalled()
-    for (const field of fields()) await field.setValue(true)
+    await fields()[0]!.setValue(true)
+    await fields()[1]!.setValue(true)
+    expect(wrapper.get<HTMLButtonElement>('dialog button[type=submit]').element.disabled).toBe(false)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(instance.acceptLegalDocuments).toHaveBeenLastCalledWith('ru', [confirmationFor(AGREEMENT), confirmationFor(updated)])
     expect(cloud.status).toBe('key_locked')
+    expect(wrapper.find('dialog').exists()).toBe(false)
     expect(wrapper.find('input[type=password]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('re-reads legal status in the dialog after an ambiguous confirmation without replaying it', async () => {
+    const instance = runtime()
+    const terms = { ...AGREEMENT, accepted: false }
+    vi.mocked(instance.beginLegalReview).mockResolvedValueOnce({
+      documents: [terms], missing_required_document_ids: [terms.document_id],
+    })
+    vi.mocked(instance.acceptLegalDocuments).mockRejectedValueOnce(new Error('private response'))
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const pinia = createPinia()
+    const cloud = useCloudSessionStore(pinia)
+    cloud.initialize()
+    const wrapper = mount(DesktopLegalReview, {
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+    })
+    await cloud.login('user', 'test')
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('input[type=checkbox]').exists()).toBe(false)
+    expect(wrapper.get('[role=alert]').text()).not.toContain('private response')
+    expect(instance.cryptoRecord).not.toHaveBeenCalled()
+    await wrapper.get('.legal-review__actions button:not(.nf-button--secondary)').trigger('click')
+    await flushPromises()
+    expect(instance.beginLegalReview).toHaveBeenCalledTimes(2)
+    expect(instance.acceptLegalDocuments).toHaveBeenCalledOnce()
+    expect(cloud.status).toBe('key_locked')
+    expect(wrapper.find('dialog').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -220,7 +268,143 @@ describe('CloudSyncSettingsCard', () => {
     expect(status).not.toContain('Часть изменений')
     expect(status).not.toMatch(/PRIVATE_NAME|missing_local_binding/)
     expect(status).not.toContain(PROJECT)
+    expect(wrapper.find('[data-testid="sync-progress"]').exists()).toBe(false)
     expect(instance.importRemoteProject).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('keeps confirmed history visible between attempts without claiming the entire exchange is complete', async () => {
+    const pinia = createPinia()
+    const locale = useLocaleStore(pinia)
+    locale.language = 'ru'
+    configureCloudSessionRuntimeFactoryForTests(runtime)
+    const cloud = useCloudSessionStore(pinia)
+    cloud.initialize()
+    await cloud.login('user', 'test')
+    await cloud.unlock('key')
+    cloud.status = 'blocked'
+    cloud.canRunCycle = false
+    cloud.incompleteSync = true
+    cloud.bindingProgress = { state: 'waiting', confirmed: 0, total: 1000 }
+    const wrapper = mount(CloudSyncSettingsCard, {
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+    })
+    const status = wrapper.get('.cloud-sync-card__status')
+    expect(status.attributes('role')).toBe('status')
+    expect(status.get('progress').attributes('aria-label')).toBe('История изменений')
+    expect(status.get('progress').attributes('value')).toBe('0')
+    expect(status.get('progress').attributes('max')).toBe('1000')
+    expect(status.text()).toContain('Синхронизация продолжится автоматически.')
+    const total = new Intl.NumberFormat('ru').format(1000)
+    expect(status.text()).toContain(`Подтверждено 0 из ${total}`)
+    expect(status.text()).toMatch(/0\s*%/)
+    expect(status.text()).not.toContain('Часть изменений')
+    cloud.status = 'syncing'
+    cloud.syncingAll = true
+    cloud.syncProgress = { phase: 'Карты', step: 7, total: 8, projectName: 'PRIVATE_NAME', project: 1, count: 3 }
+    cloud.bindingProgress = { state: 'applying', confirmed: 999, total: 1000 }
+    await flushPromises()
+    expect(status.findAll('progress')).toHaveLength(1)
+    expect(status.get('progress').attributes('aria-valuetext')).toBe(`Подтверждено 999 из ${total}`)
+    expect(status.text()).toContain('Применяем изменения.')
+    expect(status.text()).toMatch(/99\s*%/)
+    expect(status.text()).not.toMatch(/100\s*%|PRIVATE_NAME|Карты/)
+    cloud.bindingProgress = { state: 'checking', confirmed: 1000, total: 1000 }
+    await flushPromises()
+    expect(status.text()).toContain('Проверяем связь с облачными проектами.')
+    expect(status.text()).toMatch(/100\s*%/)
+    expect(status.text()).not.toMatch(/заверш[её]н/)
+    locale.language = 'en'
+    locale.messages = { 'Подтверждено {confirmed} из {total}': '{confirmed} of {total} confirmed' }
+    await flushPromises()
+    expect(status.get('progress').attributes('aria-valuetext')).toBe('1,000 of 1,000 confirmed')
+    cloud.bindingProgress = null
+    await flushPromises()
+    expect(status.text()).toContain('Синхронизация выполняется')
+    expect(status.text()).toMatch(/87\s*%/)
+    expect(status.text()).not.toContain('История изменений')
+    wrapper.unmount()
+  })
+
+  it('omits unknown history counts, explains remaining registration work, and clears progress on lock', async () => {
+    const pinia = createPinia()
+    configureCloudSessionRuntimeFactoryForTests(runtime)
+    const cloud = useCloudSessionStore(pinia)
+    cloud.initialize()
+    await cloud.login('user', 'test')
+    await cloud.unlock('key')
+    cloud.status = 'syncing'
+    cloud.syncingAll = true
+    cloud.syncProgress = { phase: '', step: 5, total: 10, projectName: '', project: 0, count: 0 }
+    cloud.bindingProgress = { state: 'applying', confirmed: 3, total: 4 }
+    const wrapper = mount(CloudSyncSettingsCard, {
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+    })
+    const status = wrapper.get('.cloud-sync-card__status')
+    expect(status.text()).toMatch(/75\s*%/)
+    for (const [confirmed, total] of [[null, 8], [2, null], [0, 0], [9, 8], [-1, 8]] as const) {
+      cloud.bindingProgress = { state: 'checking', confirmed, total }
+      await flushPromises()
+      expect(status.get('progress').attributes('value')).toBeUndefined()
+      expect(status.get('progress').attributes('aria-valuetext')).toBeUndefined()
+      expect(status.text()).not.toMatch(/Подтверждено|%/)
+    }
+    cloud.syncingAll = false
+    cloud.status = 'blocked'
+    cloud.bindingProgress = { state: 'initializing', confirmed: null, total: null }
+    await flushPromises()
+    expect(status.text()).toContain('на другом устройстве')
+    expect(status.get('progress').attributes('value')).toBeUndefined()
+    await cloud.lock()
+    await flushPromises()
+    expect(status.find('progress').exists()).toBe(false)
+    expect(status.text()).not.toContain('История изменений')
+    wrapper.unmount()
+  })
+
+  it('retains the last confirmed history when a partial import waits and the next attempt loses its connection', async () => {
+    const pinia = createPinia()
+    const instance = runtime()
+    const project = {
+      project_id: PROJECT, account_id: 'account', device_id: DEVICE, bootstrap_id: TOKEN,
+      mode: 'import_remote' as const, phase: 'captured' as const, remote_state: 'active' as const,
+      initial_event_count: 0, initial_local_ordinal_hi: 0, remote_high_water: 10,
+      initial_max_server_sequence: null, blocked_reason: null,
+    }
+    const partial = { ...REGISTRY, readyForNormalCycle: false, local: [project], currentCursor: 10,
+      remote: [{ project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active' as const,
+        initial_event_count: 0, initial_max_server_sequence: 0 }] }
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: partial })
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(partial)
+    vi.mocked(instance.recoverExistingProject)
+      .mockImplementationOnce(async (_, __, report) => {
+        report?.('remaining_work', { confirmed: 6, total: 10 })
+        return { project, registry: partial, hasRemainingWork: true }
+      })
+      .mockRejectedValueOnce(new ApiError(0, 'network_error', 'private detail'))
+    configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'PRIVATE_NAME' }])
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const cloud = useCloudSessionStore(pinia)
+    cloud.initialize()
+    const wrapper = mount(CloudSyncSettingsCard, {
+      global: { plugins: [pinia], stubs: { teleport: true, IonIcon: true, IonSpinner: true } },
+    })
+    await cloud.login('user', 'test')
+    await cloud.unlock('key')
+    await flushPromises()
+    const status = wrapper.get('.cloud-sync-card__status')
+    expect(instance.recoverExistingProject).toHaveBeenCalledExactlyOnceWith(PROJECT, 'PRIVATE_NAME', expect.any(Function))
+    expect(status.text()).toContain('Синхронизация продолжится автоматически.')
+    expect(status.text()).toContain('Подтверждено 6 из 10')
+    expect(status.text()).toMatch(/60\s*%/)
+    await cloud.syncAll()
+    await flushPromises()
+    expect(instance.recoverExistingProject).toHaveBeenCalledTimes(2)
+    expect(status.text()).toContain('Нет связи с сервером. Повторим попытку автоматически.')
+    expect(status.text()).toContain('Подтверждено 6 из 10')
+    expect(status.text()).not.toMatch(/PRIVATE_NAME|private detail|network_error|заверш[её]н/)
+    expect(instance.retry).not.toHaveBeenCalled()
+    await cloud.dispose()
     wrapper.unmount()
   })
 
@@ -391,7 +575,10 @@ describe('CloudSyncSettingsCard', () => {
       initial_local_ordinal_hi: 0, remote_high_water: 0, initial_max_server_sequence: null, blocked_reason: null }
     const ready = { ...REGISTRY, remote: missing.remote, local: [imported] }
     vi.mocked(instance.reconcileProjects).mockResolvedValueOnce(missing).mockResolvedValue(ready)
-    vi.mocked(instance.importRemoteProject).mockImplementation(async () => {
+    let finish!: () => void
+    vi.mocked(instance.importRemoteProject).mockImplementation(async (_, __, report) => {
+      report?.('pulling_remote_notes', { confirmed: 2, total: 5 })
+      await new Promise<void>(resolve => { finish = resolve })
       configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Book' }])
       return { project: imported, registry: ready, hasRemainingWork: false }
     })
@@ -407,8 +594,16 @@ describe('CloudSyncSettingsCard', () => {
     await cloud.login('user', 'test')
     await cloud.unlock('key')
     await flushPromises()
+    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith(PROJECT, undefined, expect.any(Function))
+    const status = wrapper.get('.cloud-sync-card__status')
+    expect(status.text()).toContain('Подтверждено 2 из 5')
+    expect(status.text()).toMatch(/40\s*%/)
+    expect(status.text()).toContain('Применяем изменения.')
+    expect(wrapper.get<HTMLDialogElement>('dialog.sync-selection').element.open).toBe(false)
+    finish()
+    await flushPromises()
     expect(cloud.status).toBe('completed')
-    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith(PROJECT)
+    expect(status.find('progress').exists()).toBe(false)
     expect(wrapper.get<HTMLDialogElement>('dialog.sync-selection').element.open).toBe(false)
     await wrapper.findAll('button').find(button => button.text() === 'Синхронизировать')!.trigger('click')
     await flushPromises()

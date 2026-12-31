@@ -10,6 +10,7 @@ import { apiErrorMessage } from '@/api/client'
 import TotpLoginDialog from '@/components/TotpLoginDialog.vue'
 import { settingsApi } from '@/api/settings'
 import UserAgreementGate from '@/components/agreement/UserAgreementGate.vue'
+import DesktopLegalReview from '@/components/agreement/DesktopLegalReview.vue'
 import { desktopNotifications } from '@/cloud/desktopNotifications'
 import NotificationCenter from '@/components/ui/NotificationCenter.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
@@ -196,7 +197,9 @@ onBeforeUnmount(() => {
         <IonRouterOutlet />
       </div>
       <template v-else>
-        <AppShell />
+        <DesktopLegalReview>
+          <AppShell />
+        </DesktopLegalReview>
         <NotificationCenter :key="cloudHistoryEnabled ? 'cloud:' + cloudSession.username : 'local'"
           :cloud="cloudHistoryEnabled ? syncedHistory : undefined"
           :cloud-refresh-failed="cloudHistoryEnabled && cloudSession.notificationSyncError" />

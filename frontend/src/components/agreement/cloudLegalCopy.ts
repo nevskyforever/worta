@@ -1,11 +1,13 @@
 import type { LegalDocument } from '@/api/legalDocuments'
 import type { SupportedLanguage } from '@/types/api'
 
-type Labels = Record<LegalDocument['document_type'] | 'link' | 'stale' | 'required' | 'review' | 'submit'
+type Labels = Record<LegalDocument['document_type'] | 'title' | 'open' | 'link' | 'stale' | 'required' | 'review' | 'submit'
   | 'unavailable' | 'revision' | 'documentLanguage', string>
 
 export const cloudLegalCopy = {
   ru: {
+    title: 'Обновлённые документы',
+    open: 'Открыть документы',
     link: 'Политика обработки персональных данных и условия использования',
     review: 'Перед продолжением ознакомьтесь с документами.',
     revision: 'Редакция', documentLanguage: 'Язык документа',
@@ -19,6 +21,8 @@ export const cloudLegalCopy = {
     submit: 'Подтвердить выбор',
   },
   en: {
+    title: 'Updated documents',
+    open: 'Open documents',
     link: 'Privacy policy and terms of use',
     review: 'Review the documents before continuing.',
     revision: 'Revision', documentLanguage: 'Document language',
@@ -32,6 +36,8 @@ export const cloudLegalCopy = {
     submit: 'Confirm selection',
   },
   es: {
+    title: 'Documentos actualizados',
+    open: 'Abrir documentos',
     link: 'Política de privacidad y condiciones de uso',
     review: 'Revisa los documentos antes de continuar.',
     revision: 'Revisión', documentLanguage: 'Idioma del documento',
@@ -45,6 +51,8 @@ export const cloudLegalCopy = {
     submit: 'Confirmar selección',
   },
   de: {
+    title: 'Aktualisierte Dokumente',
+    open: 'Dokumente öffnen',
     link: 'Datenschutzerklärung und Nutzungsbedingungen',
     review: 'Lies die Dokumente, bevor du fortfährst.',
     revision: 'Fassung', documentLanguage: 'Dokumentsprache',
@@ -58,6 +66,8 @@ export const cloudLegalCopy = {
     submit: 'Auswahl bestätigen',
   },
   fr: {
+    title: 'Documents mis à jour',
+    open: 'Ouvrir les documents',
     link: 'Politique de confidentialité et conditions d’utilisation',
     review: 'Consultez les documents avant de continuer.',
     revision: 'Version', documentLanguage: 'Langue du document',
@@ -71,6 +81,8 @@ export const cloudLegalCopy = {
     submit: 'Confirmer la sélection',
   },
   pt_BR: {
+    title: 'Documentos atualizados',
+    open: 'Abrir documentos',
     link: 'Política de privacidade e termos de uso',
     review: 'Leia os documentos antes de continuar.',
     revision: 'Revisão', documentLanguage: 'Idioma do documento',

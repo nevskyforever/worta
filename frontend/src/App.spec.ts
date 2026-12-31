@@ -178,6 +178,37 @@ describe('App bootstrap', () => {
     platform.mockRestore()
   })
 
+  it('opens one legal review on desktop restore even before Settings has ever mounted', async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    const platform = vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
+    const pinia = createPinia()
+    const cloud = useCloudSessionStore(pinia)
+    vi.spyOn(cloud, 'initialize').mockImplementation(() => {
+      cloud.legalDocuments = [{
+        document_id: 'wotra.user_agreement', document_type: 'user_agreement', title: 'Соглашение',
+        revision: '1', language: 'ru', content_checksum: '1'.repeat(64), content: 'Обновлённый текст.',
+        mandatory: true, requires_explicit_acceptance: true, accepted: false,
+      }]
+      cloud.status = 'legal_required'
+    })
+    vi.mocked(settingsApi.get).mockResolvedValue(settingsResponse({ language: 'ru', user_agreement: true }))
+    const { wrapper } = mountApp(pinia)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="app-shell"]').exists()).toBe(true)
+    expect(wrapper.find('.cloud-sync-card').exists()).toBe(false)
+    const reviews = () => document.querySelectorAll('dialog.legal-review[open]')
+    expect(reviews()).toHaveLength(1)
+    expect(reviews()[0]?.textContent).toContain('Обновлённый текст.')
+    cloud.legalDocuments = [...cloud.legalDocuments]
+    await flushPromises()
+    expect(reviews()).toHaveLength(1)
+    cloud.status = 'logged_out'
+    await flushPromises()
+    expect(reviews()).toHaveLength(0)
+    wrapper.unmount()
+    platform.mockRestore()
+  })
+
   it('renders a resource workspace without the shell or a second cloud session', async () => {
     vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
     const pinia = createPinia()

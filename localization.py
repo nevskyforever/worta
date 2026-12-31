@@ -2530,12 +2530,52 @@ _C16_PASS3C_TRANSLATIONS = (
     ("Первоначальное подключение одного из проектов ещё не завершено.", "The initial connection of one project is not complete yet.", "La conexión inicial de uno de los proyectos aún no ha finalizado.", "Die Erstverbindung eines Projekts ist noch nicht abgeschlossen.", "La connexion initiale de l’un des projets n’est pas encore terminée.", "A conexão inicial de um dos projetos ainda não foi concluída."),
     ("Первоначальное подключение удалённого проекта выполняется на другом устройстве.", "The remote project is being initially connected on another device.", "La conexión inicial del proyecto remoto se está realizando en otro dispositivo.", "Die Erstverbindung des entfernten Projekts wird auf einem anderen Gerät ausgeführt.", "La connexion initiale du projet distant est en cours sur un autre appareil.", "A conexão inicial do projeto remoto está sendo realizada em outro dispositivo."),
     (
-        "Восстанавливаем связь с облачными проектами. Синхронизация продолжится автоматически.",
-        "Reconnecting to your cloud projects. Sync will resume automatically.",
-        "Restableciendo la conexión con tus proyectos en la nube. La sincronización se reanudará automáticamente.",
-        "Die Verbindung zu deinen Cloud-Projekten wird wiederhergestellt. Die Synchronisierung wird automatisch fortgesetzt.",
-        "Rétablissement de la connexion à vos projets dans le cloud. La synchronisation reprendra automatiquement.",
-        "Reconectando aos seus projetos na nuvem. A sincronização será retomada automaticamente.",
+        "История изменений",
+        "Change history",
+        "Historial de cambios",
+        "Änderungsverlauf",
+        "Historique des modifications",
+        "Histórico de alterações",
+    ),
+    (
+        "Проверяем связь с облачными проектами.",
+        "Checking the connection to your cloud projects.",
+        "Comprobando la conexión con tus proyectos en la nube.",
+        "Die Verbindung zu deinen Cloud-Projekten wird geprüft.",
+        "Vérification de la connexion à vos projets dans le cloud.",
+        "Verificando a conexão com seus projetos na nuvem.",
+    ),
+    (
+        "Применяем изменения.",
+        "Applying changes.",
+        "Aplicando los cambios.",
+        "Die Änderungen werden übernommen.",
+        "Application des modifications.",
+        "Aplicando as alterações.",
+    ),
+    (
+        "Синхронизация продолжится автоматически.",
+        "Sync will resume automatically.",
+        "La sincronización se reanudará automáticamente.",
+        "Die Synchronisierung wird automatisch fortgesetzt.",
+        "La synchronisation reprendra automatiquement.",
+        "A sincronização será retomada automaticamente.",
+    ),
+    (
+        "Нет связи с сервером. Повторим попытку автоматически.",
+        "No connection to the server. We’ll retry automatically.",
+        "No hay conexión con el servidor. Volveremos a intentarlo automáticamente.",
+        "Keine Verbindung zum Server. Der nächste Versuch erfolgt automatisch.",
+        "Connexion au serveur impossible. Une nouvelle tentative aura lieu automatiquement.",
+        "Sem conexão com o servidor. A próxima tentativa será automática.",
+    ),
+    (
+        "Подтверждено {confirmed} из {total}",
+        "{confirmed} of {total} confirmed",
+        "{confirmed} de {total} confirmados",
+        "{confirmed} von {total} bestätigt",
+        "{confirmed} sur {total} confirmées",
+        "{confirmed} de {total} confirmadas",
     ),
     ("Подготовка первоначальных заметок.", "Preparing initial notes.", "Preparando las notas iniciales.", "Ursprüngliche Notizen werden vorbereitet.", "Préparation des notes initiales.", "Preparando as notas iniciais."),
     (
@@ -3307,7 +3347,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>worta combines changes to different project or stage settings. The later edit takes precedence for the same setting or a group of related settings. Independent changes to the order of projects, stages or folders are combined if the list still contains the same items.</p>
 <p>When two devices edit the same starting version of a document, note or map, worta usually combines independent changes automatically. Additions and deletions are preserved. If both edits replace the same passage, the later edit takes precedence. On the Web, wait for confirmation that your changes were saved.</p>
 <p>Import uses verified cloud settings. Local paths and file links are not transferred.</p>
-<p>Long histories load in batches. If local edits cannot be verified, worta keeps a separate copy on the device and pauses sync.</p>
+<p>Long histories load in batches. While worta reconnects your cloud projects, “Change history” in cloud settings shows how many changes have been confirmed. If the connection drops, worta retries automatically.</p>
+<p>If local edits cannot be verified, worta keeps a separate copy on the device and pauses sync.</p>
 <p>Stages sync before their order. Deleting a stage that affects related data is deferred until verification.</p>
 </body></html>""",
     "es": """<html><body>
@@ -3319,7 +3360,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>worta combina los cambios en distintos ajustes de un proyecto o etapa. Para un mismo ajuste o grupo de ajustes relacionados se aplica el cambio más reciente. Los cambios independientes en el orden de los proyectos, las etapas o las carpetas se combinan si la lista conserva los mismos elementos.</p>
 <p>Si en dos dispositivos se edita la misma versión inicial de un texto, una nota o un mapa, worta suele combinar automáticamente los cambios independientes. Se conservan las adiciones y eliminaciones. Si se reemplaza el mismo fragmento dos veces, se aplica el cambio más reciente. En la web espera a que se confirme el guardado.</p>
 <p>Al importar se usan los ajustes verificados de la nube. Las rutas y los vínculos a archivos no se transfieren.</p>
-<p>Los historiales largos se cargan por partes. Si no se pueden verificar los cambios locales, worta guarda una copia separada en el dispositivo y pausa la sincronización.</p>
+<p>Los historiales largos se cargan por partes. Mientras worta restablece la conexión con tus proyectos en la nube, «Historial de cambios» en los ajustes de la nube muestra cuántos cambios se han confirmado. Si se pierde la conexión, worta vuelve a intentarlo automáticamente.</p>
+<p>Si no se pueden verificar los cambios locales, worta guarda una copia separada en el dispositivo y pausa la sincronización.</p>
 <p>Primero se sincronizan las etapas y luego su orden. Si al eliminar una etapa se afectan datos vinculados, la eliminación se aplaza hasta verificarlos.</p>
 </body></html>""",
     "de": """<html><body>
@@ -3331,7 +3373,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>worta führt Änderungen an verschiedenen Projekt- oder Etappeneinstellungen zusammen. Für dieselbe Einstellung oder eine Gruppe zusammengehöriger Einstellungen gilt die spätere Änderung. Unabhängige Änderungen an der Reihenfolge von Projekten, Etappen oder Ordnern werden zusammengeführt, wenn die Liste dieselben Einträge enthält.</p>
 <p>Wenn du auf zwei Geräten dieselbe Ausgangsversion eines Texts, einer Notiz oder einer Karte bearbeitest, führt worta unabhängige Änderungen in der Regel automatisch zusammen. Ergänzungen und Löschungen bleiben erhalten. Wird dieselbe Stelle zweimal ersetzt, gilt die spätere Änderung. Warte im Web auf die Speicherbestätigung.</p>
 <p>Der Import verwendet geprüfte Cloud-Einstellungen. Lokale Pfade und Dateiverknüpfungen werden nicht übertragen.</p>
-<p>Lange Verläufe werden in Abschnitten geladen. Kann worta lokale Änderungen nicht prüfen, bleibt eine separate Kopie auf dem Gerät und die Synchronisierung pausiert.</p>
+<p>Lange Verläufe werden in Abschnitten geladen. Während worta die Verbindung zu deinen Cloud-Projekten wiederherstellt, siehst du unter „Änderungsverlauf“ in den Cloud-Einstellungen, wie viele Änderungen bereits bestätigt wurden. Bei einem Verbindungsabbruch versucht es worta automatisch erneut.</p>
+<p>Kann worta lokale Änderungen nicht prüfen, bleibt eine separate Kopie auf dem Gerät und die Synchronisierung pausiert.</p>
 <p>Zuerst werden die Etappen synchronisiert, dann ihre Reihenfolge. Betrifft das Löschen einer Etappe verknüpfte Daten, wird es bis zur Prüfung aufgeschoben.</p>
 </body></html>""",
     "fr": """<html><body>
@@ -3343,7 +3386,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>worta combine les modifications de paramètres distincts du projet ou de l’étape. Pour un même paramètre ou un groupe de paramètres liés, la modification la plus récente prévaut. Les réorganisations indépendantes des projets, étapes ou dossiers sont combinées si la liste contient toujours les mêmes éléments.</p>
 <p>Si deux appareils partent de la même version d’un texte, d’une note ou d’une carte, worta combine généralement les modifications indépendantes de façon automatique. Les ajouts et les suppressions sont conservés. Si le même passage est remplacé deux fois, la modification la plus récente prévaut. Sur le Web, attendez la confirmation de l’enregistrement.</p>
 <p>L’importation utilise les paramètres vérifiés du cloud. Les chemins locaux et les liens vers les fichiers ne sont pas transmis.</p>
-<p>Les longs historiques sont chargés par lots. Si les modifications locales ne peuvent pas être vérifiées, worta conserve une copie distincte sur l’appareil et suspend la synchronisation.</p>
+<p>Les longs historiques sont chargés par lots. Pendant que worta rétablit la connexion à vos projets dans le cloud, « Historique des modifications » dans les paramètres du cloud indique le nombre de modifications confirmées. Si la connexion est interrompue, worta réessaie automatiquement.</p>
+<p>Si les modifications locales ne peuvent pas être vérifiées, worta conserve une copie distincte sur l’appareil et suspend la synchronisation.</p>
 <p>Les étapes sont synchronisées avant leur ordre. Si la suppression d’une étape affecte des données liées, elle est différée jusqu’à leur vérification.</p>
 </body></html>""",
     "pt_BR": """<html><body>
@@ -3355,7 +3399,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>O worta combina alterações em diferentes configurações de um projeto ou etapa. Para a mesma configuração ou um grupo de configurações relacionadas, vale a alteração mais recente. Mudanças independentes na ordem de projetos, etapas ou pastas são combinadas se a lista mantiver os mesmos itens.</p>
 <p>Quando dois dispositivos editam a mesma versão inicial de um texto, uma nota ou um mapa, o worta costuma combinar as alterações independentes automaticamente. As inclusões e exclusões são preservadas. Se o mesmo trecho for substituído duas vezes, vale a alteração mais recente. Na Web, aguarde a confirmação de que as alterações foram salvas.</p>
 <p>A importação usa as configurações verificadas da nuvem. Caminhos locais e vínculos de arquivos não são enviados.</p>
-<p>Históricos longos são carregados em partes. Se as alterações locais não puderem ser verificadas, o worta mantém uma cópia separada no dispositivo e pausa a sincronização.</p>
+<p>Históricos longos são carregados em partes. Enquanto o worta restabelece a conexão com seus projetos na nuvem, o indicador “Histórico de alterações” nas configurações da nuvem mostra quantas alterações já foram confirmadas. Se a conexão cair, o worta tentará novamente de forma automática.</p>
+<p>Se as alterações locais não puderem ser verificadas, o worta mantém uma cópia separada no dispositivo e pausa a sincronização.</p>
 <p>Primeiro, as etapas são sincronizadas e depois a ordem delas. Se excluir uma etapa afetar dados vinculados, a exclusão é adiada até a verificação.</p>
 </body></html>""",
 }
@@ -8285,6 +8330,8 @@ for _language, (_title, *_paragraphs) in {
         'If you received an invitation, follow the link in the email, choose an available username and set a password. If a username is already shown, use it. Read and accept the required terms.',
         'If self-registration is available, select Sign up on the website or sign-in page. Enter your username and email, and choose a password. Read the documents, accept the required terms and complete the anti-bot check. Repeat the check if it expires.',
         'Open the link in your email and confirm your address. If you applied for access, wait for approval. Sign in with your username or email and password. After email verification or an agreement update, you may need to accept the terms at sign-in.',
+        'The first document is already open in the “Updated documents” window. Select another title to read that document. The checkboxes and buttons stay at the bottom of the window as you scroll. If you agree to the terms, check each required box and select “Confirm selection”.',
+        'You can close the window without accepting the terms. To return to them, select “Open documents” at sign-in or in cloud settings.',
         'Your account password and encryption password serve different purposes. Resetting your account password by email does not unlock encrypted projects. Keep your recovery key in a safe place.',
     ),
     "es": (
@@ -8292,6 +8339,8 @@ for _language, (_title, *_paragraphs) in {
         'Si has recibido una invitación, abre el enlace del correo, elige un nombre de usuario disponible y crea una contraseña. Si ya hay un nombre asignado, úsalo. Lee y acepta las condiciones obligatorias.',
         'Si el registro está abierto, pulsa Registro en el sitio web o en la página de acceso. Introduce tu nombre de usuario y correo y crea una contraseña. Lee los documentos, acepta las condiciones obligatorias y confirma que no eres un robot. Si la verificación caduca, repítela.',
         'Abre el enlace del mensaje y confirma tu correo. Si solicitaste acceso, espera la aprobación. Inicia sesión con tu nombre de usuario o correo y contraseña. Tras verificar el correo o si cambia el acuerdo, puede que debas aceptar las condiciones al iniciar sesión.',
+        'En la ventana «Documentos actualizados», el primer documento ya está abierto. Para leer otro, pulsa su título. Las casillas y los botones permanecen en la parte inferior de la ventana mientras te desplazas por el texto. Si aceptas las condiciones, marca cada casilla obligatoria y pulsa «Confirmar selección».',
+        'Puedes cerrar la ventana sin aceptar las condiciones. Para volver a consultarlas, pulsa «Abrir documentos» al iniciar sesión o en los ajustes de la nube.',
         'La contraseña de la cuenta y la de cifrado tienen funciones distintas. Restablecer el acceso por correo no desbloquea los proyectos cifrados. Guarda la clave de recuperación en un lugar seguro.',
     ),
     "de": (
@@ -8299,6 +8348,8 @@ for _language, (_title, *_paragraphs) in {
         'Wenn Sie eine Einladung erhalten haben, öffnen Sie den Link in der E-Mail, wählen Sie einen freien Benutzernamen und legen Sie ein Passwort fest. Falls bereits ein Benutzername angegeben ist, verwenden Sie diesen. Lesen und akzeptieren Sie die erforderlichen Bedingungen.',
         'Wenn die Registrierung geöffnet ist, wählen Sie auf der Website oder auf der Anmeldeseite „Registrieren“. Geben Sie Ihren Benutzernamen und Ihre E-Mail-Adresse ein und legen Sie ein Passwort fest. Lesen Sie die Dokumente, akzeptieren Sie die erforderlichen Bedingungen und bestätigen Sie, dass Sie kein Roboter sind. Wiederholen Sie die Prüfung, wenn sie abgelaufen ist.',
         'Öffnen Sie den Link in der E-Mail und bestätigen Sie Ihre Adresse. Falls Sie Zugang beantragt haben, warten Sie auf die Freigabe. Melden Sie sich mit Benutzernamen oder E-Mail-Adresse und Passwort an. Nach der Bestätigung der E-Mail-Adresse oder einer Änderung der Vereinbarung müssen Sie die Bedingungen eventuell bei der Anmeldung akzeptieren.',
+        'Im Fenster „Aktualisierte Dokumente“ ist das erste Dokument bereits geöffnet. Um ein anderes zu lesen, wählen Sie dessen Titel aus. Beim Scrollen bleiben die Kontrollkästchen und Schaltflächen unten im Fenster sichtbar. Wenn Sie den Bedingungen zustimmen, markieren Sie alle erforderlichen Kästchen und wählen Sie „Auswahl bestätigen“.',
+        'Sie können das Fenster schließen, ohne die Bedingungen zu akzeptieren. Um sie erneut zu lesen, wählen Sie bei der Anmeldung oder in den Cloud-Einstellungen „Dokumente öffnen“.',
         'Kontopasswort und Verschlüsselungspasswort erfüllen unterschiedliche Aufgaben. Das Zurücksetzen des Kontopassworts per E-Mail entsperrt keine verschlüsselten Projekte. Bewahren Sie den Wiederherstellungsschlüssel sicher auf.',
     ),
     "fr": (
@@ -8306,6 +8357,8 @@ for _language, (_title, *_paragraphs) in {
         'Si vous avez reçu une invitation, ouvrez le lien du courriel, choisissez un identifiant disponible et créez un mot de passe. Si un identifiant est déjà indiqué, utilisez-le. Lisez et acceptez les conditions obligatoires.',
         'Si les inscriptions sont ouvertes, cliquez sur Inscription sur le site ou la page de connexion. Indiquez votre identifiant et votre adresse électronique, puis choisissez un mot de passe. Lisez les documents, acceptez les conditions requises et confirmez que vous êtes une personne. Recommencez si la vérification expire.',
         'Ouvrez le lien reçu par courriel et confirmez votre adresse. Si vous avez demandé un accès, attendez son approbation. Connectez-vous avec votre identifiant ou votre adresse et votre mot de passe. Après la vérification de votre adresse ou une modification du contrat, vous devrez peut-être accepter les conditions à la connexion.',
+        'Le premier document est déjà ouvert dans la fenêtre « Documents mis à jour ». Pour en lire un autre, sélectionnez son titre. Les cases à cocher et les boutons restent visibles en bas de la fenêtre lorsque vous faites défiler le texte. Si vous acceptez les conditions, cochez chaque case obligatoire et sélectionnez « Confirmer la sélection ».',
+        'Vous pouvez fermer la fenêtre sans accepter les conditions. Pour les consulter à nouveau, sélectionnez « Ouvrir les documents » à la connexion ou dans les paramètres du cloud.',
         'Le mot de passe du compte et celui du chiffrement ont des fonctions différentes. La récupération du compte par courriel ne déverrouille pas les projets chiffrés. Conservez votre clé de récupération en lieu sûr.',
     ),
     "pt_BR": (
@@ -8313,6 +8366,8 @@ for _language, (_title, *_paragraphs) in {
         'Se recebeu um convite, abra o link no e-mail, escolha um nome de usuário disponível e crie uma senha. Se já houver um nome atribuído, use esse nome. Leia e aceite os termos obrigatórios.',
         'Se o cadastro estiver aberto, selecione Cadastro no site ou na página de entrada. Informe o nome de usuário e o e-mail e crie uma senha. Leia os documentos, aceite os termos obrigatórios e confirme que você não é um robô. Se a verificação expirar, repita-a.',
         'Abra o link recebido e confirme seu e-mail. Se solicitou acesso, aguarde a aprovação. Entre com seu nome de usuário ou e-mail e senha. Após a confirmação do e-mail ou uma atualização do contrato, talvez seja necessário aceitar os termos ao entrar.',
+        'Na janela “Documentos atualizados”, o primeiro documento já está aberto. Para ler outro, selecione o título dele. As caixas de seleção e os botões permanecem na parte inferior da janela enquanto você rola o texto. Se concordar com os termos, marque todas as caixas obrigatórias e selecione “Confirmar seleção”.',
+        'Você pode fechar a janela sem aceitar os termos. Para consultá-los novamente, selecione “Abrir documentos” ao entrar ou nas configurações da nuvem.',
         'A senha da conta e a senha de criptografia têm funções diferentes. Recuperar o acesso por e-mail não desbloqueia os projetos criptografados. Guarde a chave de recuperação em um lugar seguro.',
     ),
 }.items():
@@ -8384,6 +8439,8 @@ _ADMIN_CONSOLE_STRINGS = {
     'Перед продолжением ознакомьтесь с документами.': ('Review the documents before continuing.', 'Revisa los documentos antes de continuar.', 'Lies die Dokumente, bevor du fortfährst.', 'Consultez les documents avant de continuer.', 'Leia os documentos antes de continuar.'),
     'Перемещение не подтверждено. Обновите список.': ('Move not confirmed. Refresh the list.', 'Traslado sin confirmar. Actualice la lista.', 'Verschieben nicht bestätigt. Aktualisieren Sie die Liste.', 'Déplacement non confirmé. Actualisez la liste.', 'Movimentação não confirmada. Atualize a lista.'),
     'Письмо слишком большое для просмотра.': ('This message is too large to display.', 'El mensaje es demasiado grande para mostrarlo.', 'Die Nachricht ist zu groß für die Anzeige.', 'Ce message est trop volumineux pour être affiché.', 'A mensagem é grande demais para exibir.'),
+    'Обновлённые документы': ('Updated documents', 'Documentos actualizados', 'Aktualisierte Dokumente', 'Documents mis à jour', 'Documentos atualizados'),
+    'Открыть документы': ('Open documents', 'Abrir documentos', 'Dokumente öffnen', 'Ouvrir les documents', 'Abrir documentos'),
     'Подтвердить выбор': ('Confirm selection', 'Confirmar selección', 'Auswahl bestätigen', 'Confirmer la sélection', 'Confirmar seleção'),
     'Подтвердить отправку': ('Confirm send', 'Confirmar envío', 'Versand bestätigen', 'Confirmer l’envoi', 'Confirmar envio'),
     'Показано только начало письма.': ('Only the beginning of the message is shown.', 'Solo se muestra el inicio del mensaje.', 'Nur der Anfang der Nachricht wird angezeigt.', 'Seul le début du message est affiché.', 'Apenas o início da mensagem é exibido.'),

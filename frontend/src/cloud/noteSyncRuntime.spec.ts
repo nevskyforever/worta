@@ -199,7 +199,7 @@ describe('headless normal-user Notes sync runtime', () => {
     await h.runtime.preflightLocalProject('project')
     await h.runtime.bootstrapLocalProject('project', report)
     const preview = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'importSnapshot').mockResolvedValue(null)
-    await h.runtime.recoverExistingProject('project', 'Local')
+    await h.runtime.recoverExistingProject('project', 'Local', report)
     expect(preview).not.toHaveBeenCalled()
     await h.runtime.importRemoteProject('remote', 'Импорт', report)
     preview.mockRestore()
@@ -208,7 +208,7 @@ describe('headless normal-user Notes sync runtime', () => {
     const identity = { localAccountId: IDENTITY.local_account_id, deviceId: IDENTITY.device_id }
     expect(h.bootstrap.preflightLocalProject).toHaveBeenCalledWith('project')
     expect(h.bootstrap.bootstrapLocalProject).toHaveBeenCalledWith(identity, 'project', report)
-    expect(h.bootstrap.importRemoteProject).toHaveBeenCalledWith(identity, 'project', 'Local', undefined, 'recover_existing')
+    expect(h.bootstrap.importRemoteProject).toHaveBeenCalledWith(identity, 'project', 'Local', report, 'recover_existing')
     expect(h.bootstrap.importRemoteProject).toHaveBeenCalledWith(identity, 'remote', 'Импорт', report, null)
     expect(h.bootstrap.setPaused).toHaveBeenCalledWith(identity, 'project', true)
   })
@@ -220,11 +220,12 @@ describe('headless normal-user Notes sync runtime', () => {
     const result = { project: {}, registry: READY_REGISTRY, hasRemainingWork: false }
     h.bootstrap.importRemoteProject.mockRejectedValueOnce('local_binding_unproven').mockResolvedValueOnce(result)
     try {
-      await expect(h.runtime.recoverExistingProject('project', 'Original')).resolves.toEqual(result)
+      const report = vi.fn()
+      await expect(h.runtime.recoverExistingProject('project', 'Original', report)).resolves.toEqual(result)
       expect(preview).toHaveBeenCalledExactlyOnceWith(IDENTITY.local_account_id, IDENTITY.device_id, 'project')
       expect(h.bootstrap.importRemoteProject).toHaveBeenLastCalledWith(
         { localAccountId: IDENTITY.local_account_id, deviceId: IDENTITY.device_id },
-        'project', 'Original', undefined, { recoverExisting: snapshot })
+        'project', 'Original', report, { recoverExisting: snapshot })
       h.bootstrap.importRemoteProject.mockRejectedValueOnce('local_binding_unproven').mockRejectedValueOnce('storage_error')
       preview.mockResolvedValueOnce(null)
       await expect(h.runtime.recoverExistingProject('project', 'Original')).rejects.toBe('local_binding_unproven')
