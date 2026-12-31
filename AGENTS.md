@@ -41,6 +41,14 @@ Production Desktop targets:
   explicit migration or development tools outside the normal Desktop runtime.
 * Перед каждым релизом Desktop или Web, до запуска команд с публикацией,
   обязательно выполните [проверку нерешённых ошибок](#проверка-ошибок-перед-релизом).
+* Для каждого стабильного выпуска с диагностикой автоматически регистрируйте
+  точную версию на приёмнике по [инструкции](deploy/vps/diagnostics/README.md#регистрация-версии-при-выпуске).
+  При публикации Desktop этот шаг встроен в `scripts/release-tauri-local.sh`.
+  При отдельной публикации Web после проверки пакета и до переключения сайта
+  выполните с Mac владельца `python3 scripts/maintenance/register_diagnostics_release.py --web --revision "$REVISION"`,
+  где `REVISION` — полный SHA проверенного выпуска. При ошибке остановите
+  публикацию. Не регистрируйте версии по отчётам клиентов или при тестовых
+  запусках. Согласие на отправку остаётся отдельным выбором пользователя.
 * For Desktop releases, run `Release Tauri All.sh` on the owner’s Mac to build
   and test macOS Apple Silicon and Intel in parallel. Track both builds through
   completion and resolve failures before continuing. This script publishes the
