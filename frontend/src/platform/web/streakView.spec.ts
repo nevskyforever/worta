@@ -148,10 +148,20 @@ it('matches Desktop for skills, permanent stacks, writing-only perfumes and poti
   const before = structuredClone(game)
   const quote = (time: string) => globalStreakView(game, '2026-10-05', true, true, new Date('2026-10-05T' + time + 'Z')).forecast
   const common = { kind: 'extend', length: 2, payout: { coins: 26, experience: 4000 } }
-  expect(quote('11:59:59')).toEqual({ ...common, coins: 57.2, experience: 5000 })
-  expect(quote('12:00:00')).toEqual({ ...common, coins: 70.2, experience: 7000 })
-  expect(quote('12:30:00')).toEqual({ ...common, coins: 70.2, experience: 7000 })
-  expect(quote('13:00:00')).toEqual({ ...common, coins: 57.2, experience: 5000 })
+  const effects = [
+    { name: 'Доходность', coins: 13, experience: 0 },
+    { name: '📃 Литературная поддержка дохода', coins: 13, experience: 0 },
+    { name: '⭐️ Квестовая специализация: монеты', coins: 1.3, experience: 0 },
+    { name: '📃 Литературная поддержка', coins: 0, experience: 1000 },
+  ]
+  const boosted = [
+    effects[0], { name: 'Часовое зелье доходности', coins: 13, experience: 0 },
+    effects[1], effects[2], { name: 'Часовое зелье познания', coins: 0, experience: 2000 }, effects[3],
+  ]
+  expect(quote('11:59:59')).toEqual({ ...common, coins: 57.2, experience: 5000, effects })
+  expect(quote('12:00:00')).toEqual({ ...common, coins: 70.2, experience: 7000, effects: boosted })
+  expect(quote('12:30:00')).toEqual({ ...common, coins: 70.2, experience: 7000, effects: boosted })
+  expect(quote('13:00:00')).toEqual({ ...common, coins: 57.2, experience: 5000, effects })
   expect(game).toEqual(before)
 })
 
@@ -165,7 +175,7 @@ it('rounds a rebuilt coefficient to 0.05 after skills alone or expiry, retaining
   const opened = new Date('2026-10-05T13:00:00Z')
   const quote = () => globalStreakView(game, '2026-10-05', true, true, opened).forecast
   const expected = { kind: 'extend', length: 2, coins: 25.9, experience: 2800, payout: { coins: 25.9, experience: 2000 } }
-  expect(quote()).toEqual(expected)
+  expect(quote()).toEqual({ ...expected, effects: [{ name: 'Продуктивность', coins: 0, experience: 500 }] })
   account.skills.productivity = 0
   account.legacy = {
     coefficients: ['1.000000', '1.375000', '0.000000'], completed: {}, receipts: {}, savings: null, buffs: [],
@@ -184,8 +194,15 @@ it('reconstructs a legacy coefficient once and drops expired effects from the qu
   }
   account.inventory = [{ category: 'Парфюм', item_id: 'Marocco&Bejuin', count: 1 }]
   const quote = (hour: number) => globalStreakView(game, '2026-10-05', true, true, new Date(2026, 9, 5, hour)).forecast
-  expect(quote(12)).toEqual({ kind: 'start', length: 1, coins: 600, experience: 0 })
-  expect(quote(13)).toEqual({ kind: 'start', length: 1, coins: 100, experience: 0, payout: { coins: 600, experience: 0 } })
+  const perfume = { name: '🍂 Восточный шлейф', coins: 50, experience: 0 }
+  expect(quote(12)).toEqual({ kind: 'start', length: 1, coins: 600, experience: 0,
+    effects: [{ name: '🧪⚡️ Супербустер прибыли', coins: 500, experience: 0 }, perfume] })
+  expect(quote(13)).toEqual({ kind: 'start', length: 1, coins: 100, experience: 0, effects: [perfume], payout: { coins: 600, experience: 0 } })
+  account.legacy.coefficients[0] = '12.950000'
+  account.coin_coefficient = '23.950000'
+  expect(quote(13)).toEqual({ kind: 'start', length: 1, coins: 697.5, experience: 0,
+    effects: [perfume], payout: { coins: 1197.5, experience: 0 } })
+  account.coin_coefficient = '12.000000'
   // Without a separate base the custom coefficient may already include the item.
   delete account.legacy
   expect(quote(13)).toEqual({ kind: 'start', length: 1, coins: 600, experience: 0 })
@@ -201,6 +218,7 @@ it('keeps a pending restart distinct from payout differences and ignores writing
   const opened = new Date('2026-10-05T12:30:00Z')
   expect(globalStreakView(game, '2026-10-05', true, true, opened).forecast).toEqual({
     kind: 'start', length: 1, pending: true, coins: 75, experience: 0, payout: { coins: 50, experience: 0 },
+    effects: [{ name: 'Часовое зелье доходности', coins: 25, experience: 0 }],
   })
 })
 
@@ -214,15 +232,18 @@ it('applies the complete manuscript path set to starts and extensions before rew
   ] }
   expect(quote()).toEqual({ kind: 'start', length: 1, coins: 50, experience: 0 })
   account.cabinet.relics.push('first_binding')
-  expect(quote()).toEqual({ kind: 'start', length: 1, coins: 51.5, experience: 0, payout: { coins: 50, experience: 0 } })
+  expect(quote()).toEqual({ kind: 'start', length: 1, coins: 51.5, experience: 0,
+    effects: [{ name: 'Путь большой рукописи', coins: 1.5, experience: 0 }], payout: { coins: 50, experience: 0 } })
   account.global_streak.history.push({ day: '2026-10-04', frozen: false })
-  expect(quote()).toEqual({ kind: 'extend', length: 2, coins: 20.6, experience: 2060, payout: { coins: 20, experience: 2000 } })
+  expect(quote()).toEqual({ kind: 'extend', length: 2, coins: 20.6, experience: 2060,
+    effects: [{ name: 'Путь большой рукописи', coins: 0.6, experience: 60 }], payout: { coins: 20, experience: 2000 } })
   account.level = 2
   account.coin_coefficient = '1.050000'
   account.experience_coefficient = '1.000049'
   // 23 × 1.05 × 1.03 = 24.8745. Rounding either the original reward or
   // the boosted XP coefficient before the final step changes these values.
   expect(quote()).toEqual({
-    kind: 'extend', length: 2, coins: 24.9, experience: 2060.2, payout: { coins: 24.2, experience: 2000.1 },
+    kind: 'extend', length: 2, coins: 24.9, experience: 2060.2,
+    effects: [{ name: 'Путь большой рукописи', coins: 0.7, experience: 60.1 }], payout: { coins: 24.2, experience: 2000.1 },
   })
 })

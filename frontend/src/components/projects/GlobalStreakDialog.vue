@@ -4,6 +4,7 @@ import { IonIcon } from '@ionic/vue'
 import { chevronBackOutline, chevronForwardOutline } from 'ionicons/icons'
 import { useLocaleStore } from '@/stores/locale'
 import type { GlobalStreakLoader, GlobalStreakSummary } from '@/types/api'
+import { gameLabel } from '../game/gameArt'
 import GameArt from '../game/GameArt.vue'
 import GameDetailDialog from '../game/GameDetailDialog.vue'
 import { streakIcon, streakStatusLabel } from './streakPresentation'
@@ -66,6 +67,24 @@ const history = computed(() => {
 })
 const selected = computed(() => history.value.find(item => item.day === selectedDay.value) ?? history.value.at(-1))
 const forecast = computed(() => loading.value || failed.value ? null : streak.value.forecast)
+const resources = [
+  { key: 'coins', icon: 'coins', label: 'Монеты' },
+  { key: 'experience', icon: 'level', label: 'Опыт' },
+] as const
+const breakdown = computed(() => {
+  const reward = forecast.value
+  if (!reward?.effects?.length) return null
+  const base = { coins: reward.coins, experience: reward.experience }
+  for (const effect of reward.effects) {
+    for (const { key } of resources) {
+      base[key] = Math.round((base[key] - effect[key]) * 10) / 10
+    }
+  }
+  return { base, effects: reward.effects }
+})
+function signed(value: number) {
+  return value === 0 ? '—' : (value > 0 ? '+' : '−') + locale.formatNumber(Math.abs(value))
+}
 </script>
 
 <template>
@@ -127,16 +146,30 @@ const forecast = computed(() => loading.value || failed.value ? null : streak.va
     <section v-else-if="forecast" class="forecast" aria-live="polite">
       <h3>{{ forecast.kind === 'start' ? t('Бонус за старт сегодня') : t('Бонус за продление сегодня') }}</h3>
       <p class="hint">{{ t('С учётом эффектов на момент открытия') }}</p>
-      <div class="rewards">
-        <span><GameArt icon="coins" compact />{{ t('Монеты') }} <strong>+{{ locale.formatNumber(forecast.coins) }}</strong></span>
-        <span v-if="forecast.kind === 'extend' || forecast.experience > 0"><GameArt icon="level" compact />{{ t('Опыт') }} <strong>+{{ locale.formatNumber(forecast.experience) }}</strong></span>
-      </div>
-      <div v-if="forecast.payout" class="payout">
-        <span>{{ t('По текущим правилам начисления') }}</span>
-        <span>{{ t('Монеты') }} +{{ locale.formatNumber(forecast.payout.coins) }}</span>
-        <span v-if="forecast.kind === 'extend' || forecast.payout.experience > 0">{{ t('Опыт') }} +{{ locale.formatNumber(forecast.payout.experience) }}</span>
-      </div>
+      <table class="rewards">
+        <thead>
+          <tr>
+            <th scope="row">{{ t('Итого') }}</th>
+            <th v-for="resource in resources" :key="resource.key" scope="col">
+              <span><GameArt :icon="resource.icon" compact />{{ t(resource.label) }}</span>
+              <strong>+{{ locale.formatNumber(forecast[resource.key]) }}</strong>
+            </th>
+          </tr>
+        </thead>
+        <tbody v-if="breakdown">
+          <tr class="base">
+            <th scope="row">{{ t('Базовая награда') }}</th>
+            <td v-for="{ key } in resources" :key="key">{{ locale.formatNumber(breakdown.base[key]) }}</td>
+          </tr>
+          <tr><th colspan="3" class="effects-label">{{ t('Вклад эффектов') }}</th></tr>
+          <tr v-for="(effect, index) in breakdown.effects" :key="index" class="effect">
+            <th scope="row">{{ gameLabel(t(effect.name)) }}</th>
+            <td v-for="{ key } in resources" :key="key" :class="{ negative: effect[key] < 0 }">{{ signed(effect[key]) }}</td>
+          </tr>
+        </tbody>
+      </table>
       <p v-if="forecast.pending" class="hint">{{ t('Предварительный расчёт. Начисление зависит от синхронизации стрика.') }}</p>
+      <p v-else-if="forecast.payout" class="hint">{{ t('Фактическая награда может отличаться.') }}</p>
     </section>
     <p v-if="!loading && !failed && (forecast || streak.status === 'No' || streak.status === 'Active')" class="hint">
       {{ t('Выполните дневную цель хотя бы в одном проекте или этапе с включённым стриком.') }}
@@ -211,21 +244,27 @@ const forecast = computed(() => loading.value || failed.value ? null : streak.va
 .range, small, .hint { color: var(--nf-color-text-muted); font-size: .83rem; }
 .selection { margin: .6rem 0 0; font-size: .875rem; text-align: center; }
 .forecast { padding: 1rem; background: var(--nf-color-primary-soft); border-radius: var(--nf-radius-md); }
-.rewards, .rewards span { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; }
-.rewards { margin-top: .65rem; }
-.rewards span { gap: .35rem; font-size: .9rem; }
-.rewards strong { font-size: 1.05rem; }
+.rewards {
+  width: 100%;
+  margin-top: .75rem;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+.rewards th, .rewards td { text-align: end; padding: .25rem 0 .25rem .4rem; overflow-wrap: anywhere; }
+.rewards th:first-child { text-align: start; padding-left: 0; width: 44%; }
+.rewards thead th { padding-bottom: .6rem; }
+.rewards thead th:first-child { font-size: 1rem; vertical-align: bottom; }
+.rewards th > span { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; justify-content: flex-end; font-weight: 500; }
+.rewards strong { display: block; font-size: 1.1rem; margin-top: .2rem; }
+.rewards tbody { border-top: 1px solid var(--nf-color-border); }
+.rewards tbody th { font-weight: 400; }
+.rewards .effects-label { padding-top: .55rem; font-weight: 600; }
+.base > * { padding-top: .6rem; }
+.effect th, .base { color: var(--nf-color-text-muted); }
+.effect .negative { color: var(--nf-color-danger); }
 .hint { margin: .85rem 0 0; line-height: 1.45; }
 .forecast h3 + .hint { margin-top: .3rem; }
-.payout {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .25rem .75rem;
-  margin-top: .75rem;
-  padding-top: .65rem;
-  border-top: 1px solid var(--nf-color-border);
-  font-size: .85rem;
-}
-.payout > :first-child { flex-basis: 100%; color: var(--nf-color-text-muted); }
 .retry { color: var(--nf-color-accent); padding: .5rem; background: transparent; border: 0; cursor: pointer; }
 </style>

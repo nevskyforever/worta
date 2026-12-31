@@ -2235,7 +2235,12 @@ impl ActiveBuffs {
         })
     }
 
-    fn streak_coefficient(&self, gamer: &Map<String, Value>, key: &str) -> f64 {
+    fn streak_coefficient(
+        &self,
+        gamer: &Map<String, Value>,
+        key: &str,
+        mut record: impl FnMut(&str, f64, f64),
+    ) -> f64 {
         let current = gamer_cf(gamer, key);
         let base = gamer
             .get("cf")
@@ -2294,13 +2299,23 @@ impl ActiveBuffs {
         // Legacy effects round to 0.05 after each application and once at
         // the end, including when a skill is the only active modifier.
         let round = |value: f64| (((value + 1e-9) * 20.0 + 0.5).floor() / 20.0).max(0.0);
+        if base.unwrap_or(1.0) == 1.0 && points > 0 {
+            let name = if key == "coins" {
+                "Доходность"
+            } else {
+                "Продуктивность"
+            };
+            record(name, round(value - points as f64 * 0.25), round(value));
+        }
         for buff in effects {
+            let before = round(value);
             let delta = if buff.buff_type == "negative" {
                 -buff.value.abs()
             } else {
                 buff.value
             };
             value = round(value + delta * buff.stacks as f64);
+            record(&buff.name, before, value);
         }
         round(value)
     }
@@ -3343,24 +3358,49 @@ fn global_streak_forecast(
     };
     // Reprice only the preview. Neither the stored coefficients nor signed
     // rewards can depend on the clock of the reader replaying them.
-    let multiplier = 1.0
-        + CABINET_SET_DEFINITIONS
-            .iter()
-            .filter(|set| set.effect_type == "all_rewards" && cabinet_set_active(gamer, set))
-            .map(|set| set.bonus)
-            .sum::<f64>();
     let level = integer_field(gamer, "level", 1).max(1) as u64;
-    let coin_cf = buffs.streak_coefficient(gamer, "coins") * multiplier;
-    let experience_cf = buffs.streak_coefficient(gamer, "exp") * multiplier;
-    let (coins, experience) = if portable {
-        crate::game_sync::global_streak_amounts(length as u64, level, coin_cf, experience_cf)
-    } else {
-        desktop_streak_amounts(length, level, coin_cf, experience_cf, true, lost)
+    let quote = |coin_cf, experience_cf| {
+        if portable {
+            crate::game_sync::global_streak_amounts(length as u64, level, coin_cf, experience_cf)
+        } else {
+            desktop_streak_amounts(length, level, coin_cf, experience_cf, true, lost)
+        }
     };
+    // Difference successive rounded quotes, never the saved payout (which can
+    // still include expired effects).
+    let mut effects = Vec::new();
+    let mut record = |name: &str, before: (f64, f64), after: (f64, f64)| {
+        let coins = ((after.0 - before.0) * 10.0).round() / 10.0;
+        let experience = ((after.1 - before.1) * 10.0).round() / 10.0;
+        if coins != 0.0 || experience != 0.0 {
+            effects.push(json!({"name":name, "coins":coins, "experience":experience}));
+        }
+    };
+    let coin_cf = buffs.streak_coefficient(gamer, "coins", |name, start, end| {
+        record(name, quote(start, 0.0), quote(end, 0.0))
+    });
+    let experience_cf = buffs.streak_coefficient(gamer, "exp", |name, start, end| {
+        record(name, quote(0.0, start), quote(0.0, end))
+    });
+    let mut multiplier = 1.0;
+    let mut amounts = quote(coin_cf, experience_cf);
+    for set in CABINET_SET_DEFINITIONS
+        .iter()
+        .filter(|set| set.effect_type == "all_rewards" && cabinet_set_active(gamer, set))
+    {
+        let before = amounts;
+        multiplier += set.bonus;
+        amounts = quote(coin_cf * multiplier, experience_cf * multiplier);
+        record(set.name, before, amounts);
+    }
+    let (coins, experience) = amounts;
     let mut estimate = json!({
         "kind": if length == 1 { "start" } else { "extend" },
         "length": length, "coins": coins, "experience": experience,
     });
+    if !effects.is_empty() {
+        estimate["effects"] = Value::Array(effects);
+    }
     if pending {
         estimate["pending"] = json!(true);
     }
@@ -6306,8 +6346,27 @@ mod tests {
                     true,
                 )
                 .unwrap();
+                let mut forecast = view["global_streak"]["forecast"].clone();
+                let effects = forecast.as_object_mut().unwrap().remove("effects").unwrap();
+                let mut expected = vec![json!({"name":"Доходность","coins":13.0,"experience":0.0})];
+                if coins == 70.2 {
+                    expected.push(
+                        json!({"name":"Часовое зелье доходности","coins":13.0,"experience":0.0}),
+                    );
+                }
+                expected.push(json!({"name":"📃 Литературная поддержка дохода","coins":13.0,"experience":0.0}));
+                expected.push(json!({"name":"⭐️ Квестовая специализация: монеты","coins":1.3,"experience":0.0}));
+                if coins == 70.2 {
+                    expected.push(
+                        json!({"name":"Часовое зелье познания","coins":0.0,"experience":2000.0}),
+                    );
+                }
+                expected.push(
+                    json!({"name":"📃 Литературная поддержка","coins":0.0,"experience":1000.0}),
+                );
+                assert_eq!(effects, Value::Array(expected));
                 assert_eq!(
-                    view["global_streak"]["forecast"],
+                    forecast,
                     json!({
                         "kind":"extend","length":2,"coins":coins,"experience":experience,
                         "payout":{"coins":26.0,"experience":4000.0}
@@ -6344,12 +6403,14 @@ mod tests {
             assert_eq!(
                 quote(&source),
                 json!({"kind":"start","length":1,"coins":51.5,"experience":0.0,
+                "effects":[{"name":"Путь большой рукописи","coins":1.5,"experience":0.0}],
                 "payout":{"coins":50.0,"experience":0.0}})
             );
             source["global_streak"]["global_streaks"] = json!(["2026-10-04"]);
             assert_eq!(
                 quote(&source),
                 json!({"kind":"extend","length":2,"coins":20.6,"experience":2060.0,
+                "effects":[{"name":"Путь большой рукописи","coins":0.6,"experience":60.0}],
                 "payout":{"coins":20.0,"experience":2000.0}})
             );
             source["gamer"]["level"] = json!(2);
@@ -6358,6 +6419,7 @@ mod tests {
             assert_eq!(
                 quote(&source),
                 json!({"kind":"extend","length":2,"coins":24.9,"experience":2060.2,
+                "effects":[{"name":"Путь большой рукописи","coins":0.7,"experience":60.1}],
                 "payout":{"coins":24.2,"experience":2000.1}})
             );
         }
@@ -6420,6 +6482,8 @@ mod tests {
         assert_eq!(during["coins"], 35.0);
         assert_eq!(during["experience"], 4000.0);
         assert_eq!(during["payout"]["coins"], 40.0);
+        assert_eq!(during["effects"][0]["coins"], 10.0);
+        assert_eq!(during["effects"][1]["coins"], -5.0);
         let matched = quote(&source, "2026-10-05T15:30:00");
         assert_eq!(matched["coins"], 40.0);
         assert!(matched.get("payout").is_none());

@@ -59,8 +59,16 @@ it.each([false, true])('opens streak statistics and updates the forecast in plac
   expect(view.find('.growth').exists()).toBe(false)
   expect(view.get('.forecast').text()).toContain('Бонус за старт сегодня')
   expect(view.get('.rewards').text()).toContain('+62,5')
-  expect(view.get('.rewards').text()).not.toContain('Опыт')
-  await view.setProps({ globalStreak: { ...start, forecast: { ...start.forecast, pending: true } } })
+  expect(view.get('.rewards').text().replace(/\s/g, '')).toContain('Опыт+0')
+  expect(view.find('.rewards tbody').exists()).toBe(false)
+  await view.setProps({ globalStreak: { ...start, forecast: {
+    ...start.forecast, pending: true, coins: 697.5, payout: { coins: 1197.5, experience: 0 },
+    effects: [{ name: 'Доходность', coins: 50, experience: 0 }, { name: 'Штраф', coins: -2.5, experience: 0 }],
+  } } })
+  expect(view.get('.rewards thead').text().replace(/\s/g, '')).toBe('ИтогоМонеты+697,5Опыт+0')
+  expect(view.get('.forecast').text().replace(/\s/g, '')).not.toContain('1197,5')
+  expect(view.get('.base').text()).toContain('650')
+  expect(view.findAll('.effect').map(row => row.text())).toEqual(['Доходность+50—', 'Штраф−2,5—'])
   expect(view.get('.forecast').text()).toContain('Предварительный расчёт')
 
   const history = Array.from({ length: 15 }, (_, i) => ({
@@ -115,6 +123,7 @@ it('uses a fresh snapshot on each opening and never shows an old reward when loa
     .mockRejectedValueOnce(new Error('unavailable'))
     .mockResolvedValueOnce({
       ...globalStreak, forecast: { kind: 'extend', length: 2, coins: 70.2, experience: 7000,
+        effects: [{ name: 'Часовое зелье познания', coins: 0, experience: 2000 }],
         payout: { coins: 26, experience: 4000 } },
     })
     .mockResolvedValueOnce({
@@ -139,12 +148,16 @@ it('uses a fresh snapshot on each opening and never shows an old reward when loa
   resolveFirst(globalStreak)
   await flushPromises()
   expect(view.get('.rewards').text()).toContain('+70,2')
-  expect(view.get('.payout').text()).toContain('+26')
+  expect(view.get('.effect').text().replace(/\s/g, '')).toContain('—+2000')
+  expect(view.get('.base').text().replace(/\s/g, '')).toContain('5000')
+  expect(view.get('.forecast').text()).not.toContain('+26')
+  expect(view.get('.forecast').text()).toContain('Фактическая награда может отличаться.')
   expect(view.get('dialog').text()).not.toContain('999')
   await view.get('dialog').trigger('cancel')
   await open()
   await flushPromises()
   expect(view.get('.rewards').text()).toContain('+57,2')
-  expect(view.find('.payout').exists()).toBe(false)
+  expect(view.find('.effect').exists()).toBe(false)
+  expect(view.get('.forecast').text()).not.toContain('Фактическая награда может отличаться.')
   view.unmount()
 })
