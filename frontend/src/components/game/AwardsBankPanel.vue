@@ -42,8 +42,8 @@ const t = locale.translate
 </script>
 
 <template>
-  <section class="game-panel" :aria-labelledby="'rewards-bank-title'">
-    <header v-if="view === 'bank'" class="panel-heading">
+  <section class="game-panel" :class="{ 'game-panel--bank': view === 'bank' && bank }" aria-labelledby="rewards-bank-title">
+    <header v-if="view === 'bank' && !bank" class="panel-heading">
       <div>
         <p>{{ t('Личные цели и экономика') }}</p>
         <h2 id="rewards-bank-title">{{ t('Банк') }}</h2>
@@ -97,6 +97,8 @@ const t = locale.translate
   background: var(--nf-color-surface);
   box-shadow: var(--nf-shadow-card);
 }
+
+.game-panel.game-panel--bank { padding: 0; }
 
 .panel-heading {
   display: flex;
