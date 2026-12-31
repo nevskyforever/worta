@@ -37,7 +37,7 @@ it('matches Desktop status at the writing-day boundary without settling a loss',
   expect(streakView(lost, '2027-01-05').status).toBe('No')
 })
 
-it('shows a delayed confirmed loss on its selected writing day without changing the protocol date', async () => {
+it('shows a loss on its original day even after delayed processing and conflict resolution', async () => {
   const game = gameProfile()
   game.state.global_streak.history.push({ day: '2026-12-31', frozen: false })
   const event = (await missedWritingDay(game, game.head.device_id, '2027-01-05'))!
@@ -56,9 +56,9 @@ it('shows a delayed confirmed loss on its selected writing day without changing 
   expect(recoveredGlobalStreak(selected, [{event}])).toBeUndefined()
   expect(recoveredGlobalStreak({ ...selected, resolutionPending: true }, rows)).toBeUndefined()
   const view = { ...selected, displayStreak: recoveredGlobalStreak(selected, rows) }
-  expect(globalStreakView(view, '2027-01-02', true, true).status).toBe('No')
+  expect(globalStreakView(view, '2027-01-02', true, true).status).toBe('Lose 1')
   expect(globalStreakView(view, '2027-01-05', true, true)).toEqual({
-    enabled: true, length: 0, max_length: 1, status: 'Lose 1', writing_day: '2027-01-05', history: [],
+    enabled: true, length: 0, max_length: 1, status: 'No', writing_day: '2027-01-05', history: [],
     forecast: { kind: 'start', length: 1, coins: 50, experience: 0 },
   })
   expect(globalStreakView(view, '2027-01-06', true, true).status).toBe('No')

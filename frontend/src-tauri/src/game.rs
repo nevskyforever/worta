@@ -3475,26 +3475,6 @@ fn weekly_challenge_projection(gamer: &Map<String, Value>) -> Value {
     json!({"current": current, "catalog": catalog})
 }
 
-fn global_status(root: &Value, fields: &Map<String, Value>, day: &str) -> String {
-    let marker = &root["notifications"]["last_streak_loss"];
-    if marker["writing_day"].as_str().is_some()
-        && fields.get("last_global_streak_lost_date") == Some(&marker["lost_day"])
-        && fields.get("last_global_streak_lose_len") == Some(&marker["length"])
-        && fields
-            .get("global_streaks")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
-    {
-        let mut view = fields.clone();
-        view.insert(
-            "last_global_streak_lost_date".into(),
-            marker["writing_day"].clone(),
-        );
-        return crate::streaks::canonical_global_status(&view, day);
-    }
-    crate::streaks::canonical_global_status(fields, day)
-}
-
 fn global_streak_forecast(
     connection: Option<&Connection>,
     root: &Value,
@@ -3621,7 +3601,7 @@ fn project_state(
         .and_then(Value::as_object)
         .or_else(|| root_object.get("game").and_then(Value::as_object));
     let global_status = global
-        .map(|value| global_status(root, value, logical_day))
+        .map(|value| crate::streaks::canonical_global_status(value, logical_day))
         .unwrap_or_else(|| "No".to_string());
     let streaks = global.and_then(|value| value.get("global_streaks"));
     let global_length = crate::streaks::streak_summary(streaks).1;
@@ -4908,7 +4888,7 @@ impl GameApplicationService {
         let mut targets = Vec::new();
         if let Some(fields) = global {
             let (last, length, _) = crate::streaks::streak_summary(fields.get("global_streaks"));
-            let status = global_status(&root, fields, &logical_day);
+            let status = crate::streaks::canonical_global_status(fields, &logical_day);
             targets.push(json!({
                 "id":"global", "type":"global", "name":"Глобальный",
                 "status":status,
@@ -6691,7 +6671,7 @@ mod tests {
     }
 
     #[test]
-    fn streak_projection_reports_a_delayed_loss_once_and_keeps_the_bonus_date() {
+    fn streak_projection_uses_the_loss_day_even_when_processed_later() {
         let (db, path) = loss_database(100.0, 0);
         db.execute_batch("INSERT INTO settings(key,value_json) VALUES ('global_streak','true'),('game_mode','true')").unwrap();
         let day = "2026-10-08";
@@ -6703,7 +6683,15 @@ mod tests {
             "2026-10-05"
         );
         let today = streak_view(Some(&db), &source, day, true);
-        assert_eq!(today["status"], "Lose 3");
+        assert_eq!(
+            source["notifications"]["last_streak_loss"]["writing_day"],
+            day
+        );
+        assert_eq!(
+            streak_view(Some(&db), &source, "2026-10-05", true)["status"],
+            "Lose 3"
+        );
+        assert_eq!(today["status"], "No");
         assert_eq!(today["length"], 0);
         assert_eq!(today["history"], json!([]));
         assert_eq!(today["max_length"], 3);

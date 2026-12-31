@@ -11,8 +11,8 @@ export function recoveredGlobalStreak(game: OnlineGame, rows: {event: AccountGam
   const streak = game.state.global_streak
   let first = streak.history[0]?.day
   if (!streak.enabled || game.resolutionPending) return
-  if (!first && (!streak.lost_day || !streak.lost_length)) return
-  if (first && !rows.some(row => row.event.action.kind === 'planned_day')) return
+  // A delayed replay must never replace the loss date with its processing day.
+  if (!first || !rows.some(row => row.event.action.kind === 'planned_day')) return
   const events = new Map(rows.map(({event}) => [event.header.event_id, event]))
   const prefix: StreakBase['history'] = []
   let proved = false
@@ -20,15 +20,7 @@ export function recoveredGlobalStreak(game: OnlineGame, rows: {event: AccountGam
   while (node) {
     const {action} = node
     if (action.kind === 'genesis' || action.kind === 'adopt_local') break
-    if (!first && action.kind === 'global_streak') {
-      // The wire date marks the first gap. The account may have recorded it
-      // several writing days later. Only the selected branch can prove that.
-      if (node.version === 2 && action.after.lost_day === streak.lost_day
-        && action.after.lost_length === streak.lost_length && action.writing_day !== streak.lost_day)
-        return { ...streak, lost_day: action.writing_day }
-      return
-    }
-    if (first && action.kind === 'global_streak' && node.version === 2) {
+    if (action.kind === 'global_streak' && node.version === 2) {
       const history = action.before.history
       const last = history.at(-1)
       if (!proved || !last || Date.parse(first) - Date.parse(last.day) !== DAY) break
