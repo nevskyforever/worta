@@ -50,6 +50,7 @@ it.each([false, true])('opens streak statistics and updates the forecast in plac
     global: { plugins: [pinia], stubs: { IonIcon: true } },
   })
   expect(view.find('dialog').exists()).toBe(false)
+  expect(view.get('.streak-title').find('ion-icon, ion-icon-stub').exists()).toBe(false)
   await view.get('button.workspace-summary--streak[aria-haspopup="dialog"]').trigger('click')
   expect(view.get('dialog[open]').attributes('aria-label')).toBe('Глобальный стрик')
   expect(view.get('.series').text()).toContain('ещё не начат')

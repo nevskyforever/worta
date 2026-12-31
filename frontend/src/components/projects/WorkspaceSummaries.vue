@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { IonIcon } from '@ionic/vue'
-import { pencilOutline, statsChartOutline } from 'ionicons/icons'
+import { pencilOutline } from 'ionicons/icons'
 import GameArt from '../game/GameArt.vue'
 import StreakBadge from './StreakBadge.vue'
 import GlobalStreakDialog from './GlobalStreakDialog.vue'
@@ -38,9 +38,7 @@ watch(streak, value => { if (!value) showStreak.value = false })
       <GameArt v-if="phone" class="phone-streak-art" :icon="streakIcon(streak.status)" compact />
       <span>
         <span v-if="!phone" class="streak-caption">{{ t('Ритм всех проектов') }}</span>
-        <span class="streak-title">{{ t('Глобальный стрик') }}
-          <IonIcon v-if="!phone" :icon="statsChartOutline" aria-hidden="true" />
-        </span>
+        <span class="streak-title">{{ t('Глобальный стрик') }}</span>
       </span>
       <strong v-if="phone">{{ new Intl.NumberFormat(locale.localeTag, { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(streak.length) }}</strong>
       <StreakBadge v-else
@@ -92,7 +90,6 @@ watch(streak, value => { if (!value) showStreak.value = false })
 }
 .workspace-summary--streak:is(:hover, :focus-visible) { border-color: var(--nf-color-accent); }
 .streak-caption, .streak-title { display: block; }
-.streak-title ion-icon { vertical-align: middle; font-size: .95rem; color: var(--nf-color-accent); }
 
 .workspace-summary p,
 .workspace-summary h2,
