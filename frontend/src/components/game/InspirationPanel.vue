@@ -2,6 +2,13 @@
 import { computed } from 'vue'
 import { useLocaleStore } from '@/stores/locale'
 import type { InspirationState } from '@/types/game'
+import GameArt from './GameArt.vue'
+
+const abilityIcons: Record<string, string> = {
+  creative_surge: 'lightning',
+  session_spark: 'spark',
+  challenge_focus: 'target',
+}
 
 const props=withDefaults(defineProps<{
   creativeBusy?:boolean
@@ -54,6 +61,7 @@ const t = locale.translate
 
   <div class="card-grid">
     <article v-for="ability in inspiration.abilities" :key="ability.key" class="feature-card">
+      <GameArt :icon="abilityIcons[ability.key] ?? 'inspiration'" />
       <span v-if="ability.active" class="status">{{ t('Ожидает применения') }}</span>
       <h3>{{ t(ability.name) }}</h3>
       <p>{{ t(ability.description) }}</p>
@@ -153,7 +161,9 @@ const t = locale.translate
 }
 
 .feature-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   gap: var(--nf-space-3);
   padding: var(--nf-space-4);
   border: 1px solid var(--nf-color-border);
@@ -162,8 +172,11 @@ const t = locale.translate
 }
 
 .feature-card .nf-button {
-  align-self: end;
+  margin-top: auto;
   width: fit-content;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .status {

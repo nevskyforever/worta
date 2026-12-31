@@ -54,6 +54,8 @@ it('projects only confirmed overview and growth fields, including the level cap'
   expect(wrapper.find('.buff-list').exists()).toBe(false)
   await wrapper.setProps({ view: 'growth' })
   expect(wrapper.get('#growth-panel-inspiration').text()).toContain('Творческий импульс')
+  expect(wrapper.findAll('#growth-panel-inspiration .feature-card .game-art').map(art => art.attributes('data-art')))
+    .toEqual(['lightning', 'spark', 'target'])
   expect(wrapper.get('#growth-panel-inspiration button').attributes('disabled')).toBeDefined()
   await wrapper.get('#growth-tab-skills').trigger('click')
   expect(wrapper.get('#growth-panel-skills').text()).toContain('75%')

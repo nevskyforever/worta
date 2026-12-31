@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
+import GameArt from '@/components/game/GameArt.vue'
 import InspirationPanel from '@/components/game/InspirationPanel.vue'
 import QuestsPanel from '@/components/game/QuestsPanel.vue'
 import SkillsPanel from '@/components/game/SkillsPanel.vue'
@@ -42,11 +43,11 @@ type GrowthTab = 'inspiration' | 'specialization' | 'skills' | 'quests'
 const locale = useLocaleStore()
 const t = locale.translate
 const tab = ref<GrowthTab>(props.inspiration ? 'inspiration' : 'skills')
-const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
-  { key: 'inspiration', label: 'Вдохновение' },
-  { key: 'specialization', label: 'Специализация' },
-  { key: 'skills', label: 'Навыки' },
-  { key: 'quests', label: 'Задания' },
+const tabs: ReadonlyArray<{ key: GrowthTab; label: string; icon: string }> = [
+  { key: 'inspiration', label: 'Вдохновение', icon: 'inspiration' },
+  { key: 'specialization', label: 'Специализация', icon: 'quill' },
+  { key: 'skills', label: 'Навыки', icon: 'book' },
+  { key: 'quests', label: 'Задания', icon: 'scroll' },
 ]
 </script>
 
@@ -69,6 +70,7 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
         :class="{ active: tab === item.key }"
         @click="tab = item.key"
       >
+        <GameArt :icon="item.icon" compact />
         {{ t(item.label) }}
       </button>
     </div>
@@ -151,6 +153,9 @@ const tabs: ReadonlyArray<{ key: GrowthTab; label: string }> = [
 }
 
 .growth-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nf-space-2);
   flex: 0 0 auto;
   min-height: 2.8rem;
   padding: 0.65rem 0.85rem;

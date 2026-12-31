@@ -61,5 +61,10 @@ describe('QuestsPanel', () => {
       'Низкий квест',
       'Завершённый квест',
     ])
+    expect(wrapper.findAll('.status .game-art').map(icon => icon.attributes('data-art')))
+      .toEqual(['scroll', 'scroll', 'medal'])
+    const items = quests.items.map(quest => quest.id === 'low' ? { ...quest, status: 'active' } : quest)
+    await wrapper.setProps({ quests: { ...quests, items } })
+    expect(wrapper.get('.status--active .game-art').attributes('data-art')).toBe('quill')
   })
 })
