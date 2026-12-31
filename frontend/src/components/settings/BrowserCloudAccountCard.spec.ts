@@ -308,6 +308,9 @@ it('provides verified covers on direct game entry and drops an outdated cover wh
   })
   try {
     await flushPromises()
+    const header = wrapper.get('.game-workspace > .page-header')
+    expect(header.get('h1').attributes('id')).toBe(wrapper.attributes('aria-labelledby'))
+    expect(header.text()).toBe('Игровой режим')
     const game = wrapper.getComponent(reader)
     expect(game.text()).toBe('Проект — Глава')
     game.vm.$emit('updated', { ...read, metadata: { ...read.metadata, cover_reference: { blob_id: 'b' } } })
