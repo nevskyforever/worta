@@ -82,3 +82,32 @@ def test_updated_documents_guide_uses_the_localized_dialog_and_buttons():
         guide = next(s for s in payloads[f'help/{language}.json'] if s['key'] == 'registration_admin')
         for key in ('Обновлённые документы', 'Подтвердить выбор', 'Открыть документы'):
             assert locale[key] in guide['content']
+
+
+def test_project_guides_use_the_localized_notes_maps_and_stage_actions():
+    payloads = build_payloads()
+    for language in payloads['manifest.json']['languages']:
+        locale = payloads[f'locales/{language}.json']
+        guide = {s['key']: s for s in payloads[f'help/{language}.json']}
+        projects = {s['key']: s['content'] for s in guide['projects']['children']}
+        for key in ('Заметки', 'Карты', 'Вернуться к этапу'):
+            assert locale[key] in projects['stages']
+            assert locale[key] in projects['project_notes']
+        assert locale['Карты'] in projects['mind_maps']
+        assert locale['Карты'] in guide['web_map_reading']['content']
+        assert locale['Заметки'] in guide['web_document_reading']['content']
+
+
+def test_store_and_inventory_search_is_localized_for_desktop_and_web():
+    payloads = build_payloads()
+    for language in payloads['manifest.json']['languages']:
+        locale = payloads[f'locales/{language}.json']
+        guide = {s['key']: s for s in payloads[f'help/{language}.json']}
+        shop = next(s for s in guide['game_mode']['children'] if s['key'] == 'shop_inventory')
+        assert locale['Все'] in shop['content']
+        assert locale['Все'] in guide['web_game_shop']['content']
+        assert locale['Поиск по магазину'] != locale['Поиск по инвентарю']
+        for key in ('Поиск по магазину', 'Поиск по инвентарю', 'Очистить поиск', 'Ничего не найдено'):
+            assert locale[key]
+            if language != 'ru':
+                assert locale[key] != key

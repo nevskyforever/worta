@@ -83,6 +83,8 @@ _HELP_ARTICLE_SOURCES = {
     for key in (
         "quick_start",
         "project_list",
+        "stages",
+        "project_notes",
         "settings",
         "quick_notes",
         "shortcuts",
@@ -418,24 +420,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Detach branch",
         "Прикрепить к узлу карты": "Attach to map node",
         "Выберите родительский узел карты": "Select the parent map node",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Project stages</h2>
+<p>Divide your manuscript into stages such as chapters. Each stage has its own goal, deadline and progress history.</p>
+<ol>
+<li>Open the project and click “Add stage”. Enter a name, goal and work method. Saving keeps you on the project page.</li>
+<li>Click a card to open a stage. To change its settings, use Edit or the card’s context menu.</li>
+<li>In projects with multiple stages, switch histories in the progress section. Enter totals manually for active manual stages. For stages using the built-in editor, record progress in the editor. Completed stages are read-only.</li>
+<li>To reorder stages, select “Manual order”, click Edit, drag the handles and click Save.</li>
+</ol>
+<p>On the project or stage card, select “Notes” or “Maps”. To go back to the same stage from its notes or map, select “Return to stage”. You can combine maps in project settings. Local file sync is available only in Desktop.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Project and Stage Maps</h2>
-<p>Every project and stage has its own independent idea map. Select the project or stage on the “Projects” tab and click “Map” in the action panel. The editor opens in a separate window; the root node is named after the project or stage when the map is first opened.</p>
+<h2>Maps of projects and sources</h2>
+<p>Select “Maps” on the project or stage card to open its mind map. In the “Maps” section, you can open a project map in the same window or a separate one. When you first open a map, its root node takes the name of the project or stage.</p>
 <ul>
-<li>Double-click a node or press Space to edit its text. Tab adds a child node, Enter adds a sibling, and Delete removes the selected node.</li>
-<li>“Free node” creates a first-level node outside automatic layout; its children look like second-level nodes. Regular shortcuts, the context menu, links, and Summary all work. The context menu or drag-and-drop can detach a regular branch with all its children or attach a free branch to a map node. Notes also support editing, deletion, links, and Tab for a nearby note.</li>
-<li>Nodes can be dragged. The context menu adds, links, moves, and groups nodes, while the built-in toolbar controls zoom and centering.</li>
-<li>The focus mode button on the bottom toolbar displays the selected first-level branch separately. Press it again to return to the combined map.</li>
-<li>The search icon on the top toolbar or Ctrl+F (Command+F on macOS) searches regular and free nodes as well as notes. Select a result to expand its branch, select the item, and center it on the map.</li>
-<li>Changes are saved automatically with the project data. The “Save” button and closing the window also store the map’s current state.</li>
+<li>Double-click the node or press Space to change the text. Tab adds a child node, Enter adds an adjacent node, Delete deletes the selected node.</li>
+<li>“Free node” is a first-level node outside the automatic layout; his kids look like second tier. It has shortcuts, menus, links and “Description”. Using the menu or dragging, you can detach a regular branch with all children or attach a free one to a map node. Note supports editing, deleting, links and Tab to new note nearby.</li>
+<li>Nodes can be dragged. The context menu adds, links, moves, and groups nodes, and the built-in panel controls zoom and centering.</li>
+<li>The focus mode button on the bottom panel shows the selected first level branch separately. Pressing again returns the shared map.</li>
+<li>The search icon in the top bar or Ctrl+F (Command+F on macOS) searches regular and free nodes and notes. Select a result to expand the branch you want, highlighting the item, and displaying it in the center of the map.</li>
+<li>Maps save automatically or when you click “Save map”.</li>
 <li>The Export button saves the current map as PNG, SVG or JSON. PNG and SVG are suitable for viewing and sharing, while JSON stores the editable map structure.</li>
-<li>In the edit window for a staged project, you can enable “Combine stage maps in the project map”. Each stage will then appear in the combined map as a separate first-level branch under its current name.</li>
-<li>Branch content is synchronized both ways: changes in the combined map are saved to the individual stage maps, and changes to an individual map appear the next time the combined map is opened. The project’s own nodes are preserved.</li>
-<li>Renaming, adding, deleting, and reordering stages is automatically reflected in the combined map. Turning off combining only hides the generated branches and does not delete stage maps.</li>
-<li>A completed stage is marked with ✅ in the combined map. Its existing map and its branch in the combined map are read-only. If no stage map was created, the “Map” button shows a message, and the combined map displays the same explanation in the bottom status area rather than as a separate node. A completed project map is also read-only.</li>
-<li>Deleting a project or stage also deletes its map. When a staged project is converted to a regular project, maps belonging to the removed stages are not merged into the parent map.</li>
+<li>In the Edit Project with Sources window, you can enable “Merge source maps into a project map.” Then each source is shown in the general map as a separate first-level branch under its current name.</li>
+<li>The contents of branches are synchronized in both directions: changes in the shared map are saved in individual source maps, and changes in an individual map appear the next time the shared map is opened. The project's own nodes are retained.</li>
+<li>Renaming, adding, deleting and reordering sources are automatically reflected in the overall map. Disabling merge only hides merged branches and does not remove source maps.</li>
+<li>A ✅ marks a completed stage on the combined map. Its own map and its branch on the combined map are read-only. If the stage has no saved map, selecting “Maps” displays a message. On the combined map, this message appears in the status bar. Completed project maps are also read-only.</li>
+<li>When you delete a project or source, its map is also deleted. When converting a project with sources to a regular project, the maps of the deleted sources are not merged with the parent map.</li>
 </ul>
-<p>The editor and its resources are bundled with the application, so an internet connection is not required to use the map.</p>
+<p>Maps work offline in Desktop. Web needs a server connection to load and save maps.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Project Notes</h2>
+<p>Select “Notes” on the project or stage card to see its regular notes and floating mind map notes. In the “Notes” section, you can open project notes in the same window or a separate one.</p>
+<ul>
+<li>“New Note” opens the editor with the cursor in the text; a new map node is not created. Clicking on the card opens the same editor. Changes are saved automatically, closing with the “Done” button, Escape or clicking on the background.</li>
+<li>The title is optional. The color covers the entire editor. "Done" is on the same page as palette, archive, and delete; a filled pin means pinning.</li>
+<li>Standard Ctrl/⌘ combinations work. When you paste into a rich text note, the editor keeps the text, basic formatting and HTTP, HTTPS and mailto links. When you edit the note text, external objects and custom styles are not saved. Tags are entered separated by commas and filter cards.</li>
+<li>To open this stage’s map, select “Return to stage”, then “Maps”.</li>
+<li>Search covers titles, text, tags and stage names. Search for the system tag <span data-nfprogress-system-tag="map"></span> to find map notes.</li>
+<li>Card <span data-nfprogress-system-tag="map"></span> associated with the Mind Elixir stable element identifier. Changing its text changes the same note on the map, and creating, editing or deleting it on the map is immediately reflected among the cards.</li>
+<li>System tag <span data-nfprogress-system-tag="map"></span> cannot be deleted. Text formatting is not available for this card because Mind Elixir's native format stores the note as plain text. An individual card title can be changed; this does not change the name of the card element.</li>
+<li>The Open on Map action opens the map, selects the associated note, and displays it in the center. Removing a card <span data-nfprogress-system-tag="map"></span> requires confirmation and only deletes the associated note, not other map nodes.</li>
+<li>Archiving hides a note without deleting it. Enable “Show archive” to restore it to the list. Use the up and down arrows to reorder notes within a group. Pinned notes stay at the top.</li>
+</ul>
+<p>Notes work offline in Desktop. Web needs a server connection to load and save notes. Notes in a completed project or stage are read-only.</p>
 </body></html>""",
         "Редактор карты": "Map editor",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Select a node: Tab — child, Enter — sibling, F2 — edit, Delete — delete. The map is saved automatically.",
@@ -815,24 +844,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Separar rama",
         "Прикрепить к узлу карты": "Adjuntar al nodo del mapa",
         "Выберите родительский узел карты": "Seleccione el nodo principal del mapa",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Etapas del proyecto</h2>
+<p>Divide el manuscrito en etapas, por ejemplo, capítulos. Cada etapa tiene su propia meta, plazo e historial de progreso.</p>
+<ol>
+<li>Abre el proyecto y pulsa «Agregar etapa». Indica el nombre, la meta y el método de trabajo. Al guardar, seguirás en la página del proyecto.</li>
+<li>Pulsa la tarjeta para abrir la etapa. Usa «Editar» o el menú contextual de la tarjeta para cambiar los ajustes.</li>
+<li>Si hay varias etapas, cambia de historial en la sección de progreso. Introduce los totales a mano en las etapas activas de registro manual. Si usas el editor integrado, registra allí el progreso. Las etapas terminadas son de solo lectura.</li>
+<li>Para cambiar el orden, selecciona «Orden manual», pulsa «Editar», arrastra las etapas por sus controles y pulsa «Guardar».</li>
+</ol>
+<p>En la tarjeta del proyecto o de la etapa, pulsa «Notas» o «Mapas». Para regresar a la misma etapa desde sus notas o su mapa, pulsa «Volver a la etapa». Puedes combinar los mapas en los ajustes del proyecto. Solo Desktop sincroniza archivos locales.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Mapas de proyectos y etapas</h2>
-<p>Cada proyecto y cada etapa tiene su propio mapa de ideas independiente. Seleccione el proyecto o la etapa en la pestaña «Proyectos» y pulse «Mapa» en el panel de acciones. El editor se abre en una ventana separada; al abrir el mapa por primera vez, el nodo raíz recibe el nombre del proyecto o de la etapa.</p>
+<h2>Mapas de proyectos y fuentes.</h2>
+<p>Pulsa «Mapas» en la tarjeta del proyecto o de la etapa para abrir su mapa mental. En la sección «Mapas» puedes abrir el mapa del proyecto en la misma ventana o en otra. La primera vez que abras el mapa, el nodo raíz tomará el nombre del proyecto o de la etapa.</p>
 <ul>
-<li>Haga doble clic en un nodo o pulse la barra espaciadora para editar el texto. Tab añade un nodo hijo, Intro añade un nodo hermano y Supr elimina el nodo seleccionado.</li>
-<li>«Nodo libre» crea un nodo de primer nivel fuera de la distribución automática; sus hijos parecen nodos de segundo nivel. Funcionan los atajos, el menú contextual, los enlaces y Resumen. El menú contextual o arrastrar y soltar permite separar una rama con sus hijos o adjuntar una rama libre a un nodo del mapa. Las notas admiten edición, eliminación, enlaces y Tab para crear otra cercana.</li>
-<li>Los nodos se pueden arrastrar. El menú contextual permite añadir, vincular, mover y agrupar nodos, mientras que la barra integrada controla el zoom y el centrado.</li>
-<li>El botón de modo de enfoque de la barra inferior muestra por separado la rama de primer nivel seleccionada. Púlselo de nuevo para volver al mapa combinado.</li>
-<li>El icono de búsqueda o Ctrl+F (Command+F en macOS) busca nodos normales y libres, así como notas. Elija un resultado para desplegar su rama, seleccionar el elemento y centrarlo en el mapa.</li>
-<li>Los cambios se guardan automáticamente con los datos del proyecto. El botón «Guardar» y el cierre de la ventana también almacenan el estado actual del mapa.</li>
+<li>Haga doble clic en el nodo o presione la barra espaciadora para cambiar el texto. Tab agrega un nodo secundario, Enter agrega un nodo adyacente, Eliminar elimina el nodo seleccionado.</li>
+<li>“Nodo libre” es un nodo de primer nivel fuera del diseño automático; Sus hijos parecen de segunda categoría. Tiene accesos directos, menús, enlaces y “Descripción”. Usando el menú o arrastrando, puede separar una rama normal con todos los hijos o adjuntar una libre a un nodo del mapa. Note admite edición, eliminación, enlaces y tabulación a una nueva nota cercana.</li>
+<li>Los nodos se pueden arrastrar. El menú contextual agrega, vincula, mueve y agrupa nodos, y el panel integrado controla el zoom y el centrado.</li>
+<li>El botón de modo de enfoque en el panel inferior muestra la rama de primer nivel seleccionada por separado. Al presionar nuevamente se regresa al mapa compartido.</li>
+<li>El icono de búsqueda en la barra superior o Ctrl+F (Comando+F en macOS) busca nodos y notas normales y libres. Seleccione un resultado para expandir la rama que desea, resaltando el elemento y mostrándolo en el centro del mapa.</li>
+<li>Los mapas se guardan automáticamente o al pulsar «Guardar mapa».</li>
 <li>El botón Exportar guarda el mapa actual como PNG, SVG o JSON. PNG y SVG son adecuados para ver y compartir, mientras que JSON almacena la estructura del mapa editable.</li>
-<li>En la ventana de edición de un proyecto con etapas puede activar «Combinar mapas de etapas». Cada etapa aparecerá en el mapa combinado como una rama independiente de primer nivel con su nombre actual.</li>
-<li>El contenido de las ramas se sincroniza en ambos sentidos: los cambios del mapa combinado se guardan en los mapas individuales de las etapas, y los cambios de un mapa individual aparecen la próxima vez que se abre el mapa combinado. Los nodos propios del proyecto se conservan.</li>
-<li>Los cambios de nombre, la adición, la eliminación y la reordenación de las etapas se reflejan automáticamente en el mapa combinado. Desactivar la combinación solo oculta las ramas generadas y no elimina los mapas de las etapas.</li>
-<li>Una etapa finalizada se marca con ✅ en el mapa combinado. Su mapa existente y su rama en el mapa combinado son de solo lectura. Si no se creó un mapa para la etapa, el botón «Mapa» muestra un mensaje y el mapa combinado presenta la misma explicación en la zona de estado inferior, no como un nodo separado. El mapa de un proyecto finalizado también es de solo lectura.</li>
-<li>Al eliminar un proyecto o una etapa también se elimina su mapa. Al convertir un proyecto con etapas en un proyecto normal, los mapas de las etapas eliminadas no se fusionan con el mapa principal.</li>
+<li>En la ventana Editar proyecto con fuentes, puede habilitar "Combinar mapas de origen en un mapa de proyecto". Luego, cada fuente se muestra en el mapa general como una rama separada de primer nivel con su nombre actual.</li>
+<li>El contenido de las ramas se sincroniza en ambas direcciones: los cambios en el mapa compartido se guardan en mapas de origen individuales y los cambios en un mapa individual aparecen la próxima vez que se abre el mapa compartido. Se conservan los nodos propios del proyecto.</li>
+<li>Cambiar el nombre, agregar, eliminar y reordenar fuentes se reflejan automáticamente en el mapa general. Deshabilitar la combinación solo oculta las ramas fusionadas y no elimina los mapas de origen.</li>
+<li>El símbolo ✅ indica que la etapa se ha completado en el mapa combinado. El mapa de la etapa y su rama en el mapa combinado son de solo lectura. Si no hay un mapa guardado de la etapa, al pulsar «Mapas» aparecerá un mensaje. En el mapa combinado, el mensaje aparece en la barra de estado. El mapa de un proyecto completado también es de solo lectura.</li>
+<li>Cuando eliminas un proyecto o fuente, su mapa también se elimina. Al convertir un proyecto con fuentes en un proyecto normal, los mapas de las fuentes eliminadas no se fusionan con el mapa principal.</li>
 </ul>
-<p>El editor y sus recursos se incluyen en la aplicación, por lo que no se necesita conexión a internet para utilizar el mapa.</p>
+<p>En Desktop los mapas funcionan sin conexión. En Web se necesita conexión al servidor para cargar y guardar mapas.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Notas del proyecto</h2>
+<p>Pulsa «Notas» en la tarjeta del proyecto o de la etapa para ver sus notas y las notas flotantes de su mapa. En la sección «Notas» puedes abrir las notas del proyecto en la misma ventana o en otra.</p>
+<ul>
+<li>“Nueva Nota” abre el editor con el cursor en el texto; no se crea un nuevo nodo de mapa. Al hacer clic en la tarjeta se abre el mismo editor. Los cambios se guardan automáticamente, cerrando con el botón “Listo”, Escape o haciendo clic en el fondo.</li>
+<li>El título es opcional. El color cubre todo el editor. "Listo" está en la misma página que paleta, archivar y eliminar; un alfiler lleno significa fijar.</li>
+<li>Las combinaciones estándar Ctrl/⌘ funcionan. Al pegar contenido en una nota con formato, se conservan el texto, el formato básico y los enlaces HTTP, HTTPS y mailto. Al editar el texto, no se guardan los objetos externos ni los estilos personalizados. Las etiquetas se ingresan separadas por comas y tarjetas de filtro.</li>
+<li>Para abrir el mapa de esta etapa, pulsa «Volver a la etapa» y luego «Mapas».</li>
+<li>La búsqueda abarca títulos, texto, etiquetas y nombres de etapas. Busca la etiqueta del sistema <span data-nfprogress-system-tag="map"></span> para encontrar las notas del mapa.</li>
+<li>tarjeta <span data-nfprogress-system-tag="map"></span> asociado con el identificador del elemento estable Mind Elixir. Cambiar su texto cambia la misma nota en el mapa, y crearla, editarla o eliminarla en el mapa se refleja inmediatamente entre las tarjetas.</li>
+<li>Etiqueta del sistema <span data-nfprogress-system-tag="map"></span> no se puede eliminar. El formato de texto no está disponible para esta tarjeta porque el formato nativo de Mind Elixir almacena la nota como texto sin formato. Se puede cambiar el título de una tarjeta individual; esto no cambia el nombre del elemento de la tarjeta.</li>
+<li>La acción Abrir en el mapa abre el mapa, selecciona la nota asociada y la muestra en el centro. Quitar una tarjeta <span data-nfprogress-system-tag="map"></span> requiere confirmación y solo elimina la nota asociada, no otros nodos del mapa.</li>
+<li>Archivar oculta la nota sin borrarla. Activa «Mostrar archivo» para recuperarla. Usa las flechas hacia arriba y hacia abajo para ordenar las notas de un mismo grupo. Las notas fijadas permanecen arriba.</li>
+</ul>
+<p>En Desktop las notas funcionan sin conexión. En Web se necesita conexión al servidor para cargar y guardar notas. Las notas de un proyecto o de una etapa completados son de solo lectura.</p>
 </body></html>""",
         "Редактор карты": "Editor de mapas",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Seleccione un nodo: Tab — hijo, Intro — hermano, F2 — editar, Supr — eliminar. El mapa se guarda automáticamente.",
@@ -1213,24 +1269,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Zweig abtrennen",
         "Прикрепить к узлу карты": "An Kartenknoten anhängen",
         "Выберите родительский узел карты": "Übergeordneten Kartenknoten auswählen",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Projektetappen</h2>
+<p>Teile dein Manuskript in Etappen wie Kapitel ein. Jede Etappe hat ein eigenes Ziel, eine Frist und einen Fortschrittsverlauf.</p>
+<ol>
+<li>Öffne das Projekt und klicke auf „Etappe hinzufügen“. Lege Name, Ziel und Arbeitsweise fest. Nach dem Speichern bleibst du im Projekt.</li>
+<li>Klicke zum Öffnen auf die Karte. Ändere die Einstellungen über „Bearbeiten“ oder das Kontextmenü der Karte.</li>
+<li>Bei mehreren Etappen kannst du im Fortschrittsbereich den Verlauf wechseln. Trage bei aktiven manuellen Etappen den Gesamtstand ein. Wenn du im integrierten Editor schreibst, erfasse den Fortschritt dort. Abgeschlossene Etappen sind schreibgeschützt.</li>
+<li>Wähle „Manuelle Reihenfolge“, klicke auf „Bearbeiten“, verschiebe die Etappen an den Griffen und klicke auf „Speichern“.</li>
+</ol>
+<p>Wähle auf der Projekt- oder Etappenkarte „Notizen“ oder „Karten“. Mit „Zurück zur Etappe“ gelangst du von den Notizen oder der Karte zur selben Etappe zurück. In den Projekteinstellungen kannst du Karten zusammenführen. Nur Desktop synchronisiert lokale Dateien.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Projekt- und Etappenkarten</h2>
-<p>Jedes Projekt und jede Etappe besitzt eine eigene Ideenkarte. Wählen Sie das Projekt oder die Etappe auf der Registerkarte „Projekte“ aus und klicken Sie im Aktionsbereich auf „Karte“. Der Editor wird in einem separaten Fenster geöffnet; beim ersten Öffnen erhält der Wurzelknoten den Namen des Projekts oder der Etappe.</p>
+<h2>Karten von Projekten und Quellen</h2>
+<p>Wähle auf der Projekt- oder Etappenkarte „Karten“, um die Mindmap zu öffnen. Im Bereich „Karten“ kannst du die Projektkarte im selben oder in einem separaten Fenster öffnen. Beim ersten Öffnen erhält der Wurzelknoten den Namen des Projekts oder der Etappe.</p>
 <ul>
-<li>Doppelklicken Sie auf einen Knoten oder drücken Sie die Leertaste, um den Text zu bearbeiten. Tab fügt einen untergeordneten Knoten hinzu, die Eingabetaste einen gleichgeordneten Knoten und Entf löscht den ausgewählten Knoten.</li>
-<li>„Freier Knoten“ erstellt einen Knoten erster Ebene außerhalb der automatischen Anordnung; seine Kinder sehen wie Knoten zweiter Ebene aus. Kürzel, Kontextmenü, Verknüpfungen und Zusammenfassung funktionieren wie gewohnt. Per Kontextmenü oder Drag-and-drop lässt sich ein Zweig samt Kindern abtrennen oder ein freier Zweig an einen Kartenknoten anhängen. Notizen unterstützen ebenfalls Bearbeitung, Löschen, Verknüpfungen und Tab.</li>
-<li>Knoten können gezogen werden. Über das Kontextmenü lassen sich Knoten hinzufügen, verknüpfen, verschieben und gruppieren; die integrierte Werkzeugleiste steuert Zoom und Zentrierung.</li>
-<li>Die Schaltfläche für den Fokusmodus in der unteren Werkzeugleiste zeigt den ausgewählten Zweig der ersten Ebene separat an. Ein erneuter Klick kehrt zur Gesamtkarte zurück.</li>
-<li>Das Suchsymbol oder Strg+F (Command+F unter macOS) durchsucht normale und freie Knoten sowie Notizen. Wählen Sie ein Ergebnis, um den Zweig zu öffnen, das Element auszuwählen und es in der Karte zu zentrieren.</li>
-<li>Änderungen werden automatisch mit den Projektdaten gespeichert. Auch die Schaltfläche „Speichern“ und das Schließen des Fensters sichern den aktuellen Stand der Karte.</li>
+<li>Doppelklicken Sie auf den Knoten oder drücken Sie die Leertaste, um den Text zu ändern. Mit der Tab-Taste wird ein untergeordneter Knoten hinzugefügt, mit der Eingabetaste wird ein benachbarter Knoten hinzugefügt, mit „Löschen“ wird der ausgewählte Knoten gelöscht.</li>
+<li>„Freier Knoten“ ist ein Knoten der ersten Ebene außerhalb des automatischen Layouts; Seine Kinder sehen aus wie Zweitklassiger. Es verfügt über Verknüpfungen, Menüs, Links und eine „Beschreibung“. Über das Menü oder durch Ziehen können Sie einen regulären Zweig mit allen untergeordneten Zweigen lösen oder einen freien Zweig an einen Kartenknoten anhängen. Notiz unterstützt das Bearbeiten, Löschen, Verknüpfen und Tabulatortaste, um eine neue Notiz in der Nähe zu erstellen.</li>
+<li>Knoten können gezogen werden. Das Kontextmenü fügt Knoten hinzu, verknüpft sie, verschiebt sie und gruppiert sie. Das integrierte Bedienfeld steuert Zoom und Zentrierung.</li>
+<li>Die Fokusmodus-Schaltfläche im unteren Bereich zeigt den ausgewählten Zweig der ersten Ebene separat an. Durch erneutes Drücken kehren Sie zur freigegebenen Karte zurück.</li>
+<li>Das Suchsymbol in der oberen Leiste oder Strg+F (Befehl+F unter macOS) durchsucht reguläre und freie Knoten und Notizen. Wählen Sie ein Ergebnis aus, um den gewünschten Zweig zu erweitern, das Element hervorzuheben und es in der Mitte der Karte anzuzeigen.</li>
+<li>Karten werden automatisch oder per Klick auf „Karte speichern“ gespeichert.</li>
 <li>Die Schaltfläche „Exportieren“ speichert die aktuelle Karte als PNG, SVG oder JSON. PNG und SVG eignen sich zum Anzeigen und Teilen, während JSON die bearbeitbare Kartenstruktur speichert.</li>
-<li>Im Bearbeitungsfenster eines Etappenprojekts können Sie „Etappenkarten zusammenführen“ aktivieren. Jede Etappe erscheint dann in der Gesamtkarte als eigener Zweig der ersten Ebene unter ihrem aktuellen Namen.</li>
-<li>Der Inhalt der Zweige wird in beide Richtungen synchronisiert: Änderungen in der Gesamtkarte werden in den einzelnen Etappenkarten gespeichert, und Änderungen an einer einzelnen Karte erscheinen beim nächsten Öffnen der Gesamtkarte. Projekteigene Knoten bleiben erhalten.</li>
-<li>Das Umbenennen, Hinzufügen, Löschen und Neuanordnen von Etappen wird automatisch in der Gesamtkarte berücksichtigt. Wenn die Zusammenführung deaktiviert wird, werden nur die erzeugten Zweige ausgeblendet; die Etappenkarten werden nicht gelöscht.</li>
-<li>Eine abgeschlossene Etappe wird in der Gesamtkarte mit ✅ gekennzeichnet. Ihre vorhandene Karte und ihr Zweig in der Gesamtkarte sind schreibgeschützt. Wenn keine Etappenkarte erstellt wurde, zeigt die Schaltfläche „Karte“ eine Meldung an; in der Gesamtkarte erscheint derselbe Hinweis unten im Statusbereich und nicht als eigener Knoten. Die Karte eines abgeschlossenen Projekts ist ebenfalls schreibgeschützt.</li>
-<li>Beim Löschen eines Projekts oder einer Etappe wird auch die zugehörige Karte gelöscht. Wird ein Etappenprojekt in ein normales Projekt umgewandelt, werden die Karten der entfernten Etappen nicht mit der übergeordneten Karte zusammengeführt.</li>
+<li>Im Fenster „Projekt mit Quellen bearbeiten“ können Sie „Quellkarten in eine Projektkarte zusammenführen“ aktivieren. Anschließend wird jede Quelle in der Übersichtskarte als separater Zweig der ersten Ebene unter ihrem aktuellen Namen angezeigt.</li>
+<li>Der Inhalt von Zweigen wird in beide Richtungen synchronisiert: Änderungen in der freigegebenen Karte werden in einzelnen Quellkarten gespeichert und Änderungen in einer einzelnen Karte werden angezeigt, wenn die freigegebene Karte das nächste Mal geöffnet wird. Die projekteigenen Knoten bleiben erhalten.</li>
+<li>Das Umbenennen, Hinzufügen, Löschen und Neuanordnen von Quellen wird automatisch in der Gesamtkarte widergespiegelt. Durch das Deaktivieren der Zusammenführung werden nur zusammengeführte Zweige ausgeblendet und Quellzuordnungen nicht entfernt.</li>
+<li>Eine abgeschlossene Etappe ist auf der gemeinsamen Karte mit ✅ markiert. Ihre Karte und ihr Zweig auf der gemeinsamen Karte sind schreibgeschützt. Ist für die Etappe keine Karte gespeichert, erscheint beim Klick auf „Karten“ ein Hinweis. Auf der gemeinsamen Karte erscheint er in der Statusleiste. Die Karte eines abgeschlossenen Projekts ist ebenfalls schreibgeschützt.</li>
+<li>Wenn Sie ein Projekt oder eine Quelle löschen, wird auch die zugehörige Karte gelöscht. Beim Konvertieren eines Projekts mit Quellen in ein reguläres Projekt werden die Karten der gelöschten Quellen nicht mit der übergeordneten Karte zusammengeführt.</li>
 </ul>
-<p>Der Editor und seine Ressourcen sind in der Anwendung enthalten; für die Nutzung der Karte ist daher keine Internetverbindung erforderlich.</p>
+<p>In Desktop sind Karten offline verfügbar. Web benötigt zum Laden und Speichern von Karten eine Verbindung zum Server.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Projektnotizen</h2>
+<p>Wähle auf der Projekt- oder Etappenkarte „Notizen“, um die normalen Notizen und die schwebenden Notizen der Mindmap anzuzeigen. Im Bereich „Notizen“ kannst du Projektnotizen im selben oder in einem separaten Fenster öffnen.</p>
+<ul>
+<li>„Neue Notiz“ öffnet den Editor mit dem Cursor im Text; Es wird kein neuer Kartenknoten erstellt. Durch Klicken auf die Karte wird derselbe Editor geöffnet. Änderungen werden automatisch gespeichert und mit der Schaltfläche „Fertig“, Escape oder Klicken auf den Hintergrund geschlossen.</li>
+<li>Der Titel ist optional. Die Farbe deckt den gesamten Editor ab. „Fertig“ befindet sich auf derselben Seite wie „Palette“, „Archivieren“ und „Löschen“. Ein ausgefüllter Pin bedeutet Anheften.</li>
+<li>Standard-Strg/⌘-Kombinationen funktionieren. Beim Einfügen in eine formatierte Notiz bleiben Text, grundlegende Formatierungen sowie HTTP-, HTTPS- und mailto-Links erhalten. Beim Bearbeiten des Textes werden externe Objekte und benutzerdefinierte Stile nicht gespeichert. Tags werden durch Kommas und Filterkarten getrennt eingegeben.</li>
+<li>Um die Karte dieser Etappe zu öffnen, wähle „Zurück zur Etappe“ und dann „Karten“.</li>
+<li>Die Suche erfasst Titel, Text, Tags und Etappennamen. Mit dem Systemtag <span data-nfprogress-system-tag="map"></span> findest du Kartennotizen.</li>
+<li>Karte <span data-nfprogress-system-tag="map"></span> ist mit der stabilen Elementkennung von Mind Elixir verknüpft. Wenn Sie den Text ändern, wird dieselbe Notiz auf der Karte geändert, und das Erstellen, Bearbeiten oder Löschen auf der Karte wird sofort auf den Karten angezeigt.</li>
+<li>System-Tag <span data-nfprogress-system-tag="map"></span> kann nicht gelöscht werden. Für diese Karte ist keine Textformatierung verfügbar, da das native Format von Mind Elixir die Notiz als einfachen Text speichert. Ein einzelner Kartentitel kann geändert werden; Der Name des Kartenelements wird dadurch nicht geändert.</li>
+<li>Die Aktion „Auf Karte öffnen“ öffnet die Karte, wählt die zugehörige Notiz aus und zeigt sie in der Mitte an. Entfernen einer Karte <span data-nfprogress-system-tag="map"></span> erfordert eine Bestätigung und löscht nur die zugehörige Notiz, keine anderen Kartenknoten.</li>
+<li>Beim Archivieren wird die Notiz ausgeblendet und bleibt erhalten. Aktiviere „Archiv anzeigen“, um sie wiederherzustellen. Mit den Pfeilen nach oben und unten kannst du die Notizen innerhalb einer Gruppe sortieren. Angeheftete Notizen bleiben oben.</li>
+</ul>
+<p>In Desktop sind Notizen offline verfügbar. Web benötigt zum Laden und Speichern von Notizen eine Verbindung zum Server. Notizen abgeschlossener Projekte und Etappen sind schreibgeschützt.</p>
 </body></html>""",
         "Редактор карты": "Karteneditor",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Wählen Sie einen Knoten: Tab — untergeordnet, Eingabetaste — gleichgeordnet, F2 — bearbeiten, Entf — löschen. Die Karte wird automatisch gespeichert.",
@@ -1612,24 +1695,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Détacher la branche",
         "Прикрепить к узлу карты": "Rattacher au nœud de la carte",
         "Выберите родительский узел карты": "Sélectionnez le nœud parent de la carte",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Étapes du projet</h2>
+<p>Divisez le manuscrit en étapes, par exemple en chapitres. Chaque étape a un objectif, une échéance et un historique de progression.</p>
+<ol>
+<li>Ouvrez le projet et cliquez sur « Ajouter une étape ». Indiquez le nom, l’objectif et la méthode de travail. Après l’enregistrement, vous restez dans le projet.</li>
+<li>Cliquez sur la carte pour ouvrir une étape. Utilisez « Modifier » ou le menu contextuel pour changer ses paramètres.</li>
+<li>Si le projet comporte plusieurs étapes, changez d’historique dans la section de progression. Saisissez les totaux des étapes actives en mode manuel. Si vous écrivez dans l’éditeur intégré, enregistrez la progression dans cet éditeur. Les étapes terminées sont en lecture seule.</li>
+<li>Choisissez « Ordre manuel », cliquez sur « Modifier », faites glisser les étapes par les poignées et enregistrez.</li>
+</ol>
+<p>Sur la fiche du projet ou de l’étape, cliquez sur « Notes » ou « Cartes ». Pour retrouver la même étape depuis ses notes ou sa carte, cliquez sur « Retour à l’étape ». Les paramètres du projet permettent de combiner les cartes. Seule la version Desktop synchronise les fichiers locaux.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Cartes des projets et des étapes</h2>
-<p>Chaque projet et chaque étape possède sa propre carte d’idées indépendante. Sélectionnez le projet ou l’étape dans l’onglet « Projets », puis cliquez sur « Carte » dans le panneau d’actions. L’éditeur s’ouvre dans une fenêtre séparée ; lors de la première ouverture, le nœud racine reçoit le nom du projet ou de l’étape.</p>
+<h2>Cartes des projets et des sources</h2>
+<p>Cliquez sur « Cartes » sur la fiche du projet ou de l’étape pour ouvrir sa carte mentale. Dans la rubrique « Cartes », vous pouvez ouvrir la carte du projet dans la même fenêtre ou dans une fenêtre séparée. À la première ouverture, le nœud racine prend le nom du projet ou de l’étape.</p>
 <ul>
-<li>Double-cliquez sur un nœud ou appuyez sur la barre d’espace pour modifier son texte. Tab ajoute un nœud enfant, Entrée ajoute un nœud voisin et Suppr efface le nœud sélectionné.</li>
-<li>« Nœud libre » crée un nœud de premier niveau hors de la disposition automatique ; ses enfants ressemblent aux nœuds de second niveau. Les raccourcis, le menu contextuel, les liens et le résumé fonctionnent normalement. Le menu contextuel ou le glisser-déposer permet de détacher une branche avec ses enfants ou de rattacher une branche libre à un nœud de la carte. Les notes acceptent aussi édition, suppression, liens et Tab.</li>
-<li>Les nœuds peuvent être déplacés. Le menu contextuel permet d’ajouter, de relier, de déplacer et de regrouper les nœuds, tandis que la barre intégrée contrôle le zoom et le centrage.</li>
-<li>Le bouton du mode focus dans la barre inférieure affiche séparément la branche de premier niveau sélectionnée. Appuyez à nouveau dessus pour revenir à la carte globale.</li>
-<li>L’icône de recherche ou Ctrl+F (Command+F sous macOS) recherche les nœuds ordinaires et libres ainsi que les notes. Choisissez un résultat pour développer sa branche, sélectionner l’élément et le centrer dans la carte.</li>
-<li>Les modifications sont enregistrées automatiquement avec les données du projet. Le bouton « Enregistrer » et la fermeture de la fenêtre sauvegardent également l’état actuel de la carte.</li>
+<li>Double-cliquez sur le nœud ou appuyez sur Espace pour modifier le texte. Tab ajoute un nœud enfant, Enter ajoute un nœud adjacent, Supprimer supprime le nœud sélectionné.</li>
+<li>« Nœud libre » est un nœud de premier niveau en dehors de la disposition automatique ; ses enfants ressemblent à du deuxième niveau. Il contient des raccourcis, des menus, des liens et une « Description ». En utilisant le menu ou en faisant glisser, vous pouvez détacher une branche régulière avec tous les enfants ou en attacher une gratuite à un nœud de la carte. Note prend en charge l'édition, la suppression, les liens et l'onglet vers une nouvelle note à proximité.</li>
+<li>Les nœuds peuvent être déplacés. Le menu contextuel ajoute, lie, déplace et regroupe les nœuds, et le panneau intégré contrôle le zoom et le centrage.</li>
+<li>Le bouton du mode de mise au point sur le panneau inférieur affiche séparément la branche de premier niveau sélectionnée. Un nouvel appui renvoie la carte partagée.</li>
+<li>L'icône de recherche dans la barre supérieure ou Ctrl+F (Commande+F sur macOS) recherche les nœuds et notes normaux et libres. Sélectionnez un résultat pour développer la branche souhaitée, en mettant l'élément en surbrillance et en l'affichant au centre de la carte.</li>
+<li>Les cartes sont enregistrées automatiquement ou en cliquant sur « Enregistrer la carte ».</li>
 <li>Le bouton Exporter enregistre la carte actuelle au format PNG, SVG ou JSON. PNG et SVG conviennent à la visualisation et au partage, tandis que JSON stocke la structure de la carte modifiable.</li>
-<li>Dans la fenêtre de modification d’un projet à étapes, vous pouvez activer « Regrouper les cartes des étapes ». Chaque étape apparaît alors dans la carte globale sous la forme d’une branche distincte de premier niveau portant son nom actuel.</li>
-<li>Le contenu des branches est synchronisé dans les deux sens : les modifications de la carte globale sont enregistrées dans les cartes individuelles des étapes, et celles d’une carte individuelle apparaissent à la prochaine ouverture de la carte globale. Les nœuds propres au projet sont conservés.</li>
-<li>Le renommage, l’ajout, la suppression et la réorganisation des étapes sont automatiquement répercutés dans la carte globale. La désactivation du regroupement masque uniquement les branches générées et ne supprime pas les cartes des étapes.</li>
-<li>Une étape terminée est signalée par ✅ dans la carte globale. Sa carte existante et sa branche dans la carte globale sont en lecture seule. Si aucune carte n’a été créée pour l’étape, le bouton « Carte » affiche un message et la carte globale présente la même explication dans la zone d’état inférieure, et non sous forme de nœud distinct. La carte d’un projet terminé est également en lecture seule.</li>
-<li>La suppression d’un projet ou d’une étape supprime aussi sa carte. Lorsqu’un projet à étapes est converti en projet standard, les cartes des étapes supprimées ne sont pas fusionnées avec la carte parente.</li>
+<li>Dans la fenêtre Modifier le projet avec les sources, vous pouvez activer « Fusionner les cartes sources dans une carte de projet ». Ensuite, chaque source est affichée dans la carte générale comme une branche distincte de premier niveau sous son nom actuel.</li>
+<li>Le contenu des branches est synchronisé dans les deux sens : les modifications apportées à la carte partagée sont enregistrées dans les cartes sources individuelles et les modifications apportées à une carte individuelle apparaissent à la prochaine ouverture de la carte partagée. Les propres nœuds du projet sont conservés.</li>
+<li>Renommer, ajouter, supprimer et réorganiser les sources sont automatiquement reflétés dans la carte globale. La désactivation de la fusion masque uniquement les branches fusionnées et ne supprime pas les cartes sources.</li>
+<li>Le symbole ✅ indique une étape terminée sur la carte combinée. Sa carte et sa branche sur la carte combinée sont en lecture seule. Si aucune carte n’a été enregistrée pour cette étape, un message s’affiche lorsque vous cliquez sur « Cartes ». Sur la carte combinée, il apparaît dans la barre d’état. La carte d’un projet terminé est aussi en lecture seule.</li>
+<li>Lorsque vous supprimez un projet ou une source, sa carte est également supprimée. Lors de la conversion d'un projet avec des sources en un projet standard, les cartes des sources supprimées ne sont pas fusionnées avec la carte parent.</li>
 </ul>
-<p>L’éditeur et ses ressources sont intégrés à l’application ; aucune connexion à internet n’est donc nécessaire pour utiliser la carte.</p>
+<p>Dans Desktop, les cartes sont disponibles hors ligne. Dans Web, le chargement et l’enregistrement des cartes nécessitent une connexion au serveur.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Notes de projet</h2>
+<p>Cliquez sur « Notes » sur la fiche du projet ou de l’étape pour voir ses notes et les notes flottantes de sa carte. Dans la rubrique « Notes », vous pouvez ouvrir les notes du projet dans la même fenêtre ou dans une fenêtre séparée.</p>
+<ul>
+<li>« Nouvelle note » ouvre l'éditeur avec le curseur dans le texte ; aucun nouveau nœud de carte n'est créé. Cliquer sur la carte ouvre le même éditeur. Les modifications sont enregistrées automatiquement en fermant avec le bouton « Terminé », Échapper ou en cliquant sur l'arrière-plan.</li>
+<li>Le titre est facultatif. La couleur couvre tout l'éditeur. « Terminé » se trouve sur la même page que la palette, l'archive et la suppression ; une épingle remplie signifie épingler.</li>
+<li>Les combinaisons standard Ctrl/⌘ fonctionnent. Lorsque vous collez du contenu dans une note en texte enrichi, le texte, la mise en forme de base et les liens HTTP, HTTPS et mailto sont conservés. Quand vous modifiez le texte, les objets externes et les styles personnalisés ne sont pas enregistrés. Les balises sont saisies séparées par des virgules et des cartes de filtre.</li>
+<li>Pour ouvrir la carte de cette étape, cliquez sur « Retour à l’étape », puis sur « Cartes ».</li>
+<li>La recherche porte sur les titres, le texte, les étiquettes et les noms des étapes. Recherchez l’étiquette système <span data-nfprogress-system-tag="map"></span> pour trouver les notes de la carte.</li>
+<li>Carte <span data-nfprogress-system-tag="map"></span> associé à l'identifiant de l'élément stable Mind Elixir. Changer son texte change la même note sur la carte, et sa création, sa modification ou sa suppression sur la carte est immédiatement répercutée sur les cartes.</li>
+<li>Balise système <span data-nfprogress-system-tag="map"></span> ne peut pas être supprimé. Le formatage du texte n'est pas disponible pour cette carte car le format natif de Mind Elixir stocke la note sous forme de texte brut. Le titre d'une carte individuelle peut être modifié ; cela ne change pas le nom de l'élément de carte.</li>
+<li>L'action Ouvrir sur la carte ouvre la carte, sélectionne la note associée et l'affiche au centre. Supprimer une carte <span data-nfprogress-system-tag="map"></span> nécessite une confirmation et supprime uniquement la note associée, pas les autres nœuds de la carte.</li>
+<li>Archiver une note la masque sans la supprimer. Activez « Afficher les archives » pour la restaurer. Les flèches haut et bas changent l’ordre des notes au sein du groupe. Les notes épinglées restent en tête.</li>
+</ul>
+<p>Dans Desktop, les notes sont disponibles hors ligne. Dans Web, le chargement et l’enregistrement des notes nécessitent une connexion au serveur. Les notes d’un projet ou d’une étape terminés sont en lecture seule.</p>
 </body></html>""",
         "Редактор карты": "Éditeur de cartes",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Sélectionnez un nœud : Tab — enfant, Entrée — voisin, F2 — modifier, Suppr — supprimer. La carte est enregistrée automatiquement.",
@@ -2010,24 +2120,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Desanexar ramificação",
         "Прикрепить к узлу карты": "Anexar ao nó do mapa",
         "Выберите родительский узел карты": "Selecione o nó pai do mapa",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Estágios do projeto</h2>
+<p>Divida seu manuscrito em estágios, como capítulos. Cada estágio tem meta, prazo e histórico de progresso próprios.</p>
+<ol>
+<li>Abra o projeto e clique em “Adicionar estágio”. Informe o nome, a meta e o método de trabalho. Você permanecerá no projeto depois de salvar.</li>
+<li>Clique no cartão para abrir o estágio. Use “Editar” ou o menu de contexto para mudar as configurações.</li>
+<li>Se houver vários estágios, alterne entre os históricos na seção de progresso. Informe os totais dos estágios manuais ativos. Se usar o editor integrado, registre o progresso nele. Os estágios concluídos são somente leitura.</li>
+<li>Escolha “Ordem manual”, clique em “Editar”, arraste os estágios pelas alças e clique em “Salvar”.</li>
+</ol>
+<p>No cartão do projeto ou do estágio, selecione “Notas” ou “Mapas”. Para voltar ao mesmo estágio a partir das notas ou do mapa, selecione “Voltar ao estágio”. Você pode combinar mapas nas configurações do projeto. Apenas o Desktop sincroniza arquivos locais.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Mapas de projetos e etapas</h2>
-<p>Cada projeto e cada etapa possui seu próprio mapa de ideias independente. Selecione o projeto ou a etapa na aba “Projetos” e clique em “Mapa” no painel de ações. O editor abre em uma janela separada; na primeira abertura, o nó raiz recebe o nome do projeto ou da etapa.</p>
+<h2>Mapas de projetos e fontes</h2>
+<p>Selecione “Mapas” no cartão do projeto ou do estágio para abrir o mapa mental. Na seção “Mapas”, você pode abrir o mapa do projeto na mesma janela ou em outra. Na primeira vez que você abre o mapa, o nó raiz recebe o nome do projeto ou do estágio.</p>
 <ul>
-<li>Clique duas vezes em um nó ou pressione a barra de espaço para editar o texto. Tab adiciona um nó filho, Enter adiciona um nó irmão e Delete exclui o nó selecionado.</li>
-<li>“Nó livre” cria um nó de primeiro nível fora do layout automático; seus filhos parecem nós de segundo nível. Atalhos, menu de contexto, links e Resumo funcionam normalmente. O menu de contexto ou arrastar e soltar permite desanexar uma ramificação com os filhos ou anexar uma ramificação livre a um nó do mapa. As notas também aceitam edição, exclusão, links e Tab.</li>
-<li>Os nós podem ser arrastados. O menu de contexto permite adicionar, vincular, mover e agrupar nós, enquanto a barra integrada controla o zoom e a centralização.</li>
-<li>O botão do modo de foco na barra inferior exibe separadamente a ramificação de primeiro nível selecionada. Pressione-o novamente para voltar ao mapa combinado.</li>
-<li>O ícone de pesquisa ou Ctrl+F (Command+F no macOS) pesquisa nós regulares e livres, além de notas. Selecione um resultado para expandir a ramificação, selecionar o item e centralizá-lo no mapa.</li>
-<li>As alterações são salvas automaticamente com os dados do projeto. O botão “Salvar” e o fechamento da janela também armazenam o estado atual do mapa.</li>
+<li>Clique duas vezes no nó ou pressione Espaço para alterar o texto. Tab adiciona um nó filho, Enter adiciona um nó adjacente, Delete exclui o nó selecionado.</li>
+<li>“Nó livre” é um nó de primeiro nível fora do layout automático; seus filhos parecem de segunda linha. Possui atalhos, menus, links e “Descrição”. Usando o menu ou arrastando, você pode desanexar uma ramificação regular com todos os filhos ou anexar uma ramificação livre a um nó do mapa. Nota suporta edição, exclusão, links e Tab para nova nota próxima.</li>
+<li>Os nós podem ser arrastados. O menu de contexto adiciona, vincula, move e agrupa nós, e o painel integrado controla o zoom e a centralização.</li>
+<li>O botão do modo de foco no painel inferior mostra o ramo de primeiro nível selecionado separadamente. Pressionar novamente retorna o mapa compartilhado.</li>
+<li>O ícone de pesquisa na barra superior ou Ctrl+F (Command+F no macOS) pesquisa nós e notas regulares e livres. Selecione um resultado para expandir o ramo desejado, destacando o item e exibindo-o no centro do mapa.</li>
+<li>Os mapas são salvos automaticamente ou ao clicar em “Salvar mapa”.</li>
 <li>O botão Exportar salva o mapa atual como PNG, SVG ou JSON. PNG e SVG são adequados para visualização e compartilhamento, enquanto JSON armazena a estrutura editável do mapa.</li>
-<li>Na janela de edição de um projeto com etapas, você pode ativar “Combinar mapas das etapas”. Cada etapa será exibida no mapa combinado como uma ramificação separada de primeiro nível com seu nome atual.</li>
-<li>O conteúdo das ramificações é sincronizado nos dois sentidos: as alterações no mapa combinado são salvas nos mapas individuais das etapas, e as alterações em um mapa individual aparecem na próxima vez que o mapa combinado for aberto. Os nós próprios do projeto são preservados.</li>
-<li>Renomear, adicionar, excluir e reordenar etapas é refletido automaticamente no mapa combinado. Desativar a combinação apenas oculta as ramificações geradas e não exclui os mapas das etapas.</li>
-<li>Uma etapa concluída é marcada com ✅ no mapa combinado. O mapa existente e a ramificação dessa etapa no mapa combinado são somente leitura. Se nenhum mapa da etapa tiver sido criado, o botão “Mapa” exibirá uma mensagem e o mapa combinado mostrará a mesma explicação na área de status inferior, não como um nó separado. O mapa de um projeto concluído também é somente leitura.</li>
-<li>Ao excluir um projeto ou uma etapa, seu mapa também é excluído. Ao converter um projeto com etapas em um projeto normal, os mapas das etapas removidas não são mesclados com o mapa principal.</li>
+<li>Na janela Editar projeto com fontes, você pode ativar “Mesclar mapas de origem em um mapa de projeto”. Em seguida, cada fonte é mostrada no mapa geral como uma ramificação separada de primeiro nível sob seu nome atual.</li>
+<li>O conteúdo das ramificações é sincronizado em ambas as direções: as alterações no mapa compartilhado são salvas em mapas de origem individuais e as alterações em um mapa individual aparecem na próxima vez que o mapa compartilhado for aberto. Os próprios nós do projeto são mantidos.</li>
+<li>Renomear, adicionar, excluir e reordenar fontes são refletidos automaticamente no mapa geral. Desabilitar a mesclagem apenas oculta ramificações mescladas e não remove mapas de origem.</li>
+<li>Um ✅ indica um estágio concluído no mapa combinado. O mapa do estágio e a ramificação dele no mapa combinado ficam disponíveis apenas para leitura. Se não houver um mapa salvo do estágio, uma mensagem aparecerá ao selecionar “Mapas”. No mapa combinado, ela aparecerá na barra de status. O mapa de um projeto concluído também fica disponível apenas para leitura.</li>
+<li>Quando você exclui um projeto ou origem, seu mapa também é excluído. Ao converter um projeto com fontes em um projeto normal, os mapas das fontes excluídas não são mesclados com o mapa pai.</li>
 </ul>
-<p>O editor e seus recursos estão incluídos no aplicativo, portanto não é necessária uma conexão com a internet para usar o mapa.</p>
+<p>No Desktop, os mapas funcionam offline. Na Web, é preciso se conectar ao servidor para carregar e salvar mapas.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Notas do projeto</h2>
+<p>Selecione “Notas” no cartão do projeto ou do estágio para ver as notas comuns e as notas flutuantes do mapa. Na seção “Notas”, você pode abrir as notas do projeto na mesma janela ou em outra.</p>
+<ul>
+<li>“Nova Nota” abre o editor com o cursor no texto; um novo nó do mapa não é criado. Clicar no cartão abre o mesmo editor. As alterações são salvas automaticamente, fechando com o botão “Concluído”, Escape ou clicando no fundo.</li>
+<li>O título é opcional. A cor cobre todo o editor. "Concluído" está na mesma página que paleta, arquivar e excluir; um alfinete preenchido significa fixar.</li>
+<li>As combinações padrão Ctrl/⌘ funcionam. Ao colar conteúdo em uma nota com formatação, o editor mantém o texto, a formatação básica e os links HTTP, HTTPS e mailto. Ao editar o texto, os objetos externos e os estilos personalizados não são salvos. As tags são inseridas separadas por vírgulas e cartões de filtro.</li>
+<li>Para abrir o mapa deste estágio, selecione “Voltar ao estágio” e depois “Mapas”.</li>
+<li>A pesquisa inclui títulos, texto, tags e nomes de estágios. Pesquise a tag do sistema <span data-nfprogress-system-tag="map"></span> para encontrar as notas do mapa.</li>
+<li>Cartão <span data-nfprogress-system-tag="map"></span> associado ao identificador do elemento estável Mind Elixir. Alterar seu texto altera a mesma nota no mapa, e criá-la, editá-la ou excluí-la no mapa é imediatamente refletida entre os cartões.</li>
+<li>Etiqueta do sistema <span data-nfprogress-system-tag="map"></span> não pode ser excluído. A formatação de texto não está disponível para este cartão porque o formato nativo do Mind Elixir armazena a nota como texto simples. O título de um cartão individual pode ser alterado; isso não altera o nome do elemento card.</li>
+<li>A ação Abrir no mapa abre o mapa, seleciona a nota associada e a exibe no centro. Removendo um cartão <span data-nfprogress-system-tag="map"></span> requer confirmação e exclui apenas a nota associada, não outros nós do mapa.</li>
+<li>Arquivar oculta a nota sem excluí-la. Ative “Mostrar arquivo” para restaurá-la. Use as setas para cima e para baixo para mudar a ordem dentro do grupo. As notas fixadas ficam no topo.</li>
+</ul>
+<p>No Desktop, as notas funcionam offline. Na Web, é preciso se conectar ao servidor para carregar e salvar as notas. As notas de projetos ou estágios concluídos ficam disponíveis apenas para leitura.</p>
 </body></html>""",
         "Редактор карты": "Editor de mapas",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Selecione um nó: Tab — filho, Enter — irmão, F2 — editar, Delete — excluir. O mapa é salvo automaticamente.",
@@ -2263,7 +2400,6 @@ _MANUAL_ORDER_TRANSLATIONS = {
 for _language, _translation in _MANUAL_ORDER_TRANSLATIONS.items():
     TRANSLATION_OVERRIDES[_language]["Свободный порядок"] = _translation
     TRANSLATION_OVERRIDES[_language].pop(_HELP_ARTICLE_SOURCES["project_list"], None)
-    TRANSLATION_OVERRIDES[_language].pop(MINDMAP_HELP_SOURCE, None)
 
 _MOVE_TO_FOLDER_TRANSLATIONS = {
     "en": "Move to folder",
@@ -7009,11 +7145,11 @@ for _external_language,_external_index in zip(("en","es","de","fr","pt_BR"),rang
 
 _WEB_READING_HELP = next(section["content"] for section in HELP_SECTIONS if section["key"] == "web_document_reading")
 for _language, _article in {
-    'en': '<html><body>\n<h2>Reading cloud documents on Web</h2>\n<p>Check the connected account name in Web settings. Select Refresh project status to fetch the list and read project data from the server again. You can also lock the key or sign out there.</p>\n<p>Under Projects, find the manuscript by name or ID and select Check settings. The status applies only to project settings. If the check fails, reconnect and try again.</p>\n<p>When setting up encryption for the first time, keep your recovery key in a safe place and confirm that you saved it. The key disappears from the screen after confirmation. Restoring access with the key is not available yet.</p>\n<p>Sign in and unlock the key. In Texts, search by project or stage name. In Notes, choose a project and scope.</p>\n<p>On a private device, Remember me keeps you signed in and Trust this device unlocks your key without retyping the encryption password. Each lasts up to 30 days. Locking the key clears trust. Signing out clears both. Internet access is required.</p>\n<p>For manual entry, open the text from its project or stage and confirm the change of work method. Wait for autosave confirmation. Keep the tab open on error.</p>\n<p>To change goals and deadlines, open the project and click Edit. Reopen the project in the browser after syncing on Desktop.</p>\n<p>If another device changes the text, expand the saved version. You can replace your draft with it or save your text over the displayed version. Choose again if the server version changes.</p>\n</body></html>',
-    'es': '<html><body>\n<h2>Leer documentos de la nube en Web</h2>\n<p>Comprueba el nombre de la cuenta conectada en los ajustes web. Actualiza el estado de los proyectos para volver a obtener la lista y los datos del servidor. También puedes bloquear la clave o cerrar sesión.</p>\n<p>En Proyectos, busca el manuscrito por nombre o identificador y pulsa «comprobar la configuración». El estado solo se refiere a la configuración del proyecto. Si falla la comprobación, vuelve a conectarte e inténtalo de nuevo.</p>\n<p>Al configurar el cifrado por primera vez, guarda la clave de recuperación en un lugar seguro y confirma que la has guardado. La clave desaparecerá de la pantalla. Aún no se puede recuperar el acceso con la clave.</p>\n<p>Inicia sesión y desbloquea la clave. En Textos busca por nombre de proyecto o etapa. En Notas elige proyecto y ámbito.</p>\n<p>En un dispositivo privado, Recordarme mantiene la sesión y Confiar en este dispositivo desbloquea la clave sin volver a escribir la contraseña de cifrado. Cada opción dura hasta 30 días. Bloquear la clave elimina la confianza y cerrar sesión desactiva ambas opciones. Se requiere internet.</p>\n<p>Si usas el registro manual, abre el texto desde el proyecto o etapa y confirma el cambio de método. Espera la confirmación del guardado automático. En caso de error deja la pestaña abierta.</p>\n<p>Para cambiar objetivos y plazos, abre el proyecto y pulsa Editar. Tras sincronizar en Desktop, vuelve a abrir el proyecto en el navegador.</p>\n<p>Si el texto cambia en otro dispositivo, despliega la versión guardada. Puedes sustituir tu borrador por esa versión o guardar tu texto sobre ella. Si vuelve a cambiar, elige de nuevo.</p>\n</body></html>',
-    'de': '<html><body>\n<h2>Clouddokumente im Web lesen</h2>\n<p>Prüfe in den Webeinstellungen den Namen des verbundenen Kontos. Aktualisiere den Projektstatus, um die Liste und die Projektdaten erneut vom Server abzurufen. Dort kannst du auch den Schlüssel sperren oder dich abmelden.</p>\n<p>Suche unter „Projekte“ nach dem Namen oder der Kennung des Manuskripts und wähle „Überprüfen Sie die Einstellungen“. Der Status gilt nur für die Projekteinstellungen. Falls die Prüfung fehlschlägt, stelle die Verbindung wieder her und versuche es erneut.</p>\n<p>Bewahre den Wiederherstellungsschlüssel beim ersten Einrichten der Verschlüsselung sicher auf und bestätige, dass du ihn gespeichert hast. Danach verschwindet er vom Bildschirm. Die Wiederherstellung des Zugangs mit dem Schlüssel ist noch nicht verfügbar.</p>\n<p>Melde dich an und entsperre den Schlüssel. Suche unter Texte nach Projekt oder Phase. Wähle unter Notizen das Projekt und den Bereich.</p>\n<p>Auf einem privaten Gerät hält Angemeldet bleiben die Sitzung aktiv. Diesem Gerät vertrauen entsperrt den Schlüssel ohne erneute Passworteingabe. Beides gilt jeweils bis zu 30 Tage. Sperren des Schlüssels hebt das Vertrauen auf, Abmelden beendet beides. Internet ist erforderlich.</p>\n<p>Öffne bei manueller Eingabe den Text im Projekt oder in der Phase und bestätige den Methodenwechsel. Warte auf die Bestätigung der automatischen Speicherung. Lass bei Fehlern den Tab offen.</p>\n<p>Öffne das Projekt und klicke auf Bearbeiten, um Ziele und Fristen zu ändern. Öffne es nach der Synchronisierung in Desktop erneut im Browser.</p>\n<p>Bei Änderungen auf einem anderen Gerät klappe die gespeicherte Version auf. Du kannst deinen Entwurf durch diese Version ersetzen oder deinen Text darüber speichern. Bei weiteren Änderungen musst du erneut wählen.</p>\n</body></html>',
-    'fr': '<html><body>\n<h2>Lire les documents cloud sur le Web</h2>\n<p>Vérifiez le nom du compte connecté dans les paramètres Web. Actualisez l’état des projets pour charger à nouveau la liste et les données depuis le serveur. Vous pouvez aussi verrouiller la clé ou vous déconnecter.</p>\n<p>Dans Projets, retrouvez le manuscrit par son nom ou son identifiant et sélectionnez « Vérifier les paramètres ». Le statut concerne uniquement les paramètres du projet. En cas d’échec, reconnectez-vous et réessayez.</p>\n<p>Lors de la première configuration du chiffrement, conservez la clé de récupération en lieu sûr et confirmez son enregistrement. La clé disparaît alors de l’écran. La restauration de l’accès avec cette clé n’est pas encore disponible.</p>\n<p>Connectez-vous et déverrouillez la clé. Dans Textes, cherchez par nom de projet ou d’étape. Dans Notes, choisissez le projet et la portée.</p>\n<p>Sur un appareil privé, Se souvenir de moi maintient la connexion et Faire confiance à cet appareil déverrouille la clé sans ressaisir le mot de passe de chiffrement. Chaque option dure jusqu’à 30 jours. Verrouiller la clé retire la confiance. La déconnexion annule les deux. Internet est requis.</p>\n<p>En saisie manuelle, ouvrez le texte depuis son projet ou son étape et confirmez le changement de méthode. Attendez la confirmation de l’enregistrement automatique. En cas d’erreur, gardez l’onglet ouvert.</p>\n<p>Pour modifier les objectifs et le délai, ouvrez le projet et cliquez sur Modifier. Rouvrez le projet dans le navigateur après synchronisation sur Desktop.</p>\n<p>Si le texte change sur un autre appareil, dépliez la version enregistrée. Vous pouvez remplacer votre brouillon par cette version ou enregistrer votre texte à sa place. En cas de nouvelle modification, choisissez à nouveau.</p>\n</body></html>',
-    'pt_BR': '<html><body>\n<h2>Ler documentos na nuvem na Web</h2>\n<p>Confira o nome da conta conectada nas configurações da Web. Atualize o status dos projetos para carregar novamente a lista e os dados do servidor. Você também pode bloquear a chave ou sair da conta.</p>\n<p>Em Projetos, localize o manuscrito pelo nome ou identificador e selecione “Verifique as configurações”. O status se refere apenas às configurações do projeto. Se a verificação falhar, reconecte-se e tente novamente.</p>\n<p>Ao configurar a criptografia pela primeira vez, guarde a chave de recuperação em um local seguro e confirme que a salvou. A chave desaparecerá da tela. A recuperação do acesso com a chave ainda não está disponível.</p>\n<p>Entre e desbloqueie a chave. Em Textos, pesquise pelo nome do projeto ou da etapa. Em Notas, escolha o projeto e o escopo.</p>\n<p>Em um dispositivo pessoal, Lembrar de mim mantém a sessão e Confiar neste dispositivo desbloqueia a chave sem digitar a senha de criptografia novamente. Cada opção dura até 30 dias. Bloquear a chave remove a confiança. Sair da conta desativa as duas opções. É preciso estar online.</p>\n<p>Se usar o registro manual, abra o texto pelo projeto ou pela etapa e confirme a mudança de método. Aguarde a confirmação do salvamento automático. Em caso de erro, mantenha a aba aberta.</p>\n<p>Para mudar metas e prazo, abra o projeto e clique em Editar. Após sincronizar no Desktop, reabra o projeto no navegador.</p>\n<p>Se o texto mudar em outro dispositivo, expanda a versão salva. Substitua o rascunho por essa versão ou salve seu texto sobre ela. Se houver outra alteração, escolha novamente.</p>\n</body></html>',
+    'en': '<html><body>\n<h2>Reading cloud documents on Web</h2>\n<p>Check the connected account name in Web settings. Select Refresh project status to fetch the list and read project data from the server again. You can also lock the key or sign out there.</p>\n<p>Under Projects, find the manuscript by name or ID and select Check settings. The status applies only to project settings. If the check fails, reconnect and try again.</p>\n<p>When setting up encryption for the first time, keep your recovery key in a safe place and confirm that you saved it. The key disappears from the screen after confirmation. Restoring access with the key is not available yet.</p>\n<p>Sign in and unlock the key. In Texts, search by project or stage name. Select “Notes” on the project or stage card.</p>\n<p>On a private device, Remember me keeps you signed in and Trust this device unlocks your key without retyping the encryption password. Each lasts up to 30 days. Locking the key clears trust. Signing out clears both. Internet access is required.</p>\n<p>For manual entry, open the text from its project or stage and confirm the change of work method. Wait for autosave confirmation. Keep the tab open on error.</p>\n<p>To change goals and deadlines, open the project and click Edit. Reopen the project in the browser after syncing on Desktop.</p>\n<p>If another device changes the text, expand the saved version. You can replace your draft with it or save your text over the displayed version. Choose again if the server version changes.</p>\n</body></html>',
+    'es': '<html><body>\n<h2>Leer documentos de la nube en Web</h2>\n<p>Comprueba el nombre de la cuenta conectada en los ajustes web. Actualiza el estado de los proyectos para volver a obtener la lista y los datos del servidor. También puedes bloquear la clave o cerrar sesión.</p>\n<p>En Proyectos, busca el manuscrito por nombre o identificador y pulsa «comprobar la configuración». El estado solo se refiere a la configuración del proyecto. Si falla la comprobación, vuelve a conectarte e inténtalo de nuevo.</p>\n<p>Al configurar el cifrado por primera vez, guarda la clave de recuperación en un lugar seguro y confirma que la has guardado. La clave desaparecerá de la pantalla. Aún no se puede recuperar el acceso con la clave.</p>\n<p>Inicia sesión y desbloquea la clave. En Textos busca por nombre de proyecto o etapa. Pulsa «Notas» en la tarjeta del proyecto o de la etapa.</p>\n<p>En un dispositivo privado, Recordarme mantiene la sesión y Confiar en este dispositivo desbloquea la clave sin volver a escribir la contraseña de cifrado. Cada opción dura hasta 30 días. Bloquear la clave elimina la confianza y cerrar sesión desactiva ambas opciones. Se requiere internet.</p>\n<p>Si usas el registro manual, abre el texto desde el proyecto o etapa y confirma el cambio de método. Espera la confirmación del guardado automático. En caso de error deja la pestaña abierta.</p>\n<p>Para cambiar objetivos y plazos, abre el proyecto y pulsa Editar. Tras sincronizar en Desktop, vuelve a abrir el proyecto en el navegador.</p>\n<p>Si el texto cambia en otro dispositivo, despliega la versión guardada. Puedes sustituir tu borrador por esa versión o guardar tu texto sobre ella. Si vuelve a cambiar, elige de nuevo.</p>\n</body></html>',
+    'de': '<html><body>\n<h2>Clouddokumente im Web lesen</h2>\n<p>Prüfe in den Webeinstellungen den Namen des verbundenen Kontos. Aktualisiere den Projektstatus, um die Liste und die Projektdaten erneut vom Server abzurufen. Dort kannst du auch den Schlüssel sperren oder dich abmelden.</p>\n<p>Suche unter „Projekte“ nach dem Namen oder der Kennung des Manuskripts und wähle „Überprüfen Sie die Einstellungen“. Der Status gilt nur für die Projekteinstellungen. Falls die Prüfung fehlschlägt, stelle die Verbindung wieder her und versuche es erneut.</p>\n<p>Bewahre den Wiederherstellungsschlüssel beim ersten Einrichten der Verschlüsselung sicher auf und bestätige, dass du ihn gespeichert hast. Danach verschwindet er vom Bildschirm. Die Wiederherstellung des Zugangs mit dem Schlüssel ist noch nicht verfügbar.</p>\n<p>Melde dich an und entsperre den Schlüssel. Suche unter Texte nach Projekt oder Phase. Wähle auf der Projekt- oder Etappenkarte „Notizen“ aus.</p>\n<p>Auf einem privaten Gerät hält Angemeldet bleiben die Sitzung aktiv. Diesem Gerät vertrauen entsperrt den Schlüssel ohne erneute Passworteingabe. Beides gilt jeweils bis zu 30 Tage. Sperren des Schlüssels hebt das Vertrauen auf, Abmelden beendet beides. Internet ist erforderlich.</p>\n<p>Öffne bei manueller Eingabe den Text im Projekt oder in der Phase und bestätige den Methodenwechsel. Warte auf die Bestätigung der automatischen Speicherung. Lass bei Fehlern den Tab offen.</p>\n<p>Öffne das Projekt und klicke auf Bearbeiten, um Ziele und Fristen zu ändern. Öffne es nach der Synchronisierung in Desktop erneut im Browser.</p>\n<p>Bei Änderungen auf einem anderen Gerät klappe die gespeicherte Version auf. Du kannst deinen Entwurf durch diese Version ersetzen oder deinen Text darüber speichern. Bei weiteren Änderungen musst du erneut wählen.</p>\n</body></html>',
+    'fr': '<html><body>\n<h2>Lire les documents cloud sur le Web</h2>\n<p>Vérifiez le nom du compte connecté dans les paramètres Web. Actualisez l’état des projets pour charger à nouveau la liste et les données depuis le serveur. Vous pouvez aussi verrouiller la clé ou vous déconnecter.</p>\n<p>Dans Projets, retrouvez le manuscrit par son nom ou son identifiant et sélectionnez « Vérifier les paramètres ». Le statut concerne uniquement les paramètres du projet. En cas d’échec, reconnectez-vous et réessayez.</p>\n<p>Lors de la première configuration du chiffrement, conservez la clé de récupération en lieu sûr et confirmez son enregistrement. La clé disparaît alors de l’écran. La restauration de l’accès avec cette clé n’est pas encore disponible.</p>\n<p>Connectez-vous et déverrouillez la clé. Dans Textes, cherchez par nom de projet ou d’étape. Cliquez sur « Notes » sur la fiche du projet ou de l’étape.</p>\n<p>Sur un appareil privé, Se souvenir de moi maintient la connexion et Faire confiance à cet appareil déverrouille la clé sans ressaisir le mot de passe de chiffrement. Chaque option dure jusqu’à 30 jours. Verrouiller la clé retire la confiance. La déconnexion annule les deux. Internet est requis.</p>\n<p>En saisie manuelle, ouvrez le texte depuis son projet ou son étape et confirmez le changement de méthode. Attendez la confirmation de l’enregistrement automatique. En cas d’erreur, gardez l’onglet ouvert.</p>\n<p>Pour modifier les objectifs et le délai, ouvrez le projet et cliquez sur Modifier. Rouvrez le projet dans le navigateur après synchronisation sur Desktop.</p>\n<p>Si le texte change sur un autre appareil, dépliez la version enregistrée. Vous pouvez remplacer votre brouillon par cette version ou enregistrer votre texte à sa place. En cas de nouvelle modification, choisissez à nouveau.</p>\n</body></html>',
+    'pt_BR': '<html><body>\n<h2>Ler documentos na nuvem na Web</h2>\n<p>Confira o nome da conta conectada nas configurações da Web. Atualize o status dos projetos para carregar novamente a lista e os dados do servidor. Você também pode bloquear a chave ou sair da conta.</p>\n<p>Em Projetos, localize o manuscrito pelo nome ou identificador e selecione “Verifique as configurações”. O status se refere apenas às configurações do projeto. Se a verificação falhar, reconecte-se e tente novamente.</p>\n<p>Ao configurar a criptografia pela primeira vez, guarde a chave de recuperação em um local seguro e confirme que a salvou. A chave desaparecerá da tela. A recuperação do acesso com a chave ainda não está disponível.</p>\n<p>Entre e desbloqueie a chave. Em Textos, pesquise pelo nome do projeto ou da etapa. Selecione “Notas” no cartão do projeto ou do estágio.</p>\n<p>Em um dispositivo pessoal, Lembrar de mim mantém a sessão e Confiar neste dispositivo desbloqueia a chave sem digitar a senha de criptografia novamente. Cada opção dura até 30 dias. Bloquear a chave remove a confiança. Sair da conta desativa as duas opções. É preciso estar online.</p>\n<p>Se usar o registro manual, abra o texto pelo projeto ou pela etapa e confirme a mudança de método. Aguarde a confirmação do salvamento automático. Em caso de erro, mantenha a aba aberta.</p>\n<p>Para mudar metas e prazo, abra o projeto e clique em Editar. Após sincronizar no Desktop, reabra o projeto no navegador.</p>\n<p>Se o texto mudar em outro dispositivo, expanda a versão salva. Substitua o rascunho por essa versão ou salve seu texto sobre ela. Se houver outra alteração, escolha novamente.</p>\n</body></html>',
 }.items():
     TRANSLATION_OVERRIDES[_language][_WEB_READING_HELP] = _article
 
@@ -7086,11 +7222,11 @@ for _language, _article in {
 
 _web_map_article = next(section["content"] for section in HELP_SECTIONS if section["key"] == "web_map_reading")
 for _language, (_title, _open, _edit) in {
-    'en': ('Project maps on the Web', 'Sign in, unlock your key and choose a project or stage. Open Map. An internet connection and verified history are required. Locking the key hides the map.', 'Floating notes are saved with the map. Use Edit to change your plan or Add stage to create the first stage. In compatible Web and Desktop projects, create and edit texts, maps and notes for the project or a stage. Saving is only available when the server verifies format support on all registered devices. To receive Web changes, connect the project to the same account on Desktop and sync. Notes support tags, pinning and checklists. Edit node text or add child nodes. External images and links stay closed. Click Save and wait for server confirmation. Keep the tab open if saving fails. If another device edited the map, expand the saved version and review its linked notes. Use this version replaces your draft. Keep this device’s map sends your map with its notes.'),
-    'es': ('Mapas del proyecto en la Web', 'Inicia sesión, desbloquea la clave y elige un proyecto o etapa. Abre Mapa. Se requieren conexión e historial verificado. Al bloquear la clave se oculta el mapa.', 'Las notas flotantes se guardan con el mapa. Usa Editar para cambiar el plan o añade la primera etapa. En proyectos compatibles de Web y Desktop puedes crear y editar textos, mapas y notas por proyecto o etapa. Solo puedes guardar si el servidor verifica los formatos en todos los dispositivos registrados. Para recibir cambios de Web, conecta el proyecto a la misma cuenta en Desktop y sincroniza. Puedes fijar notas y usar etiquetas y listas de tareas. Cambia el texto de los nodos o añade nodos hijos. No se abren imágenes ni enlaces externos. Pulsa Guardar y espera la confirmación del servidor. Si falla, mantén la pestaña abierta. Si se editó el mapa en otro dispositivo, despliega la versión guardada y revisa sus notas. Puedes reemplazar el borrador por esa versión o enviar el mapa de este dispositivo con sus notas.'),
-    'de': ('Projektkarten im Web', 'Melde dich an, entsperre den Schlüssel und wähle ein Projekt oder eine Phase. Öffne die Karte. Eine Verbindung und ein geprüfter Verlauf sind erforderlich. Beim Sperren wird die Karte ausgeblendet.', 'Schwebende Notizen werden mit der Karte gespeichert. Über Bearbeiten kannst du den Plan ändern oder die erste Phase hinzufügen. In kompatiblen Web- und Desktop-Projekten kannst du Texte, Karten und Notizen für das Projekt oder eine Phase erstellen und ändern. Speichern ist nur möglich, wenn der Server die Formatunterstützung aller registrierten Geräte bestätigt. Verbinde das Projekt auf dem Desktop mit demselben Konto und synchronisiere es, um Änderungen aus dem Web zu erhalten. Notizen lassen sich anheften und mit Tags und Checklisten ergänzen. Ändere Knotentexte oder füge Unterknoten hinzu. Externe Bilder und Links bleiben geschlossen. Klicke auf Speichern und warte auf die Serverbestätigung. Bei Fehlern lass den Tab offen. Bei einer Änderung auf einem anderen Gerät öffne die gespeicherte Karte und prüfe die Notizen. Ersetze den Entwurf durch diese Version oder sende die Karte dieses Geräts mit ihren Notizen.'),
-    'fr': ('Cartes de projet sur le Web', 'Connectez-vous, déverrouillez la clé et choisissez un projet ou une étape. Ouvrez la carte. Une connexion et un historique vérifié sont nécessaires. Le verrouillage masque la carte.', 'Les notes flottantes sont enregistrées avec la carte. Cliquez sur Modifier pour changer le plan ou ajoutez la première étape. Dans les projets Web et Desktop compatibles, créez et modifiez des textes, cartes et notes par projet ou étape. L’enregistrement nécessite la vérification des formats par le serveur sur tous les appareils enregistrés. Pour recevoir les modifications du Web, reliez le projet au même compte sur Desktop et synchronisez-le. Épinglez vos notes et ajoutez des étiquettes et des listes de tâches. Modifiez le texte des nœuds ou ajoutez des sous-nœuds. Les images et liens externes restent fermés. Cliquez sur Enregistrer et attendez la confirmation du serveur. En cas d’erreur, gardez l’onglet ouvert. Si un autre appareil a modifié la carte, ouvrez la version enregistrée et vérifiez les notes associées. Remplacez le brouillon par cette version ou envoyez la carte de cet appareil avec ses notes.'),
-    'pt_BR': ('Mapas do projeto na Web', 'Entre, desbloqueie a chave e escolha um projeto ou etapa. Abra o mapa. É preciso ter conexão e histórico verificado. Bloquear a chave oculta o mapa.', 'As notas flutuantes são salvas com o mapa. Use Editar para alterar o plano ou adicione a primeira etapa. Em projetos compatíveis da Web e do Desktop, crie e edite textos, mapas e notas do projeto ou da etapa. Só é possível salvar quando o servidor confirma o suporte aos formatos em todos os dispositivos registrados. Para receber alterações da Web, conecte o projeto à mesma conta no Desktop e sincronize. Fixe notas e adicione etiquetas e listas de tarefas. Altere o texto dos nós ou adicione nós filhos. Imagens e links externos não são abertos. Clique em Salvar e aguarde a confirmação do servidor. Em caso de erro, mantenha a aba aberta. Se outro dispositivo editou o mapa, abra a versão salva e confira as notas vinculadas. Substitua o rascunho por essa versão ou envie o mapa deste dispositivo com as notas.'),
+    'en': ('Project maps on the Web', 'Sign in, unlock your key and select “Maps” on the project or stage card. An internet connection and verified history are required. Locking the key hides the map.', 'Floating notes are saved with the map. Use Edit to change your plan or Add stage to create the first stage. In compatible Web and Desktop projects, create and edit texts, maps and notes for the project or a stage. Saving is only available when the server verifies format support on all registered devices. To receive Web changes, connect the project to the same account on Desktop and sync. Notes support tags, pinning and checklists. Edit node text or add child nodes. External images and links stay closed. Click Save and wait for server confirmation. Keep the tab open if saving fails. If another device edited the map, expand the saved version and review its linked notes. Use this version replaces your draft. Keep this device’s map sends your map with its notes.'),
+    'es': ('Mapas del proyecto en la Web', 'Inicia sesión, desbloquea la clave y pulsa «Mapas» en la tarjeta del proyecto o de la etapa. Se requieren conexión e historial verificado. Al bloquear la clave se oculta el mapa.', 'Las notas flotantes se guardan con el mapa. Usa Editar para cambiar el plan o añade la primera etapa. En proyectos compatibles de Web y Desktop puedes crear y editar textos, mapas y notas por proyecto o etapa. Solo puedes guardar si el servidor verifica los formatos en todos los dispositivos registrados. Para recibir cambios de Web, conecta el proyecto a la misma cuenta en Desktop y sincroniza. Puedes fijar notas y usar etiquetas y listas de tareas. Cambia el texto de los nodos o añade nodos hijos. No se abren imágenes ni enlaces externos. Pulsa Guardar y espera la confirmación del servidor. Si falla, mantén la pestaña abierta. Si se editó el mapa en otro dispositivo, despliega la versión guardada y revisa sus notas. Puedes reemplazar el borrador por esa versión o enviar el mapa de este dispositivo con sus notas.'),
+    'de': ('Projektkarten im Web', 'Melde dich an, entsperre den Schlüssel und wähle auf der Projekt- oder Etappenkarte „Karten“ aus. Eine Verbindung und ein geprüfter Verlauf sind erforderlich. Beim Sperren wird die Karte ausgeblendet.', 'Schwebende Notizen werden mit der Karte gespeichert. Über Bearbeiten kannst du den Plan ändern oder die erste Phase hinzufügen. In kompatiblen Web- und Desktop-Projekten kannst du Texte, Karten und Notizen für das Projekt oder eine Phase erstellen und ändern. Speichern ist nur möglich, wenn der Server die Formatunterstützung aller registrierten Geräte bestätigt. Verbinde das Projekt auf dem Desktop mit demselben Konto und synchronisiere es, um Änderungen aus dem Web zu erhalten. Notizen lassen sich anheften und mit Tags und Checklisten ergänzen. Ändere Knotentexte oder füge Unterknoten hinzu. Externe Bilder und Links bleiben geschlossen. Klicke auf Speichern und warte auf die Serverbestätigung. Bei Fehlern lass den Tab offen. Bei einer Änderung auf einem anderen Gerät öffne die gespeicherte Karte und prüfe die Notizen. Ersetze den Entwurf durch diese Version oder sende die Karte dieses Geräts mit ihren Notizen.'),
+    'fr': ('Cartes de projet sur le Web', 'Connectez-vous, déverrouillez la clé et cliquez sur « Cartes » sur la fiche du projet ou de l’étape. Une connexion et un historique vérifié sont nécessaires. Le verrouillage masque la carte.', 'Les notes flottantes sont enregistrées avec la carte. Cliquez sur Modifier pour changer le plan ou ajoutez la première étape. Dans les projets Web et Desktop compatibles, créez et modifiez des textes, cartes et notes par projet ou étape. L’enregistrement nécessite la vérification des formats par le serveur sur tous les appareils enregistrés. Pour recevoir les modifications du Web, reliez le projet au même compte sur Desktop et synchronisez-le. Épinglez vos notes et ajoutez des étiquettes et des listes de tâches. Modifiez le texte des nœuds ou ajoutez des sous-nœuds. Les images et liens externes restent fermés. Cliquez sur Enregistrer et attendez la confirmation du serveur. En cas d’erreur, gardez l’onglet ouvert. Si un autre appareil a modifié la carte, ouvrez la version enregistrée et vérifiez les notes associées. Remplacez le brouillon par cette version ou envoyez la carte de cet appareil avec ses notes.'),
+    'pt_BR': ('Mapas do projeto na Web', 'Entre, desbloqueie a chave e selecione “Mapas” no cartão do projeto ou do estágio. É preciso ter conexão e histórico verificado. Bloquear a chave oculta o mapa.', 'As notas flutuantes são salvas com o mapa. Use Editar para alterar o plano ou adicione a primeira etapa. Em projetos compatíveis da Web e do Desktop, crie e edite textos, mapas e notas do projeto ou da etapa. Só é possível salvar quando o servidor confirma o suporte aos formatos em todos os dispositivos registrados. Para receber alterações da Web, conecte o projeto à mesma conta no Desktop e sincronize. Fixe notas e adicione etiquetas e listas de tarefas. Altere o texto dos nós ou adicione nós filhos. Imagens e links externos não são abertos. Clique em Salvar e aguarde a confirmação do servidor. Em caso de erro, mantenha a aba aberta. Se outro dispositivo editou o mapa, abra a versão salva e confira as notas vinculadas. Substitua o rascunho por essa versão ou envie o mapa deste dispositivo com as notas.'),
 }.items():
     _refresh = {
         "en": "Reopen the project to see changes from Desktop.",
@@ -7560,6 +7696,14 @@ _PERFUME_HELP = {
     ),
 }
 
+_SHOP_SEARCH_HELP = {
+    "en": "The store and inventory open on the “All” tab by default. Enter part of a name or description to search all categories. Select a category to narrow the results.",
+    "es": "La tienda y el inventario se abren de forma predeterminada en la pestaña «Todos». Escribe parte de un nombre o de una descripción para buscar en todas las categorías. Elige una categoría para acotar los resultados.",
+    "de": "Im Shop und im Inventar ist standardmäßig der Tab „Alle“ geöffnet. Gib einen Teil des Namens oder der Beschreibung ein, um alle Kategorien zu durchsuchen. Wähle eine Kategorie aus, um die Ergebnisse einzugrenzen.",
+    "fr": "Le magasin et l’inventaire s’ouvrent par défaut sur l’onglet « Tout ». Saisissez une partie du nom ou de la description pour chercher dans toutes les catégories. Sélectionnez une catégorie pour affiner les résultats.",
+    "pt_BR": "A loja e o inventário abrem na aba “Todos” por padrão. Digite parte do nome ou da descrição para pesquisar em todas as categorias. Selecione uma categoria para filtrar os resultados.",
+}
+
 _web_shop = next(section for section in HELP_SECTIONS if section["key"] == "web_game_shop")
 for _language, (_title, _open, _use, _refresh) in {
     'en': ('Game shop on the Web', 'In Game → Store, choose potions, items or perfume. Open an item card to check its effect, required level and quantity limit. Set the quantity, check the total and select Buy or Add to cart.</p>\n<p>Select + on a card to add one item. Select the check mark that appears to open the cart and change the quantity. In the item window, hold Shift and select Buy to add the selected quantity to the cart.', 'In Game, open Inventory, choose Potions, enter a quantity and select Use. The web app supports instant health and inspiration potions when all devices support their use. Each potion is consumed even if the stat is already at its maximum. Under Items, prepare up to three streak shields and one quality medal. The inkwell adds 25% to your next successful session. The total bonus including the spark cannot exceed 100%. The compass and textbook store pending bonuses. Reduce the quantity if it exceeds the limit. Rejected actions cost no items. Update all devices to sync. A timed potion starts when used. Each ticket pays out once. Syncing again preserves the same numbers. Use one New Goal Token at a time to switch to the next option for the same day without spending inspiration. You need an unfinished goal and another available option.', 'Trading requires a connection, a verified game profile and format support on all devices. Cart lines are charged separately. If disconnected, reopen Inventory and check your purchases before retrying. You can also sell items there. Sync on Desktop to receive changes.'),
@@ -7570,7 +7714,7 @@ for _language, (_title, _open, _use, _refresh) in {
 }.items():
     TRANSLATION_OVERRIDES[_language][_web_shop["title"]] = _title
     TRANSLATION_OVERRIDES[_language][_web_shop["content"]] = (
-        f"<html><body>\n<h2>{_title}</h2>\n<p>{_open}</p>\n<p>{_PERFUME_HELP[_language]}</p>\n"
+        f"<html><body>\n<h2>{_title}</h2>\n<p>{_SHOP_SEARCH_HELP[_language]}</p>\n<p>{_open}</p>\n<p>{_PERFUME_HELP[_language]}</p>\n"
         f"<p>{_use}</p>\n<p>{_refresh}</p>\n</body></html>"
     )
 
@@ -7670,6 +7814,8 @@ _WEB_ACCOUNT_STRINGS = {
     '+25% к следующей записи.': ['+25% on the next entry.', '+25% en la próxima entrada.', '+25% für den nächsten Eintrag.', '+25% pour la prochaine entrée.', '+25% no próximo registro.'],
     'Тексты': ['Texts', 'Textos', 'Texte', 'Textes', 'Textos'],
     'Магазин': ['Store', 'Tienda', 'Shop', 'Magasin', 'Loja'],
+    'Поиск по магазину': ['Search store', 'Buscar en la tienda', 'Shop durchsuchen', 'Rechercher dans le magasin', 'Pesquisar na loja'],
+    'Поиск по инвентарю': ['Search inventory', 'Buscar en el inventario', 'Inventar durchsuchen', 'Rechercher dans l’inventaire', 'Pesquisar no inventário'],
     'Кабинет': ['Cabinet', 'Gabinete', 'Kabinett', 'Cabinet', 'Gabinete'],
     'Магазин и инвентарь': [
         'Store and inventory', 'Tienda e inventario', 'Shop und Inventar', 'Magasin et inventaire', 'Loja e inventário',
@@ -7682,6 +7828,7 @@ _WEB_ACCOUNT_STRINGS = {
     'Развивайте писательский ритм, а все награды доверяйте правилам worta.': ['Build your writing rhythm and let worta handle rewards.', 'Desarrolla tu ritmo de escritura y deja que worta gestione las recompensas.', 'Entwickle deinen Schreibrhythmus und überlasse worta die Belohnungen.', 'Trouvez votre rythme d’écriture et laissez worta gérer les récompenses.', 'Desenvolva seu ritmo de escrita e deixe as recompensas com o worta.'],
 
     # Existing project layout and mobile editor toolbar labels.
+    'Вернуться к этапу': ['Return to stage', 'Volver a la etapa', 'Zurück zur Etappe', 'Retour à l’étape', 'Voltar ao estágio'],
     'Крупные обложки': ['Large covers', 'Portadas grandes', 'Große Cover', 'Grandes couvertures', 'Capas grandes'],
     'Компактный список': ['Compact list', 'Lista compacta', 'Kompakte Liste', 'Liste compacte', 'Lista compacta'],
     'Табуляция': ['Tab', 'Tabulación', 'Tabulator', 'Tabulation', 'Tabulação'],
@@ -7938,13 +8085,14 @@ _GAME_GUIDES = {
     "shop_inventory": {
         "en": f"""<html><body>
 <h2>Store and inventory</h2>
+<p>{_SHOP_SEARCH_HELP["en"]}</p>
 <p>In Game → Store, choose potions, items or perfume. Open an item card to check its effect, required level and quantity limit. Set the quantity, check the total and select Buy or Add to cart.</p>
 <p>Select + on a card to add one item. Select the check mark that appears to open the cart and change the quantity. In the item window, hold Shift and select Buy to add the selected quantity to the cart.</p>
 <p>{_PERFUME_HELP["en"]}</p>
 <ul>
 <li>Starting at level 3, you may be offered a loan to cover a shortfall on eligible items.</li>
 <li>Perfume prices rise with inflation. Some items have stock limits or are one-of-a-kind items.</li>
-<li>Inventory remembers the selected category. Open a card to use an item, buy more or sell it. Check how many coins you will receive before confirming a sale. Equipment stays active while in your inventory. For a lottery ticket, select Play ticket.</li>
+<li>In Inventory, open a card to use an item, buy more or sell it. Check how many coins you will receive before confirming a sale. Equipment stays active while in your inventory. For a lottery ticket, select Play ticket.</li>
 <li>When you sell a standard item, you receive 75% of its base price. The amount per item is rounded to the nearest tenth of a coin, then multiplied by the number of items. Quest rewards and some unique items cannot be sold.</li>
 <li>“Freeze” is used through a separate selection of a suitable project or global streak.</li>
 <li>The lottery ticket opens a separate “5 out of 30” drawing window: the numbers appear in order, matches are highlighted in green, and mismatches are highlighted in red. The prize is awarded after the drawing is completed and depends on two or more matching numbers.</li>
@@ -7954,13 +8102,14 @@ _GAME_GUIDES = {
 </body></html>""",
         "es": f"""<html><body>
 <h2>Tienda e inventario</h2>
+<p>{_SHOP_SEARCH_HELP["es"]}</p>
 <p>En Juego → Tienda, elige pociones, artículos o perfume. Abre la tarjeta de un artículo para consultar su efecto, el nivel requerido y el límite de unidades. Indica la cantidad, comprueba el total y pulsa «Comprar» o «Añadir al carrito».</p>
 <p>El botón «+» de la tarjeta añade una unidad. Pulsa la marca de verificación que aparece para abrir el carrito y cambiar la cantidad. En la ventana del artículo, mantén pulsada la tecla Shift y pulsa «Comprar» para añadir al carrito la cantidad elegida.</p>
 <p>{_PERFUME_HELP["es"]}</p>
 <ul>
 <li>A partir del nivel 3, si no tienes suficientes monedas, puedes recibir una oferta de crédito por la cantidad que falte para ciertos artículos.</li>
 <li>Los precios de los perfumes aumentan con la inflación. Algunos artículos tienen límites de stock o son artículos únicos.</li>
-<li>El inventario recuerda la categoría seleccionada. Abre una tarjeta para usar el artículo, comprar más unidades o venderlo. Comprueba cuántas monedas recibirás antes de confirmar la venta. El equipo mantiene su efecto mientras está en el inventario. Para participar en la lotería, pulsa «Jugar boleto».</li>
+<li>En el inventario, abre una tarjeta para usar el artículo, comprar más unidades o venderlo. Comprueba cuántas monedas recibirás antes de confirmar la venta. El equipo mantiene su efecto mientras está en el inventario. Para participar en la lotería, pulsa «Jugar boleto».</li>
 <li>Al vender un artículo estándar, recibes el 75 % de su precio base. El importe por unidad se redondea a la décima de moneda más cercana y luego se multiplica por la cantidad de artículos. Las recompensas de misiones y algunos artículos únicos no se pueden vender.</li>
 <li>"Congelar" se utiliza mediante una selección separada de un proyecto adecuado o racha global.</li>
 <li>El billete de lotería abre una ventana de sorteo separada "5 de 30": los números aparecen en orden, las coincidencias se resaltan en verde y las discrepancias se resaltan en rojo. El premio se otorga una vez completado el sorteo y depende de dos o más números coincidentes.</li>
@@ -7970,13 +8119,14 @@ _GAME_GUIDES = {
 </body></html>""",
         "de": f"""<html><body>
 <h2>Shop und Inventar</h2>
+<p>{_SHOP_SEARCH_HELP["de"]}</p>
 <p>Wähle unter Spiel → Shop Zaubertränke, Artikel oder Parfüm aus. Öffne eine Artikelkarte, um Wirkung, erforderliche Stufe und Höchstmenge zu sehen. Gib die Menge an, prüfe die Summe und wähle „Kaufen“ oder „In den Warenkorb legen“.</p>
 <p>Mit „+“ auf der Karte legst du ein Stück in den Warenkorb. Über das Häkchen öffnest du den Warenkorb und kannst die Menge ändern. Halte im Artikelfenster die Umschalttaste (Shift) gedrückt und wähle „Kaufen“, um die gewählte Menge in den Warenkorb zu legen.</p>
 <p>{_PERFUME_HELP["de"]}</p>
 <ul>
 <li>Wenn dir Münzen fehlen, ist ab Stufe 3 bei bestimmten Artikeln ein Kredit in Höhe des fehlenden Betrags möglich.</li>
 <li>Die Preise für Parfüms steigen mit der Inflation. Einige Artikel unterliegen einer Lagerbeschränkung oder sind Unikate.</li>
-<li>Das Inventar merkt sich die ausgewählte Kategorie. Öffne eine Karte, um den Artikel zu benutzen, nachzukaufen oder zu verkaufen. Prüfe vor dem Bestätigen, wie viele Münzen du für den Verkauf erhältst. Ausrüstung wirkt, solange sie im Inventar liegt. Wähle bei einem Lotterielos „Los spielen“.</li>
+<li>Öffne im Inventar eine Karte, um den Artikel zu benutzen, nachzukaufen oder zu verkaufen. Prüfe vor dem Bestätigen, wie viele Münzen du für den Verkauf erhältst. Ausrüstung wirkt, solange sie im Inventar liegt. Wähle bei einem Lotterielos „Los spielen“.</li>
 <li>Beim Verkauf eines Standardartikels erhalten Sie 75 % des Grundpreises. Der Betrag pro Stück wird auf eine Nachkommastelle gerundet und dann mit der Stückzahl multipliziert. Questbelohnungen und einige einzigartige Gegenstände können nicht verkauft werden.</li>
 <li>„Freeze“ wird durch eine separate Auswahl eines geeigneten Projekts oder globalen Streaks verwendet.</li>
 <li>Der Lottoschein öffnet ein separates Ziehungsfenster „5 aus 30“: Die Zahlen werden der Reihe nach angezeigt, Übereinstimmungen werden grün hervorgehoben und Nichtübereinstimmungen werden rot hervorgehoben. Der Preis wird nach Abschluss der Ziehung vergeben und hängt von zwei oder mehr übereinstimmenden Zahlen ab.</li>
@@ -7986,13 +8136,14 @@ _GAME_GUIDES = {
 </body></html>""",
         "fr": f"""<html><body>
 <h2>Magasin et inventaire</h2>
+<p>{_SHOP_SEARCH_HELP["fr"]}</p>
 <p>Dans Jeu → Magasin, choisissez les potions, les articles ou le parfum. Ouvrez la fiche d’un article pour consulter son effet, le niveau requis et la quantité maximale. Indiquez la quantité, vérifiez le total et sélectionnez « Acheter » ou « Ajouter au panier ».</p>
 <p>Le bouton « + » de la fiche ajoute une unité. Sélectionnez la coche qui apparaît pour ouvrir le panier et modifier la quantité. Dans la fenêtre de l’article, maintenez la touche Maj (Shift) et sélectionnez « Acheter » pour ajouter la quantité choisie au panier.</p>
 <p>{_PERFUME_HELP["fr"]}</p>
 <ul>
 <li>À partir du niveau 3, un crédit peut vous être proposé pour couvrir la somme manquante sur certains articles.</li>
 <li>Le prix des parfums augmente avec l’inflation. Certains articles ont des limites de stock ou sont des pièces uniques.</li>
-<li>L’inventaire mémorise la catégorie choisie. Ouvrez une fiche pour utiliser un article, en racheter ou le vendre. Vérifiez le montant que vous recevrez avant de confirmer la vente. L’équipement reste actif tant qu’il est dans l’inventaire. Pour un billet de loterie, sélectionnez « Jouer le billet ».</li>
+<li>Dans l’inventaire, ouvrez une fiche pour utiliser un article, en racheter ou le vendre. Vérifiez le montant que vous recevrez avant de confirmer la vente. L’équipement reste actif tant qu’il est dans l’inventaire. Pour un billet de loterie, sélectionnez « Jouer le billet ».</li>
 <li>Quand vous vendez un objet standard, vous recevez 75 % de son prix de base. Le montant par objet est arrondi au dixième de pièce le plus proche, puis multiplié par le nombre d’objets. Les récompenses de quête et certains objets uniques ne peuvent pas être vendus.</li>
 <li>« Freeze » est utilisé via une sélection séparée d'un projet approprié ou d'une série globale.</li>
 <li>Le billet de loterie ouvre une fenêtre de tirage distincte « 5 sur 30 » : les numéros apparaissent dans l'ordre, les correspondances sont surlignées en vert et les disparités sont surlignées en rouge. Le prix est attribué une fois le tirage terminé et dépend de deux ou plusieurs numéros correspondants.</li>
@@ -8002,13 +8153,14 @@ _GAME_GUIDES = {
 </body></html>""",
         "pt_BR": f"""<html><body>
 <h2>Loja e inventário</h2>
+<p>{_SHOP_SEARCH_HELP["pt_BR"]}</p>
 <p>Em Jogo → Loja, escolha poções, itens ou perfume. Abra o cartão de um item para conferir o efeito, o nível exigido e a quantidade máxima. Informe a quantidade, confira o total e selecione “Comprar” ou “Adicionar ao carrinho”.</p>
 <p>O botão “+” no cartão adiciona uma unidade. Selecione a marca de verificação que aparece para abrir o carrinho e alterar a quantidade. Na janela do item, mantenha Shift pressionado e selecione “Comprar” para adicionar a quantidade escolhida ao carrinho.</p>
 <p>{_PERFUME_HELP["pt_BR"]}</p>
 <ul>
 <li>A partir do nível 3, se faltarem moedas, você poderá receber uma oferta de crédito para cobrir a diferença em certos itens.</li>
 <li>Os preços dos perfumes aumentam com a inflação. Alguns itens têm limites de estoque ou são itens únicos.</li>
-<li>O inventário lembra a categoria selecionada. Abra o cartão para usar o item, comprar mais ou vender. Confira quantas moedas receberá antes de confirmar a venda. O equipamento permanece ativo enquanto estiver no inventário. Para um bilhete de loteria, selecione “Jogar bilhete”.</li>
+<li>No inventário, abra o cartão para usar o item, comprar mais ou vender. Confira quantas moedas receberá antes de confirmar a venda. O equipamento permanece ativo enquanto estiver no inventário. Para um bilhete de loteria, selecione “Jogar bilhete”.</li>
 <li>Ao vender um item padrão, você recebe 75% do preço base. O valor por unidade é arredondado para o décimo de moeda mais próximo e depois multiplicado pela quantidade de itens. As recompensas da missão e alguns itens exclusivos não podem ser vendidos.</li>
 <li>“Congelar” é usado por meio de uma seleção separada de um projeto adequado ou sequência global.</li>
 <li>O bilhete de loteria abre uma janela de sorteio separada “5 de 30”: os números aparecem em ordem, as correspondências são destacadas em verde e as incompatibilidades são destacadas em vermelho. O prêmio é concedido após a conclusão do sorteio e depende de dois ou mais números acertados.</li>
