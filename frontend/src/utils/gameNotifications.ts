@@ -13,6 +13,8 @@ export function gameResponseMessages(
 
 const progressRewardMessages: Record<string, string> = {
   writing: 'Вы получили награду {0} монет и {1} оп.',
+  completion: 'Вы получили награду {0} монет и {1} оп.',
+  local_streak_completed: 'За завершение стрика получено {0} монет и {1} оп.',
   local_streak_started: 'Получен бонус {0} монет за старт стрика в проекте.',
   local_streak_restarted: 'Получен бонус {0} монет за старт стрика в проекте (после потери).',
   local_streak_continued: 'Получен бонус {0} монет и {1} оп. за продление стрика в проекте.',

@@ -7697,6 +7697,13 @@ _PERFUME_HELP = {
 }
 
 _STREAK_STATISTICS = {
+    'За завершение стрика получено {0} монет и {1} оп.': (
+        'You earned {0} coins and {1} XP for completing your streak.',
+        'Has ganado {0} monedas y {1} puntos de experiencia por completar la racha.',
+        'Für den Abschluss deines Streaks hast du {0} Münzen und {1} EP erhalten.',
+        'Vous avez gagné {0} pièces et {1} points d’expérience pour avoir terminé la série.',
+        'Você ganhou {0} moedas e {1} pontos de experiência por concluir a sequência.',
+    ),
     'С учётом эффектов на момент открытия': (
         'With effects active when you opened this window',
         'Con los efectos activos al abrir esta ventana',
@@ -8342,6 +8349,7 @@ _GAME_GUIDES = {
 <li>Statuses show whether the streak has started, was renewed today, is awaiting renewal, frozen, lost or completed along with the project.</li>
 <li>Select the global streak card above your projects or its icon in the sidebar to compare your current streak with your best. The chart shows your current streak in 14-day periods. Use the arrows to switch periods. Select a bar to see the date, streak length and any freeze.</li>
 <li>In game mode, each time you open the window, the forecast for starting or extending your streak includes active coin and experience effects. The totals show coins and experience. Each effect is listed separately and already included in the totals. Starting a streak earns only coins, so experience is zero. The forecast disappears once you earn the bonus for this writing day.</li>
+<li>In a local profile, the forecast and payout use the same calculation. If an effect expires before you reach your goal, the reward changes. Completing a project or stage with a deadline and a streak earns a separate bonus of 25 coins and 5,000 XP per streak day before modifiers.</li>
 <li>A streak is shown as lost only on the writing day when the app records the loss. After that, you see “Not started yet” or the status of your new streak.</li>
 <li>Projects with a deadline show their streak on the project card. If the project has no deadline, stages with deadlines show their streaks on their cards and inside each stage.</li>
 <li>The Freeze item covers one missed day of a suitable local or global streak. Autofreeze uses the item automatically if the condition has not yet been met and freezing is allowed.</li>
@@ -8359,6 +8367,7 @@ _GAME_GUIDES = {
 <li>Los estados muestran si la racha comenzó, se renovó hoy, está pendiente de renovación, está congelada, perdida o completada junto con el proyecto.</li>
 <li>Pulsa la tarjeta de la racha global sobre tus proyectos o su icono en la barra lateral para comparar tu racha actual con la mejor. El gráfico muestra la racha actual en períodos de 14 días. Usa las flechas para cambiar de período. Pulsa una barra para ver la fecha, la duración de la racha y si hubo congelación.</li>
 <li>En el modo de juego, cada vez que abres la ventana, la previsión por iniciar o prolongar la racha incluye los efectos activos de monedas y experiencia. El total muestra las monedas y la experiencia. El aporte de cada efecto se desglosa por separado y ya está incluido en el total. Al iniciar una racha solo recibes monedas, por lo que la experiencia es cero. La previsión desaparece al recibir la bonificación de ese día de escritura.</li>
+<li>En un perfil local, la previsión y el pago usan el mismo cálculo. Si un efecto caduca antes de alcanzar la meta, la recompensa cambia. Al completar un proyecto o etapa con fecha límite y racha, recibes un bono adicional de 25 monedas y 5000 puntos de experiencia por día de racha antes de aplicar los modificadores.</li>
 <li>La racha solo se muestra como perdida el día de escritura en que la aplicación registra la pérdida. Después, verás que la racha aún no ha comenzado o el estado de la nueva racha.</li>
 <li>Si un proyecto tiene fecha límite, su tarjeta muestra la racha. Si no la tiene, las etapas con fecha límite muestran sus rachas en sus tarjetas y dentro de cada etapa.</li>
 <li>El elemento Congelar cubre un día perdido de una racha local o global adecuada. La congelación automática utiliza el elemento automáticamente si aún no se ha cumplido la condición y se permite la congelación.</li>
@@ -8376,6 +8385,7 @@ _GAME_GUIDES = {
 <li>Der Status zeigt an, ob der Streak begonnen hat, heute erneuert wurde, auf eine Erneuerung wartet, eingefroren ist, verloren gegangen ist oder zusammen mit dem Projekt abgeschlossen wurde.</li>
 <li>Wähle die Karte für den globalen Streak über der Projektliste oder das Symbol in der Seitenleiste aus, um deinen aktuellen Streak mit deinem Rekord zu vergleichen. Das Diagramm zeigt den aktuellen Streak in Abschnitten von 14 Tagen. Wechsle den Zeitraum mit den Pfeilen. Wähle eine Säule aus, um Datum, Länge und eingefrorene Tage zu sehen.</li>
 <li>Im Spielmodus berücksichtigt die Vorschau für den Start oder die Verlängerung deines Streaks bei jedem Öffnen die aktiven Effekte für Münzen und Erfahrung. Die Summe zeigt Münzen und Erfahrung. Der Beitrag jedes Effekts wird einzeln aufgeführt und ist bereits enthalten. Für den Start eines Streaks erhältst du nur Münzen, daher beträgt die Erfahrung null. Sobald du den Bonus für diesen Schreibtag erhältst, verschwindet die Vorschau.</li>
+<li>Im lokalen Profil werden Vorschau und Auszahlung gleich berechnet. Läuft ein Effekt vor dem Erreichen des Ziels ab, ändert sich die Belohnung. Beim Abschluss eines Projekts oder einer Phase mit Frist und Streak erhältst du vor Anwendung der Effekte zusätzlich 25 Münzen und 5.000 EP pro Streak-Tag.</li>
 <li>Ein Streak gilt nur an dem Schreibtag als verloren, an dem die App den Verlust erfasst. Danach siehst du den Status „Noch nicht begonnen“ oder den Status des neuen Streaks.</li>
 <li>Bei Projekten mit Frist steht der Streak auf der Projektkarte. Ohne Projektfrist siehst du die Streaks der Etappen mit Frist auf ihren Karten und in der jeweiligen Etappe.</li>
 <li>Der Freeze-Artikel deckt einen verpassten Tag eines geeigneten lokalen oder globalen Streaks ab. Autofreeze verwendet den Artikel automatisch, wenn die Bedingung noch nicht erfüllt ist und das Einfrieren erlaubt ist.</li>
@@ -8393,6 +8403,7 @@ _GAME_GUIDES = {
 <li>Les statuts indiquent si la série a commencé, a été renouvelée aujourd'hui, est en attente de renouvellement, gelée, perdue ou terminée avec le projet.</li>
 <li>Sélectionnez la carte de la série globale au-dessus des projets ou son icône dans la barre latérale pour comparer votre série actuelle à votre record. Le graphique présente la série en cours par périodes de 14 jours. Changez de période avec les flèches. Sélectionnez une barre pour voir la date, la durée et les jours gelés.</li>
 <li>En mode jeu, à chaque ouverture de la fenêtre, la prévision du bonus de début ou de prolongation de la série tient compte des effets actifs sur les pièces et l’expérience. Le total indique les pièces et l’expérience. Chaque effet est détaillé séparément et déjà inclus dans le total. Commencer une série ne rapporte que des pièces, donc l’expérience est à zéro. La prévision disparaît une fois le bonus de la journée d’écriture obtenu.</li>
+<li>Dans un profil local, la prévision et la récompense suivent le même calcul. Si un effet expire avant que vous atteigniez votre objectif, la récompense change. Terminer un projet ou une étape avec une échéance et une série rapporte un bonus distinct de 25 pièces et 5 000 points d’expérience par jour de série avant application des effets.</li>
 <li>La série s’affiche comme perdue uniquement le jour d’écriture où l’application enregistre la perte. Ensuite, vous verrez que la série n’a pas encore commencé ou le statut de la nouvelle série.</li>
 <li>Si le projet a une échéance, sa carte affiche sa série. Sinon, les étapes avec une échéance affichent leurs séries sur leurs cartes et dans chaque étape.</li>
 <li>L'élément Gel couvre une journée manquée d'une série locale ou globale appropriée. Autofreeze utilise l'élément automatiquement si la condition n'est pas encore remplie et que le gel est autorisé.</li>
@@ -8410,6 +8421,7 @@ _GAME_GUIDES = {
 <li>Os status mostram se a sequência foi iniciada, foi renovada hoje, está aguardando renovação, congelada, perdida ou concluída junto com o projeto.</li>
 <li>Selecione o cartão da sequência global acima dos projetos ou o ícone na barra lateral para comparar a sequência atual com o recorde. O gráfico mostra a sequência atual em períodos de 14 dias. Use as setas para mudar de período. Selecione uma barra para ver a data, a duração e os dias congelados.</li>
 <li>No modo de jogo, cada vez que você abre a janela, a previsão do bônus por iniciar ou prolongar a sequência considera os efeitos ativos de moedas e experiência. O total mostra as moedas e a experiência. A contribuição de cada efeito aparece separadamente e já está incluída no total. Ao iniciar uma sequência, você recebe apenas moedas, por isso a experiência é zero. A previsão desaparece após você receber o bônus do dia de escrita.</li>
+<li>No perfil local, a previsão e o pagamento usam o mesmo cálculo. Se um efeito expirar antes de você atingir a meta, a recompensa muda. Concluir um projeto ou uma etapa com prazo e sequência rende um bônus extra de 25 moedas e 5.000 pontos de experiência por dia de sequência antes dos modificadores.</li>
 <li>A sequência só aparece como perdida no dia de escrita em que o aplicativo registra a perda. Depois, você verá que a sequência ainda não começou ou o status da nova sequência.</li>
 <li>Se o projeto tiver prazo, o cartão do projeto mostrará a sequência. Caso contrário, as etapas com prazo mostrarão as sequências nos cartões e dentro de cada etapa.</li>
 <li>O item Congelar cobre um dia perdido de uma sequência local ou global adequada. O Autofreeze usa o item automaticamente se a condição ainda não tiver sido atendida e o congelamento for permitido.</li>

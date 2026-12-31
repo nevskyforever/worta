@@ -510,6 +510,9 @@ fn record(
     if !portable_account {
         refresh_freezes(db, &mut state, day)?;
     }
+    let rates = game_mode
+        .then(|| crate::game::RewardRates::current(db, &state["gamer"]))
+        .transpose()?;
     let mut global = global_fields(&state);
     let parent_is_primary =
         stage_id.is_none() || (has_own_plan(project) && project["streak_enabled"] != false);
@@ -560,8 +563,9 @@ fn record(
             continue;
         }
         if let Some((length, lost)) = complete(&mut fields, false, day) {
-            if game_mode && primary {
+            if let Some(rates) = rates.as_ref().filter(|_| primary) {
                 rewards.extend(crate::game::award_desktop_streak(
+                    rates,
                     &mut state["gamer"],
                     &mut fields,
                     &format!("local:{key}"),
@@ -591,8 +595,9 @@ fn record(
             }
         }
         if let Some((length, lost)) = complete(&mut global, true, day) {
-            if game_mode {
+            if let Some(rates) = rates.as_ref() {
                 rewards.extend(crate::game::award_desktop_streak(
+                    rates,
                     &mut state["gamer"],
                     &mut global,
                     "global",

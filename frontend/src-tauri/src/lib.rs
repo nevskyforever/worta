@@ -5910,6 +5910,8 @@ fn complete_project_sqlite(
             "source": "desktop",
             "version": 1,
             "key": format!("project:{}", command.project_id),
+            "deadline": payload.get("deadline"),
+            "streak_length": streaks::streak_summary(payload.get("streaks")).1,
             "total_symbols": payload.get("total").and_then(serde_json::Value::as_f64).unwrap_or(0.0),
         }),
     )?;
@@ -5994,6 +5996,8 @@ fn complete_stage_sqlite(
             "source": "desktop",
             "version": 1,
             "key": format!("stage:{}:{}", command.project_id, command.stage_id),
+            "deadline": update.payload.get("deadline"),
+            "streak_length": streaks::streak_summary(update.payload.get("streaks")).1,
             "total_symbols": total_symbols,
         }),
     )?;
