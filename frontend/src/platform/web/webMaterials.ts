@@ -89,7 +89,6 @@ interface MaterialBranches {
 }
 
 export interface NoteHistory {
-  notificationOnly: boolean
   metadataIds: Set<string>
   notes: Map<string, NoteBranches>
   materials: Map<string, MaterialBranches>
@@ -137,14 +136,13 @@ function verifyMaterial(history: NoteHistory, event: DocumentEvent | MapEvent,
 }
 
 function verifyNote(history: NoteHistory, event: ContentNoteEvent['event'],
-  prior: V3Descriptor | undefined, initial: NativeLegacyNote | undefined) {
-  // A retained copy has no independent Web write head.
-  if (!history.notificationOnly && event.version === 2 && event.resolution.strategy === 'keep_both') invalid()
+  prior: V3Descriptor | undefined, view: WebMaterials) {
   const note = event.version === 1 ? event.note : event.result.note
   const h = event.header
   let chain = history.notes.get(h.entity_id)
   if (!chain) {
     // The first parent may be an authenticated legacy bootstrap note.
+    const initial = view.notes.find(row => row.id === h.entity_id)
     if (prior && !initial) invalid()
     chain = { stage: initial ? initial.stage_id : note.stage_id, format: initial?.content_format ?? note.content_format,
       revisions: new Map(), deleted: new Set(), tips: new Map() }
@@ -170,10 +168,26 @@ function verifyNote(history: NoteHistory, event: ContentNoteEvent['event'],
     const chosen = chain.tips.get(event.resolution.selected_event_id)
     if (!chosen || canonical(chosen) !== canonical(note)) invalid()
   }
+  if (event.version === 2 && event.resolution.strategy === 'keep_both') {
+    // Desktop preserves the other live branch under a new ID. Only the ID
+    // and creation/update timestamps may differ from its verified parent.
+    const retained = event.resolution.retained_note
+    const source = chain.tips.get(event.resolution.retained_event_id)
+    if (chain.tips.size !== 2 || !source || 'deleted_at' in source
+      || history.notes.has(retained.id) || view.notes.some(row => row.id === retained.id)
+      || canonical({ ...source, id: retained.id, created_at: retained.created_at, updated_at: retained.updated_at })
+        !== canonical(retained)) invalid()
+    // Both outputs share one causal parent. Keep the copy read-only until
+    // its first genuine descriptor arrives, never manufacture a wire head.
+    history.notes.set(retained.id, { stage: retained.stage_id, format: retained.content_format,
+      revisions: new Map([[h.event_id, h.revision]]), deleted: new Set(), tips: new Map([[h.event_id, retained]]) })
+    view.notes.push({ ...retained, revision: h.revision })
+  }
   for (const id of parents) chain.tips.delete(id)
   if ('deleted_at' in note) chain.deleted.add(h.event_id)
   chain.tips.set(h.event_id, note)
   chain.revisions.set(h.event_id, h.revision)
+  if (event.version === 2) return parents
 }
 
 // Only expose a Web projection after the complete authenticated account scan.
@@ -235,7 +249,7 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
   let parents: string[] | undefined
   if (legacy) {
     const event = await openLegacyNote(amk, metadata.account_id, wire, object)
-    verifyNote(history, event, prior, view.notes.find(note => note.id === wire.entity_id))
+    parents = verifyNote(history, event, prior, view)
   } else if (kind === 'note') {
     const frame = await openFrame() as ContentNoteEvent
     const { event, device_id, dependencies } = frame
@@ -244,7 +258,7 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
     checkDependencies(contentNoteRecord(frame).stage_id, dependencies)
     const previous = view.notes.findIndex(note => note.id === wire.entity_id)
     if (history) {
-      verifyNote(history, event, prior, view.notes[previous])
+      parents = verifyNote(history, event, prior, view)
     } else {
       if (event.version !== 1 || (prior ? event.mutation === 'create' : event.mutation !== 'create')
         || event.header.parent_event_id !== (prior?.event_id ?? null)) invalid()

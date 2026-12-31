@@ -164,8 +164,17 @@ describe('selective encrypted delivery', () => {
       .toEqual(['1','1',null,null])
   })
 
+  it('never promotes an unexplained hole to an ordinary full-history cursor', () => {
+    const { compatibility: _selection, ...legacy } = page
+    for (const optIn of [false, true]) {
+      expect(() => parseV3Pull(legacy, 4, 4, optIn)).toThrow()
+      expect(() => parseV3Pull(legacy, 5, 4, optIn)).toThrow()
+      expect(parseV3Pull({ ...legacy, items: legacy.items.slice(1) }, 7, 4, optIn).next_cursor).toBe(8)
+    }
+  })
+
   it('rejects unknown profiles, gaps, overlaps, reordered slots, malformed labels and exposed blocked rows', () => {
-    for (const change of [{profile:2}, {extra:true}, {blocked:[]}, {blocked:['future']}, {blocked:['note','document']},
+    for (const change of [{producers:undefined}, {profile:2}, {extra:true}, {blocked:[]}, {blocked:['future']}, {blocked:['note','document']},
       {blocked:['document','document']}, {deferred:[5]}, {deferred:[5,5]}, {deferred:[5,6]}, {deferred:[7,5]},
       {deferred:[4,7]}, {deferred:[5,9]}, {producers:[null]}, {producers:['6.2.0',false]}, {producers:['6.2.0','-']}])
       expect(() => parseV3Pull({ ...page, compatibility:{ ...selection, ...change } }, 4, 4, true)).toThrow()

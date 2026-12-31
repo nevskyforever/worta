@@ -15,13 +15,13 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
-from sqlalchemy import literal, select, text
+from sqlalchemy import func, literal, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user
 from .projects_router import read_project_sync_state
 from .repositories import CloudProjectRepository, SyncRepository
-from .schemas import decode_canonical_base64url, encode_canonical_base64url
+from .schemas import MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, decode_canonical_base64url, encode_canonical_base64url
 from .schemas import AccountEncryptedPushItem, V3EncryptedSyncPushItem
 from .schemas import (CompressionReaderCapability, CompressionWriterRequest,ProjectCoverReaderCapabilities, ObjectEnvelopeDto, SyncPushResult, V3EncryptedSyncPushRequest,
                       V3EncryptedSyncPushResponse, V3EncryptedSyncPullItem,
@@ -33,7 +33,8 @@ from .schemas import (CompressionReaderCapability, CompressionWriterRequest,Proj
 from .services import (SyncProtocolError, SyncService, SYNC_GROUPS,
                        blocked_sync_groups, require_readable_groups)
 from .storage import StorageBudget
-from .models import AuthSession, CloudProject, SyncEvent, SyncUserState, User, WebPreferences as PreferencesRow, WorkPosition
+from .models import (AuthSession, CloudProject, EncryptedObject, SyncEvent, SyncUserState, User,
+                     WebPreferences as PreferencesRow, WorkPosition)
 from .sync_profiles import BASELINE_PROFILE, read_profile, read_producers, require_supported_profile
 from .tokens import utc_now
 from .sync_router import _error, _inline_json_schema, _read_encrypted_push_body
@@ -268,14 +269,20 @@ def _position_source(user_id: UUID, event_id: UUID):
 
 
 def _work_position(session: Session, user_id: UUID, event_id: UUID) -> ObjectEnvelopeDto | None:
-    row = session.execute(_position_source(user_id, event_id).outerjoin(WorkPosition).add_columns(
+    row = session.execute(_position_source(user_id, event_id).outerjoin(WorkPosition).outerjoin(
+        EncryptedObject, (EncryptedObject.user_id == SyncEvent.user_id) & (EncryptedObject.event_id == SyncEvent.event_id),
+    ).add_columns(
         SyncEvent.entity_type, SyncEvent.format_profile.label('source_profile'), WorkPosition.format_profile,
+        EncryptedObject.crypto_version, EncryptedObject.aad_version,
+        func.octet_length(EncryptedObject.ciphertext).label('source_size'),
         WorkPosition.nonce, WorkPosition.ciphertext,
     )).one_or_none()
     if row is None:
         return None
     require_supported_profile(row.source_profile)
-    if {row.entity_type, 'structure'}.intersection(blocked_sync_groups(session, user_id)):
+    if ((row.crypto_version, row.aad_version) != (1, 1)
+            or row.source_size is None or row.source_size > MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES
+            or {row.entity_type, 'structure'}.intersection(blocked_sync_groups(session, user_id))):
         raise HTTPException(409, detail={'code': 'sync_format_unsupported'})
     if row.nonce is None:
         return None
@@ -586,7 +593,8 @@ def recovery_history(request: Request, response: Response,
                 raise SyncProtocolError('recovery_state_too_large', 'Recovery state is too large.', 413)
         if since > expected_cursor or state() != expected:
             raise SyncProtocolError('recovery_snapshot_changed', 'Recovery snapshot changed.', 409)
-        rows, next_cursor, has_more = service._materialize_encrypted_page(session, current.user.id, since, limit)
+        rows, next_cursor, has_more = service._materialize_encrypted_page(
+            session, current.user.id, since, limit, selective=selective)
         if any(event.server_sequence != since + index + 1 for index, (event, _) in enumerate(rows)):
             raise SyncProtocolError('encrypted_sync_event_incomplete', 'Recovery history has a gap.', 409)
         if next_cursor > expected_cursor or has_more != (next_cursor < expected_cursor):

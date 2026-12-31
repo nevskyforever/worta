@@ -35,6 +35,10 @@ pub(crate) fn configure(db: &Connection, version: &str) -> rusqlite::Result<()> 
             account_id TEXT PRIMARY KEY REFERENCES cloud_sync_state(account_id) ON DELETE CASCADE,
             device_id TEXT NOT NULL, blocked TEXT NOT NULL,
             previous_cursor INTEGER NOT NULL CHECK(previous_cursor >= 0)
+         ) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS cloud_sync_replay_end (
+            account_id TEXT PRIMARY KEY REFERENCES cloud_sync_replay(account_id) ON DELETE CASCADE,
+            cursor INTEGER NOT NULL CHECK(cursor >= 0)
          ) WITHOUT ROWID;",
     )?;
     // A project game event also enters the ordinary outbox. Its ledger is
@@ -248,6 +252,7 @@ pub(crate) fn replay(
     let cleared = tx.execute(
         "DELETE FROM cloud_sync_replay
          WHERE account_id=?1 AND device_id=?2 AND blocked=?3 AND previous_cursor<=?4
+           AND EXISTS (SELECT 1 FROM cloud_sync_replay_end WHERE account_id=?1 AND cursor=?4)
            AND EXISTS (
                SELECT 1 FROM cloud_sync_state c
                LEFT JOIN cloud_sync_selective_scan s ON s.account_id=c.account_id
@@ -287,6 +292,10 @@ pub(crate) fn resume(
     }
     if let Some(target) = replay_target(&tx, scope, &blocked)? {
         tx.execute(
+            "DELETE FROM cloud_sync_replay_end WHERE account_id=?1",
+            [account],
+        )?;
+        tx.execute(
             "INSERT INTO cloud_sync_replay(account_id,device_id,blocked,previous_cursor)
              VALUES(?1,?2,?3,?4)
              ON CONFLICT(account_id) DO UPDATE SET device_id=excluded.device_id,
@@ -307,6 +316,67 @@ pub(crate) fn resume(
     }
     tx.commit()?;
     Ok(prefix)
+}
+
+/// Reaching the previous high-water mark is not sufficient when the server
+/// has more history. Bind completion to the last page in this transaction,
+/// including an empty final pull after a restart. A retried earlier page
+/// cannot change whether the scan reached the end.
+pub(crate) fn record_page(
+    tx: &Transaction<'_>,
+    page: &Page,
+    selective: Option<&SelectivePage<'_>>,
+    exact_replay: bool,
+) -> Result<()> {
+    // Schema 39 can also be opened without the optional sync tables.
+    if !tx.table_exists(Some("main"), "cloud_sync_replay")? {
+        return Ok(());
+    }
+    if selective.is_none()
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cloud_sync_selective_scan WHERE account_id=?1)",
+            [&page.account_id],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(NoteSyncError::InvalidEnvelope("stale sync profile"));
+    }
+    let active: Option<(String, String)> = tx
+        .query_row(
+            "SELECT device_id,blocked FROM cloud_sync_replay WHERE account_id=?1",
+            [&page.account_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((device, blocked)) = active {
+        if device != page.device_id || blocked != selective.map_or("", |s| s.blocked.as_str()) {
+            return Err(NoteSyncError::InvalidEnvelope("stale sync replay"));
+        }
+        if exact_replay {
+            return Ok(());
+        }
+        if page.has_more {
+            tx.execute(
+                "DELETE FROM cloud_sync_replay_end WHERE account_id=?1",
+                [&page.account_id],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT INTO cloud_sync_replay_end(account_id,cursor) VALUES(?1,?2)
+                 ON CONFLICT(account_id) DO UPDATE SET cursor=excluded.cursor",
+                params![page.account_id, page.next_cursor],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn withheld(blocked: &str, kind: &str) -> bool {
+    let family = match kind {
+        "progress" | "project_game" | "account_game" => "activity",
+        other => other,
+    };
+    blocked.split(',').any(|name| name == family)
 }
 
 pub(crate) struct SelectivePage<'a> {
@@ -332,11 +402,7 @@ impl<'a> SelectivePage<'a> {
                 InboundSyncItem::Project(item) => (&item.entity_type, item.server_sequence),
                 InboundSyncItem::Account(item) => (&item.entity_type, item.server_sequence),
             };
-            let family = match kind.as_str() {
-                "progress" | "project_game" | "account_game" => "activity",
-                other => other,
-            };
-            if blocked.split(',').any(|name| name == family) {
+            if withheld(&blocked, kind) {
                 return Err(invalid);
             }
             positions.push(seq);
@@ -384,7 +450,20 @@ impl<'a> SelectivePage<'a> {
             self.deferred.first().map_or(page.next_cursor, |n| n - 1)
         };
         let mut insert = tx.prepare("INSERT INTO cloud_sync_deferred VALUES(?1,?2)")?;
+        // A profile change can hide a retained row, but must never omit a
+        // previously seen, still supported event during the verification pass.
+        let mut known = tx.prepare(
+            "SELECT entity_type FROM cloud_sync_inbox WHERE account_id=?1 AND server_sequence=?2
+             UNION ALL
+             SELECT entity_type FROM cloud_sync_account_inbox WHERE account_id=?1 AND server_sequence=?2",
+        )?;
         for seq in self.deferred {
+            let kind: Option<String> = known
+                .query_row(params![page.account_id, seq], |r| r.get(0))
+                .optional()?;
+            if kind.is_some_and(|kind| !withheld(&self.blocked, &kind)) {
+                return Err(NoteSyncError::InvalidEnvelope("unexpected deferred event"));
+            }
             insert.execute(params![page.account_id, seq])?;
         }
         tx.execute(

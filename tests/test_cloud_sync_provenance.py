@@ -128,6 +128,19 @@ def test_preferences_track_each_revision_and_positions_require_readable_parent(r
         assert db.scalar(text('SELECT count(*) FROM work_positions')) == 0
 
 
+def test_work_position_is_unavailable_without_a_readable_source_envelope(records):
+    client, engine, auth, _, objects = records
+    url, args = objects['work_positions']
+    assert client.put(url, **args).status_code == 200
+    for statement in ('UPDATE encrypted_objects SET aad_version=3', 'DELETE FROM encrypted_objects'):
+        with engine.begin() as db:
+            db.execute(text(statement))
+        _unsupported(client.get(url, headers=auth))
+        _unsupported(client.put(url, **args))
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT count(*) FROM work_positions')) == 1
+
+
 def test_registry_refuses_changes_to_partially_readable_account_but_retains_receipts(records):
     client, engine, headers, device, _ = records
     root = '/api/v1/cloud/projects'

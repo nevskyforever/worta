@@ -4,6 +4,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
+from backend.app.cloud.repositories import SyncRepository
+from backend.app.cloud.schemas import MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES
 from backend.app.cloud.services import SyncProtocolError, require_compatible_write
 from test_cloud_auth import cloud_client, create_user, login, migrated_database
 from test_cloud_c18_cover_gate import mode3
@@ -217,3 +219,198 @@ def test_project_game_identity_matches_the_baseline_reader():
     for owner in ('unknown', 'stage:'):
         with pytest.raises(ValueError):
             V3SyncEventEnvelope.model_validate(dict(event, entity_id=f"game:{owner}:{event['event_id']}"))
+
+
+def test_withheld_objects_do_not_limit_or_enter_the_materialized_page(cloud_client, monkeypatch):
+    client, engine, auth, device = setup_history(cloud_client)
+    first = _event(entity_type='map', entity_id='project-map', operation='event')
+    doc = _document()
+    latest = _event(entity_type='map', entity_id='project-map', operation='event', revision=2)
+    for event in (first, doc, latest):
+        assert client.post(SYNC + '/push', headers=auth, json=_request(device, event)).status_code == 200
+    with engine.begin() as db:
+        db.execute(text('UPDATE sync_events SET format_profile=2 WHERE server_sequence=3'))
+        db.execute(text("UPDATE encrypted_objects SET ciphertext=repeat('x', :size)::bytea WHERE event_id=:id"),
+                   {'size': MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES + 1, 'id': latest['event_id']})
+    original = SyncRepository.pull_encrypted_objects
+    loaded = []
+
+    def capture(self, session, user_id, event_ids):
+        loaded.extend(map(str, event_ids))
+        return original(self, session, user_id, event_ids)
+
+    monkeypatch.setattr(SyncRepository, 'pull_encrypted_objects', capture)
+    for endpoint, query in [(SYNC + '/pull', dict(VERSION, device_id=device, since=0)),
+                            (RECOVERY, dict(expected_cursor=3, expected_epoch=2, since=0))]:
+        denied = client.get(endpoint, headers=auth, params=dict(query, since=2))
+        assert denied.status_code == 409 and denied.json()['detail']['code'] == 'sync_format_unsupported'
+        for since in (0, 2):
+            page = client.get(endpoint, headers={**auth, **SELECTIVE}, params=dict(query, since=since))
+            assert page.status_code == 200, page.text
+            data = page.json()
+            assert data['next_cursor'] == 3 and not data['has_more']
+            assert data['compatibility']['deferred'] == ([1, 3] if since == 0 else [3])
+            assert [i['event']['event_id'] for i in data['items']] == ([doc['event_id']] if since == 0 else [])
+    assert loaded == [doc['event_id'], doc['event_id']]
+
+
+def test_reader_withdrawal_during_pull_also_blocks_ack(cloud_client, monkeypatch):
+    from test_cloud_c18_document_gate import document_capabilities
+    client, engine, auth, device = setup_history(cloud_client)
+    assert client.post(SYNC + '/push', headers=auth, json=_request(device, _document())).status_code == 200
+    original = SyncRepository.pull_encrypted_objects
+    endpoint = SYNC + '/document-reader-capabilities'
+
+    def withdraw(self, session, user_id, event_ids):
+        assert client.put(endpoint, headers=auth,
+                          json=document_capabilities(device, reader_version=0)).status_code == 204
+        return original(self, session, user_id, event_ids)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SyncRepository, 'pull_encrypted_objects', withdraw)
+        refused = client.get(SYNC + '/pull', headers=auth, params=dict(VERSION, device_id=device, since=0))
+    for headers in (auth, {**auth, **SELECTIVE}):
+        ack = client.post(SYNC + '/ack', headers=headers, json=dict(VERSION, device_id=device, cursor=1))
+        assert ack.status_code == 409 and ack.json()['detail']['code'] == 'document_reader_required'
+    assert refused.status_code == 409 and refused.json()['detail']['code'] == 'document_reader_required'
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT last_ack_sequence FROM sync_devices')) == 0
+    assert client.put(endpoint, headers=auth, json=document_capabilities(device)).status_code == 204
+    assert client.get(SYNC + '/pull', headers=auth, params=dict(VERSION, device_id=device, since=0)).status_code == 200
+    assert client.post(SYNC + '/ack', headers=auth, json=dict(VERSION, device_id=device, cursor=1)).status_code == 204
+
+
+def test_delta_admission_without_cursor_change_is_observed_during_pull(cloud_client, monkeypatch):
+    client, _, auth, device = setup_history(cloud_client)
+    assert client.post(SYNC + '/push', headers=auth, json=_request(device, _document())).status_code == 200
+    assert _delta(client, auth, device).status_code == 204
+    original = SyncRepository.pull_encrypted_objects
+
+    def admit(self, session, user_id, event_ids):
+        assert _authorize(client, auth, device).json()['document_delta_v1']
+        return original(self, session, user_id, event_ids)
+
+    query = dict(VERSION, device_id=device, since=0)
+    with monkeypatch.context() as patch:
+        patch.setattr(SyncRepository, 'pull_encrypted_objects', admit)
+        denied = client.get(SYNC + '/pull', headers=auth, params=query)
+    assert denied.status_code == 409 and denied.json()['detail']['code'] == 'document_delta_reader_required'
+    # 6.2.0 sends Accept on pull, but never on push.
+    assert client.get(SYNC + '/pull', headers={**auth, **ACCEPT}, params=query).status_code == 200
+    assert client.post(SYNC + '/push', headers=auth, json=_request(device, _document(2))).status_code == 200
+
+
+@pytest.mark.parametrize('transport', [1, 2])
+def test_frozen_transports_cannot_skip_a_missing_sequence(cloud_client, transport):
+    from test_cloud_encrypted_sync_v2 import _device, _enable, _event as note, _object, _v1_request
+    client, engine = cloud_client
+    create_user(engine)
+    token = login(client).json()['access_token']
+    auth = _headers(token)
+    device = _device(client, token)
+    _enable(client, token)
+    root = f'/api/v{transport}/sync/encrypted'
+    if transport == 2:
+        assert client.post(root + '/cutover', headers=auth, json={'expected_cutover_epoch': 0}).status_code == 200
+    version = dict(protocol_version=transport, encrypted_sync_version=transport)
+    for i in (1, 2):
+        body = dict(_v1_request(device, note(revision=i), _object()), **version)
+        assert client.post(root + '/push', headers=auth, json=body).status_code == 200
+    with engine.begin() as db:
+        db.execute(text('DELETE FROM sync_events WHERE server_sequence=1'))
+    params = dict(version, device_id=device, since=0)
+    assert client.get(root + '/pull', headers=auth, params=params).status_code == 409
+    if transport == 1:
+        assert client.get('/api/v1/sync/pull', headers=auth, params=dict(device_id=device, since=0)).status_code == 409
+    ack = '/api/v1/sync/ack' if transport == 1 else root + '/ack'
+    body = dict(version if transport == 2 else {'protocol_version': 1}, device_id=device, cursor=2)
+    assert client.post(ack, headers=auth, json=body).status_code == 409
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT last_ack_sequence FROM sync_devices')) == 0
+
+
+def test_frozen_resolution_requires_retained_compression_even_on_legacy_push(cloud_client):
+    from test_cloud_c18_compression_gate import declare
+    client, engine, auth, device = setup_history(cloud_client)
+    assert _authorize(client, auth, device, delta=False).json()['compression_id1']
+    endpoint = '/api/v2/sync/encrypted/push'
+    note = _event(entity_type='note', entity_id='note-1')
+    first = dict(_request(device, note), protocol_version=2, encrypted_sync_version=2)
+    assert client.post(endpoint, headers=auth, json=first).status_code == 200
+    assert declare(client, auth, device, False).status_code == 204
+    choice = dict(note, event_id=str(uuid4()), revision=2, operation='resolution')
+    body = dict(_request(device, choice), protocol_version=2, encrypted_sync_version=2)
+    marked = {**auth, **PROFILE, 'X-Worta-Producers': '6.3.1'}
+    for headers in (auth, marked):
+        assert client.post(endpoint, headers=headers, json=first).json()['results'][0]['duplicate']
+        refused = client.post(endpoint, headers=headers, json=body)
+        assert refused.status_code == 409 and refused.json()['detail']['code'] == 'compression_reader_required'
+    assert declare(client, auth, device).status_code == 204
+    assert client.post(endpoint, headers=marked, json=body).status_code == 200
+    assert client.post(endpoint, headers=auth, json=body).json()['results'][0]['duplicate']
+    query = dict(VERSION, device_id=device, since=0)
+    old_page = client.get(SYNC + '/pull', headers=auth, params=query).json()
+    current = client.get(SYNC + '/pull', headers={**auth, **SELECTIVE}, params=query).json()
+    assert old_page['items'] == current['items']
+    assert current['compatibility']['producers'] == [None, '6.3.1']
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT current_sequence FROM sync_user_state')) == 2
+
+
+def test_mixed_push_dependency_failure_rolls_back_independent_sibling(cloud_client):
+    client, engine, auth, device = setup_history(cloud_client)
+    drawing = _event(entity_type='map', entity_id='project-map', operation='event')
+    assert client.post(SYNC + '/push', headers=auth, json=_request(device, drawing)).status_code == 200
+    with engine.begin() as db:
+        db.execute(text('UPDATE sync_events SET format_profile=2'))
+    body = _request(device, _document())
+    note = _event(entity_type='note', entity_id='note-1', revision=2, operation='resolution')
+    body['items'].extend(_request(device, note)['items'])
+    write = {**auth, **PROFILE, 'X-Worta-Producers': '6.2.0,6.3.1'}
+    refused = client.post(SYNC + '/push', headers=write, json=body)
+    assert refused.status_code == 409 and refused.json()['detail']['code'] == 'sync_group_unsupported'
+    with engine.begin() as db:
+        assert db.scalar(text('SELECT current_sequence FROM sync_user_state')) == 1
+        assert db.scalar(text('SELECT count(*) FROM encrypted_objects')) == 1
+        db.execute(text('UPDATE sync_events SET format_profile=1'))
+    assert client.post(SYNC + '/push', headers=write, json=body).status_code == 200
+    assert all(r['duplicate'] for r in client.post(SYNC + '/push', headers=auth, json=body).json()['results'])
+    with engine.connect() as db:
+        assert db.scalars(text('SELECT producer_app_version FROM sync_events ORDER BY server_sequence')).all() == [
+            None, '6.2.0', '6.3.1']
+
+
+def test_workspace_retry_cannot_reorder_or_rebase_existing_pair(cloud_client):
+    from test_web_workspace_push import workspace_sender
+    client, auth, device, _, _, send = workspace_sender(cloud_client)
+    _support(client, auth, device)
+    assert client.put(SYNC + '/map-reader-capabilities', headers=auth, json=map_capabilities(device)).status_code == 204
+    a, b = [_event(entity_type='map', entity_id=owner, operation='event')
+            for owner in ('project-map', 'stage-map-' + 'b' * 64)]
+    params = dict(sender=str(uuid4()), material_version=1, map_parent=['new', 'new'])
+    assert send(a, 0, b, **params).status_code == 200
+    assert send(b, 0, a, **params).status_code == 409
+    assert send(a, 1, b, **params).status_code == 409
+    assert send(a, 0, b, **params, expected_epoch=1).status_code == 409
+    assert client.post(SYNC + '/push', headers=auth, json=_request(device, _document())).status_code == 200
+    replay = send(a, 0, b, **params).json()
+    assert replay['current_cursor'] == 3
+    assert [r['server_sequence'] for r in replay['results']] == [1, 2]
+    assert all(r['duplicate'] for r in replay['results'])
+
+
+def test_provenance_change_between_descriptor_and_ciphertext_fails_closed(cloud_client, monkeypatch):
+    client, engine, auth, device = setup_history(cloud_client)
+    write = {**auth, **PROFILE, 'X-Worta-Producers': '6.2.0'}
+    assert client.post(SYNC + '/push', headers=write, json=_request(device, _document())).status_code == 200
+    original = SyncRepository.pull_encrypted_objects
+
+    def replace(self, session, user_id, event_ids):
+        with engine.begin() as db:
+            db.execute(text("UPDATE sync_events SET producer_app_version='6.3.1'"))
+        return original(self, session, user_id, event_ids)
+
+    monkeypatch.setattr(SyncRepository, 'pull_encrypted_objects', replace)
+    denied = client.get(RECOVERY, headers={**auth, **SELECTIVE},
+                        params=dict(expected_cursor=1, expected_epoch=2, since=0))
+    assert denied.status_code == 409 and denied.json()['detail']['code'] == 'encrypted_sync_pull_inconsistent'

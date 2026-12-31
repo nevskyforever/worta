@@ -168,7 +168,7 @@ function documentVersion(id?: string) {
   return id ? recovery.value?.documentEvents?.[id] : undefined
 }
 const selectedStageInfo = computed(() => recovery.value?.stages.find(stage => stage.id === selectedStage.value))
-const textSymbols = computed(() => Object.fromEntries((recovery.value?.documents ?? []).map(doc =>
+const textSymbols = computed(() => blocked.value.includes('document') ? {} : Object.fromEntries((recovery.value?.documents ?? []).map(doc =>
   [doc.stage_id ?? props.projectId, countTextSymbols(doc.content_json)])))
 const selectedMap = computed(() => recovery.value?.maps?.find(map => map.project_id === props.projectId && map.stage_id === selectedStage.value))
 const mapAnnotations = computed(() => Object.entries(selectedMap.value?.annotations ?? {}).map(([node, value]) => ({ node, ...(value as { title: string; tags: string[]; checklist: { id: string; text: string; checked: boolean }[] }) })))
@@ -179,7 +179,8 @@ const combinedMap = computed(() => {
 })
 const projectMap = computed<MindMapResponse | null>(() => {
   const value = selectedMap.value
-  return (value || combinedMap.value || canEditMap.value) ? { project_id: props.projectId, stage_id: selectedStage.value, name: selectedStageInfo.value?.name ?? recovery.value!.project.name, data: (combinedMap.value?.data ?? value?.data ?? blankMap.value) as JsonObject,
+  const pending = panel.value === 'maps' && dirty.value && recovery.value
+  return (value || combinedMap.value || canEditMap.value || pending) ? { project_id: props.projectId, stage_id: selectedStage.value, name: selectedStageInfo.value?.name ?? recovery.value!.project.name, data: (combinedMap.value?.data ?? value?.data ?? blankMap.value) as JsonObject,
     positionEvents: (recovery.value?.maps ?? []).filter(row => row.project_id === props.projectId &&
       (combinedMap.value || row.stage_id === selectedStage.value)).map(row => ({ stage_id: row.stage_id, eventId: row.event_id })),
     combined: !!combinedMap.value, read_only: !canEditMap.value, has_empty_completed_stage_map: !!combinedMap.value?.emptyCompleted } : null
@@ -258,20 +259,29 @@ const preferences = inject(webSettingsKey,null)
 const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode !== false)
 const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDate())
-const snapshotDetail = computed(() => props.workspace && recovery.value
-  ? projectDetail(recovery.value, !!result.value?.planHead && !result.value.nativeBootstrap && !result.value.blockedGroups?.includes('activity'), new Date(planningDay.value + "T12:00:00")) : null)
+const emptyGame = shallowRef<EmptyCatalogRead | null>(null)
+const gameSource = computed(() => emptyGame.value ?? result.value)
+// A fresher account read may tighten permissions while this view is open.
+const blocked = computed(() => [...new Set([...(props.session.blockedGroups ?? []), ...(gameSource.value?.blockedGroups ?? [])])])
+const activityBlocked = computed(() => blocked.value.includes('activity'))
+const snapshotDetail = computed(() => {
+  if (!props.workspace || !recovery.value) return null
+  const view = activityBlocked.value ? { ...recovery.value, progress: [], games: [], accountGame: null } : recovery.value
+  return projectDetail(view, !!result.value?.planHead && !result.value.nativeBootstrap && !activityBlocked.value,
+    new Date(planningDay.value + 'T12:00:00'))
+})
 const detail = computed(() => showProject.value ? snapshotDetail.value : null)
 const stageBack = computed(() => !!(detail.value && selectedStage.value && !error.value && !busy.value))
 const sharedProject = computed(() => detail.value?.project.name === 'Общий проект')
 const entity = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === selectedStage.value) ?? snapshotDetail.value?.project)
 const displayedStreak = computed(() => {
   const project = detail.value?.project
-  if (!project || !streakEnabled.value || recovery.value?.accountGame?.global_streak.enabled === false) return null
+  if (activityBlocked.value || !project || !streakEnabled.value || recovery.value?.accountGame?.global_streak.enabled === false) return null
   const owner = selectedStage.value && !project.deadline ? entity.value : project
   return owner?.deadline && owner.streak_enabled && owner.streak_status !== null ? owner : null
 })
 const editingStage = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === stageDraft.value?.stageId))
-const current = computed(() => recovery.value?.progress?.find(chain => chain.stage_id === selectedStage.value))
+const current = computed(() => activityBlocked.value ? undefined : recovery.value?.progress?.find(chain => chain.stage_id === selectedStage.value))
 // The project page selects a progress owner independently of detail navigation and statistics.
 const progressSelection = ref(props.initialProgressStage ?? '')
 watch([detail, selectedStage], ([snapshot, stageId]) => {
@@ -288,7 +298,7 @@ function recordedTotal(unit: import('@/types/api').UnitCode) {
   const fact = current.value?.entries.at(-1)
   return fact ? progressDisplay(progressMicros(fact.new_total), unit, fact.unit) : undefined
 }
-const progressChain = computed(() => recovery.value?.progress?.find(chain => chain.stage_id === progressStage.value))
+const progressChain = computed(() => activityBlocked.value ? undefined : recovery.value?.progress?.find(chain => chain.stage_id === progressStage.value))
 const canWriteProgress = computed(() => !!progressEntity.value
   && !['завершен', 'в архиве'].includes(progressEntity.value.status)
   && !['завершен', 'в архиве'].includes(snapshotDetail.value?.project.status ?? '') && progressWritable.value
@@ -322,8 +332,6 @@ function displayWebProject(read: BrowserCloudProjectRead) {
     project: { ...metadata, id: read.projectId, created_at: read.createdAt ?? null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
-const emptyGame = shallowRef<EmptyCatalogRead | null>(null)
-const gameSource = computed(() => emptyGame.value ?? result.value)
 const accountGame = computed(() => {
   const state = emptyGame.value?.game?.state ?? recovery.value?.accountGame
   const streak = gameSource.value?.game?.displayStreak
@@ -339,8 +347,6 @@ function displayGame(read: EmptyCatalogRead | BrowserCloudProjectRead) {
   }
 }
 const gameWriteReady = ref(false)
-// A fresher account read may tighten permissions while this view is open.
-const blocked = computed(() => [...new Set([...(props.session.blockedGroups ?? []), ...(gameSource.value?.blockedGroups ?? [])])])
 const panelGroups: Partial<Record<typeof panel.value, SyncGroup>> = {
   notes: 'note', maps: 'map', texts: 'document', game: 'activity',
 }
@@ -732,20 +738,23 @@ const blankMap = computed(() => ({ nodeData: { id: crypto.randomUUID(),
   topic: selectedStageInfo.value?.name ?? recovery.value?.project.name ?? '', children: [] } }))
 type MapAttempt = { eventId: string; createdAt: string; rejected?: Record<string, unknown> }
 const mapEventId = computed(() => {
-  if (!recovery.value || !canEditMap.value) return null
+  if (!recovery.value) return null
   // Retain the whole batch identity until this snapshot or owner changes.
   // A retry after a lost response must verify every committed event.
   return { cursor: recovery.value.cursor, stageId: selectedStage.value, attempts: new Map<string | null, MapAttempt>() }
 })
-const inlineDocument = computed<Extract<MaterialEdit, {kind: 'document'}> | null>(() => {
-  if (!props.workspace || !showTexts.value || needsDocumentStage.value || !writable.value.document || !recovery.value) return null
+const documentDraft = computed<Extract<MaterialEdit, {kind: 'document'}> | null>(() => {
+  if (!props.workspace || !showTexts.value || needsDocumentStage.value || !recovery.value) return null
   const doc = stageDocuments.value[0]
   return { kind: 'document', projectId: props.projectId, stageId: selectedStage.value,
     cursor: recovery.value.cursor, eventId: crypto.randomUUID(), title: doc?.title ?? t('Текст'),
     content: doc ? cloudDocumentForReading(doc, true) : { type: 'doc', content: [{ type: 'paragraph' }] } }
 })
+// A newly withheld group can pause a pending save. Preserve both the live
+// editor and its event ID so a verified retry cannot duplicate the edit.
+const inlineDocument = computed(() => writable.value.document || dirty.value ? documentDraft.value : null)
 async function persistMap(data: JsonObject, scope: { projectId: string; stageId?: string | null } = { projectId: props.projectId, stageId: selectedStage.value }, _heads?: JsonObject, baseline?: JsonObject) {
-  if (!mapEventId.value || !recovery.value || props.projectId !== scope.projectId || scope.stageId !== selectedStage.value)
+  if (!canEditMap.value || !mapEventId.value || !recovery.value || props.projectId !== scope.projectId || scope.stageId !== selectedStage.value)
     return refuseMapWrite()
   const map = projectMap.value!
   const event = mapEventId.value
@@ -802,6 +811,7 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start',
 }
 type CardEdit = Extract<MaterialEdit, {kind: 'map' | 'note'}>
 async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromMap = false) {
+  if (!writable.value[edit.kind] || extra.some(row => !writable.value[row.kind])) return false
   if (!controller || controller.signal.aborted || publishing.value || (edit.kind !== 'map' && (editing.value ?? inlineDocument.value)?.eventId !== edit.eventId)) return
   const signal = controller.signal
   publishing.value = true
@@ -844,13 +854,16 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromMap = fal
 const completed = computed(() => snapshotDetail.value?.project.status === 'завершен'
   || snapshotDetail.value?.project.stages.some(stage => stage.id === selectedStage.value && stage.status === 'завершен') === true)
 const notesReadOnly = computed(() => completed.value || !writable.value.note || !!pendingNote.value)
+const noteHeads = computed(() => result.value?.materials && new Set(result.value.materials.heads
+  .filter(head => head.entity_type === 'note').map(head => head.entity_id)))
 const cards = computed(() => [
   ...stageNotes.value.map(cloudNoteCard),
-  ...(recovery.value?.maps ?? []).filter(map => !selectedStage.value || map.stage_id === selectedStage.value).flatMap(mapCards),
+  ...(blocked.value.includes('map') ? [] : recovery.value?.maps ?? []).filter(map => !selectedStage.value || map.stage_id === selectedStage.value).flatMap(mapCards),
 ].map(note => {
   const stage = snapshotDetail.value?.project.stages.find(item => item.id === note.stage_id)
+  const retained = noteHeads.value && !noteHeads.value.has(note.id)
   return { ...note, color: note.color || 'default', stage_name: stage?.name ?? null,
-    read_only: stage?.status === 'завершен' || (note.source_type === 'mindmap' ? completed.value || !writable.value.map : notesReadOnly.value) }
+    read_only: stage?.status === 'завершен' || (note.source_type === 'mindmap' ? completed.value || !writable.value.map : notesReadOnly.value || !!retained) }
 }).sort((a, b) => Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned) || a.sort_order - b.sort_order
   || (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0)))
 
@@ -1121,7 +1134,7 @@ async function loadRecovery(live: boolean): Promise<void> {
         displayWebProject(opened.metadata)
         emit('updated', opened.metadata)
         const requested = opened.metadata.materials?.documents.find(doc => doc.id === (hadRecovery ? priorDocument : props.initialDocument))
-        if (!hadRecovery && props.initialDocument && !requested) throw new Error('document_unavailable')
+        if (!hadRecovery && props.initialDocument && !requested && !blocked.value.includes('document')) throw new Error('document_unavailable')
         if (!hadRecovery && props.initialStage && opened.metadata.structure?.stages.some(row => row.header.entity_id === props.initialStage))
           selectStage(props.initialStage)
         if (requested) {
@@ -1362,7 +1375,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
               </button>
             </nav>
           </ProjectOverview>
-          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="streakEnabled && recovery.accountGame?.global_streak.enabled !== false" :busy="progressSaving || publishing"
+          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="!activityBlocked && streakEnabled && recovery.accountGame?.global_streak.enabled !== false" :busy="progressSaving || publishing"
             :stage-sort="preferences?.snapshot.value?.values.frontend_stage_sort" @sort="saveStageSort"
             :allow-complete="!!result?.planHead && canEditPlan && writable.stage" @complete="changeStatus('завершен', $event.id)"
             :allow-reorder="writable.stage && !!result?.planHead && !!result.structure?.order"
@@ -1446,8 +1459,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           :version-id="documentVersion(stageDocuments[0]?.id)"
           :entity="entity" :exists="stageDocuments.length > 0"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
-          :persist="publish" :busy="publishing || progressSaving" :failed="failed || progressSaveFailed"
-          :retryable="retryDocument && !paused && session.status === 'unlocked'"
+          :persist="publish" :busy="publishing || progressSaving || !writable.document" :failed="failed || progressSaveFailed"
+          :retryable="retryDocument && writable.document && session.status === 'unlocked'"
           :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method === 'app'"
           @dirty="dirty = $event; if ($event) progressSaved = false" @back="navigate('project')" @record="saveProgress(current, {total: $event, document: true})" />
       </section>

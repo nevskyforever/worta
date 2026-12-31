@@ -28,6 +28,10 @@ def _exchange_path(tmp_path: Path, label: str) -> tuple[Path, Path]:
     return tmp_path / f'{label}-{token}-request.json', tmp_path / f'{label}-{token}-response.json'
 
 
+def _native_binary(database: Path) -> str | None:
+    return os.environ.get('NFPROGRESS_C15_NATIVE_BRIDGE_BIN')
+
+
 def _native_bridge(tmp_path: Path, request: dict[str, object]) -> dict[str, object]:
     request_path, response_path = _exchange_path(tmp_path, 'native')
     request_path.write_text(json.dumps(request), encoding='utf-8')
@@ -37,7 +41,7 @@ def _native_bridge(tmp_path: Path, request: dict[str, object]) -> dict[str, obje
         'NFPROGRESS_C15_NATIVE_BRIDGE_REQUEST': str(request_path),
         'NFPROGRESS_C15_NATIVE_BRIDGE_RESPONSE': str(response_path),
     })
-    bridge_binary = environment.get('NFPROGRESS_C15_NATIVE_BRIDGE_BIN')
+    bridge_binary = _native_binary(Path(str(request.get('database_path', ''))))
     if bridge_binary:
         binary_path = Path(bridge_binary).resolve(strict=True)
         target_directory = (CARGO_MANIFEST.parent / 'target').resolve()

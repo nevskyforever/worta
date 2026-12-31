@@ -9,7 +9,7 @@ export interface SyncSelection {
   profile: typeof SYNC_PROFILE
   blocked: SyncGroup[]
   deferred: number[]
-  producers?: (string | null)[]
+  producers: (string | null)[]
 }
 
 const version = /^(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}$/
@@ -53,7 +53,7 @@ export function checkSelection(value: SyncSelection, since: number, limit: numbe
   if (!value || value.profile !== SYNC_PROFILE || !Array.isArray(value.deferred)
     || Object.keys(value).some(k => !['profile', 'blocked', 'deferred', 'producers'].includes(k))) invalid()
   const blocked = checkGroups(value.blocked)
-  if (value.producers !== undefined) checkProducers(value.producers, items.length)
+  checkProducers(value.producers, items.length)
   if (next - since !== items.length + value.deferred.length || next - since > limit ||
     more && next === since || !blocked.length && value.deferred.length) invalid()
   let item = 0, held = 0

@@ -445,6 +445,14 @@ mod tests {
         root: &Value,
         seq: i64,
     ) -> sync::ApplyVerifiedReceivedNoteIpcCommand {
+        receive_from(db, root, seq, SOURCE)
+    }
+    fn receive_from(
+        db: &mut Connection,
+        root: &Value,
+        seq: i64,
+        device: &str,
+    ) -> sync::ApplyVerifiedReceivedNoteIpcCommand {
         let raw = frame(root);
         let h = &root["event"]["header"];
         let nonce = vec![0; 24];
@@ -456,7 +464,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        let cmd:sync::CommitMixedSyncInboundPageCommand=serde_json::from_value(json!({"account_id":"a","canonical_user_id":USER,"device_id":DEVICE,"expected_cursor":cursor,"next_cursor":seq,"has_more":false,"items":[{"event_id":h["event_id"],"server_sequence":seq,"source_device_id":SOURCE,"project_id":h["project_id"],"entity_id":h["entity_id"],"entity_type":"note","operation":"event","revision":h["revision"],"updated_at":h["updated_at"],"deleted_at":null,"envelope":{"crypto_version":1,"aad_version":1,"nonce":sync::encode_canonical_base64url(&nonce),"ciphertext":sync::encode_canonical_base64url(&cipher)}}]})).unwrap();
+        let cmd:sync::CommitMixedSyncInboundPageCommand=serde_json::from_value(json!({"account_id":"a","canonical_user_id":USER,"device_id":DEVICE,"expected_cursor":cursor,"next_cursor":seq,"has_more":false,"items":[{"event_id":h["event_id"],"server_sequence":seq,"source_device_id":device,"project_id":h["project_id"],"entity_id":h["entity_id"],"entity_type":"note","operation":"event","revision":h["revision"],"updated_at":h["updated_at"],"deleted_at":null,"envelope":{"crypto_version":1,"aad_version":1,"nonce":sync::encode_canonical_base64url(&nonce),"ciphertext":sync::encode_canonical_base64url(&cipher)}}]})).unwrap();
         sync::commit_mixed_sync_inbound_page(db, &cmd).unwrap();
         sync::ApplyVerifiedReceivedNoteIpcCommand {
             account_id: "a".into(),
@@ -464,7 +472,7 @@ mod tests {
             pulling_device_id: DEVICE.into(),
             event_id: h["event_id"].as_str().unwrap().into(),
             server_sequence: seq,
-            source_device_id: SOURCE.into(),
+            source_device_id: device.into(),
             crypto_version: 1,
             aad_version: 1,
             nonce,
@@ -759,18 +767,41 @@ mod tests {
     }
     #[test]
     fn content_note_automatic_merge_produces_one_framed_c17_result() {
-        check_automatic_merge(false);
+        check_automatic_merge(MergeCase::Plain);
+    }
+
+    #[test]
+    fn content_note_automatic_stage_merge_recovers_lost_receipt_on_self_echo() {
+        check_automatic_merge(MergeCase::StageLostReceipt);
+    }
+
+    #[test]
+    fn content_note_automatic_merge_retries_an_orphan_from_an_older_reader() {
+        check_automatic_merge(MergeCase::RetryPlainOrphan);
     }
 
     #[test]
     fn content_note_automatic_merge_defers_oversize_checklist_before_preparation() {
-        check_automatic_merge(true);
+        check_automatic_merge(MergeCase::Oversized);
     }
 
-    fn check_automatic_merge(oversized: bool) {
-        let (db, path) = database();
+    enum MergeCase {
+        Plain,
+        StageLostReceipt,
+        RetryPlainOrphan,
+        Oversized,
+    }
+
+    fn check_automatic_merge(case: MergeCase) {
+        let stage_html = matches!(case, MergeCase::StageLostReceipt);
+        let oversized = matches!(case, MergeCase::Oversized);
+        let (mut db, path) = database();
+        let offset = i64::from(stage_html);
+        if stage_html {
+            stage(&mut db, 9, 0);
+        }
         let mut p = PrivilegedRemoteApplyConnection::from_connection(db).unwrap();
-        let mut base = fixture(0);
+        let mut base = fixture(if stage_html { 3 } else { 0 });
         base["event"]["note"]["content"] = json!("one two three");
         base["event"]["note"]["checklist"] = json!([
             {"id":"a","text":"old","checked":false},
@@ -807,7 +838,7 @@ mod tests {
             (&other, 10, "applied"),
             (&first, 11, "conflict"),
         ] {
-            let cmd = receive(p.connection_mut_for_test(), root, seq);
+            let cmd = receive(p.connection_mut_for_test(), root, seq + offset);
             assert_eq!(
                 sync::apply_verified_received_content_note_ipc(&mut p, cmd).unwrap(),
                 outcome
@@ -906,6 +937,93 @@ mod tests {
             crate::content_note_writer::wire_note(serde_json::from_str(&raw).unwrap()).unwrap(),
             *note
         );
+        let event_id = event.root["event"]["header"]["event_id"].as_str().unwrap();
+        assert_eq!(
+            crate::sync_compatibility::source_versions(p.connection(), DEVICE, &[event_id.into()])
+                .unwrap(),
+            [Some(env!("CARGO_PKG_VERSION").to_owned())]
+        );
+        crate::content_note_writer::seal(
+            p.connection_mut_for_test(),
+            &scope,
+            event_id,
+            &bytes,
+            sync::EncryptedNoteSyncEnvelope {
+                crypto_version: 1,
+                aad_version: 1,
+                nonce: sync::encode_canonical_base64url(&[0; 24]),
+                ciphertext: sync::encode_canonical_base64url(&vec![17; bytes.len() + 16]),
+            },
+        )
+        .unwrap();
+        let sequence = 12 + offset;
+        if !stage_html {
+            crate::content_note_writer::receipt(
+                p.connection_mut_for_test(),
+                &scope,
+                event_id,
+                sequence,
+                false,
+            )
+            .unwrap();
+        }
+        let echo = receive_from(p.connection_mut_for_test(), &event.root, sequence, DEVICE);
+        if matches!(case, MergeCase::RetryPlainOrphan) {
+            // The 6.2 reader stored the failed plain-note self echo as an
+            // orphan. Retry the original inbox item after reopening the file.
+            let mut failed = echo.clone();
+            failed.plaintext.clear();
+            sync::record_content_note_blocker(&mut p, &failed, "invalid_note_payload").unwrap();
+        }
+        drop(p);
+        let mut p = crate::sqlite::open_privileged_remote_apply_database(&path).unwrap();
+        if matches!(case, MergeCase::RetryPlainOrphan) {
+            assert!(crate::sync_work::families(p.connection(), "a", true)
+                .unwrap()
+                .iter()
+                .any(|kind| kind == "note"));
+            let pending = sync::list_received_note_sync_inbox_page(
+                p.connection(),
+                &sync::ListReceivedNoteSyncInboxPageCommand {
+                    account_id: scope.account_id.clone(),
+                    canonical_user_id: USER.into(),
+                    device_id: DEVICE.into(),
+                    kind: sync::ReceivedNoteSyncInboxPageKind::Content,
+                    limit: 8,
+                    after_server_sequence: 0,
+                },
+            )
+            .unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].event_id, event_id);
+        }
+        let mut wrong = echo.clone();
+        wrong.ciphertext[0] ^= 1;
+        assert!(sync::apply_verified_received_content_note_ipc(&mut p, wrong).is_err());
+        assert_eq!(ack(p.connection_mut_for_test()), sequence - 1);
+        for _ in 0..2 {
+            assert_eq!(
+                sync::apply_verified_received_content_note_ipc(&mut p, echo.clone()).unwrap(),
+                "applied"
+            );
+            assert_eq!(ack(p.connection_mut_for_test()), sequence);
+        }
+        let (source, resolved, payload): (String, i64, String) = p.connection().query_row(
+            "SELECT acceptance_source, (SELECT COUNT(*) FROM cloud_sync_note_applied_resolutions WHERE lifecycle='applied'),
+                    (SELECT payload_json FROM notes WHERE id='N1')
+             FROM cloud_sync_note_resolution_upload_receipts WHERE resolution_event_id=?1",
+            [event_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        ).unwrap();
+        assert_eq!(
+            source,
+            if stage_html {
+                "pull_self_echo"
+            } else {
+                "push_response"
+            }
+        );
+        assert_eq!(resolved, 1);
+        assert_eq!(payload, raw);
         drop(p);
         std::fs::remove_file(path).unwrap();
     }

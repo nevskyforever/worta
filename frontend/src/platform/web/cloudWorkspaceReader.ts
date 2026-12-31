@@ -6,10 +6,13 @@ import { BrowserCloudReadError } from './cloudRead'
 import type { NativeLegacyNote } from './localAuthorityRecords'
 
 type CloudReader = Pick<BrowserCloudAccountSession, 'readCloudProject' | 'readRecoveryProject'>
+  & Partial<Pick<BrowserCloudAccountSession, 'blockedGroups'>>
 
 export async function readCloudWorkspaceProject(reader: CloudReader, projectId: string, signal: AbortSignal, live = false) {
   const metadata = await reader.readCloudProject(projectId, signal, live ? 'recovery' : 'cached-recovery').catch(error => {
-    if (error instanceof BrowserCloudReadError && ['sync_format_unsupported', 'sync_group_unsupported'].includes(error.code)) throw error
+    // Never use a second importer to work around an incomplete online page.
+    if (reader.blockedGroups?.length || error instanceof BrowserCloudReadError
+      && (error.onlineOnly || ['sync_format_unsupported', 'sync_group_unsupported'].includes(error.code))) throw error
     return null
   })
   signal.throwIfAborted()

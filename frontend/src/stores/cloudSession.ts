@@ -764,7 +764,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     // A blocked item should not strand a different, productive resource.
     // Always replace the signal, including when a pass made no progress.
     const material = [cycle?.documentApply, cycle?.mapApply, cycle?.gameApply, cycle?.progressApply]
-    const advancing = healthy && (!!cycle.uploadPending && transfers || material.some(pass =>
+    const advancing = healthy && (result.hasRemainingWork && (!!cycle.notePagesPending || !!cycle.pulled.at(-1)?.has_more)
+      || !!cycle.uploadPending && transfers || material.some(pass =>
       pass?.hasRemainingWork && pass.applied > 0 && !pass.conflicts && !pass.blocked.length))
     // Neither the button nor a background save should repeat an identical
     // exchange just because one item remains ineligible.
@@ -1024,7 +1025,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           && result.transport_version === 3 && !result.errors.length; pass++) {
           let sendDecisions = !!result.cycle.queuedResolutions
           const blockers = result.blocked.map(technicalCode)
-          if (result.cycle.replay !== 'pending' && canWriteGroup(result.cycle.restrictedGroups ?? [], 'note')
+          if (result.cycle.replay !== 'pending' && !result.cycle.notePagesPending && canWriteGroup(result.cycle.restrictedGroups ?? [], 'note')
             && (checkNotes || blockers.some(code => code === 'conflict' || code === 'content_note_local_candidate')) && readyNoteProjects.size && runtime.resolveNoteConflicts
             && !result.cycle.noteApply?.errors.length && result.cycle.pulled.at(-1)?.has_more === false
             && blockers.every(code => code === 'sync_group_unsupported' || code === 'conflict' || code === 'content_note_local_candidate'

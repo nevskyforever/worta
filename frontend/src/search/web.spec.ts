@@ -63,6 +63,28 @@ it('uses only current catalog materials, with the same text ownership and linked
     expect.objectContaining({ kind: 'map', nodeId: 'town', title: 'Город' }),
     expect.objectContaining({ kind: 'map', nodeId: 'sticky', body: 'Столица' }),
   ]))
+  const noNotes = await loadWebSearch(['project'], { project: { ...project, blockedGroups: ['note'] } }, reader, signal)
+  expect(noNotes.partial).toBe(true)
+  expect(noNotes.entries.some(entry => entry.kind === 'note')).toBe(false)
+  expect(noNotes.entries.some(entry => entry.kind === 'map')).toBe(true)
+  const noMaps = await loadWebSearch(['project'], { project }, { ...reader, blockedGroups: ['map'] }, signal)
+  expect(noMaps.partial).toBe(true)
+  expect(noMaps.entries.filter(entry => entry.kind === 'map' || entry.kind === 'note')).toMatchObject([{ noteId: 'idea' }])
+})
+
+it('omits withheld documents even from an open native project and resumes after full recovery', async () => {
+  const reader = session()
+  const project = { ...read, cursor: native.cursor }
+  const deferred = { ...project, blockedGroups: ['document'] as const }
+  const hidden = await loadWebSearch(['project'], { project: deferred }, reader, signal, native)
+  expect(hidden).toMatchObject({ partial: true, entries: [{ kind: 'project' }] })
+  expect(JSON.stringify(hidden)).not.toContain('Пролог')
+  const stale = await loadWebSearch(['project'], { project }, { ...reader, blockedGroups: ['document'] }, signal)
+  expect(stale).toMatchObject({ partial: true, entries: [{ kind: 'project' }] })
+  expect(reader.readRecoveryProject).not.toHaveBeenCalled()
+  const complete = await loadWebSearch(['project'], { project }, reader, signal, native)
+  expect(complete.partial).toBeFalsy()
+  expect(complete.entries[1]?.body).toBe('Пролог')
 })
 
 it('reads native materials once and uses the complete verified version including owner names', async () => {

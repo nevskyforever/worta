@@ -31,12 +31,12 @@ import { validateAccountRegistry } from './accountRegistry'
 import { openBrowserCanonicalObject } from './canonicalReaders'
 
 export class BrowserCloudReadError extends Error {
-  constructor(readonly code: string) { super(`browser_cloud_read_${code}`) }
+  constructor(readonly code: string, readonly onlineOnly = false) { super(`browser_cloud_read_${code}`) }
 }
 // A pinned recovery read raced a new server snapshot. Other server_changed
 // errors (including inconsistent pages) must not be hidden by another read.
 export class RecoverySnapshotMoved extends BrowserCloudReadError {
-  constructor() { super('server_changed') }
+  constructor(onlineOnly = false) { super('server_changed', onlineOnly) }
 }
 export class FolderRevisionConflict extends BrowserCloudReadError {
   #snapshot: BrowserCloudProjectRead | EmptyCatalogRead
@@ -96,10 +96,11 @@ class HistoryBudget {
 // Only used when a native account would otherwise need the bounded legacy
 // importer. Never replace local edits, authorize a writer or advance its ACK.
 async function checkNativeReplay(scope: BrowserSyncScope, signal: AbortSignal, current: () => boolean,
-  anchor: ReplayAnchor, ids: ReadonlyMap<string, number>, load: (cursor: number, limit: number) => Promise<string>) {
+  anchor: ReplayAnchor, ids: ReadonlyMap<string, number>, blocked: readonly SyncGroup[],
+  load: (cursor: number, limit: number, selective: boolean) => Promise<string>) {
   try {
     const { openBrowserReplayStorage, REPLAY_DATABASE_NAME } = await import('./replayStorage')
-    if (globalThis.indexedDB?.databases && !(await indexedDB.databases()).some(db => db.name === REPLAY_DATABASE_NAME)) return
+    if (globalThis.indexedDB?.databases && !(await indexedDB.databases()).some(db => db.name === REPLAY_DATABASE_NAME)) return false
     const storage = await openBrowserReplayStorage(scope, signal, current)
     try {
       const previous = await storage.read()
@@ -107,17 +108,52 @@ async function checkNativeReplay(scope: BrowserSyncScope, signal: AbortSignal, c
       if (manifest && (!replaySame(manifest.anchor.transport, anchor.transport)
         || manifest.anchor.registry.current_cursor > anchor.registry.current_cursor
         || !replaySame(manifest.anchor.registry.projects, anchor.registry.projects))) fail('server_changed')
-      if (rows.some(row => ids.get(row.event_id) !== row.server_sequence)
-        || author?.intents.length || noteHistory?.some(record => record.record_kind === 'group')
+      if (author?.intents.length || noteHistory?.some(record => record.record_kind === 'group')
         || (author?.out as BrowserOutboxRecord[] | undefined)?.some(row => row.state !== 'accepted' || !ids.has(row.event_id))
         || (author?.receipts as BrowserUploadReceipt[] | undefined)?.some(row => ids.get(row.event_id) !== row.server_sequence))
         fail('unsupported_history')
+      // Older browsers may already hold rows from a now withheld group.
+      // They cannot establish a write head or replace a missing online item.
+      const withheld = new Set<number>()
+      for (const row of rows) {
+        if (ids.get(row.event_id) === row.server_sequence) continue
+        const event = JSON.parse(row.wire_item).event
+        const group = syncGroup(event.entity_type)
+        if (!group || !blocked.includes(group) || ids.has(row.event_id)
+          || event.event_id !== row.event_id || event.server_sequence !== row.server_sequence) fail('unsupported_history')
+        withheld.add(row.server_sequence)
+      }
+      if (withheld.size) for (const seq of ids.values()) if (withheld.has(seq)) fail('server_changed')
       // Check the whole retained prefix under the legacy writer lease, just
       // as recovery does. This comparison is bounded by the old inventory.
       let offset = 0
       while (manifest && offset < manifest.receive_cursor) {
         const limit = Math.min(REPLAY_LIMITS.page, manifest.receive_cursor - offset)
-        const { page } = prepareReplayPage(await load(offset, limit), offset, scope, anchor)
+        const raw = await load(offset, limit, !!blocked.length)
+        if (blocked.length) {
+          // A strict server refuses the entire account even if this prefix
+          // happens to be complete. Compare visible wire rows in place,
+          // without submitting a selective page to the legacy importer.
+          const wire = JSON.parse(raw)
+          const page = parseV3Pull(wire, offset, limit, true)
+          try {
+            if (!page.compatibility || !replaySame(page.compatibility.blocked, blocked)) fail('sync_format_unsupported')
+            checkCoverage(page, offset, blocked)
+            if (page.next_cursor <= offset || page.next_cursor > manifest.receive_cursor
+              || page.has_more !== (page.next_cursor < anchor.registry.current_cursor)) fail('history_incomplete')
+            for (const seq of page.compatibility.deferred) if (!withheld.has(seq)) fail('server_changed')
+            for (const [index, {event}] of page.items.entries()) {
+              const prior = rows[event.server_sequence - 1]
+              if (!prior || ids.get(event.event_id) !== event.server_sequence
+                || !replaySame(JSON.parse(prior.wire_item), wire.items[index])) fail('server_changed')
+            }
+            offset = page.next_cursor
+          } finally {
+            for (const item of page.items) { item.object.nonce.fill(0); item.object.ciphertext.fill(0) }
+          }
+          continue
+        }
+        const { page } = prepareReplayPage(raw, offset, scope, anchor)
         if (!page.items.length || page.next_cursor > manifest.receive_cursor) fail('history_incomplete')
         for (const [index, item] of page.items.entries()) {
           const prior = rows[offset + index]
@@ -126,6 +162,7 @@ async function checkNativeReplay(scope: BrowserSyncScope, signal: AbortSignal, c
         offset = page.next_cursor
       }
       if (!replaySame(await storage.read(), previous)) fail('server_changed')
+      return withheld.size > 0
     } finally { await storage.close() }
   } catch (error) {
     if (error instanceof BrowserCloudReadError || error instanceof ApiError) throw error
@@ -221,6 +258,8 @@ function readVerifiedHistory(input: ReadInput, notificationOnly: boolean): Promi
 function readVerifiedHistory(input: ReadInput, notificationOnly: false, batch: readonly string[]): Promise<CatalogViews>
 async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, batch?: readonly string[]): Promise<BrowserCloudProjectRead | EmptyCatalogRead | CatalogViews> {
   const { auth, lease, deviceId, projectId, signal, current } = input
+  const selective = input.delivery === 'recovery' && !notificationOnly
+  let partial = false
   const context = auth.requireContext()
   const check = () => {
     // authorized() invalidates the session before propagating a 401. Keep
@@ -239,7 +278,8 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       check()
       if (error instanceof ApiError || error instanceof BrowserCloudReadError) throw error
       if (error instanceof ApiResponseTooLargeError) fail('history_limit')
-      if (error instanceof SyntaxError || error instanceof TypeError && ['invalid_encrypted_sync_v3', 'invalid_sync_profile', 'Invalid encrypted sync v2 payload.'].includes(error.message)) fail('invalid_encrypted_history')
+      if (error instanceof SyntaxError || error instanceof TypeError && ['invalid_encrypted_sync_v3', 'invalid_sync_profile', 'Invalid encrypted sync v2 payload.'].includes(error.message))
+        throw new BrowserCloudReadError('invalid_encrypted_history', selective)
       fail('connection_failed')
     }
   }
@@ -295,7 +335,6 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     let legacyBytes = REPLAY_LIMITS.controlReserveBytes + Math.ceil(MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES * 4 / 3)
     const encoder = new TextEncoder()
     let cursor = 0
-    const selective = input.delivery === 'recovery' && !notificationOnly
     let blocked: readonly SyncGroup[] = [], profileKey: string | undefined
     const recovery = (offset: number, limit: number, allowPartial = false) => request(token => encryptedSyncV3Api.recoveryRaw(
       token, offset, limit, registry.current_cursor, mode.cutover_epoch, signal, allowPartial))
@@ -319,6 +358,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
           if ((!selective && groups.length) || (profileKey !== undefined && profileKey !== key)) fail('sync_format_unsupported')
           profileKey = key
           blocked = groups
+          partial = blocked.length > 0
           checkCoverage(page, cursor, blocked)
           for (const item of page.items) {
             if (ids.has(item.event.event_id)) fail('history_gap_or_duplicate')
@@ -396,8 +436,13 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               } else {
                 if (!['document', 'map', 'note'].includes(e.entity_type)) fail('unsupported_history_family')
                 const view = materials.get(e.project_id) ?? emptyMaterials()
+                const noteCount = view.notes.length
                 const parents = await appendWebMaterial(amk, view, metadata.header, structures.get(e.project_id), e, item.object,
                   noteHistories?.get(e.project_id))
+                if (view.notes.length > noteCount) {
+                  const copy = view.notes.at(-1)!
+                  budget.keep(copy)
+                }
                 const tips = noteHistories?.get(e.project_id)?.notes.get(e.entity_id)?.tips
                 const live = e.entity_type === 'document' ? view.documents.find(doc => doc.id === e.entity_id)
                   : e.entity_type === 'map' ? view.maps.find(map => map.event_id === e.event_id)
@@ -435,13 +480,16 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
             // Cover metadata (reference) is part of authenticated project metadata and is readable here.
             // Encrypted cover blob material/authentication remains a separate concern.
             const history = histories.get(e.project_id) ?? []
+            if (!history.length && blocked.includes('note') && binding.initial_event_count
+              && (binding.initial_event_count !== 1 || binding.initial_max_server_sequence !== e.server_sequence))
+              fail('sync_format_unsupported')
             const heads = tips.get(e.project_id) ?? new Set<string>()
             for (const id of h.parent_event_ids) heads.delete(id)
             heads.add(h.event_id)
             tips.set(e.project_id, heads)
             history.push(event); histories.set(e.project_id, history)
             if (noteHistories && event.metadata) {
-              const proof = noteHistories.get(e.project_id) ?? { notificationOnly, metadataIds: new Set<string>(),
+              const proof = noteHistories.get(e.project_id) ?? { metadataIds: new Set<string>(),
                 notes: new Map(), materials: new Map(), parents: budget }
               proof.metadataIds.add(h.event_id)
               noteHistories.set(e.project_id, proof)
@@ -458,7 +506,6 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     })
     check()
     if (cursor !== registry.current_cursor || cursor - ids.size < blocked.length) fail('history_incomplete')
-    const partial = blocked.length > 0
     const availability = partial ? { blockedGroups: Object.freeze(blocked) } : {}
     for (const siblings of structuralSiblings.values()) if (siblings.size > 1) fail('structural_conflict')
     if (noteHistories && !notificationOnly) {
@@ -559,16 +606,17 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       && registry.projects.every(row => row.initial_event_count === 0)
     const streamNative = nativeAccount && (requiresMaterialReplay || cursor + REPLAY_LIMITS.page > REPLAY_LIMITS.events
       || legacyBytes > REPLAY_LIMITS.inventoryBytes)
+    let withheldPrefix = false
     if (streamNative || nativeAccount && partial) {
       check()
-      await checkNativeReplay({ accountId: lease.localAccountId, canonicalUserId: context.userId, deviceId },
-        signal, () => current() && auth.isCurrent(context) && lease.isCurrent(), { registry, transport: mode }, ids, recovery)
+      withheldPrefix = await checkNativeReplay({ accountId: lease.localAccountId, canonicalUserId: context.userId, deviceId },
+        signal, () => current() && auth.isCurrent(context) && lease.isCurrent(), { registry, transport: mode }, ids, blocked, recovery)
     }
     const { mode: afterMode, registry: final } = await readSyncState(request, signal)
     const after = validated(final)
     if (!notificationOnly && input.delivery === 'recovery' && after.current_cursor > registry.current_cursor
       && afterMode.writer_transport_version === mode.writer_transport_version && afterMode.cutover_epoch === mode.cutover_epoch)
-      throw new RecoverySnapshotMoved()
+      throw new RecoverySnapshotMoved(partial)
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
     check()
@@ -634,7 +682,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       // Account rewards may arrive before the corresponding project action.
       const activityView = projectGames.get(projectId) ?? { progressHeads: [], progress: [], games: [] }
       const native = selected.initial_event_count === 0 || desktopNotes.has(projectId)
-      const preview = input.delivery === 'recovery' && (hasWeb || multiDevice || (linearAccount && desktopNotes.size > 0)
+      const preview = input.delivery === 'recovery' && !withheldPrefix && (hasWeb || multiDevice || (linearAccount && desktopNotes.size > 0)
         || (streamNative && orderedUpdates && !nativeCalendar && !blocked.includes('activity'))
         || (input.stageBalance && linearAccount && structures.has(projectId))) && linear(projectId) && canPreview
       const structure = structures.get(projectId)
@@ -653,7 +701,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
         } : {}),
         ...(contents && (linearAccount || preview) ? { resourceDates: resourceDates(contents.heads) } : {}),
         // List authenticated documents without declaring a native history ready for scoped writes.
-        ...(contents && (linearAccount || preview) ? { documentIndex: contents.documents.map(({ id, stage_id }) => ({
+        ...(contents && !blocked.includes('document') && (linearAccount || preview) ? { documentIndex: contents.documents.map(({ id, stage_id }) => ({
           id, stage_id, updated_at: contents.heads.find(head => head.entity_type === 'document' && head.entity_id === id)?.updated_at ?? null,
         })) } : {}),
         ...(preview || readOnlyNative ? { ...(blocked.includes('activity') ? {} : { game, ...activityView }), materials: contents ?? emptyMaterials(),
@@ -684,19 +732,24 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     if (input.cacheTransport && !(error instanceof ApiError)
       && !(error instanceof BrowserCloudReadError && ['duplicate_project_name', 'server_changed', 'connection_failed'].includes(error.code)))
       await clearReadCache()
-    if (error instanceof BrowserCloudReadError) throw error
+    const reject = (code: string): never => { throw new BrowserCloudReadError(code, partial) }
+    if (error instanceof BrowserCloudReadError) {
+      if (partial && !(error instanceof RecoverySnapshotMoved)) reject(error.code)
+      throw error
+    }
     if (error instanceof ApiError) {
       // Desktop needs the status for session gates and redacted diagnostics.
       // Keep the Web reader's public errors unchanged and drop HTTP details.
       if (notificationOnly) throw new ApiError(error.status, error.code, '')
       if (input.delivery === 'recovery' && error.status === 409 && error.code === 'recovery_snapshot_changed')
-        throw new RecoverySnapshotMoved()
-      if (error.status === 0 && error.code === 'network_error') fail('connection_failed')
-      if (error.code === 'document_delta_reader_required') fail('document_reader_required')
+        throw new RecoverySnapshotMoved(partial)
+      if (error.status === 0 && error.code === 'network_error') reject('connection_failed')
+      if (error.code === 'document_delta_reader_required') reject('document_reader_required')
       const gates = ['sync_format_unsupported', 'sync_group_unsupported', 'sync_device_not_registered', 'sync_transport_mode_incompatible', 'compression_reader_required',
         'content_note_reader_required', 'map_reader_required', 'document_reader_required', 'progress_reader_required']
-      fail(gates.includes(error.code) ? error.code : error.status === 401 || error.status === 403 ? 'authorization_required' : 'server_rejected')
+      reject(gates.includes(error.code) ? error.code : error.status === 401 || error.status === 403 ? 'authorization_required' : 'server_rejected')
     }
-    fail('invalid_encrypted_history')
+    throw new BrowserCloudReadError('invalid_encrypted_history', partial || selective &&
+      (error instanceof SyntaxError || error instanceof TypeError && ['invalid_sync_profile', 'invalid_encrypted_sync_v3'].includes(error.message)))
   }
 }

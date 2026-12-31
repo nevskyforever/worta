@@ -5,6 +5,7 @@ import { documentEntry, mapEntries, noteEntry } from './materials'
 import type { SearchScope, SearchSnapshot } from './types'
 
 type SearchSession = Pick<BrowserCloudAccountSession, 'status' | 'readRecoveryProject'>
+  & Partial<Pick<BrowserCloudAccountSession, 'blockedGroups'>>
 type Recovery = Awaited<ReturnType<SearchSession['readRecoveryProject']>>
 export type SearchRecovery = Pick<Recovery, 'cursor' | 'project' | 'stages' | 'documents' | 'notes' | 'maps'>
 
@@ -16,9 +17,11 @@ export async function loadWebSearch(
   signal: AbortSignal,
   openProject?: SearchRecovery | null,
 ): Promise<SearchSnapshot> {
+  const profile = session.blockedGroups?.join(',')
   function checkSession() {
     signal.throwIfAborted()
     if (session.status !== 'unlocked') throw new Error('key_locked')
+    if (session.blockedGroups?.join(',') !== profile) throw new Error('unavailable')
   }
   checkSession()
   // Extracting visible text (especially from HTML notes) uses the main thread.
@@ -30,6 +33,11 @@ export async function loadWebSearch(
     started = performance.now()
   }
   const snapshot: SearchSnapshot = { entries: [] }
+  // Availability covers the whole account, including an older project
+  // still open in memory at the same server cursor.
+  const blocked = new Set(session.blockedGroups)
+  for (const id of ids) for (const group of reads[id]?.blockedGroups ?? []) blocked.add(group)
+  if (blocked.has('note') || blocked.has('map') || blocked.has('document')) snapshot.partial = true
   for (const projectId of ids) {
     const read = reads[projectId]
     if (read?.projectId !== projectId) {
@@ -44,11 +52,10 @@ export async function loadWebSearch(
     // Some Desktop histories expose only a document list to the catalog.
     // Use the workspace's verified read-only recovery for those projects,
     // one at a time to avoid concurrent account replays.
-    if (!recovered && read.kind === 'materials' && !read.materials) {
+    if (!recovered && read.kind === 'materials' && !read.materials && !blocked.size) {
       const value = await session.readRecoveryProject(projectId, signal).catch(() => null)
       checkSession()
       if (value?.project.id === projectId && value.cursor >= read.cursor) recovered = value
-      else snapshot.partial = true
     }
     const root = recovered?.project
     const projectName = root?.name ?? read.metadata.name
@@ -68,29 +75,32 @@ export async function loadWebSearch(
     }
 
     const materials = recovered ?? read.materials
-    if (!materials) continue
+    if (!materials) {
+      if (read.kind === 'materials') snapshot.partial = true
+      continue
+    }
     function ownerOf(item: { project_id: string; stage_id: string | null }) {
       const owner = item.project_id === projectId && owners.get(item.stage_id)
       if (!owner) snapshot.partial = true
       return owner
     }
-    for (const doc of materials.documents) {
+    if (!blocked.has('document')) for (const doc of materials.documents) {
       if (performance.now() - started > 10) await pause()
       const owner = ownerOf(doc)
       if (owner && owner.app) snapshot.entries.push(documentEntry(owner.scope, doc))
     }
-    for (const note of materials.notes) {
+    if (!blocked.has('note')) for (const note of materials.notes) {
       if (performance.now() - started > 10) await pause()
       const owner = ownerOf(note)
       if (owner && note.source_type !== 'mindmap') snapshot.entries.push(noteEntry(owner.scope, note))
     }
-    for (const map of materials.maps) {
+    if (!blocked.has('map')) for (const map of materials.maps) {
       if (performance.now() - started > 10) await pause()
       const owner = ownerOf(map)
       if (!owner) continue
       const { scope } = owner
       for (const entry of mapEntries(scope, map.data, mapCards(map), scope.stageName ?? projectName))
-        snapshot.entries.push(entry)
+        if (entry.kind !== 'note' || !blocked.has('note')) snapshot.entries.push(entry)
     }
   }
   return snapshot

@@ -392,6 +392,8 @@ class EncryptedPullDescriptor:
     updated_at: datetime
     deleted_at: datetime | None
     server_sequence: int
+    format_profile: int | None
+    producer_app_version: str | None
     object_event_id: object | None
     crypto_version: int | None
     aad_version: int | None
@@ -407,6 +409,7 @@ class EncryptedPullDescriptor:
             project_id=event.project_id, entity_id=event.entity_id, entity_type=event.entity_type,
             operation=event.operation, revision=event.revision, updated_at=event.updated_at,
             deleted_at=event.deleted_at, server_sequence=event.server_sequence,
+            format_profile=event.format_profile, producer_app_version=event.producer_app_version,
             object_event_id=row.object_event_id, crypto_version=row.crypto_version,
             aad_version=row.aad_version, nonce=row.nonce, ciphertext_size=row.ciphertext_size,
             object_row_version=row.object_row_version,
@@ -880,9 +883,11 @@ class SyncService:
         try:
             session.commit()
             with session.begin():
+                # Match project reservation and encrypted writer lock order.
+                session.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+                state = self._sync.ensure_user_state(session, user_id, lock=True)
                 device = self._registered_device(session, user_id, device_id)
                 device.last_seen_at = utc_now()
-                state = self._sync.ensure_user_state(session, user_id, lock=True)
                 self._require_transport_mode(state, transport_version)
                 results: list[SyncPushResult] = []
                 if format_profile not in (None, BASELINE_PROFILE) or producers is not None and len(producers) != len(events):
@@ -1291,6 +1296,7 @@ class SyncService:
                                     raise SyncProtocolError('catalog_owner_missing', 'Project unavailable.', 409)
                 if web_stage is not None:
                     self._check_web_stage(session, user_id, state, items, web_stage)
+                pinned = workspace or catalog_snapshot or web_progress or web_game or web_document or web_metadata
                 results: list[SyncPushResult] = []
                 for index, item in enumerate(items):
                     event = item.event
@@ -1299,6 +1305,11 @@ class SyncService:
                     if existing is not None:
                         if not self._same_event(existing, event, device_id):
                             raise SyncProtocolError('sync_event_id_conflict', 'Event ID was reused with different metadata.')
+                        # The account may have advanced since the original Web
+                        # batch. Its epoch and order must still match the receipt.
+                        if pinned is not None and (state.cutover_epoch != pinned[1]
+                                                   or existing.server_sequence != pinned[0] + index + 1):
+                            raise SyncProtocolError('sync_event_id_conflict', 'Event does not match the pinned batch.')
                         object_row = self._sync.encrypted_object(session, user_id, event.event_id)
                         if object_row is None:
                             raise SyncProtocolError('encrypted_sync_event_incomplete', 'Historical sync event has no encrypted object.')
@@ -1311,6 +1322,8 @@ class SyncService:
                         continue
                     require_compatible_write(blocked, event.entity_type,
                                              format_profile if state.writer_transport_version == 3 else None)
+                    if device is not None:
+                        self.require_compression_reader(state, device)
                     # The 6.2 writer did not send Accept on push. Keep this
                     # path only for the existing declared readers. A new
                     # profile must additionally attest the current executable.
@@ -1528,11 +1541,15 @@ class SyncService:
         has_more = len(events) > limit
         visible = events[:limit]
         next_cursor = visible[-1].server_sequence if visible else since
+        high_water = state.current_sequence
         if next_cursor > state.current_sequence:
             session.refresh(state)
             self._require_transport_mode(state, transport_version)
+        if (next_cursor > state.current_sequence or not has_more and next_cursor < high_water
+                or any(event.server_sequence != since + i for i, event in enumerate(visible, 1))):
+            raise SyncProtocolError('sync_event_incomplete', 'History has a gap.')
         require_readable_groups(blocked_sync_groups(session, user_id), False)
-        return visible, next_cursor, has_more, state.current_sequence
+        return visible, next_cursor, has_more or next_cursor < state.current_sequence, state.current_sequence
 
     @staticmethod
     def _encrypted_pull_inconsistent() -> SyncProtocolError:
@@ -1554,6 +1571,8 @@ class SyncService:
                     or event.entity_id != descriptor.entity_id or event.entity_type != descriptor.entity_type
                     or event.operation != descriptor.operation or event.revision != descriptor.revision
                     or event.updated_at != descriptor.updated_at or event.deleted_at != descriptor.deleted_at
+                    or event.format_profile != descriptor.format_profile
+                    or event.producer_app_version != descriptor.producer_app_version
                     or event.server_sequence != descriptor.server_sequence):
                 raise cls._encrypted_pull_inconsistent()
             expected_object = descriptor.object_event_id is not None
@@ -1575,6 +1594,33 @@ class SyncService:
             if ciphertext_total > MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES:
                 raise cls._encrypted_pull_inconsistent()
 
+    def _require_v3_readers(self, session: Session, user_id: object, device: SyncDevice) -> None:
+        if not self.content_note_reader_ready(device):
+            emitted = session.scalar(select(SyncEvent.event_id).where(
+                SyncEvent.user_id == user_id, SyncEvent.entity_type == 'note', SyncEvent.operation == 'event').limit(1))
+            if emitted is not None:
+                raise SyncProtocolError('content_note_reader_required', 'This device must support Note readers.', 409)
+        if not self.map_reader_ready(device):
+            emitted = session.scalar(select(SyncEvent.event_id).where(
+                SyncEvent.user_id == user_id, SyncEvent.entity_type == 'map').limit(1))
+            if emitted is not None:
+                raise SyncProtocolError('map_reader_required', 'This device must support map readers.', 409)
+        if not self.document_reader_ready(device):
+            emitted = session.scalar(select(SyncEvent.event_id).where(
+                SyncEvent.user_id == user_id, SyncEvent.entity_type == 'document').limit(1))
+            if emitted is not None:
+                raise SyncProtocolError('document_reader_required', 'This device must support document readers.', 409)
+        if not self.progress_reader_ready(device):
+            emitted = session.scalar(select(SyncEvent.event_id).where(
+                SyncEvent.user_id == user_id, SyncEvent.entity_type == 'progress').limit(1))
+            if emitted is not None:
+                raise SyncProtocolError('progress_reader_required', 'This device must support progress readers.', 409)
+        if not self.game_reader_ready(device):
+            emitted = session.scalar(select(SyncEvent.event_id).where(
+                SyncEvent.user_id == user_id, SyncEvent.entity_type.in_(('account_game', 'project_game'))).limit(1))
+            if emitted is not None:
+                raise SyncProtocolError('game_reader_required', 'This device must support Game readers.', 409)
+
     def pull_encrypted(self, session: Session, user_id: object, device_id: object, since: int, limit: int, *,
                        transport_version: int = 1, accepts_delta: bool = False, selective: bool = False):
         device = self._sync.get_device(session, user_id, device_id)
@@ -1584,43 +1630,32 @@ class SyncService:
         self.require_compression_reader(state, device)
         self._require_transport_mode(state, transport_version)
         self._require_delta_reader(state, device, accepts_delta)
-        if since > state.current_sequence:
+        high_water = state.current_sequence
+        if since > high_water:
             raise SyncProtocolError('sync_cursor_invalid', 'Cursor is beyond the current server sequence.', 422)
-        if transport_version == 3 and not self.content_note_reader_ready(device):
-            emitted = session.scalar(select(SyncEvent.event_id).where(
-                SyncEvent.user_id == user_id, SyncEvent.entity_type == 'note', SyncEvent.operation == 'event').limit(1))
-            if emitted is not None:
-                raise SyncProtocolError('content_note_reader_required', 'This device must support Note readers.', 409)
-        if transport_version == 3 and not self.map_reader_ready(device):
-            emitted = session.scalar(select(SyncEvent.event_id).where(
-                SyncEvent.user_id == user_id, SyncEvent.entity_type == 'map').limit(1))
-            if emitted is not None:
-                raise SyncProtocolError('map_reader_required', 'This device must support map readers.', 409)
-        if transport_version == 3 and not self.document_reader_ready(device):
-            emitted = session.scalar(select(SyncEvent.event_id).where(
-                SyncEvent.user_id == user_id, SyncEvent.entity_type == 'document').limit(1))
-            if emitted is not None:
-                raise SyncProtocolError('document_reader_required', 'This device must support document readers.', 409)
-        if transport_version == 3 and not self.progress_reader_ready(device):
-            emitted = session.scalar(select(SyncEvent.event_id).where(
-                SyncEvent.user_id == user_id, SyncEvent.entity_type == 'progress').limit(1))
-            if emitted is not None:
-                raise SyncProtocolError('progress_reader_required', 'This device must support progress readers.', 409)
-        if transport_version == 3 and not self.game_reader_ready(device):
-            emitted = session.scalar(select(SyncEvent.event_id).where(
-                SyncEvent.user_id == user_id, SyncEvent.entity_type.in_(('account_game', 'project_game'))).limit(1))
-            if emitted is not None:
-                raise SyncProtocolError('game_reader_required', 'This device must support Game readers.', 409)
-        visible, next_cursor, has_more = self._materialize_encrypted_page(session, user_id, since, limit)
-        # READ COMMITTED may observe a new admission and upload between the
-        # barrier check and descriptor query. Never emit such a page unchecked.
-        if next_cursor > state.current_sequence:
-            session.refresh(state)
+        if transport_version == 3:
+            self._require_v3_readers(session, user_id, device)
+        if selective and transport_version == 3:
+            visible, next_cursor, has_more = self._materialize_encrypted_page(
+                session, user_id, since, limit, selective=True)
+        else:
+            visible, next_cursor, has_more = self._materialize_encrypted_page(session, user_id, since, limit)
+        # Reader declarations and sticky format requirements can change even
+        # without an append. Re-read both in one snapshot before emitting v3.
+        if transport_version == 3 or next_cursor > high_water:
+            current = session.execute(select(SyncUserState, SyncDevice).join(
+                SyncDevice, SyncDevice.user_id == SyncUserState.user_id,
+            ).where(SyncUserState.user_id == user_id, SyncDevice.device_id == device_id)
+                .execution_options(populate_existing=True)).one_or_none()
+            if current is None:
+                raise SyncProtocolError('sync_device_not_registered', 'Sync device is not registered.')
+            state, device = current
             self._require_transport_mode(state, transport_version)
-            session.refresh(device)
             self.require_compression_reader(state, device)
             self._require_delta_reader(state, device, accepts_delta)
-        if transport_version == 3 and (not has_more and next_cursor < state.current_sequence
+            if transport_version == 3:
+                self._require_v3_readers(session, user_id, device)
+        if (next_cursor > state.current_sequence or not has_more and next_cursor < high_water
                 or any(event.server_sequence != since + i for i, (event, _) in enumerate(visible, 1))):
             raise SyncProtocolError('encrypted_sync_event_incomplete', 'History has a gap.')
         if not selective or transport_version != 3:
@@ -1628,26 +1663,36 @@ class SyncService:
         if transport_version < 3 and any(obj is not None and (obj.crypto_version, obj.aad_version) != (1, 1)
                                          for _, obj in visible):
             raise SyncProtocolError('encrypted_sync_event_incomplete', 'Unsupported project envelope.')
-        return visible, next_cursor, has_more, state.current_sequence
+        return visible, next_cursor, has_more or next_cursor < state.current_sequence, state.current_sequence
 
-    def _materialize_encrypted_page(self, session: Session, user_id: object, since: int, limit: int):
+    def _materialize_encrypted_page(self, session: Session, user_id: object, since: int, limit: int, *,
+                                    selective: bool = False):
         """Materialize one opaque page after the caller has enforced its access policy.
 
         This helper does not authorize reads or modify device capabilities. The
         existing pull entry point performs all gates before invoking it.
         """
         descriptors = self._sync.pull_encrypted_descriptors(session, user_id, since, limit)
+        # A deferred slot has no wire payload. Exclude its bytes before both
+        # the size checks and the ciphertext query, including earlier revisions
+        # of its group. The route checks the groups again before serialization.
+        blocked = blocked_sync_groups(session, user_id)
+        require_readable_groups(blocked, selective)
+        deferred = []
         selected_descriptors: list[EncryptedPullDescriptor] = []
         ciphertext_total = 0
         stopped_for_size = False
         for row in descriptors[:limit]:
+            if SYNC_GROUPS.get(row[0].entity_type) in blocked:
+                deferred.append((row[0], None))
+                continue
             descriptor = EncryptedPullDescriptor.from_row(row)
             if descriptor.object_event_id is not None and (
                     descriptor.ciphertext_size is None or descriptor.object_row_version is None):
                 raise self._encrypted_pull_inconsistent()
             ciphertext_size = descriptor.ciphertext_size if descriptor.object_event_id is not None else 0
             if ciphertext_size is not None and ciphertext_size > MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES:
-                if not selected_descriptors:
+                if not selected_descriptors and not deferred:
                     raise SyncProtocolError(
                         'encrypted_sync_object_too_large', 'Encrypted sync object exceeds size limit.', 413,
                     )
@@ -1662,7 +1707,10 @@ class SyncService:
         materialized = self._sync.pull_encrypted_objects(session, user_id, selected_event_ids)
         self._validate_materialized_encrypted_prefix(selected_descriptors, materialized)
         visible = [(row[0], row[1]) for row in materialized]
-        has_more = stopped_for_size or len(descriptors) > len(selected_descriptors)
+        if deferred:
+            visible.extend(deferred)
+            visible.sort(key=lambda pair: pair[0].server_sequence)
+        has_more = stopped_for_size or len(descriptors) > len(visible)
         next_cursor = visible[-1][0].server_sequence if visible else since
         return visible, next_cursor, has_more
 
@@ -1740,20 +1788,28 @@ class SyncService:
                     ).limit(1)) is not None:
                         raise SyncProtocolError('sync_group_unsupported', 'Cannot acknowledge deferred history.')
                     if transport_version == 3:
-                        # Verify only the newly acknowledged prefix. A physical hole
-                        # or a missing/unsupported envelope cannot be a receipt.
-                        covered = session.scalar(select(func.count()).select_from(SyncEvent).join(
+                        self._require_v3_readers(session, user_id, device)
+                    # Check only the newly acknowledged prefix. V1 permits
+                    # metadata-only rows. V2 and v3 require readable objects.
+                    coverage = select(func.count()).select_from(SyncEvent).where(
+                        SyncEvent.user_id == user_id, SyncEvent.server_sequence > device.last_ack_sequence,
+                        SyncEvent.server_sequence <= cursor,
+                    )
+                    if transport_version >= 2:
+                        coverage = coverage.join(
                             EncryptedObject, (EncryptedObject.user_id == SyncEvent.user_id)
                             & (EncryptedObject.event_id == SyncEvent.event_id)
                         ).where(
-                            SyncEvent.user_id == user_id, SyncEvent.server_sequence > device.last_ack_sequence,
-                            SyncEvent.server_sequence <= cursor,
                             EncryptedObject.crypto_version == EncryptedObject.aad_version,
+                            func.octet_length(EncryptedObject.ciphertext) <= MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES,
                             ((SyncEvent.project_id.is_(None) & (EncryptedObject.crypto_version == 2))
                              | (SyncEvent.project_id.is_not(None) & (EncryptedObject.crypto_version == 1))),
-                        ))
-                        if covered != cursor - device.last_ack_sequence:
-                            raise SyncProtocolError('encrypted_sync_event_incomplete', 'Incomplete ACK range.')
+                        )
+                    if transport_version == 2:
+                        coverage = coverage.where(SyncEvent.entity_type == 'note',
+                                                  SyncEvent.operation.in_(('upsert', 'delete', 'resolution')))
+                    if session.scalar(coverage) != cursor - device.last_ack_sequence:
+                        raise SyncProtocolError('encrypted_sync_event_incomplete', 'Incomplete ACK range.')
                     device.last_ack_sequence = cursor
                 return device.last_ack_sequence
         except Exception:

@@ -37,8 +37,12 @@ describe('browser encrypted durability contract', () => {
     fails(() => validateBrowserInboundPage(JSON.stringify({ ...first, items: [...first.items, ...first.items] }), 0, scope))
     fails(() => validateBrowserInboundPage(page(), 1, scope))
     fails(() => validateBrowserInboundPage(JSON.stringify({ ...first, items: [], has_more: true }), 0, scope))
-    const gap = { ...item, event: { ...item.event, device_id: scope.deviceId, server_sequence: 5 } }
-    expect(validateBrowserInboundPage(JSON.stringify({ ...first, items: [gap], next_cursor: 5 }), 0, scope).next_cursor).toBe(5)
+    const fifth = { ...item, event: { ...item.event, device_id: scope.deviceId, server_sequence: 5 } }
+    const raw = JSON.stringify({ ...first, items: [fifth], next_cursor: 5 })
+    expect(validateBrowserInboundPage(raw, 4, scope).next_cursor).toBe(5)
+    fails(() => validateBrowserInboundPage(raw, 0, scope))
+    fails(() => validateBrowserInboundPage(JSON.stringify({ ...JSON.parse(raw),
+      compatibility: { profile: 1, blocked: ['document'], deferred: [1, 2, 3, 4], producers: [null] } }), 0, scope))
   })
   it('compares canonical metadata/encrypted bytes independently of JSON key order', () => {
     const reversed = { object: { ...item.object }, event: { ...item.event } }

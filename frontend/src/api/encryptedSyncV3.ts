@@ -85,7 +85,7 @@ export function parseV3Pull(value: unknown, since: number, limit: number, select
     return account ? { event: row.event as AccountDescriptor, object: { crypto_version: 2, aad_version: 2, nonce, ciphertext } } : { event: e as V3Descriptor, object: { crypto_version: 1, aad_version: 1, nonce, ciphertext } }
   })
   if (extended) checkSelection(page.compatibility!, since, limit, page.next_cursor, page.has_more, items)
-  else if (page.next_cursor !== previous || (!items.length && page.has_more)) fail()
+  else if (page.next_cursor !== previous || previous - since !== items.length || (!items.length && page.has_more)) fail()
   return { ...page, items }
 }
 

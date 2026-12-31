@@ -37,6 +37,8 @@ export interface NoteSyncV3CycleResult {
   readonly uploadPending?: boolean
   /** Absent on older adapters. False only after a successful scoped inbox read. */
   readonly noteConflictPending?: boolean
+  /** A full network page can still span several local apply passes. */
+  readonly notePagesPending?: boolean
   readonly gameWork?: boolean
   readonly progressApply?: import("./progressSyncRuntime").ProgressApplyResult
   readonly gameApply?: import("./gameSyncRuntime").GameApplyResult
@@ -103,14 +105,14 @@ export class NoteSyncV3Cycle {
     let documentApply: import("./documentSyncRuntime").DocumentApplyResult | undefined
     let mapApply: import("./mapSyncRuntime").MapApplyResult | undefined
     let structuralApply: MetadataApplyResult | undefined
-    let contentPagesPending = false
+    let notePagesPending = false
     let abort = false
     const plan: { groups: readonly SyncGroup[] | null; replay: boolean } = { groups: null, replay: false }
     let replayCompleted = false
     let noteApply: NoteSyncMixedInboxResult | undefined, metadataApply: MetadataApplyResult | undefined, ack: MetadataAckResult | undefined
     const result = (): NoteSyncV3CycleResult => ({ stages, noteUploaded, resolutionUploaded, metadataUploaded, uploads, uploadPending,
       ...(plan.replay ? { replay: replayCompleted ? 'completed' as const : 'pending' as const } : {}),
-      noteConflictPending, gameWork, ...(plan.groups?.length ? { restrictedGroups: plan.groups } : {}),
+      noteConflictPending, ...(notePagesPending ? { notePagesPending } : {}), gameWork, ...(plan.groups?.length ? { restrictedGroups: plan.groups } : {}),
       pulled, noteApply, metadataApply, structuralApply, mapApply, documentApply, progressApply, gameApply, queuedResolutions, accountListed: account?.listed, deferredUpload, ack, blocked, errors, hasRemainingWork })
     const stage = async (name: string, action: () => Promise<void>): Promise<boolean> => {
       if (abort) return false
@@ -128,7 +130,7 @@ export class NoteSyncV3Cycle {
         errors.push({ stage: name, code })
         hasRemainingWork = true
         abort ||= code === 'request_timeout' || error instanceof StaleAuthContextError
-          || (error instanceof Error && 'code' in error && error.code === 'sync_transport_mode_incompatible')
+          || ['sync_transport_mode_incompatible', 'sync_profile_changed', 'sync_group_unsupported', 'sync_format_unsupported'].includes(code)
         return false
       } finally {
         clearTimeout(timer)
@@ -287,6 +289,8 @@ export class NoteSyncV3Cycle {
     if (receive('note') && !await stage('apply_notes', async () => {
       await mode()
       noteApply = await this.noteApplier.runMixedInboxOnce(accountId, deviceId, { applyLimit: limits.applyLimit, maxApplyPasses: limits.maxApplyPasses })
+      notePagesPending = noteApply.v1Pages?.at(-1)?.listed === limits.applyLimit
+        || noteApply.resolutionPages?.at(-1)?.listed === limits.applyLimit || noteApply.orphanRetry?.reachedEnd === false
       blocked.push(...noteApply.blocked)
       hasRemainingWork ||= noteApply.hasRemainingWork
     })) return result()
@@ -309,7 +313,7 @@ export class NoteSyncV3Cycle {
       const pass = await this.contentNotes!.readOnce(accountId, deviceId, limits.applyLimit, limits.maxApplyPasses)
       blocked.push(...pass.blocked)
       hasRemainingWork ||= pass.hasRemainingWork
-      contentPagesPending = pass.hasRemainingWork && (!pass.blocked.length || pass.listed === limits.applyLimit * limits.maxApplyPasses)
+      notePagesPending ||= pass.hasRemainingWork && (!pass.blocked.length || pass.listed === limits.applyLimit * limits.maxApplyPasses)
     })) return result()
     if (this.accountReader && !await stage('apply_account', async () => {
       account = await this.accountReader!.readOnce(accountId, deviceId, limits.applyLimit, limits.maxApplyPasses)
@@ -329,8 +333,7 @@ export class NoteSyncV3Cycle {
       // candidate is waiting. It still needs the ordinary resolver below.
       const awaitingDecision = ['conflict', 'content_note_local_candidate', 'catalog_dependency_conflict', 'stage_dependency_missing']
       const incomplete = hasRemainingWork && (!blocked.some(code => awaitingDecision.includes(code))
-        || contentPagesPending || noteApply?.v1Pages?.at(-1)?.listed === limits.applyLimit
-        || noteApply?.resolutionPages?.at(-1)?.listed === limits.applyLimit || noteApply?.orphanRetry?.reachedEnd === false
+        || notePagesPending
         || !!metadataApply?.orphans || metadataApply?.listed === 8 * limits.maxApplyPasses
         || structuralApply?.listed === 8 * limits.maxApplyPasses || account?.hasMorePages
         || [mapApply, documentApply, progressApply, gameApply].some(pass => pass?.hasRemainingWork))

@@ -87,6 +87,26 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.metadata.reconcileMetadata.mock.invocationCallOrder[0]).toBeGreaterThan(replayPending.mock.invocationCallOrder[1]!)
   })
 
+  it('stops uploads and reconciliation when the profile changes after the preflight', async () => {
+    const h = await setup()
+    Object.assign(h.metadata, { compatibility: vi.fn().mockResolvedValue([]) })
+    h.note.uploadOnce.mockRejectedValueOnce(new ApiError(409, 'sync_group_unsupported', 'blocked'))
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result.errors).toEqual([{stage:'upload_notes', code:'sync_group_unsupported'}])
+    expect(h.resolution.uploadOnce).not.toHaveBeenCalled()
+    expect(h.metadata.uploadOnce).not.toHaveBeenCalled()
+    expect(h.metadata.ackOnce).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes an unfinished inbox of content notes from a conflict on the final page', async () => {
+    const h = await setup(false, false, true)
+    for (const listed of [8, 2]) {
+      h.content.readOnce.mockResolvedValueOnce({ listed, blocked: ['conflict'], hasRemainingWork: true })
+      const result = await h.cycle.runOnce('local', DEVICE, { maxApplyPasses: 1 })
+      expect(!!result.notePagesPending).toBe(listed === 8)
+    }
+  })
+
   it('leaves the replay barrier in place if more pages or unverified parents remain', async () => {
     const h = await setup(false, false, false, false, true)
     const replayPending = vi.fn().mockResolvedValue(true)

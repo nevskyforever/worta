@@ -39,13 +39,13 @@ describe('metadata native authority adapter', () => {
   it('keeps wholly deferred pages in the selective scan and returns to regular commits when unblocked', async () => {
     const native = new SQLiteProjectMetadataMigrationRepository()
     const page = { protocol_version: 3, encrypted_sync_version: 3, next_cursor: 6, has_more: false } as const
-    await native.commitV3Page(scope, 4, { ...page, items: [], compatibility: { profile: 1, blocked: ['map'], deferred: [5, 6] } })
+    await native.commitV3Page(scope, 4, { ...page, items: [], compatibility: { profile: 1, blocked: ['map'], producers: [], deferred: [5, 6] } })
     expect(invoke).toHaveBeenLastCalledWith('commit_selective_sync_inbound_page', {
       blocked: ['map'], deferred: [5, 6], command: { ...scope, expected_cursor: 4, next_cursor: 6, has_more: false, items: [] },
     })
     await native.resumeSelection(scope, [])
     expect(invoke).toHaveBeenLastCalledWith('sync_compatibility_resume', { scope, blocked: [] })
-    await native.commitV3Page(scope, 6, { ...page, items: [], compatibility: { profile: 1, blocked: [], deferred: [] } })
+    await native.commitV3Page(scope, 6, { ...page, items: [], compatibility: { profile: 1, blocked: [], producers: [], deferred: [] } })
     expect(invoke).toHaveBeenLastCalledWith('commit_v3_sync_inbound_page', {
       command: { ...scope, expected_cursor: 6, next_cursor: 6, has_more: false, items: [] },
     })

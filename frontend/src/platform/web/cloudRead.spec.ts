@@ -103,6 +103,7 @@ it('keeps verified notes available across an entirely deferred page without trea
     declarationAllowed: false, materials: { notes: [{ content: 'Text' }] } })
   expect(project.progress).toBeUndefined()
   expect(project.game).toBeUndefined()
+  expect(project.documentIndex).toBeUndefined()
   expect(project.empty).toBeUndefined()
   expect(history.mock.calls.slice(-3).map(call => [call[1], call[6]])).toEqual([[0,true], [1,true], [3,true]])
   expect(ack).not.toHaveBeenCalled()
@@ -124,12 +125,20 @@ it('pins availability for the entire account and never falls back to legacy repl
     'project', new AbortController().signal)).rejects.toMatchObject({ code: 'sync_format_unsupported' })
   expect(legacy).not.toHaveBeenCalled()
   history.mockResolvedValueOnce(selectivePage(2, ['document'], [], rows))
-  await expect(read('recovery')).rejects.toThrow()
+  const reopen = () => readCloudWorkspaceProject({ readCloudProject: () => read('recovery'), readRecoveryProject: legacy },
+    'project', new AbortController().signal)
+  await expect(reopen()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  history.mockRejectedValueOnce(new TypeError('invalid_sync_profile'))
+  await expect(reopen()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  rows[0]!.object.ciphertext[0]! ^= 1
+  history.mockResolvedValueOnce(selectivePage(2, ['document'], [2], rows))
+  await expect(reopen()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  expect(legacy).not.toHaveBeenCalled()
   history.mockRejectedValueOnce(new ApiError(409, 'sync_format_unsupported', ''))
   await expect(read('recovery')).rejects.toMatchObject({ code: 'sync_format_unsupported' })
 })
 
-it('saves an independent document only after its authenticated echo in the same partial view', async () => {
+it.each([false, true])('confirms an independent document only after the authenticated echo (deferred after upload: %s)', async deferred => {
   webHistory()
   high = 2
   const session = new BrowserCloudAccountSession({auth})
@@ -141,7 +150,7 @@ it('saves an independent document only after its authenticated echo in the same 
       request: (send: (token: string) => Promise<unknown>) => send('test') }),
     readCloudProject: () => read('recovery'),
   })
-  vi.mocked(encryptedSyncV3Api.recoveryRaw).mockImplementation(async () => selectivePage(high, ['activity'], [2], rows))
+  const history = vi.mocked(encryptedSyncV3Api.recoveryRaw).mockImplementation(async () => selectivePage(high, ['activity'], [2], rows))
   vi.spyOn(encryptedSyncV3Api, 'materialCapabilities').mockResolvedValue({stage:true,note:true,map:true,document:true})
   vi.spyOn(encryptedSyncV3Api, 'compressionReaderCapabilities').mockResolvedValue(undefined)
   vi.spyOn(encryptedSyncV3Api, 'documentDeltaReader').mockResolvedValue(undefined)
@@ -149,10 +158,15 @@ it('saves an independent document only after its authenticated echo in the same 
     expect(pin).toMatchObject({ cursor: 2, epoch: 2, parentId: null })
     const { event, object } = items[0]!
     rows.push({ event: { ...event, device_id:device, server_sequence:++high }, object:structuredClone(object) })
+    if (deferred) {
+      history.mockResolvedValueOnce(selectivePage(high, ['activity', 'document'], [2, 3], [rows[0]!]))
+      throw new ApiError(0, 'request_timeout', '')
+    }
     return {protocol_version:3, encrypted_sync_version:3, results:[], current_cursor:high}
   })
   const edit = { kind:'document' as const, projectId:'project', stageId:null, cursor:high, eventId:crypto.randomUUID(),
     title:'Draft', content:{ type:'doc', content:[{ type:'paragraph' }] } }
+  if (deferred) await expect(session.saveWebMaterial(edit, signal)).rejects.toMatchObject({ code: 'sync_group_unsupported' })
   const saved = await session.saveWebMaterial(edit, signal)
   expect(saved).toMatchObject({ blockedGroups:['activity'], cursor:3, materials:{documents:[{title:'Draft'}]} })
   expect(saved.progress).toBeUndefined()
@@ -619,6 +633,57 @@ function priorReplay() {
   return { snapshot, open, close }
 }
 
+function retainPrefix(snapshot: replay.ReplaySnapshot, deviceId: string, count: number) {
+  const prefix = rows.slice(0, count)
+  snapshot.manifest = { record_version: 6, contract_version: 6, metadata_cursor: 0, applied_cursor: 0,
+    source_seeds: [], account_id: 'local', canonical_user_id: base.header.account_id,
+    device_id: deviceId, generation: crypto.randomUUID(), receive_cursor: count,
+    ciphertext_bytes: prefix.reduce((sum, item) => sum + item.object.ciphertext.length, 0), phase: 'received', revision: 1,
+    anchor: { registry: { current_cursor: count, projects: [{ project_id: 'project', bootstrap_id: base.header.bootstrap_id,
+      origin_device_id: base.header.device_id, state: 'active', initial_event_count: 0, initial_max_server_sequence: 0 }] },
+      transport: { supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 2 } } }
+  for (const { event, object } of prefix) {
+    const wire = JSON.stringify({ event, object: { ...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext) } })
+    snapshot.rows.push({ record_version: 1, protocol_version: 3, account_id: 'local', device_id: deviceId,
+      event_id: event.event_id, server_sequence: event.server_sequence, wire_item: wire, state: 'received' })
+  }
+}
+
+it.each([1, 2])('checks a retained Desktop prefix of %i rows online without trusting hidden rows or advancing ACK', async count => {
+  const { snapshot, close } = priorReplay()
+  const browser = crypto.randomUUID(), h = base.header
+  const header = { event_id: crypto.randomUUID(), entity_id: 'first', project_id: h.project_id, entity_type: 'note' as const,
+    operation: 'upsert' as const, updated_at: h.updated_at, deleted_at: null, revision: 1 }
+  const bytes = encodeNoteSyncPlaintext({ version: 1, mutation: 'create', header: { ...header, parent_event_id: null },
+    note: { id: 'first', project_id: h.project_id, stage_id: null, source_type: 'project', source_map_id: null,
+      source_node_id: null, title: 'Private', content: '', content_format: 'html', color: '', tags: [], pinned: false,
+      archived: false, metadata: {}, checklist: [], sort_order: 0, created_at: h.updated_at, updated_at: h.updated_at } })
+  const object = await encryptObjectBytes(amk, { userId: h.account_id, projectId: h.project_id, entityId: 'first', entityType: 'note' }, bytes)
+  rows.push({ event: { ...header, device_id: h.device_id, server_sequence: ++high }, object })
+  retainPrefix(snapshot, browser, count)
+  const prior = structuredClone(snapshot)
+  const rename = { ...base, metadata: { ...base.metadata!, name: 'Updated' }, header: { ...h, event_id: crypto.randomUUID(),
+    operation: 'update' as const, revision: 2, generation: 2, parent_event_ids: [h.event_id] } }
+  rows.push(await item(rename, ++high))
+  const ack = vi.spyOn(encryptedSyncV3Api, 'ack')
+  const history = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockImplementation(async (_, since, limit, cursor, _epoch, _signal, selective) => {
+    if (!selective) throw new ApiError(409, 'sync_format_unsupported', '')
+    expect([since, cursor]).toEqual([0, high])
+    const next = Math.min(high, limit)
+    return selectivePage(next, ['note'], next > 1 ? [2] : [], rows.slice(0, next).filter(row => row.event.server_sequence !== 2))
+  })
+  const view = await read('recovery', undefined, browser)
+  expect(view).toMatchObject({ metadata: { name: 'Updated' }, blockedGroups: ['note'], materials: { notes: [] }, ready: false })
+  expect(view.planHead).toBeUndefined()
+  expect(history.mock.calls.map(call => call[2])).toEqual([100, count])
+  expect(close).toHaveBeenCalledOnce()
+  expect(snapshot).toEqual(prior)
+  expect(ack).not.toHaveBeenCalled()
+  snapshot.rows[0]!.wire_item = JSON.stringify({ event: rows[0]!.event, object: null })
+  await expect(read('recovery', undefined, browser)).rejects.toMatchObject({ code: 'server_changed' })
+})
+
 it('keeps a native read-only recovery outside the legacy ledger and refuses an incomplete native capture', async () => {
   const { snapshot, open, close } = priorReplay()
   const prior = structuredClone(snapshot)
@@ -762,18 +827,9 @@ it('opens a native account at 4096 and verifies an online Web save at 4097, incl
   const history = pagedRecovery()
   const signal = new AbortController().signal
   const scope = { accountId: 'local', canonicalUserId: base.header.account_id, deviceId: crypto.randomUUID() }
-  const { event, object } = rows[0]!
-  const wire = JSON.stringify({ event, object: { ...object,
-    nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext) } })
-  snapshot.manifest = { record_version: 6, contract_version: 6, metadata_cursor: 0, applied_cursor: 0,
-    source_seeds: [], account_id: scope.accountId, canonical_user_id: scope.canonicalUserId,
-    device_id: scope.deviceId, generation: crypto.randomUUID(), receive_cursor: 1,
-    ciphertext_bytes: object.ciphertext.length, phase: 'received', revision: 1,
-    anchor: { registry: { current_cursor: 1, projects: [{ project_id: 'project', bootstrap_id: base.header.bootstrap_id,
-      origin_device_id: base.header.device_id, state: 'active', initial_event_count: 0, initial_max_server_sequence: 0 }] },
-      transport: { supported_transport_version: 2, writer_transport_version: 3, cutover_epoch: 2 } } }
-  snapshot.rows.push({ record_version: 1, protocol_version: 3, account_id: scope.accountId, device_id: scope.deviceId,
-    event_id: event.event_id, server_sequence: 1, wire_item: wire, state: 'received' })
+  retainPrefix(snapshot, scope.deviceId, 1)
+  const { event } = rows[0]!
+  const wire = snapshot.rows[0]!.wire_item
   const prior = structuredClone(snapshot)
   const session = new BrowserCloudAccountSession({ auth })
   const legacy = vi.spyOn(session, 'readRecoveryProject')
@@ -1059,7 +1115,7 @@ it('replays a catalog once, isolates missing tiles and rejects a corrupted accou
   await expect(catalog()).rejects.toMatchObject({code: 'invalid_encrypted_history'})
 })
 
-it.each(['framed', 'mixed'])('verifies %s Desktop note edits and their resolution without choosing a branch for notifications', async mode => {
+async function desktopNoteConflict(mode: string) {
   const h = base.header
   const note = { id: 'n', project_id: h.project_id, stage_id: null, source_type: 'project' as const, source_map_id: null,
     source_node_id: null, title: '', content: '', content_format: 'html' as const, color: '', tags: [], pinned: false,
@@ -1071,8 +1127,9 @@ it.each(['framed', 'mixed'])('verifies %s Desktop note edits and their resolutio
       ? event.version === 1 ? encodeNoteSyncPlaintext(event) : encodeNoteSyncResolutionV2(event)
       : frameContentNote({ version: 1, account_id: h.account_id, device_id: h.device_id,
       dependencies: { bootstrap_id: h.bootstrap_id, metadata_event_id: h.event_id, stage_event_ids: [] }, event })
-    const object = await encryptObjectBytes(amk, { userId: h.account_id, projectId: h.project_id, entityId: note.id, entityType: 'note' }, frame)
-    rows.push({ event: { ...header, event_id: event.header.event_id, revision: event.header.revision,
+    const entityId = event.header.entity_id
+    const object = await encryptObjectBytes(amk, { userId: h.account_id, projectId: h.project_id, entityId, entityType: 'note' }, frame)
+    rows.push({ event: { ...header, entity_id: entityId, event_id: event.header.event_id, revision: event.header.revision,
       device_id: h.device_id, operation: legacy ? event.header.operation : 'event',
       deleted_at: legacy && event.version === 1 ? event.header.deleted_at : null, server_sequence: ++high }, object })
   }
@@ -1087,21 +1144,75 @@ it.each(['framed', 'mixed'])('verifies %s Desktop note edits and their resolutio
     revision: 1, parent_event_id: null, deleted_at: null } })
   for (const id of parents) await add({ version: 1, mutation: 'update', note: { ...note, content: id },
     header: { ...header, event_id: id, operation: 'upsert', revision: 2, parent_event_id: root, deleted_at: null } })
-  await expect(feed()).resolves.toStrictEqual({ notifications: [] })
   vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({current_cursor: high, projects: [{
     project_id: h.project_id, bootstrap_id: h.bootstrap_id, origin_device_id: h.device_id,
     state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
   }]}))
-  await expect(read('recovery')).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
-  const rename = structuredClone(base)
-  rename.header = { ...h, event_id: crypto.randomUUID(), revision: 2, generation: 2, operation: 'update', parent_event_ids: [h.event_id] }
-  rename.metadata!.name = 'Renamed'
-  rows.push(await item(rename, ++high))
   const decision: ContentNoteEvent['event'] = { version: 2, mutation: 'resolution', header: { ...header, operation: 'resolution', revision: 3,
     event_id: crypto.randomUUID(), parent_event_id: parents[0]!, additional_parent_event_ids: parents.slice(1) },
     resolution: { strategy: 'choose_version', conflict_group_id: crypto.randomUUID(), conflict_generation: 1,
       resolved_event_ids: parents, selected_event_id: parents[0]! },
     result: { operation: 'upsert', note: { ...note, content: parents[0]! } } }
+  return { h, note, header, parents, add, decision }
+}
+
+it('replays a withheld note fork from its original parent after support returns at the same cursor', async () => {
+  const { add, decision, parents } = await desktopNoteConflict('mixed')
+  await add(decision)
+  const history = vi.mocked(encryptedSyncV3Api.recoveryRaw)
+    .mockResolvedValueOnce(selectivePage(high, ['note'], [2, 3, 4, 5], [rows[0]!]))
+  const view = await read('recovery')
+  expect(view).toMatchObject({ cursor: 5, blockedGroups: ['note'], materials: { notes: [], heads: [] } })
+  history.mockResolvedValueOnce(selectivePage(3, [], [], rows.slice(0, 3)))
+    .mockResolvedValueOnce(selectivePage(high, [], [], rows.slice(3)))
+  const restored = await read('recovery')
+  expect(restored.blockedGroups).toBeUndefined()
+  expect(restored).toMatchObject({ cursor: 5, materials: {
+    notes: [{ content: parents[0], revision: 3 }], heads: [{ event_id: decision.header.event_id }],
+  } })
+})
+
+it.each(['framed', 'mixed'])('preserves both %s Desktop note versions and verifies the first edit of the retained copy', async mode => {
+  const { h, note, header, parents, add, decision } = await desktopNoteConflict(mode)
+  const retained = { ...note, id: 'copy', content: parents[1]! }
+  const keep = { ...decision, resolution: { ...decision.resolution, strategy: 'keep_both' as const,
+    selected_event_id: parents[0]!, retained_event_id: parents[1]!, retained_note: retained } }
+  await add({ ...keep, resolution: { ...keep.resolution, retained_note: { ...retained, title: 'Forged' } } })
+  await expect(read('recovery')).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  rows.pop()
+  high--
+  await add(keep)
+  const view = await read('recovery')
+  expect(view.materials?.notes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: note.id, content: parents[0], revision: 3 }),
+    expect.objectContaining({ id: retained.id, content: parents[1], revision: 3 }),
+  ]))
+  expect(view.materials?.heads).toMatchObject([{ entity_id: note.id, event_id: keep.header.event_id }])
+  const scope = { accountId:'local', canonicalUserId:h.account_id, deviceId:h.device_id }
+  const edit = { kind:'note' as const, projectId:h.project_id, stageId:null, create:false, cursor:high,
+    eventId:crypto.randomUUID(), noteId:retained.id, title:'Copy', content:'Text', tags:[], pinned:false, checklist:[] }
+  await expect(sealWebMaterial(scope, view, edit, amk)).rejects.toMatchObject({ code:'stale_authority' })
+  const next = crypto.randomUUID()
+  await add({ version: 1, mutation: 'update', note: { ...retained, content: 'Edited copy' },
+    header: { ...header, entity_id: retained.id, event_id: next, operation: 'upsert',
+      revision: 4, parent_event_id: keep.header.event_id, deleted_at: null } })
+  const updated = await read('recovery')
+  expect(updated.materials?.notes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: note.id, content: parents[0], revision: 3 }),
+    expect.objectContaining({ id: retained.id, content: 'Edited copy', revision: 4 }),
+  ]))
+  expect((await sealWebMaterial(scope, updated, { ...edit, cursor: high }, amk)).parentId).toBe(next)
+  await expect(feed()).resolves.toStrictEqual({ notifications: [] })
+})
+
+it.each(['framed', 'mixed'])('verifies %s Desktop note edits and their resolution without choosing a branch for notifications', async mode => {
+  const { h, note, header, parents, add, decision } = await desktopNoteConflict(mode)
+  await expect(feed()).resolves.toStrictEqual({ notifications: [] })
+  await expect(read('recovery')).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  const rename = structuredClone(base)
+  rename.header = { ...h, event_id: crypto.randomUUID(), revision: 2, generation: 2, operation: 'update', parent_event_ids: [h.event_id] }
+  rename.metadata!.name = 'Renamed'
+  rows.push(await item(rename, ++high))
   await add({ ...decision, result: { operation: 'upsert', note: { ...note, content: parents[1]! } } })
   await expect(read('recovery')).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
   rows.pop()

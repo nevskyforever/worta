@@ -774,6 +774,32 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('keeps reading a multi-page replay despite a retained conflict and resolves only at the end', async () => {
+    const { instance, store } = await noteSetup()
+    const resolve = vi.fn().mockResolvedValue(0)
+    instance.resolveNoteConflicts = resolve
+    const blocked = ['conflict']
+    const pending: V3Result = { ...noteCycle, blocked, hasRemainingWork: true, cycle: {
+      ...noteCycle.cycle, blocked, hasRemainingWork: true, replay: 'pending', notePagesPending: true,
+    } }
+    vi.mocked(instance.retry).mockResolvedValueOnce(pending).mockResolvedValue(noteCycle)
+    await store.syncAll()
+    expect(vi.mocked(instance.retry).mock.calls.length).toBeGreaterThan(1)
+    expect(resolve).toHaveBeenCalledWith([PROJECT])
+    expect(store.status).toBe('completed')
+    await store.dispose()
+  })
+
+  it('does not resolve a preserved conflict while further note branches await local apply', async () => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValue(0)
+    vi.mocked(instance.retry).mockResolvedValue({ ...noteCycle, blocked: ['conflict'],
+      cycle: { ...noteCycle.cycle, notePagesPending: true, noteConflictPending: true } })
+    await store.retry()
+    expect(instance.resolveNoteConflicts).not.toHaveBeenCalled()
+    await store.dispose()
+  })
+
   it('sends independent decisions once while an ambiguous note remains pending', async () => {
     const { instance, store } = await noteSetup()
     instance.resolveNoteConflicts = vi.fn().mockResolvedValue('pending')

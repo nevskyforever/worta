@@ -65,6 +65,9 @@ const backTarget = computed(() => {
 const search = ref('')
 const showArchived = ref(false)
 const editingNote = ref<ProjectNote | null>(null)
+// An open Web dialog owns the only copy of its draft. Keep it mounted
+// through background compatibility changes until save or explicit close.
+if (props.cloud) watch(editingNote, note => props.cloud?.changed(!!note), { flush: 'sync' })
 const editingMatch = ref<string>()
 const editorClosing = ref(false)
 const pendingFocusNode = ref<string | null>(null)

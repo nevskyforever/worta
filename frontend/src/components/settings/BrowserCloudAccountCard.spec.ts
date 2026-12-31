@@ -511,6 +511,25 @@ it.each([false, true])('reads a fresh account and quotes effects at dialog openi
   } finally { vi.useRealTimers(); view.unmount() }
 })
 
+it.each([['texts', 'document', 'документы'], ['maps', 'map', 'карты'], ['notes', 'note', 'заметки']] as const)(
+  'does not present a withheld %s catalog as empty', async (section, group, label) => {
+    const pinia = createPinia()
+    useLocaleStore(pinia).language = 'ru'
+    fixture.status = 'unlocked'
+    const session = Object.assign(new BrowserCloudAccountSession(), {
+      cloudSyncMode: async () => 3, projectPauses: async () => [],
+      readCloudProject: async (projectId: string) => ({ projectId, metadata: { name: 'Novel' }, blockedGroups: [group] }),
+    })
+    const wrapper = mount(BrowserCloudAccountCard, {
+      props: { session, workspacePage: true, section }, global: { plugins: [pinia] },
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.get('[data-testid=withheld-materials]').text()).toContain(label)
+      expect(wrapper.find('[data-testid=server-cloud-project-catalog]').exists()).toBe(false)
+    } finally { wrapper.unmount() }
+  })
+
 it('warns about withheld groups and stops structural writes on a partial Web refresh', async () => {
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'

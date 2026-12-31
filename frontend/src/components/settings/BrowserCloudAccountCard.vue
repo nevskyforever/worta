@@ -138,10 +138,12 @@ provide(manuscriptNamesKey, computed(() => {
 }))
 const cloudProjectMetadataLoading = ref<Record<string, boolean>>({})
 const cloudProjectMetadataError = ref<Record<string, string>>({})
+const blocked = computed(() => new Set([...(session.blockedGroups ?? []),
+  ...Object.values(cloudProjectMetadata.value).flatMap(row => row?.blockedGroups ?? [])]))
 const formatWarning = computed(() => {
   if (Object.values(cloudProjectMetadataError.value).some(code => ['sync_format_unsupported', 'sync_group_unsupported'].includes(code)))
     return compatibilityWarning(locale.translate, [])
-  return session.blockedGroups?.length ? compatibilityWarning(locale.translate, session.blockedGroups) : null
+  return blocked.value.size ? compatibilityWarning(locale.translate, [...blocked.value]) : null
 })
 const partialHistory = computed(() => !!formatWarning.value)
 const selectedCloudProject = ref<string | null>(null)
@@ -182,6 +184,7 @@ const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDat
 const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode !== false)
 const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const globalStreak = computed(() => {
+  if (blocked.value.has('activity')) return null
   const game = (gameSource.value ? cloudProjectMetadata.value[gameSource.value] : emptyCatalog.value)?.game
   return game ? globalStreakView(game, planningDay.value, streakEnabled.value,
     gameEnabled.value && !!preferences?.snapshot.value) : null
@@ -189,12 +192,12 @@ const globalStreak = computed(() => {
 // A missing encrypted stream must not turn a partial sum into an account total.
 const todaySymbols = computed(() => {
   const ids = cloudProjects.value?.cloud_project_ids
-  if (!ids || cloudCatalogBusy.value || cloudCatalogError.value) return
+  if (blocked.value.has('activity') || !ids || cloudCatalogBusy.value || cloudCatalogError.value) return
   const day = planningDay.value
   let total = 0n
   for (const id of ids) {
     const read = cloudProjectMetadata.value[id]
-    if (!read?.progress || read.blockedGroups?.includes('activity')) return
+    if (!read?.progress) return
     const stages = read.structure?.stages.map(stage => stage.header.entity_id) ?? []
     total += projectDaySymbols(read.progress, stages, day)
   }
@@ -249,11 +252,13 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
   const unit = metadata.unit as UnitCode
   const stages = read.structure?.stages ?? []
   const owners = stages.length ? stages.map(stage => stage.header.entity_id) : [null]
+  const activityBlocked = blocked.value.has('activity')
   let total: number | null = 0
   for (const owner of owners) {
+    if (activityBlocked) { total = null; break }
     const chain = read.progress?.find(row => row.stage_id === owner)
     if (!chain) {
-      if (!read.blockedGroups?.includes('activity') && read.progress && read.planHead && !read.nativeBootstrap) continue
+      if (read.progress && read.planHead && !read.nativeBootstrap) continue
       total = null
       break
     }
@@ -264,7 +269,7 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
   const streak = owner?.displayStreak ?? owner?.state.streak
   const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
   return {
-    streak: !read.blockedGroups?.includes('activity') && streakEnabled.value && metadata.streak_enabled && metadata.deadline && (read.game?.state.global_streak.enabled ?? true)
+    streak: !activityBlocked && streakEnabled.value && metadata.streak_enabled && metadata.deadline && (read.game?.state.global_streak.enabled ?? true)
       ? projectStreakView(streak, planningDay.value, !!read.planHead && !read.nativeBootstrap && !!read.games
         && !!read.progress && read.progress.every(chain => !chain.entries.length)) : null,
     project: { ...metadata, total, unit, cover_image: coverFor(read.projectId) }, status,
@@ -396,6 +401,9 @@ const projectResource = computed(() => props.section === 'texts' && !!selectedCl
   || !!resourceKind.value && reader.value?.fromHub === false)
 function canLeave() { return reader.value?.beforeNavigation() ?? true }
 const resourceKind = computed(() => props.workspacePage && (props.section === 'maps' || props.section === 'notes') ? props.section : null)
+const withheldList = computed(() => props.workspacePage && cloudCatalogOpen.value && !selectedCloudProject.value && (
+  props.section === 'texts' && blocked.value.has('document') || props.section === 'maps' && blocked.value.has('map')
+  || props.section === 'notes' && blocked.value.has('note')))
 const textItems = computed(() => (cloudProjects.value?.cloud_project_ids ?? []).flatMap(id => {
   const read = cloudProjectMetadata.value[id]
   if (!read?.documentIndex) return []
@@ -1146,7 +1154,7 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, loadStreak, notifica
       <div><h2 id="browser-cloud-account-title">{{ t('Облачная синхронизация') }}</h2></div>
       <p v-if="!props.session">{{ t('Веб-приложение') }} · {{ words.cloudProjects }}</p>
     </div>
-    <p v-if="status === 'unlocked' && formatWarning" role="status">{{ formatWarning }}</p>
+    <p v-if="status === 'unlocked' && formatWarning && !withheldList" role="status">{{ formatWarning }}</p>
     <p :data-status="status" :hidden="workspacePage && status === 'unlocked'" aria-live="polite">
       <template v-if="status === 'logged_out'">{{ t('Войдите в аккаунт') }}</template>
       <template v-else-if="status === 'legal_required'">{{ words.legalRequired }}</template>
@@ -1214,6 +1222,7 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, loadStreak, notifica
           <button type="button" class="nf-button" @click="loadCloudCatalog">{{ t('Повторить загрузку') }}</button>
         </template>
       </section>
+      <StatePanel v-else-if="withheldList && formatWarning" role="status" data-testid="withheld-materials" :title="formatWarning" />
       <ProjectResourceHubPage class="web-projects__resources" v-else-if="resourceKind && cloudCatalogOpen" data-testid="server-cloud-project-catalog"
         :key="resourceKind" :cloud="{ kind: resourceKind, search: resourceSearch[resourceKind], projects: resourceProjects, loading: refreshingProjects, error: cloudCatalogError }"
         @search="resourceSearch[resourceKind] = $event" @open="openProject" />

@@ -12308,6 +12308,14 @@ fn commit_encrypted_sync_inbound_page(
     {
         return Err(NoteSyncError::InvalidEnvelope("invalid empty inbox page"));
     }
+    // A full v3 page has no withheld positions. Its ordered items must span
+    // the complete interval, including when a selective scan is replayed.
+    if allow_metadata
+        && selective.is_none()
+        && command.next_cursor - command.expected_cursor != command.items.len() as i64
+    {
+        return Err(NoteSyncError::InvalidEnvelope("incomplete mode-3 page"));
+    }
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     validate_pull_scope(
         &transaction,
@@ -12344,11 +12352,7 @@ fn commit_encrypted_sync_inbound_page(
             return Err(NoteSyncError::InvalidEnvelope("incomplete inbox replay"));
         }
     }
-    let mut previous = if exact_replay {
-        0
-    } else {
-        command.expected_cursor
-    };
+    let mut previous = command.expected_cursor;
     let mut aggregate = 0usize;
     let mut new_events = 0u32;
     let mut replayed_events = 0u32;
@@ -12518,6 +12522,7 @@ fn commit_encrypted_sync_inbound_page(
             rusqlite::params![command.account_id, item.event_id],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?)),
         ).optional()?;
+        let retained = existing.is_some();
         if let Some(row) = existing {
             if row
                 != (
@@ -12574,6 +12579,10 @@ fn commit_encrypted_sync_inbound_page(
                 {
                     return Err(NoteSyncError::ConflictingEncryptedObject);
                 }
+            } else if retained && allow_metadata {
+                // A retained projection or conflict cannot authenticate a
+                // replacement ciphertext if the previously stored bytes vanished.
+                return Err(NoteSyncError::SealedObjectMissing);
             } else {
                 transaction.execute("INSERT INTO cloud_sync_event_objects(account_id,event_id,crypto_version,aad_version,nonce,ciphertext,stored_at) VALUES(?1,?2,?3,?4,?5,?6,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", rusqlite::params![command.account_id,item.event_id,envelope.crypto_version,envelope.aad_version,envelope.nonce,envelope.ciphertext])?;
             }
@@ -12582,6 +12591,14 @@ fn commit_encrypted_sync_inbound_page(
     }
     if selective.is_none() && !command.items.is_empty() && command.next_cursor != previous {
         return Err(NoteSyncError::InvalidEnvelope("next cursor mismatch"));
+    }
+    if allow_metadata {
+        crate::sync_compatibility::record_page(
+            &transaction,
+            command,
+            selective.as_ref(),
+            exact_replay,
+        )?;
     }
     if !exact_replay {
         let next_prefix = match &selective {
@@ -14448,15 +14465,6 @@ fn peer_resolution_error(
     }
 }
 
-fn peer_result_evidence(
-    resolution: &crate::note_sync_plaintext::NoteSyncResolutionV2,
-    tips: &[PeerResolutionTipProof],
-) -> Result<
-    (&'static str, String, Option<String>, Option<String>),
-    ApplyVerifiedReceivedResolutionV2Error,
-> {
-    peer_result_evidence_with_content(resolution, tips, false)
-}
 fn peer_result_evidence_with_content(
     resolution: &crate::note_sync_plaintext::NoteSyncResolutionV2,
     tips: &[PeerResolutionTipProof],
@@ -15579,8 +15587,10 @@ fn reconcile_resolution_with_content(
             if maximum.checked_add(1)!=Some(revision) {
                 return Err(ApplyVerifiedReceivedResolutionV2Error::MissingCausalProof);
             }
+            // Framed notes already passed the same format, route and dependency
+            // checks as a peer resolution. Keep legacy C17 eligibility for bare events.
             let (proved_operation,result_snapshot_json,proved_clone,clone_snapshot_json)=
-                peer_result_evidence(&command.resolution,&tips)?;
+                peer_result_evidence_with_content(&command.resolution,&tips,content.is_some())?;
             if proved_operation!=result_operation || proved_clone!=clone_entity_id
                 || !self_echo_result_matches_notes(transaction,&command.resolution)?
             {

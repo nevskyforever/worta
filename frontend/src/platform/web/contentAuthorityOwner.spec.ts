@@ -56,12 +56,18 @@ it.each(['seal','accept','echo'])('%s transaction abort preserves every store',a
 it.each(['lock','logout','session'])('%s invalidation rejects prepared echo',async kind=>{const f=await setup();await f.owner.accept(scope,f.i.event_id,f.response);await f.receive();const p=await f.owner.prepareEcho(scope,f.sequence);const old=structuredClone(f.db);if(kind==='lock')f.lock();else if(kind==='logout')await f.auth.logout();else f.invalidate();await expect(f.owner.commitEcho(p!)).rejects.toThrow();expect(f.db).toEqual(old)})
 it('wrong response event or sequence cannot replace receipt',async()=>{const f=await setup();const old=structuredClone(f.db);await expect(f.owner.accept(scope,f.i.event_id,{...f.response,results:[{...f.response.results[0],event_id:crypto.randomUUID()}]})).rejects.toThrow();expect(f.db).toEqual(old);await f.owner.accept(scope,f.i.event_id,f.response);const accepted=structuredClone(f.db);await expect(f.owner.accept(scope,f.i.event_id,{...f.response,results:[{...f.response.results[0],server_sequence:4}],current_cursor:4})).rejects.toThrow();expect(f.db).toEqual(accepted)})
 it.each(['ciphertext','header','device','sequence'])('returned %s mismatch cannot acquire self-echo authority',async field=>{
- const f=await setup();await f.owner.accept(scope,f.i.event_id,f.response)
+ const f=await setup()
+ // A non-contiguous page now fails at the wire boundary. Keep this page
+ // contiguous so a mismatching sequence still exercises the receipt check.
+ if(field==='sequence'){
+  f.response.current_cursor++
+  f.response.results[0]!.server_sequence++
+ }
+ await f.owner.accept(scope,f.i.event_id,f.response)
  const wire=structuredClone(f.wire),event={...wire.event,device_id:scope.deviceId,server_sequence:f.sequence}
  if(field==='ciphertext')wire.object.ciphertext=(wire.object.ciphertext[0]==='A'?'B':'A')+wire.object.ciphertext.slice(1)
  if(field==='header')event.revision++
  if(field==='device')event.device_id=crypto.randomUUID()
- if(field==='sequence')event.server_sequence++
  const old=structuredClone(f.db)
  await expect(f.sync.commitInboundPage(scope,f.sequence-1,JSON.stringify({protocol_version:3,encrypted_sync_version:3,items:[{event,object:wire.object}],next_cursor:event.server_sequence,has_more:false}))).rejects.toThrow()
  expect(f.db).toEqual(old)

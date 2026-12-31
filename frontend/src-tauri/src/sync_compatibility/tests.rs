@@ -362,6 +362,107 @@ fn replay_tracks_removed_groups_across_profile_changes_and_checks_the_selective_
 }
 
 #[test]
+fn replay_requires_a_contiguous_final_page_even_after_reaching_the_old_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let mut db = sqlite::open_database(&path).unwrap();
+    let scope = init(&db);
+    let blocked = ["map".into()];
+    resume(&mut db, &scope, &blocked).unwrap();
+    commit_selective_sync_inbound_page(&mut db, &page(0, 3, &[1, 3]), &[2], &blocked).unwrap();
+    // A delayed full response must not race a newer selective profile.
+    assert!(commit_mixed_sync_inbound_page(&mut db, &page(1, 3, &[2, 3])).is_err());
+    assert_eq!(prefix(&mut db), (1, 0, 0));
+    assert_eq!(resume(&mut db, &scope, &[]).unwrap(), 1);
+    assert!(commit_mixed_sync_inbound_page(&mut db, &page(1, 3, &[3])).is_err());
+    assert_eq!(prefix(&mut db), (1, 0, 0));
+    let mut next = page(1, 3, &[2, 3]);
+    next.has_more = true;
+    let result = commit_mixed_sync_inbound_page(&mut db, &next).unwrap();
+    assert_eq!((result.new_events, result.replayed_events), (1, 1));
+    drop(db);
+
+    let mut db = sqlite::open_database(&path).unwrap();
+    assert!(replay(&mut db, &scope, &[], Some(3)).is_err());
+    // A changed retry cannot substitute an older row for a missing sequence.
+    assert!(commit_mixed_sync_inbound_page(&mut db, &page(1, 3, &[1, 3])).is_err());
+    commit_mixed_sync_inbound_page(&mut db, &page(1, 3, &[2, 3])).unwrap();
+    assert!(replay(&mut db, &scope, &[], Some(3)).is_err());
+    assert!(replay(&mut db, &scope, &[], None).unwrap());
+    commit_mixed_sync_inbound_page(&mut db, &page(3, 4, &[4])).unwrap();
+    assert!(!replay(&mut db, &scope, &[], Some(4)).unwrap());
+    assert_eq!(prefix(&mut db), (4, 0, 0));
+}
+
+#[test]
+fn replay_cannot_replace_missing_encrypted_bytes_under_an_applied_event() {
+    let mut db = sqlite::open_database(std::path::Path::new(":memory:")).unwrap();
+    let scope = init(&db);
+    let blocked = ["map".into()];
+    resume(&mut db, &scope, &blocked).unwrap();
+    commit_selective_sync_inbound_page(&mut db, &page(0, 3, &[1, 3]), &[2], &blocked).unwrap();
+    db.execute("UPDATE cloud_sync_inbox SET state='applied'", [])
+        .unwrap();
+    assert_eq!(resume(&mut db, &scope, &[]).unwrap(), 1);
+    let mut changed = page(1, 3, &[2, 3]);
+    let InboundSyncItem::Project(item) = &mut changed.items[1] else {
+        unreachable!()
+    };
+    item.envelope.as_mut().unwrap().ciphertext = "AQAAAAAAAAAAAAAAAAAAAA".into();
+    assert!(matches!(
+        commit_mixed_sync_inbound_page(&mut db, &changed),
+        Err(NoteSyncError::ConflictingEncryptedObject)
+    ));
+    db.execute(
+        "DELETE FROM cloud_sync_event_objects WHERE event_id=?1",
+        [id(3)],
+    )
+    .unwrap();
+    assert!(matches!(
+        commit_mixed_sync_inbound_page(&mut db, &changed),
+        Err(NoteSyncError::SealedObjectMissing)
+    ));
+    assert!(replay(&mut db, &scope, &[], None).unwrap());
+    assert_eq!(prefix(&mut db), (1, 0, 1));
+    let objects: i64 = db
+        .query_row("SELECT COUNT(*) FROM cloud_sync_event_objects", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(objects, 1);
+}
+
+#[test]
+fn selective_replay_checks_retained_families_and_accepts_an_empty_final_pull() {
+    let mut db = sqlite::open_database(std::path::Path::new(":memory:")).unwrap();
+    let scope = init(&db);
+    let original = ["map".into(), "activity".into()];
+    let reduced = ["map".into()];
+    resume(&mut db, &scope, &original).unwrap();
+    commit_selective_sync_inbound_page(&mut db, &page(0, 4, &[1, 3]), &[2, 4], &original).unwrap();
+    assert_eq!(resume(&mut db, &scope, &reduced).unwrap(), 1);
+    // The retained note at 3 is readable. Its exact bytes must be replayed.
+    assert!(
+        commit_selective_sync_inbound_page(&mut db, &page(1, 4, &[2]), &[3, 4], &reduced).is_err()
+    );
+    assert_eq!(resume(&mut db, &scope, &reduced).unwrap(), 1);
+    let mut partial = page(1, 4, &[3]);
+    partial.has_more = true;
+    let result = commit_selective_sync_inbound_page(&mut db, &partial, &[2, 4], &reduced).unwrap();
+    assert_eq!((result.new_events, result.replayed_events), (0, 1));
+    assert!(replay(&mut db, &scope, &reduced, Some(4)).is_err());
+    commit_selective_sync_inbound_page(&mut db, &page(4, 4, &[]), &[], &reduced).unwrap();
+    assert!(!replay(&mut db, &scope, &reduced, Some(4)).unwrap());
+
+    // A subsequent profile can legitimately withhold that note.
+    let changed = ["map".into(), "note".into()];
+    assert_eq!(resume(&mut db, &scope, &changed).unwrap(), 1);
+    commit_selective_sync_inbound_page(&mut db, &page(1, 4, &[]), &[2, 3, 4], &changed).unwrap();
+    assert!(!replay(&mut db, &scope, &changed, None).unwrap());
+    assert_eq!(prefix(&mut db), (1, 0, 0));
+}
+
+#[test]
 fn replay_marker_and_scan_replacement_are_atomic() {
     let mut db = sqlite::open_database(std::path::Path::new(":memory:")).unwrap();
     let scope = init(&db);

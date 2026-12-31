@@ -2146,6 +2146,59 @@ fn metadata_authority_bridge(request: &Value) -> Value {
     json!({"result":result,"view":view,"unsealed":events,"payload":serde_json::from_str::<Value>(&payload).unwrap()})
 }
 
+// Exercise the same native operations as a mode-3 cycle, reopening the
+// database between steps so interrupted selective reads can be reproduced.
+fn compatibility_bridge(request: &Value) -> Value {
+    let mut db = open_database(&database_path(request)).unwrap();
+    let scope = crate::project_metadata_sync::MetadataScope {
+        account_id: required_string(request, "local_account_id").into(),
+        canonical_user_id: required_string(request, "canonical_user_id").into(),
+        device_id: required_string(request, "device_id").into(),
+    };
+    let groups: Vec<String> =
+        serde_json::from_value(request.get("blocked").cloned().unwrap_or_else(|| json!([])))
+            .unwrap();
+    match required_string(request, "step") {
+        "resume" => json!(crate::sync_compatibility::resume(&mut db, &scope, &groups).unwrap()),
+        "replay" => json!(crate::sync_compatibility::replay(
+            &mut db,
+            &scope,
+            &groups,
+            request["completed"].as_i64(),
+        )
+        .unwrap()),
+        "receive" => json!(crate::note_sync::commit_selective_sync_inbound_page(
+            &mut db,
+            &serde_json::from_value(request["command"].clone()).unwrap(),
+            &serde_json::from_value::<Vec<i64>>(request["deferred"].clone()).unwrap(),
+            &groups,
+        )
+        .unwrap()),
+        "cover" => json!(crate::sync_compatibility::cover_source(
+            &db,
+            &scope,
+            required_string(request, "intent"),
+        )
+        .unwrap()),
+        "sources" => json!(crate::sync_compatibility::source_versions(
+            &db,
+            &scope.device_id,
+            &serde_json::from_value::<Vec<String>>(request["events"].clone()).unwrap(),
+        )
+        .unwrap()),
+        "metadata" => crate::project_metadata_sync::reconcile_branches(&mut db, &scope).unwrap(),
+        "stage" => crate::stage_sync::reconcile_latest(&mut db, &scope).unwrap(),
+        "catalog" => crate::account_catalog::reconcile_latest(&mut db, &scope).unwrap(),
+        "map" => crate::map_sync::reconcile(&mut db, &scope).unwrap(),
+        "document" => crate::document_sync::reconcile(&mut db, &scope).unwrap(),
+        "progress" => {
+            crate::progress_sync::reconcile(&mut db, &scope, required_string(request, "now"))
+                .unwrap()
+        }
+        step => panic!("unsupported compatibility step {step}"),
+    }
+}
+
 #[test]
 #[ignore = "invoked by tests/test_cloud_c15_headless_cross_runtime.py with a bridge request"]
 fn c15_headless_native_bridge() {
@@ -2155,6 +2208,7 @@ fn c15_headless_native_bridge() {
         serde_json::from_slice(&std::fs::read(request_path).expect("read bridge request"))
             .expect("parse bridge request");
     let response = match required_string(&request, "action") {
+        "compatibility" => compatibility_bridge(&request),
         "cover" => cover_bridge(&request),
         "metadata_authority" => metadata_authority_bridge(&request),
         "structural" => structural_bridge(&request),

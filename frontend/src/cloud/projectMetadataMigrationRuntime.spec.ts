@@ -82,7 +82,7 @@ describe('explicit metadata migration runtime', () => {
     expect(compatibility).toHaveBeenCalledExactlyOnceWith('token')
     for (const [since, next, hasMore] of [[7, 9, true], [9, 11, false]] as const) {
       const page = { protocol_version: 3 as const, encrypted_sync_version: 3 as const, items: [],
-        next_cursor: next, has_more: hasMore, compatibility: { profile: 1 as const, blocked: groups, deferred: [since + 1, next] } }
+        next_cursor: next, has_more: hasMore, compatibility: { profile: 1 as const, blocked: groups, producers: [], deferred: [since + 1, next] } }
       h.api.pull.mockResolvedValueOnce(page)
       h.native.commitV3Page.mockResolvedValueOnce({ committed_cursor: next, new_events: 0, replayed_events: 0, has_more: hasMore })
       expect((await h.runtime.pullOnce('local', DEVICE, groups)).committed_cursor).toBe(next)
@@ -90,7 +90,7 @@ describe('explicit metadata migration runtime', () => {
       expect(h.native.commitV3Page).toHaveBeenLastCalledWith(scope, since, page)
     }
     h.api.pull.mockResolvedValueOnce({ protocol_version: 3, encrypted_sync_version: 3, items: [],
-      next_cursor: 3, has_more: false, compatibility: { profile: 1, blocked: [], deferred: [] } })
+      next_cursor: 3, has_more: false, compatibility: { profile: 1, blocked: [], producers: [], deferred: [] } })
     await h.runtime.pullOnce('local', DEVICE, await h.runtime.compatibility('local', DEVICE))
     expect(resumeSelection.mock.calls).toEqual([[scope, ['map']], [scope, ['map']], [scope, []]])
     expect(h.api.pull).toHaveBeenLastCalledWith('token', DEVICE, 3, 200, undefined, true)
@@ -105,7 +105,7 @@ describe('explicit metadata migration runtime', () => {
     const resumeSelection = vi.fn().mockResolvedValue(0)
     Object.assign(h.native, { resumeSelection })
     h.api.pull.mockResolvedValueOnce({ protocol_version: 3, encrypted_sync_version: 3, items: [],
-      next_cursor: 1, has_more: false, compatibility: { profile: 1, blocked: ['note'], deferred: [1] } })
+      next_cursor: 1, has_more: false, compatibility: { profile: 1, blocked: ['note'], producers: [], deferred: [1] } })
     await expect(h.runtime.pullOnce('local', DEVICE, ['map'])).rejects.toMatchObject({ code: 'sync_profile_changed' })
     // The next response has no profile at all. It is valid only for a legacy request.
     await expect(h.runtime.pullOnce('local', DEVICE, ['map'])).rejects.toMatchObject({ code: 'sync_profile_changed' })

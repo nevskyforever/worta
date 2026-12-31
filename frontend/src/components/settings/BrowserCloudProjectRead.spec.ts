@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { defineComponent, ref } from 'vue'
 import { ApiError } from '@/api/client'
 import { useMotionStore } from '@/stores/motion'
 import { phoneLayout } from '@/composables/useLayoutQuery'
@@ -46,6 +46,113 @@ it('reclaims a missing note receipt automatically once and stops on a repeated r
   wrapper.unmount()
   window.dispatchEvent(new Event('online'))
   expect(session.resolvePendingNote).toHaveBeenCalledTimes(3)
+})
+
+it('keeps an unsaved document and its event ID in the tab when another read withholds documents', async () => {
+  const unavailable = ref<string[]>([])
+  const session = {
+    status: 'unlocked', onRevoked: () => () => {},
+    get blockedGroups() { return unavailable.value },
+    readCloudProject: async () => ({
+      cursor: 9, projectId: 'p', planHead: { header: {} }, metadata: { name: 'Novel', work_method: 'app' },
+      materials: { notes: [], maps: [], documents: [], heads: [] },
+    }),
+    materialCapabilities: async () => ({ document: true }),
+    saveWebMaterial: vi.fn(),
+  }
+  const editor = defineComponent({ props: { initial: Object, busy: Boolean, persist: Function }, emits: ['dirty'],
+    template: '<div />' })
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session: session as unknown as BrowserCloudAccountSession, workspace: true, projectId: 'p',
+      section: 'texts', autoOpenRecovery: true },
+    global: { plugins: [createPinia()], stubs: { BrowserDocumentEditor: editor } },
+  })
+  try {
+    await flushPromises()
+    const active = wrapper.getComponent(editor)
+    const edit = active.props('initial')!
+    active.vm.$emit('dirty', true)
+    unavailable.value = ['document']
+    await flushPromises()
+    expect(wrapper.getComponent(editor).vm).toBe(active.vm)
+    expect(active.props('busy')).toBe(true)
+    await expect(active.props('persist')!(edit)).resolves.toBe(false)
+    expect(session.saveWebMaterial).not.toHaveBeenCalled()
+    unavailable.value = []
+    await flushPromises()
+    expect(active.props('busy')).toBe(false)
+    expect(active.props('initial')!.eventId).toBe(edit.eventId)
+  } finally { wrapper.unmount() }
+})
+
+it('keeps a retained Desktop note readable without claiming an independent write head', async () => {
+  const unavailable = ref<string[]>([])
+  const note = { project_id: 'p', stage_id: null, source_type: 'project', content_format: 'plain', tags: [], checklist: [] }
+  const session = {
+    status: 'unlocked', onRevoked: () => () => {},
+    get blockedGroups() { return unavailable.value },
+    readCloudProject: async () => ({
+      cursor: 9, projectId: 'p', planHead: { header: {} }, metadata: { name: 'Novel' },
+      materials: { notes: [{ ...note, id: 'a', content: 'Selected' }, { ...note, id: 'b', content: 'Retained' }],
+        maps: [], documents: [], heads: [{ entity_id: 'a', entity_type: 'note' }] },
+    }),
+    materialCapabilities: async () => ({ note: true }),
+  }
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session: session as unknown as BrowserCloudAccountSession, workspace: true, projectId: 'p',
+      section: 'notes', autoOpenRecovery: true },
+    global: { plugins: [createPinia()], stubs: { NoteCard: true, NoteEditorDialog: true } },
+  })
+  try {
+    await flushPromises()
+    const cards = wrapper.findAllComponents({ name: 'NoteCard' })
+    expect(cards.map(card => card.props('note'))).toMatchObject([
+      { id: 'a', content: 'Selected', read_only: false }, { id: 'b', content: 'Retained', read_only: true },
+    ])
+    cards[0]!.vm.$emit('edit', cards[0]!.props('note'))
+    await flushPromises()
+    const dialog = wrapper.getComponent({ name: 'NoteEditorDialog' })
+    unavailable.value = ['note']
+    await flushPromises()
+    expect(wrapper.getComponent({ name: 'NoteEditorDialog' }).vm).toBe(dialog.vm)
+    expect(dialog.props('open')).toBe(true)
+    expect(cards[0]!.props('note')).toMatchObject({ read_only: true })
+    dialog.vm.$emit('close')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'NoteEditorDialog' }).exists()).toBe(false)
+  } finally { wrapper.unmount() }
+})
+
+it('preserves an unsaved first map when an update withholds a required group', async () => {
+  const unavailable = ref<string[]>([])
+  const session = {
+    status: 'unlocked', onRevoked: () => () => {},
+    get blockedGroups() { return unavailable.value },
+    readCloudProject: async () => ({
+      cursor: 9, projectId: 'p', planHead: { header: {} }, metadata: { name: 'Novel' },
+      materials: { notes: [], maps: [], documents: [], heads: [] },
+    }),
+    materialCapabilities: async () => ({ map: true, note: true }),
+  }
+  const map = defineComponent({ props: { map: Object, persist: Function }, emits: ['changed'], template: '<div />' })
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session: session as unknown as BrowserCloudAccountSession, workspace: true, projectId: 'p',
+      section: 'maps', autoOpenRecovery: true },
+    global: { plugins: [createPinia()], stubs: { MindMapEditor: map, NoteEditorDialog: true } },
+  })
+  try {
+    await flushPromises()
+    const active = wrapper.getComponent(map)
+    active.vm.$emit('changed', true)
+    unavailable.value = ['map']
+    await flushPromises()
+    expect(wrapper.getComponent(map).vm).toBe(active.vm)
+    expect(active.props('map')?.read_only).toBe(true)
+    await expect(active.props('persist')!({})).rejects.toThrow('read_only')
+    unavailable.value = []
+    await flushPromises()
+    expect(active.props('map')?.read_only).toBe(false)
+  } finally { wrapper.unmount() }
 })
 
 it('does not present a withheld game as a new profile even if the writer gate is open', async () => {
