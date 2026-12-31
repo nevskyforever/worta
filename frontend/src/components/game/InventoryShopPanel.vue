@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { IonIcon } from '@ionic/vue'
-import { addOutline, cartOutline, checkmarkOutline, chevronForwardOutline, lockClosedOutline } from 'ionicons/icons'
+import { addOutline, cartOutline, checkmarkOutline, chevronForwardOutline, closeCircleOutline, lockClosedOutline, searchOutline } from 'ionicons/icons'
 import { computed, ref, watch } from 'vue'
 
 import inventoryEffects from '@/cloud/inventoryEffects.json'
@@ -39,12 +39,17 @@ const emit = defineEmits<{
 
 const locale = useLocaleStore()
 const t = locale.translate
-const category = ref('')
+const allItems = 'Все'
+const category = ref(allItems)
+const search = ref('')
+const searchInput = ref<HTMLInputElement>()
+const searchCategory = ref(allItems)
+const searchLabel = computed(() => props.view === 'inventory' ? t('Поиск по инвентарю') : t('Поиск по магазину'))
 const selectedId = ref<string | null>(null)
 const mode = ref<'inventory' | 'buy' | 'sell'>('inventory')
 const count = ref(1)
 const cartCount = computed(() => props.cartLines?.reduce((sum, line) => sum + line.count, 0) ?? 0)
-const categories = computed(() =>
+const groups = computed(() =>
   props.view === 'inventory'
     ? props.inventory.categories.map((group) => ({
       ...group,
@@ -52,12 +57,41 @@ const categories = computed(() =>
     }))
     : props.shop.categories,
 )
-const selectedCategory = computed(() =>
-  categories.value.find((group) => group.key === category.value) ?? categories.value[0],
-)
+function normalize(text: string): string {
+  return text.toLocaleLowerCase(locale.localeTag).normalize('NFD').replace(/\p{M}/gu, '')
+}
+const query = computed(() => normalize(search.value.trim()))
+const categories = computed(() => {
+  const words = query.value.split(/\s+/)
+  const matches = groups.value.map(group => {
+    if (!query.value) return group
+    const items = group.items.filter(item => {
+      const text = normalize([itemName(item), description(item), summary(item), itemEffect(item), t(group.name)].join(' '))
+      return words.every(word => text.includes(word))
+    })
+    return { ...group, items }
+  })
+  return [{ key: allItems, name: allItems, items: matches.flatMap(group => group.items) }, ...matches]
+})
+// Searches begin across all categories. Narrowing a search is temporary and
+// must not overwrite the inventory preference or the pre-search perfume tier.
+const selectedCategory = computed(() => categories.value.find(group =>
+  group.key === (query.value ? searchCategory.value : category.value)) ?? categories.value[0]!)
+function clearSearch() {
+  search.value = ''
+  searchInput.value?.focus()
+}
 const tierLabels = { all: 'Все', budget: 'Бюджет', luxury: 'Люкс', niche: 'Ниша' } as const
 type TierFilter = keyof typeof tierLabels
-const selectedTier = ref<TierFilter>('all')
+const categoryTier = ref<TierFilter>('all')
+const searchTier = ref<TierFilter>('all')
+const selectedTier = computed({
+  get: () => query.value ? searchTier.value : categoryTier.value,
+  set: (value: TierFilter) => {
+    if (query.value) searchTier.value = value
+    else categoryTier.value = value
+  },
+})
 
 function perfumeTier(item: GameItem): Exclude<TierFilter, 'all'> | undefined {
   if (item.category !== 'Парфюм' || item.known === false) return
@@ -68,7 +102,7 @@ function perfumeTier(item: GameItem): Exclude<TierFilter, 'all'> | undefined {
   if (tier === 'budget' || tier === 'luxury' || tier === 'niche') return tier
 }
 
-const rows = computed(() => selectedCategory.value?.items.map(item => ({ item, tier: perfumeTier(item) })) ?? [])
+const rows = computed(() => selectedCategory.value.items.map(item => ({ item, tier: perfumeTier(item) })))
 const tierCounts = computed(() => {
   const counts = { all: rows.value.length, budget: 0, luxury: 0, niche: 0 }
   for (const { tier } of rows.value) if (tier) counts[tier]++
@@ -87,8 +121,9 @@ const strongerPerfume = computed(() => {
   const winners = activeWritingPerfumes(key => bottles.some(item => item.key === key && item.count > 0))
   return winners.find(item => item.tier === perfume.tier && item.target === perfume.target && item.bonus > perfume.bonus)
 })
-const effect = computed(() => {
-  const item = current.value
+const effect = computed(() => itemEffect(current.value))
+
+function itemEffect(item?: GameItem): string {
   if (!item || item.known === false) return ''
   if (item.category === 'Награды') {
     const reward = Object.entries(inventoryEffects.Награды)
@@ -100,24 +135,32 @@ const effect = computed(() => {
   // These short labels summarize the same effect already stated in the full description.
   if (item.description && ['Чернильница потока', 'Компас рукописи', 'Учебник мастерства', 'Медаль качества'].includes(item.key)) return ''
   return item.effect ? gameLabel(t(item.effect)) : ''
-})
+}
 
-watch([() => props.view, () => props.initialInventoryCategory, categories], () => {
+watch([() => props.view, () => props.initialInventoryCategory], () => {
   const preferred = props.view === 'inventory' && props.initialInventoryCategory
-  if (preferred && categories.value.some(group => group.key === preferred)) {
-    category.value = preferred
-  } else if (!categories.value.some(group => group.key === category.value)) {
-    category.value = categories.value[0]?.key ?? ''
-  }
+  category.value = preferred || allItems
 }, { immediate: true })
 
+watch(() => props.view, () => { search.value = '' })
+watch(query, value => {
+  if (!value) {
+    searchCategory.value = allItems
+    searchTier.value = 'all'
+  }
+})
 watch([() => props.view, category], () => {
-  selectedTier.value = 'all'
+  categoryTier.value = 'all'
   close()
 })
 watch(current, (item) => { if (!item) close() })
 
 function selectCategory(key: string): void {
+  if (query.value) {
+    if (searchCategory.value !== key) searchTier.value = 'all'
+    searchCategory.value = key
+    return
+  }
   if (category.value === key) return
   category.value = key
   if (props.view === 'inventory') emit('inventoryCategory', key)
@@ -221,12 +264,22 @@ function buyMore(event: MouseEvent): void {
 
 <template>
   <section class="game-panel" aria-labelledby="inventory-title">
-    <h2 id="inventory-title">{{ view === 'inventory' ? t('Инвентарь') : t('Магазин') }}</h2>
+    <div class="item-heading">
+      <h2 id="inventory-title">{{ view === 'inventory' ? t('Инвентарь') : t('Магазин') }}</h2>
+      <div class="item-search">
+        <IonIcon :icon="searchOutline" aria-hidden="true" />
+        <input ref="searchInput" v-model="search" type="search" :placeholder="searchLabel" :aria-label="searchLabel"
+          autocomplete="off" @keydown.esc.stop.prevent="clearSearch" />
+        <button v-if="search" type="button" :aria-label="t('Очистить поиск')" @click="clearSearch">
+          <IonIcon :icon="closeCircleOutline" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
     <div class="item-toolbar">
       <div class="item-categories" role="group" :aria-label="t('Категория')">
         <button
           v-for="group in categories" :key="group.key" :value="group.key" type="button" class="item-category"
-          :aria-pressed="group.key === selectedCategory?.key" @click="selectCategory(group.key)"
+          :aria-pressed="group.key === selectedCategory.key" @click="selectCategory(group.key)"
         >
           {{ t(group.name) }} <small>{{ group.items.length }}</small>
         </button>
@@ -241,7 +294,7 @@ function buyMore(event: MouseEvent): void {
       </button>
     </div>
 
-    <div v-if="selectedCategory?.key === 'Парфюм'" class="perfume-filters" role="group" :aria-label="t('Класс парфюма')">
+    <div v-if="selectedCategory.key === 'Парфюм'" class="perfume-filters" role="group" :aria-label="t('Класс парфюма')">
       <button
         v-for="(label, tier) in tierLabels" :key="tier" :value="tier" type="button"
         :aria-pressed="selectedTier === tier" @click="selectedTier = tier"
@@ -249,8 +302,8 @@ function buyMore(event: MouseEvent): void {
         {{ t(label) }} <small>{{ tierCounts[tier] }}</small>
       </button>
     </div>
-    <p v-if="!visibleRows.length" class="empty-copy">
-      {{ selectedTier !== 'all' ? t('В этом классе пока нет ароматов.')
+    <p v-if="!visibleRows.length" class="empty-copy" role="status">
+      {{ query ? t('Ничего не найдено') : selectedTier !== 'all' ? t('В этом классе пока нет ароматов.')
         : view === 'inventory' ? t('В этой категории пока нет предметов.') : t('Каталог пуст.') }}
     </p>
     <div v-else class="item-grid game-showcase">
@@ -356,7 +409,53 @@ function buyMore(event: MouseEvent): void {
   background: var(--nf-color-surface);
   box-shadow: var(--nf-shadow-card);
 }
-#inventory-title { margin: 0 0 .6rem; font-size: 1.3rem; }
+#inventory-title { margin: 0; font-size: 1.3rem; }
+.item-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--nf-space-3);
+  margin-bottom: var(--nf-space-3);
+}
+.item-search {
+  display: flex;
+  align-items: center;
+  gap: var(--nf-space-2);
+  width: min(100%, 22rem);
+  min-height: 2.75rem;
+  padding: 0 .25rem 0 .8rem;
+  border: 1px solid var(--nf-color-border);
+  border-radius: var(--nf-radius-sm);
+  background: var(--nf-color-surface-raised);
+  color: var(--nf-color-text-muted);
+}
+.item-search:focus-within { border-color: var(--nf-color-primary); box-shadow: 0 0 0 3px var(--nf-color-primary-soft); }
+.item-search input {
+  min-width: 0;
+  flex: 1;
+  padding: .5rem 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--nf-color-text);
+  font: inherit;
+}
+.item-search input::-webkit-search-cancel-button { display: none; }
+.item-search button {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 1.2rem;
+  cursor: pointer;
+}
+.item-search button:hover { color: var(--nf-color-text); }
+.item-search button:focus-visible { outline: 2px solid var(--nf-color-focus); }
 .item-toolbar, .item-categories, .item-actions, .quantity-row, .cart-trigger, .item-summary, .price {
   display: flex;
   align-items: center;

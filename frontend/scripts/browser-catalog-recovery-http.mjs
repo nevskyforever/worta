@@ -345,6 +345,23 @@ try {
   }
 
   const mapFrame = panel => panel.frameLocator('.mindmap-editor__frame')
+  const openResource = async (panel, section) => {
+    await panel.locator(`[data-panel="${section}"]`).click()
+    await panel.page().waitForURL('**/cloud?section=' + section)
+    await panel.locator('.notes-back-link').waitFor()
+    await panel.locator(section === 'maps' ? '.mindmap-editor__frame' : '.notes-search').waitFor()
+    assert.equal(await panel.locator('.workspace-tabs, .stage-picker').count(), 0)
+  }
+  const backToOwner = async (panel, stageName) => {
+    await panel.locator('.notes-back-link').click()
+    await panel.page().waitForURL('**/cloud')
+    await panel.getByTestId(stageName ? 'cloud-project-notes-select' : 'cloud-project-back').waitFor()
+    if (stageName) assert.equal(await panel.locator('.detail-header h1').innerText(), stageName)
+  }
+  const switchResource = async (panel, section, stageName) => {
+    await backToOwner(panel, stageName)
+    await openResource(panel, section)
+  }
   const renameRoot = async (panel, title, previous) => {
     const frame = mapFrame(panel)
     await frame.locator('me-root me-tpc').first().click()
@@ -405,14 +422,17 @@ try {
     const topic = frame.locator('me-tpc').filter({hasText:'Метка сюжета'}).first()
     await topic.waitFor()
     if (fixture.progressRoundtrip) {
-      await panel.locator('#notes-tab').click()
+      // Leaving for the Notes section must be blocked by a failed map save.
+      const mapUrl = page.url()
+      await page.locator('a[href="/cloud?section=notes"]:visible').first().click()
       await panel.locator('.mindmap-editor__error').waitFor({timeout:5000}).catch(async cause => {
-        throw new Error(JSON.stringify({denied, active: await panel.locator('#mindmap-tab').getAttribute('aria-selected'),
+        throw new Error(JSON.stringify({denied, active: new URL(page.url()).searchParams.get('section'),
           status: await panel.locator('.mindmap-editor__status').allTextContents()}), {cause})
       })
       await page.unroute('**/workspace/push?*', rejectMap)
       assert.ok(denied > 0)
-      assert.equal(await panel.locator('#mindmap-tab').getAttribute('aria-selected'), 'true')
+      assert.equal(page.url(), mapUrl)
+      assert.equal(await panel.locator('.notes-search').count(), 0)
       assert.ok(await topic.isVisible())
       // A different device advances the account cursor while this draft is unsaved.
       const primaryContext = context
@@ -438,8 +458,7 @@ try {
       try {
         const id = await panel.getAttribute('data-project-id')
         const other = await open(await unlock(peer), id)
-        await other.locator('[data-panel="notes"]').click()
-        await other.locator('#mindmap-tab').click()
+        await openResource(other, 'maps')
         // Each newer edit must be verified against the other device's head.
         let head
         for (const [remote, local] of [['Первая карта', 'Черновик карты'], ['Вторая карта', 'Моя карта']]) {
@@ -453,7 +472,7 @@ try {
       } finally { await secondContext.close() }
     }
     await capture('floating-note')
-    await panel.locator('.workspace-tabs button:first-child').click()
+    await switchResource(panel, 'notes')
     await note.filter({hasText:'Метка сюжета'}).locator('.note-card__header button').click()
     await page.locator('#note-title').fill('Герой на карте')
     await page.locator('.note-content-editor[contenteditable=true]').fill('Изменено в списке')
@@ -483,7 +502,7 @@ try {
       assert.equal(await note.count(), 1)
       await note.getByRole('button', {name:/Показать заметку на карте|Show note on map/}).press('Enter')
       await frame.locator('me-tpc.selected').filter({hasText:'Изменено в списке'}).waitFor()
-    } else await panel.locator('.workspace-tabs button:last-child').click()
+    } else await switchResource(panel, 'maps')
     const revised = frame.locator('me-tpc').filter({hasText:'Изменено в списке'}).first()
     await revised.waitFor()
     if (fixture.progressRoundtrip) {
@@ -517,16 +536,16 @@ try {
       // The caller retries Back, then checks the result in a new browser profile.
       return
     }
-    await panel.locator('.workspace-tabs button:first-child').click()
+    await switchResource(panel, 'notes')
   }
   const checkRevised = async panel => {
     await panel.locator('.stage-open-button').filter({hasText:'Revised stage'}).click()
     await panel.locator('[data-panel="texts"]').click()
     await panel.locator('.tiptap').getByText('Web revision', {exact:true}).waitFor()
     await panel.locator('.document-editor-view__back').click()
-    await panel.locator('[data-panel="notes"]').click()
+    await openResource(panel, 'notes')
     await panel.getByText('Updated note body', {exact:true}).waitFor()
-    await panel.locator('.workspace-tabs button:last-child').click()
+    await switchResource(panel, 'maps', 'Revised stage')
     await mapFrame(panel).locator('me-tpc').filter({hasText:'Web revision'}).waitFor()
   }
 
@@ -549,16 +568,13 @@ try {
       assert.ok(heading && heading.y >= 0 && heading.y < await pageToUse.evaluate(() => innerHeight),
         'the selected stage must open inside the visible workspace')
     }
-    const returnFromNotes = async () => {
-      await panel.locator('.notes-back-link').click()
-      await panel.getByTestId('cloud-project-back').waitFor()
-      if (fixture.stages?.length) {
-        await panel.locator(`[data-stage-id="${fixture.stageId ?? fixture.stages[0]}"] .stage-open-button`).click()
-      }
-    }
+    const stageName = fixture.stages?.length ? await panel.locator('.detail-header h1').innerText() : undefined
     const chooseSection = async section => {
-      await panel.locator('[data-panel="' + section + '"]').click()
-      await pageToUse.waitForURL('**/cloud?section=' + section)
+      if (section === 'notes') await openResource(panel, section)
+      else {
+        await panel.locator('[data-panel="' + section + '"]').click()
+        await pageToUse.waitForURL('**/cloud?section=' + section)
+      }
       const navigation = pageToUse.locator(pageToUse.viewportSize().width < 600 ? '.mobile-navigation' : '#primary-navigation')
       // A resource opened from a stage keeps the Projects route active.
       const link = navigation.locator('a[href="/cloud"]')
@@ -568,7 +584,7 @@ try {
     assert.equal(await panel.getByTestId('cloud-document-list').count(), 0)
     await panel.locator('.note-card').filter({ hasText: fixture.expectedContent }).waitFor()
     if (fixture.manuscript) {
-      await returnFromNotes()
+      await backToOwner(panel, stageName)
       await chooseSection('texts')
       assert.equal(await panel.locator('.notes-grid').count(), 0)
       const editor = panel.locator('.tiptap[contenteditable="true"]')
@@ -577,7 +593,7 @@ try {
       if (fixture.reload) {
         await panel.locator('.document-editor-view__back').click()
         await chooseSection('notes')
-        await returnFromNotes()
+        await backToOwner(panel, stageName)
         await chooseSection('texts')
         await editor.locator('strong').filter({ hasText: fixture.manuscript }).waitFor()
       }
@@ -650,9 +666,9 @@ try {
     await page.locator('.document-link').filter({hasText:'Web chapter'}).click()
     await panel.locator('.tiptap').getByText('From Desktop').waitFor({timeout:6000})
     await panel.locator('.document-editor-view__back').click()
-    await panel.locator('[data-panel="notes"]').click()
+    await openResource(panel, 'notes')
     await panel.getByText('Desktop note', {exact:true}).waitFor({timeout:6000})
-    await panel.locator('.workspace-tabs button:last-child').click()
+    await switchResource(panel, 'maps', 'Web chapter')
     await mapFrame(panel).locator('me-tpc').filter({hasText:'Desktop map'}).waitFor()
   } else if (fixture.nativePlan) {
     const panel = await open(await unlock(page), fixture.nativePlan)
@@ -694,9 +710,9 @@ try {
     await card.locator('.project-folder').filter({hasText:'Из Desktop'}).locator('[data-cloud-project-id]').waitFor()
   } else if (fixture.mapReply) {
     const panel = await open(await unlock(page), fixture.mapReply)
-    await panel.locator('[data-panel="notes"]').click()
+    await openResource(panel, 'notes')
     await panel.locator('.note-card').filter({hasText:'Герой на карте'}).getByText('Desktop revision').waitFor()
-    await panel.locator('.workspace-tabs button:last-child').click()
+    await switchResource(panel, 'maps')
     await mapFrame(panel).locator('me-tpc').filter({hasText:'Desktop revision'}).first().waitFor()
   } else if (fixture.missedDay) {
     const stayOpen = process.env.WORTA_TEST_BROWSER === 'webkit'
@@ -1069,8 +1085,7 @@ try {
         await panel.getByRole('heading', {name:'New title'}).waitFor()
       }
     } else if (fixture.mapRoundtrip) {
-      await panel.locator('[data-panel="notes"]').click()
-      await panel.locator('.workspace-tabs button:last-child').click()
+      await openResource(panel, 'maps')
       await checkFloatingNote(panel)
     } else {
       await panel.getByTestId('create-stage').click({timeout:6000})
@@ -1082,10 +1097,9 @@ try {
       await panel.locator('.tiptap').fill('From Chromium')
       await panel.locator('.document-editor-view__actions [aria-live]').filter({hasText:/Сохранено|Saved/}).waitFor()
       await panel.locator('.document-editor-view__back').click()
-      await panel.locator('[data-panel="notes"]').click()
-      await panel.locator('.workspace-tabs button:last-child').click()
+      await openResource(panel, 'maps')
       await renameRoot(panel, 'Web maps')
-      await panel.locator('.workspace-tabs button:first-child').click()
+      await switchResource(panel, 'notes', 'Web chapter')
       await panel.locator('.new-note-button').click()
       await page.locator('#note-title').fill('Web notes')
       await page.locator('.note-content-editor[contenteditable=true]').fill('Chapter note')
@@ -1098,7 +1112,7 @@ try {
       await fresh.locator('[data-panel="texts"]').click()
       await fresh.locator('.tiptap').getByText('From Chromium').waitFor()
       await fresh.locator('.document-editor-view__back').click()
-      await fresh.locator('[data-panel="notes"]').click()
+      await openResource(fresh, 'notes')
       await fresh.getByText('Chapter note', {exact:true}).waitFor()
       await fresh.locator('.note-card__header button').click()
       await page.locator('.note-content-editor[contenteditable=true]').fill('Revised chapter note')
@@ -1971,7 +1985,7 @@ try {
     await coins.filter({hasText:/355[.,]8/}).waitFor()
     const categories = inventory.locator('.item-category')
     assert.deepEqual(await categories.evaluateAll(options => options.map(o => o.value)),
-      ['Зелья', 'Предметы', 'Парфюм'])
+      ['Все', 'Зелья', 'Предметы', 'Парфюм'])
     const savedFilter = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT')
     await inventory.locator('.item-category[value="Парфюм"]').click()
     await inventory.locator('.empty-copy').waitFor()
@@ -2267,7 +2281,7 @@ try {
       return Array.from(ctx.getImageData(0, 0, 1, 1).data)
     }, png.toString('base64'))
     assert.ok([238, 34, 136, 255].every((v,i) => Math.abs(pixel[i] - v) < 6), JSON.stringify(pixel))
-    await panel.locator('[data-panel="notes"]').click()
+    await openResource(panel, 'notes')
     await recoverLostWrite(() => panel.locator('.new-note-button').click(), panel.locator('.workspace-error'), page.locator('#note-title'))
     await page.locator('#note-title').fill('Линия героя')
     await capture('notes-editor')
@@ -2291,7 +2305,7 @@ try {
     context = primary
     try {
       const other = await open(await unlock(writer), id)
-      await other.locator('[data-panel="notes"]').click()
+      await openResource(other, 'notes')
       // Preserve the peer's title on a body-only change, then make an
       // explicit later edit of both fields using the same two profiles.
       let head
@@ -2341,12 +2355,11 @@ try {
     await panel.locator('.notes-search input').fill('глава')
     await panel.locator('.note-card--pinned').waitFor()
     await panel.locator('.notes-search input').fill('')
-    await panel.locator('.workspace-tabs button:last-child').click()
+    await switchResource(panel, 'maps')
     await mapFrame(panel).locator('me-tpc').first().waitFor()
     await checkFloatingNote(panel)
     const retry = page.waitForResponse(r => r.url().includes('/workspace/push?') && r.ok())
-    await panel.locator('.notes-back-link').click()
-    await Promise.all([retry, panel.getByTestId('cloud-project-back').waitFor()])
+    await Promise.all([retry, backToOwner(panel)])
     await page.locator('a[href="/cloud?section=game"]:visible').first().click()
     await panel.getByTestId('start-game').click()
     await panel.getByTestId('cloud-game-coins').waitFor()
@@ -2460,8 +2473,7 @@ try {
     await card.locator('.note-card__checklist').getByText('Проверить').waitFor()
     await card.locator('.note-card').filter({hasText:'Герой на карте'}).getByText('Исправлено перед выходом').waitFor()
     assert.equal(await card.locator('.cloud-reader__stages, .web-projects__header, .web-projects__actions').count(), 0)
-    await card.locator('.stage-picker select').selectOption({index: 1})
-    assert.equal(await card.locator('.notes-grid').count(), 0)
+    assert.equal(await card.locator('.stage-picker, .workspace-tabs').count(), 0)
     await card.locator('.notes-back-link').click()
     await card.locator('.resource-search').waitFor()
     assert.match(await page.title(), /^(Заметки проектов|Project Notes) · worta$/)
@@ -2509,6 +2521,9 @@ try {
         assert.deepEqual(await actions.locator('button').evaluateAll(buttons =>
           buttons.map(button => button.dataset.panel ?? button.getAttribute('aria-haspopup'))),
         ['texts', 'notes', 'maps', 'dialog'])
+      } else {
+        assert.deepEqual(await actions.locator('[data-panel]').evaluateAll(buttons =>
+          buttons.map(button => button.dataset.panel)), ['notes', 'maps'])
       }
       assert.ok(layout.fits, JSON.stringify(layout))
       assert.ok(layout.width <= Math.min(width, 1216))
@@ -2547,6 +2562,10 @@ try {
     assert.equal(await page.locator('.notification-center__item:not(.notification-center__item--unread)').count(), 2)
     assert.equal(await page.locator('.notification-center__item--unread').count(), 7)
     await page.locator('.notification-center__header button').click()
+    // The completed stage has no notes. Project notes must not leak into its scope.
+    await openResource(panel, 'notes')
+    assert.equal(await panel.locator('.notes-grid, .note-card').count(), 0)
+    await backToOwner(panel, 'Черновик')
     await page.setViewportSize({width:1440, height:920})
     assert.equal(await card.getByTestId('cloud-project-back').count(), 0)
     assert.equal(await panel.locator('.back-link').count(), 1)
@@ -2623,11 +2642,29 @@ try {
     assert.equal(batch[0].event.entity_id, 'project-map')
     assert.match(batch[1].event.entity_id, /^stage-map-/)
     assert.ok(!JSON.stringify(batch).includes('Ветка'))
-    await panel.locator('.stage-picker select').selectOption({label:'Второй этап'})
+    // A project opened from Maps returns to the hub. Open the isolated stage
+    // from Projects, then use its own Back action before reopening the combined map.
+    await panel.locator('.notes-back-link').click()
+    await card.locator('.resource-search').waitFor()
+    await page.locator('a[href="/cloud"]:visible').first().click()
+    await panel.getByTestId('cloud-project-back').waitFor()
+    assert.equal(await panel.getAttribute('data-project-id'), id)
+    const openStageMap = async () => {
+      await panel.locator('.stage-open-button').filter({hasText:'Второй этап'}).click()
+      await panel.getByTestId('cloud-project-notes-select').waitFor()
+      await openResource(panel, 'maps')
+    }
+    const reopenCombinedMap = async () => {
+      await backToOwner(panel, 'Второй этап')
+      await panel.getByTestId('cloud-project-notes-select').click()
+      await panel.getByTestId('cloud-project-back').waitFor()
+      await openResource(panel, 'maps')
+    }
+    await openStageMap()
     await frame.locator('me-tpc').filter({hasText:'Ветка этапа'}).first().waitFor()
     assert.equal(await frame.locator('me-tpc').filter({hasText:'✅ Черновик'}).count(), 0)
     assert.equal(await frame.locator('me-tpc').filter({hasText:'Ветка проекта'}).count(), 0)
-    await panel.locator('.stage-picker select').selectOption({index: 0})
+    await reopenCombinedMap()
     for (const title of ['Ветка проекта', 'Ветка этапа'])
       await frame.locator('me-tpc').filter({hasText:title}).first().waitFor()
     {
@@ -2680,9 +2717,11 @@ try {
       assert.deepEqual(merged.request().postDataJSON().items.map(({event}) => [event.entity_id, event.revision]),
         remoteMaps.map(event => [event.entity_id, event.revision + 1]))
       await panel.locator('.mindmap-editor__status').filter({hasText:/Все изменения сохранены|All changes (are )?saved/}).waitFor()
-      await panel.locator('.stage-picker select').selectOption({label:'Второй этап'})
+      await backToOwner(panel)
+      await openStageMap()
       await frame.locator('me-tpc').filter({hasText:'Локальная этап'}).first().waitFor()
-      await panel.locator('.stage-picker select').selectOption({index:0})
+      assert.equal(await frame.locator('me-tpc').filter({hasText:'Локальная проект'}).count(), 0)
+      await reopenCombinedMap()
       await frame.locator('me-tpc').filter({hasText:'Локальная проект'}).first().waitFor()
       assert.equal(await frame.locator('me-tpc').filter({hasText:'Облако этап'}).count(), 0)
     }
@@ -2743,11 +2782,11 @@ try {
       }
       await manuscript.getByText('Project manuscript').waitFor()
       await panel.locator('.document-editor-view__back').click()
-      await panel.locator('[data-panel="notes"]').click()
+      await openResource(panel, 'notes')
       await panel.locator('.new-note-button').waitFor()
-      await panel.locator('.workspace-tabs button:last-child').click()
+      await switchResource(panel, 'maps')
       await mapFrame(panel).locator('me-tpc').first().waitFor()
-      await panel.locator('.notes-back-link').click()
+      await backToOwner(panel)
       assert.equal(await panel.getByRole('alert').count(), 0)
       await page.locator('a[href="/cloud?section=game"]:visible').first().click()
       await panel.getByTestId('game-empty').waitFor()
@@ -2846,8 +2885,7 @@ try {
       }
       await editor.locator('.tiptap').getByText('Test manuscript').waitFor()
       await panel.locator('.document-editor-view__back').click()
-      await panel.locator('[data-panel="notes"]').click()
-      await panel.locator('.workspace-tabs button:last-child').click()
+      await openResource(panel, 'maps')
       const frame = mapFrame(panel)
       const topics = frame.locator('me-tpc')
       if (edit) {
@@ -2867,7 +2905,8 @@ try {
         await panel.locator('.mindmap-editor__status').filter({ hasText: 'Все изменения сохранены' }).waitFor()
       }
       await topics.nth(2).waitFor()
-      await panel.locator('.notes-back-link').click()
+      await backToOwner(panel, 'First revision')
+      await panel.getByTestId('cloud-project-notes-select').click()
       await card.getByTestId('cloud-project-back').click()
       assert.equal(await card.locator(`[data-cloud-project-id="${secondId}"]`).evaluate(button => button === document.activeElement), true)
       assert.ok(!(await card.getByTestId('server-cloud-project-catalog').innerText()).includes(id))
@@ -3061,11 +3100,10 @@ try {
       await editor.fill('Web revision')
       await status.filter({hasText:/Сохранено|Saved/}).waitFor()
       await panel.locator('.document-editor-view__back').click()
-      await panel.locator('[data-panel="notes"]').click()
-      await panel.locator('.workspace-tabs button:last-child').click()
+      await openResource(panel, 'maps')
       await renameRoot(panel, 'Web draft')
       await renameRoot(panel, 'Web revision')
-      await panel.locator('.workspace-tabs button:first-child').click()
+      await switchResource(panel, 'notes', 'Revised stage')
       await panel.locator('.new-note-button').click()
       for (const title of ['Web note', 'Updated note']) {
         await page.locator('#note-title').fill(title)

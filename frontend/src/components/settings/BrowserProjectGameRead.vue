@@ -11,14 +11,14 @@ const locale=useLocaleStore(),t=locale.translate
 const completionLabels: Record<SupportedLanguage,string>={ru:'Награда за завершение получена',en:'Completion reward claimed',es:'Recompensa por finalizar recibida',de:'Abschlussbelohnung erhalten',fr:'Récompense de fin reçue',pt_BR:'Recompensa de conclusão recebida'}
 const streak=computed(()=>props.value.displayStreak ?? props.value.state.streak)
 // Native game_projection::streak_fields; no clock-driven Game mutation on read.
-const status = computed(() => streakView(streak.value, props.day).status)
+const view = computed(() => streakView(streak.value, props.day))
 const rewards=computed(()=>props.value.history.filter(event=>event.action.kind==='writing'||event.action.kind==='completion'))
 const number=(amount:string)=>locale.formatNumber(Number(progressMicros(amount))/1e6,2)
 </script>
 <template>
   <section data-testid="cloud-project-game">
     <h4>{{ t('Игровой режим') }}</h4>
-    <StreakBadge :length="streak.history.length" :max-length="streak.maximum" :status="status" :scope="value.event.header.stage_id===null?'project':'stage'" show-max />
+    <StreakBadge :length="view.length" :max-length="view.max_length" :status="view.status" :scope="value.event.header.stage_id===null?'project':'stage'" show-max />
     <dl><dt>{{ t('Использовано заморозок') }}</dt><dd data-testid="cloud-game-freezes">{{ streak.freezes }}</dd>
       <dt>{{ completionLabels[locale.language] }}</dt><dd data-testid="cloud-game-completion">{{ value.state.completion_claimed ? '☑' : '☐' }}</dd></dl>
     <h5>{{ t('Награды') }}</h5>

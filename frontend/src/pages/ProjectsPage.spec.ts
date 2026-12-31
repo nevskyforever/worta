@@ -11,6 +11,7 @@ import { useNotificationsStore } from '@/stores/notifications'
 import { projectFixture } from '@/test/fixtures'
 
 import ProjectsPage from './ProjectsPage.vue'
+import ProjectsHeader from '@/components/projects/ProjectsHeader.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
 
 const replaceRoute = vi.fn()
@@ -76,6 +77,15 @@ describe('ProjectsPage streak summaries', () => {
     })
   })
 
+  it('shows the project heading and actions without a workspace label or introduction', async () => {
+    const wrapper = mount(ProjectsHeader, { global: { plugins: [createPinia()], stubs: { IonIcon: true } } })
+    expect(wrapper.get('h1').text()).toBe('Проекты')
+    expect(wrapper.find('p').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="new-project"]').text()).toBe('Новый проект')
+    expect(wrapper.get('[data-testid="new-folder"]').text()).toBe('Новая папка')
+    wrapper.unmount()
+  })
+
   it('shows global and project streaks from authoritative API data', async () => {
     const wrapper = mount(ProjectsPage, {
       global: {
@@ -98,6 +108,14 @@ describe('ProjectsPage streak summaries', () => {
     expect(wrapper.get('.workspace-summary--streak').text()).toContain('4 дн.')
     expect(wrapper.get('.workspace-summary--streak').text()).toContain('Максимум: 9')
     expect(wrapper.get('.project-card__streak').attributes('aria-label')).toContain('2 дн.')
+    vi.mocked(projectsApi.globalStreak).mockResolvedValueOnce({
+      enabled: true, status: 'Active', length: 4, max_length: 9,
+      forecast: { kind: 'extend', length: 5, coins: 125, experience: 7500 },
+    })
+    await wrapper.get('.workspace-summary--streak').trigger('click')
+    await flushPromises()
+    expect(projectsApi.globalStreak).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('dialog .rewards').text()).toContain('+125')
     wrapper.unmount()
   })
 
@@ -509,6 +527,33 @@ describe('ProjectsPage streak summaries', () => {
     journal.mockRestore()
     stack.unmount()
     wrapper.unmount()
+  })
+
+  it('shows live history only during the cloud phase of a sync notification', async () => {
+    const pinia = createPinia()
+    const cloud = useCloudSessionStore(pinia)
+    cloud.$patch({ supported: true, username: 'test', hasProvisionedKey: true, status: 'syncing', syncingAll: true })
+    cloud.bindingProgress = { state: 'checking', confirmed: 2, total: 5 }
+    const notice = useNotificationsStore(pinia).beginSync()!
+    const stack = mount(NotificationStack, { global: { plugins: [pinia], stubs: { IonIcon: true } } })
+    const live = stack.get('article').element
+    expect(stack.text()).not.toContain('История изменений')
+    expect(stack.get('progress').attributes('value')).toBeUndefined()
+    notice.syncPhase = 'cloud'
+    await flushPromises()
+    expect(stack.text()).toContain('История изменений')
+    expect(stack.text()).toContain('Подтверждено 2 из 5')
+    expect(stack.text()).toMatch(/40\s*%/)
+    cloud.bindingProgress = { state: 'applying', confirmed: 4, total: 5 }
+    await flushPromises()
+    expect(stack.get('article').element).toBe(live)
+    expect(stack.text()).toMatch(/80\s*%/)
+    expect(stack.get('progress').attributes('value')).toBe('4')
+    notice.syncPhase = 'refresh'
+    await flushPromises()
+    expect(stack.text()).not.toMatch(/История изменений|Подтверждено|%/)
+    expect(stack.get('progress').attributes('value')).toBeUndefined()
+    stack.unmount()
   })
 
   it('joins a cloud-only exchange and keeps progress until confirmation after leaving the page', async () => {

@@ -137,6 +137,31 @@ it('pastes an update report and applies just the checked subset after confirmati
   expect(panel.get('.state.fixed').text()).toContain('6.0.11')
 })
 
+it('refreshes all open issues across versions and platforms and excludes fixed groups', async () => {
+  const { panel, transport } = await setup()
+  const fixed = { ...issue, ...update, id: 'c'.repeat(32), revision: 2 }
+  const active = { ...other, id: 'd'.repeat(32), status: 'in_progress' }
+  transport.mockResolvedValueOnce(Response.json({ ...snapshot, issues: [issue, other, fixed, active] }))
+  await panel.get('.filters select').setValue('web')
+  await click(panel, 'Проверить нерешённые')
+  expect(transport).toHaveBeenCalledOnce()
+  expect(panel.findAll('.group')).toHaveLength(3)
+  expect(panel.find('.state.fixed').exists()).toBe(false)
+})
+
+it('does not confirm a fix that was reopened before the read-back', async () => {
+  const { panel, transport } = await setup()
+  await click(panel, 'Загрузить статусы')
+  await panel.get('textarea').setValue(json(update))
+  await submit(panel)
+  transport.mockResolvedValueOnce(Response.json({ updated: 1 })).mockResolvedValueOnce(
+    Response.json({ ...snapshot, issues: [{ ...issue, revision: 3, status: 'reopened' }] }))
+  await submit(panel)
+  expect(panel.get('[role=alert]').text()).toContain('не подтверждена')
+  expect(panel.text()).not.toContain('Изменения сохранены')
+  expect(transport).toHaveBeenCalledTimes(2)
+})
+
 it('loads multiple JSON files and rejects a conflicting commit without pretending it was applied', async () => {
   const { panel, transport } = await setup()
   await click(panel, 'Загрузить статусы')
@@ -149,10 +174,26 @@ it('loads multiple JSON files and rejects a conflicting commit without pretendin
   expect(panel.findAll('.changes label')).toHaveLength(2)
   expect(transport).not.toHaveBeenCalled()
   transport.mockResolvedValueOnce(Response.json({ detail: { code: 'diagnostics_changed' } }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...snapshot, issues: [other] }))
   await submit(panel)
   expect(JSON.parse(String(transport.mock.calls[0]?.[1]?.body))).toEqual(pack(update, updateOther))
   expect(panel.get('[role=alert]').text()).toContain('Группы изменились')
-  expect(panel.find('.group').exists()).toBe(false)
+  expect(panel.findAll('.group')).toHaveLength(1)
+  expect(panel.text()).not.toContain('Изменения сохранены')
+  expect(transport).toHaveBeenCalledTimes(2)
+})
+
+it('confirms a lost response by reading the exact revision without a second write', async () => {
+  const { panel, transport } = await setup()
+  await click(panel, 'Загрузить статусы')
+  await panel.get('textarea').setValue(json(update))
+  await submit(panel)
+  transport.mockRejectedValueOnce(new TypeError('network')).mockResolvedValueOnce(
+    Response.json({ ...snapshot, issues: [{ ...issue, ...update, revision: 2 }] }))
+  await submit(panel)
+  expect(transport).toHaveBeenCalledTimes(2)
+  expect(transport.mock.calls[1]?.[1]?.body).toBeUndefined()
+  expect(panel.get('[role=status]').text()).toBe('Изменения сохранены')
 })
 
 it('edits one status with a required version and treats an incomplete acknowledgment as unknown', async () => {

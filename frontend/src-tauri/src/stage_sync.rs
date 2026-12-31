@@ -1457,27 +1457,132 @@ pub(crate) fn begin(
     advance(db, a, p)?;
     authority(db, a, p)
 }
+// Once a companion or a later full-order resolution is applied, the immutable
+// intent remains as history. It must not fill a retry page forever.
+const READY_ORDERS: &str = "SELECT i.project_id,i.order_event_json
+    FROM cloud_sync_structural_order_intents i
+    JOIN cloud_sync_structural_apply_ledger l ON l.account_id=i.account_id AND l.event_id=i.stage_event_id
+    JOIN cloud_sync_project_bootstraps b ON b.account_id=i.account_id AND b.project_id=i.project_id
+    WHERE i.account_id=?1 AND l.outcome='applied' AND b.phase!='paused'
+      AND NOT EXISTS(SELECT 1 FROM cloud_sync_structural_events done
+        WHERE done.account_id=i.account_id AND done.event_id=json_extract(i.order_event_json,'$.header.event_id'))
+      AND NOT EXISTS(SELECT 1 FROM cloud_sync_structural_projection p
+        JOIN cloud_sync_structural_apply_ledger done ON done.account_id=p.account_id AND done.event_id=p.head_event_id
+        WHERE p.account_id=i.account_id AND p.project_id=i.project_id AND p.entity_type='stage_order'
+          AND done.outcome='applied' AND done.server_sequence>l.server_sequence)";
+
+fn retry_projects(db: &Connection, a: &str) -> rusqlite::Result<Vec<String>> {
+    let mut query = db.prepare(&format!(
+        "SELECT m.project_id FROM cloud_sync_structural_migrations m
+         JOIN cloud_sync_project_bootstraps b USING(account_id,project_id)
+         WHERE m.account_id=?1 AND b.phase!='paused'
+           AND m.generation=(SELECT max(generation) FROM cloud_sync_structural_migrations
+             WHERE account_id=m.account_id AND project_id=m.project_id)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_structural_events done
+             WHERE done.account_id=m.account_id AND done.event_id=json_extract(m.manifest_json,'$.order_event_id'))
+         UNION SELECT project_id FROM ({READY_ORDERS})"
+    ))?;
+    let rows = query.query_map([a], |r| r.get(0))?;
+    rows.collect()
+}
+
+pub(crate) fn retry_orders(db: &mut Connection, a: &str) -> Result<(), Error> {
+    for p in retry_projects(db, a)? {
+        match advance(db, a, &p) {
+            // A companion may itself depend on reconciling a stage. Keep the
+            // immutable intent pending and let the normal reconciliation pass run.
+            Err(Error::Conflict)
+                if db.query_row(
+                    &format!("SELECT EXISTS({READY_ORDERS} AND i.project_id=?2)"),
+                    params![a, p],
+                    |r| r.get::<_, bool>(0),
+                )? =>
+            {
+                continue
+            }
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
 /// May only complete a previously explicit frozen migration. Dependencies must
 /// have exact applied projections/self echoes before the order is prepared.
 pub(crate) fn advance(db: &mut Connection, a: &str, p: &str) -> Result<(), Error> {
     let intents = {
-        let mut q=db.prepare("SELECT i.order_event_json FROM cloud_sync_structural_order_intents i JOIN cloud_sync_structural_apply_ledger l ON l.account_id=i.account_id AND l.event_id=i.stage_event_id WHERE i.account_id=?1 AND i.project_id=?2 AND l.outcome='applied' LIMIT 8")?;
+        let mut q = db.prepare(&format!(
+            "{READY_ORDERS} AND i.project_id=?2 ORDER BY l.server_sequence DESC LIMIT 8"
+        ))?;
         let rows = q
-            .query_map(params![a, p], |r| r.get::<_, String>(0))?
+            .query_map(params![a, p], |r| r.get::<_, String>(1))?
             .collect::<Result<Vec<_>, _>>()?;
         rows
     };
     for raw in intents {
         let e: Event = serde_json::from_str(&raw).map_err(|_| Error::Invalid)?;
-        let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_sync_structural_events WHERE account_id=?1 AND event_id=?2)",params![a,e.header.event_id],|r|r.get(0))?;
-        if !exists {
-            // A later explicit full-tip order decision can reconcile a companion
-            // whose frozen Stage references became stale. Retain its immutable
-            // intent, but never republish it over the proven current order.
-            if authority(db, a, p)?.state != "active" {
-                prepare(db, a, &e, &e.header.parent_event_ids)?;
-            }
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let view = authority(&tx, a, p)?;
+        if matches!(
+            view.state.as_str(),
+            "active" | "publication_pending" | "published_self_echo_pending"
+        ) {
+            continue;
         }
+        if e.header.project_id != p
+            || e.header.entity_type != "stage_order"
+            || e.header.entity_id != "stage_order"
+            || e.stage_ids != json!(view.order)
+        {
+            return Err(Error::Conflict);
+        }
+        frame(&e)?;
+        if order_dependency(&tx, a, &e, true)? == Some("stage_membership_head_changed") {
+            // Only stage references may have moved. Prove that every current
+            // head descends from the original one, and that both the visible
+            // order and its authenticated parent are still exactly as frozen.
+            if view.state != "conflict"
+                || view.blockers != ["unresolved_structural_conflict"]
+                || dependency(&tx, a, &e.header)?.is_some()
+                || order_dependency(&tx, a, &e, false)?.is_some()
+                || view
+                    .entities
+                    .iter()
+                    .any(|v| v["entity_type"] == "stage" && v["conflict"] == true)
+            {
+                return Err(Error::Conflict);
+            }
+            let scope = metadata::MetadataScope {
+                account_id: a.into(),
+                canonical_user_id: e.header.account_id.clone(),
+                device_id: e.header.device_id.clone(),
+            };
+            metadata::assert_runtime_scope(&tx, a, &scope.canonical_user_id, &scope.device_id)?;
+            for entity in &view.entities {
+                let t = entity["entity_type"].as_str().ok_or(Error::Invalid)?;
+                let id = entity["entity_id"].as_str().ok_or(Error::Invalid)?;
+                let tips = entity["tips"].as_array().ok_or(Error::Invalid)?;
+                let [tip] = tips.as_slice() else {
+                    return Err(Error::Conflict);
+                };
+                let tip = tip.as_str().ok_or(Error::Invalid)?;
+                if proven_structure(&tx, &scope, p, t, id, tip)?.is_none() {
+                    return Err(Error::Conflict);
+                }
+            }
+            // A fresh decision keeps the original fixed intent immutable.
+            let decision = Decision {
+                entity_type: "stage_order".into(),
+                entity_id: "stage_order".into(),
+                expected_tips: e.header.parent_event_ids,
+                expected_local: e.stage_ids.clone(),
+                proposed: e.stage_ids,
+                selected_event_id: None,
+            };
+            queue_decision(&tx, a, p, &decision, &e.header.updated_at)?;
+        } else {
+            prepare_tx(&tx, a, &e, &e.header.parent_event_ids)?;
+        }
+        tx.commit()?;
     }
 
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1617,9 +1722,16 @@ const STRUCTURE_CONFLICTS: &str = "SELECT DISTINCT t.project_id,t.entity_type,t.
      WHERE t.account_id=?1 AND boot.phase!='paused' AND p.head_event_id IS NOT t.event_id";
 
 pub(crate) fn has_conflicts(db: &Connection, a: &str) -> rusqlite::Result<bool> {
-    db.query_row(&format!("SELECT EXISTS({STRUCTURE_CONFLICTS})"), [a], |r| {
-        r.get(0)
-    })
+    db.query_row(
+        &format!(
+            "SELECT EXISTS({STRUCTURE_CONFLICTS}) OR EXISTS({READY_ORDERS}
+            AND NOT EXISTS(SELECT 1 FROM cloud_sync_structural_events queued
+              WHERE queued.account_id=i.account_id AND queued.project_id=i.project_id
+                AND queued.entity_type='stage_order' AND queued.state IN ('unsealed','sealed')))"
+        ),
+        [a],
+        |r| r.get(0),
+    )
 }
 
 fn proven_structure(
@@ -1677,19 +1789,30 @@ pub(crate) fn reconcile_latest(
         AND NOT EXISTS(SELECT 1 FROM cloud_sync_inbox i WHERE i.account_id=?1
             AND i.project_id=t.project_id AND i.entity_type=t.entity_type AND i.entity_id=t.entity_id
             AND i.state IN ('received','orphan'))
+        AND (t.entity_type,t.project_id,t.entity_id) > (?2,?3,?4)
         ORDER BY t.entity_type,t.project_id,t.entity_id LIMIT 128"))?;
-    let owners = q
-        .query_map([a], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(q);
+    let mut owners = Vec::new().into_iter();
+    let mut cursor = (String::new(), String::new(), String::new());
     let mut queued = 0;
-    'owner: for (p, t, id) in owners {
+    'owner: while queued < 8 {
+        // A page of unresolved edits must not hide a later safe repair.
+        if owners.len() == 0 {
+            let page = q
+                .query_map(params![a, cursor.1, cursor.0, cursor.2], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let Some(last) = page.last() else { break };
+            cursor = last.clone();
+            owners = page.into_iter();
+        }
+        let Some((p, t, id)) = owners.next() else {
+            break;
+        };
         let current = tips(&tx, a, &p, &t, &id)?;
         if current.is_empty() || current.len() > 64 {
             continue;
@@ -1717,9 +1840,10 @@ pub(crate) fn reconcile_latest(
             let Some((event, seq)) = proven_structure(&tx, s, &p, &t, &id, tip)? else {
                 continue 'owner;
             };
-            latest = latest.max(Some((event.header.updated_at.clone(), seq, tip.clone())));
-            if current.len() == 2 && event.version == 1 && event.header.operation == "update" {
-                updates.push(event);
+            let rank = (event.header.updated_at.clone(), seq, tip.clone());
+            latest = latest.max(Some(rank.clone()));
+            if event.version == 1 && event.header.operation == "update" {
+                updates.push((rank, event));
             }
         }
         let Some((updated_at, _, selected)) = latest else {
@@ -1746,10 +1870,13 @@ pub(crate) fn reconcile_latest(
             continue;
         }
         let mut proposal = None;
-        if let [left, right] = updates.as_slice() {
-            if left.header.parent_event_ids == right.header.parent_event_ids
-                && left.header.bootstrap_id == right.header.bootstrap_id
-            {
+        if updates.len() == current.len() && updates.len() >= 2 {
+            updates.sort_by(|a, b| b.0.cmp(&a.0));
+            let left = &updates[0].1;
+            if updates.iter().all(|(_, v)| {
+                left.header.parent_event_ids == v.header.parent_event_ids
+                    && left.header.bootstrap_id == v.header.bootstrap_id
+            }) {
                 let parent = &left.header.parent_event_ids[0];
                 let Some((base, _)) = proven_structure(&tx, s, &p, &t, &id, parent)? else {
                     continue;
@@ -1757,15 +1884,15 @@ pub(crate) fn reconcile_latest(
                 if base.header.bootstrap_id != left.header.bootstrap_id {
                     continue;
                 }
-                let (winner, other) = if left.header.event_id == selected {
-                    (left, right)
-                } else {
-                    (right, left)
-                };
                 proposal = if t == "stage" {
-                    metadata::merge_settings(&base.stage, &winner.stage, &other.stage)
+                    let ranked = updates.iter().map(|(_, v)| &v.stage).collect::<Vec<_>>();
+                    metadata::merge_settings(&base.stage, &ranked)
                 } else {
-                    metadata::merge_order(&base.stage_ids, &winner.stage_ids, &other.stage_ids)
+                    updates
+                        .iter()
+                        .try_fold(base.stage_ids.clone(), |order, (_, v)| {
+                            metadata::merge_order(&base.stage_ids, &order, &v.stage_ids)
+                        })
                 };
             }
         }
@@ -1783,10 +1910,8 @@ pub(crate) fn reconcile_latest(
             Err(Error::Conflict) => continue,
             Err(error) => return Err(error),
         }
-        if queued >= 8 {
-            break;
-        }
     }
+    drop(q);
     tx.commit()?;
     Ok(json!({"queued":queued,"pending":pending}))
 }
@@ -2954,7 +3079,7 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
-    fn stage_sync_stale_creation_order_intent_requires_explicit_reconciliation() {
+    fn stage_sync_stale_creation_order_rebinds_only_proven_descendants() {
         let (mut db, path) = database();
         let (stage, _) = activate(&mut db);
         normal_edit(&mut db, "project", "S2", stage.stage.clone(), NOW).unwrap();
@@ -2963,19 +3088,43 @@ mod tests {
         let edit = update(&stage, 181, "Peer rename");
         assert_eq!(apply_event(&mut db, &edit, 5), "applied");
         assert_eq!(echo(&mut db, &create, 6), "applied");
+        assert_eq!(retry_projects(&db, ACCOUNT).unwrap(), ["project"]);
+        // A later local reorder has no verified edit time. It must not be overwritten.
+        db.execute_batch(
+            "UPDATE stage_order SET position=position+10 WHERE project_id='project';
+                          UPDATE stage_order SET position=11-position WHERE project_id='project';",
+        )
+        .unwrap();
         assert!(advance(&mut db, ACCOUNT, "project").is_err());
+        retry_orders(&mut db, ACCOUNT).unwrap();
+        assert!(has_conflicts(&db, ACCOUNT).unwrap());
+        assert!(pending(&db).is_empty());
+        db.execute_batch(
+            "UPDATE stage_order SET position=position+10 WHERE project_id='project';
+                          UPDATE stage_order SET position=11-position WHERE project_id='project';",
+        )
+        .unwrap();
         assert_eq!(
             authority(&db, ACCOUNT, "project").unwrap().state,
             "conflict"
         );
-        let resolution = decision(
-            &mut db,
-            "stage_order",
-            "stage_order",
-            None,
-            json!(["S1", "S2"]),
+        drop(db);
+        let mut db = sqlite::open_database(&path).unwrap();
+        retry_orders(&mut db, ACCOUNT).unwrap();
+        retry_orders(&mut db, ACCOUNT).unwrap();
+        let events = pending(&db);
+        assert_eq!(events.len(), 1);
+        let resolution = events[0].clone();
+        assert_eq!(resolution.version, 2);
+        assert_eq!(resolution.stage_ids, json!(["S1", "S2"]));
+        assert_eq!(resolution.stage_heads["S1"], json!([edit.header.event_id]));
+        assert_eq!(
+            resolution.stage_heads["S2"],
+            json!([create.header.event_id])
         );
         assert_eq!(echo(&mut db, &resolution, 7), "applied");
+        assert!(retry_projects(&db, ACCOUNT).unwrap().is_empty());
+        assert!(!has_conflicts(&db, ACCOUNT).unwrap());
         drop(db);
         let mut db = sqlite::open_database(&path).unwrap();
         advance(&mut db, ACCOUNT, "project").unwrap();
@@ -3045,14 +3194,19 @@ mod tests {
         let rename = update(&stage, 410, "Renamed");
         let mut schedule = update(&stage, 411, stage.stage["name"].as_str().unwrap());
         schedule.stage["deadline"] = json!("2027-02-13");
+        let mut goal = update(&stage, 412, stage.stage["name"].as_str().unwrap());
+        goal.stage["personal_goal"] = json!(800);
         assert_eq!(apply_event(&mut db, &rename, 4), "applied");
         assert_eq!(apply_event(&mut db, &schedule, 5), "conflict_preserved");
+        assert_eq!(apply_event(&mut db, &goal, 6), "conflict_preserved");
         assert_eq!(reconcile_latest(&mut db, &scope).unwrap()["queued"], 1);
         let resolution = pending(&db).pop().unwrap();
+        assert_eq!(resolution.header.parent_event_ids.len(), 3);
+        assert_eq!(resolution.stage["personal_goal"], 800);
         assert_eq!(resolution.stage["deadline"], "2027-02-13");
         assert_eq!(resolution.stage["name"], "Renamed");
         assert_eq!(snapshot(&db, "project", "S1").unwrap().0, rename.stage);
-        assert_eq!(echo(&mut db, &resolution, 6), "applied");
+        assert_eq!(echo(&mut db, &resolution, 7), "applied");
         assert_eq!(snapshot(&db, "project", "S1").unwrap().0, resolution.stage);
         assert!(!has_conflicts(&db, ACCOUNT).unwrap());
         drop(db);

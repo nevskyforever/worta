@@ -4,7 +4,7 @@ import type { ProgressEvent } from '@/cloud/progressCodec'
 import { transitionProgressBranches } from '@/cloud/progressTransition'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { gameActionId, transitionGame, type ProjectGameState } from '@/cloud/gameProjectTransition'
-import { localStreakView, priorDayProgress, streakGrowth, type StreakPlan } from './streakGrowth'
+import { completionLength, localStreakView, priorDayProgress, streakGrowth, writingGrowth, type StreakPlan } from './streakGrowth'
 import type { AccountGameBase, AccountGameEvent, ProjectGameEvent, StreakBase } from '@/cloud/gameCodec'
 import type { OnlineGame } from './onlineGame'
 import { coveredByPlan, samePlan, type PlanWrite } from './cumulativePlan'
@@ -17,6 +17,7 @@ export interface OnlineProjectGame {
   state: ProjectGameState
   displayStreak?: StreakBase
   writes?: PlanWrite[]
+  rewardSeries?: { displayStreak: StreakBase; writes: PlanWrite[] }
   history: ProjectGameEvent[]
   resolutionPending?: true
 }
@@ -42,6 +43,11 @@ export class OnlineProgress {
   // Keep calendar days on their account branch, outside the immutable project
   // snapshots used to check rewards. The selected parent survives a merge.
   private readonly calendars = new WeakMap<OnlineGame, Calendar>()
+  // Keep the pre-writing snapshot only while that credit can have children.
+  // Its own XP and local bonus may already have changed the level.
+  private readonly writingCredits = new WeakMap<OnlineGame, {
+    source: string; before: AccountGameBase; offset: number; pricing?: ReturnType<typeof writingGrowth>
+  }>()
   actions = new Map<string, ProjectGameEvent>()
 
   // Capture the stage at delivery time. Counting children before replay allows
@@ -126,9 +132,8 @@ export class OnlineProgress {
       const state = a.kind === 'adopt_local'
         ? { streak: structuredClone(a.base), completion_claimed: a.completion_claimed }
         : transitionGame(event, prior?.state) as ProjectGameState
-      if (a.kind === 'writing') {
-        const previous = this.previous.get(a.progress_event_id)
-        if (previous === undefined) reject()
+      if (a.kind === 'writing' || a.kind === 'completion') {
+        if (a.kind === 'writing' && !this.previous.has(a.progress_event_id)) reject()
         this.plans.set(h.event_id, { settings: { ...settings }, streak: state.streak, sequence })
       }
       return { event, state }
@@ -150,7 +155,7 @@ export class OnlineProgress {
 
   // Follow the referenced owner branch, even when a later writing event has
   // already arrived. A decision only carries the selected project's history.
-  private series(head: ProjectGameEvent, days: CalendarDay[] = []) {
+  private series(head: ProjectGameEvent, days: CalendarDay[] = [], forReward = false) {
     const history: ProjectGameEvent[] = []
     const ids = new Set<string>()
     let node: ProjectGameEvent | undefined = head
@@ -188,12 +193,19 @@ export class OnlineProgress {
       const plan = this.plans.get(header.event_id)
       const previous = this.previous.get(action.progress_event_id)
       if (!plan || previous === undefined) reject()
+      streak = through(streak, action.fact.writing_day)
+      // Desktop resets the planning baseline on a write with tracking off.
+      // Keep v22 calendar proofs on their historical rules.
+      if (forReward && !plan.settings.streak_enabled) {
+        anchor = undefined
+        writes.length = 0
+        continue
+      }
       const write = { settings: plan.settings, fact: action.fact, previous }
       writes.push(write)
       // The first balance and the current fact suffice. Avoid scanning every
       // preceding entry again for each day of a long project.
       if (!anchor || !samePlan(anchor.settings, plan.settings)) anchor = write
-      streak = through(streak, action.fact.writing_day)
       if (coveredByPlan([anchor, write], action.fact.writing_day)) {
         streak = localStreakView(streak, plan.settings, action.fact, previous)
       }
@@ -201,9 +213,57 @@ export class OnlineProgress {
     return { history, writes, displayStreak: through(streak) }
   }
 
-  applyAccount(event: AccountGameEvent, previous: OnlineGame | undefined, next: OnlineGame) {
+  private verifyStreakCredit(event: AccountGameEvent, previous: OnlineGame, next: OnlineGame, source: ProjectGameEvent,
+    calendar: Calendar | undefined, sequence: number) {
+    const { header, action } = event
+    const plan = this.plans.get(source.header.event_id)
+    if (!plan || (action.kind === 'global_streak' && plan.sequence >= sequence) || this.actions.get(source.header.event_id) !== source
+      || source.header.updated_at !== header.updated_at || source.header.rule !== 'native-game-v1') reject()
+    if (action.kind !== 'reward' && action.kind !== 'global_streak') reject()
+    if (action.kind === 'reward') {
+      if (source.action.kind === 'writing') {
+        this.writingCredits.set(next, { source: source.header.event_id, before: previous.state, offset: action.utc_offset_minutes! })
+      }
+      // A zero local award can mean tracking is disabled. Skip re-reading
+      // the owner chain on an ordinary write unless a global claim follows.
+      if (!action.streak_days) return
+    }
+    const priorSeries = () => {
+      const parent = this.actions.get(source.header.parents[0]!)
+      if (!parent) reject()
+      return this.series(parent, calendar?.get(canonical([source.header.project_id, source.header.stage_id])), true)
+    }
+    if (source.action.kind === 'completion') {
+      if (action.kind !== 'reward' || completionLength(plan.settings, priorSeries().displayStreak) !== action.streak_days) reject()
+      return
+    }
+    if (source.action.kind !== 'writing') reject()
+    const prior = this.previous.get(source.action.progress_event_id)
+    const credit = this.writingCredits.get(action.kind === 'reward' ? next : previous)
+    if (prior === undefined || !credit || credit.source !== source.header.event_id) reject()
+    const fact = source.action.fact
+    if (!credit.pricing) {
+      const { displayStreak, writes } = priorSeries()
+      credit.pricing = writingGrowth(writes, displayStreak, { settings: plan.settings, fact, previous: prior },
+        credit.before, header.updated_at, credit.offset)
+    }
+    const { length, growth } = credit.pricing
+    if (action.kind === 'reward') {
+      if (length !== action.streak_days) reject()
+    } else if (!growth || action.writing_day !== fact.writing_day || action.project_action_ids[0] !== credit.source
+      || canonical(growth.after) !== canonical(action.after) || canonical(growth.reward) !== canonical(action.reward)) reject()
+  }
+
+  applyAccount(event: AccountGameEvent, previous: OnlineGame | undefined, next: OnlineGame, sequence: number, source?: ProjectGameEvent) {
     const prior = previous && this.calendars.get(previous)
     const {action} = event
+    if (event.version === 23) {
+      if (!previous || !source) reject()
+      this.verifyStreakCredit(event, previous, next, source, prior, sequence)
+    } else if (action.kind === 'global_streak' && event.version === 1 && previous
+      && this.writingCredits.get(previous)?.source === action.project_action_ids[0]) {
+      reject()
+    }
     if (action.kind !== 'auto_freeze' && action.kind !== 'planned_day') {
       if (prior) this.calendars.set(next, prior)
       return
@@ -245,8 +305,12 @@ export class OnlineProgress {
       const selected = history.view()
       if (!selected) continue
       const { event } = selected.value
+      const days = calendar?.get(key)
+      const series = this.series(event, days)
+      const reset = series.writes.some(row => !row.settings.streak_enabled)
       project(event.header.project_id).games.push({
-        ...selected.value, ...this.series(event, calendar?.get(key)),
+        ...selected.value, ...series,
+        ...(reset ? { rewardSeries: this.series(event, days, true) } : {}),
         ...(selected.pending ? { resolutionPending: true as const } : {}),
       })
     }

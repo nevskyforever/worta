@@ -252,6 +252,10 @@ impl Plan {
                 continue;
             }
             let result = match self.effects.get(id).ok_or("game_parent_unknown")? {
+                // Prices and credited days depend on the exact selected history.
+                Effect::Reward(_) | Effect::Change(_) if node["version"] == 23 => {
+                    Err(CONFLICT.to_owned())
+                }
                 Effect::Reward(source) => {
                     let duplicate = source["action"]["kind"] == "completion"
                         && state["completion_claims"]
@@ -639,7 +643,6 @@ impl LocalChanges {
             steps = &steps[..end];
         }
         for (_, delta) in steps.iter().rev() {
-            // The evidence verifier admits only trades and writing rewards.
             // Discard the whole sale if its stock was already consumed.
             if delta.inventory.values().any(|n| *n < 0) {
                 let mut stock = delta.inventory.clone();
@@ -751,7 +754,13 @@ pub(super) fn notify_loss(
     let result = transition(&event, &BTreeMap::from([(parent.into(), base)]))?;
     let mut after = crate::game_projection::materialize_account(&before, &result)?;
     let at = text(&event["header"], "updated_at")?;
-    crate::game::append_loss_notifications(&before, &mut after, &id, at)?;
+    crate::game::append_loss_notifications(
+        &before,
+        &mut after,
+        &id,
+        at,
+        text(&event["action"], "writing_day")?,
+    )?;
     output["notifications"] = after["notifications"].take();
     output["gamer"]["last_health_recovery_at"] = json!({"__type__":"datetime","value":at});
     Ok(())

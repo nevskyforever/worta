@@ -8,13 +8,16 @@ import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
 import { storageCopy } from '@/content/cloudStorage'
 import { CryptoError } from '@/crypto'
-import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
+import { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import { BrowserCloudReadError } from '@/platform/web/cloudRead'
+import { createGameProfile } from '@/platform/web/onlineGame'
+import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
 
 const fixture = vi.hoisted(() => ({
   status: 'logged_out' as 'logged_out' | 'legal_required' | 'authenticated' | 'unlocked' | 'locked',
   username: null as string | null,
   requireLegal: false,
+  revision: '1',
   cloudResponse: { cloud_project_ids: ['server-project-1'], cloud_project_count: 1, max_cloud_projects: 8 },
   cloudFailure: false,
   createCloudProject: vi.fn(), login: vi.fn(), acceptLegal: vi.fn(), unlock: vi.fn(), lock: vi.fn(), logout: vi.fn(), dispose: vi.fn(),
@@ -25,7 +28,7 @@ vi.mock('@/platform/web/cloudAccountSession', () => ({
     get status() { return fixture.status }
     get username() { return fixture.username }
     get legalDocuments() { return fixture.status === 'legal_required' ? [{
-      document_id: 'wotra.beta_terms', document_type: 'beta_terms', revision: '1',
+      document_id: 'wotra.beta_terms', document_type: 'beta_terms', revision: fixture.revision,
       content_checksum: 'a'.repeat(64), language: 'ru', title: 'Закрытое тестирование worta',
       content: 'Возможны ошибки и потеря данных.', mandatory: true,
       requires_explicit_acceptance: true, accepted: false,
@@ -58,7 +61,9 @@ vi.mock('@/platform/web/cloudAccountSession', () => ({
 import BrowserCloudAccountCard from './BrowserCloudAccountCard.vue'
 
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
   fixture.status = 'logged_out'
+  fixture.revision = '1'
   fixture.username = null
   fixture.requireLegal = false
   fixture.cloudResponse = { cloud_project_ids: ['server-project-1'], cloud_project_count: 1, max_cloud_projects: 8 }
@@ -71,7 +76,7 @@ it('checks legal status at login and gates the encrypted account until explicit 
   fixture.requireLegal = true
   const pinia = createPinia()
   useLocaleStore(pinia).language = 'ru'
-  const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [pinia] } })
+  const wrapper = mount(BrowserCloudAccountCard, { global: { plugins: [pinia], stubs: { teleport: true } } })
   expect(wrapper.find('a[href*="/legal/"]').exists()).toBe(false)
   await wrapper.get('input[autocomplete="username"]').setValue('one')
   await wrapper.get('input[autocomplete="current-password"]').setValue('account-pass')
@@ -80,13 +85,55 @@ it('checks legal status at login and gates the encrypted account until explicit 
   expect(wrapper.get('[data-status]').attributes('data-status')).toBe('legal_required')
   expect(wrapper.text()).toContain('Закрытое тестирование worta')
   expect(wrapper.text()).toContain('потеря данных')
-  const accept = wrapper.findAll('button').find(button => button.text().includes('Принять действующие'))!
+  const accept = wrapper.get('dialog[open] button[type=submit]')
+  expect(accept.text()).toBe('Подтвердить выбор')
   expect(accept.attributes('disabled')).toBeDefined()
+  await wrapper.get('dialog form').trigger('submit')
+  expect(fixture.acceptLegal).not.toHaveBeenCalled()
   await wrapper.get('input[type="checkbox"]').setValue(true)
-  await accept.trigger('click')
+  expect(wrapper.get<HTMLButtonElement>('dialog button[type=submit]').element.disabled).toBe(false)
+  await wrapper.get('dialog form').trigger('submit')
   await flushPromises()
   expect(fixture.acceptLegal).toHaveBeenCalledOnce()
+  expect(wrapper.find('dialog').exists()).toBe(false)
   expect(wrapper.get('[data-status]').attributes('data-status')).toBe('authenticated')
+  wrapper.unmount()
+})
+
+it('re-opens the same account review and requires new checks after Web refreshes stale documents', async () => {
+  fixture.status = 'legal_required'
+  fixture.acceptLegal.mockImplementationOnce(() => {
+    fixture.revision = '2'
+    throw new ApiError(409, 'legal_document_version_changed', 'private detail')
+  })
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session: new BrowserCloudAccountSession() },
+    global: { plugins: [pinia], stubs: { teleport: true } },
+  })
+  await wrapper.get('dialog .nf-button--secondary').trigger('click')
+  expect(wrapper.find('dialog').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('потеря данных')
+  expect(fixture.acceptLegal).not.toHaveBeenCalled()
+  expect(fixture.logout).not.toHaveBeenCalled()
+  await wrapper.get('button[aria-haspopup=dialog]').trigger('click')
+  expect(wrapper.findAll('dialog[open]')).toHaveLength(1)
+  await wrapper.get('dialog input[type=checkbox]').setValue(true)
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.get('dialog [role=alert]').text()).not.toContain('private detail')
+  expect(wrapper.get('dialog .legal-document__meta').text()).toContain('2')
+  expect(wrapper.get<HTMLInputElement>('dialog input[type=checkbox]').element.checked).toBe(false)
+  await wrapper.get('dialog form').trigger('submit')
+  expect(fixture.acceptLegal).toHaveBeenCalledOnce()
+  await wrapper.get('dialog input[type=checkbox]').setValue(true)
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(fixture.acceptLegal).toHaveBeenLastCalledWith('ru', [{
+    document_id: 'wotra.beta_terms', language: 'ru', revision: '2', content_checksum: 'a'.repeat(64),
+  }])
+  expect(wrapper.find('dialog').exists()).toBe(false)
   wrapper.unmount()
 })
 
@@ -263,6 +310,9 @@ it('provides verified covers on direct game entry and drops an outdated cover wh
   })
   try {
     await flushPromises()
+    const header = wrapper.get('.game-workspace > .page-header')
+    expect(header.get('h1').attributes('id')).toBe(wrapper.attributes('aria-labelledby'))
+    expect(header.text()).toBe('Игровой режим')
     const game = wrapper.getComponent(reader)
     expect(game.text()).toBe('Проект — Глава')
     game.vm.$emit('updated', { ...read, metadata: { ...read.metadata, cover_reference: { blob_id: 'b' } } })
@@ -412,6 +462,55 @@ it('refreshes all tiles with one live read, never with a cached retry, and inspe
   } finally { view.unmount() }
 
 })
+it.each([false, true])('reads a fresh account and quotes effects at dialog opening, empty catalog = %s', async empty => {
+  const { header, action } = createGameProfile(crypto.randomUUID(), crypto.randomUUID())
+  if (action.kind !== 'genesis') throw new Error('missing genesis')
+  const game = { head: header, state: action.base }
+  const tile = { projectId: empty ? null : 'one', metadata: { name: 'Before', unit: 'symbols', status: 'активен', goal: 100 }, game }
+  const read = vi.fn().mockResolvedValue(tile)
+  const preferences = vi.fn().mockResolvedValue({ values: { start_day_time: '03:00:00', game_mode: true } })
+  const session = {
+    status: 'unlocked', cloudSyncMode: async () => 3, projectPauses: async () => [],
+    listCloudProjects: async () => ({
+      cloud_project_ids: empty ? [] : ['one'], cloud_project_count: empty ? 0 : 1, max_cloud_projects: 8,
+    }),
+    preferences, readCloudProject: empty ? vi.fn() : read, readEmptyCatalog: empty ? read : vi.fn(),
+  } as unknown as BrowserCloudAccountSession
+  const view = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'project' }, global: { plugins: [createPinia()] },
+  })
+  try {
+    await flushPromises()
+    const load = view.vm.loadStreak
+    expect(view.getComponent(WorkspaceSummaries).props('loadStreak')).toBe(load)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const opened = new Date(2026, 9, 5, 2, 59, 59)
+    vi.setSystemTime(opened)
+    const start = new Date(opened.getTime() - 3_599_000).toISOString()
+    const state = { ...game.state, item_effects: { potions: [['Часовое зелье доходности', start]], draws: [] } }
+    read.mockClear().mockResolvedValue({ ...tile, game: { ...game, state }, metadata: { ...tile.metadata, name: 'After' } })
+    const signal = new AbortController().signal
+    const first = load(signal)
+    vi.setSystemTime(new Date(2026, 9, 5, 3))
+    await expect(first).resolves.toMatchObject({ writing_day: '2026-10-04', forecast: { coins: 75, experience: 0,
+      effects: [{ name: 'Часовое зелье доходности', coins: 25, experience: 0 }] } })
+    if (empty) expect(read).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal))
+    else {
+      expect(read).toHaveBeenCalledExactlyOnceWith('one', expect.any(AbortSignal), 'recovery')
+      expect(view.vm.accountProjects?.[0]?.name).toBe('Before')
+    }
+    await expect(load(signal)).resolves.toMatchObject({ writing_day: '2026-10-05', forecast: { coins: 50 } })
+    preferences.mockResolvedValueOnce({ values: { game_mode: false } })
+    await expect(load(signal)).resolves.toMatchObject({ forecast: null })
+    read.mockRejectedValueOnce(new BrowserCloudReadError('invalid_encrypted_history'))
+    await expect(load(signal)).rejects.toBeInstanceOf(BrowserCloudReadError)
+    const cancelled = new AbortController()
+    const pending = load(cancelled.signal)
+    cancelled.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  } finally { vi.useRealTimers(); view.unmount() }
+})
+
 it('keeps one manual Web progress notice until the existing server read finishes, including an empty catalog', async () => {
   const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
   const pinia = createPinia()
@@ -423,6 +522,8 @@ it('keeps one manual Web progress notice until the existing server read finishes
     projectPauses: async () => [],
     readEmptyCatalog: vi.fn().mockResolvedValue(null),
   })
+  const journal = vi.fn()
+  Object.assign(session, { diagnostics: { record: journal } })
   const listing = vi.spyOn(session, 'listCloudProjects')
   const wrapper = mount(BrowserCloudAccountCard, {
     props: { session, workspacePage: true, section: 'project' }, global: { plugins: [pinia] },
@@ -457,6 +558,7 @@ it('keeps one manual Web progress notice until the existing server read finishes
     await button.trigger('click')
     await flushPromises()
     expect(notifications.notifications).toMatchObject([{ kind: 'warning', syncPhase: 'finished' }])
+    expect(journal.mock.calls.map(call => call[2])).toEqual(['failed', 'succeeded', 'failed'])
   } finally { wrapper.unmount() }
 })
 

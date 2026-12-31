@@ -25,22 +25,31 @@ describe('Game help on desktop and web', () => {
       if (code !== 'ru') expect(updated.textContent, key).not.toMatch(/[а-яё]/iu)
     }
 
+    expect(article(result, 'streaks').textContent).toContain('14')
+    for (const key of ['Рост стрика по дням', 'Бонус за старт сегодня', 'Бонус за продление сегодня',
+      'С учётом эффектов на момент открытия', 'Итого', 'Базовая награда', 'Вклад эффектов',
+      'Предварительный расчёт. Начисление зависит от синхронизации стрика.', 'Не удалось обновить статистику стрика.',
+      'Цель выполнена', 'Выполните дневную цель хотя бы в одном проекте или этапе с включённым стриком.']) {
+      expect(labels[key]).toBeTruthy()
+      if (code !== 'ru') expect(labels[key]).not.toMatch(/[а-яё]/iu)
+    }
     const shop = article(result, 'shop_inventory')
     const webShop = article(result, 'web_game_shop')
-    expect(shop.querySelector('p')?.textContent).toContain(labels['Магазин'])
+    const paragraphs = Array.from(shop.querySelectorAll('p'), p => p.textContent ?? '')
+    expect(paragraphs[0]).toContain(labels['Все'])
+    expect(paragraphs[1]).toContain(labels['Магазин'])
     expect(article(result, 'cabinet').querySelector('h2')?.textContent).toContain(labels['Кабинет'])
     expect(shop.textContent).toContain(labels['Разыграть'])
     expect(shop.textContent).toMatch(/75\s*%/)
     expect(shop.textContent).toContain('Shift')
     expect(shop.textContent?.toLowerCase()).toContain(code === 'ru' ? 'кубка' : labels['Кубок']!.toLowerCase())
     expect(shop.querySelectorAll('li')).toHaveLength(6)
-    const paragraphs = Array.from(shop.querySelectorAll('p'), p => p.textContent ?? '')
-    const perfume = paragraphs[2]
+    const perfume = paragraphs[3]
     expect(perfume).toMatch(new RegExp(`\\b${writingPerfumes.size}\\b`))
     expect(perfume?.replaceAll(',', '.').match(/\+\d+\.\d+/g)).toEqual(['+0.20', '+0.50', '+1.00', '+1.70'])
     const webParagraphs = Array.from(webShop.querySelectorAll('p'), p => p.textContent ?? '')
-    expect(webParagraphs.slice(0, 3)).toEqual(paragraphs.slice(0, 3))
-    expect(webParagraphs.slice(3)).toEqual([
+    expect(webParagraphs.slice(0, 4)).toEqual(paragraphs.slice(0, 4))
+    expect(webParagraphs.slice(4)).toEqual([
       expect.stringMatching(/25\s*%.*100\s*%/),
       expect.stringContaining('Desktop'),
     ])

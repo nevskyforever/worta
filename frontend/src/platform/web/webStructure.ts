@@ -15,18 +15,37 @@ export interface WebStructure {
 function invalid(): never { throw new Error('invalid_web_structure') }
 
 export async function appendWebStage(amk: AccountMasterKey, view: WebStructure, metadata: MetadataHeader,
-  wire: V3Descriptor, object: ObjectCryptoEnvelope) {
+  wire: V3Descriptor, object: ObjectCryptoEnvelope, siblings?: Set<string>) {
   if (wire.entity_type !== 'stage' && wire.entity_type !== 'stage_order') invalid()
   const event = await openStructuralEvent(amk, { account_id: metadata.account_id, project_id: metadata.project_id,
     entity_id: wire.entity_id, entity_type: wire.entity_type, event_id: wire.event_id }, object)
   const h = event.header, index = view.stages.findIndex(stage => stage.header.entity_id === h.entity_id)
   const prior = h.entity_type === 'stage_order' ? view.order : view.stages[index]
-  if (event.version !== 1 || h.device_id !== wire.device_id || h.bootstrap_id !== metadata.bootstrap_id
+  if (h.device_id !== wire.device_id || h.bootstrap_id !== metadata.bootstrap_id
     || h.metadata_event_id !== metadata.event_id || h.revision !== wire.revision || wire.operation !== 'upsert'
     || wire.deleted_at !== null || h.updated_at !== canonicalizeSyncTimestamp(wire.updated_at)
-    || h.operation !== (prior ? 'update' : 'create') || h.revision !== (prior?.header.revision ?? 0) + 1
+    || h.operation !== (prior ? 'update' : 'create')) invalid()
+  // Desktop publishes concurrent settings or reorder edits before the
+  // authenticated resolution. Keep just the sibling ids until that exact
+  // decision arrives. No sibling can become a visible winner on its own.
+  const sameOwner = prior && siblings && siblings.has(prior.header.event_id)
+  if (sameOwner && event.version === 1 && h.revision === prior.header.revision) {
+    if (siblings.size >= 64 || siblings.has(h.event_id) || h.generation !== prior.header.generation
+      || h.metadata_event_id !== prior.header.metadata_event_id
+      || canonical(h.parent_event_ids) !== canonical(prior.header.parent_event_ids)
+      || canonical(event.stage_heads) !== canonical(prior.stage_heads)) invalid()
+    siblings.add(h.event_id)
+    return
+  }
+  const joined = siblings && siblings.size > 1
+  if (joined && (!sameOwner || canonical(event.stage_heads) !== canonical(prior.stage_heads))) invalid()
+  if (event.version !== (joined ? 2 : 1)
+    || h.revision !== (prior?.header.revision ?? 0) + 1
     || h.generation !== (prior?.header.generation ?? 0) + 1
-    || canonical(h.parent_event_ids) !== canonical(prior ? [prior.header.event_id] : [])) invalid()
+    || canonical(h.parent_event_ids) !== canonical(joined ? [...siblings].sort() : prior ? [prior.header.event_id] : [])) invalid()
+  siblings?.clear()
+  if (event.version === 1 && prior && (h.entity_type === 'stage' || prior.stage_ids?.length === event.stage_ids?.length))
+    siblings?.add(h.event_id)
   if (h.entity_type === 'stage') {
     if (!event.stage || (view.order && view.order.stage_ids?.length !== view.stages.length)) invalid()
     if (prior) view.stages[index] = event

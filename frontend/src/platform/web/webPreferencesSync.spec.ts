@@ -63,11 +63,15 @@ it.each([
 
 it('stops at three rejected writes and never retries across a session change', async () => {
   const { session, signal, put, get, seal, controller } = await setup()
+  const log = vi.spyOn(session.diagnostics, 'record')
   get.mockResolvedValueOnce(await seal({ revision: 2, values: { ...prior.values, language: 'es' } }))
     .mockResolvedValueOnce(await seal({ revision: 3, values: { ...prior.values, language: 'fr' } }))
   await expect(session.savePreferences(prior, patch, signal)).rejects.toMatchObject({ code: 'preferences_changed' })
   expect(put).toHaveBeenCalledTimes(3)
   expect(get).toHaveBeenCalledTimes(2)
+  expect(log).toHaveBeenCalledTimes(1)
+  expect(log.mock.calls[0]).toMatchObject(['settings', 'conflict_resolution', 'failed', undefined,
+    { conflicts: 1, error_code: 'sync_unresolved_conflict' }, 'error'])
   put.mockImplementationOnce(async () => { controller.abort(); throw conflict() })
   await expect(session.savePreferences(prior, patch, signal)).rejects.toMatchObject({ name: 'AbortError' })
   expect(put).toHaveBeenCalledTimes(4)

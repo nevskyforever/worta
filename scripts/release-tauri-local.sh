@@ -245,6 +245,14 @@ python3 "$ROOT_DIR/scripts/create-worta-releases-manifest.py" \
 # Prepare all four files first. Both updater generations link to this archive.
 export SSH_UPLOAD_DIR="/home/n/nevskyfore/worta/public_html/app"
 "$ROOT_DIR/scripts/upload-release.sh" "$ARTIFACT_PATH" "nfprogress-mac-${ARCH}-${VERSION}.zip"
+
+# Both stable architectures share the same diagnostics version. The second
+# publication verifies it again before any updater points at the new archive.
+if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  python3 "$ROOT_DIR/scripts/maintenance/register_diagnostics_release.py" \
+    --revision "$SOURCE_REVISION" --version "$VERSION"
+fi
+
 "$ROOT_DIR/scripts/upload-release.sh" "$WORTA_MANIFEST_PATH" "update_manifest.json"
 
 export SSH_UPLOAD_DIR="/home/n/nevskyfore/nfproject/public_html/app"

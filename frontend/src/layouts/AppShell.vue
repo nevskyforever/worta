@@ -33,6 +33,7 @@ import { settingsApi } from '@/api/settings'
 import DeveloperModeDialog from '@/components/developer/DeveloperModeDialog.vue'
 import AppearanceControls from './AppearanceControls.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
+import GlobalStreakDialog from '@/components/projects/GlobalStreakDialog.vue'
 import { projectsApi } from '@/api/projects'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
 import {
@@ -44,7 +45,7 @@ import {
   useThemeStore,
   type ThemePreference,
 } from '@/stores/theme'
-import type { GlobalStreakSummary, SupportedLanguage } from '@/types/api'
+import type { GlobalStreakLoader, GlobalStreakSummary, SupportedLanguage } from '@/types/api'
 import type { GameState } from '@/types/game'
 
 const GlobalSearch = defineAsyncComponent(() => import('@/search/GlobalSearch.vue'))
@@ -59,6 +60,7 @@ const props = defineProps<{
   projectResource?: boolean
   projectOpen?: boolean
   cloudStreak?: GlobalStreakSummary | null
+  loadCloudStreak?: GlobalStreakLoader
 }>()
 const emit = defineEmits<{ cloudNavigate: [home: string]; newProject: [] }>()
 const { online } = useNetworkStatus()
@@ -104,6 +106,7 @@ let writingDayRefreshInFlight = false
 const WRITING_DAY_CHECK_INTERVAL_MS = 5 * 60 * 1000
 const NOTES_WORKSPACE_ROUTES = new Set([
   'project-notes',
+  'project-map',
   'global-project-notes',
   'global-project-map',
 ])
@@ -155,9 +158,15 @@ const sidebarToggleLabel = computed(() => (
   sidebarCollapsed.value ? t('Развернуть меню') : t('Свернуть меню')
 ))
 const activeCloudPath = computed(() => props.projectResource ? '/cloud' : route.fullPath)
-const sidebarStreak = computed(() => props.cloudWorkspace
-  ? (route.query.section || props.projectOpen ? props.cloudStreak : null)
-  : (route.name === 'projects' ? null : globalStreak.value))
+const sidebarStreak = computed(() => {
+  if (props.locked) return null
+  const streak = props.cloudWorkspace
+    ? (route.query.section || props.projectOpen ? props.cloudStreak : null)
+    : (route.name === 'projects' ? null : globalStreak.value)
+  return streak?.enabled && streak.status !== 'Off' ? streak : null
+})
+const showStreak = ref(false)
+watch(sidebarStreak, value => { if (!value) showStreak.value = false })
 
 async function toggleSidebar(): Promise<void> {
   const shell = appShell.value
@@ -516,16 +525,18 @@ watchEffect(() => {
         <span class="search-hint">⇧ {{ searchModifier }} F</span>
       </button>
 
-      <StreakBadge
-        v-if="sidebarStreak?.enabled"
-        class="sidebar-global-streak"
-        :length="sidebarStreak.length"
-        :max-length="sidebarStreak.max_length"
-        :status="sidebarStreak.status"
-        scope="global"
-        :compact="sidebarCollapsed"
-        show-max
-      />
+      <button v-if="sidebarStreak" type="button" class="sidebar-streak-button"
+        aria-haspopup="dialog" @click="showStreak = true">
+        <StreakBadge
+          class="sidebar-global-streak"
+          :length="sidebarStreak.length"
+          :max-length="sidebarStreak.max_length"
+          :status="sidebarStreak.status"
+          scope="global"
+          :compact="sidebarCollapsed"
+          show-max
+        />
+      </button>
 
       <nav id="primary-navigation" class="primary-navigation" :aria-label="t('Разделы приложения')">
         <RouterLink
@@ -625,6 +636,8 @@ watchEffect(() => {
     <QuickNoteCapture v-if="quickNotes && quickNoteOpen" :repository="quickNotes" @close="quickNoteOpen = false" />
     <GlobalSearch v-if="canSearch && searchOpen" :load="loadSearch" :open-result="openResult"
       :loading="searchLoading" :offline="cloudWorkspace && !online" @close="searchOpen = false" />
+    <GlobalStreakDialog v-if="sidebarStreak && showStreak" :streak="sidebarStreak"
+      :load-streak="cloudWorkspace ? loadCloudStreak : projectsApi.globalStreak" @close="showStreak = false" />
     <DeveloperModeDialog
       v-if="!cloudWorkspace"
       :open="developerDialogOpen"
@@ -684,9 +697,20 @@ watchEffect(() => {
     max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   }
 }
+.sidebar-streak-button {
+  display: block;
+  margin-top: var(--nf-space-4);
+  padding: 0;
+  border: none;
+  border-radius: var(--nf-radius-md);
+  background: transparent;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+.sidebar-streak-button:hover :deep(.sidebar-global-streak) { border-color: var(--nf-color-accent); }
 :deep(.sidebar-global-streak) {
   width: 100%;
-  margin-top: var(--nf-space-4);
   border-radius: var(--nf-radius-md);
 }
 

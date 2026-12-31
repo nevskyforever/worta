@@ -1512,23 +1512,31 @@ pub(crate) fn adopt_authenticated_metadata(
 /// authenticated action order for competing edits to one setting, but copy
 /// changes the winning branch did not touch. Never reinterpret an amount
 /// after a simultaneous unit change or separate a status from its date.
-pub(crate) fn merge_settings(base: &Value, latest: &Value, other: &Value) -> Option<Value> {
-    if latest.get("created_at") != base.get("created_at")
-        || other.get("created_at") != base.get("created_at")
+pub(crate) fn merge_settings(base: &Value, newest_first: &[&Value]) -> Option<Value> {
+    let &latest = newest_first.first()?;
+    if newest_first
+        .iter()
+        .any(|v| v.get("created_at") != base.get("created_at"))
     {
         return None;
     }
     let mut result = latest.clone();
     let mut merge = |keys: &[&str]| {
-        if keys.iter().all(|key| latest.get(*key) == base.get(*key)) {
+        if let Some(changed) = newest_first
+            .iter()
+            .find(|branch| keys.iter().any(|key| branch.get(*key) != base.get(*key)))
+        {
             for key in keys {
-                if let Some(value) = other.get(*key) {
+                if let Some(value) = changed.get(*key) {
                     result[*key] = value.clone();
                 }
             }
         }
     };
-    if latest["unit"] != base["unit"] || other["unit"] != base["unit"] {
+    if newest_first
+        .iter()
+        .any(|branch| branch["unit"] != base["unit"])
+    {
         merge(&["unit", "goal", "infinite", "personal_goal"]);
     } else {
         merge(&["goal", "infinite"]);
@@ -1664,24 +1672,22 @@ pub(crate) fn reconcile_branches(
                 .as_str()
                 .ok_or(MetadataError::Invalid)?
                 .to_owned();
-            latest = latest.max(Some((time, sequence, &branch.event_id)));
+            let rank = (time, sequence, &branch.event_id);
+            latest = latest.max(Some(rank.clone()));
             tips.push(branch.event_id.clone());
-            if view.branches.len() == 2 && h["operation"] == "update" {
-                siblings.push(proof);
+            if h["operation"] == "update" {
+                siblings.push((rank, proof));
             }
         }
         let (time, _, selected) = latest.ok_or(MetadataError::Conflict)?;
         let mut proposal = None;
-        if let [a, b] = siblings.as_slice() {
-            let (winner, other) = if a["header"]["event_id"] == *selected {
-                (a, b)
-            } else {
-                (b, a)
-            };
-            let h = &winner["header"];
-            if h["parent_event_ids"] == other["header"]["parent_event_ids"]
-                && h["bootstrap_id"] == other["header"]["bootstrap_id"]
-            {
+        if siblings.len() == tips.len() && siblings.len() >= 2 {
+            siblings.sort_by(|a, b| b.0.cmp(&a.0));
+            let h = &siblings[0].1["header"];
+            if siblings.iter().all(|(_, v)| {
+                h["parent_event_ids"] == v["header"]["parent_event_ids"]
+                    && h["bootstrap_id"] == v["header"]["bootstrap_id"]
+            }) {
                 let id = h["parent_event_ids"][0]
                     .as_str()
                     .ok_or(MetadataError::Invalid)?;
@@ -1689,8 +1695,11 @@ pub(crate) fn reconcile_branches(
                 if base["header"]["bootstrap_id"] == h["bootstrap_id"]
                     && !base["metadata"].is_null()
                 {
-                    proposal =
-                        merge_settings(&base["metadata"], &winner["metadata"], &other["metadata"]);
+                    let ranked = siblings
+                        .iter()
+                        .map(|(_, v)| &v["metadata"])
+                        .collect::<Vec<_>>();
+                    proposal = merge_settings(&base["metadata"], &ranked);
                 }
             }
         }
@@ -3033,6 +3042,67 @@ mod tests {
     }
 
     #[test]
+    fn automatic_metadata_keeps_compatible_fields_from_three_verified_siblings() {
+        let (mut db, path) = database();
+        let scope = MetadataScope {
+            account_id: ACCOUNT.into(),
+            canonical_user_id: USER.into(),
+            device_id: DEVICE.into(),
+        };
+        let peer = "123e4567-e89b-42d3-a456-426614174004";
+        let parent = new_event_id().unwrap();
+        let original = event(&parent, peer, "Original");
+        inbound_causal(&db, &parent, peer, 1, 1);
+        preserve_authenticated_event(&mut db, ACCOUNT, "project", &original, NOW).unwrap();
+        for (seq, field, value) in [
+            (2, "name", json!("Edited")),
+            (3, "deadline", json!("2027-01-03")),
+            (4, "personal_goal", json!(400)),
+        ] {
+            let id = new_event_id().unwrap();
+            let mut change: Value = serde_json::from_slice(&causal_event(
+                &id,
+                peer,
+                "Original",
+                "update",
+                std::slice::from_ref(&parent),
+                2,
+                2,
+            ))
+            .unwrap();
+            change["metadata"][field] = value;
+            inbound_causal(&db, &id, peer, seq, 2);
+            preserve_authenticated_event(
+                &mut db,
+                ACCOUNT,
+                "project",
+                &serde_json::to_vec(&change).unwrap(),
+                NOW,
+            )
+            .unwrap();
+            if seq == 4 {
+                let tx = db.transaction().unwrap();
+                write_visible_metadata(&tx, "project", &change["metadata"], NOW).unwrap();
+                tx.commit().unwrap();
+            }
+        }
+        assert_eq!(reconcile_branches(&mut db, &scope).unwrap()["queued"], 1);
+        let resolution = unsealed_genesis(&db, ACCOUNT, DEVICE).unwrap().remove(0);
+        assert_eq!(resolution["metadata"]["name"], "Edited");
+        assert_eq!(resolution["metadata"]["deadline"], "2027-01-03");
+        assert_eq!(resolution["metadata"]["personal_goal"], 400);
+        assert_eq!(
+            resolution["header"]["parent_event_ids"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn merge_settings_respects_units_completion_and_streak_pairs() {
         let base: Value = serde_json::from_slice(&event(DEVICE, DEVICE, "Old")).unwrap();
         let base = &base["metadata"];
@@ -3045,11 +3115,11 @@ mod tests {
         other["personal_goal"] = json!(200);
         other["auto_freeze"] = json!(false);
         other["completed_at"] = json!(NOW);
-        let merged = merge_settings(base, &latest, &other).unwrap();
+        let merged = merge_settings(base, &[&latest, &other]).unwrap();
         latest["name"] = json!("New");
         assert_eq!(merged, latest);
         other["created_at"] = json!(NOW);
-        assert!(merge_settings(base, &latest, &other).is_none());
+        assert!(merge_settings(base, &[&latest, &other]).is_none());
     }
 
     #[test]

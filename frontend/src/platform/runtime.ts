@@ -1,6 +1,5 @@
 import { diagnostics } from '@/diagnostics/service'
-import { initializeErrorReports, reportFailure } from '@/diagnostics/reports'
-import { safeError } from '@/diagnostics/events'
+import { initializeErrorReports } from '@/diagnostics/reports'
 import { announceDataChange } from '@/services/dataChanges'
 import { Capacitor } from '@capacitor/core'
 
@@ -85,24 +84,36 @@ async function initializeTauriRuntime(): Promise<void> {
     }
   }
   initializeErrorReports('tauri')
-  if (window.__NFPROGRESS_RUNTIME__?.startupError) reportFailure('desktop_start', 'migrations', 'runtime_start', null)
-  diagnostics.record('migrations', 'runtime_start', window.__NFPROGRESS_RUNTIME__?.startupError ? 'failed' : 'succeeded', undefined, {}, window.__NFPROGRESS_RUNTIME__?.startupError ? 'error' : 'info')
+  if (window.__NFPROGRESS_RUNTIME__?.startupError) {
+    diagnostics.failure('migrations', 'runtime_start', null, undefined, {}, 'desktop_start')
+  } else diagnostics.record('migrations', 'runtime_start', 'succeeded')
   const { isWorkspaceWindow } = await import('./workspaceWindows')
   if (isWorkspaceWindow()) return
   // Share the post-commit path with manual refresh, including game rewards.
   const { integrationsApi } = await import('@/api/integrations')
+  let running = false
+  let interrupted: string | undefined
   window.setInterval(() => {
+    if (running) return
+    running = true
+    if (interrupted) diagnostics.record('documents', 'documents_sync', 'retrying', interrupted)
     void integrationsApi.runAllSync().then(result => {
       if (result.changed) announceDataChange('projects')
       if (result.failed || result.changed) {
-        diagnostics.record('documents', 'documents_sync', 'sync_result', undefined, {
+        diagnostics.record('documents', 'documents_sync', 'sync_result', interrupted, {
           count: result.checked, applied: result.changed, pending: result.failed,
         }, result.failed ? 'warning' : 'info')
       }
+      if (result.failed && !interrupted) {
+        interrupted = diagnostics.failure('documents', 'documents_sync', 'sync_failed', undefined,
+          { pending: result.failed }, 'desktop_sync_background')
+      } else if (interrupted && !result.failed) {
+        diagnostics.record('documents', 'documents_sync', 'recovered', interrupted)
+        interrupted = undefined
+      }
     }).catch(error => {
-      reportFailure('desktop_sync_background', 'documents', 'documents_sync', error)
-      diagnostics.record('documents', 'documents_sync', 'failed', undefined, safeError(error), 'error')
-    })
+      interrupted = diagnostics.failure('documents', 'documents_sync', error, interrupted, {}, 'desktop_sync_background')
+    }).finally(() => { running = false })
   }, 60_000)
 }
 

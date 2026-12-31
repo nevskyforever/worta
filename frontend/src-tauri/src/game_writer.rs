@@ -107,6 +107,8 @@ fn capture_growth(
     db: &Connection,
     scope: &metadata::MetadataScope,
     source: &Value,
+    credit: &Value,
+    level: u64,
     before: &Value,
     original_payload: &str,
     now: &str,
@@ -119,13 +121,11 @@ fn capture_growth(
     if base != game_projection::account_base(before)? {
         return Err("game_legacy_local_conflict".into());
     }
-    let Some((after, reward)) = game_sync::growth_effect(db, &scope.account_id, source, &base)?
+    let Some((after, reward)) =
+        game_sync::growth_effect(db, &scope.account_id, source, &base, Some((credit, level)))?
     else {
         return Ok(None);
     };
-    if !game_sync::FreezeHistory::writing_covered(db, &scope.account_id, source)? {
-        return Ok(None);
-    }
     let day = source["action"]["fact"]["writing_day"].clone();
     let refs = json!([source["header"]["event_id"]]);
     let id = game_sync::stable_action_id(
@@ -133,10 +133,27 @@ fn capture_growth(
         "global_streak",
         &json!([day, refs]),
     );
-    let e = json!({"version":1,"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,"action":{"kind":"global_streak","writing_day":day,"project_action_ids":refs,"before":base["global_streak"],"after":after,"reward":reward}});
+    let e = json!({"version":23,"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,"action":{"kind":"global_streak","writing_day":day,"project_action_ids":refs,"before":base["global_streak"],"after":after,"reward":reward}});
     game_sync::preserve(db, &scope.account_id, &e, "unsealed")?;
     let next = game_sync::rebuild_chain(db, &scope.account_id, "account", &id)?;
-    let out = game_projection::materialize_account(before, &next)?;
+    let mut out = game_projection::materialize_account(before, &next)?;
+    let bonus = crate::game::ProgressReward {
+        kind: if after["history"].as_array().is_some_and(|v| v.len() == 1) {
+            "global_streak_started"
+        } else {
+            "global_streak_continued"
+        },
+        coins: reward["coins"]
+            .as_str()
+            .and_then(|v| v.parse().ok())
+            .ok_or("invalid_game_payload")?,
+        experience: reward["experience"]
+            .as_str()
+            .and_then(|v| v.parse().ok())
+            .ok_or("invalid_game_payload")?,
+    };
+    crate::game::append_progress_notifications(&mut out, &id, &[bonus], now)
+        .map_err(|e| e.to_string())?;
     db.execute(
         "DELETE FROM cloud_game_tips WHERE account_id=?1 AND owner_key='account'",
         [&scope.account_id],
@@ -287,7 +304,7 @@ pub(crate) fn capture_streak_change(
     let mut out = game_projection::materialize_account(before, &next)?;
     if matches!(change, CalendarChange::Loss) {
         out["gamer"]["last_health_recovery_at"] = json!({"__type__":"datetime","value":now});
-        crate::game::append_loss_notifications(before, &mut out, &id, now)?;
+        crate::game::append_loss_notifications(before, &mut out, &id, now, day)?;
     }
     game_sync::preserve(db, &scope.account_id, &event, "unsealed")?;
     if game_sync::rebuild_chain(db, &scope.account_id, "account", &id)? != next {
@@ -739,14 +756,26 @@ pub fn capture_domain(
             .to_string();
         let rid = game_sync::stable_action_id(&scope.canonical_user_id, "reward", &json!(id));
         let r = json!({"version":1,"header":game_migration::header(db,&scope,None,None,&rid,&account_parents,"native-game-v1",now)?,"action":{"kind":"reward","project_action_id":id,"project_id":p,"reward_id":format!("reward:{id}"),"reward":g["action"]["reward"]}});
+        // Validate the domain consumer's original v1 mutation independently
+        // before replacing it with the fully priced account projection.
+        let expected = game_sync::transition_with_source(
+            &r,
+            &std::collections::BTreeMap::from([(account_parents[0].clone(), account_base.clone())]),
+            Some(&g),
+        )?;
+        let after_base =
+            game_projection::account_base(after).map_err(|_| "game_unsupported_local_mutation")?;
+        if after_base != expected {
+            return Err("game_unsupported_local_mutation".into());
+        }
+        let mut r = r;
+        let extras = game_sync::price_credit(db, a, &account_base, &g, &mut r)?;
         game_sync::queue_reward_pair(db, a, source_key, &g, &r)?;
         let project_snapshot = game_sync::rebuild_chain(db, a, &key, &id)?;
         let account_snapshot = game_sync::rebuild_chain(db, a, "account", &rid)?;
-        let after_base =
-            game_projection::account_base(after).map_err(|_| "game_unsupported_local_mutation")?;
-        if after_base != account_snapshot {
-            return Err("game_unsupported_local_mutation".into());
-        }
+        let mut next = game_projection::materialize_account(after, &account_snapshot)?;
+        crate::game::append_progress_notifications(&mut next, &rid, &extras, now)
+            .map_err(|e| e.to_string())?;
         game_migration::queue_project(db, a, &g)?;
         for (owner, id, value) in [
             (&key, &id, &project_snapshot),
@@ -769,12 +798,17 @@ pub fn capture_domain(
             };
             db.execute("INSERT INTO cloud_game_projection VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,owner_key) DO UPDATE SET head_event_id=excluded.head_event_id,snapshot_json=excluded.snapshot_json,generation=excluded.generation",params![a,owner,id,canonical(value),revision]).map_err(sql)?;
         }
-        db.execute("INSERT INTO cloud_game_write_intents(account_id,event_id,payload_json,prior_payload_json) VALUES(?1,?2,?3,?4)",params![a,rid,after.to_string(),before_raw]).map_err(sql)?;
-        if kind == "ProgressAdded" {
-            if let Some(grown) = capture_growth(db, &scope, &g, after, before_raw, now)? {
-                *after = grown;
+        db.execute("INSERT INTO cloud_game_write_intents(account_id,event_id,payload_json,prior_payload_json) VALUES(?1,?2,?3,?4)",params![a,rid,next.to_string(),before_raw]).map_err(sql)?;
+        if kind == "ProgressAdded" && r["version"] == 23 {
+            let level = account_base["level"]
+                .as_u64()
+                .ok_or("invalid_game_payload")?;
+            if let Some(grown) = capture_growth(db, &scope, &g, &r, level, &next, before_raw, now)?
+            {
+                next = grown;
             }
         }
+        *after = next;
         Ok(())
     })();
     if result.is_err() {
@@ -1269,25 +1303,61 @@ mod tests {
 
     #[test]
     fn production_daily_goal_grows_global_streak_and_peer_applies_once() {
-        verify_goal_peer(false);
+        verify_goal_peer(false, false);
     }
 
     #[test]
     fn synced_calendar_peer_replays_credits_and_one_shared_freeze() {
-        verify_goal_peer(true);
+        verify_goal_peer(true, false);
     }
 
-    fn verify_goal_peer(calendar: bool) {
-        let initial = calendar.then(|| {
+    #[test]
+    fn synced_streak_uses_forecast_before_level_up_and_rejects_repricing() {
+        verify_goal_peer(false, true);
+    }
+
+    fn verify_goal_peer(calendar: bool, extension: bool) {
+        let mut initial = calendar.then(|| {
             let mut state=json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
             state["gamer"]["items"]=json!({"Предметы":{"Заморозка":2}});
             state
         });
-        let (mut db, path, scope, _) = seed_with_source(false, initial, 100.0);
-        if calendar {
-            db.execute_batch("INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true')").unwrap();
+        if extension {
+            let clock = Connection::open_in_memory().unwrap();
+            let today = crate::streaks::logical_writing_day(&clock).unwrap();
+            let previous =
+                crate::streaks::date_from_days(crate::streaks::date_days(&today).unwrap() - 1);
+            let start: String = clock
+                .query_row(
+                    "SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now','-30 minutes')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let mut state = json!({"gamer":game_projection::defaults(),
+                "global_streak":{"global_streaks":[previous],"max_global_streak":1},
+                "project_game_state":{"project:P1":{"streaks":[previous],"max_streak":1}}});
+            state["gamer"]["exp"] = json!(7500);
+            state["gamer"]["buffs"] = json!([
+                crate::game::timed_buff("Часовое зелье доходности", &start).unwrap(),
+                crate::game::timed_buff("Часовое зелье познания", &start).unwrap()
+            ]);
+            initial = Some(state);
         }
+        let (mut db, path, scope, _) = seed_with_source(false, initial, 100.0);
+        db.execute_batch("INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true')").unwrap();
         let event_id = activate_progress(&mut db, &path, &scope);
+        if extension {
+            let view = crate::with_test_sqlite_root(
+                path.parent().unwrap(),
+                crate::game::GameApplicationService::state,
+            )
+            .unwrap();
+            let forecast = &view["global_streak"]["forecast"];
+            assert_eq!(forecast["length"], 2);
+            assert_eq!(forecast["coins"], 30.);
+            assert_eq!(forecast["experience"], 4000.);
+        }
         let peer_path = path.parent().unwrap().join("growth-peer.sqlite");
         db.execute("VACUUM INTO ?1", [peer_path.to_str().unwrap()])
             .unwrap();
@@ -1333,15 +1403,25 @@ mod tests {
             .unwrap();
         let state =
             game_projection::account_base(&serde_json::from_str::<Value>(&raw).unwrap()).unwrap();
-        let length = if calendar { 4 } else { 1 };
+        let length = if calendar {
+            4
+        } else if extension {
+            2
+        } else {
+            1
+        };
         assert_eq!(
             state["global_streak"]["history"].as_array().unwrap().len(),
             length
         );
         if calendar {
             assert_eq!(state["global_streak"]["history"][3]["frozen"], true);
+        } else if extension {
+            assert_eq!(state["level"], 2);
+            assert_eq!(state["experience"], "4400.000000");
+            assert_eq!(state["coins"], "320.000000");
         } else {
-            assert_eq!(state["coins"], "60.000000");
+            assert_eq!(state["coins"], "110.000000");
             assert_eq!(state["experience"], "500.000000");
             println!("WORTA_GROWTH_PARITY:{}", canonical(&state));
         }
@@ -1394,6 +1474,37 @@ mod tests {
             let project = frame[9] == 12;
             let e = game_codec::unframe(frame, project).unwrap();
             let h = &e["header"];
+            if extension && !project {
+                assert_eq!(e["version"], 23);
+                let mut forged = e.clone();
+                if e["action"]["kind"] == "reward" {
+                    assert_eq!(e["action"]["streak_days"], 2);
+                    assert_eq!(
+                        e["action"]["reward"],
+                        json!({"coins":"40.000000","experience":"900.000000"})
+                    );
+                    forged["action"]["streak_days"] = json!(3);
+                    forged["action"]["reward"] =
+                        json!({"coins":"55.000000","experience":"1100.000000"});
+                } else {
+                    assert_eq!(
+                        e["action"]["reward"],
+                        json!({"coins":"30.000000","experience":"4000.000000"})
+                    );
+                    forged["action"]["reward"]["coins"] = json!("34.500000");
+                }
+                let check = |row: &Value| {
+                    game_sync::dependencies(&peer, "local", &scope.canonical_user_id, row)
+                };
+                check(&e).unwrap();
+                assert_eq!(check(&forged).unwrap_err(), "game_invalid_rule");
+                let mut moved = e.clone();
+                moved["header"]["updated_at"] = json!("2025-01-03T00:00:00.000000Z");
+                assert_eq!(check(&moved).unwrap_err(), "game_invalid_rule");
+                let mut altered = e.clone();
+                altered["action"]["reward"]["experience"] = json!("1.000000");
+                assert_eq!(check(&altered).unwrap_err(), "game_invalid_rule");
+            }
             let seq = index as i64 + 6;
             if project {
                 peer.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES('local',?1,?2,?3,'P1',?4,'project_game','event',?5,?6,'received',?6)",params![h["event_id"].as_str(),seq,scope.device_id,h["entity_id"].as_str(),h["revision"].as_i64(),h["updated_at"].as_str()]).unwrap();
@@ -1941,10 +2052,18 @@ mod tests {
             let tx = db.transaction().unwrap();
             assert!(crate::game::refresh_global_loss(
                 &tx,
-                "2026-10-05",
-                "2026-10-05T00:00:00.000000Z"
+                "2026-10-08",
+                "2026-10-09T01:00:00.000000Z"
             )
             .unwrap());
+            let local = crate::daily_goals::game_state(&tx).unwrap();
+            assert_eq!(
+                local["notifications"]["last_streak_loss"]["writing_day"],
+                "2026-10-08"
+            );
+            let account = game_projection::account_base(&local).unwrap();
+            assert_eq!(account["global_streak"]["lost_day"], "2026-10-05");
+            assert!(account.get("notifications").is_none());
         }
         assert_eq!(
             db.query_row("SELECT payload_json FROM game_state", [], |r| r
@@ -2361,6 +2480,174 @@ mod tests {
     }
 
     #[test]
+    fn game_auto_local_withdrawal_requires_exact_legacy_settlement_and_echo() {
+        for scenario in ["withdraw", "inflated", "wrong_notice", "paid_on_peer"] {
+            let mut savings = json!({"credit":[],"deposits":[],"score":850,
+                "open":["2000-01-01",1000,7,1000,123,20,"2000-01-05",[["2000-01-05",20]]]});
+            let mut initial = json!({"gamer":game_projection::defaults()});
+            initial["gamer"]["coins"] = json!(100);
+            initial["gamer"]["bank_account"] = crate::game_legacy::bank(&savings).unwrap();
+            let (mut db, path, scope, _) = seed_with_source(false, Some(initial), 100.0);
+            db.execute(
+                "UPDATE storage_ownership SET owner='sqlite' WHERE subsystem='game'",
+                [],
+            )
+            .unwrap();
+            // Recreate a pre-writer save captured by the compatibility trigger.
+            // The stored interest is already net of the earlier withdrawal.
+            crate::game::GameApplicationService::mutate_portable_sqlite(
+                &mut db,
+                false,
+                None,
+                |state, _, now| {
+                    savings["closed"] = json!(now);
+                    state["gamer"]["bank_account"] = crate::game_legacy::archived(
+                        &savings,
+                        game_projection::defaults()["bank_account"].clone(),
+                    )
+                    .unwrap();
+                    state["gamer"]["coins"] =
+                        json!(if scenario == "inflated" { 214.3 } else { 212.3 });
+                    let message = if scenario == "wrong_notice" {
+                        "another command"
+                    } else {
+                        "Банковская операция выполнена."
+                    };
+                    Ok((Some(message.into()), None))
+                },
+            )
+            .unwrap();
+            let state = |db: &Connection| -> Value {
+                let raw: String = db
+                    .query_row("SELECT payload_json FROM game_state WHERE id=1", [], |r| {
+                        r.get(0)
+                    })
+                    .unwrap();
+                serde_json::from_str(&raw).unwrap()
+            };
+            let blocked = |db: &Connection| -> bool {
+                db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_blockers WHERE code='game_unsupported_local_mutation')", [], |r| r.get(0)).unwrap()
+            };
+            let current = state(&db);
+            let base = game_projection::account_base(&current).unwrap();
+            if scenario == "withdraw" {
+                db.execute_batch("INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true')").unwrap();
+                let event = activate_progress(&mut db, &path, &scope);
+                crate::with_test_sqlite_root(path.parent().unwrap(), || {
+                    crate::add_progress_sqlite("P1".into(), None, 100., Some(vec![event]))
+                })
+                .unwrap();
+                db.execute("UPDATE domain_events SET created_at=strftime('%Y-%m-%dT%H:%M:%SZ',created_at,'+5 seconds') WHERE event_type='ProgressAdded'", []).unwrap();
+                for _ in 0..2 {
+                    let result = crate::game::process_pending_events(&mut db, 100).unwrap();
+                    assert_eq!((result.processed, result.failed), (0, 0));
+                    assert!(db.query_row("SELECT status='pending' AND attempt_count=0 AND processed_at IS NULL FROM domain_events WHERE event_type='ProgressAdded'", [], |r| r.get::<_,bool>(0)).unwrap());
+                }
+            }
+            let mut receiver = crate::sqlite::open_privileged_remote_apply_database(&path).unwrap();
+            if scenario == "paid_on_peer" {
+                let heads = game_sync::tips(&db, "local", "account").unwrap();
+                let mut header = game_migration::header(
+                    &db,
+                    &scope,
+                    None,
+                    None,
+                    &metadata::new_event_id().unwrap(),
+                    &heads,
+                    "legacy-game-v1",
+                    NOW,
+                )
+                .unwrap();
+                header["device_id"] = json!(metadata::new_event_id().unwrap());
+                let mut peer = json!({"version":19,"header":header,
+                    "action":{"kind":"adopt_local","base":base}});
+                peer["action"]["base"]["legacy"]["savings"]["closed"] =
+                    json!("2026-10-03T00:00:00Z");
+                let frame = game_codec::frame(&peer).unwrap();
+                let cipher = vec![2; frame.len() + 16];
+                insert_game_inbox(&db, &peer, 4, &cipher);
+                assert_eq!(
+                    game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false)
+                        .unwrap(),
+                    "conflict_preserved"
+                );
+            }
+            let result = game_sync::reconcile_latest(&mut db, &scope, NOW).unwrap();
+            assert_eq!(
+                result.queued,
+                usize::from(scenario == "withdraw"),
+                "{scenario}"
+            );
+            assert!(blocked(&db));
+            assert_eq!(state(&db), current);
+            if result.queued == 1 {
+                let (id, frame): (String, Vec<u8>) = db.query_row(
+                    "SELECT event_id,canonical_frame FROM cloud_game_events WHERE state='unsealed'",
+                    [], |r| Ok((r.get(0)?, r.get(1)?)),
+                ).unwrap();
+                let decision = game_codec::unframe(&frame, false).unwrap();
+                assert_eq!(decision["action"]["kind"], "adopt_local");
+                assert_eq!(decision["action"]["base"], base);
+                let cipher = vec![3; frame.len() + 16];
+                crate::game_transport::seal(&mut db, &scope, &id, &frame, &[0; 24], &cipher)
+                    .unwrap();
+                crate::game_transport::receipt(&mut db, &scope, &id, 5, false, NOW).unwrap();
+                assert!(blocked(&db));
+                insert_game_inbox(&db, &decision, 5, &cipher);
+                for _ in 0..2 {
+                    assert_eq!(
+                        game_sync::apply(&mut receiver, &scope, &frame, &[0; 24], &cipher, false)
+                            .unwrap(),
+                        "applied"
+                    );
+                    // The echo writes canonical JSON (e.g. 1.0 becomes 1).
+                    assert_eq!(canonical(&state(&db)), canonical(&current));
+                    assert_eq!(game_projection::account_base(&state(&db)).unwrap(), base);
+                    assert!(!blocked(&db));
+                }
+                drop(db);
+                db = crate::sqlite::open_database(&path).unwrap();
+                assert!(crate::sync_work::families(&db, "local", true)
+                    .unwrap()
+                    .contains(&"game_conflict".into()));
+                crate::game_control::ordinary(
+                    &mut db,
+                    &scope,
+                    crate::game_control::Request::Reconcile { now: NOW.into() },
+                )
+                .unwrap();
+                assert!(!crate::game::has_resumable_rewards(&db, "local").unwrap());
+                assert_eq!(
+                    crate::game::process_pending_events(&mut db, 100)
+                        .unwrap()
+                        .processed,
+                    0
+                );
+                let at:String=db.query_row("SELECT created_at FROM domain_events WHERE event_type='ProgressAdded' AND status='processed' AND last_error IS NULL",[],|r|r.get(0)).unwrap();
+                let frame:Vec<u8>=db.query_row("SELECT canonical_frame FROM cloud_game_events WHERE state='unsealed' AND scope='project'",[],|r|r.get(0)).unwrap();
+                assert_eq!(
+                    game_codec::unframe(&frame, true).unwrap()["header"]["updated_at"],
+                    crate::document_sync::timestamp(&at).unwrap()
+                );
+                let updated = game_projection::account_base(&state(&db)).unwrap();
+                assert_eq!(
+                    updated["global_streak"]["history"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    1
+                );
+                assert!(updated["experience"] != base["experience"]);
+                assert!(updated["coins"] != base["coins"]);
+                assert!(!blocked(&db));
+            }
+            drop(receiver);
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
     fn game_auto_local_rewards_keep_verified_actions_until_exact_echo() {
         for scenario in [
             "local",
@@ -2773,7 +3060,11 @@ mod tests {
     }
     #[test]
     fn game_ordinary_project_completion_freezes_pending_metadata_and_pays_once() {
-        let (mut db, path, scope, fixture) = seed_kind(false);
+        // Zero symbols yield no legacy completion reward (ties to even).
+        // Fund the independent post-completion purchase up front.
+        let mut initial = json!({"gamer":game_projection::defaults()});
+        initial["gamer"]["coins"] = json!(1000);
+        let (mut db, path, scope, fixture) = seed_with_source(false, Some(initial), 0.);
         let mut root: progress_codec::Event =
             serde_json::from_value(fixture["examples"][0]["event"].clone()).unwrap();
         root.entries.clear();
@@ -2837,6 +3128,15 @@ mod tests {
             .query_row("SELECT payload_json FROM game_state", [], |r| r.get(0))
             .unwrap();
         let value: Value = serde_json::from_str(&source).unwrap();
+        assert_eq!(value["gamer"]["coins"].as_f64(), Some(1000.));
+        assert_eq!(value["gamer"]["exp"].as_f64(), Some(0.));
+        let credit:Vec<u8>=db.query_row("SELECT canonical_frame FROM cloud_game_events WHERE scope='account' AND revision=2",[],|r|r.get(0)).unwrap();
+        let credit = game_codec::unframe(&credit, false).unwrap();
+        assert_eq!(credit["version"], 23);
+        assert_eq!(
+            credit["action"]["reward"],
+            json!({"coins":"0.000000","experience":"0.000000"})
+        );
         assert!(value["gamer"]["complete_bonus_projects"]
             .as_array()
             .unwrap()

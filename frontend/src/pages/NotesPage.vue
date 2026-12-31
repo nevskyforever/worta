@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { IonContent, IonIcon, IonPage, onIonViewWillLeave } from '@ionic/vue'
 import {
   addOutline,
   alertCircleOutline,
   arrowBackOutline,
   journalOutline,
-  gitBranchOutline,
   searchOutline,
 } from 'ionicons/icons'
 
@@ -47,21 +46,22 @@ const stageId = computed(() => {
   return typeof value === 'string' && value ? value : null
 })
 const workspace = props.cloud ?? useProjectNotes(projectId, stageId)
-const defaultView = computed<WorkspaceView>(() => props.cloud?.map || route?.meta?.resourceView === 'mindmap' ? 'mindmap' : 'notes')
-function resourceHub(): string {
-  if (props.cloud) return props.cloud.fromHub ? (props.cloud.map ? 'maps' : 'notes') : ''
-  return typeof route.meta?.resourceHub === 'string' ? route.meta.resourceHub : ''
-}
-function restoredView(): WorkspaceView {
-  const hub = resourceHub()
-  if (!hub) return defaultView.value
-  try {
-    const saved = localStorage.getItem(`nfprogress:${hub}:workspace-view`)
-    if (saved === 'notes' || saved === 'mindmap') return saved
-  } catch { /* optional state */ }
-  return defaultView.value
-}
-const activeView = ref<WorkspaceView>(restoredView())
+// The selected destination always wins over a previously opened resource.
+const destination = computed<WorkspaceView>(() => {
+  const map = props.cloud ? props.cloud.map : route.meta?.resourceView === 'mindmap'
+  return map ? 'mindmap' : 'notes'
+})
+const activeView = ref(destination.value)
+const fromHub = computed(() => props.cloud ? props.cloud.fromHub : !!route.meta?.resourceHub)
+const backLabel = computed(() => fromHub.value ? t('Вернуться к списку проектов')
+  : stageId.value ? t('Вернуться к этапу') : t('Вернуться к проекту'))
+const backTarget = computed(() => {
+  if (route.meta?.resourceHub) return { name: String(route.meta.resourceHub) }
+  const id = projectId.value
+  return stageId.value
+    ? { name: 'stage-detail', params: { projectId: id, stageId: stageId.value } }
+    : { name: 'project-detail', params: { projectId: id } }
+})
 const search = ref('')
 const showArchived = ref(false)
 const editingNote = ref<ProjectNote | null>(null)
@@ -179,17 +179,19 @@ async function deleteNote(note: ProjectNote): Promise<void> {
 
 async function openOnMap(note: ProjectNote): Promise<void> {
   if (!note.source_node_id) return
-  activeView.value = 'mindmap'
-  pendingFocusNode.value = note.source_node_id
-  if (note.owner_type === 'stage' && note.owner_id !== stageId.value) {
-    if (props.cloud) return props.cloud.selectStage(note.owner_id)
-    await router.replace({
+  const stage = note.owner_type === 'stage' && note.owner_id !== stageId.value ? note.owner_id : null
+  if (stage && !props.cloud) {
+    // Do not mount the parent map while the stage navigation is still pending.
+    const failure = await router.replace({
       name: route.name ?? undefined,
       params: route.params,
-      query: { ...route.query, stageId: note.owner_id },
+      query: { ...route.query, stageId: stage },
     })
-    return
+    if (failure || stageId.value !== stage) return
   }
+  activeView.value = 'mindmap'
+  pendingFocusNode.value = note.source_node_id
+  if (stage && props.cloud) return props.cloud.selectStage(stage)
   await nextTick()
   mindMapEditor.value?.focusNode(note.source_node_id)
 }
@@ -200,26 +202,13 @@ async function savePendingMap(): Promise<boolean> {
 }
 defineExpose({ savePendingMap })
 
-async function showNotes(): Promise<void> {
-  if (props.cloud && !await savePendingMap()) return
-  activeView.value = 'notes'
-  pendingFocusNode.value = null
-}
-
-async function selectStage(event: Event): Promise<void> {
-  const select = event.target as HTMLSelectElement
-  const value = select.value
-  const editor = mindMapEditor.value
-  if (props.cloud && editor) {
-    select.value = stageId.value ?? ''
-    if (!await savePendingMap()) return
-  }
-  pendingFocusNode.value = null
-  if (props.cloud) return props.cloud.selectStage(value || null)
-  const query = { ...route.query }
-  if (value) query.stageId = value
-  else delete query.stageId
-  void router.replace({ name: route.name ?? undefined, params: route.params, query })
+if (!props.cloud) {
+  // Keep the editor mounted when SQLite rejects a save, including on Back.
+  onBeforeRouteLeave(savePendingMap)
+  onBeforeRouteUpdate((to, from) => {
+    if (to.params.projectId !== from.params.projectId || to.query.stageId !== from.query.stageId)
+      return savePendingMap()
+  })
 }
 
 function leaveWorkspace(): void {
@@ -228,11 +217,7 @@ function leaveWorkspace(): void {
     return
   }
   if (props.cloud) return props.cloud.back()
-  void router.push(
-    route.meta?.resourceHub
-      ? { name: String(route.meta.resourceHub) }
-      : { name: 'project-detail', params: { projectId: projectId.value } },
-  )
+  void router.push(backTarget.value)
 }
 
 function handleEscape(event: KeyboardEvent): void {
@@ -291,10 +276,9 @@ if (searchResource) {
     })
   }, { immediate: true })
 }
-watch(activeView, (view) => {
-  const hub = resourceHub()
-  if (!hub) return
-  try { localStorage.setItem(`nfprogress:${hub}:workspace-view`, view) } catch { /* optional */ }
+watch(destination, view => {
+  activeView.value = view
+  pendingFocusNode.value = null
 })
 
 onMounted(() => window.addEventListener('keydown', handleEscape, true))
@@ -309,68 +293,27 @@ onBeforeUnmount(workspace.invalidate)
       <main class="notes-workspace" :class="{ 'notes-workspace--map': activeView === 'mindmap' }">
         <button v-if="cloud" type="button" class="notes-back-link" @click="leaveWorkspace">
           <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
-          {{ cloud.fromHub ? t('Вернуться к списку проектов') : t('Вернуться к проекту') }}
+          {{ backLabel }}
         </button>
-        <RouterLink v-else
-          class="notes-back-link"
-          :to="route.meta?.resourceHub ? { name: String(route.meta.resourceHub) } : { name: 'project-detail', params: { projectId } }"
-        >
+        <RouterLink v-else class="notes-back-link" :to="backTarget">
           <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
-          {{ route.meta?.resourceHub ? t('Вернуться к списку проектов') : t('Вернуться к проекту') }}
+          {{ backLabel }}
         </RouterLink>
 
         <header class="notes-header">
-          <div>
-            <p>{{ t('Рабочее пространство') }}</p>
-            <h1>{{ workspace.mindMap.value?.name || cloud?.name.value || t('Заметки проекта') }}</h1>
-          </div>
-          <label v-if="workspace.context.value.hasStages" class="stage-picker">
-            <span>{{ t('Область заметок') }}</span>
-            <select :value="stageId ?? ''" @change="selectStage">
-              <option value="">{{ t('Весь проект') }}</option>
-              <option v-for="stage in workspace.context.value.stages" :key="stage.id" :value="stage.id">
-                {{ stage.name }}
-              </option>
-            </select>
-          </label>
+          <h1>{{ workspace.mindMap.value?.name || cloud?.name.value || (activeView === 'mindmap' ? t('Карта проекта') : t('Заметки проекта')) }}</h1>
         </header>
-
-        <div class="workspace-tabs" role="tablist" :aria-label="t('Заметки и карта')">
-          <button
-            id="notes-tab"
-            type="button"
-            role="tab"
-            :aria-selected="activeView === 'notes'"
-            aria-controls="notes-panel"
-            @click="showNotes"
-          >
-            <IonIcon :icon="journalOutline" aria-hidden="true" />
-            {{ t('Заметки') }}
-            <span>{{ workspace.notes.value.length }}</span>
-          </button>
-          <button
-            id="mindmap-tab"
-            type="button"
-            role="tab"
-            :aria-selected="activeView === 'mindmap'"
-            aria-controls="mindmap-panel"
-            @click="activeView = 'mindmap'"
-          >
-            <IonIcon :icon="gitBranchOutline" aria-hidden="true" />
-            {{ t('Карта') }}
-          </button>
-        </div>
 
         <StatePanel
           v-if="workspace.loading.value"
-          :title="t('Открываем заметки')"
+          :title="activeView === 'mindmap' ? t('Загрузка карты…') : t('Открываем заметки')"
           :message="t('Сверяем карточки и данные карты.')"
           loading
         />
 
         <StatePanel
           v-else-if="workspace.error.value && !workspace.notes.value.length && !workspace.mindMap.value"
-          :title="t('Не удалось открыть заметки')"
+          :title="activeView === 'mindmap' ? t('Не удалось загрузить редактор карты.') : t('Не удалось открыть заметки')"
           :message="workspace.error.value"
           :icon="alertCircleOutline"
         >
@@ -381,9 +324,7 @@ onBeforeUnmount(workspace.invalidate)
 
         <section
           v-else-if="activeView === 'notes'"
-          id="notes-panel"
-          role="tabpanel"
-          aria-labelledby="notes-tab"
+          :aria-label="t('Заметки')"
           class="notes-panel"
         >
           <div v-if="workspace.error.value" class="workspace-error" role="alert">
@@ -454,9 +395,7 @@ onBeforeUnmount(workspace.invalidate)
 
         <section
           v-else
-          id="mindmap-panel"
-          role="tabpanel"
-          aria-labelledby="mindmap-tab"
+          :aria-label="t('Карты')"
           class="mindmap-panel"
         >
           <MindMapEditor
@@ -539,27 +478,11 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
   text-decoration: none;
 }
 
-.notes-header {
-  display: flex;
-  gap: var(--nf-space-5);
-  align-items: end;
-  justify-content: space-between;
-}
+.notes-header { margin-bottom: var(--nf-space-5); }
+.notes-workspace--map .notes-header { margin-bottom: var(--nf-space-3); }
 
-.notes-header p,
 .notes-header h1 {
   margin: 0;
-}
-
-.notes-header p {
-  color: var(--nf-color-primary);
-  font-size: 0.75rem;
-  font-weight: 800;
-  text-transform: uppercase;
-}
-
-.notes-header h1 {
-  margin-top: var(--nf-space-2);
   color: var(--nf-color-text);
   font-family: var(--nf-font-serif);
   font-size: clamp(1.8rem, 3.5vw, 2.75rem);
@@ -575,10 +498,6 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
 
 .notes-workspace--map .notes-header h1 {
   font-size: clamp(1.6rem, 2.8vw, 2.35rem);
-}
-
-.notes-workspace--map .workspace-tabs {
-  margin: var(--nf-space-3) 0;
 }
 
 .mindmap-panel {
@@ -613,63 +532,6 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
   min-height: 0;
   height: 100%;
   flex: 1 1 auto;
-}
-
-.stage-picker {
-  display: grid;
-  gap: var(--nf-space-2);
-  min-width: min(20rem, 100%);
-  color: var(--nf-color-text-muted);
-  font-size: 0.78rem;
-  font-weight: 700;
-}
-
-.stage-picker select {
-  min-height: 2.75rem;
-  padding: 0 var(--nf-space-3);
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-sm);
-  background: var(--nf-color-surface-raised);
-  color: var(--nf-color-text);
-}
-
-.workspace-tabs {
-  display: inline-flex;
-  gap: var(--nf-space-1);
-  margin: var(--nf-space-6) 0 var(--nf-space-5);
-  padding: var(--nf-space-1);
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-pill);
-  background: var(--nf-color-surface-muted);
-}
-
-.workspace-tabs button {
-  display: inline-flex;
-  gap: var(--nf-space-2);
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0.55rem 1rem;
-  border: 0;
-  border-radius: var(--nf-radius-pill);
-  background: transparent;
-  color: var(--nf-color-text-muted);
-  font-weight: 750;
-  cursor: pointer;
-}
-
-.workspace-tabs button[aria-selected='true'] {
-  background: var(--nf-color-surface-raised);
-  color: var(--nf-color-primary);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
-}
-
-.workspace-tabs button span {
-  min-width: 1.5rem;
-  padding: 0.1rem 0.4rem;
-  border-radius: var(--nf-radius-pill);
-  background: var(--nf-color-primary-soft);
-  font-size: 0.72rem;
-  text-align: center;
 }
 
 .notes-panel {
@@ -773,27 +635,12 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
 }
 
 @media (max-width: 47.99rem) {
-  .notes-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
   .notes-toolbar {
     grid-template-columns: 1fr;
   }
 
   .notes-grid {
     grid-template-columns: 1fr;
-  }
-
-  .workspace-tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-  }
-
-  .workspace-tabs button {
-    justify-content: center;
   }
 
   .notes-workspace--map :deep(.mindmap-editor__toolbar) {

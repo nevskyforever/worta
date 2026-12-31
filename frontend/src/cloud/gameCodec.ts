@@ -77,7 +77,7 @@ export type AccountGameAction =
   | QuestAction & {started_at:string | null}
   | AwardAction
   | { kind: 'genesis' | 'adopt_local'; base: AccountGameBase }
-  | { kind: 'reward'; reward_id: string; project_id: string; project_action_id: string; reward: GameReward }
+  | { kind: 'reward'; reward_id: string; project_id: string; project_action_id: string; reward: GameReward; streak_days?: number; utc_offset_minutes?: number }
   | { kind: 'creative_surge'; before_inspiration: string }
   | { kind: 'skill'; skill_id: keyof AccountGameBase['skills']; points: number; before_available: number }
   | { kind: 'inventory'; operation: 'buy' | 'sell' | 'use'; category: string; item_id: string; count: number; unit_price: string; before_count: number; after_count: number; coins_delta: string; result?: string | ItemEffects['draws'] }
@@ -87,7 +87,7 @@ export type AccountGameAction =
   | { kind: 'resolution'; selected_event_id: string }
   | { kind: 'merge'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -360,7 +360,8 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
   if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14 || e.version === 15 || e.version === 16 || e.version === 18 || e.version === 19) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
-    e.version === 22 && ['auto_freeze','planned_day'].includes(String((e.action as Record<string, unknown>)?.kind))
+    e.version === 23 && ['reward','global_streak'].includes(String((e.action as Record<string, unknown>)?.kind))
+    || e.version === 22 && ['auto_freeze','planned_day'].includes(String((e.action as Record<string, unknown>)?.kind))
     || (e.version === 20 || e.version === 21) && (e.action as Record<string, unknown>)?.kind === 'merge'
     || e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
     || (e.version === 4 || e.version === 15 || e.version === 16 || e.version === 17) && (e.action as Record<string, unknown>)?.kind === 'inventory'
@@ -417,7 +418,18 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
         if (e.version !== 22) fail()
         validateCalendarDay(a, h.event_id, h.parents[0]!)
         break
-      case 'reward': exact(a, ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']); if (!identity(a.project_id) || !uuid(a.project_action_id) || a.reward_id !== `reward:${a.project_action_id}`) fail(); reward(a.reward); break
+      case 'reward': {
+        const keys = ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']
+        if (e.version === 23) {
+          keys.push('streak_days', 'utc_offset_minutes')
+          if (!integer(a.streak_days, GAME_LIMITS.days) || !Number.isSafeInteger(a.utc_offset_minutes)
+            || Math.abs(Number(a.utc_offset_minutes)) > 840) fail()
+        }
+        exact(a, keys)
+        if (!identity(a.project_id) || !uuid(a.project_action_id) || a.reward_id !== `reward:${a.project_action_id}`) fail()
+        reward(a.reward)
+        break
+      }
       case 'challenge_focus':
         exact(a,['kind'])
         if (e.version!==13) fail()
@@ -485,7 +497,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
             || typeof a.result !== 'string' || !sessionTime(a.result) || !timedEffect(a.item_id, a.result)) fail()
         }
         if ((a.operation === 'use' && e.version !== 4 && e.version !== 15 && e.version !== 16 && e.version !== 17) || !['buy', 'sell', 'use'].includes(String(a.operation)) || !identity(a.category) || !identity(a.item_id) || !integer(a.count, 10000) || Number(a.count) < 1 || !integer(a.before_count, 10000) || !integer(a.after_count, 10000) || a.after_count !== Number(a.before_count) + (a.operation === 'buy' ? Number(a.count) : -Number(a.count))) fail(); amount(a.unit_price); amount(a.coins_delta, true); break
-      case 'global_streak': exact(a, ['kind', 'writing_day', 'project_action_ids', 'before', 'after', 'reward']); if (!day(a.writing_day)) fail(); heads(a.project_action_ids, e.version !== 2); streak(a.before); streak(a.after); reward(a.reward); if (e.version === 2) validateLoss(a); break
+      case 'global_streak': exact(a, ['kind', 'writing_day', 'project_action_ids', 'before', 'after', 'reward']); if (!day(a.writing_day)) fail(); heads(a.project_action_ids, e.version !== 2); if (e.version === 23 && a.project_action_ids.length !== 1) fail(); streak(a.before); streak(a.after); reward(a.reward); if (e.version === 2) validateLoss(a); break
       case 'freeze': exact(a, ['kind', 'writing_day', 'project_id', 'project_action_id', 'before_count', 'after_count', 'before', 'after']); if (!day(a.writing_day) || !integer(a.before_count, 10000) || Number(a.before_count) < 1 || a.after_count !== Number(a.before_count) - 1) fail(); if (a.project_id === null ? a.project_action_id !== null || a.before === null || a.after === null : !identity(a.project_id) || !uuid(a.project_action_id) || a.before !== null || a.after !== null) fail(); if (a.project_id === null) { streak(a.before); streak(a.after) } break
       default: fail('game_action_unsupported')
     }

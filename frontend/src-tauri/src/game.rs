@@ -71,11 +71,20 @@ type GameResult<T> = Result<T, GameError>;
 pub struct ProcessSummary {
     pub processed: usize,
     pub failed: usize,
+    // Aggregate outcomes only. Do not expose event IDs or stored error details.
+    #[serde(skip_serializing_if = "ProcessSummary::zero")]
+    pub exhausted: usize,
+    #[serde(skip_serializing_if = "ProcessSummary::zero")]
+    pub recovered: usize,
     #[serde(skip)]
     calendar_changed: bool,
 }
 
 impl ProcessSummary {
+    fn zero(value: &usize) -> bool {
+        *value == 0
+    }
+
     pub(crate) fn changed(&self) -> bool {
         self.calendar_changed || self.processed > 0
     }
@@ -133,7 +142,7 @@ fn append_game_notification(
     Ok(())
 }
 
-fn append_progress_notifications(
+pub(crate) fn append_progress_notifications(
     state: &mut Value,
     event_id: &str,
     rewards: &[ProgressReward],
@@ -146,7 +155,12 @@ fn append_progress_notifications(
             experience,
         } = reward;
         let text = match *kind {
-            "writing" => format!("Вы получили награду {coins} монет и {experience} оп."),
+            "local_streak_completed" => {
+                format!("За завершение стрика получено {coins} монет и {experience} оп.")
+            }
+            "writing" | "completion" => {
+                format!("Вы получили награду {coins} монет и {experience} оп.")
+            }
             "local_streak_started" => {
                 format!("Получен бонус {coins} монет за старт стрика в проекте.")
             }
@@ -316,27 +330,7 @@ fn apply_event(
                 .push(Value::String(event_id.to_string()));
         }
         "ProjectCompleted" | "StageCompleted" => {
-            let key = context
-                .get("key")
-                .and_then(Value::as_str)
-                .unwrap_or(project_id);
-            let claimed = gamer
-                .entry("complete_bonus_projects")
-                .or_insert_with(|| Value::Array(Vec::new()))
-                .as_array_mut()
-                .ok_or_else(|| "completion marker is not an array".to_string())?;
-            if !claimed.iter().any(|value| value.as_str() == Some(key)) {
-                claimed.push(Value::String(key.to_string()));
-                let total = number(context.get("total_symbols"));
-                let multiplier = if event_type == "StageCompleted" {
-                    0.25
-                } else {
-                    1.0
-                };
-                let reward = (total / 1000.0 + 0.5).round() * 100.0 * multiplier;
-                add_number(gamer, "coins", reward);
-                add_experience(gamer, reward * 100.0);
-            }
+            apply_completion(gamer, event_type, context, project_id, None)?;
         }
         "ProjectStatusChanged" | "ProjectDeleted" => {
             root.entry("extensions")
@@ -352,6 +346,140 @@ fn apply_event(
         other => return Err(format!("unsupported Game event: {other}")),
     }
     Ok(None)
+}
+
+fn local_completion(
+    db: &Connection,
+    state: &mut Value,
+    kind: &str,
+    context: &Map<String, Value>,
+    project_id: &str,
+) -> Result<Vec<ProgressReward>, String> {
+    if !crate::daily_goals::setting(db, "game_mode")? {
+        return Ok(vec![]);
+    }
+    let key = context
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or(project_id);
+    let fields = &state["project_game_state"][key];
+    let length = if crate::daily_goals::setting(db, "global_streak")?
+        && context
+            .get("deadline")
+            .and_then(Value::as_str)
+            .and_then(crate::streaks::date_days)
+            .is_some()
+        && fields["streak_status"] != "Off"
+    {
+        if let Some(history) = fields.get("streaks") {
+            crate::streaks::streak_summary(Some(history)).1
+        } else {
+            context
+                .get("streak_length")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize
+        }
+    } else {
+        0
+    };
+    let rates = RewardRates::current(db, &state["gamer"])?;
+    let gamer = state["gamer"]
+        .as_object_mut()
+        .ok_or("invalid_game_payload")?;
+    apply_completion(gamer, kind, context, project_id, Some((rates, length)))
+}
+
+fn apply_completion(
+    gamer: &mut Map<String, Value>,
+    kind: &str,
+    context: &Map<String, Value>,
+    project_id: &str,
+    local: Option<(RewardRates, usize)>,
+) -> Result<Vec<ProgressReward>, String> {
+    let key = context
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or(project_id);
+    let claimed = gamer
+        .entry("complete_bonus_projects")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .ok_or("completion marker is not an array")?;
+    if claimed.iter().any(|value| value.as_str() == Some(key)) {
+        return Ok(vec![]);
+    }
+    claimed.push(json!(key));
+    let total = number(context.get("total_symbols"));
+    let stage = if kind == "StageCompleted" { 0.25 } else { 1.0 };
+    let Some((rates, length)) = local else {
+        // Keep the native-game-v1 completion rule immutable for signed replay.
+        let reward = (total / 1000.0 + 0.5).round() * 100.0 * stage;
+        add_number(gamer, "coins", reward);
+        add_experience(gamer, reward * 100.0);
+        return Ok(vec![]);
+    };
+    let rewards = completion_rewards(gamer, total, stage, rates, length)?;
+    for reward in &rewards {
+        add_number(gamer, "coins", reward.coins);
+        add_experience(gamer, reward.experience);
+    }
+    Ok(rewards)
+}
+
+fn completion_rewards(
+    gamer: &mut Map<String, Value>,
+    total: f64,
+    stage: f64,
+    rates: RewardRates,
+    length: usize,
+) -> Result<Vec<ProgressReward>, String> {
+    let mut rewards = Vec::new();
+    if length > 0 {
+        let inflation = 1.0 + (rates.level - 1) as f64 * 0.15;
+        rewards.push(ProgressReward {
+            kind: "local_streak_completed",
+            coins: rounded_increment(25.0 * length as f64 * rates.coins * rates.set * inflation),
+            experience: rounded_increment(5000.0 * length as f64 * rates.xp * rates.set),
+        });
+    }
+    let relics = gamer.get("cabinet_relics").and_then(Value::as_array);
+    let cabinet = rates.set
+        + RELIC_DEFINITIONS
+            .iter()
+            .filter(|item| {
+                item.effect_type == "completion"
+                    && relics.is_some_and(|owned| owned.iter().any(|key| key == item.key))
+            })
+            .map(|item| item.bonus)
+            .sum::<f64>();
+    let mut multiplier = stage * cabinet;
+    if gamer.get("specialization").and_then(Value::as_str) == Some("finisher") {
+        let mastery = gamer
+            .entry("specialization_mastery")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or("invalid_game_payload")?;
+        let xp = integer_field(mastery, "finisher", 0).max(0);
+        let rank = SPECIALIZATION_MASTERY_THRESHOLDS
+            .iter()
+            .filter(|&&threshold| xp >= threshold)
+            .count()
+            .saturating_sub(1);
+        let spec = SPECIALIZATION_DEFINITIONS
+            .iter()
+            .find(|item| item.key == "finisher")
+            .ok_or("invalid_game_payload")?;
+        multiplier *= 1.0 + spec.base_bonus + rank as f64 * spec.mastery_step;
+        mastery.insert("finisher".into(), json!(xp.saturating_add(3)));
+    }
+    // Legacy Python uses ties-to-even. Only the ordinary stage reward is quartered.
+    let units = (total / 1000.0 + 0.5).round_ties_even();
+    rewards.push(ProgressReward {
+        kind: "completion",
+        coins: rounded_increment(100.0 * units * rates.coins * multiplier),
+        experience: rounded_increment(10000.0 * units * rates.xp * multiplier),
+    });
+    Ok(rewards)
 }
 
 #[cfg(test)]
@@ -378,7 +506,9 @@ pub(crate) fn append_loss_notifications(
     after: &mut Value,
     id: &str,
     now: &str,
+    writing_day: &str,
 ) -> Result<(), String> {
+    let lost_day = after["global_streak"]["last_global_streak_lost_date"].clone();
     let length = after["global_streak"]["last_global_streak_lose_len"]
         .as_u64()
         .ok_or("invalid_game_payload")?;
@@ -413,12 +543,21 @@ pub(crate) fn append_loss_notifications(
         .filter_map(|v| v["fields"]["notification_id"].as_str())
         .map(str::to_owned)
         .collect::<std::collections::HashSet<_>>();
+    // The portable lost_day is fixed at last + 2 and also affects the
+    // standalone restart bonus. Keep the actual day of processing local,
+    // together with the notice, without changing either rule on late opens.
+    let loss_id = format!("streak-loss:{id}");
+    if !existing.contains(&loss_id) && notices.is_object() {
+        notices["last_streak_loss"] = json!({
+            "lost_day": lost_day, "length": length, "writing_day": writing_day,
+        });
+    }
     let unread = notices["new"]
         .as_array_mut()
         .ok_or("invalid_game_payload")?;
     let messages = [
         (
-            format!("streak-loss:{id}"),
+            loss_id,
             format!("🥺 СТРИК ПОТЕРЯН: {length} д. Урон: {damage} HP. Здоровье: {old} → {new} HP."),
             true,
         ),
@@ -516,7 +655,7 @@ pub(crate) fn refresh_global_loss(
             lost["lost_length"].as_u64().unwrap_or(0)
         )
     };
-    append_loss_notifications(&before, &mut after, &id, now)?;
+    append_loss_notifications(&before, &mut after, &id, now, day)?;
     connection
         .execute(
             "UPDATE game_state SET schema_version=2,payload_json=?1,updated_at=?2 WHERE id=1",
@@ -591,7 +730,25 @@ pub(crate) fn apply_desktop_global_loss(
     let before = state.clone();
     apply_local_global_loss(state, &lost)?;
     state["gamer"]["last_health_recovery_at"] = json!({"__type__":"datetime","value":now});
-    append_loss_notifications(&before, state, &id, now)
+    append_loss_notifications(&before, state, &id, now, day)
+}
+
+// Keep the event in the existing game queue. Waiting for the exact echo
+// is not a failed processing attempt and must survive an offline restart.
+const WAITING_WITHDRAWAL: &str = "game_withdrawal_echo_pending";
+const RESUMABLE_REWARDS: &str =
+    "SELECT w.event_id FROM domain_events w JOIN cloud_sync_project_bindings b USING(project_id)
+     JOIN cloud_game_migrations m ON m.account_id=b.account_id AND m.owner_key='account'
+     JOIN cloud_game_migrations p ON p.account_id=b.account_id AND p.owner_key=json_array(w.project_id,w.stage_id)
+     WHERE w.consumer='game' AND w.status='pending' AND w.processed_at IS NULL AND w.last_error=?1
+       AND m.lifecycle='active' AND p.lifecycle='active'";
+
+pub(crate) fn has_resumable_rewards(db: &Connection, account: &str) -> rusqlite::Result<bool> {
+    db.query_row(
+        &format!("SELECT EXISTS({RESUMABLE_REWARDS} AND b.account_id=?2)"),
+        [WAITING_WITHDRAWAL, account],
+        |r| r.get(0),
+    )
 }
 
 pub fn process_pending_events(
@@ -604,11 +761,26 @@ pub fn process_pending_events(
     let day = crate::streaks::logical_writing_day(&transaction)?;
     let now = GameApplicationService::now(&transaction).map_err(|e| e.to_string())?;
     let now = format!("{}.000000Z", now.get(..19).ok_or("invalid_game_payload")?);
+    if let Some(account) = crate::game_sync::recovering_withdrawal(&transaction)? {
+        transaction.execute(
+            "UPDATE domain_events SET last_error=?1 WHERE consumer='game' AND processed_at IS NULL
+             AND status='pending' AND last_error IS NULL AND version=?2
+             AND ((event_type='ProgressAdded' AND delta_symbols>0) OR event_type IN ('ProjectCompleted','StageCompleted'))
+             AND EXISTS (SELECT 1 FROM cloud_sync_project_bindings b JOIN cloud_game_migrations p USING(account_id)
+               WHERE b.account_id=?3 AND b.project_id=domain_events.project_id
+                 AND p.owner_key=json_array(domain_events.project_id,domain_events.stage_id))",
+            params![WAITING_WITHDRAWAL, EVENT_VERSION, account],
+        ).map_err(|e| e.to_string())?;
+    }
     let before_calendar = transaction.total_changes();
     refresh_global_loss(&transaction, &day, &now)?;
     let calendar_changed = transaction.total_changes() != before_calendar;
     let mut statement = transaction
-        .prepare("SELECT event_id,event_type,project_id,delta_symbols,context_json,version,attempt_count,stage_id,progress_id FROM domain_events WHERE consumer='game' AND processed_at IS NULL AND status != 'failed' ORDER BY created_at,event_id LIMIT ?1")
+        .prepare(&format!("SELECT event_id,event_type,project_id,delta_symbols,context_json,version,attempt_count,stage_id,progress_id,
+             CASE WHEN last_error=?1 THEN created_at END FROM domain_events
+             WHERE consumer='game' AND processed_at IS NULL AND status != 'failed'
+               AND (last_error IS NOT ?1 OR event_id IN ({RESUMABLE_REWARDS}))
+             ORDER BY created_at,event_id LIMIT ?2"))
         .map_err(|error| error.to_string())?;
     let rows: Vec<(
         String,
@@ -620,8 +792,9 @@ pub fn process_pending_events(
         i64,
         Option<String>,
         Option<String>,
+        Option<String>,
     )> = statement
-        .query_map([limit.max(1)], |row| {
+        .query_map(params![WAITING_WITHDRAWAL, limit.max(1)], |row| {
             Ok((
                 row.get(0)?,
                 row.get(1)?,
@@ -632,6 +805,7 @@ pub fn process_pending_events(
                 row.get(6)?,
                 row.get(7)?,
                 row.get(8)?,
+                row.get(9)?,
             ))
         })
         .map_err(|error| error.to_string())?
@@ -653,6 +827,7 @@ pub fn process_pending_events(
         attempts,
         stage_id,
         progress_id,
+        deferred_at,
     ) in rows
     {
         transaction
@@ -662,6 +837,13 @@ pub fn process_pending_events(
             if version != EVENT_VERSION {
                 return Err(format!("unsupported event version: {version}"));
             }
+            // Price a deferred reward at the original write, not the sync time.
+            let deferred_at = deferred_at
+                .as_deref()
+                .map(crate::document_sync::timestamp)
+                .transpose()
+                .map_err(|_| "invalid_game_payload".to_string())?;
+            let now = deferred_at.as_deref().unwrap_or(&now);
             let context: Value =
                 serde_json::from_str(&context_json).map_err(|error| error.to_string())?;
             let context = context
@@ -684,23 +866,31 @@ pub fn process_pending_events(
                 progress_id.as_deref(),
                 delta.unwrap_or(0.0),
             )? {
-                let reward = apply_event(
-                    &mut state,
-                    &event_type,
-                    &event_id,
-                    delta.unwrap_or(0.0),
-                    context,
-                    &project_id,
-                )?;
-                let now: String = transaction
-                    .query_row(
-                        "SELECT strftime('%Y-%m-%dT%H:%M:%S.000000Z','now')",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .map_err(|e| e.to_string())?;
-                if let Some(reward) = reward {
-                    append_progress_notifications(&mut state, &event_id, &[reward], &now)
+                let rewards =
+                    if matches!(event_type.as_str(), "ProjectCompleted" | "StageCompleted")
+                        && !crate::daily_goals::portable_account(&transaction)?
+                    {
+                        local_completion(
+                            &transaction,
+                            &mut state,
+                            &event_type,
+                            context,
+                            &project_id,
+                        )?
+                    } else {
+                        apply_event(
+                            &mut state,
+                            &event_type,
+                            &event_id,
+                            delta.unwrap_or(0.0),
+                            context,
+                            &project_id,
+                        )?
+                        .into_iter()
+                        .collect()
+                    };
+                if !rewards.is_empty() {
+                    append_progress_notifications(&mut state, &event_id, &rewards, now)
                         .map_err(|e| e.to_string())?;
                 }
                 crate::game_writer::capture_domain(
@@ -714,7 +904,7 @@ pub fn process_pending_events(
                     &raw_state,
                     &mut state,
                     context,
-                    &now,
+                    now,
                 )?;
             }
             transaction.execute(
@@ -736,7 +926,12 @@ pub fn process_pending_events(
             .execute_batch("RELEASE game_domain_action")
             .map_err(|error| error.to_string())?;
         match result {
-            Ok(()) => summary.processed += 1,
+            Ok(()) => {
+                summary.processed += 1;
+                if attempts > 0 {
+                    summary.recovered += 1;
+                }
+            }
             Err(error) => {
                 let next_attempt = attempts + 1;
                 let poison = next_attempt >= 3;
@@ -745,6 +940,9 @@ pub fn process_pending_events(
                     params![next_attempt, error.chars().take(1000).collect::<String>(), poison as i64, event_id],
                 ).map_err(|db_error| db_error.to_string())?;
                 summary.failed += 1;
+                if poison {
+                    summary.exhausted += 1;
+                }
             }
         }
     }
@@ -1602,6 +1800,8 @@ fn session_projection(value: Option<&Value>, now: &str) -> Value {
     })
 }
 
+const BANK_OPERATION_DONE: &str = "Банковская операция выполнена.";
+
 fn legacy_deposit(gamer: &Map<String, Value>) -> bool {
     gamer.get("bank_account").is_some_and(|b| {
         b["fields"]["deposit"]["fields"]
@@ -1835,6 +2035,18 @@ fn effect_end_time(start: &str, duration_minutes: i64) -> Option<String> {
 fn project_saved_buff(value: &Value, local_now: &str, utc_now: &str) -> Option<ProjectedBuff> {
     let fields = effect_fields(value)?;
     let started_at = optional_field_text(fields, "start_time");
+    let current = |stamp: &str| {
+        iso_epoch_millis(if stamp.ends_with('Z') {
+            utc_now
+        } else {
+            local_now
+        })
+    };
+    if let Some(start) = started_at.as_deref() {
+        if iso_epoch_millis(start)? > current(start)? {
+            return None;
+        }
+    }
     let duration_minutes = fields
         .get("duration_minutes")
         .filter(|value| !value.is_null())
@@ -1853,12 +2065,7 @@ fn project_saved_buff(value: &Value, local_now: &str, utc_now: &str) -> Option<P
     let remaining_seconds = match expires_at.as_deref() {
         Some(expires_at) => {
             let expiration = iso_epoch_millis(expires_at)?;
-            let current = iso_epoch_millis(if expires_at.ends_with('Z') {
-                utc_now
-            } else {
-                local_now
-            })?;
-            let remaining_millis = (expiration - current).max(0);
+            let remaining_millis = (expiration - current(expires_at)?).max(0);
             if remaining_millis == 0 {
                 return None;
             }
@@ -2199,7 +2406,111 @@ fn append_inventory_buff(
     }
 }
 
-fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) -> Value {
+struct ActiveBuffs {
+    positive: Vec<ProjectedBuff>,
+    negative: Vec<ProjectedBuff>,
+    inventory_positive: Vec<ProjectedBuff>,
+    inventory_negative: Vec<ProjectedBuff>,
+}
+
+impl ActiveBuffs {
+    fn into_value(mut self, utc_now: &str) -> Value {
+        self.positive.extend(self.inventory_positive);
+        self.negative.extend(self.inventory_negative);
+        json!({
+            "server_time": utc_now,
+            "positive": self.positive.into_iter().map(ProjectedBuff::into_value).collect::<Vec<_>>(),
+            "negative": self.negative.into_iter().map(ProjectedBuff::into_value).collect::<Vec<_>>(),
+        })
+    }
+
+    fn streak_coefficient(
+        &self,
+        gamer: &Map<String, Value>,
+        key: &str,
+        mut record: impl FnMut(&str, f64, f64),
+    ) -> f64 {
+        let current = gamer_cf(gamer, key);
+        let base = gamer
+            .get("cf")
+            .and_then(|cf| cf[key]["base_value"].as_f64());
+        // A scalar custom coefficient has no separate, pre-effect baseline.
+        // Applying the very same bonuses to it again would double them.
+        if base.is_none() && current != 1.0 {
+            return current;
+        }
+        let (skill, level_step) = if key == "coins" {
+            ("profitability", 0.0625)
+        } else {
+            ("productivity", 0.125)
+        };
+        let points = gamer
+            .get("skills")
+            .and_then(|skills| skills[skill].as_u64())
+            .unwrap_or(0);
+        let mut effects = self
+            .positive
+            .iter()
+            .chain(&self.negative)
+            .chain(self.inventory_positive.iter().filter(|buff| {
+                // New fragrances modify a writing action only. The original
+                // permanent coefficient items remain part of the estimate.
+                !PERFUMES.iter().any(|item| item.key == buff.name)
+            }))
+            .chain(&self.inventory_negative)
+            .filter(|buff| buff.target == key)
+            .peekable();
+        let has_saved = ["buffs", "debuffs"].iter().any(|group| {
+            gamer
+                .get(*group)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|item| {
+                    effect_fields(item).is_some_and(|fields| {
+                        fields.get("target_cf").and_then(Value::as_str) == Some(key)
+                    })
+                })
+        });
+        if points == 0 && !has_saved && effects.peek().is_none() {
+            return current;
+        }
+        // Legacy base_value already includes the level and spent skill points.
+        // Native skill purchases can leave the initial unit baseline intact.
+        let mut value = base.filter(|v| *v != 1.0).unwrap_or_else(|| {
+            if points == 0 {
+                1.0
+            } else {
+                let level = integer_field(gamer, "level", 1).max(1);
+                1.0 + (level - 1) as f64 * level_step + points as f64 * 0.25
+            }
+        });
+        // Legacy effects round to 0.05 after each application and once at
+        // the end, including when a skill is the only active modifier.
+        let round = |value: f64| (((value + 1e-9) * 20.0 + 0.5).floor() / 20.0).max(0.0);
+        if base.unwrap_or(1.0) == 1.0 && points > 0 {
+            let name = if key == "coins" {
+                "Доходность"
+            } else {
+                "Продуктивность"
+            };
+            record(name, round(value - points as f64 * 0.25), round(value));
+        }
+        for buff in effects {
+            let before = round(value);
+            let delta = if buff.buff_type == "negative" {
+                -buff.value.abs()
+            } else {
+                buff.value
+            };
+            value = round(value + delta * buff.stacks as f64);
+            record(&buff.name, before, value);
+        }
+        round(value)
+    }
+}
+
+fn active_buffs(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) -> ActiveBuffs {
     let mut positive = Vec::new();
     let mut negative = Vec::new();
     let mut inventory_positive = Vec::new();
@@ -2216,7 +2527,8 @@ fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) 
     }
     if let Some(debuffs) = gamer.get("debuffs").and_then(Value::as_array) {
         for debuff in debuffs {
-            if let Some(projected) = project_saved_buff(debuff, local_now, utc_now) {
+            if let Some(mut projected) = project_saved_buff(debuff, local_now, utc_now) {
+                projected.buff_type = "negative".into();
                 negative.push(projected);
             }
         }
@@ -2275,14 +2587,12 @@ fn buffs_projection(gamer: &Map<String, Value>, local_now: &str, utc_now: &str) 
     // materialized inventory effects, even when their names are identical.
     inventory_positive.extend(merged_positive);
     inventory_negative.extend(merged_negative);
-    positive.extend(inventory_positive);
-    negative.extend(inventory_negative);
-
-    json!({
-        "server_time": utc_now,
-        "positive": positive.into_iter().map(ProjectedBuff::into_value).collect::<Vec<_>>(),
-        "negative": negative.into_iter().map(ProjectedBuff::into_value).collect::<Vec<_>>(),
-    })
+    ActiveBuffs {
+        positive,
+        negative,
+        inventory_positive,
+        inventory_negative,
+    }
 }
 
 fn catalog_item(category: &str, key: &str) -> Option<CatalogItem> {
@@ -2867,7 +3177,8 @@ fn game_perfume_tiers_only_show_and_reward_the_best_owned_bottle_per_target() {
         let owned = |name: &str| item_count(profile, "Парфюм", name) > 0;
         assert_eq!(perfume_bonus("exp", owned), bonus);
         assert_eq!(perfume_bonus("coins", owned), 0.10);
-        let view = buffs_projection(profile, "2026-12-17T10:00:00", "2026-12-17T10:00:00Z");
+        let view = active_buffs(profile, "2026-12-17T10:00:00", "2026-12-17T10:00:00Z")
+            .into_value("2026-12-17T10:00:00Z");
         let shown = view["positive"].as_array().unwrap();
         assert_eq!(shown.len(), 3);
         assert!(shown
@@ -2939,6 +3250,18 @@ pub(crate) fn is_cabinet_relic(key: &str) -> bool {
     RELIC_DEFINITIONS.iter().any(|item| item.key == key)
 }
 
+fn cabinet_set_active(gamer: &Map<String, Value>, definition: &CabinetSetDefinition) -> bool {
+    gamer
+        .get("cabinet_relics")
+        .and_then(Value::as_array)
+        .is_some_and(|values| {
+            definition
+                .relics
+                .iter()
+                .all(|relic| values.iter().any(|value| value.as_str() == Some(*relic)))
+        })
+}
+
 fn manuscripts_projection(gamer: &Map<String, Value>) -> Value {
     let journeys = gamer.get("manuscript_journeys").and_then(Value::as_object).map(|values| values.iter().map(|(key, milestones)| json!({"owner_key":key,"owner_name":Value::Null,"received_milestones":milestones.as_array().map(|items| items.iter().map(integer_value).collect::<Vec<_>>()).unwrap_or_default()})).collect::<Vec<_>>()).unwrap_or_default();
     let unlocked_relics = gamer.get("cabinet_relics").and_then(Value::as_array);
@@ -2948,7 +3271,7 @@ fn manuscripts_projection(gamer: &Map<String, Value>) -> Value {
         json!({"key":definition.key,"unlocked":unlocked,"name":if unlocked { json!(definition.name) } else { Value::Null },"description":if unlocked { json!(definition.description) } else { Value::Null },"condition":definition.condition,"progress":progress,"required":definition.required_projects,"effect_type":if unlocked { json!(definition.effect_type) } else { Value::Null },"bonus":if unlocked { json!(definition.bonus) } else { Value::Null },"effect_description":if unlocked { json!(definition.effect_description) } else { Value::Null }})
     }).collect::<Vec<_>>();
     let sets = CABINET_SET_DEFINITIONS.iter().map(|definition| {
-        let unlocked = unlocked_relics.is_some_and(|values| definition.relics.iter().all(|relic| values.iter().any(|value| value.as_str() == Some(*relic))));
+        let unlocked = cabinet_set_active(gamer, definition);
         json!({"key":definition.key,"name":definition.name,"description":definition.description,"relics":definition.relics,"unlocked":unlocked,"effect_type":definition.effect_type,"bonus":definition.bonus})
     }).collect::<Vec<_>>();
     let milestones = MANUSCRIPT_MILESTONE_DEFINITIONS.iter().map(|(progress, name, coins, exp, inspiration)| json!({"progress":progress,"name":name,"coins":coins,"exp":exp,"inspiration":inspiration})).collect::<Vec<_>>();
@@ -3152,6 +3475,115 @@ fn weekly_challenge_projection(gamer: &Map<String, Value>) -> Value {
     json!({"current": current, "catalog": catalog})
 }
 
+fn global_status(root: &Value, fields: &Map<String, Value>, day: &str) -> String {
+    let marker = &root["notifications"]["last_streak_loss"];
+    if marker["writing_day"].as_str().is_some()
+        && fields.get("last_global_streak_lost_date") == Some(&marker["lost_day"])
+        && fields.get("last_global_streak_lose_len") == Some(&marker["length"])
+        && fields
+            .get("global_streaks")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    {
+        let mut view = fields.clone();
+        view.insert(
+            "last_global_streak_lost_date".into(),
+            marker["writing_day"].clone(),
+        );
+        return crate::streaks::canonical_global_status(&view, day);
+    }
+    crate::streaks::canonical_global_status(fields, day)
+}
+
+fn global_streak_forecast(
+    connection: Option<&Connection>,
+    root: &Value,
+    day: &str,
+    buffs: &ActiveBuffs,
+    local_now: &str,
+    utc_now: &str,
+) -> Option<Value> {
+    // Historical reconstruction is display-only. Quote the same series the
+    // next command will use, at the current level and current coefficients.
+    let today = crate::streaks::date_days(day)?;
+    let gamer = root["gamer"].as_object()?;
+    let mut fields = crate::daily_goals::global_fields(root);
+    let last = crate::streaks::streak_summary(fields.get("global_streaks")).0;
+    if last.is_some_and(|date| date >= today) || !streak_reward_due(gamer, &fields, "global", day) {
+        return None;
+    }
+    let portable = if let Some(db) = connection {
+        if !crate::daily_goals::setting(db, "global_streak").ok()? {
+            return None;
+        }
+        crate::daily_goals::portable_account(db).ok()?
+    } else {
+        false
+    };
+    let gap = last.is_some_and(|date| date < today - 1);
+    if gap && !portable {
+        let before = crate::game_projection::streak_base(&fields, true).ok()?;
+        let loss = crate::game_codec::loss_after(&before, day).ok()?;
+        fields = crate::game_projection::streak_fields(&loss, true).ok()?;
+    }
+    let (length, lost) = crate::daily_goals::complete(&mut fields, true, day)?;
+    // Price admitted accounts from the exact representation used by replay.
+    // A blocked legacy account can still show a provisional local estimate.
+    let profile = portable
+        .then(|| {
+            crate::game_projection::account_base(root)
+                .and_then(|base| pricing_gamer(&base))
+                .ok()
+        })
+        .flatten();
+    let projected_buffs = profile
+        .as_ref()
+        .map(|gamer| active_buffs(gamer, local_now, utc_now));
+    let buffs = projected_buffs.as_ref().unwrap_or(buffs);
+    let gamer = profile.as_ref().unwrap_or(gamer);
+    let pending = portable
+        && (gap
+            || crate::daily_goals::ready_calendar_account(connection?)
+                .ok()?
+                .is_none()
+            || profile.is_none());
+    let level = integer_field(gamer, "level", 1).max(1) as u64;
+    let quote = |coin_cf, experience_cf| {
+        desktop_streak_amounts(
+            length,
+            level,
+            coin_cf,
+            experience_cf,
+            true,
+            if portable { 0 } else { lost },
+        )
+    };
+    // Report differences between successive rounded quotes.
+    let mut effects = Vec::new();
+    let mut record = |name: &str, before: (f64, f64), after: (f64, f64)| {
+        let coins = ((after.0 - before.0) * 10.0).round() / 10.0;
+        let experience = ((after.1 - before.1) * 10.0).round() / 10.0;
+        if coins != 0.0 || experience != 0.0 {
+            effects.push(json!({"name":name, "coins":coins, "experience":experience}));
+        }
+    };
+    let rates = RewardRates::from_buffs(gamer, buffs, |name, before, after| {
+        record(name, quote(before.0, before.1), quote(after.0, after.1))
+    });
+    let (coins, experience) = quote(rates.coins * rates.set, rates.xp * rates.set);
+    let mut estimate = json!({
+        "kind": if length == 1 { "start" } else { "extend" },
+        "length": length, "coins": coins, "experience": experience,
+    });
+    if !effects.is_empty() {
+        estimate["effects"] = Value::Array(effects);
+    }
+    if pending {
+        estimate["pending"] = json!(true);
+    }
+    Some(estimate)
+}
+
 fn project_state(
     connection: Option<&Connection>,
     root: &Value,
@@ -3189,38 +3621,44 @@ fn project_state(
         .and_then(Value::as_object)
         .or_else(|| root_object.get("game").and_then(Value::as_object));
     let global_status = global
-        .map(|value| crate::streaks::canonical_global_status(value, logical_day))
+        .map(|value| global_status(root, value, logical_day))
         .unwrap_or_else(|| "No".to_string());
-    let global_length = global
-        .and_then(|value| value.get("global_streaks"))
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
+    let streaks = global.and_then(|value| value.get("global_streaks"));
+    let global_length = crate::streaks::streak_summary(streaks).1;
     let global_max = global
         .and_then(|value| value.get("max_global_streak"))
         .and_then(Value::as_i64)
         .unwrap_or(global_length as i64)
         .max(global_length as i64);
+    let buffs = active_buffs(gamer, effects_now, now);
+    let forecast = if enabled && !matches!(global_status.as_str(), "Off" | "Complete") {
+        global_streak_forecast(connection, root, logical_day, &buffs, effects_now, now)
+    } else {
+        None
+    };
     let mut state = json!({
         "enabled": enabled, "server_time": now,
         "profile": {"level": level, "experience": number_field(gamer, "exp", 0.0).max(0.0), "next_level_experience": next_level_experience, "coins": number_field(gamer, "coins", 0.0), "inflation": number_field(gamer, "inflation", 1.0).max(1.0), "health": number_field(gamer, "health", max_health as f64).clamp(0.0, max_health as f64), "max_health": max_health, "inspiration": number_field(gamer, "inspiration", 0.0).clamp(0.0, 100.0), "max_inspiration": 100, "writing_session_streak": integer_field(gamer, "writing_session_streak", 0).max(0), "session_streak_shields": integer_field(gamer, "session_streak_shields", 0).clamp(0, 3), "session_grade_boosts": integer_field(gamer, "session_grade_boosts", 0).clamp(0, 1), "pending_bonuses": {"writing": number_field(gamer, "writing_reward_bonus", 0.0), "session": number_field(gamer, "session_reward_bonus", 0.0), "challenge": number_field(gamer, "challenge_reward_bonus", 0.0), "manuscript": number_field(gamer, "manuscript_reward_bonus", 0.0)}},
         "skills": skills_projection(gamer),
-        "buffs": buffs_projection(gamer, effects_now, now), "streak_freezes": {"date": now.get(..10).unwrap_or(now), "inventory_count": item_count(gamer, "Предметы", "Заморозка"), "global_available": false, "projects": []},
+        "buffs": buffs.into_value(now), "streak_freezes": {"date": now.get(..10).unwrap_or(now), "inventory_count": item_count(gamer, "Предметы", "Заморозка"), "global_available": false, "projects": []},
         "notifications": notifications, "inventory": inventory, "quests": quest_projection(gamer), "daily_challenge": daily_challenge_projection(gamer),
         "weekly_challenge": weekly_challenge_projection(gamer),
         "writing_session": {"server_time": now, "active": session_projection(gamer.get("writing_session"), now), "streak": integer_field(gamer, "writing_session_streak", 0), "history": gamer.get("writing_session_history").cloned().unwrap_or(json!([])), "modes": SESSION_MODE_DEFINITIONS.iter().map(|(key,name,description,reward_bonus)| json!({"key":key,"name":name,"description":description,"reward_bonus":reward_bonus})).collect::<Vec<_>>(), "intentions": SESSION_INTENTION_DEFINITIONS.iter().map(|(key,description)| json!({"key":key,"name":key,"description":description})).collect::<Vec<_>>(), "grades": [{"key":"gold","name":"Золото","target_ratio":1.5,"reward_multiplier":1.3},{"key":"silver","name":"Серебро","target_ratio":1.25,"reward_multiplier":1.15},{"key":"bronze","name":"Бронза","target_ratio":1.0,"reward_multiplier":1.0}], "allowed_durations_minutes":[15,25,45,60]},
         "inspiration": {"abilities": [{"key":"creative_surge","name":"Творческий импульс","description":"+25% к следующей записи.","cost":30,"bonus":0.25,"active":number_field(gamer,"writing_reward_bonus",0.0)>0.0},{"key":"session_spark","name":"Искра сессии","description":"+25% к следующей сессии.","cost":25,"bonus":0.25,"active":number_field(gamer,"session_reward_bonus",0.0)>0.0},{"key":"challenge_focus","name":"Фокус испытания","description":"+25% к следующему испытанию.","cost":40,"bonus":0.25,"active":number_field(gamer,"challenge_reward_bonus",0.0)>0.0}], "creative_event": gamer.get("pending_creative_event").cloned().unwrap_or(Value::Null), "creative_event_history": gamer.get("creative_event_history").cloned().unwrap_or(json!([]))},
         "specializations": specializations_projection(gamer, now), "manuscripts": manuscripts_projection(gamer), "bank":bank_projection(gamer, level), "custom_awards":custom_awards_projection(gamer), "shop": catalog_state(gamer, true)
     });
-    let current_length = if global_status.starts_with("Lose ") && !global_status.ends_with(" Start")
-    {
-        0
-    } else {
-        global_length
-    };
+    let current_length = crate::streaks::current_length(&global_status, global_length);
+    let history: Vec<_> = crate::streaks::streak_days(streaks)
+        .take(current_length)
+        .map(|(day, frozen)| json!({"day":crate::streaks::date_from_days(day),"frozen":frozen}))
+        .collect();
     state["global_streak"] = json!({
         "status": global_status,
         "length": current_length,
         "max_length": global_max,
+        "writing_day": logical_day,
+        "history": history,
+        "forecast": forecast,
     });
     if let Some(items) = gamer.get("items").and_then(Value::as_object) {
         let inventory_categories = state["inventory"]["categories"]
@@ -3753,9 +4191,9 @@ impl GameApplicationService {
         }
     }
 
-    /// Recover a trade from its actual inventory delta, never from display text.
-    /// Replay the same validation, price and message without writing anything.
-    pub(crate) fn matches_local_trade(
+    /// Replay a supported local command from its state delta, never from
+    /// display text. Require the exact result, including the new notification.
+    pub(crate) fn matches_local_command(
         mut before: Value,
         after: &Value,
         notice: &str,
@@ -3771,6 +4209,17 @@ impl GameApplicationService {
         else {
             return false;
         };
+        if legacy_deposit(old) && after["gamer"]["bank_account"]["fields"]["deposit"].is_null() {
+            // A manual withdrawal may precede maturity. Recompute the payout
+            // and archive from the open contract, including any lost interest.
+            let Ok(gamer) = gamer_object(&mut before) else {
+                return false;
+            };
+            return return_legacy_deposit(gamer, at, true).is_ok()
+                && append_game_notification(&mut before, notice, BANK_OPERATION_DONE, at, None)
+                    .is_ok()
+                && before == *after;
+        }
         let Some((item, delta)) = catalog().find_map(|item| {
             let delta =
                 item_count(new, item.category, item.key) - item_count(old, item.category, item.key);
@@ -4084,7 +4533,189 @@ fn add_experience(gamer: &mut Map<String, Value>, amount: f64) {
     }
 }
 
+fn streak_bonus_key(marker: &str) -> &'static str {
+    if marker == "global" {
+        "last_global_streak_bonus"
+    } else {
+        "last_streak_bonus"
+    }
+}
+
+fn streak_reward_due(gamer: &Map<String, Value>, fields: &Value, marker: &str, day: &str) -> bool {
+    let key = streak_bonus_key(marker);
+    let today = crate::streaks::date_days(day);
+    let due =
+        |date: &Value| crate::streaks::streak_date_days(date).is_none_or(|date| Some(date) < today);
+    due(&fields[key])
+        && gamer
+            .get("api_streak_reward_days")
+            .and_then(|days| days.get(marker))
+            .is_none_or(due)
+}
+
+fn desktop_streak_amounts(
+    length: usize,
+    level: u64,
+    coin_cf: f64,
+    experience_cf: f64,
+    global: bool,
+    lost: usize,
+) -> (f64, f64) {
+    let inflation = 1.0 + (level as f64 - 1.0) * 0.15;
+    let base = if length == 1 && lost == 0 {
+        50.0
+    } else {
+        10.0 * length as f64 * inflation
+    };
+    let coins = rounded_increment(base * coin_cf);
+    let experience = if length > 1 {
+        let base = if global { 1000.0 } else { 100.0 };
+        rounded_increment(base * length as f64 * experience_cf)
+    } else {
+        0.0
+    };
+    (coins, experience)
+}
+
+// Capture once per writing action: a local award can level the player up
+// before the global award, but both must use the same pricing snapshot.
+pub(crate) struct RewardRates {
+    level: u64,
+    coins: f64,
+    xp: f64,
+    set: f64,
+}
+
+impl RewardRates {
+    fn from_buffs(
+        gamer: &Map<String, Value>,
+        buffs: &ActiveBuffs,
+        mut record: impl FnMut(&str, (f64, f64), (f64, f64)),
+    ) -> Self {
+        let coins = buffs.streak_coefficient(gamer, "coins", |name, start, end| {
+            record(name, (start, 0.0), (end, 0.0))
+        });
+        let xp = buffs.streak_coefficient(gamer, "exp", |name, start, end| {
+            record(name, (0.0, start), (0.0, end))
+        });
+        let mut set = 1.0;
+        for item in CABINET_SET_DEFINITIONS
+            .iter()
+            .filter(|s| s.effect_type == "all_rewards" && cabinet_set_active(gamer, s))
+        {
+            let before = (coins * set, xp * set);
+            set += item.bonus;
+            record(item.name, before, (coins * set, xp * set));
+        }
+        Self {
+            level: integer_field(gamer, "level", 1).max(1) as u64,
+            coins,
+            xp,
+            set,
+        }
+    }
+    pub(crate) fn current(db: &Connection, gamer: &Value) -> Result<Self, String> {
+        let gamer = gamer.as_object().ok_or("invalid_game_payload")?;
+        let local = GameApplicationService::local_now(db).map_err(|e| e.to_string())?;
+        let utc = GameApplicationService::now(db).map_err(|e| e.to_string())?;
+        Ok(Self::from_buffs(
+            gamer,
+            &active_buffs(gamer, &local, &utc),
+            |_, _, _| {},
+        ))
+    }
+}
+
+// Old accounts can store only the final coefficient. Do not interpret
+// defaults inserted by the compatibility projection as a second baseline.
+fn pricing_gamer(base: &Value) -> Result<Map<String, Value>, String> {
+    let mut projection = crate::game_projection::materialize_account(&json!({}), base)?;
+    let mut gamer = projection["gamer"]
+        .as_object_mut()
+        .map(std::mem::take)
+        .ok_or("invalid_game_payload")?;
+    if !base["legacy"]["coefficients"].is_array() {
+        for key in ["coins", "exp"] {
+            if let Some(cf) = gamer["cf"][key].as_object_mut() {
+                cf.remove("base_value");
+            }
+        }
+    }
+    Ok(gamer)
+}
+
+/// Replay only the frozen account data and event clock. A peer can be in a
+/// different timezone, and a timed effect may have expired since the write.
+pub(crate) fn portable_rewards(
+    base: &Value,
+    utc: &str,
+    offset: i64,
+    marker: &str,
+    length: usize,
+    completion: Option<(f64, bool)>,
+) -> Result<Vec<ProgressReward>, String> {
+    let seconds = iso_epoch_seconds(utc).ok_or("invalid_game_payload")? + offset * 60;
+    let local = format!(
+        "{}{}",
+        iso_timestamp_from_epoch(seconds).trim_end_matches('Z'),
+        &utc[19..]
+    );
+    let mut profile = pricing_gamer(base)?;
+    let gamer = &mut profile;
+    let rates = RewardRates::from_buffs(gamer, &active_buffs(gamer, &local, utc), |_, _, _| {});
+    if let Some((total, stage)) = completion {
+        completion_rewards(gamer, total, if stage { 0.25 } else { 1.0 }, rates, length)
+    } else {
+        Ok((length > 0)
+            .then(|| desktop_streak_reward(&rates, marker, length, 0))
+            .into_iter()
+            .collect())
+    }
+}
+
+pub(crate) fn reward_offset(db: &Connection, now: &str) -> Result<i64, String> {
+    if GameApplicationService::configured_now(db).is_some() {
+        return Ok(0);
+    }
+    db.query_row(
+        "SELECT CAST(round((julianday(?1,'localtime')-julianday(?1))*1440) AS INTEGER)",
+        [now],
+        |row| row.get(0),
+    )
+    .map_err(|_| "game_storage_error".to_owned())
+}
+
+fn desktop_streak_reward(
+    rates: &RewardRates,
+    marker: &str,
+    length: usize,
+    lost: usize,
+) -> ProgressReward {
+    let global = marker == "global";
+    let (coins, experience) = desktop_streak_amounts(
+        length,
+        rates.level,
+        rates.coins * rates.set,
+        rates.xp * rates.set,
+        global,
+        lost,
+    );
+    let kind = match (global, length > 1, lost > 0) {
+        (true, true, _) => "global_streak_continued",
+        (true, false, _) => "global_streak_started",
+        (false, true, _) => "local_streak_continued",
+        (false, false, true) => "local_streak_restarted",
+        (false, false, false) => "local_streak_started",
+    };
+    ProgressReward {
+        kind,
+        coins,
+        experience,
+    }
+}
+
 pub(crate) fn award_desktop_streak(
+    rates: &RewardRates,
     gamer: &mut Value,
     fields: &mut Value,
     marker: &str,
@@ -4093,61 +4724,23 @@ pub(crate) fn award_desktop_streak(
     lost: usize,
 ) -> Option<ProgressReward> {
     let gamer = gamer.as_object_mut()?;
-    let global = marker == "global";
-    let key = if global {
-        "last_global_streak_bonus"
-    } else {
-        "last_streak_bonus"
-    };
-    let today = crate::streaks::date_days(day);
-    let due =
-        |date: &Value| crate::streaks::streak_date_days(date).is_none_or(|date| Some(date) < today);
-    let already_rewarded = !due(&fields[key])
-        || gamer
-            .get("api_streak_reward_days")
-            .and_then(|days| days.get(marker))
-            .is_some_and(|day| !due(day));
-    if already_rewarded {
+    if !streak_reward_due(gamer, fields, marker, day) {
         return None;
     }
-    let level = integer_field(gamer, "level", 1).max(1) as f64;
-    let inflation = 1.0 + (level - 1.0) * 0.15;
-    let base = if length == 1 && lost == 0 {
-        50.0
-    } else {
-        10.0 * length as f64 * inflation
-    };
-    let coins = rounded_increment(base * gamer_cf(gamer, "coins"));
-    add_number(gamer, "coins", coins);
-    let experience = if length > 1 {
-        let base = if global { 1000.0 } else { 100.0 };
-        rounded_increment(base * length as f64 * gamer_cf(gamer, "exp"))
-    } else {
-        0.0
-    };
+    let reward = desktop_streak_reward(rates, marker, length, lost);
+    add_number(gamer, "coins", reward.coins);
     if length > 1 {
-        add_experience(gamer, experience);
+        add_experience(gamer, reward.experience);
     }
     let date = json!({"__type__":"date","value":day});
-    fields[key] = date.clone();
+    fields[streak_bonus_key(marker)] = date.clone();
     let days = gamer
         .entry("api_streak_reward_days")
         .or_insert_with(|| json!({}));
     if let Some(days) = days.as_object_mut() {
         days.insert(marker.into(), date);
     }
-    let kind = match (global, length > 1, lost > 0) {
-        (true, true, _) => "global_streak_continued",
-        (true, false, _) => "global_streak_started",
-        (false, true, _) => "local_streak_continued",
-        (false, false, true) => "local_streak_restarted",
-        (false, false, false) => "local_streak_started",
-    };
-    Some(ProgressReward {
-        kind,
-        coins,
-        experience,
-    })
+    Some(reward)
 }
 
 // The progress row and its event already exist in this transaction. Apply the
@@ -4315,10 +4908,11 @@ impl GameApplicationService {
         let mut targets = Vec::new();
         if let Some(fields) = global {
             let (last, length, _) = crate::streaks::streak_summary(fields.get("global_streaks"));
+            let status = global_status(&root, fields, &logical_day);
             targets.push(json!({
                 "id":"global", "type":"global", "name":"Глобальный",
-                "status":crate::streaks::canonical_global_status(fields, &logical_day),
-                "length":length, "max_length":integer_field(fields, "max_global_streak", length as i64).max(length as i64),
+                "status":status,
+                "length":crate::streaks::current_length(&status, length), "max_length":integer_field(fields, "max_global_streak", length as i64).max(length as i64),
                 "last_effective_day":last.map(crate::streaks::date_from_days),
             }));
         }
@@ -4352,10 +4946,11 @@ impl GameApplicationService {
             let empty = Map::new();
             let fields = fields.unwrap_or(&empty);
             let (last, length, _) = crate::streaks::streak_summary(fields.get("streaks"));
+            let status = crate::streaks::canonical_local_status(fields, &logical_day, &Map::new());
             targets.push(json!({
                 "id":key, "type":kind, "name":name, "project_id":project_id, "stage_id":stage_id,
-                "status":crate::streaks::canonical_local_status(fields, &logical_day, &Map::new()),
-                "length":length, "max_length":integer_field(fields, "max_streak", length as i64).max(length as i64),
+                "status":status,
+                "length":crate::streaks::current_length(&status, length), "max_length":integer_field(fields, "max_streak", length as i64).max(length as i64),
                 "last_effective_day":last.map(crate::streaks::date_from_days),
             }));
         }
@@ -5624,7 +6219,7 @@ impl GameApplicationService {
                     .insert("paid_amount".into(), json!(new_value));
             }
             Ok((
-                Some("Банковская операция выполнена.".into()),
+                Some(BANK_OPERATION_DONE.into()),
                 Some(json!({"amount":amount})),
             ))
         })
@@ -5657,7 +6252,7 @@ impl GameApplicationService {
                 }
                 let total = return_legacy_deposit(gamer, now, allow_early)?;
                 return Ok((
-                    Some("Банковская операция выполнена.".into()),
+                    Some(BANK_OPERATION_DONE.into()),
                     Some(json!({"amount":total})),
                 ));
             }
@@ -5726,7 +6321,7 @@ impl GameApplicationService {
                     .insert(key.into(), Value::Null);
             }
             Ok((
-                Some("Банковская операция выполнена.".into()),
+                Some(BANK_OPERATION_DONE.into()),
                 Some(json!({"amount":value})),
             ))
         })
@@ -5846,6 +6441,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn game_event_diagnostics_distinguish_retries_recovery_and_exhaustion() {
+        let (mut db, path) = loss_database(100.0, 0);
+        for id in ["private-first", "private-second"] {
+            db.execute("INSERT INTO domain_events(event_id,event_type,project_id,delta_symbols,context_json,created_at,version) VALUES(?1,'ProgressAdded','p',100,'{}','now',999)", [id]).unwrap();
+        }
+        let check = |db: &mut Connection| {
+            serde_json::to_value(process_pending_events(db, 10).unwrap()).unwrap()
+        };
+        assert_eq!(check(&mut db), json!({"processed":0, "failed":2}));
+        db.execute(
+            "UPDATE domain_events SET version=?1 WHERE event_id='private-first'",
+            [EVENT_VERSION],
+        )
+        .unwrap();
+        assert_eq!(
+            check(&mut db),
+            json!({"processed":1, "failed":1, "recovered":1})
+        );
+        assert_eq!(
+            check(&mut db),
+            json!({"processed":0, "failed":1, "exhausted":1})
+        );
+        assert_eq!(check(&mut db), json!({"processed":0, "failed":0}));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn notification_projection_formats_legacy_datetime_without_exposing_json() {
         let notification = json!({
             "__type__": "Notification",
@@ -5905,6 +6528,542 @@ mod tests {
         )
         .unwrap()
     }
+
+    fn streak_view(db: Option<&Connection>, source: &Value, day: &str, enabled: bool) -> Value {
+        let now = "2026-10-06T01:00:00Z";
+        project_state(db, source, now, now, day, enabled).unwrap()["global_streak"].take()
+    }
+
+    #[test]
+    fn completion_pays_deadline_streak_and_ordinary_stage_separately_once() {
+        let (mut db, path) = loss_database(100.0, 0);
+        let mut source = loss_state(&db);
+        source["global_streak"]["global_streaks"] = json!([]);
+        source["gamer"]["level"] = json!(5);
+        source["gamer"]["coins"] = json!(0.0);
+        source["gamer"]["exp"] = json!(0.0);
+        source["gamer"]["specialization"] = json!("finisher");
+        source["gamer"]["cabinet_relics"] = json!(["first_binding"]);
+        source["gamer"]["items"]["Предметы"] = json!({"Литературный раб":2});
+        source["project_game_state"]["stage:p:s"] = json!({"streaks":["2026-10-01","freeze"]});
+        db.execute(
+            "UPDATE game_state SET payload_json=?1",
+            [source.to_string()],
+        )
+        .unwrap();
+        db.execute_batch("INSERT INTO settings(key,value_json) VALUES ('global_streak','true'),('game_mode','true')").unwrap();
+        for id in ["first", "duplicate"] {
+            db.execute("INSERT INTO domain_events(event_id,event_type,project_id,stage_id,context_json,created_at) VALUES(?1,'StageCompleted','p','s',?2,'now')",
+            params![id,json!({"key":"stage:p:s","deadline":"2027-01-01","total_symbols":2000}).to_string()]).unwrap();
+            assert_eq!(process_pending_events(&mut db, 10).unwrap().processed, 1);
+            let result = loss_state(&db);
+            // Streak: 25 × 2 × 1.5 × 1.6 and 5000 × 2 × 1.5.
+            // Stage: 2 × 100 × 0.25 × 1.5 × 1.05 × 1.2 and 100 times that in XP.
+            assert_eq!(result["gamer"]["coins"], 214.5);
+            assert_eq!(result["gamer"]["exp"], 24450.0);
+            assert_eq!(result["gamer"]["specialization_mastery"]["finisher"], 3);
+            let notices = result["notifications"]["new"].as_array().unwrap();
+            assert_eq!(notices.len(), 2);
+            assert_eq!(
+                notices[0]["fields"]["reward"]["kind"],
+                "local_streak_completed"
+            );
+            assert_eq!(notices[0]["fields"]["reward"]["coins"], 120.0);
+            assert_eq!(notices[1]["fields"]["reward"]["kind"], "completion");
+            assert_eq!(notices[1]["fields"]["reward"]["coins"], 94.5);
+        }
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn completion_respects_deadline_and_settings() {
+        let db = streak_database();
+        let mut state = json!({"gamer":{"level":10,"coins":0.0,"exp":0.0}});
+        let mut context = json!({"key":"project:p","total_symbols":1000,"streak_length":3});
+        for (i, expected) in [1, 1, 0, 2].into_iter().enumerate() {
+            context["key"] = json!(format!("project:{i}"));
+            if i == 1 {
+                context["deadline"] = json!("2027-01-01");
+                db.execute_batch(
+                    "UPDATE settings SET value_json='false' WHERE key='global_streak'",
+                )
+                .unwrap();
+            }
+            if i == 2 {
+                db.execute_batch("UPDATE settings SET value_json='false' WHERE key='game_mode'")
+                    .unwrap();
+            }
+            if i == 3 {
+                db.execute_batch("UPDATE settings SET value_json='true'")
+                    .unwrap();
+            }
+            let rewards = local_completion(
+                &db,
+                &mut state,
+                "ProjectCompleted",
+                context.as_object().unwrap(),
+                "p",
+            )
+            .unwrap();
+            assert_eq!(rewards.len(), expected);
+        }
+    }
+
+    #[test]
+    fn streak_start_and_extension_use_open_effects_without_changing_saved_rates() {
+        let db = streak_database();
+        let mut player = json!({"level":1,"coins":0.0,"exp":7999.0,
+            "cf":{"coins":{"base_value":1.0,"value":11.0},"exp":{"base_value":1.0,"value":1.0}},
+            "items":{"Предметы":{"Литературный раб":2}},
+            "buffs":[timed_buff("Часовое зелье супердоходности","2001-01-01T10:00:00Z").unwrap()],
+            "cabinet_relics":MANUSCRIPT_PATH_RELICS});
+        let rates = RewardRates::current(&db, &player).unwrap();
+        let start = desktop_streak_reward(&rates, "global", 1, 0);
+        assert_eq!((start.coins, start.experience), (77.3, 0.0));
+        let local = award_desktop_streak(
+            &rates,
+            &mut player,
+            &mut json!({}),
+            "local:project:p",
+            "2026-10-05",
+            2,
+            0,
+        )
+        .unwrap();
+        assert_eq!((local.coins, local.experience), (30.9, 309.0));
+        assert_eq!(player["level"], 2);
+        let global = award_desktop_streak(
+            &rates,
+            &mut player,
+            &mut json!({}),
+            "global",
+            "2026-10-05",
+            2,
+            0,
+        )
+        .unwrap();
+        assert_eq!((global.coins, global.experience), (30.9, 3090.0));
+        assert_eq!(player["cf"]["coins"]["value"], 11.0);
+    }
+
+    #[test]
+    fn streak_projection_quotes_the_real_extension_without_consuming_it() {
+        let mut source = json!({
+            "gamer":{"level":3, "cf":{"coins":{"value":1.125},"exp":1.23}},
+            "global_streak":{"global_streaks":[{"__type__":"date","value":"2026-10-02"},"freeze","freeze"],"max_global_streak":9}
+        });
+        let before = source.clone();
+        let day = "2026-10-05";
+        let view = streak_view(None, &source, day, true);
+        assert_eq!(
+            view,
+            json!({
+                "writing_day":day, "status":"Active", "length":3, "max_length":9,
+                "history":[{"day":"2026-10-02","frozen":false},{"day":"2026-10-03","frozen":true},{"day":"2026-10-04","frozen":true}],
+                "forecast":{"kind":"extend","length":4,"coins":58.5,"experience":4920.0}
+            })
+        );
+        assert_eq!(streak_view(None, &source, day, true), view);
+        assert!(streak_view(None, &source, day, false)["forecast"].is_null());
+        assert!(streak_view(None, &source, "2026-10-04", true)["forecast"].is_null());
+        assert!(streak_view(None, &source, "2026-10-03", true)["forecast"].is_null());
+        assert_eq!(source, before);
+        let mut fields = source["global_streak"].clone();
+        let (length, lost) = crate::daily_goals::complete(&mut fields, true, day).unwrap();
+        let rates = RewardRates::current(&streak_database(), &source["gamer"]).unwrap();
+        let reward = award_desktop_streak(
+            &rates,
+            &mut source["gamer"],
+            &mut fields,
+            "global",
+            day,
+            length,
+            lost,
+        )
+        .unwrap();
+        assert_eq!(view["forecast"]["coins"], reward.coins);
+        assert_eq!(view["forecast"]["experience"], reward.experience);
+        // The API reward marker alone also prevents a duplicate quote.
+        assert!(streak_view(None, &source, day, true)["forecast"].is_null());
+        source["global_streak"] = fields;
+        assert!(streak_view(None, &source, day, true)["forecast"].is_null());
+    }
+
+    #[test]
+    fn streak_projection_reports_a_delayed_loss_once_and_keeps_the_bonus_date() {
+        let (db, path) = loss_database(100.0, 0);
+        db.execute_batch("INSERT INTO settings(key,value_json) VALUES ('global_streak','true'),('game_mode','true')").unwrap();
+        let day = "2026-10-08";
+        assert!(refresh_global_loss(&db, day, "2026-10-09T01:00:00.000000Z").unwrap());
+        let source = loss_state(&db);
+        let writes = db.total_changes();
+        assert_eq!(
+            source["global_streak"]["last_global_streak_lost_date"]["value"],
+            "2026-10-05"
+        );
+        let today = streak_view(Some(&db), &source, day, true);
+        assert_eq!(today["status"], "Lose 3");
+        assert_eq!(today["length"], 0);
+        assert_eq!(today["history"], json!([]));
+        assert_eq!(today["max_length"], 3);
+        assert_eq!(
+            today["forecast"],
+            json!({"kind":"start","length":1,"coins":50.0,"experience":0.0})
+        );
+        assert!(!refresh_global_loss(&db, "2026-10-09", "2026-10-09T05:00:00.000000Z").unwrap());
+        assert_eq!(
+            streak_view(Some(&db), &source, "2026-10-09", true)["status"],
+            "No"
+        );
+        assert_eq!(db.total_changes(), writes);
+        assert_eq!(loss_state(&db), source);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    fn streak_database() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE settings(key TEXT, value_json TEXT);
+            INSERT INTO settings VALUES ('global_streak','true'),('game_mode','true');
+            CREATE TABLE cloud_game_migrations(account_id TEXT, owner_key TEXT, lifecycle TEXT);
+            CREATE TABLE cloud_game_blockers(account_id TEXT);
+            CREATE TABLE cloud_game_events(account_id TEXT, state TEXT);",
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn streak_forecast_matches_web_effects_and_reprices_on_reopening() {
+        let db = streak_database();
+        db.execute_batch("INSERT INTO cloud_game_migrations VALUES('local','account','active')")
+            .unwrap();
+        let mut source = json!({
+            "gamer":crate::game_projection::defaults(),
+            "global_streak":{"global_streaks":["2026-10-04"],"max_global_streak":1}
+        });
+        let gamer = &mut source["gamer"];
+        gamer["level"] = json!(3);
+        gamer["skills"]["profitability"] = json!(2);
+        gamer["skills"]["productivity"] = json!(4);
+        gamer["cf"]["exp"]["base_value"] = json!(2);
+        gamer["cf"]["exp"]["value"] = json!(2);
+        gamer["items"] = json!({
+            "Предметы":{"Литературный раб":2},
+            "Награды":{"⭐️ Банковский жетон":2},
+            "Парфюм":{"Paper Dove":1}
+        });
+        gamer["buffs"] = json!([
+            timed_buff("Часовое зелье доходности", "2026-10-05T12:00:00Z").unwrap(),
+            timed_buff("Часовое зелье познания", "2026-10-05T12:00:00Z").unwrap()
+        ]);
+        gamer["writing_reward_bonus"] = json!(0.25);
+        gamer["inspiration"] = json!(100);
+        let before = source.clone();
+        let writes = db.total_changes();
+        let base = crate::game_projection::account_base(&source).unwrap();
+        assert_eq!(
+            crate::game_sync::global_streak_reward(&base, 2).unwrap(),
+            (26.0, 4000.0)
+        );
+        for connection in [None, Some(&db)] {
+            for (now, coins, experience) in [
+                ("2026-10-05T11:59:59Z", 57.2, 5000.0),
+                ("2026-10-05T12:30:00Z", 70.2, 7000.0),
+                ("2026-10-05T13:00:00Z", 57.2, 5000.0),
+            ] {
+                let view = project_state(
+                    connection,
+                    &source,
+                    now,
+                    "2026-10-05T15:00:00",
+                    "2026-10-05",
+                    true,
+                )
+                .unwrap();
+                let mut forecast = view["global_streak"]["forecast"].clone();
+                let effects = forecast.as_object_mut().unwrap().remove("effects").unwrap();
+                let mut expected = vec![json!({"name":"Доходность","coins":13.0,"experience":0.0})];
+                if coins == 70.2 {
+                    expected.push(
+                        json!({"name":"Часовое зелье доходности","coins":13.0,"experience":0.0}),
+                    );
+                }
+                expected.push(json!({"name":"📃 Литературная поддержка дохода","coins":13.0,"experience":0.0}));
+                expected.push(json!({"name":"⭐️ Квестовая специализация: монеты","coins":1.3,"experience":0.0}));
+                if coins == 70.2 {
+                    expected.push(
+                        json!({"name":"Часовое зелье познания","coins":0.0,"experience":2000.0}),
+                    );
+                }
+                expected.push(
+                    json!({"name":"📃 Литературная поддержка","coins":0.0,"experience":1000.0}),
+                );
+                assert_eq!(effects, Value::Array(expected));
+                if connection.is_none() {
+                    let gamer = source["gamer"].as_object().unwrap();
+                    let rates = RewardRates::from_buffs(
+                        gamer,
+                        &active_buffs(gamer, "2026-10-05T15:00:00", now),
+                        |_, _, _| {},
+                    );
+                    let mut player = source["gamer"].clone();
+                    let mut fields = source["global_streak"].clone();
+                    let paid = award_desktop_streak(
+                        &rates,
+                        &mut player,
+                        &mut fields,
+                        "global",
+                        "2026-10-05",
+                        2,
+                        0,
+                    )
+                    .unwrap();
+                    assert_eq!((paid.coins, paid.experience), (coins, experience));
+                    assert_eq!(
+                        forecast,
+                        json!({"kind":"extend","length":2,"coins":coins,"experience":experience})
+                    );
+                    continue;
+                }
+                assert_eq!(
+                    forecast,
+                    json!({
+                        "kind":"extend","length":2,"coins":coins,"experience":experience
+                    })
+                );
+            }
+        }
+        assert_eq!(source, before);
+        assert_eq!(db.total_changes(), writes);
+    }
+
+    #[test]
+    fn streak_forecast_applies_complete_manuscript_set_once_before_reward_rounding() {
+        let db = streak_database();
+        db.execute_batch("INSERT INTO cloud_game_migrations VALUES('local','account','active')")
+            .unwrap();
+        for connection in [None, Some(&db)] {
+            let mut source = json!({
+                "gamer":crate::game_projection::defaults(),
+                "global_streak":{"global_streaks":[],"max_global_streak":1}
+            });
+            let quote = |root: &Value| {
+                streak_view(connection, root, "2026-10-05", true)["forecast"].clone()
+            };
+            let mut relics = AUTHORS_LIBRARY_RELICS.to_vec();
+            relics.extend(&MANUSCRIPT_PATH_RELICS[..4]);
+            source["gamer"]["cabinet_relics"] = json!(relics);
+            assert_eq!(
+                quote(&source),
+                json!({"kind":"start","length":1,"coins":50.0,"experience":0.0})
+            );
+            relics.push(MANUSCRIPT_PATH_RELICS[4]);
+            source["gamer"]["cabinet_relics"] = json!(relics);
+            assert_eq!(
+                quote(&source),
+                json!({"kind":"start","length":1,"coins":51.5,"experience":0.0,
+                "effects":[{"name":"Путь большой рукописи","coins":1.5,"experience":0.0}]})
+            );
+            source["global_streak"]["global_streaks"] = json!(["2026-10-04"]);
+            assert_eq!(
+                quote(&source),
+                json!({"kind":"extend","length":2,"coins":20.6,"experience":2060.0,
+                "effects":[{"name":"Путь большой рукописи","coins":0.6,"experience":60.0}]})
+            );
+            source["gamer"]["level"] = json!(2);
+            source["gamer"]["cf"]["coins"] = json!(1.05);
+            source["gamer"]["cf"]["exp"] = json!(1.000049);
+            assert_eq!(
+                quote(&source),
+                json!({"kind":"extend","length":2,"coins":24.9,"experience":2060.2,
+                "effects":[{"name":"Путь большой рукописи","coins":0.7,"experience":60.1}]})
+            );
+        }
+    }
+
+    #[test]
+    fn synced_streak_forecast_does_not_apply_equipment_twice_to_a_final_coefficient() {
+        let db = streak_database();
+        db.execute_batch("INSERT INTO cloud_game_migrations VALUES('local','account','active')")
+            .unwrap();
+        let mut source = json!({"gamer":crate::game_projection::defaults(),"global_streak":{"global_streaks":["2026-10-04"],"max_global_streak":1}});
+        source["gamer"]["cf"]["coins"]["value"] = json!(2.);
+        source["gamer"]["items"]["Предметы"] = json!({"Литературный раб":2});
+        let base = crate::game_projection::account_base(&source).unwrap();
+        let reward = portable_rewards(&base, "2026-10-05T12:00:00Z", 0, "global", 2, None)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let view = streak_view(Some(&db), &source, "2026-10-05", true);
+        assert_eq!(reward.coins, 40.);
+        assert_eq!(view["forecast"]["coins"], reward.coins);
+        assert_eq!(view["forecast"]["experience"], reward.experience);
+    }
+
+    #[test]
+    fn streak_forecast_rounds_skill_only_and_expired_coefficients_before_pricing() {
+        let mut source = json!({
+            "gamer":crate::game_projection::defaults(),
+            "global_streak":{"global_streaks":["2026-10-04"],"max_global_streak":1}
+        });
+        source["gamer"]["level"] = json!(2);
+        source["gamer"]["skills"]["productivity"] = json!(1);
+        let db = streak_database();
+        db.execute_batch("INSERT INTO cloud_game_migrations VALUES('local','account','blocked')")
+            .unwrap();
+        let quote =
+            |root: &Value| streak_view(Some(&db), root, "2026-10-05", true)["forecast"].clone();
+        let forecast = quote(&source);
+        assert_eq!(forecast["experience"], 2800.0);
+        assert!(forecast.get("payout").is_none());
+        assert_eq!(forecast["pending"], true);
+        source["gamer"]["skills"]["productivity"] = json!(0);
+        source["gamer"]["cf"]["exp"] = json!({"base_value":1.375,"value":2.375});
+        source["gamer"]["buffs"] =
+            json!([timed_buff("Часовое зелье познания", "2026-10-04T12:00:00Z").unwrap()]);
+        let expired = quote(&source);
+        assert_eq!(expired["experience"], 2800.0);
+        assert!(expired.get("payout").is_none());
+    }
+
+    #[test]
+    fn streak_forecast_respects_local_debuff_expiry_cached_values_and_empty_inventory() {
+        let mut source = json!({
+            "gamer":{
+                "level":1,"cf":{"coins":{"base_value":1.5,"value":2.0},"exp":2.0},
+                "skills":{"profitability":2,"productivity":4},
+                "buffs":[{"__type__":"game_data.Buff","fields":{
+                    "target_cf":"coins","value":0.5,"start_time":{"__type__":"datetime","value":"2026-10-05T15:00:00"},
+                    "duration_minutes":60
+                }}],
+                "debuffs":[{"buff_type":"negative","target_cf":"coins","value":0.25,"end_time":"2026-10-05T15:30:00"}],
+                "items":{"Парфюм":{"Paper Dove":1},"Предметы":{"Литературный раб":0,"Ноутбук Роалинг":1}}
+            },
+            "global_streak":{"global_streaks":["2026-10-04"],"max_global_streak":1}
+        });
+        let quote = |root: &Value, local: &str| {
+            let view = project_state(
+                None,
+                root,
+                "2026-10-05T12:00:00Z",
+                local,
+                "2026-10-05",
+                true,
+            )
+            .unwrap();
+            view["global_streak"]["forecast"].clone()
+        };
+        let during = quote(&source, "2026-10-05T15:00:00");
+        assert_eq!(during["coins"], 35.0);
+        assert_eq!(during["experience"], 4000.0);
+        assert!(during.get("payout").is_none());
+        assert_eq!(during["effects"][0]["coins"], 10.0);
+        assert_eq!(during["effects"][1]["coins"], -5.0);
+        let matched = quote(&source, "2026-10-05T15:30:00");
+        assert_eq!(matched["coins"], 40.0);
+        assert!(matched.get("payout").is_none());
+        assert_eq!(quote(&source, "2026-10-05T16:00:00")["coins"], 30.0);
+        source["global_streak"]["global_streaks"] = json!([]);
+        let start = quote(&source, "2026-10-05T15:00:00");
+        assert_eq!(start["coins"], 87.5);
+        assert_eq!(start["experience"], 0.0);
+        assert!(start.get("payout").is_none());
+    }
+
+    #[test]
+    fn streak_projection_distinguishes_standalone_and_portable_restart_rules() {
+        let db = streak_database();
+        let day = "2026-10-05";
+        let mut source = json!({
+            "gamer":crate::game_projection::defaults(),
+            "global_streak":{"global_streaks":[],"max_global_streak":3,
+                "global_streak_status":"Lose 3","last_global_streak_lost_date":day,"last_global_streak_lose_len":3}
+        });
+        source["gamer"]["cf"]["coins"]["value"] = json!(1.125);
+        assert_eq!(
+            streak_view(Some(&db), &source, day, true)["forecast"]["coins"],
+            11.3
+        );
+        db.execute_batch("INSERT INTO cloud_game_migrations VALUES('local','account','active')")
+            .unwrap();
+        let writes = db.total_changes();
+        assert_eq!(
+            streak_view(Some(&db), &source, day, true)["forecast"],
+            json!({"kind":"start","length":1,"coins":56.3,"experience":0.0})
+        );
+        source["global_streak"]["last_global_streak_bonus"] = json!(day);
+        assert!(streak_view(Some(&db), &source, day, true)["forecast"].is_null());
+        source["global_streak"] =
+            json!({"global_streaks":["2026-10-03","freeze"],"max_global_streak":3});
+        assert_eq!(
+            streak_view(Some(&db), &source, day, true)["forecast"],
+            json!({"kind":"extend","length":3,"coins":33.8,"experience":3000.0})
+        );
+        let old = streak_view(Some(&db), &source, "2026-10-07", true);
+        assert_eq!(old["status"], "No");
+        assert_eq!(old["length"], 0);
+        assert_eq!(old["history"], json!([]));
+        assert_eq!(
+            old["forecast"],
+            json!({"kind":"start","length":1,"coins":56.3,"experience":0.0,"pending":true})
+        );
+        assert_eq!(db.total_changes(), writes);
+    }
+
+    #[test]
+    fn streak_projection_estimates_blocked_portable_days_without_admitting_legacy_fields() {
+        let db = streak_database();
+        db.execute_batch(
+            "INSERT INTO cloud_game_migrations VALUES('local','account','active');
+            INSERT INTO cloud_game_blockers VALUES('local');",
+        )
+        .unwrap();
+        let mut source = json!({
+            "gamer":crate::game_projection::defaults(),
+            "extensions":{"legacy_custom_state":{"preserve":true}},
+            "global_streak":{"global_streaks":[
+                {"__type__":"date","value":"2026-10-01"},"freeze",
+                {"__type__":"date","value":"2026-10-03"},{"__type__":"date","value":"2026-10-04"}],
+                "global_streak_status":"Go","max_global_streak":11,
+                "last_global_streak_bonus":{"__type__":"date","value":"2026-10-04"}}
+        });
+        source["gamer"]["level"] = json!(3);
+        source["gamer"]["cf"]["coins"]["value"] = json!(1.125);
+        source["gamer"]["cf"]["exp"]["value"] = json!(1.15);
+        assert!(crate::game_projection::account_base(&source).is_err());
+        let writes = db.total_changes();
+        let day = "2026-10-15";
+        let old = streak_view(Some(&db), &source, day, true);
+        assert_eq!(old["status"], "No");
+        assert_eq!(old["history"], json!([]));
+        assert_eq!(
+            old["forecast"],
+            json!({"kind":"start","length":1,"coins":56.3,"experience":0.0,"pending":true})
+        );
+        let next = streak_view(Some(&db), &source, "2026-10-05", true);
+        assert_eq!(
+            next["forecast"],
+            json!({"kind":"extend","length":5,"coins":73.2,"experience":5750.0,"pending":true})
+        );
+        assert!(streak_view(Some(&db), &source, day, false)["forecast"].is_null());
+        source.as_object_mut().unwrap().remove("extensions");
+        assert!(crate::game_projection::account_base(&source).is_ok());
+        assert_eq!(
+            streak_view(Some(&db), &source, "2026-10-05", true)["forecast"],
+            next["forecast"]
+        );
+        source["global_streak"]["last_global_streak_bonus"] = json!(day);
+        assert!(streak_view(Some(&db), &source, day, true)["forecast"].is_null());
+        source["global_streak"]["last_global_streak_bonus"] = Value::Null;
+        source["gamer"]["api_streak_reward_days"]["global"] =
+            json!({"__type__":"date","value":day});
+        assert!(streak_view(Some(&db), &source, day, true)["forecast"].is_null());
+        assert_eq!(db.total_changes(), writes);
+    }
+
     #[test]
     fn game_read_only_signals_a_committed_calendar_change_once() {
         let (mut db, path) = loss_database(100.0, 0);
@@ -6458,7 +7617,8 @@ mod tests {
             }
         });
         let gamer = raw.as_object().expect("gamer fixture");
-        let projection = buffs_projection(gamer, "2026-09-06T19:00:00", "2026-09-06T19:00:00Z");
+        let projection = active_buffs(gamer, "2026-09-06T19:00:00", "2026-09-06T19:00:00Z")
+            .into_value("2026-09-06T19:00:00Z");
         let positive = projection["positive"].as_array().expect("positive buffs");
         let negative = projection["negative"].as_array().expect("negative buffs");
 

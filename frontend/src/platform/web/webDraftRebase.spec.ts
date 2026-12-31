@@ -140,6 +140,42 @@ it('accepts a lost response only after verifying the exact merged event', async 
   expect(result.materials!.notes[0]).toMatchObject({ title: 'Updated title', content: 'New text' })
 })
 
+it('verifies a merged event even after a later independent write without sending it twice', async () => {
+  const {session, signal, append, read, accept, push} = await setup()
+  await append(note)
+  const baseline = read()
+  await append({...note, cursor:2, create:false, eventId:crypto.randomUUID(), editedAt:later, title:'Updated title'})
+  const draft = change(note, last, 'New text')
+  push.mockImplementationOnce(async (_, __, items) => {
+    await accept(items[0]!)
+    await append({...note, cursor:4, eventId:crypto.randomUUID(), noteId:crypto.randomUUID()})
+    throw new ApiError(503, 'unavailable', '')
+  })
+  const result = await session.saveWebMaterial(draft, signal, [], baseline)
+  expect(result.cursor).toBe(5)
+  expect(result.materials!.notes.find(n => n.id === note.noteId)).toMatchObject({title:'Updated title', content:'New text'})
+  await append({...note, cursor:5, eventId:crypto.randomUUID(), noteId:crypto.randomUUID()})
+  expect(await session.saveWebMaterial(draft, signal, [], baseline)).toEqual(read())
+  expect(push).toHaveBeenCalledTimes(1)
+})
+
+it('re-pins a distinct new note but refuses an occupied id', async () => {
+  const {session, signal, append, read, accept, push} = await setup()
+  const baseline = read()
+  await append(note)
+  const draft = {...note, eventId:crypto.randomUUID()}
+  await expect(session.saveWebMaterial(draft, signal, [], baseline)).rejects.toMatchObject({code:'server_changed'})
+  expect(push).not.toHaveBeenCalled()
+  push.mockImplementationOnce(async (_, __, items, pin) => {
+    expect(pin).toMatchObject({cursor:2, parentId:null})
+    await accept(items[0]!)
+    throw new ApiError(0, 'request_timeout', '')
+  })
+  const result = await session.saveWebMaterial({...draft, noteId:crypto.randomUUID()}, signal, [], baseline)
+  expect(result.materials!.notes).toHaveLength(2)
+  expect(push).toHaveBeenCalledTimes(1)
+})
+
 it('bounds retries, keeps reader gates and never replays a deletion over an edit', async () => {
   const {session, signal, append, read, push} = await setup()
   await append(note)

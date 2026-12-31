@@ -1,5 +1,5 @@
 import { compareProjects } from '@/core/projects/catalog'
-import { observeFailure } from '@/diagnostics/reports'
+import { diagnostics } from '@/diagnostics/service'
 import type { ProjectReadRepository } from '@/core/repositories/projects'
 import type { Project, ProjectListQuery } from '@/types/api'
 import { mapProjects, type SqliteProjectReadModel } from './projectMapper'
@@ -12,14 +12,19 @@ interface SqliteBridge {
 async function bridge(): Promise<SqliteBridge> {
   const { invoke } = await import('@tauri-apps/api/core')
   return {
-    readProjects: () => observeFailure('desktop_project_read', 'projects', 'load', invoke<SqliteProjectReadModel>('read_sqlite_projects')),
+    readProjects: () => invoke<SqliteProjectReadModel>('read_sqlite_projects'),
     projectsOwner: () => invoke<'pickle' | 'sqlite'>('projects_storage_owner'),
   }
 }
 
+function readProjects(): Promise<Project[]> {
+  return diagnostics.observe('desktop_project_read', 'projects', 'load',
+    bridge().then(source => source.readProjects()).then(mapProjects))
+}
+
 export class SQLiteProjectReadRepository implements ProjectReadRepository {
   async listProjects(query: ProjectListQuery = {}): Promise<Project[]> {
-    const projects = mapProjects(await (await bridge()).readProjects())
+    const projects = await readProjects()
     const search = query.search?.trim().toLocaleLowerCase()
     return projects
       .filter((project) => !query.status || project.status === query.status)
@@ -29,7 +34,7 @@ export class SQLiteProjectReadRepository implements ProjectReadRepository {
   }
 
   async getProject(id: string): Promise<Project | null> {
-    const project = mapProjects(await (await bridge()).readProjects()).find((item) => item.id === id)
+    const project = (await readProjects()).find((item) => item.id === id)
     return project ?? null
   }
 

@@ -66,7 +66,7 @@ def _game_requests(tmp, path, identity, user, amk):
             endpoint += '?native_game_version=3'
         elif item['event']['version'] == 4:
             endpoint += '?native_game_version=4'
-        elif item['event']['version'] in range(5, 22):
+        elif account and item['event']['version'] in range(5, 24):
             endpoint += f"?native_game_version={item['event']['version']}"
         yield item, endpoint, body
 
@@ -586,6 +586,10 @@ def test_legacy_deposit_return_once_across_devices(cloud_client, tmp_path):
 
 def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_client, tmp_path):
     client, engine, user, token, headers, a, ia, b, ib, amk, boot = _game_pair(cloud_client, tmp_path)
+    for identity in (ia, ib):
+        caps = declaration(identity['device_id'])
+        caps['account']['streak_reward_events'] = True
+        assert client.put(GAME_READERS, headers=headers, json=caps).status_code == 204
     source = dict(gamer=json.loads((ROOT/'frontend/src/cloud/__fixtures__/gameLegacyDefaultsV1.json').read_text()))
     source['gamer'].update(coins=80, exp=1000, complete_bonus_projects=['project:old-local'])
     source['gamer']['items'].setdefault('Зелья', {})['Микро зелье здоровья'] = 2
@@ -662,8 +666,9 @@ def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_cl
         # The overdue one-day global series now emits its own loss event.
         assert db.execute(text("SELECT count(*) FROM sync_events WHERE entity_type IN ('project_game','account_game')")).scalar() == 9
     assert client.get('/api/v3/sync/encrypted/progress-reader-capabilities', headers=headers).json()['ready']
-    assert client.put('/api/v3/sync/encrypted/game-reader-capabilities', headers=headers,
-        json=declaration(c)).status_code == 204
+    caps = declaration(c)
+    caps['account']['streak_reward_events'] = True
+    assert client.put(GAME_READERS, headers=headers, json=caps).status_code == 204
     # Ordinary completion resumes the exact pending pair after C upgrades.
     assert emit_game(client, tmp_path, token, a, ia, user, amk, lose=True) == frozen
     for path, identity in ((a, ia), (b, ib)):
@@ -747,6 +752,10 @@ def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_cl
         receive_mixed(client,tmp_path,token,path,identity,user,amk)
     for o in command(tmp_path,a,ia,user,'view')['owners']:
         assert o['state']=='active', o
+    # Streak rewards are opt-in on the writing device. B still has to verify
+    # these credits against their authenticated sources with its switch off.
+    with sqlite3.connect(a) as db:
+        db.execute("INSERT OR REPLACE INTO settings(key,value_json) VALUES('global_streak','true')")
     owner = next(o for o in progress(tmp_path,a,ia,user,'view')['owners'] if o['stage_id']=='S1')
     assert 'entry' in progress(tmp_path,a,ia,user,'manual',stage_id='S1',expected=owner['tips'],total=1000)
     assert game(tmp_path,a,ia,user,'process')['processed']==1
@@ -754,12 +763,29 @@ def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_cl
     with sqlite3.connect(a) as db:
         assert db.execute("SELECT COUNT(*) FROM cloud_game_migrations WHERE lifecycle='blocked'").fetchone()[0] == 0
     emit_progress(client,tmp_path,token,a,ia,user,amk)
-    emit_game(client,tmp_path,token,a,ia,user,amk)
+    # An older reader stalls the new credits. Upgrading must resume the same
+    # encrypted events, without rerolling the streak or recomputing its effects.
+    assert client.put(GAME_READERS, headers=headers, json=declaration(c)).status_code == 204
+    credits = [(url, body) for item, url, body in _game_requests(tmp_path, a, ia, user, amk)
+               if item['event']['version'] == 23]
+    assert len(credits) == 2  # local writing credit and global growth
+    for url, body in credits:
+        assert url.endswith('?native_game_version=23')
+        denied = client.post(url, headers=headers, json=body)
+        assert denied.status_code == 409 and denied.json()['detail']['code'] == 'game_readers_not_ready'
+    assert client.put(GAME_READERS, headers=headers, json=caps).status_code == 204
+    sent = emit_game(client,tmp_path,token,a,ia,user,amk)
+    assert all(credit in sent for credit in credits)
     for path,identity in ((a,ia),(b,ib)):
         receive_mixed(client,tmp_path,token,path,identity,user,amk,game_first=True)
     completed = game(tmp_path,a,ia,user,'complete',stage_id='S1')
     assert 'error' not in completed,completed
     assert game(tmp_path,a,ia,user,'process')['processed']==1
+    (completion_credit,) = [row['event'] for row in command(tmp_path, a, ia, user, 'pending', sealed=False)
+                            if row['event']['header']['scope'] == 'account']
+    assert completion_credit['version'] == 23
+    assert completion_credit['action']['streak_days'] == 1
+    assert float(completion_credit['action']['reward']['experience']) > 0
     publish_pending(client,tmp_path,token,a,ia,user,amk)
     assert len(emit_game(client,tmp_path,token,a,ia,user,amk,lose=True)) == 2
     for path,identity in ((a,ia),(b,ib)):
@@ -847,11 +873,11 @@ def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_cl
         assert command(tmp_path,path,identity,user,'pending',sealed=False)==[]
         with sqlite3.connect(path) as db:
             # Reaching the stage target also publishes exactly one growth
-            # action (v1), separate from the earlier overdue loss (v2).
+            # action (v23), separate from the earlier overdue loss (v2).
             growth = db.execute("""
                 SELECT count(*) FROM cloud_game_events
                 WHERE json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.action.kind')='global_streak'
-                  AND json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.version')=1
+                  AND json_extract(CAST(substr(canonical_frame,21) AS TEXT),'$.version')=23
             """).fetchone()[0]
             assert growth == 1
     with engine.connect() as db:

@@ -1,19 +1,27 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { IonIcon } from '@ionic/vue'
 import { pencilOutline } from 'ionicons/icons'
 import GameArt from '../game/GameArt.vue'
 import StreakBadge from './StreakBadge.vue'
-import { streakIcon } from './streakIcon'
+import GlobalStreakDialog from './GlobalStreakDialog.vue'
+import { streakIcon } from './streakPresentation'
 import { useLocaleStore } from '@/stores/locale'
-import type { GlobalStreakSummary } from '@/types/api'
+import type { GlobalStreakLoader, GlobalStreakSummary } from '@/types/api'
 
-const props = defineProps<{ phone?: boolean; symbols?: number; globalStreak?: GlobalStreakSummary | null }>()
+const props = defineProps<{
+  phone?: boolean
+  symbols?: number
+  globalStreak?: GlobalStreakSummary | null
+  loadStreak?: GlobalStreakLoader
+}>()
 const streak = computed(() =>
   props.globalStreak?.enabled && props.globalStreak.status !== 'Off' ? props.globalStreak : null,
 )
 const locale = useLocaleStore()
 const t = locale.translate
+const showStreak = ref(false)
+watch(streak, value => { if (!value) showStreak.value = false })
 </script>
 
 <template>
@@ -30,12 +38,13 @@ const t = locale.translate
       <strong>{{ locale.formatNumber(symbols, 0) }} {{ locale.formatUnit('symbols', symbols) }}</strong>
     </section>
 
-    <section v-if="streak" class="workspace-summary workspace-summary--streak">
+    <button v-if="streak" type="button" class="workspace-summary workspace-summary--streak"
+      aria-haspopup="dialog" @click="showStreak = true">
       <GameArt v-if="phone" class="phone-streak-art" :icon="streakIcon(streak.status)" compact />
-      <div>
-        <p>{{ t('Ритм всех проектов') }}</p>
-        <h2>{{ t('Глобальный стрик') }}</h2>
-      </div>
+      <span>
+        <span v-if="!phone" class="streak-caption">{{ t('Ритм всех проектов') }}</span>
+        <span class="streak-title">{{ t('Глобальный стрик') }}</span>
+      </span>
       <strong v-if="phone">{{ new Intl.NumberFormat(locale.localeTag, { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(streak.length) }}</strong>
       <StreakBadge v-else
         :length="streak.length"
@@ -44,7 +53,8 @@ const t = locale.translate
         scope="global"
         show-max
       />
-    </section>
+    </button>
+    <GlobalStreakDialog v-if="streak && showStreak" :streak="streak" :load-streak="loadStreak" @close="showStreak = false" />
   </div>
 </template>
 
@@ -74,8 +84,17 @@ const t = locale.translate
   border-left-color: var(--nf-color-success);
 }
 
-.workspace-summaries:not(.phone) .workspace-summary:only-child { grid-column: 1 / -1; }
-.workspace-summary--streak { flex-wrap: wrap; }
+.workspace-summaries:not(.phone) .workspace-summary:only-child,
+.workspace-summaries:not(.phone) .workspace-summary--streak:first-child { grid-column: 1 / -1; }
+.workspace-summary--streak {
+  flex-wrap: wrap;
+  cursor: pointer;
+  color: var(--nf-color-text);
+  text-align: start;
+  font: inherit;
+}
+.workspace-summary--streak:is(:hover, :focus-visible) { border-color: var(--nf-color-accent); }
+.streak-caption, .streak-title { display: block; }
 
 .workspace-summary p,
 .workspace-summary h2,
@@ -83,13 +102,13 @@ const t = locale.translate
   margin: 0;
 }
 
-.workspace-summary p {
+.workspace-summary p, .streak-caption {
   color: var(--nf-color-text-muted);
   font-size: 0.72rem;
   font-weight: 700;
 }
 
-.workspace-summary h2 {
+.workspace-summary h2, .streak-title {
   margin-top: var(--nf-space-1);
   font-family: var(--nf-font-serif);
   font-size: 1.08rem;
@@ -144,7 +163,7 @@ const t = locale.translate
 .phone ion-icon { grid-row: 1 / 3; align-self: center; color: var(--nf-color-primary); font-size: 1.4rem; }
 .phone .phone-streak-art { grid-row: 1 / 3; align-self: center; }
 .phone p { display: none; }
-.phone h2 { margin: 0; font: 500 .75rem var(--nf-font-sans, sans-serif); color: var(--nf-color-text-muted); }
+.phone h2, .phone .streak-title { margin: 0; font: 500 .75rem var(--nf-font-sans, sans-serif); color: var(--nf-color-text-muted); }
 .phone .workspace-summary strong { min-width: 0; color: var(--nf-color-text); font-size: .92rem; text-align: left; }
 @media (max-width: 359px) {
   .phone ion-icon, .phone .phone-streak-art { display: none; }

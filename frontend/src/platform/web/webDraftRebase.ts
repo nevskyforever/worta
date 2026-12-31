@@ -1,4 +1,5 @@
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
+import type { JsonObject } from '@/types/notes'
 import { BrowserCloudReadError, type BrowserCloudProjectRead } from './cloudRead'
 import type { CloudProjectPlan } from './cloudProjectMetadataCreate'
 import { mergeNoteChanges } from './webNoteChanges'
@@ -92,6 +93,14 @@ export function canRenameFolder(before: WebCatalog, current: WebCatalog, id: str
   const a = before.heads.get('folder:' + id), b = current.heads.get('folder:' + id)
   return !!a?.payload && !!b?.payload && !a.deleted_at && !b.deleted_at && a.header.account_id === b.header.account_id
     && b.header.revision > a.header.revision && canonicalizeSyncTimestamp(editedAt) > canonicalizeSyncTimestamp(b.header.updated_at)
+}
+
+// The iframe can keep editing its submitted image while the confirmed save
+// has merged peer changes. Apply only the next edit to the confirmed image.
+export function rebaseRenderedMap(rendered: JsonObject, current: Record<string, unknown>, draft: JsonObject): JsonObject {
+  const merged = mergeMap({ data: rendered }, [{ data: current }, { data: draft }])
+  if (!merged || !replaySame(rendered, draft) && !replaySame(draft, current) && replaySame(merged.data, current)) stale()
+  return merged.data as JsonObject
 }
 
 // Keep all incoming edits pinned to the same authenticated account cursor.

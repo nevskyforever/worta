@@ -61,6 +61,47 @@ const shop: ShopCatalog = {
 }
 
 describe('InventoryShopPanel', () => {
+  it.each(['inventory', 'shop'] as const)('searches all %s categories and restores the previous filter', async view => {
+    const data = structuredClone(inventory)
+    const ticket = data.categories[0]!.items[0]!
+    ticket.count = 0
+    data.categories[1]!.items.push({
+      ...ticket, category: 'Зелья', id: 'Зелья:Зелье полёта', key: 'Зелье полёта', name: 'Зелье полёта',
+      description: 'Сохранить полёт', count: 2,
+    })
+    const wrapper = mount(InventoryShopPanel, {
+      props: { view, inventory: data, shop: { ...shop, categories: data.categories }, busy: false, canOpenCredit: false },
+      global: { plugins: [createPinia()] },
+    })
+    const active = () => wrapper.get('.item-category[aria-pressed=true]').attributes('value')
+    const search = wrapper.get('input[type="search"]')
+    const select = (name: string) => wrapper.get('.item-category[value="' + name + '"]').trigger('click')
+    expect(active()).toBe('Все')
+    expect(wrapper.findAll('.item-details')).toHaveLength(view === 'shop' ? 4 : 3)
+    expect(search.attributes('aria-label')).toBe(view === 'shop' ? 'Поиск по магазину' : 'Поиск по инвентарю')
+    await select('Предметы')
+    await search.setValue('  СОХРАНИТЬ ')
+    expect(active()).toBe('Все')
+    expect(wrapper.findAll('.item-category small').map(count => count.text())).toEqual(['2','1','1','0'])
+    await select('Зелья')
+    expect(wrapper.findAll('.item-details')).toHaveLength(1)
+    expect(wrapper.get('.item-details').attributes('value')).toBe('Зелье полёта')
+    await search.setValue('нет совпадений')
+    expect(wrapper.get('[role="status"]').text()).toBe('Ничего не найдено')
+    await search.trigger('keydown', { key: 'Escape' })
+    expect(active()).toBe('Предметы')
+    await search.setValue('полет   зелья')
+    expect(wrapper.get('.item-details').attributes('value')).toBe('Зелье полёта')
+    await search.setValue('опыт')
+    expect(wrapper.get('.item-details').attributes('value')).toBe('Печатная машинка Хемингуэя')
+    await wrapper.get('.item-search button').trigger('click')
+    expect(active()).toBe('Предметы')
+    await select('Все')
+    expect(wrapper.emitted('inventoryCategory')).toEqual(view === 'inventory' ? [['Предметы'], ['Все']] : undefined)
+    expect(wrapper.emitted('buy')).toBeUndefined()
+    expect(wrapper.emitted('use')).toBeUndefined()
+  })
+
   it('counts owned perfumes by tier and updates the stronger-bottle hint after a sale', async () => {
     const data = structuredClone(inventory)
     const perfumes = {
@@ -79,6 +120,11 @@ describe('InventoryShopPanel', () => {
     await wrapper.get('.perfume-filters button[value="niche"]').trigger('click')
     expect(wrapper.get('.empty-copy').text()).toBe('В этом классе пока нет ароматов.')
     await wrapper.get('.perfume-filters button[value="budget"]').trigger('click')
+    const search = wrapper.get('input[type="search"]')
+    await search.setValue('заморозка')
+    expect(wrapper.get('.item-details').attributes('value')).toBe('Заморозка')
+    await search.setValue('')
+    expect(wrapper.get('.perfume-filters [aria-pressed=true]').attributes('value')).toBe('budget')
     expect(wrapper.emitted('inventoryCategory')).toBeUndefined()
     expect(wrapper.findAll('.item-card')).toHaveLength(3)
     const open = (key: string) => wrapper.get('.item-details[value="' + key + '"]').trigger('click')
@@ -136,11 +182,11 @@ describe('InventoryShopPanel', () => {
     })
 
     expect(wrapper.get('.item-category[aria-pressed=true]').text()).toContain('Награды')
-    await wrapper.findAll('.item-category')[1]!.trigger('click')
+    await wrapper.get('.item-category[value="Зелья"]').trigger('click')
 
     expect(wrapper.emitted('inventoryCategory')?.[0]).toEqual(['Зелья'])
     await wrapper.setProps({ view: 'shop' })
-    expect(wrapper.get('.item-category[aria-pressed=true]').text()).toContain('Зелья')
+    expect(wrapper.get('.item-category[aria-pressed=true]').text()).toContain('Все')
     expect(wrapper.emitted('inventoryCategory')).toHaveLength(1)
   })
 
@@ -246,9 +292,9 @@ it('retains selectable authenticated inventory while hiding mutation controls in
   await wrapper.get('.item-details').trigger('click')
   expect(wrapper.get('.item-description').text()).toBe('Лотерея')
   expect(wrapper.find('.item-actions').exists()).toBe(false)
-  expect(wrapper.find('input').exists()).toBe(false)
+  expect(wrapper.find('input:not([type="search"])').exists()).toBe(false)
   await wrapper.get('.game-detail-close').trigger('click')
-  await wrapper.findAll('.item-category')[1]!.trigger('click')
+  await wrapper.get('.item-category[value="Зелья"]').trigger('click')
   expect(wrapper.findAll('.item-card')).toHaveLength(0)
   expect(wrapper.emitted('buy')).toBeUndefined()
   expect(wrapper.emitted('use')).toBeUndefined()
@@ -286,7 +332,7 @@ describe('item showcase', () => {
     expect(wrapper.emitted('addToCart')).toHaveLength(1)
     await wrapper.get('.item-details').trigger('click')
     expect(wrapper.findAll('.game-detail')).toHaveLength(1)
-    const quantity = wrapper.get('input')
+    const quantity = wrapper.get('#item-count')
     expect(quantity.attributes('max')).toBe('3')
     const add = wrapper.get('.purchase-confirm__actions button:nth-child(2)')
     const buy = wrapper.get('.purchase-confirm__actions button:last-child')
@@ -338,7 +384,7 @@ describe('item showcase', () => {
     })
     expect(wrapper.get('.item-details').text()).toContain('🎟️ Мой предмет')
     await wrapper.get('.item-details').trigger('click')
-    await wrapper.get('input').setValue('2')
+    await wrapper.get('#item-count').setValue('2')
     expect(wrapper.get('.item-actions').text()).toBe('🎟️ Мой предмет ×2')
     await wrapper.setProps({ inventory: { categories: [] } })
     expect(wrapper.find('.game-detail').exists()).toBe(false)

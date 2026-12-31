@@ -315,6 +315,30 @@ def test_sync_storage_upgrade_preserves_history_and_unique_cursor(migrated_datab
             assert db.execute(history).all() == before
 
 
+def test_streak_reader_upgrade_preserves_encrypted_game_history(migrated_database):
+    config = AlembicConfig(str(ROOT / 'alembic.ini'))
+    command.downgrade(config, 'document_delta')
+    history = text('SELECT * FROM sync_events JOIN encrypted_objects USING(user_id,event_id)')
+    with migrated_database.begin() as db:
+        _insert_user(db, USER_ONE, 'Upgrade')
+        _insert_event(db, USER_ONE, EVENT_ID, 1)
+        db.execute(text("UPDATE sync_events SET project_id=NULL, entity_type='account_game', "
+                        "entity_id='game:' || event_id::text"))
+        db.execute(text("""INSERT INTO encrypted_objects
+            (user_id,event_id,crypto_version,aad_version,nonce,ciphertext)
+            VALUES (:owner,:event,2,2,:nonce,:data)"""),
+            dict(owner=USER_ONE, event=EVENT_ID, nonce=os.urandom(24), data=os.urandom(100)))
+        before = db.execute(history).one()
+    with pytest.raises(RuntimeError, match='version 22 auto-freeze reader support'):
+        command.downgrade(config, 'game_reconcile_events')
+    command.upgrade(config, 'head')
+    command.upgrade(config, 'head')
+    with pytest.raises(RuntimeError, match='version 23 streak reward reader support'):
+        command.downgrade(config, 'document_delta')
+    with migrated_database.connect() as db:
+        assert db.execute(history).one() == before
+
+
 def test_project_lookup_upgrade_preserves_long_ids_and_cursor_index(migrated_database):
     config = AlembicConfig(str(ROOT / 'alembic.ini'))
     engine = migrated_database
@@ -361,8 +385,8 @@ def test_merge_both_sync_histories(migrated_database, previous):
     command.upgrade(config, 'head')
     command.upgrade(config, 'head')
     with migrated_database.connect() as db:
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'document_delta'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_streak_reward_events'
         assert db.scalar(text('SELECT server_sequence FROM sync_events WHERE event_id=:event'), {'event': EVENT_ID}) == 1
         assert db.scalar(text("SELECT to_regclass('public.ix_sync_events_project_type')")) is not None
         columns = {col['name'] for col in inspect(db).get_columns('sync_devices')}
-        assert {'account_game_savings_events', 'account_game_merge_events', 'account_game_reconcile_events', 'account_game_auto_freeze_events'} <= columns
+        assert {'account_game_savings_events', 'account_game_merge_events', 'account_game_reconcile_events', 'account_game_auto_freeze_events', 'account_game_streak_reward_events'} <= columns

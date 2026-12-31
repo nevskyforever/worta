@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { reportFailure } from '@/diagnostics/reports'
+import { safeError } from '@/diagnostics/events'
+import { diagnostics } from '@/diagnostics/service'
 import type { Update } from '@tauri-apps/plugin-updater'
 
 import {
@@ -21,12 +22,13 @@ export type UpdaterStatus =
   | 'error'
 
 const CHECK_TIMEOUT_MS = 10_000
+const RETRY_DELAY_MS = 500
 
-function withTimeout<T>(promise: Promise<T>): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, timeout: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const timeoutId = window.setTimeout(() => {
-      reject(new Error('Превышено время ожидания проверки обновлений.'))
-    }, CHECK_TIMEOUT_MS)
+      reject(Object.assign(new Error('Превышено время ожидания проверки обновлений.'), { code: 'request_timeout' }))
+    }, timeout)
     promise.then(resolve, reject).finally(() => window.clearTimeout(timeoutId))
   })
 }
@@ -62,6 +64,7 @@ export const useUpdaterStore = defineStore('updater', () => {
   let pendingMacUrl = ''
   let pendingMacSha256 = ''
   let pendingMacSize = 0
+  let interruptedCheck: string | undefined
 
   const supported = computed(() => supportsNativeUpdates())
   const busy = computed(() => (
@@ -77,10 +80,30 @@ export const useUpdaterStore = defineStore('updater', () => {
     return Math.min(100, Math.round((downloadedBytes.value / totalBytes.value) * 100))
   })
 
+  // Only retry failed reads. Never repeat a download, an installation or a verification failure.
+  async function checkOnceMoreOnNetworkFailure<T>(read: () => Promise<T>): Promise<T> {
+    const deadline = Date.now() + CHECK_TIMEOUT_MS
+    try { return await withTimeout(read(), CHECK_TIMEOUT_MS) }
+    catch (error) {
+      const details = safeError(error)
+      const network = ['connection_failed', 'network_error', 'request_timeout', 'http_5xx'].includes(String(details.error_code))
+        || (typeof error === 'string' && error.startsWith('Не удалось получить манифест обновления:'))
+      if (!network || Date.now() + RETRY_DELAY_MS >= deadline) throw error
+      interruptedCheck = diagnostics.record('application', 'load', 'retrying', interruptedCheck, { ...details, step: 1 }, 'warning')
+      await new Promise(resolve => window.setTimeout(resolve, RETRY_DELAY_MS))
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) throw error
+      return withTimeout(read(), remaining)
+    }
+  }
+
   async function checkForUpdates(manual = false): Promise<boolean> {
     if ((!supportsNativeUpdates() && !supportsMacUpdateChecks()) || busy.value) return false
     status.value = 'checking'
     errorMessage.value = ''
+    pendingUpdate = null
+    pendingMacUrl = ''
+    if (interruptedCheck) diagnostics.record('application', 'load', 'retrying', interruptedCheck)
     if (manual) dismissed.value = false
 
     try {
@@ -89,7 +112,7 @@ export const useUpdaterStore = defineStore('updater', () => {
           import('@tauri-apps/api/app'),
           import('@tauri-apps/api/core'),
         ])
-        const [currentVersion, manifest] = await withTimeout(Promise.all([
+        const [currentVersion, manifest] = await checkOnceMoreOnNetworkFailure(() => Promise.all([
           getVersion(),
           invoke<{
             version?: string
@@ -104,18 +127,21 @@ export const useUpdaterStore = defineStore('updater', () => {
           ? manifest.macos_arm
           : manifest.macos_intel
         const updateVersion = platformSection?.version ?? manifest.version ?? ''
-        pendingMacUrl = platformSection?.url ?? ''
-        pendingMacSha256 = platformSection?.sha256 ?? ''
-        pendingMacSize = platformSection?.size ?? 0
-        if (!updateVersion || !pendingMacUrl || !pendingMacSha256 || !pendingMacSize
-          || !isNewerVersion(updateVersion, currentVersion)) {
+        if (!/^\d+\.\d+\.\d+(?:[-+].+)?$/.test(updateVersion) || !platformSection?.url
+          || !platformSection.sha256 || !/^[a-f\d]{64}$/i.test(platformSection.sha256)
+          || !platformSection.size || !Number.isSafeInteger(platformSection.size) || platformSection.size < 1) {
+          throw Object.assign(new Error(locale.translate('Не удалось проверить обновления.')), { code: 'InvalidState' })
+        }
+        if (!isNewerVersion(updateVersion, currentVersion)) {
           availableVersion.value = ''
           releaseNotes.value = ''
           status.value = 'current'
           if (manual) notifications.success(locale.translate('Установлена актуальная версия приложения.'))
           return false
         }
-        pendingUpdate = null
+        pendingMacUrl = platformSection.url
+        pendingMacSha256 = platformSection.sha256
+        pendingMacSize = platformSection.size
         availableVersion.value = updateVersion
         releaseNotes.value = manifest.notes?.trim() ?? ''
         status.value = 'available'
@@ -123,9 +149,8 @@ export const useUpdaterStore = defineStore('updater', () => {
       }
 
       const { check } = await import('@tauri-apps/plugin-updater')
-      const update = await withTimeout(check({ timeout: CHECK_TIMEOUT_MS }))
+      const update = await checkOnceMoreOnNetworkFailure(() => check({ timeout: CHECK_TIMEOUT_MS }))
       pendingUpdate = update
-      pendingMacUrl = ''
       if (!update) {
         availableVersion.value = ''
         releaseNotes.value = ''
@@ -141,15 +166,21 @@ export const useUpdaterStore = defineStore('updater', () => {
       status.value = 'available'
       return true
     } catch (error) {
-      reportFailure('desktop_updater', 'application', 'load', error)
+      interruptedCheck = diagnostics.failure('application', 'load', error, interruptedCheck, {}, 'desktop_updater')
       errorMessage.value = errorText(error)
       status.value = 'error'
       if (manual) notifications.error(locale.translate('Не удалось проверить обновления.'))
       return false
+    } finally {
+      if (interruptedCheck && (status.value === 'available' || status.value === 'current')) {
+        diagnostics.record('application', 'load', 'recovered', interruptedCheck)
+        interruptedCheck = undefined
+      }
     }
   }
 
   async function installUpdate(): Promise<void> {
+    if (status.value !== 'available' || busy.value) return
     if (pendingMacUrl) {
       try {
         status.value = 'downloading'
@@ -187,14 +218,14 @@ export const useUpdaterStore = defineStore('updater', () => {
         const { exit } = await import('@tauri-apps/plugin-process')
         await exit(0)
       } catch (error) {
-        reportFailure('desktop_updater', 'application', 'update', error)
+        diagnostics.failure('application', 'update', error, undefined, {}, 'desktop_updater')
         errorMessage.value = errorText(error)
         status.value = 'error'
         notifications.error(locale.translate('Не удалось установить обновление.'))
       }
       return
     }
-    if (!pendingUpdate || busy.value) return
+    if (!pendingUpdate) return
     status.value = 'downloading'
     downloadedBytes.value = 0
     totalBytes.value = null
@@ -216,7 +247,7 @@ export const useUpdaterStore = defineStore('updater', () => {
       const { relaunch } = await import('@tauri-apps/plugin-process')
       await relaunch()
     } catch (error) {
-      reportFailure('desktop_updater', 'application', 'update', error)
+      diagnostics.failure('application', 'update', error, undefined, {}, 'desktop_updater')
       errorMessage.value = errorText(error)
       status.value = 'error'
       notifications.error(locale.translate('Не удалось установить обновление.'))

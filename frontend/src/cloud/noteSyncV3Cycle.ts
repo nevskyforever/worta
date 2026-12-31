@@ -343,7 +343,7 @@ export class NoteSyncV3Cycle {
     // Applying an echo can release a newer draft, and wire limits can make
     // a successful upload shorter than a page. Recheck only productive passes.
     if (this.workFamilies && !errors.length && !uploadPending && !queuedResolutions
-      && (Object.keys(uploads).length || documentApply?.applied || mapApply?.applied || progressApply?.applied)) {
+      && (Object.keys(uploads).length || documentApply?.applied || mapApply?.applied || progressApply?.applied || gameApply?.applied)) {
       if (!await stage('scan_outbox', async () => {
         const remaining = await work(false)
         uploadPending = ['document', 'map', 'stage', 'stage_order', 'project_game', 'project_metadata', 'progress']

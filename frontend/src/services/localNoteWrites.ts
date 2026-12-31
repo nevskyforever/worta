@@ -1,5 +1,4 @@
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { safeError } from '@/diagnostics/events'
 import { diagnostics } from '@/diagnostics/service'
 import { SQLiteProjectReadRepository } from '@/infrastructure/sqlite/projectReadRepository'
 import { desktopCloudEnabled } from '@/platform/desktopCloud'
@@ -11,7 +10,7 @@ const EVENT = 'nfprogress-local-note-write'
 function announceWrite(payload: string | { accountWrite: true } | { preferencesWrite: true }): void {
   void Promise.resolve().then(() => emit(EVENT, payload)).catch(error => {
     // A notification failure must not turn a committed local write into a failure.
-    diagnostics.record('sync', 'save', 'failed', undefined, safeError(error), 'warning')
+    diagnostics.failure('sync', 'save', error, undefined, {}, 'desktop_sync')
   })
 }
 
@@ -36,11 +35,17 @@ export async function announceProgressWrite(needsGame: boolean): Promise<void> {
   if (needsGame && desktopCloudEnabled() && window.__TAURI_INTERNALS__ !== undefined) {
     try {
       const { invoke } = await import('@tauri-apps/api/core')
-      const result = await invoke<{ processed: number; failed: number }>('process_game_events')
-      if (result.failed) diagnostics.record('game', 'progress_writer', 'failed', undefined,
-        { count: result.failed, applied: result.processed }, 'warning')
+      const { processed, failed, exhausted = 0, recovered = 0 } = await invoke<{
+        processed: number; failed: number; exhausted?: number; recovered?: number
+      }>('process_game_events')
+      // The native consumer owns its bounded retries. Do not replay a rewarded action here.
+      if (failed > exhausted) diagnostics.record('game', 'progress_writer', 'failed', undefined,
+        { count: failed - exhausted, applied: processed, retry: true }, 'warning')
+      if (exhausted) diagnostics.failure('game', 'progress_writer', 'sync_failed', undefined,
+        { count: exhausted, applied: processed }, 'desktop_game')
+      if (recovered) diagnostics.record('game', 'progress_writer', 'recovered', undefined, { count: recovered })
     } catch (error) {
-      diagnostics.record('game', 'progress_writer', 'failed', undefined, safeError(error), 'warning')
+      diagnostics.failure('game', 'progress_writer', error, undefined, {}, 'desktop_game')
     }
   }
   announceAccountWrite()
@@ -57,9 +62,7 @@ export async function afterProgressWrite<T extends ProgressResult | Project>(res
   try {
     const refreshed = await new SQLiteProjectReadRepository().getProject(project.id)
     if (refreshed) return { ...result, project: refreshed }
-  } catch (error) {
-    diagnostics.record('projects', 'load', 'failed', undefined, safeError(error), 'warning')
-  }
+  } catch { /* The repository already recorded the read failure. Keep the committed result. */ }
   return result
 }
 

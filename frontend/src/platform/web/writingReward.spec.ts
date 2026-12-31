@@ -2,7 +2,9 @@
 import { expect, it } from 'vitest'
 import facts from '@/cloud/__fixtures__/progressCodecV1.json'
 import projects from '@/cloud/__fixtures__/projectMetadataV2.json'
-import type { AccountGameBase } from '@/cloud/gameCodec'
+import type { AccountGameBase, ProjectGameEvent } from '@/cloud/gameCodec'
+import gameEvents from '@/cloud/__fixtures__/gameCodecV1.json'
+import { creditRewards } from './streakEffects'
 import { streakReward, transitionGame, writingCoefficients, writingReward } from '@/cloud/gameProjectTransition'
 import type { ProgressEvent } from '@/cloud/progressCodec'
 import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
@@ -10,7 +12,10 @@ import { createGameProfile, inventoryTrade, shopCatalog, type OnlineGame } from 
 import { OnlineProgress } from './onlineProgress'
 import { planWriting } from './writingReward'
 
-it('waits for the cumulative target after yesterday fell short, both on write and replay', async () => {
+it.each([
+  { name: 'waits for the cumulative target after yesterday fell short', rows: [[1, 50, 50, 0], [2, 150, 100, 0], [2, 200, 50, 1]] },
+  { name: 'starts a new plan after writing with tracking off', rows: [[1, 50, 50, 0], [2, 100, 50, 0, false], [3, 200, 100, 1]] },
+] as const)('$name on write and replay', async ({ rows }) => {
   const first = structuredClone(facts.examples[0]!.event) as ProgressEvent
   first.base_total = '0.000000'
   first.entries = []
@@ -30,13 +35,17 @@ it('waits for the cumulative target after yesterday fell short, both on write an
     entity_type: 'action' in value ? 'project_game' : 'progress',
   }, meta)
   await append(first)
-  for (const [day, total, delta, length] of [[1, 50, 50, 0], [2, 150, 100, 0], [2, 200, 50, 1]] as const) {
+  for (const [day, total, delta, length, enabled = true] of rows) {
+    if (meta.metadata!.streak_enabled !== enabled) {
+      meta.metadata!.streak_enabled = enabled
+      meta.header.event_id = crypto.randomUUID()
+    }
     const snapshot = view.view(h.project_id)
     const parent = snapshot.progressHeads[0]!.header
     const date = '2026-10-0' + day
     const at = date + 'T12:00:00.000000Z'
     const progress: ProgressEvent = { ...first, base_total: null, migration: null, selected_event_id: parent.event_id,
-      header: { ...h, event_id: crypto.randomUUID(), revision: parent.revision + 1, generation: parent.revision + 1,
+      header: { ...h, metadata_event_id: meta.header.event_id, event_id: crypto.randomUUID(), revision: parent.revision + 1, generation: parent.revision + 1,
         operation: 'append', parents: [parent.event_id], updated_at: at },
       entries: [{ entry_id: crypto.randomUUID(), unit: 'symbols', writing_day: date, occurred_at: at, writing_time: null,
         new_total: total.toFixed(6), delta: delta.toFixed(6) }] }
@@ -45,8 +54,15 @@ it('waits for the cumulative target after yesterday fell short, both on write an
     await append(progress)
     for (const action of plan.actions) await append(action)
     expect(plan.state.global_streak.history).toHaveLength(length)
-    expect(view.view(h.project_id).games[0]!.displayStreak?.history).toHaveLength(length)
-    game = { head: plan.credits.at(-1)!.header, state: plan.state }
+    const owner = view.view(h.project_id).games[0]!
+    expect((owner.rewardSeries ?? owner).displayStreak?.history).toHaveLength(length)
+    for (const credit of plan.credits) {
+      const source = plan.actions.at(-1)!
+      const next = { head: credit.header, state: transitionGame(credit, game.state, source) as AccountGameBase }
+      view.applyAccount(credit, game, next, ++sequence, source)
+      game = next
+    }
+    expect(game.state).toEqual(plan.state)
   }
 })
 
@@ -109,4 +125,30 @@ it('derives writing bonuses from the confirmed inventory, matching the Desktop b
   })
   expect(writingCoefficients(game.state)).toEqual(writingCoefficients(state))
   expect(() => transitionGame(credit, game.state, source)).toThrow('game_invalid_rule')
+})
+
+it('uses the encrypted writer offset for legacy buffs, UTC for timed items and ties-to-even stage units', () => {
+  const genesis = createGameProfile(crypto.randomUUID(), crypto.randomUUID())
+  const account = transitionGame(genesis) as AccountGameBase
+  account.legacy = {
+    coefficients: ['1.000000','1.000000','0.000000'], completed: {}, receipts: {}, savings: null,
+    buffs: [['🧪⚡️ Супербустер прибыли', '2026-10-06T15:00:00.001123', '2026-10-06T16:00:00.001456', '10.000000', 60, '']],
+  }
+  account.item_effects = { draws: [], potions: [['Часовое зелье познания', '2026-10-06T12:00:00Z']] }
+  account.cabinet = { journeys: [], relics: ['first_binding'] }
+  const stage = structuredClone(gameEvents.examples.find(row => row.name === 'stage-completion')!.event) as ProjectGameEvent
+  if (stage.action.kind !== 'completion') throw Error('fixture')
+  stage.action.total_symbols = '2000.000000'
+  stage.header.updated_at = '2026-10-06T12:00:00.001000Z'
+  const original = structuredClone(account)
+  // 2.5 rounds to 2, the binding applies to ordinary rewards only.
+  expect(creditRewards(account, stage, 2, 180)).toEqual({
+    ordinary: { coins: '577.500000', experience: '10500.000000' },
+    streak: { coins: '550.000000', experience: '20000.000000' },
+    total: { coins: '1127.500000', experience: '30500.000000' },
+  })
+  expect(creditRewards(account, stage, 2, -180).total).toEqual({ coins: '102.500000', experience: '30500.000000' })
+  stage.header.updated_at = '2026-10-06T13:00:00.001000Z'
+  expect(creditRewards(account, stage, 2, 180).total).toEqual({ coins: '102.500000', experience: '15250.000000' })
+  expect(account).toEqual(original)
 })

@@ -3,6 +3,7 @@ import { NormalUserAuthRuntime, StaleAuthContextError, type AuthContextSnapshot 
 import type { CloudProjectBootstrapRecord, CloudProjectBootstrapRepository, CloudProjectBootstrapScope } from '@/infrastructure/sqlite/cloudProjectBootstrapRepository'
 import { MetadataImportContinuationError, type MetadataImportSnapshot } from './projectMetadataMigrationRuntime'
 import type { NoteSyncProductionResult } from './noteSyncTransportRouter'
+import { isSyncCursor } from './syncProtocol'
 
 export class CloudProjectBootstrapBlockedError extends Error {
   readonly name = 'CloudProjectBootstrapBlockedError'
@@ -60,7 +61,12 @@ export type CloudProjectBootstrapStage =
   | 'initial_sync_completed'
   | 'remaining_work'
 
-export type CloudProjectBootstrapReporter = (stage: CloudProjectBootstrapStage) => void
+export interface CloudHistoryProgress {
+  confirmed: number | null
+  total: number | null
+}
+
+export type CloudProjectBootstrapReporter = (stage: CloudProjectBootstrapStage, history?: CloudHistoryProgress) => void
 
 interface BootstrapIdentity {
   readonly localAccountId: string
@@ -78,10 +84,26 @@ interface BootstrapWorkers {
   registerDevice(localAccountId: string, deviceId: string): Promise<unknown>
   sealOnce(): Promise<unknown>
   uploadOnce(localAccountId: string): Promise<unknown>
+  readConfirmed?(identity: BootstrapIdentity, canonicalUserId: string): Promise<number>
   runOnce(localAccountId: string, deviceId: string): Promise<NoteSyncProductionResult>
 }
 
 const MAX_BOOTSTRAP_UPLOAD_PASSES = 8
+// A gap can hold the common ACK in place while other pages are committed.
+// Bound speculative retries even when a faulty reader keeps reporting work.
+const MAX_PASSES_WITHOUT_CURSOR_CHANGE = 12
+
+function advancedInbox(result: NoteSyncProductionResult): boolean {
+  if (result.cycle.pulled.some(page => page.new_events > 0)) return true
+  const notes = result.transport_version === 1 ? result.cycle.applied
+    : result.transport_version === 2 ? result.cycle.mixedApply?.v1Pages : result.cycle.noteApply?.v1Pages
+  if (notes?.some(page => page.results.some(item => item.status === 'applied' || item.status === 'self_echo_applied'))) return true
+  if (result.transport_version !== 3) return false
+  const cycle = result.cycle
+  return !!cycle.queuedResolutions || Object.values(cycle.uploads ?? {}).some(count => count > 0)
+    || [cycle.metadataApply, cycle.structuralApply, cycle.documentApply, cycle.mapApply, cycle.progressApply, cycle.gameApply]
+      .some(pass => pass && (pass.applied > 0 || pass.conflicts > 0))
+}
 
 function scope(record: CloudProjectBootstrapRecord): CloudProjectBootstrapScope {
   return {
@@ -314,15 +336,60 @@ export class CloudProjectBootstrapCoordinator {
     report?: CloudProjectBootstrapReporter,
   ): Promise<CloudProjectBootstrapProgress> {
     this.assertCurrent(context)
-    const registry = await this.reconcile(identity)
+    let registry = await this.reconcile(identity)
     this.assertCurrent(context)
     if (!registry.readyForCycle) {
       report?.('remaining_work')
       return { project, registry, hasRemainingWork: true }
     }
     this.workers.assertUnlocked(context, identity)
-    report?.('pulling_remote_notes')
-    const cycle = await this.workers.runOnce(identity.localAccountId, identity.deviceId)
+    const initial = await this.workers.readConfirmed?.(identity, context.userId)
+    let confirmed = initial !== undefined && isSyncCursor(initial) ? initial : null
+    let waitingThrough = 0
+    let passesWithoutCursorChange = 0
+    // Don't chase writes arriving on another device forever. Only markReady
+    // can confirm a binding, even when the displayed account cursor is reached.
+    const target = registry.currentCursor
+    let result: NoteSyncProductionResult
+    do {
+      this.assertCurrent(context)
+      this.workers.assertUnlocked(context, identity)
+      report?.('pulling_remote_notes', { confirmed, total: registry.currentCursor })
+      result = await this.workers.runOnce(identity.localAccountId, identity.deviceId)
+      this.assertCurrent(context)
+      await this.confirmBindings(context, identity, registry)
+      registry = await this.reconcile(identity)
+      this.assertCurrent(context)
+      this.workers.assertUnlocked(context, identity)
+
+      const { ack } = result.cycle
+      const previous = confirmed
+      if (ack && (ack.status === 'stale' || !isSyncCursor(ack.cursor) || ack.cursor < (previous ?? 0))) break
+      if (ack) confirmed = ack.cursor
+      if (registry.readyForNormalCycle || !registry.readyForCycle || !automaticBindingWork(registry)?.length
+        || result.errors.length || result.cycle.errors.length || (confirmed !== null && confirmed >= target)) break
+
+      const advanced = confirmed !== null && (previous === null ? ack?.status === 'advanced' : confirmed > previous)
+      const v3 = result.transport_version === 3 ? result.cycle : undefined
+      if (v3?.noteApply?.errors.length) break
+      // Reaching new pages can unblock the first document even if the ACK
+      // hasn't moved. Re-reading the same waiting rows is not progress.
+      const scanned = Math.min(v3?.documentApply?.waitingThrough ?? 0, target)
+      if (advanced || scanned > waitingThrough) passesWithoutCursorChange = 0
+      else if (++passesWithoutCursorChange >= MAX_PASSES_WITHOUT_CURSOR_CHANGE || !advancedInbox(result)) break
+      waitingThrough = Math.max(waitingThrough, scanned)
+    } while (true)
+    const current = registry.local.find(item => item.project_id === project.project_id) ?? project
+    const hasRemainingWork = current.phase !== 'ready' || !registry.readyForNormalCycle || result.hasRemainingWork
+    report?.(hasRemainingWork ? 'remaining_work' : 'initial_sync_completed', { confirmed, total: registry.currentCursor })
+    return { project: current, registry, cycle: result, hasRemainingWork }
+  }
+
+  private async confirmBindings(
+    context: AuthContextSnapshot,
+    identity: BootstrapIdentity,
+    registry: CloudRegistryReconciliation,
+  ): Promise<void> {
     // Earlier confirmed projects had to wait for the last binding. The same
     // account pull covers them, but SQLite must verify each durable ACK separately.
     for (const record of registry.local) {
@@ -340,12 +407,6 @@ export class CloudProjectBootstrapCoordinator {
       }
     }
     this.assertCurrent(context)
-    const refreshed = await this.reconcile(identity)
-    this.assertCurrent(context)
-    const current = refreshed.local.find(item => item.project_id === project.project_id) ?? project
-    const hasRemainingWork = current.phase !== 'ready' || !refreshed.readyForNormalCycle || cycle.hasRemainingWork
-    report?.(hasRemainingWork ? 'remaining_work' : 'initial_sync_completed')
-    return { project: current, registry: refreshed, cycle, hasRemainingWork }
   }
 
   private async runSingleFlight(

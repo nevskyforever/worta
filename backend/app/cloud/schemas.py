@@ -969,6 +969,7 @@ class AccountGameReaderSupport(ProjectGameReaderSupport):
     merge_events: bool = Field(default=False, strict=True)
     reconcile_events: bool = Field(default=False, strict=True)
     auto_freeze_events: bool = Field(default=False, strict=True)
+    streak_reward_events: bool = Field(default=False, strict=True)
     codec_id: Literal[13]
     codec_version: Literal[0, 1, 2]
     reader_version: Literal[0, 1, 2]

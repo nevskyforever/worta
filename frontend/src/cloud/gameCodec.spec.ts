@@ -7,6 +7,25 @@ import { decryptAccountObject, encryptAccountObject } from '@/crypto/accountObje
 
 const examples = fixture.examples.map(v => ({ ...v, event: v.event as GameEvent }))
 describe('Game codec cross-language contract', () => {
+  it('binds local reward days and timezone to the v23 native account credit only', () => {
+    const source = examples.find(item => item.name === 'linked-reward')!.event
+    if (source.header.scope !== 'account' || source.action.kind !== 'reward') throw Error('fixture')
+    const action = { ...source.action, streak_days: GAME_LIMITS.days, utc_offset_minutes: -840 }
+    const event = { version: 23 as const, header: source.header, action }
+    expect(unframeGameEvent(frameGameEvent(event), 'account')).toEqual(event)
+    expect(() => validateGameEvent({ ...source, version: 23 })).toThrow()
+    expect(() => validateGameEvent({ ...event, version: 1 })).toThrow()
+    expect(() => validateGameEvent({ ...event, header: { ...event.header, rule: 'python-game-v1' } })).toThrow()
+    for (const patch of [{ streak_days: -1 }, { streak_days: 1.5 }, { streak_days: GAME_LIMITS.days + 1 },
+      { utc_offset_minutes: 841 }, { utc_offset_minutes: -841 }, { utc_offset_minutes: 0.1 }, { extra: 1 }])
+      expect(() => validateGameEvent({ ...event, action: { ...action, ...patch } })).toThrow()
+    const global = examples.find(item => item.name === 'global-streak')!.event
+    if (global.action.kind !== 'global_streak') throw Error('fixture')
+    validateGameEvent({ ...global, version: 23 })
+    for (const ids of [[], [crypto.randomUUID(), crypto.randomUUID()].sort()])
+      expect(() => validateGameEvent({ ...global, version: 23, action: { ...global.action, project_action_ids: ids } })).toThrow()
+  })
+
   it('restricts grouped calendar days to v22 with distinct, ordered owner proofs', () => {
     const root = examples.find(item => item.name === 'account-genesis')!.event.header
     if (root.scope !== 'account') throw Error('fixture')

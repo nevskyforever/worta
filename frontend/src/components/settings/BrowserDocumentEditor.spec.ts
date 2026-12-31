@@ -69,6 +69,42 @@ it('preserves local navigation of the same version and never publishes an unconf
   } finally { wrapper.unmount() }
 })
 
+it('retries only the pending document event, waits for connectivity and stops on unmount', async () => {
+  const { wrapper, editor, persist } = await setup(async () => null)
+  try {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await wrapper.setProps({ retryable: true, failed: true })
+    persist.mockResolvedValue(false)
+    editor.commands.insertContent('А')
+    await wrapper.vm.flush()
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(persist).toHaveBeenCalledTimes(3)
+    window.dispatchEvent(new Event('online'))
+    await flushPromises()
+    expect(persist).toHaveBeenCalledTimes(4)
+    for (const [edit] of persist.mock.calls) expect(edit).toBe(persist.mock.calls[0]![0])
+    expect(wrapper.emitted('dirty')?.at(-1)).toEqual([true])
+    wrapper.unmount()
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(persist).toHaveBeenCalledTimes(4)
+  } finally { vi.useRealTimers() }
+})
+
+it('resumes a dirty revision once another writer becomes idle', async () => {
+  const { wrapper, editor, persist } = await setup(async () => null)
+  try {
+    await wrapper.setProps({ busy: true })
+    editor.commands.insertContent('А')
+    expect(await wrapper.vm.flush()).toBe(false)
+    expect(persist).not.toHaveBeenCalled()
+    await wrapper.setProps({ busy: false })
+    await flushPromises()
+    expect(persist).toHaveBeenCalledOnce()
+    expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false])
+  } finally { wrapper.unmount() }
+})
+
 it.each(['search', 'interaction', 'edit'])('ignores a late position after %s', async action => {
   let finish!: (position: {kind: 'document'; selection: number}) => void
   const { wrapper, editor, focus } = await setup(() => new Promise(resolve => { finish = resolve }))

@@ -185,7 +185,7 @@ async function createSession(f: Awaited<ReturnType<typeof setup>>) {
   })
 }
 
-it.each(['upload', 'reference'])('distinguishes quota rejection of the project from rejection of its cover %s', async step => {
+it.each(['upload', 'reference', 'lost project receipt'])('distinguishes quota rejection of the project from rejection of its cover (%s)', async step => {
   const f = await setup()
   const session = await createSession(f)
   vi.mocked(encryptedSyncV3Api.materialCapabilities).mockResolvedValue({stage: true, document: true, note: true, map: true})
@@ -198,7 +198,7 @@ it.each(['upload', 'reference'])('distinguishes quota rejection of the project f
   vi.spyOn(encryptedSyncV3Api, 'coverReaderGate').mockResolvedValue({ready: true, missing_devices: 0})
   const download = vi.spyOn(encryptedCoversApi, 'download')
   const upload = vi.spyOn(encryptedCoversApi, 'upload').mockImplementation(async (_token, project_id, blob_id, envelope) => {
-    if (step === 'upload') throw refused
+    if (step !== 'reference') throw refused
     download.mockResolvedValue(structuredClone(envelope))
     return {project_id, blob_id, kind: 'project_cover', duplicate: false, size_bytes: envelope.ciphertext.length}
   })
@@ -220,6 +220,7 @@ it.each(['upload', 'reference'])('distinguishes quota rejection of the project f
           object: {...object, nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)},
         })),
       }))
+      if (step === 'lost project receipt') throw new ApiError(503, 'unavailable', '')
       return { protocol_version: 3, encrypted_sync_version: 3, current_cursor: items.length,
         results: items.map(({event}, index) => ({event_id: event.event_id, server_sequence: index + 1, duplicate: false})) }
     })
@@ -236,7 +237,7 @@ it.each(['upload', 'reference'])('distinguishes quota rejection of the project f
     expect(upload).toHaveBeenCalledOnce()
     expect(upload.mock.calls[0]![1]).toBe(result.projectId)
     await expect(create()).rejects.toMatchObject({code: 'duplicate_project_name'})
-    expect(push).toHaveBeenCalledTimes(step === 'upload' ? 2 : 3)
+    expect(push).toHaveBeenCalledTimes(step === 'reference' ? 3 : 2)
     expect(registry.projects).toHaveLength(1)
   } finally { await session.dispose() }
 })

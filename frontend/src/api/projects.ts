@@ -1,7 +1,6 @@
 import { afterAccountWrite, afterProgressWrite, afterProjectWrite } from '@/services/localNoteWrites'
 import { requireDesktopRuntime } from '@/platform/runtime'
 import { diagnostics } from '@/diagnostics/service'
-import { observeFailure } from '@/diagnostics/reports'
 import { apiRequest } from './client'
 import { invoke } from '@tauri-apps/api/core'
 import { getProjectReadRepository } from '@/infrastructure/projects/projectReadRepository'
@@ -150,7 +149,7 @@ export const projectsApi = {
   },
 
   reorder(projectIds: string[]): Promise<Project[]> {
-    if (desktopRuntime()) return observeFailure('desktop_projects', 'projects', 'reorder',
+    if (desktopRuntime()) return diagnostics.observe('desktop_projects', 'projects', 'reorder',
       invoke<Project[]>('reorder_projects', { projectIds })).then(afterAccountWrite)
     return apiRequest<Project[]>('/api/projects/order', {
       method: 'PUT', body: { project_ids: projectIds },
@@ -178,16 +177,19 @@ export const projectsApi = {
     if (desktopRuntime()) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       const settings = await settingsApi.get(signal)
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       if (settings.values.global_streak !== true) {
         return { enabled: false, status: 'Off', length: 0, max_length: 0 }
       }
-      const state = await invoke<Record<string, unknown>>('game_state')
-      const streak = state.global_streak as Record<string, unknown> | undefined
+      const { global_streak: streak } = await invoke<{ global_streak?: Partial<GlobalStreakSummary> }>('game_state')
       return {
         enabled: true,
         status: typeof streak?.status === 'string' ? streak.status : 'No',
         length: typeof streak?.length === 'number' ? streak.length : 0,
         max_length: typeof streak?.max_length === 'number' ? streak.max_length : 0,
+        writing_day: streak?.writing_day,
+        history: streak?.history,
+        forecast: streak?.forecast,
       }
     }
     return apiRequest<GlobalStreakSummary>('/api/projects/streaks/global', { signal })
@@ -208,13 +210,13 @@ export const projectsApi = {
   },
 
   remove(projectId: string): Promise<void> {
-    if (desktopRuntime()) return observeFailure('desktop_projects', 'projects', 'remove',
+    if (desktopRuntime()) return diagnostics.observe('desktop_projects', 'projects', 'remove',
       invoke<void>('delete_project', { command: { projectId } })).then(afterProjectWrite(projectId))
     return apiRequest<void>(projectPath(projectId), { method: 'DELETE' })
   },
 
   setArchived(projectId: string, archived: boolean): Promise<Project> {
-    if (desktopRuntime()) return observeFailure('desktop_projects', 'projects', 'update',
+    if (desktopRuntime()) return diagnostics.observe('desktop_projects', 'projects', 'update',
       invoke<Project>('set_project_archived', { command: { projectId, archived } })).then(afterProjectWrite(projectId))
     return apiRequest<Project>(`${projectPath(projectId)}/archive`, {
       method: 'POST',
@@ -223,7 +225,7 @@ export const projectsApi = {
   },
 
   complete(projectId: string): Promise<Project> {
-    if (desktopRuntime()) return observeFailure('desktop_projects', 'projects', 'update',
+    if (desktopRuntime()) return diagnostics.observe('desktop_projects', 'projects', 'update',
       invoke<Project>('complete_project', { command: { projectId } })).then(afterProgressWrite)
     return apiRequest<Project>(`${projectPath(projectId)}/complete`, { method: 'POST' })
   },
@@ -245,7 +247,7 @@ export const projectsApi = {
   },
 
   removeStage(projectId: string, stageId: string): Promise<void> {
-    if (desktopRuntime()) return observeFailure('desktop_stages', 'stages', 'remove',
+    if (desktopRuntime()) return diagnostics.observe('desktop_stages', 'stages', 'remove',
       invoke<void>('delete_stage', { command: { projectId, stageId } })).then(afterProjectWrite(projectId))
     return apiRequest<void>(stagePath(projectId, stageId), { method: 'DELETE' })
   },
@@ -259,7 +261,7 @@ export const projectsApi = {
   },
 
   completeStage(projectId: string, stageId: string): Promise<Project> {
-    if (desktopRuntime()) return observeFailure('desktop_stages', 'stages', 'update',
+    if (desktopRuntime()) return diagnostics.observe('desktop_stages', 'stages', 'update',
       invoke<Project>('complete_stage', { command: { projectId, stageId } })).then(afterProgressWrite)
     return apiRequest<Project>(`${stagePath(projectId, stageId)}/complete`, { method: 'POST' })
   },

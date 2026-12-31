@@ -306,7 +306,7 @@ export class NoteSyncRuntime {
     return this.bootstrap.bootstrapLocalProject(this.bootstrapIdentity(identity), projectId, report)
   }
 
-  async recoverExistingProject(projectId: string, localName: string): Promise<CloudProjectBootstrapProgress> {
+  async recoverExistingProject(projectId: string, localName: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress> {
     this.assertNotDisposed()
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
@@ -314,7 +314,7 @@ export class NoteSyncRuntime {
     const scope = this.bootstrapIdentity(identity)
     let result: CloudProjectBootstrapProgress
     try {
-      result = await this.bootstrap.importRemoteProject(scope, projectId, localName, undefined, 'recover_existing')
+      result = await this.bootstrap.importRemoteProject(scope, projectId, localName, report, 'recover_existing')
     } catch (error) {
       // Only a native refusal to prove the old binding permits a second
       // attempt. A fresh profile can still contain the original local project.
@@ -323,7 +323,7 @@ export class NoteSyncRuntime {
       const snapshot = await this.metadata.importSnapshot(identity.local_account_id, identity.device_id, projectId)
       this.assertUnlocked(context, identity)
       if (!snapshot?.head || !snapshot.metadata) throw error
-      result = await this.bootstrap.importRemoteProject(scope, projectId, localName, undefined, { recoverExisting: snapshot })
+      result = await this.bootstrap.importRemoteProject(scope, projectId, localName, report, { recoverExisting: snapshot })
     }
     this.assertUnlocked(context, identity)
     return result
@@ -584,6 +584,8 @@ export class NoteSyncRuntime {
         registerDevice: (localAccountId, deviceId) => deviceAck.registerOnce(localAccountId, deviceId),
         sealOnce: () => sealPendingNoteSyncIntents(intents, this.keys as RuntimeKeyContext),
         uploadOnce: localAccountId => router.uploadOnce(localAccountId),
+        readConfirmed: async ({ localAccountId, deviceId }, userId) =>
+          (await inboxRepository.readPullState(localAccountId, deviceId, userId)).ack_cursor,
         runOnce: (localAccountId, deviceId) => router.runOnce(localAccountId, deviceId),
       },
     )

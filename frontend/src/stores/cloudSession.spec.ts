@@ -183,7 +183,13 @@ describe('desktop cloud session owner', () => {
         { target_type: 'phase_game', project_index: 0, error_code: 'game_noncommutative_conflict' },
         { target_type: 'phase_progress', project_index: 1, error_code: 'stage_dependency_missing' },
       ]))
-      expect(JSON.stringify(phases)).not.toContain('PRIVATE_ID')
+      const failures = record.mock.calls.filter(call => call[1] === 'sync_phase' && call[2] === 'failed').map(call => call[4])
+      expect(failures).toEqual(expect.arrayContaining([
+        expect.objectContaining({ error_code: 'game_noncommutative_conflict' }),
+        expect.objectContaining({ error_code: 'game_unsupported_local_mutation' }),
+      ]))
+      expect(failures).not.toContainEqual(expect.objectContaining({ error_code: 'stage_dependency_missing' }))
+      expect(JSON.stringify(record.mock.calls)).not.toContain('PRIVATE_ID')
       expect(store.incompleteSync).toBe(true)
     } finally {
       record.mockRestore()
@@ -471,6 +477,40 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('distinguishes a failed validation from an ordinary dependency and confirms recovery on the next clean exchange', async () => {
+    const { instance, store } = await noteSetup()
+    const record = vi.spyOn(diagnostics, 'record')
+    try {
+      vi.mocked(instance.retry).mockResolvedValueOnce({ ...noteCycle,
+        blocked: ['stage_dependency_missing:SECRET', 'invalid_map_payload:PRIVATE'] }).mockResolvedValue(noteCycle)
+      await store.retry()
+      const failed = record.mock.calls.find(call => call[1] === 'sync_cycle' && call[2] === 'failed')
+      expect(failed?.[4]).toMatchObject({ error_code: 'invalid_map_payload' })
+      expect(JSON.stringify(record.mock.calls)).not.toMatch(/SECRET|PRIVATE/)
+      await store.retry()
+      expect(record).toHaveBeenCalledWith('sync', 'sync_cycle', 'recovered', expect.any(String))
+    } finally { record.mockRestore(); await store.dispose() }
+  })
+
+  it('recovers a waiting note independently of a game conflict, without dropping either blocker', async () => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValueOnce('pending').mockResolvedValue(0)
+    const record = vi.spyOn(diagnostics, 'record')
+    vi.mocked(instance.retry).mockResolvedValueOnce({ ...noteCycle, blocked: ['game_noncommutative_conflict:PRIVATE', 'content_note_local_candidate'],
+      cycle: { ...noteCycle.cycle, noteConflictPending: true } }).mockResolvedValue(noteCycle)
+    await store.retry()
+    expect(instance.resolveNoteConflicts).toHaveBeenCalledWith([PROJECT])
+    expect(store.blockedEvents.length).toBe(3)
+    expect(store.status).toBe('blocked')
+    expect(record.mock.calls.some(([, op, code]) => op === 'sync_cycle' && code === 'succeeded')).toBe(false)
+    expect(record.mock.calls.some(([, op, code]) => op === 'conflict_resolution' && code === 'failed')).toBe(true)
+    await store.retry()
+    expect(record.mock.calls.some(([, op, code]) => op === 'conflict_resolution' && code === 'recovered')).toBe(true)
+    expect(store.status).toBe('completed')
+    record.mockRestore()
+    await store.dispose()
+  })
+
   it('lets the main screen join an automatic exchange and waits for edits made during the final check', async () => {
     const { instance, store } = await noteSetup()
     const notifications = { unread: [], read: [], unread_count: 0 }
@@ -572,6 +612,25 @@ describe('desktop cloud session owner', () => {
     expect(instance.syncPreferences).toHaveBeenCalledTimes(3)
     expect(instance.retry).not.toHaveBeenCalled()
     await store.dispose()
+  })
+
+  it('limits automatic preference retries and resumes with a verified sync on reconnection', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    const record = vi.spyOn(diagnostics, 'record')
+    try {
+      instance.syncPreferences = vi.fn().mockRejectedValue(new ApiError(0, 'network_error', 'offline'))
+      await store.syncPreferences()
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+      expect(instance.syncPreferences).toHaveBeenCalledTimes(4)
+      expect(store.preferenceState).toBe('error')
+      vi.mocked(instance.syncPreferences).mockResolvedValue(true)
+      window.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(instance.syncPreferences).toHaveBeenCalledTimes(5)
+      expect(store.preferenceState).toBe('idle')
+      expect(record.mock.calls.some(([area, , code]) => area === 'settings' && code === 'recovered')).toBe(true)
+    } finally { record.mockRestore(); await store.dispose() }
   })
 
   it('serializes a second settings save and waits until it is confirmed', async () => {
@@ -779,6 +838,23 @@ describe('desktop cloud session owner', () => {
     expect(store.failedPhase).toBe('')
     expect(store.incompleteSync).toBe(false)
     expect(useNotificationsStore().gameHistory.unread.map(i => i.id)).toEqual(['local:native', 'cloud:remote'])
+    local.mockRestore()
+    await store.dispose()
+  })
+
+  it('replays a transient notification failure without another project exchange or read receipt', async () => {
+    const { instance, store } = await noteSetup()
+    const empty = { unread: [], read: [], unread_count: 0 }
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(empty)
+    instance.notificationHistory = vi.fn().mockRejectedValueOnce(new ApiError(503, 'api_error', '')).mockResolvedValue(empty)
+    vi.useFakeTimers()
+    await store.syncAll()
+    expect(store.notificationSyncError).toBe(true)
+    await vi.advanceTimersByTimeAsync(150_000)
+    expect(instance.notificationHistory).toHaveBeenCalledTimes(2)
+    expect(instance.notificationHistory).toHaveBeenLastCalledWith(expect.any(AbortSignal), [])
+    expect(store.notificationSyncError).toBe(false)
+    expect(instance.retry).toHaveBeenCalledOnce()
     local.mockRestore()
     await store.dispose()
   })
@@ -1053,6 +1129,21 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('bounds unproductive transport retries and resumes when the network returns', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    vi.mocked(instance.retry).mockRejectedValue(new ApiError(0, 'network_error', 'offline'))
+    await store.retry().catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(6 * 300_000)
+    expect(instance.retry).toHaveBeenCalledTimes(4)
+    vi.mocked(instance.retry).mockResolvedValue(noteCycle)
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.status).toBe('completed')
+    expect(instance.retry).toHaveBeenCalledTimes(5)
+    await store.dispose()
+  })
+
   it('continues a productive document queue after a network recovery without another save', async () => {
     const { instance, store } = await noteSetup()
     vi.useFakeTimers()
@@ -1216,16 +1307,16 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
-  it('makes at most one attempt per five minutes during a long outage', async () => {
+  it('stops after three delayed attempts during a long outage and disconnects on logout', async () => {
     const { instance, store } = await noteSetup()
     vi.useFakeTimers()
     vi.mocked(instance.retry).mockRejectedValue(new ApiError(0, 'network_error', 'offline'))
     await expect(store.retry()).rejects.toBeDefined()
     await vi.advanceTimersByTimeAsync(3_600_000)
-    expect(instance.retry).toHaveBeenCalledTimes(13)
+    expect(instance.retry).toHaveBeenCalledTimes(4)
     await store.logout()
     await vi.advanceTimersByTimeAsync(600_000)
-    expect(instance.retry).toHaveBeenCalledTimes(13)
+    expect(instance.retry).toHaveBeenCalledTimes(4)
     await store.dispose()
   })
 
@@ -1676,7 +1767,7 @@ describe('desktop cloud session owner', () => {
       for (const listener of bridge.listeners) listener({ payload: PROJECT })
       await vi.waitFor(() => expect(instance.retry).toHaveBeenCalledTimes(2))
     }
-    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith(id)
+    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith(id, undefined, expect.any(Function))
     expect(instance.retry).toHaveBeenCalledTimes(2)
     expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
     expect(instance.recoverExistingProject).not.toHaveBeenCalled()
@@ -1730,6 +1821,59 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('resumes saved metadata pages immediately and backs off at a repeated cursor without counting it as an ACK', async () => {
+    vi.useFakeTimers()
+    const instance = runtime()
+    const missing = registry({ currentCursor: 538, readyForCycle: false, readyForNormalCycle: false,
+      reasons: ['missing_local_binding:' + PROJECT], remote: [{ project_id: PROJECT, bootstrap_id: TOKEN,
+        origin_device_id: DEVICE, state: 'active', initial_event_count: 1, initial_max_server_sequence: 1 }] })
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: missing })
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(missing)
+    vi.mocked(instance.importRemoteProject).mockRejectedValueOnce(new MetadataImportContinuationError(16))
+      .mockRejectedValue(new MetadataImportContinuationError(32))
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore(); store.initialize()
+    await store.login('user', 'password')
+    await store.unlock('key')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.importRemoteProject).toHaveBeenCalledTimes(3)
+    expect(store.bindingProgress).toEqual({ state: 'waiting', confirmed: null, total: 538 })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(instance.importRemoteProject).toHaveBeenCalledTimes(3)
+    expect(instance.retry).not.toHaveBeenCalled()
+    await store.lock()
+    expect(store.bindingProgress).toBeNull()
+    await store.dispose()
+  })
+
+  it('keeps the confirmed count when a history reader returns an offline result', async () => {
+    vi.useFakeTimers()
+    const instance = runtime()
+    const project = bootstrapRecord('captured', 'import_remote')
+    const partial = registry({ currentCursor: 538, readyForNormalCycle: false, local: [project],
+      remote: [{ project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE,
+        state: 'active', initial_event_count: 1, initial_max_server_sequence: 1 }] })
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: partial })
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(partial)
+    vi.mocked(instance.recoverExistingProject).mockImplementation(async (_id, _name, report) => {
+      report?.('remaining_work', { confirmed: 65, total: 538 })
+      return { project, registry: partial, hasRemainingWork: true,
+        cycle: { ...EMPTY_CYCLE, errors: [{ stage: 'pull', code: 'request_timeout' }] } }
+    })
+    configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Local' }])
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    const store = useCloudSessionStore(); store.initialize()
+    await store.login('user', 'password')
+    await store.unlock('key')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.recoverExistingProject).toHaveBeenCalledOnce()
+    expect(store.bindingProgress).toEqual({ state: 'offline', confirmed: 65, total: 538 })
+    expect(store.canRunCycle).toBe(false)
+    await store.logout()
+    expect(store.bindingProgress).toBeNull()
+    await store.dispose()
+  })
+
   it('schedules missing projects discovered after the pull and stops on lock even after a partial import', async () => {
     const { instance, store, connected } = await noteSetup()
     vi.useFakeTimers()
@@ -1747,8 +1891,11 @@ describe('desktop cloud session owner', () => {
     await store.syncAll()
     expect(instance.importRemoteProject).not.toHaveBeenCalled()
     expect(store.projectBindingWarning).toContain('автоматически')
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(vi.mocked(instance.importRemoteProject).mock.calls).toEqual([['first'], ['second']])
+    expect(store.bindingProgress?.state).toBe('waiting')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(vi.mocked(instance.importRemoteProject).mock.calls).toEqual([
+      ['first', undefined, expect.any(Function)], ['second', undefined, expect.any(Function)],
+    ])
     expect(store.canRunCycle).toBe(false)
     expect(instance.retry).toHaveBeenCalledOnce()
     await store.lock()
@@ -1828,7 +1975,7 @@ describe('desktop cloud session owner', () => {
     await store.login('user', 'password')
     await store.unlock('key')
     await vi.waitFor(() => expect(store.syncingAll).toBe(false))
-    expect(instance.recoverExistingProject).toHaveBeenCalledExactlyOnceWith(PROJECT, 'Local')
+    expect(instance.recoverExistingProject).toHaveBeenCalledExactlyOnceWith(PROJECT, 'Local', expect.any(Function))
     expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
     expect(instance.importRemoteProject).not.toHaveBeenCalled()
     expect(instance.declareMetadataReaderReady).toHaveBeenCalledOnce()
@@ -1869,8 +2016,8 @@ describe('desktop cloud session owner', () => {
     await vi.waitFor(() => expect(store.syncingAll).toBe(false))
     window.removeEventListener('nfprogress:data-changed', onChange)
     expect(changes).toContain('projects')
-    expect(instance.recoverExistingProject).toHaveBeenCalledExactlyOnceWith(PROJECT, 'Unsent rename')
-    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith('new')
+    expect(instance.recoverExistingProject).toHaveBeenCalledExactlyOnceWith(PROJECT, 'Unsent rename', expect.any(Function))
+    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith('new', undefined, expect.any(Function))
     expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
     expect(store.projects).toContainEqual(expect.objectContaining({ projectId: 'offline', status: 'local_only' }))
     expect(store.projects).toContainEqual(expect.objectContaining({ projectId: 'new', status: 'initial_sync_completed' }))
@@ -1907,7 +2054,7 @@ describe('desktop cloud session owner', () => {
       await vi.advanceTimersByTimeAsync(300_000)
       window.dispatchEvent(new Event('online'))
       await vi.advanceTimersByTimeAsync(0)
-      expect(vi.mocked(instance.recoverExistingProject).mock.calls).toEqual(local.map(({ id, name }) => [id, name]))
+      expect(vi.mocked(instance.recoverExistingProject).mock.calls).toEqual(local.map(({ id, name }) => [id, name, expect.any(Function)]))
       expect(store.projects.map(project => project.status)).toEqual([
         'blocked', 'completing_registration', 'completing_registration', 'completing_registration',
       ])
@@ -1954,7 +2101,7 @@ describe('desktop cloud session owner', () => {
     expect(instance.importRemoteProject).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(30_000)
     expect(store.projectBindingWarning).toContain('автоматически')
-    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith('second')
+    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith('second', undefined, expect.any(Function))
     await vi.advanceTimersByTimeAsync(300_000)
     expect(instance.importRemoteProject).toHaveBeenCalledTimes(2)
     expect(instance.recoverExistingProject).toHaveBeenCalledOnce()
@@ -2106,7 +2253,7 @@ describe('desktop cloud session owner', () => {
     const store=useCloudSessionStore();store.initialize();await store.login('private-user','SECRET_PASSWORD');await store.unlock('SECRET_AMK')
     const record=vi.spyOn(diagnostics,'record');await store.retry()
     const calls=record.mock.calls;const cycleCalls=calls.filter(c=>c[1]==='sync_cycle')
-    expect(cycleCalls.map(c=>c[2])).toEqual(['requested','started','sync_result','pull_result','upload_result','apply_result','apply_result','ack_result','blocker','succeeded'])
+    expect(cycleCalls.map(c=>c[2])).toEqual(['requested','started','sync_result','pull_result','upload_result','apply_result','apply_result','ack_result','blocker'])
     const id=cycleCalls[1]![3];expect(cycleCalls.slice(1).every(c=>c[3]===id)).toBe(true)
     expect(cycleCalls.find(c=>c[2]==='ack_result')?.[4]).toEqual({status:'no_progress'})
     expect(cycleCalls.find(c=>c[2]==='blocker')?.[4]).toEqual({status:'blocked',error_code:'stage_dependency_missing'})

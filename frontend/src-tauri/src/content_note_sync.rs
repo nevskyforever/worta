@@ -1183,6 +1183,90 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
+    fn content_note_import_resumes_after_restart_and_only_supersedes_verified_note_draft() {
+        let (mut db, path) = database();
+        let scope = crate::project_metadata_sync::MetadataScope {
+            account_id: "a".into(),
+            canonical_user_id: USER.into(),
+            device_id: DEVICE.into(),
+        };
+        let mut local = fixture(0)["event"]["note"].clone();
+        local["revision"] = json!(0);
+        local["title"] = json!("Local edit");
+        db.execute(
+            "INSERT INTO notes VALUES('N1','C1',NULL,?1,?2)",
+            params![NOW, local.to_string()],
+        )
+        .unwrap();
+        let cmd = receive(&mut db, &fixture(0), 9);
+        let mut p = PrivilegedRemoteApplyConnection::from_connection(db).unwrap();
+        assert_eq!(
+            sync::apply_verified_received_content_note_ipc(&mut p, cmd).unwrap(),
+            "conflict"
+        );
+        assert_eq!(ack(p.connection_mut_for_test()), 8);
+        drop(p);
+
+        let mut db = crate::sqlite::open_database(&path).unwrap();
+        let pending = |db: &Connection, account: &str| {
+            crate::sync_work::families(db, account, true)
+                .unwrap()
+                .iter()
+                .any(|family| family == "note_conflict")
+        };
+        assert!(pending(&db, "a"));
+        assert!(!pending(&db, "other"));
+        let decision = crate::content_note_writer::import_conflicts(&db, &scope, "C1")
+            .unwrap()
+            .remove(0);
+        assert_eq!(decision["local"], local);
+        for (index, family, state) in [
+            (710, "note", "unsealed"),
+            (711, "map", "unsealed"),
+            (712, "document", "sealed"),
+        ] {
+            db.execute(
+                "INSERT INTO cloud_sync_outbox(event_id,account_id,device_id,project_id,entity_id,
+                    entity_type,operation,revision,updated_at,created_at,lifecycle)
+                 VALUES(?1,'a',?2,'C1','N1',?3,'upsert',1,?4,?4,?5)",
+                params![id(index), DEVICE, family, NOW, state],
+            )
+            .unwrap();
+        }
+        let lifecycle = |db: &Connection, index: u32| {
+            db.query_row(
+                "SELECT lifecycle FROM cloud_sync_outbox WHERE event_id=?1",
+                [id(index)],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        let cmd = crate::content_note_writer::prepare_import_choice(
+            &mut db,
+            &scope,
+            "C1",
+            &decision,
+            decision["group_id"].as_str().unwrap(),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(lifecycle(&db, 710), "unsealed");
+        drop(db);
+        let mut p = crate::sqlite::open_privileged_remote_apply_database(&path).unwrap();
+        assert_eq!(
+            sync::apply_verified_received_content_note_ipc(&mut p, cmd).unwrap(),
+            "applied"
+        );
+        assert_eq!(lifecycle(p.connection(), 710), "superseded");
+        assert_eq!(lifecycle(p.connection(), 711), "unsealed");
+        assert_eq!(lifecycle(p.connection(), 712), "sealed");
+        assert!(!pending(p.connection(), "a"));
+        assert_eq!(ack(p.connection_mut_for_test()), 9);
+        drop(p);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn content_note_sync_unsupported_local_rows_are_retained_without_note_authority() {
         for map_owned in [false, true] {
             let (mut db, path) = database();

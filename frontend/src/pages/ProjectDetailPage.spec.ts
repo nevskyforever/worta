@@ -1,5 +1,5 @@
 import { createPinia } from 'pinia'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { projectsApi } from '@/api/projects'
@@ -95,7 +95,7 @@ function workspaceStubs() {
       emits: ['copy', 'save'],
       template: '<button :aria-label="label" type="button" @click="$emit(\'copy\')">copy</button>',
     },
-    RouterLink: { template: '<a><slot /></a>' },
+    RouterLink: RouterLinkStub,
     StageDialog: {
       props: ['open', 'defaultName', 'sharedSource'],
       emits: ['submit'],
@@ -404,6 +404,20 @@ describe('ProjectDetailPage progress sharing', () => {
       .find((card) => card.text().includes('Цель на сегодня'))
     expect(dailyGoal?.text()).toContain('200')
     expect(dailyGoal?.text()).not.toContain('900')
+  })
+
+  it.each(['project', 'stage', 'standalone'])('opens notes and maps directly for the %s', async scope => {
+    if (scope === 'stage') routeParams.stageId = 'stage-id'
+    if (scope === 'standalone') vi.mocked(projectsApi.get).mockResolvedValue(projectFixture({ id: 'project-id', stages: [] }))
+    const wrapper = mountWorkspace()
+    try {
+      await flushPromises()
+      const links = wrapper.findAllComponents(RouterLinkStub).filter(link => link.classes().includes('project-notes-button'))
+      expect(links.map(link => link.text())).toEqual(['Заметки', 'Карты'])
+      expect(links.map(link => link.props('to'))).toEqual(['project-notes', 'project-map'].map(name => ({
+        name, params: { projectId: 'project-id' }, query: scope === 'stage' ? { stageId: 'stage-id' } : {},
+      })))
+    } finally { wrapper.unmount() }
   })
 
   it('opens a stage document with the stage id in the route path', async () => {

@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { diagnostics } from '@/diagnostics/service'
 import { check } from '@tauri-apps/plugin-updater'
 import { exit, relaunch } from '@tauri-apps/plugin-process'
 import { getVersion } from '@tauri-apps/api/app'
@@ -41,7 +42,10 @@ vi.mock('@/platform/runtime', () => ({
 }))
 
 describe('updater store', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
   beforeEach(() => {
+    vi.spyOn(diagnostics, 'record').mockReturnValue('check')
+    vi.spyOn(diagnostics, 'failure').mockReturnValue('check')
     setActivePinia(createPinia())
     vi.mocked(check).mockReset()
     vi.mocked(exit).mockReset()
@@ -65,6 +69,43 @@ describe('updater store', () => {
     expect(updater.status).toBe('current')
     expect(useNotificationsStore().notifications.at(-1)?.message)
       .toBe('Установлена актуальная версия приложения.')
+  })
+
+  it('retries one transient read with a delay and marks recovery only after a confirmed result', async () => {
+    vi.useFakeTimers()
+    vi.mocked(check).mockRejectedValueOnce('network_error').mockResolvedValueOnce(null)
+    const updater = useUpdaterStore()
+    const checking = updater.checkForUpdates(true)
+    await vi.advanceTimersByTimeAsync(499)
+    expect(check).toHaveBeenCalledOnce()
+    expect(updater.status).toBe('checking')
+    expect(diagnostics.record).toHaveBeenCalledWith('application', 'load', 'retrying', undefined,
+      expect.objectContaining({ error_code: 'network_error', step: 1 }), 'warning')
+    await vi.advanceTimersByTimeAsync(1)
+    await checking
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(diagnostics.failure).not.toHaveBeenCalled()
+    expect(diagnostics.record).toHaveBeenCalledWith('application', 'load', 'recovered', 'check')
+    expect(updater.status).toBe('current')
+  })
+
+  it('reports one exhausted check and never treats an incomplete platform manifest as current', async () => {
+    vi.useFakeTimers()
+    vi.mocked(supportsNativeUpdates).mockReturnValue(false)
+    vi.mocked(supportsMacUpdateChecks).mockReturnValue(true)
+    vi.mocked(getVersion).mockResolvedValue('6.0.10')
+    vi.mocked(invoke).mockRejectedValueOnce('Не удалось получить манифест обновления: timeout')
+      .mockResolvedValueOnce({ macos_intel: { version: '6.0.11', url: 'https://worta.ru/app/example.zip' } })
+    const updater = useUpdaterStore()
+    const checking = updater.checkForUpdates(true)
+    await vi.advanceTimersByTimeAsync(500)
+    await checking
+    expect(updater.status).toBe('error')
+    await updater.installUpdate()
+    expect(invoke).toHaveBeenCalledTimes(2)
+    expect(diagnostics.failure).toHaveBeenCalledExactlyOnceWith('application', 'load',
+      expect.objectContaining({ code: 'InvalidState' }), 'check', {}, 'desktop_updater')
+    expect(diagnostics.record).not.toHaveBeenCalledWith('application', 'load', 'recovered', 'check')
   })
 
   it('downloads, installs and relaunches only an update returned by Tauri', async () => {
@@ -106,6 +147,8 @@ describe('updater store', () => {
 
     expect(downloadAndInstall).toHaveBeenCalledOnce()
     expect(updater.status).toBe('error')
+    expect(diagnostics.failure).toHaveBeenCalledExactlyOnceWith('application', 'update',
+      expect.any(Error), undefined, {}, 'desktop_updater')
     expect(relaunch).not.toHaveBeenCalled()
     expect(exit).not.toHaveBeenCalled()
   })

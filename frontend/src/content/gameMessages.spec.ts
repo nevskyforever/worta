@@ -10,7 +10,7 @@ describe('Game showcase translations', () => {
     const locale = useLocaleStore(createPinia())
     locale.language = code
     locale.messages = await bundledLocale(code)
-    for (const key of Object.values(awardLabels)) {
+    for (const key of [...Object.values(awardLabels), 'За завершение стрика получено {0} монет и {1} оп.']) {
       const label = locale.messages[key]
       expect(label, key).toBeTruthy()
       if (code === 'ru') expect(label).toBe(key)

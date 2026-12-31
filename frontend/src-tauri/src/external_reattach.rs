@@ -283,8 +283,8 @@ fn finish_write(
     tx.commit().map_err(|e| e.to_string())
 }
 
-/// Reconcile a local edit against the last verified Word bytes. A changed
-/// Word file or an unresolved comparison still requires a user decision.
+/// Reconcile against the last verified Word bytes. A proposal can converge
+/// after either side changes. Never apply an old decision to the newer pair.
 pub(super) fn poll(db: &mut Connection, p: &str, s: Option<&str>) -> Result<Value, String> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -349,13 +349,21 @@ pub(super) fn poll(db: &mut Connection, p: &str, s: Option<&str>) -> Result<Valu
         store(&tx, &id, &e, "synced", &source.hash)?;
     } else if !matches!(
         state.as_str(),
-        "external_proposal" | "external_import_pending" | "external_write_pending"
-    ) && (state != "synced"
+        "external_import_pending" | "external_write_pending"
+    ) && (!matches!(state.as_str(), "synced" | "external_proposal")
         || e["external_hash"].as_str() != Some(&source.hash)
         || e["head"] != head)
     {
-        // The first detection must capture both versions, not just show the
-        // panel. Once shown, retain that comparison until an explicit retry.
+        // Only equality closes a proposal automatically. For a divergence,
+        // retain the original evidence so a pending explicit action still
+        // checks the hash and head the user actually saw.
+        if state == "external_proposal" && !same_content(&parsed, &head["document"]["content_json"])
+        {
+            let mut row = document_row(&tx, p, s)?.ok_or("document_missing")?;
+            row["external_content"] = parsed;
+            tx.commit().map_err(|e| e.to_string())?;
+            return Ok(row);
+        }
         let next = if same_content(&parsed, &head["document"]["content_json"]) {
             "synced"
         } else {
@@ -660,6 +668,38 @@ mod tests {
         drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
+    #[test]
+    fn external_reattach_rechecks_pending_without_retargeting_a_decision() {
+        let (mut db, path, word, content) = fixture("converged");
+        let mut other = content.clone();
+        other["content"][0]["content"][0]["text"] = serde_json::json!("Separate Word edit");
+        fs::write(&word, build_docx(&other).unwrap()).unwrap();
+        assert_eq!(
+            poll(&mut db, "p", None).unwrap()["sync_state"],
+            "external_proposal"
+        );
+        other["content"][0]["content"][0]["text"] = serde_json::json!("Another edit");
+        let bytes = build_docx(&other).unwrap();
+        fs::write(&word, &bytes).unwrap();
+        let pending = poll(&mut db, "p", None).unwrap();
+        assert_eq!(pending["sync_state"], "external_proposal");
+        assert_eq!(pending["content"], content);
+        assert_eq!(
+            resolve(&mut db, "p", None, "cloud").unwrap_err(),
+            "external_hash_stale"
+        );
+        assert_eq!(fs::read(&word).unwrap(), bytes);
+        let agreed = build_docx(&content).unwrap();
+        fs::write(&word, &agreed).unwrap();
+        let synced = poll(&mut db, "p", None).unwrap();
+        assert_eq!(synced["sync_state"], "synced");
+        assert_eq!(synced["content"], content);
+        assert_eq!(synced["revision"], 1);
+        assert_eq!(fs::read(&word).unwrap(), agreed);
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
     #[test]
     fn external_reattach_proposal_restart_hash_and_head_cas() {
         let (mut db, path, word, content) = fixture("stale");

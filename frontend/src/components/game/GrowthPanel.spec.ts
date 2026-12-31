@@ -4,10 +4,37 @@ import { describe, expect, it } from 'vitest'
 
 import { gameStateFixture } from '@/test/gameFixtures'
 
+import { gameSprite } from './gameArt'
 import GameDetailDialog from './GameDetailDialog.vue'
 import GrowthPanel from './GrowthPanel.vue'
 
 describe('GrowthPanel', () => {
+  it('keeps inspiration art and activation tied to the ability key regardless of card order', async () => {
+    const state = gameStateFixture()
+    const ability = { description: '+25%', bonus: 0.25, active: false }
+    const abilities = [
+      { ...ability, key: 'challenge_focus', name: 'Фокус испытания', cost: 40, unavailable: true },
+      { ...ability, key: 'creative_surge', name: 'Творческий импульс', cost: 30, active: true },
+      { ...ability, key: 'session_spark', name: 'Искра сессии', cost: 25 },
+    ]
+    const wrapper = mount(GrowthPanel, {
+      props: { inspiration: { abilities }, inspirationPoints: 50, skills: state.skills, level: 4, busy: false },
+      global: { plugins: [createPinia()] },
+    })
+    const art = wrapper.findAll('.feature-card .game-art')
+    const icons = art.map(item => item.attributes('data-art') ?? 'unknown')
+    expect(icons).toEqual(['target', 'lightning', 'spark'])
+    expect(icons.map(gameSprite)).not.toContainEqual(gameSprite('unknown'))
+    expect(art.every(item => item.attributes('aria-hidden') === 'true')).toBe(true)
+    expect(wrapper.findAll('.feature-card button:disabled')).toHaveLength(2)
+    expect(wrapper.get('.feature-card .status').text()).toBe('Ожидает применения')
+    await wrapper.get('.feature-card button:enabled').trigger('click')
+    expect(wrapper.emitted('activateInspiration')).toEqual([['session_spark']])
+    await wrapper.setProps({ inspirationPoints: 24 })
+    expect(wrapper.findAll('.feature-card button:disabled')).toHaveLength(3)
+    wrapper.unmount()
+  })
+
   it('renders the specialization section from migrated definitions', async () => {
     const state = gameStateFixture()
     const wrapper = mount(GrowthPanel, {
@@ -47,6 +74,8 @@ describe('GrowthPanel', () => {
       global: { plugins: [createPinia()] },
     })
 
+    expect(wrapper.findAll('.growth-tabs .game-art--compact').map(item => item.attributes('data-art')))
+      .toEqual(['inspiration', 'quill', 'book', 'scroll'])
     await wrapper.find('button[role="tab"]:nth-child(2)').trigger('click')
     expect(wrapper.text()).toContain('Ритуалист')
     expect(wrapper.text()).toContain('Даёт +25% к награде за успешную писательскую сессию.')

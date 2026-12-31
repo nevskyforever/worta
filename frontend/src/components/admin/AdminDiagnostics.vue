@@ -6,7 +6,7 @@ import { ApiError } from '@/api/client'
 import { adminSession, type AdminAccess } from '@/api/admin'
 import { useLocaleStore } from '@/stores/locale'
 import { useAdminText } from './copy'
-import { downloadReport, fetchSummary, series, statuses, type DiagnosticIssue, type DiagnosticSummary } from './diagnosticReports'
+import { downloadReport, fetchSummary, series, statuses, type DiagnosticIssue, type DiagnosticSummary, type StatusChange } from './diagnosticReports'
 import DiagnosticStatuses from './DiagnosticStatuses.vue'
 
 const MetricChart = defineAsyncComponent(() => import('./MetricChart.vue'))
@@ -33,7 +33,7 @@ const expanded = ref<string>()
 const selection = computed(() => summary.value?.issues.filter(item => selected.value.has(item.id)) ?? [])
 const filtered = computed(() => (charts.value?.issues ?? []).filter(({ issue, firstVersion }) =>
   (!platform.value || platform.value === issue.platform)
-  && (!status.value || status.value === issue.status)
+  && (status.value === 'open' ? issue.status !== 'fixed' : !status.value || status.value === issue.status)
   && (!version.value || (first.value ? firstVersion === version.value : issue.daily.some(d => d.version === version.value)))))
 const rows = computed(() => filtered.value.slice(page.value * pageSize, (page.value + 1) * pageSize))
 watch([platform, version, status, first], () => {
@@ -58,6 +58,11 @@ function clear() {
   reset()
 }
 function failed(reason: 'denied' | 'staleStatuses' | 'statusUnconfirmed') {
+  if (reason === 'staleStatuses') {
+    // Refresh stale owner decisions without ever overwriting another review.
+    void load(undefined, status.value === 'open', true)
+    return
+  }
   clear()
   error.value = reason
 }
@@ -68,7 +73,7 @@ function dispose() {
 function allowed() {
   return props.access.is_owner && !lifetime.aborted && !controller.signal.aborted
 }
-async function load(accepted = false) {
+async function load(updates?: StatusChange[], onlyOpen = status.value === 'open', stale = false) {
   if (busy.value) return
   clear()
   if (!allowed()) return failed('denied')
@@ -78,11 +83,21 @@ async function load(accepted = false) {
     const data = await fetchSummary(controller.signal)
     if (!allowed()) return failed('denied')
     summary.value = data
-    saved.value = accepted
+    if (onlyOpen) status.value = 'open'
+    if (stale) error.value = 'staleStatuses'
+    if (updates?.length) {
+      const byId = new Map(data.issues.map(issue => [issue.id, issue]))
+      saved.value = updates.every(change => {
+        const row = byId.get(change.id)
+        return row && row.revision === change.revision + 1 && row.status === change.status
+          && row.fixed_version === change.fixed_version
+      })
+      if (!saved.value) error.value = 'statusUnconfirmed'
+    }
   } catch (reason) {
     if (controller.signal.aborted) return
     if (reason instanceof ApiError && [401, 403].includes(reason.status)) return failed('denied')
-    error.value = reason instanceof ApiError && reason.code === 'diagnostics_disabled' ? 'reportsDisabled' : 'reportsUnavailable'
+    error.value = updates ? 'statusUnconfirmed' : reason instanceof ApiError && reason.code === 'diagnostics_disabled' ? 'reportsDisabled' : 'reportsUnavailable'
   } finally { busy.value = false }
 }
 function download(issues: DiagnosticIssue[], template = false) {
@@ -109,6 +124,7 @@ onBeforeUnmount(dispose)
   <div class="w-wrap ua-body diagnostics">
     <div class="w-between ua-lead">
       <h1>{{ t('reports') }}</h1>
+      <button class="ua-btn" type="button" :disabled="busy" @click="load(undefined, true)">{{ t('reviewOpen') }}</button>
       <button class="ua-btn" type="button" :disabled="busy" @click="load()">
         <IonIcon :icon="refreshOutline" aria-hidden="true" />{{ t('refreshMail') }}
       </button>
@@ -174,6 +190,7 @@ onBeforeUnmount(dispose)
             </select>
             <select v-model="status" :aria-label="t('status')">
               <option value="">{{ t('allStatuses') }}</option>
+              <option value="open">{{ t('allOpen') }}</option>
               <option v-for="key in statuses" :key="key" :value="key">{{ t(key) }}</option>
             </select>
             <button type="button" class="ua-btn" :disabled="!version && !platform && !status" @click="reset">{{ t('reset') }}</button>
@@ -232,7 +249,7 @@ onBeforeUnmount(dispose)
           </div>
         </section>
         <DiagnosticStatuses v-if="statusMode" :mode="statusMode" :issues="statusMode === 'edit' ? selection : summary.issues"
-          @close="statusMode = undefined" @saved="load(true)" @failed="failed" />
+          @close="statusMode = undefined" @verify="load($event)" @failed="failed" />
       </template>
     </template>
   </div>

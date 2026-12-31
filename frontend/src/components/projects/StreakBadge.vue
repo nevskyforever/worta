@@ -3,7 +3,7 @@ import { computed } from 'vue'
 
 import GameArt from '../game/GameArt.vue'
 import { useLocaleStore } from '@/stores/locale'
-import { streakIcon } from './streakIcon'
+import { streakIcon, streakStatusLabel } from './streakPresentation'
 
 type StreakScope = 'global' | 'project' | 'stage'
 
@@ -40,21 +40,7 @@ const statusKind = computed(() => {
   return 'active'
 })
 
-const statusLabel = computed(() => {
-  const status = props.status ?? 'No'
-  if (status === 'Start') return t('начат сегодня')
-  if (status === 'Go') return t('продлён сегодня')
-  if (status === 'Freeze') return t('заморожен')
-  if (status === 'Active') return t('ещё не продлён сегодня')
-  if (status === 'Complete') return t('завершён')
-  if (status.startsWith('Lose ')) {
-    const lostDays = status.split(' ')[1]
-    return status.endsWith(' Start')
-      ? t('потерян ({days} дн.) и начат заново', { days: lostDays ?? 0 })
-      : t('потерян ({days} дн.)', { days: lostDays ?? 0 })
-  }
-  return t('ещё не начат')
-})
+const statusLabel = computed(() => streakStatusLabel(props.status, t))
 
 const accessibleLabel = computed(() => {
   const parts = [

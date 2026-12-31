@@ -151,8 +151,19 @@ export interface GlobalStreakSummary {
   status: string
   length: number
   max_length: number
+  writing_day?: string
+  history?: Array<{ day: string; frozen: boolean }>
+  forecast?: {
+    kind: 'start' | 'extend'
+    length: number
+    coins: number
+    experience: number
+    pending?: boolean
+    effects?: Array<{ name: string; coins: number; experience: number }>
+  } | null
 }
 
+export type GlobalStreakLoader = (signal: AbortSignal) => Promise<GlobalStreakSummary | null>
 
 export interface LanguageOption {
   code: SupportedLanguage

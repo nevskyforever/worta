@@ -3,10 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { ApiError } from '@/api/client'
 import { useAdminText } from './copy'
 import { importLimit, previewUpdates, saveStatuses, statuses, versionPattern,
-  type DiagnosticIssue, type DiagnosticStatus } from './diagnosticReports'
+  type DiagnosticIssue, type DiagnosticStatus, type StatusChange } from './diagnosticReports'
 
 const props = defineProps<{ mode: 'edit' | 'import'; issues: DiagnosticIssue[] }>()
-const emit = defineEmits<{ close: []; saved: []; failed: [reason: 'denied' | 'staleStatuses' | 'statusUnconfirmed'] }>()
+const emit = defineEmits<{ close: []; verify: [updates: StatusChange[]]; failed: [reason: 'denied' | 'staleStatuses' | 'statusUnconfirmed'] }>()
 const { t, number } = useAdminText()
 const dialog = ref<HTMLDialogElement>()
 const files = ref<File[]>([])
@@ -71,13 +71,15 @@ async function review() {
 async function apply() {
   if (busy.value || !selected.value.size) return
   busy.value = true
+  const updates = preview.value.filter(row => selected.value.has(row.issue.id)).map(row => row.change)
   try {
-    await saveStatuses(preview.value.filter(row => selected.value.has(row.issue.id)).map(row => row.change), controller.signal)
-    if (!controller.signal.aborted) emit('saved')
+    await saveStatuses(updates, controller.signal)
+    if (!controller.signal.aborted) emit('verify', updates)
   } catch (reason) {
     if (controller.signal.aborted) return
     if (reason instanceof ApiError && [401, 403].includes(reason.status)) emit('failed', 'denied')
-    else emit('failed', reason instanceof ApiError && reason.status === 409 ? 'staleStatuses' : 'statusUnconfirmed')
+    else if (reason instanceof ApiError && reason.status === 409) emit('failed', 'staleStatuses')
+    else emit('verify', updates) // A lost response requires read-back, never a second write.
   } finally { busy.value = false }
 }
 </script>

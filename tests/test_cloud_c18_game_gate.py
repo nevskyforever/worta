@@ -26,7 +26,7 @@ def declaration(device):
 
 def test_game_capability_strict_schema():
     body = declaration(str(uuid4()))
-    for field in ('merge_events', 'reconcile_events', 'auto_freeze_events'):
+    for field in ('merge_events', 'reconcile_events', 'auto_freeze_events', 'streak_reward_events'):
         assert getattr(GameReaderCapabilities.model_validate(body).account, field) is False
         for domain, value in (('project', True), ('account', 1), ('account', 'true'), ('account', None)):
             invalid = deepcopy(body)
@@ -198,7 +198,7 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
         assert client.put(PATH, headers=headers, json=request).status_code == 204
     assert client.get(merges, headers=headers).json() == dict(ready=True, missing_devices=0)
     reconciliations = PATH + '?web_game_version=21'
-    assert client.get(PATH + '?web_game_version=23', headers=headers).status_code == 422
+    assert client.get(PATH + '?web_game_version=24', headers=headers).status_code == 422
     for missing, device in zip((3, 2, 1), devices):
         assert client.get(reconciliations, headers=headers).json() == dict(ready=False, missing_devices=missing)
         request['device_id'] = device
@@ -211,6 +211,17 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
         request['device_id'] = device
         request['account']['auto_freeze_events'] = True
         assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(freezes, headers=headers).json() == dict(ready=True, missing_devices=0)
+    rewards = PATH + '?web_game_version=23'
+    for missing, device in zip((3, 2, 1), devices):
+        assert client.get(rewards, headers=headers).json() == dict(ready=False, missing_devices=missing)
+        request['device_id'] = device
+        request['account']['streak_reward_events'] = True
+        assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(rewards, headers=headers).json() == dict(ready=True, missing_devices=0)
+    del request['account']['streak_reward_events']
+    assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(rewards, headers=headers).json() == dict(ready=False, missing_devices=1)
     assert client.get(freezes, headers=headers).json() == dict(ready=True, missing_devices=0)
     # A previous build no longer advertises v22, even on an already registered device.
     del request['account']['auto_freeze_events']
@@ -257,7 +268,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     device = str(uuid4())
     assert client.put(f'/api/v1/sync/devices/{device}', headers=headers).status_code == 200
     config = Config(str(ROOT / 'alembic.ini'))
-    assert ScriptDirectory.from_config(config).get_heads() == ['document_delta']
+    assert ScriptDirectory.from_config(config).get_heads() == ['game_streak_reward_events']
     command.downgrade(config, 'c18_progress_readers')
     with engine.connect() as db:
         before = db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all()
@@ -266,15 +277,24 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     with engine.connect() as db:
         assert db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all() == before
         assert db.execute(text('SELECT project_game_frame_version,project_game_codec_version,project_game_reader_version,project_game_compression_zero,account_game_frame_version,account_game_codec_version,account_game_reader_version,account_game_compression_zero FROM sync_devices')).one() == (0, 0, 0, False, 0, 0, 0, False)
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'document_delta'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_streak_reward_events'
         assert db.scalar(text('SELECT account_game_merge_events FROM sync_devices')) is False
         assert db.scalar(text('SELECT account_game_reconcile_events FROM sync_devices')) is False
         assert db.scalar(text('SELECT account_game_auto_freeze_events FROM sync_devices')) is False
+        assert db.scalar(text('SELECT account_game_streak_reward_events FROM sync_devices')) is False
     accept_current_legal_documents(client,headers)
     assert client.get(PATH, headers=headers).json() == dict(ready=False, missing_devices=1)
     reader = declaration(device)
-    reader['account'].update(merge_events=True, reconcile_events=True, auto_freeze_events=True)
+    reader['account'].update(merge_events=True, reconcile_events=True, auto_freeze_events=True, streak_reward_events=True)
     assert client.put(PATH, headers=headers, json=reader).status_code == 204
+    command.downgrade(config, 'document_delta')
+    with engine.connect() as db:
+        assert 'account_game_streak_reward_events' not in {c['name'] for c in inspect(db).get_columns('sync_devices')}
+        assert db.scalar(text('SELECT account_game_auto_freeze_events FROM sync_devices')) is True
+    command.upgrade(config, 'head')
+    command.upgrade(config, 'head')
+    with engine.connect() as db:
+        assert db.execute(text('SELECT account_game_auto_freeze_events, account_game_streak_reward_events FROM sync_devices')).one() == (True, False)
     command.downgrade(config, 'game_reconcile_events')
     with engine.connect() as db:
         assert 'account_game_auto_freeze_events' not in {c['name'] for c in inspect(db).get_columns('sync_devices')}
@@ -336,7 +356,7 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     progress = _event(entity_type='progress', entity_id='project', operation='event')
     assert client.post(push, headers=headers, json=_request(devices[0], progress)).status_code == 200
     assert client.put(PATH, headers=headers, json=declaration(devices[2])).status_code == 204
-    for version in range(3, 23):
+    for version in range(3, 24):
         blocked = client.post(account_push, headers=headers, json=account_request,
                               params=dict(native_game_version=version))
         assert blocked.status_code == 409 and blocked.json()['detail']['code'] == 'game_readers_not_ready'
@@ -375,6 +395,8 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     snapshot = dict(expected_cursor=3, expected_epoch=2, game_parent=reward_id)
     assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 20}, json=edit).status_code == 422
     assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 21}, json=edit).status_code == 422
+    assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 23}, json=edit).status_code == 422
+    assert client.post(account_push, headers=headers, params={'native_game_version': 24}, json=edit).status_code == 422
     denied_freeze = client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 22}, json=edit)
     assert denied_freeze.status_code == 409 and denied_freeze.json()['detail']['code'] == 'game_readers_not_ready'
     native = deepcopy(edit)
@@ -393,7 +415,7 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
         assert result.status_code == 200, result.text
         assert result.json()['results'] == [dict(event_id=action_id, server_sequence=4, duplicate=duplicate)]
     assert client.post(account_push, headers=headers, json=edit).status_code != 200
-    for version, revision, sequence in ((20, 3, 5), (21, 4, 6), (22, 5, 7)):
+    for version, revision, sequence in ((20, 3, 5), (21, 4, 6), (22, 5, 7), (23, 6, 8)):
         native_id = str(uuid4())
         native['items'][0]['event'].update(event_id=native_id, entity_id=f'game:{native_id}', revision=revision)
         params = dict(native_game_version=version)
@@ -404,8 +426,10 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
             reader['account']['merge_events'] = True
             if version >= 21:
                 reader['account']['reconcile_events'] = True
-            if version == 22:
+            if version >= 22:
                 reader['account']['auto_freeze_events'] = True
+            if version == 23:
+                reader['account']['streak_reward_events'] = True
             assert client.put(PATH, headers=headers, json=reader).status_code == 204
         assert client.post(account_push, headers=headers, params={**params, **snapshot}, json=native).status_code == 422
         batch = {**native, 'items': native['items'] + account_request['items']}
@@ -416,24 +440,25 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
             assert result.json()['results'] == [dict(event_id=native_id, server_sequence=sequence, duplicate=duplicate)]
     # The Web writer pins the account parent and cursor and cannot debit twice.
     web_id = str(uuid4())
-    edit['items'][0]['event'].update(event_id=web_id, entity_id=f'game:{web_id}', revision=6)
-    freeze = dict(web_game_version=22, expected_cursor=7, expected_epoch=2, game_parent=native_id)
-    for invalid in [dict(expected_cursor=6), dict(expected_epoch=1), dict(game_parent=reward_id)]:
+    edit['items'][0]['event'].update(event_id=web_id, entity_id=f'game:{web_id}', revision=7)
+    freeze = dict(web_game_version=22, expected_cursor=8, expected_epoch=2, game_parent=native_id)
+    for invalid in [dict(expected_cursor=7), dict(expected_epoch=1), dict(game_parent=reward_id)]:
         assert client.post(account_push, headers=headers, params={**freeze, **invalid}, json=edit).status_code == 409
     for duplicate in [False, True]:
         result = client.post(account_push, headers=headers, params=freeze, json=edit)
         assert result.status_code == 200, result.text
-        assert result.json()['results'] == [dict(event_id=web_id, server_sequence=8, duplicate=duplicate)]
+        assert result.json()['results'] == [dict(event_id=web_id, server_sequence=9, duplicate=duplicate)]
     # Downgrade refuses to remove the ability to read retained Game history.
     config = Config(str(ROOT / 'alembic.ini'))
-    with pytest.raises(RuntimeError, match='version 22 auto-freeze reader support'):
-        command.downgrade(config, 'game_reconcile_events')
+    with pytest.raises(RuntimeError, match='version 23 streak reward reader support'):
+        command.downgrade(config, 'document_delta')
     with engine.connect() as db:
-        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'document_delta'
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'game_streak_reward_events'
         assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_merge_events')) == 3
         assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_reconcile_events')) == 3
         assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_auto_freeze_events')) == 3
-        assert db.scalar(text("SELECT count(*) FROM sync_events WHERE entity_type='account_game'")) == 6
+        assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_streak_reward_events')) == 3
+        assert db.scalar(text("SELECT count(*) FROM sync_events WHERE entity_type='account_game'")) == 7
     with pytest.raises(RuntimeError, match='Game history'):
         command.downgrade(config, 'c18_progress_readers')
 

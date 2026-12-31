@@ -83,6 +83,8 @@ _HELP_ARTICLE_SOURCES = {
     for key in (
         "quick_start",
         "project_list",
+        "stages",
+        "project_notes",
         "settings",
         "quick_notes",
         "shortcuts",
@@ -418,24 +420,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Detach branch",
         "Прикрепить к узлу карты": "Attach to map node",
         "Выберите родительский узел карты": "Select the parent map node",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Project stages</h2>
+<p>Divide your manuscript into stages such as chapters. Each stage has its own goal, deadline and progress history.</p>
+<ol>
+<li>Open the project and click “Add stage”. Enter a name, goal and work method. Saving keeps you on the project page.</li>
+<li>Click a card to open a stage. To change its settings, use Edit or the card’s context menu.</li>
+<li>In projects with multiple stages, switch histories in the progress section. Enter totals manually for active manual stages. For stages using the built-in editor, record progress in the editor. Completed stages are read-only.</li>
+<li>To reorder stages, select “Manual order”, click Edit, drag the handles and click Save.</li>
+</ol>
+<p>On the project or stage card, select “Notes” or “Maps”. To go back to the same stage from its notes or map, select “Return to stage”. You can combine maps in project settings. Local file sync is available only in Desktop.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Project and Stage Maps</h2>
-<p>Every project and stage has its own independent idea map. Select the project or stage on the “Projects” tab and click “Map” in the action panel. The editor opens in a separate window; the root node is named after the project or stage when the map is first opened.</p>
+<h2>Maps of projects and sources</h2>
+<p>Select “Maps” on the project or stage card to open its mind map. In the “Maps” section, you can open a project map in the same window or a separate one. When you first open a map, its root node takes the name of the project or stage.</p>
 <ul>
-<li>Double-click a node or press Space to edit its text. Tab adds a child node, Enter adds a sibling, and Delete removes the selected node.</li>
-<li>“Free node” creates a first-level node outside automatic layout; its children look like second-level nodes. Regular shortcuts, the context menu, links, and Summary all work. The context menu or drag-and-drop can detach a regular branch with all its children or attach a free branch to a map node. Notes also support editing, deletion, links, and Tab for a nearby note.</li>
-<li>Nodes can be dragged. The context menu adds, links, moves, and groups nodes, while the built-in toolbar controls zoom and centering.</li>
-<li>The focus mode button on the bottom toolbar displays the selected first-level branch separately. Press it again to return to the combined map.</li>
-<li>The search icon on the top toolbar or Ctrl+F (Command+F on macOS) searches regular and free nodes as well as notes. Select a result to expand its branch, select the item, and center it on the map.</li>
-<li>Changes are saved automatically with the project data. The “Save” button and closing the window also store the map’s current state.</li>
+<li>Double-click the node or press Space to change the text. Tab adds a child node, Enter adds an adjacent node, Delete deletes the selected node.</li>
+<li>“Free node” is a first-level node outside the automatic layout; his kids look like second tier. It has shortcuts, menus, links and “Description”. Using the menu or dragging, you can detach a regular branch with all children or attach a free one to a map node. Note supports editing, deleting, links and Tab to new note nearby.</li>
+<li>Nodes can be dragged. The context menu adds, links, moves, and groups nodes, and the built-in panel controls zoom and centering.</li>
+<li>The focus mode button on the bottom panel shows the selected first level branch separately. Pressing again returns the shared map.</li>
+<li>The search icon in the top bar or Ctrl+F (Command+F on macOS) searches regular and free nodes and notes. Select a result to expand the branch you want, highlighting the item, and displaying it in the center of the map.</li>
+<li>Maps save automatically or when you click “Save map”.</li>
 <li>The Export button saves the current map as PNG, SVG or JSON. PNG and SVG are suitable for viewing and sharing, while JSON stores the editable map structure.</li>
-<li>In the edit window for a staged project, you can enable “Combine stage maps in the project map”. Each stage will then appear in the combined map as a separate first-level branch under its current name.</li>
-<li>Branch content is synchronized both ways: changes in the combined map are saved to the individual stage maps, and changes to an individual map appear the next time the combined map is opened. The project’s own nodes are preserved.</li>
-<li>Renaming, adding, deleting, and reordering stages is automatically reflected in the combined map. Turning off combining only hides the generated branches and does not delete stage maps.</li>
-<li>A completed stage is marked with ✅ in the combined map. Its existing map and its branch in the combined map are read-only. If no stage map was created, the “Map” button shows a message, and the combined map displays the same explanation in the bottom status area rather than as a separate node. A completed project map is also read-only.</li>
-<li>Deleting a project or stage also deletes its map. When a staged project is converted to a regular project, maps belonging to the removed stages are not merged into the parent map.</li>
+<li>In the Edit Project with Sources window, you can enable “Merge source maps into a project map.” Then each source is shown in the general map as a separate first-level branch under its current name.</li>
+<li>The contents of branches are synchronized in both directions: changes in the shared map are saved in individual source maps, and changes in an individual map appear the next time the shared map is opened. The project's own nodes are retained.</li>
+<li>Renaming, adding, deleting and reordering sources are automatically reflected in the overall map. Disabling merge only hides merged branches and does not remove source maps.</li>
+<li>A ✅ marks a completed stage on the combined map. Its own map and its branch on the combined map are read-only. If the stage has no saved map, selecting “Maps” displays a message. On the combined map, this message appears in the status bar. Completed project maps are also read-only.</li>
+<li>When you delete a project or source, its map is also deleted. When converting a project with sources to a regular project, the maps of the deleted sources are not merged with the parent map.</li>
 </ul>
-<p>The editor and its resources are bundled with the application, so an internet connection is not required to use the map.</p>
+<p>Maps work offline in Desktop. Web needs a server connection to load and save maps.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Project Notes</h2>
+<p>Select “Notes” on the project or stage card to see its regular notes and floating mind map notes. In the “Notes” section, you can open project notes in the same window or a separate one.</p>
+<ul>
+<li>“New Note” opens the editor with the cursor in the text; a new map node is not created. Clicking on the card opens the same editor. Changes are saved automatically, closing with the “Done” button, Escape or clicking on the background.</li>
+<li>The title is optional. The color covers the entire editor. "Done" is on the same page as palette, archive, and delete; a filled pin means pinning.</li>
+<li>Standard Ctrl/⌘ combinations work. When you paste into a rich text note, the editor keeps the text, basic formatting and HTTP, HTTPS and mailto links. When you edit the note text, external objects and custom styles are not saved. Tags are entered separated by commas and filter cards.</li>
+<li>To open this stage’s map, select “Return to stage”, then “Maps”.</li>
+<li>Search covers titles, text, tags and stage names. Search for the system tag <span data-nfprogress-system-tag="map"></span> to find map notes.</li>
+<li>Card <span data-nfprogress-system-tag="map"></span> associated with the Mind Elixir stable element identifier. Changing its text changes the same note on the map, and creating, editing or deleting it on the map is immediately reflected among the cards.</li>
+<li>System tag <span data-nfprogress-system-tag="map"></span> cannot be deleted. Text formatting is not available for this card because Mind Elixir's native format stores the note as plain text. An individual card title can be changed; this does not change the name of the card element.</li>
+<li>The Open on Map action opens the map, selects the associated note, and displays it in the center. Removing a card <span data-nfprogress-system-tag="map"></span> requires confirmation and only deletes the associated note, not other map nodes.</li>
+<li>Archiving hides a note without deleting it. Enable “Show archive” to restore it to the list. Use the up and down arrows to reorder notes within a group. Pinned notes stay at the top.</li>
+</ul>
+<p>Notes work offline in Desktop. Web needs a server connection to load and save notes. Notes in a completed project or stage are read-only.</p>
 </body></html>""",
         "Редактор карты": "Map editor",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Select a node: Tab — child, Enter — sibling, F2 — edit, Delete — delete. The map is saved automatically.",
@@ -815,24 +844,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Separar rama",
         "Прикрепить к узлу карты": "Adjuntar al nodo del mapa",
         "Выберите родительский узел карты": "Seleccione el nodo principal del mapa",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Etapas del proyecto</h2>
+<p>Divide el manuscrito en etapas, por ejemplo, capítulos. Cada etapa tiene su propia meta, plazo e historial de progreso.</p>
+<ol>
+<li>Abre el proyecto y pulsa «Agregar etapa». Indica el nombre, la meta y el método de trabajo. Al guardar, seguirás en la página del proyecto.</li>
+<li>Pulsa la tarjeta para abrir la etapa. Usa «Editar» o el menú contextual de la tarjeta para cambiar los ajustes.</li>
+<li>Si hay varias etapas, cambia de historial en la sección de progreso. Introduce los totales a mano en las etapas activas de registro manual. Si usas el editor integrado, registra allí el progreso. Las etapas terminadas son de solo lectura.</li>
+<li>Para cambiar el orden, selecciona «Orden manual», pulsa «Editar», arrastra las etapas por sus controles y pulsa «Guardar».</li>
+</ol>
+<p>En la tarjeta del proyecto o de la etapa, pulsa «Notas» o «Mapas». Para regresar a la misma etapa desde sus notas o su mapa, pulsa «Volver a la etapa». Puedes combinar los mapas en los ajustes del proyecto. Solo Desktop sincroniza archivos locales.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Mapas de proyectos y etapas</h2>
-<p>Cada proyecto y cada etapa tiene su propio mapa de ideas independiente. Seleccione el proyecto o la etapa en la pestaña «Proyectos» y pulse «Mapa» en el panel de acciones. El editor se abre en una ventana separada; al abrir el mapa por primera vez, el nodo raíz recibe el nombre del proyecto o de la etapa.</p>
+<h2>Mapas de proyectos y fuentes.</h2>
+<p>Pulsa «Mapas» en la tarjeta del proyecto o de la etapa para abrir su mapa mental. En la sección «Mapas» puedes abrir el mapa del proyecto en la misma ventana o en otra. La primera vez que abras el mapa, el nodo raíz tomará el nombre del proyecto o de la etapa.</p>
 <ul>
-<li>Haga doble clic en un nodo o pulse la barra espaciadora para editar el texto. Tab añade un nodo hijo, Intro añade un nodo hermano y Supr elimina el nodo seleccionado.</li>
-<li>«Nodo libre» crea un nodo de primer nivel fuera de la distribución automática; sus hijos parecen nodos de segundo nivel. Funcionan los atajos, el menú contextual, los enlaces y Resumen. El menú contextual o arrastrar y soltar permite separar una rama con sus hijos o adjuntar una rama libre a un nodo del mapa. Las notas admiten edición, eliminación, enlaces y Tab para crear otra cercana.</li>
-<li>Los nodos se pueden arrastrar. El menú contextual permite añadir, vincular, mover y agrupar nodos, mientras que la barra integrada controla el zoom y el centrado.</li>
-<li>El botón de modo de enfoque de la barra inferior muestra por separado la rama de primer nivel seleccionada. Púlselo de nuevo para volver al mapa combinado.</li>
-<li>El icono de búsqueda o Ctrl+F (Command+F en macOS) busca nodos normales y libres, así como notas. Elija un resultado para desplegar su rama, seleccionar el elemento y centrarlo en el mapa.</li>
-<li>Los cambios se guardan automáticamente con los datos del proyecto. El botón «Guardar» y el cierre de la ventana también almacenan el estado actual del mapa.</li>
+<li>Haga doble clic en el nodo o presione la barra espaciadora para cambiar el texto. Tab agrega un nodo secundario, Enter agrega un nodo adyacente, Eliminar elimina el nodo seleccionado.</li>
+<li>“Nodo libre” es un nodo de primer nivel fuera del diseño automático; Sus hijos parecen de segunda categoría. Tiene accesos directos, menús, enlaces y “Descripción”. Usando el menú o arrastrando, puede separar una rama normal con todos los hijos o adjuntar una libre a un nodo del mapa. Note admite edición, eliminación, enlaces y tabulación a una nueva nota cercana.</li>
+<li>Los nodos se pueden arrastrar. El menú contextual agrega, vincula, mueve y agrupa nodos, y el panel integrado controla el zoom y el centrado.</li>
+<li>El botón de modo de enfoque en el panel inferior muestra la rama de primer nivel seleccionada por separado. Al presionar nuevamente se regresa al mapa compartido.</li>
+<li>El icono de búsqueda en la barra superior o Ctrl+F (Comando+F en macOS) busca nodos y notas normales y libres. Seleccione un resultado para expandir la rama que desea, resaltando el elemento y mostrándolo en el centro del mapa.</li>
+<li>Los mapas se guardan automáticamente o al pulsar «Guardar mapa».</li>
 <li>El botón Exportar guarda el mapa actual como PNG, SVG o JSON. PNG y SVG son adecuados para ver y compartir, mientras que JSON almacena la estructura del mapa editable.</li>
-<li>En la ventana de edición de un proyecto con etapas puede activar «Combinar mapas de etapas». Cada etapa aparecerá en el mapa combinado como una rama independiente de primer nivel con su nombre actual.</li>
-<li>El contenido de las ramas se sincroniza en ambos sentidos: los cambios del mapa combinado se guardan en los mapas individuales de las etapas, y los cambios de un mapa individual aparecen la próxima vez que se abre el mapa combinado. Los nodos propios del proyecto se conservan.</li>
-<li>Los cambios de nombre, la adición, la eliminación y la reordenación de las etapas se reflejan automáticamente en el mapa combinado. Desactivar la combinación solo oculta las ramas generadas y no elimina los mapas de las etapas.</li>
-<li>Una etapa finalizada se marca con ✅ en el mapa combinado. Su mapa existente y su rama en el mapa combinado son de solo lectura. Si no se creó un mapa para la etapa, el botón «Mapa» muestra un mensaje y el mapa combinado presenta la misma explicación en la zona de estado inferior, no como un nodo separado. El mapa de un proyecto finalizado también es de solo lectura.</li>
-<li>Al eliminar un proyecto o una etapa también se elimina su mapa. Al convertir un proyecto con etapas en un proyecto normal, los mapas de las etapas eliminadas no se fusionan con el mapa principal.</li>
+<li>En la ventana Editar proyecto con fuentes, puede habilitar "Combinar mapas de origen en un mapa de proyecto". Luego, cada fuente se muestra en el mapa general como una rama separada de primer nivel con su nombre actual.</li>
+<li>El contenido de las ramas se sincroniza en ambas direcciones: los cambios en el mapa compartido se guardan en mapas de origen individuales y los cambios en un mapa individual aparecen la próxima vez que se abre el mapa compartido. Se conservan los nodos propios del proyecto.</li>
+<li>Cambiar el nombre, agregar, eliminar y reordenar fuentes se reflejan automáticamente en el mapa general. Deshabilitar la combinación solo oculta las ramas fusionadas y no elimina los mapas de origen.</li>
+<li>El símbolo ✅ indica que la etapa se ha completado en el mapa combinado. El mapa de la etapa y su rama en el mapa combinado son de solo lectura. Si no hay un mapa guardado de la etapa, al pulsar «Mapas» aparecerá un mensaje. En el mapa combinado, el mensaje aparece en la barra de estado. El mapa de un proyecto completado también es de solo lectura.</li>
+<li>Cuando eliminas un proyecto o fuente, su mapa también se elimina. Al convertir un proyecto con fuentes en un proyecto normal, los mapas de las fuentes eliminadas no se fusionan con el mapa principal.</li>
 </ul>
-<p>El editor y sus recursos se incluyen en la aplicación, por lo que no se necesita conexión a internet para utilizar el mapa.</p>
+<p>En Desktop los mapas funcionan sin conexión. En Web se necesita conexión al servidor para cargar y guardar mapas.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Notas del proyecto</h2>
+<p>Pulsa «Notas» en la tarjeta del proyecto o de la etapa para ver sus notas y las notas flotantes de su mapa. En la sección «Notas» puedes abrir las notas del proyecto en la misma ventana o en otra.</p>
+<ul>
+<li>“Nueva Nota” abre el editor con el cursor en el texto; no se crea un nuevo nodo de mapa. Al hacer clic en la tarjeta se abre el mismo editor. Los cambios se guardan automáticamente, cerrando con el botón “Listo”, Escape o haciendo clic en el fondo.</li>
+<li>El título es opcional. El color cubre todo el editor. "Listo" está en la misma página que paleta, archivar y eliminar; un alfiler lleno significa fijar.</li>
+<li>Las combinaciones estándar Ctrl/⌘ funcionan. Al pegar contenido en una nota con formato, se conservan el texto, el formato básico y los enlaces HTTP, HTTPS y mailto. Al editar el texto, no se guardan los objetos externos ni los estilos personalizados. Las etiquetas se ingresan separadas por comas y tarjetas de filtro.</li>
+<li>Para abrir el mapa de esta etapa, pulsa «Volver a la etapa» y luego «Mapas».</li>
+<li>La búsqueda abarca títulos, texto, etiquetas y nombres de etapas. Busca la etiqueta del sistema <span data-nfprogress-system-tag="map"></span> para encontrar las notas del mapa.</li>
+<li>tarjeta <span data-nfprogress-system-tag="map"></span> asociado con el identificador del elemento estable Mind Elixir. Cambiar su texto cambia la misma nota en el mapa, y crearla, editarla o eliminarla en el mapa se refleja inmediatamente entre las tarjetas.</li>
+<li>Etiqueta del sistema <span data-nfprogress-system-tag="map"></span> no se puede eliminar. El formato de texto no está disponible para esta tarjeta porque el formato nativo de Mind Elixir almacena la nota como texto sin formato. Se puede cambiar el título de una tarjeta individual; esto no cambia el nombre del elemento de la tarjeta.</li>
+<li>La acción Abrir en el mapa abre el mapa, selecciona la nota asociada y la muestra en el centro. Quitar una tarjeta <span data-nfprogress-system-tag="map"></span> requiere confirmación y solo elimina la nota asociada, no otros nodos del mapa.</li>
+<li>Archivar oculta la nota sin borrarla. Activa «Mostrar archivo» para recuperarla. Usa las flechas hacia arriba y hacia abajo para ordenar las notas de un mismo grupo. Las notas fijadas permanecen arriba.</li>
+</ul>
+<p>En Desktop las notas funcionan sin conexión. En Web se necesita conexión al servidor para cargar y guardar notas. Las notas de un proyecto o de una etapa completados son de solo lectura.</p>
 </body></html>""",
         "Редактор карты": "Editor de mapas",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Seleccione un nodo: Tab — hijo, Intro — hermano, F2 — editar, Supr — eliminar. El mapa se guarda automáticamente.",
@@ -1213,24 +1269,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Zweig abtrennen",
         "Прикрепить к узлу карты": "An Kartenknoten anhängen",
         "Выберите родительский узел карты": "Übergeordneten Kartenknoten auswählen",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Projektetappen</h2>
+<p>Teile dein Manuskript in Etappen wie Kapitel ein. Jede Etappe hat ein eigenes Ziel, eine Frist und einen Fortschrittsverlauf.</p>
+<ol>
+<li>Öffne das Projekt und klicke auf „Etappe hinzufügen“. Lege Name, Ziel und Arbeitsweise fest. Nach dem Speichern bleibst du im Projekt.</li>
+<li>Klicke zum Öffnen auf die Karte. Ändere die Einstellungen über „Bearbeiten“ oder das Kontextmenü der Karte.</li>
+<li>Bei mehreren Etappen kannst du im Fortschrittsbereich den Verlauf wechseln. Trage bei aktiven manuellen Etappen den Gesamtstand ein. Wenn du im integrierten Editor schreibst, erfasse den Fortschritt dort. Abgeschlossene Etappen sind schreibgeschützt.</li>
+<li>Wähle „Manuelle Reihenfolge“, klicke auf „Bearbeiten“, verschiebe die Etappen an den Griffen und klicke auf „Speichern“.</li>
+</ol>
+<p>Wähle auf der Projekt- oder Etappenkarte „Notizen“ oder „Karten“. Mit „Zurück zur Etappe“ gelangst du von den Notizen oder der Karte zur selben Etappe zurück. In den Projekteinstellungen kannst du Karten zusammenführen. Nur Desktop synchronisiert lokale Dateien.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Projekt- und Etappenkarten</h2>
-<p>Jedes Projekt und jede Etappe besitzt eine eigene Ideenkarte. Wählen Sie das Projekt oder die Etappe auf der Registerkarte „Projekte“ aus und klicken Sie im Aktionsbereich auf „Karte“. Der Editor wird in einem separaten Fenster geöffnet; beim ersten Öffnen erhält der Wurzelknoten den Namen des Projekts oder der Etappe.</p>
+<h2>Karten von Projekten und Quellen</h2>
+<p>Wähle auf der Projekt- oder Etappenkarte „Karten“, um die Mindmap zu öffnen. Im Bereich „Karten“ kannst du die Projektkarte im selben oder in einem separaten Fenster öffnen. Beim ersten Öffnen erhält der Wurzelknoten den Namen des Projekts oder der Etappe.</p>
 <ul>
-<li>Doppelklicken Sie auf einen Knoten oder drücken Sie die Leertaste, um den Text zu bearbeiten. Tab fügt einen untergeordneten Knoten hinzu, die Eingabetaste einen gleichgeordneten Knoten und Entf löscht den ausgewählten Knoten.</li>
-<li>„Freier Knoten“ erstellt einen Knoten erster Ebene außerhalb der automatischen Anordnung; seine Kinder sehen wie Knoten zweiter Ebene aus. Kürzel, Kontextmenü, Verknüpfungen und Zusammenfassung funktionieren wie gewohnt. Per Kontextmenü oder Drag-and-drop lässt sich ein Zweig samt Kindern abtrennen oder ein freier Zweig an einen Kartenknoten anhängen. Notizen unterstützen ebenfalls Bearbeitung, Löschen, Verknüpfungen und Tab.</li>
-<li>Knoten können gezogen werden. Über das Kontextmenü lassen sich Knoten hinzufügen, verknüpfen, verschieben und gruppieren; die integrierte Werkzeugleiste steuert Zoom und Zentrierung.</li>
-<li>Die Schaltfläche für den Fokusmodus in der unteren Werkzeugleiste zeigt den ausgewählten Zweig der ersten Ebene separat an. Ein erneuter Klick kehrt zur Gesamtkarte zurück.</li>
-<li>Das Suchsymbol oder Strg+F (Command+F unter macOS) durchsucht normale und freie Knoten sowie Notizen. Wählen Sie ein Ergebnis, um den Zweig zu öffnen, das Element auszuwählen und es in der Karte zu zentrieren.</li>
-<li>Änderungen werden automatisch mit den Projektdaten gespeichert. Auch die Schaltfläche „Speichern“ und das Schließen des Fensters sichern den aktuellen Stand der Karte.</li>
+<li>Doppelklicken Sie auf den Knoten oder drücken Sie die Leertaste, um den Text zu ändern. Mit der Tab-Taste wird ein untergeordneter Knoten hinzugefügt, mit der Eingabetaste wird ein benachbarter Knoten hinzugefügt, mit „Löschen“ wird der ausgewählte Knoten gelöscht.</li>
+<li>„Freier Knoten“ ist ein Knoten der ersten Ebene außerhalb des automatischen Layouts; Seine Kinder sehen aus wie Zweitklassiger. Es verfügt über Verknüpfungen, Menüs, Links und eine „Beschreibung“. Über das Menü oder durch Ziehen können Sie einen regulären Zweig mit allen untergeordneten Zweigen lösen oder einen freien Zweig an einen Kartenknoten anhängen. Notiz unterstützt das Bearbeiten, Löschen, Verknüpfen und Tabulatortaste, um eine neue Notiz in der Nähe zu erstellen.</li>
+<li>Knoten können gezogen werden. Das Kontextmenü fügt Knoten hinzu, verknüpft sie, verschiebt sie und gruppiert sie. Das integrierte Bedienfeld steuert Zoom und Zentrierung.</li>
+<li>Die Fokusmodus-Schaltfläche im unteren Bereich zeigt den ausgewählten Zweig der ersten Ebene separat an. Durch erneutes Drücken kehren Sie zur freigegebenen Karte zurück.</li>
+<li>Das Suchsymbol in der oberen Leiste oder Strg+F (Befehl+F unter macOS) durchsucht reguläre und freie Knoten und Notizen. Wählen Sie ein Ergebnis aus, um den gewünschten Zweig zu erweitern, das Element hervorzuheben und es in der Mitte der Karte anzuzeigen.</li>
+<li>Karten werden automatisch oder per Klick auf „Karte speichern“ gespeichert.</li>
 <li>Die Schaltfläche „Exportieren“ speichert die aktuelle Karte als PNG, SVG oder JSON. PNG und SVG eignen sich zum Anzeigen und Teilen, während JSON die bearbeitbare Kartenstruktur speichert.</li>
-<li>Im Bearbeitungsfenster eines Etappenprojekts können Sie „Etappenkarten zusammenführen“ aktivieren. Jede Etappe erscheint dann in der Gesamtkarte als eigener Zweig der ersten Ebene unter ihrem aktuellen Namen.</li>
-<li>Der Inhalt der Zweige wird in beide Richtungen synchronisiert: Änderungen in der Gesamtkarte werden in den einzelnen Etappenkarten gespeichert, und Änderungen an einer einzelnen Karte erscheinen beim nächsten Öffnen der Gesamtkarte. Projekteigene Knoten bleiben erhalten.</li>
-<li>Das Umbenennen, Hinzufügen, Löschen und Neuanordnen von Etappen wird automatisch in der Gesamtkarte berücksichtigt. Wenn die Zusammenführung deaktiviert wird, werden nur die erzeugten Zweige ausgeblendet; die Etappenkarten werden nicht gelöscht.</li>
-<li>Eine abgeschlossene Etappe wird in der Gesamtkarte mit ✅ gekennzeichnet. Ihre vorhandene Karte und ihr Zweig in der Gesamtkarte sind schreibgeschützt. Wenn keine Etappenkarte erstellt wurde, zeigt die Schaltfläche „Karte“ eine Meldung an; in der Gesamtkarte erscheint derselbe Hinweis unten im Statusbereich und nicht als eigener Knoten. Die Karte eines abgeschlossenen Projekts ist ebenfalls schreibgeschützt.</li>
-<li>Beim Löschen eines Projekts oder einer Etappe wird auch die zugehörige Karte gelöscht. Wird ein Etappenprojekt in ein normales Projekt umgewandelt, werden die Karten der entfernten Etappen nicht mit der übergeordneten Karte zusammengeführt.</li>
+<li>Im Fenster „Projekt mit Quellen bearbeiten“ können Sie „Quellkarten in eine Projektkarte zusammenführen“ aktivieren. Anschließend wird jede Quelle in der Übersichtskarte als separater Zweig der ersten Ebene unter ihrem aktuellen Namen angezeigt.</li>
+<li>Der Inhalt von Zweigen wird in beide Richtungen synchronisiert: Änderungen in der freigegebenen Karte werden in einzelnen Quellkarten gespeichert und Änderungen in einer einzelnen Karte werden angezeigt, wenn die freigegebene Karte das nächste Mal geöffnet wird. Die projekteigenen Knoten bleiben erhalten.</li>
+<li>Das Umbenennen, Hinzufügen, Löschen und Neuanordnen von Quellen wird automatisch in der Gesamtkarte widergespiegelt. Durch das Deaktivieren der Zusammenführung werden nur zusammengeführte Zweige ausgeblendet und Quellzuordnungen nicht entfernt.</li>
+<li>Eine abgeschlossene Etappe ist auf der gemeinsamen Karte mit ✅ markiert. Ihre Karte und ihr Zweig auf der gemeinsamen Karte sind schreibgeschützt. Ist für die Etappe keine Karte gespeichert, erscheint beim Klick auf „Karten“ ein Hinweis. Auf der gemeinsamen Karte erscheint er in der Statusleiste. Die Karte eines abgeschlossenen Projekts ist ebenfalls schreibgeschützt.</li>
+<li>Wenn Sie ein Projekt oder eine Quelle löschen, wird auch die zugehörige Karte gelöscht. Beim Konvertieren eines Projekts mit Quellen in ein reguläres Projekt werden die Karten der gelöschten Quellen nicht mit der übergeordneten Karte zusammengeführt.</li>
 </ul>
-<p>Der Editor und seine Ressourcen sind in der Anwendung enthalten; für die Nutzung der Karte ist daher keine Internetverbindung erforderlich.</p>
+<p>In Desktop sind Karten offline verfügbar. Web benötigt zum Laden und Speichern von Karten eine Verbindung zum Server.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Projektnotizen</h2>
+<p>Wähle auf der Projekt- oder Etappenkarte „Notizen“, um die normalen Notizen und die schwebenden Notizen der Mindmap anzuzeigen. Im Bereich „Notizen“ kannst du Projektnotizen im selben oder in einem separaten Fenster öffnen.</p>
+<ul>
+<li>„Neue Notiz“ öffnet den Editor mit dem Cursor im Text; Es wird kein neuer Kartenknoten erstellt. Durch Klicken auf die Karte wird derselbe Editor geöffnet. Änderungen werden automatisch gespeichert und mit der Schaltfläche „Fertig“, Escape oder Klicken auf den Hintergrund geschlossen.</li>
+<li>Der Titel ist optional. Die Farbe deckt den gesamten Editor ab. „Fertig“ befindet sich auf derselben Seite wie „Palette“, „Archivieren“ und „Löschen“. Ein ausgefüllter Pin bedeutet Anheften.</li>
+<li>Standard-Strg/⌘-Kombinationen funktionieren. Beim Einfügen in eine formatierte Notiz bleiben Text, grundlegende Formatierungen sowie HTTP-, HTTPS- und mailto-Links erhalten. Beim Bearbeiten des Textes werden externe Objekte und benutzerdefinierte Stile nicht gespeichert. Tags werden durch Kommas und Filterkarten getrennt eingegeben.</li>
+<li>Um die Karte dieser Etappe zu öffnen, wähle „Zurück zur Etappe“ und dann „Karten“.</li>
+<li>Die Suche erfasst Titel, Text, Tags und Etappennamen. Mit dem Systemtag <span data-nfprogress-system-tag="map"></span> findest du Kartennotizen.</li>
+<li>Karte <span data-nfprogress-system-tag="map"></span> ist mit der stabilen Elementkennung von Mind Elixir verknüpft. Wenn Sie den Text ändern, wird dieselbe Notiz auf der Karte geändert, und das Erstellen, Bearbeiten oder Löschen auf der Karte wird sofort auf den Karten angezeigt.</li>
+<li>System-Tag <span data-nfprogress-system-tag="map"></span> kann nicht gelöscht werden. Für diese Karte ist keine Textformatierung verfügbar, da das native Format von Mind Elixir die Notiz als einfachen Text speichert. Ein einzelner Kartentitel kann geändert werden; Der Name des Kartenelements wird dadurch nicht geändert.</li>
+<li>Die Aktion „Auf Karte öffnen“ öffnet die Karte, wählt die zugehörige Notiz aus und zeigt sie in der Mitte an. Entfernen einer Karte <span data-nfprogress-system-tag="map"></span> erfordert eine Bestätigung und löscht nur die zugehörige Notiz, keine anderen Kartenknoten.</li>
+<li>Beim Archivieren wird die Notiz ausgeblendet und bleibt erhalten. Aktiviere „Archiv anzeigen“, um sie wiederherzustellen. Mit den Pfeilen nach oben und unten kannst du die Notizen innerhalb einer Gruppe sortieren. Angeheftete Notizen bleiben oben.</li>
+</ul>
+<p>In Desktop sind Notizen offline verfügbar. Web benötigt zum Laden und Speichern von Notizen eine Verbindung zum Server. Notizen abgeschlossener Projekte und Etappen sind schreibgeschützt.</p>
 </body></html>""",
         "Редактор карты": "Karteneditor",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Wählen Sie einen Knoten: Tab — untergeordnet, Eingabetaste — gleichgeordnet, F2 — bearbeiten, Entf — löschen. Die Karte wird automatisch gespeichert.",
@@ -1612,24 +1695,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Détacher la branche",
         "Прикрепить к узлу карты": "Rattacher au nœud de la carte",
         "Выберите родительский узел карты": "Sélectionnez le nœud parent de la carte",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Étapes du projet</h2>
+<p>Divisez le manuscrit en étapes, par exemple en chapitres. Chaque étape a un objectif, une échéance et un historique de progression.</p>
+<ol>
+<li>Ouvrez le projet et cliquez sur « Ajouter une étape ». Indiquez le nom, l’objectif et la méthode de travail. Après l’enregistrement, vous restez dans le projet.</li>
+<li>Cliquez sur la carte pour ouvrir une étape. Utilisez « Modifier » ou le menu contextuel pour changer ses paramètres.</li>
+<li>Si le projet comporte plusieurs étapes, changez d’historique dans la section de progression. Saisissez les totaux des étapes actives en mode manuel. Si vous écrivez dans l’éditeur intégré, enregistrez la progression dans cet éditeur. Les étapes terminées sont en lecture seule.</li>
+<li>Choisissez « Ordre manuel », cliquez sur « Modifier », faites glisser les étapes par les poignées et enregistrez.</li>
+</ol>
+<p>Sur la fiche du projet ou de l’étape, cliquez sur « Notes » ou « Cartes ». Pour retrouver la même étape depuis ses notes ou sa carte, cliquez sur « Retour à l’étape ». Les paramètres du projet permettent de combiner les cartes. Seule la version Desktop synchronise les fichiers locaux.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Cartes des projets et des étapes</h2>
-<p>Chaque projet et chaque étape possède sa propre carte d’idées indépendante. Sélectionnez le projet ou l’étape dans l’onglet « Projets », puis cliquez sur « Carte » dans le panneau d’actions. L’éditeur s’ouvre dans une fenêtre séparée ; lors de la première ouverture, le nœud racine reçoit le nom du projet ou de l’étape.</p>
+<h2>Cartes des projets et des sources</h2>
+<p>Cliquez sur « Cartes » sur la fiche du projet ou de l’étape pour ouvrir sa carte mentale. Dans la rubrique « Cartes », vous pouvez ouvrir la carte du projet dans la même fenêtre ou dans une fenêtre séparée. À la première ouverture, le nœud racine prend le nom du projet ou de l’étape.</p>
 <ul>
-<li>Double-cliquez sur un nœud ou appuyez sur la barre d’espace pour modifier son texte. Tab ajoute un nœud enfant, Entrée ajoute un nœud voisin et Suppr efface le nœud sélectionné.</li>
-<li>« Nœud libre » crée un nœud de premier niveau hors de la disposition automatique ; ses enfants ressemblent aux nœuds de second niveau. Les raccourcis, le menu contextuel, les liens et le résumé fonctionnent normalement. Le menu contextuel ou le glisser-déposer permet de détacher une branche avec ses enfants ou de rattacher une branche libre à un nœud de la carte. Les notes acceptent aussi édition, suppression, liens et Tab.</li>
-<li>Les nœuds peuvent être déplacés. Le menu contextuel permet d’ajouter, de relier, de déplacer et de regrouper les nœuds, tandis que la barre intégrée contrôle le zoom et le centrage.</li>
-<li>Le bouton du mode focus dans la barre inférieure affiche séparément la branche de premier niveau sélectionnée. Appuyez à nouveau dessus pour revenir à la carte globale.</li>
-<li>L’icône de recherche ou Ctrl+F (Command+F sous macOS) recherche les nœuds ordinaires et libres ainsi que les notes. Choisissez un résultat pour développer sa branche, sélectionner l’élément et le centrer dans la carte.</li>
-<li>Les modifications sont enregistrées automatiquement avec les données du projet. Le bouton « Enregistrer » et la fermeture de la fenêtre sauvegardent également l’état actuel de la carte.</li>
+<li>Double-cliquez sur le nœud ou appuyez sur Espace pour modifier le texte. Tab ajoute un nœud enfant, Enter ajoute un nœud adjacent, Supprimer supprime le nœud sélectionné.</li>
+<li>« Nœud libre » est un nœud de premier niveau en dehors de la disposition automatique ; ses enfants ressemblent à du deuxième niveau. Il contient des raccourcis, des menus, des liens et une « Description ». En utilisant le menu ou en faisant glisser, vous pouvez détacher une branche régulière avec tous les enfants ou en attacher une gratuite à un nœud de la carte. Note prend en charge l'édition, la suppression, les liens et l'onglet vers une nouvelle note à proximité.</li>
+<li>Les nœuds peuvent être déplacés. Le menu contextuel ajoute, lie, déplace et regroupe les nœuds, et le panneau intégré contrôle le zoom et le centrage.</li>
+<li>Le bouton du mode de mise au point sur le panneau inférieur affiche séparément la branche de premier niveau sélectionnée. Un nouvel appui renvoie la carte partagée.</li>
+<li>L'icône de recherche dans la barre supérieure ou Ctrl+F (Commande+F sur macOS) recherche les nœuds et notes normaux et libres. Sélectionnez un résultat pour développer la branche souhaitée, en mettant l'élément en surbrillance et en l'affichant au centre de la carte.</li>
+<li>Les cartes sont enregistrées automatiquement ou en cliquant sur « Enregistrer la carte ».</li>
 <li>Le bouton Exporter enregistre la carte actuelle au format PNG, SVG ou JSON. PNG et SVG conviennent à la visualisation et au partage, tandis que JSON stocke la structure de la carte modifiable.</li>
-<li>Dans la fenêtre de modification d’un projet à étapes, vous pouvez activer « Regrouper les cartes des étapes ». Chaque étape apparaît alors dans la carte globale sous la forme d’une branche distincte de premier niveau portant son nom actuel.</li>
-<li>Le contenu des branches est synchronisé dans les deux sens : les modifications de la carte globale sont enregistrées dans les cartes individuelles des étapes, et celles d’une carte individuelle apparaissent à la prochaine ouverture de la carte globale. Les nœuds propres au projet sont conservés.</li>
-<li>Le renommage, l’ajout, la suppression et la réorganisation des étapes sont automatiquement répercutés dans la carte globale. La désactivation du regroupement masque uniquement les branches générées et ne supprime pas les cartes des étapes.</li>
-<li>Une étape terminée est signalée par ✅ dans la carte globale. Sa carte existante et sa branche dans la carte globale sont en lecture seule. Si aucune carte n’a été créée pour l’étape, le bouton « Carte » affiche un message et la carte globale présente la même explication dans la zone d’état inférieure, et non sous forme de nœud distinct. La carte d’un projet terminé est également en lecture seule.</li>
-<li>La suppression d’un projet ou d’une étape supprime aussi sa carte. Lorsqu’un projet à étapes est converti en projet standard, les cartes des étapes supprimées ne sont pas fusionnées avec la carte parente.</li>
+<li>Dans la fenêtre Modifier le projet avec les sources, vous pouvez activer « Fusionner les cartes sources dans une carte de projet ». Ensuite, chaque source est affichée dans la carte générale comme une branche distincte de premier niveau sous son nom actuel.</li>
+<li>Le contenu des branches est synchronisé dans les deux sens : les modifications apportées à la carte partagée sont enregistrées dans les cartes sources individuelles et les modifications apportées à une carte individuelle apparaissent à la prochaine ouverture de la carte partagée. Les propres nœuds du projet sont conservés.</li>
+<li>Renommer, ajouter, supprimer et réorganiser les sources sont automatiquement reflétés dans la carte globale. La désactivation de la fusion masque uniquement les branches fusionnées et ne supprime pas les cartes sources.</li>
+<li>Le symbole ✅ indique une étape terminée sur la carte combinée. Sa carte et sa branche sur la carte combinée sont en lecture seule. Si aucune carte n’a été enregistrée pour cette étape, un message s’affiche lorsque vous cliquez sur « Cartes ». Sur la carte combinée, il apparaît dans la barre d’état. La carte d’un projet terminé est aussi en lecture seule.</li>
+<li>Lorsque vous supprimez un projet ou une source, sa carte est également supprimée. Lors de la conversion d'un projet avec des sources en un projet standard, les cartes des sources supprimées ne sont pas fusionnées avec la carte parent.</li>
 </ul>
-<p>L’éditeur et ses ressources sont intégrés à l’application ; aucune connexion à internet n’est donc nécessaire pour utiliser la carte.</p>
+<p>Dans Desktop, les cartes sont disponibles hors ligne. Dans Web, le chargement et l’enregistrement des cartes nécessitent une connexion au serveur.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Notes de projet</h2>
+<p>Cliquez sur « Notes » sur la fiche du projet ou de l’étape pour voir ses notes et les notes flottantes de sa carte. Dans la rubrique « Notes », vous pouvez ouvrir les notes du projet dans la même fenêtre ou dans une fenêtre séparée.</p>
+<ul>
+<li>« Nouvelle note » ouvre l'éditeur avec le curseur dans le texte ; aucun nouveau nœud de carte n'est créé. Cliquer sur la carte ouvre le même éditeur. Les modifications sont enregistrées automatiquement en fermant avec le bouton « Terminé », Échapper ou en cliquant sur l'arrière-plan.</li>
+<li>Le titre est facultatif. La couleur couvre tout l'éditeur. « Terminé » se trouve sur la même page que la palette, l'archive et la suppression ; une épingle remplie signifie épingler.</li>
+<li>Les combinaisons standard Ctrl/⌘ fonctionnent. Lorsque vous collez du contenu dans une note en texte enrichi, le texte, la mise en forme de base et les liens HTTP, HTTPS et mailto sont conservés. Quand vous modifiez le texte, les objets externes et les styles personnalisés ne sont pas enregistrés. Les balises sont saisies séparées par des virgules et des cartes de filtre.</li>
+<li>Pour ouvrir la carte de cette étape, cliquez sur « Retour à l’étape », puis sur « Cartes ».</li>
+<li>La recherche porte sur les titres, le texte, les étiquettes et les noms des étapes. Recherchez l’étiquette système <span data-nfprogress-system-tag="map"></span> pour trouver les notes de la carte.</li>
+<li>Carte <span data-nfprogress-system-tag="map"></span> associé à l'identifiant de l'élément stable Mind Elixir. Changer son texte change la même note sur la carte, et sa création, sa modification ou sa suppression sur la carte est immédiatement répercutée sur les cartes.</li>
+<li>Balise système <span data-nfprogress-system-tag="map"></span> ne peut pas être supprimé. Le formatage du texte n'est pas disponible pour cette carte car le format natif de Mind Elixir stocke la note sous forme de texte brut. Le titre d'une carte individuelle peut être modifié ; cela ne change pas le nom de l'élément de carte.</li>
+<li>L'action Ouvrir sur la carte ouvre la carte, sélectionne la note associée et l'affiche au centre. Supprimer une carte <span data-nfprogress-system-tag="map"></span> nécessite une confirmation et supprime uniquement la note associée, pas les autres nœuds de la carte.</li>
+<li>Archiver une note la masque sans la supprimer. Activez « Afficher les archives » pour la restaurer. Les flèches haut et bas changent l’ordre des notes au sein du groupe. Les notes épinglées restent en tête.</li>
+</ul>
+<p>Dans Desktop, les notes sont disponibles hors ligne. Dans Web, le chargement et l’enregistrement des notes nécessitent une connexion au serveur. Les notes d’un projet ou d’une étape terminés sont en lecture seule.</p>
 </body></html>""",
         "Редактор карты": "Éditeur de cartes",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Sélectionnez un nœud : Tab — enfant, Entrée — voisin, F2 — modifier, Suppr — supprimer. La carte est enregistrée automatiquement.",
@@ -2010,24 +2120,51 @@ TRANSLATION_OVERRIDES = {
         "Отсоединить ветвь": "Desanexar ramificação",
         "Прикрепить к узлу карты": "Anexar ao nó do mapa",
         "Выберите родительский узел карты": "Selecione o nó pai do mapa",
+        _HELP_ARTICLE_SOURCES["stages"]: """<html><body>
+<h2>Estágios do projeto</h2>
+<p>Divida seu manuscrito em estágios, como capítulos. Cada estágio tem meta, prazo e histórico de progresso próprios.</p>
+<ol>
+<li>Abra o projeto e clique em “Adicionar estágio”. Informe o nome, a meta e o método de trabalho. Você permanecerá no projeto depois de salvar.</li>
+<li>Clique no cartão para abrir o estágio. Use “Editar” ou o menu de contexto para mudar as configurações.</li>
+<li>Se houver vários estágios, alterne entre os históricos na seção de progresso. Informe os totais dos estágios manuais ativos. Se usar o editor integrado, registre o progresso nele. Os estágios concluídos são somente leitura.</li>
+<li>Escolha “Ordem manual”, clique em “Editar”, arraste os estágios pelas alças e clique em “Salvar”.</li>
+</ol>
+<p>No cartão do projeto ou do estágio, selecione “Notas” ou “Mapas”. Para voltar ao mesmo estágio a partir das notas ou do mapa, selecione “Voltar ao estágio”. Você pode combinar mapas nas configurações do projeto. Apenas o Desktop sincroniza arquivos locais.</p>
+</body></html>""",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Mapas de projetos e etapas</h2>
-<p>Cada projeto e cada etapa possui seu próprio mapa de ideias independente. Selecione o projeto ou a etapa na aba “Projetos” e clique em “Mapa” no painel de ações. O editor abre em uma janela separada; na primeira abertura, o nó raiz recebe o nome do projeto ou da etapa.</p>
+<h2>Mapas de projetos e fontes</h2>
+<p>Selecione “Mapas” no cartão do projeto ou do estágio para abrir o mapa mental. Na seção “Mapas”, você pode abrir o mapa do projeto na mesma janela ou em outra. Na primeira vez que você abre o mapa, o nó raiz recebe o nome do projeto ou do estágio.</p>
 <ul>
-<li>Clique duas vezes em um nó ou pressione a barra de espaço para editar o texto. Tab adiciona um nó filho, Enter adiciona um nó irmão e Delete exclui o nó selecionado.</li>
-<li>“Nó livre” cria um nó de primeiro nível fora do layout automático; seus filhos parecem nós de segundo nível. Atalhos, menu de contexto, links e Resumo funcionam normalmente. O menu de contexto ou arrastar e soltar permite desanexar uma ramificação com os filhos ou anexar uma ramificação livre a um nó do mapa. As notas também aceitam edição, exclusão, links e Tab.</li>
-<li>Os nós podem ser arrastados. O menu de contexto permite adicionar, vincular, mover e agrupar nós, enquanto a barra integrada controla o zoom e a centralização.</li>
-<li>O botão do modo de foco na barra inferior exibe separadamente a ramificação de primeiro nível selecionada. Pressione-o novamente para voltar ao mapa combinado.</li>
-<li>O ícone de pesquisa ou Ctrl+F (Command+F no macOS) pesquisa nós regulares e livres, além de notas. Selecione um resultado para expandir a ramificação, selecionar o item e centralizá-lo no mapa.</li>
-<li>As alterações são salvas automaticamente com os dados do projeto. O botão “Salvar” e o fechamento da janela também armazenam o estado atual do mapa.</li>
+<li>Clique duas vezes no nó ou pressione Espaço para alterar o texto. Tab adiciona um nó filho, Enter adiciona um nó adjacente, Delete exclui o nó selecionado.</li>
+<li>“Nó livre” é um nó de primeiro nível fora do layout automático; seus filhos parecem de segunda linha. Possui atalhos, menus, links e “Descrição”. Usando o menu ou arrastando, você pode desanexar uma ramificação regular com todos os filhos ou anexar uma ramificação livre a um nó do mapa. Nota suporta edição, exclusão, links e Tab para nova nota próxima.</li>
+<li>Os nós podem ser arrastados. O menu de contexto adiciona, vincula, move e agrupa nós, e o painel integrado controla o zoom e a centralização.</li>
+<li>O botão do modo de foco no painel inferior mostra o ramo de primeiro nível selecionado separadamente. Pressionar novamente retorna o mapa compartilhado.</li>
+<li>O ícone de pesquisa na barra superior ou Ctrl+F (Command+F no macOS) pesquisa nós e notas regulares e livres. Selecione um resultado para expandir o ramo desejado, destacando o item e exibindo-o no centro do mapa.</li>
+<li>Os mapas são salvos automaticamente ou ao clicar em “Salvar mapa”.</li>
 <li>O botão Exportar salva o mapa atual como PNG, SVG ou JSON. PNG e SVG são adequados para visualização e compartilhamento, enquanto JSON armazena a estrutura editável do mapa.</li>
-<li>Na janela de edição de um projeto com etapas, você pode ativar “Combinar mapas das etapas”. Cada etapa será exibida no mapa combinado como uma ramificação separada de primeiro nível com seu nome atual.</li>
-<li>O conteúdo das ramificações é sincronizado nos dois sentidos: as alterações no mapa combinado são salvas nos mapas individuais das etapas, e as alterações em um mapa individual aparecem na próxima vez que o mapa combinado for aberto. Os nós próprios do projeto são preservados.</li>
-<li>Renomear, adicionar, excluir e reordenar etapas é refletido automaticamente no mapa combinado. Desativar a combinação apenas oculta as ramificações geradas e não exclui os mapas das etapas.</li>
-<li>Uma etapa concluída é marcada com ✅ no mapa combinado. O mapa existente e a ramificação dessa etapa no mapa combinado são somente leitura. Se nenhum mapa da etapa tiver sido criado, o botão “Mapa” exibirá uma mensagem e o mapa combinado mostrará a mesma explicação na área de status inferior, não como um nó separado. O mapa de um projeto concluído também é somente leitura.</li>
-<li>Ao excluir um projeto ou uma etapa, seu mapa também é excluído. Ao converter um projeto com etapas em um projeto normal, os mapas das etapas removidas não são mesclados com o mapa principal.</li>
+<li>Na janela Editar projeto com fontes, você pode ativar “Mesclar mapas de origem em um mapa de projeto”. Em seguida, cada fonte é mostrada no mapa geral como uma ramificação separada de primeiro nível sob seu nome atual.</li>
+<li>O conteúdo das ramificações é sincronizado em ambas as direções: as alterações no mapa compartilhado são salvas em mapas de origem individuais e as alterações em um mapa individual aparecem na próxima vez que o mapa compartilhado for aberto. Os próprios nós do projeto são mantidos.</li>
+<li>Renomear, adicionar, excluir e reordenar fontes são refletidos automaticamente no mapa geral. Desabilitar a mesclagem apenas oculta ramificações mescladas e não remove mapas de origem.</li>
+<li>Um ✅ indica um estágio concluído no mapa combinado. O mapa do estágio e a ramificação dele no mapa combinado ficam disponíveis apenas para leitura. Se não houver um mapa salvo do estágio, uma mensagem aparecerá ao selecionar “Mapas”. No mapa combinado, ela aparecerá na barra de status. O mapa de um projeto concluído também fica disponível apenas para leitura.</li>
+<li>Quando você exclui um projeto ou origem, seu mapa também é excluído. Ao converter um projeto com fontes em um projeto normal, os mapas das fontes excluídas não são mesclados com o mapa pai.</li>
 </ul>
-<p>O editor e seus recursos estão incluídos no aplicativo, portanto não é necessária uma conexão com a internet para usar o mapa.</p>
+<p>No Desktop, os mapas funcionam offline. Na Web, é preciso se conectar ao servidor para carregar e salvar mapas.</p>
+</body></html>""",
+        _HELP_ARTICLE_SOURCES["project_notes"]: """<html><body>
+<h2>Notas do projeto</h2>
+<p>Selecione “Notas” no cartão do projeto ou do estágio para ver as notas comuns e as notas flutuantes do mapa. Na seção “Notas”, você pode abrir as notas do projeto na mesma janela ou em outra.</p>
+<ul>
+<li>“Nova Nota” abre o editor com o cursor no texto; um novo nó do mapa não é criado. Clicar no cartão abre o mesmo editor. As alterações são salvas automaticamente, fechando com o botão “Concluído”, Escape ou clicando no fundo.</li>
+<li>O título é opcional. A cor cobre todo o editor. "Concluído" está na mesma página que paleta, arquivar e excluir; um alfinete preenchido significa fixar.</li>
+<li>As combinações padrão Ctrl/⌘ funcionam. Ao colar conteúdo em uma nota com formatação, o editor mantém o texto, a formatação básica e os links HTTP, HTTPS e mailto. Ao editar o texto, os objetos externos e os estilos personalizados não são salvos. As tags são inseridas separadas por vírgulas e cartões de filtro.</li>
+<li>Para abrir o mapa deste estágio, selecione “Voltar ao estágio” e depois “Mapas”.</li>
+<li>A pesquisa inclui títulos, texto, tags e nomes de estágios. Pesquise a tag do sistema <span data-nfprogress-system-tag="map"></span> para encontrar as notas do mapa.</li>
+<li>Cartão <span data-nfprogress-system-tag="map"></span> associado ao identificador do elemento estável Mind Elixir. Alterar seu texto altera a mesma nota no mapa, e criá-la, editá-la ou excluí-la no mapa é imediatamente refletida entre os cartões.</li>
+<li>Etiqueta do sistema <span data-nfprogress-system-tag="map"></span> não pode ser excluído. A formatação de texto não está disponível para este cartão porque o formato nativo do Mind Elixir armazena a nota como texto simples. O título de um cartão individual pode ser alterado; isso não altera o nome do elemento card.</li>
+<li>A ação Abrir no mapa abre o mapa, seleciona a nota associada e a exibe no centro. Removendo um cartão <span data-nfprogress-system-tag="map"></span> requer confirmação e exclui apenas a nota associada, não outros nós do mapa.</li>
+<li>Arquivar oculta a nota sem excluí-la. Ative “Mostrar arquivo” para restaurá-la. Use as setas para cima e para baixo para mudar a ordem dentro do grupo. As notas fixadas ficam no topo.</li>
+</ul>
+<p>No Desktop, as notas funcionam offline. Na Web, é preciso se conectar ao servidor para carregar e salvar as notas. As notas de projetos ou estágios concluídos ficam disponíveis apenas para leitura.</p>
 </body></html>""",
         "Редактор карты": "Editor de mapas",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Selecione um nó: Tab — filho, Enter — irmão, F2 — editar, Delete — excluir. O mapa é salvo automaticamente.",
@@ -2263,7 +2400,6 @@ _MANUAL_ORDER_TRANSLATIONS = {
 for _language, _translation in _MANUAL_ORDER_TRANSLATIONS.items():
     TRANSLATION_OVERRIDES[_language]["Свободный порядок"] = _translation
     TRANSLATION_OVERRIDES[_language].pop(_HELP_ARTICLE_SOURCES["project_list"], None)
-    TRANSLATION_OVERRIDES[_language].pop(MINDMAP_HELP_SOURCE, None)
 
 _MOVE_TO_FOLDER_TRANSLATIONS = {
     "en": "Move to folder",
@@ -2530,12 +2666,52 @@ _C16_PASS3C_TRANSLATIONS = (
     ("Первоначальное подключение одного из проектов ещё не завершено.", "The initial connection of one project is not complete yet.", "La conexión inicial de uno de los proyectos aún no ha finalizado.", "Die Erstverbindung eines Projekts ist noch nicht abgeschlossen.", "La connexion initiale de l’un des projets n’est pas encore terminée.", "A conexão inicial de um dos projetos ainda não foi concluída."),
     ("Первоначальное подключение удалённого проекта выполняется на другом устройстве.", "The remote project is being initially connected on another device.", "La conexión inicial del proyecto remoto se está realizando en otro dispositivo.", "Die Erstverbindung des entfernten Projekts wird auf einem anderen Gerät ausgeführt.", "La connexion initiale du projet distant est en cours sur un autre appareil.", "A conexão inicial do projeto remoto está sendo realizada em outro dispositivo."),
     (
-        "Восстанавливаем связь с облачными проектами. Синхронизация продолжится автоматически.",
-        "Reconnecting to your cloud projects. Sync will resume automatically.",
-        "Restableciendo la conexión con tus proyectos en la nube. La sincronización se reanudará automáticamente.",
-        "Die Verbindung zu deinen Cloud-Projekten wird wiederhergestellt. Die Synchronisierung wird automatisch fortgesetzt.",
-        "Rétablissement de la connexion à vos projets dans le cloud. La synchronisation reprendra automatiquement.",
-        "Reconectando aos seus projetos na nuvem. A sincronização será retomada automaticamente.",
+        "История изменений",
+        "Change history",
+        "Historial de cambios",
+        "Änderungsverlauf",
+        "Historique des modifications",
+        "Histórico de alterações",
+    ),
+    (
+        "Проверяем связь с облачными проектами.",
+        "Checking the connection to your cloud projects.",
+        "Comprobando la conexión con tus proyectos en la nube.",
+        "Die Verbindung zu deinen Cloud-Projekten wird geprüft.",
+        "Vérification de la connexion à vos projets dans le cloud.",
+        "Verificando a conexão com seus projetos na nuvem.",
+    ),
+    (
+        "Применяем изменения.",
+        "Applying changes.",
+        "Aplicando los cambios.",
+        "Die Änderungen werden übernommen.",
+        "Application des modifications.",
+        "Aplicando as alterações.",
+    ),
+    (
+        "Синхронизация продолжится автоматически.",
+        "Sync will resume automatically.",
+        "La sincronización se reanudará automáticamente.",
+        "Die Synchronisierung wird automatisch fortgesetzt.",
+        "La synchronisation reprendra automatiquement.",
+        "A sincronização será retomada automaticamente.",
+    ),
+    (
+        "Нет связи с сервером. Повторим попытку автоматически.",
+        "No connection to the server. We’ll retry automatically.",
+        "No hay conexión con el servidor. Volveremos a intentarlo automáticamente.",
+        "Keine Verbindung zum Server. Der nächste Versuch erfolgt automatisch.",
+        "Connexion au serveur impossible. Une nouvelle tentative aura lieu automatiquement.",
+        "Sem conexão com o servidor. A próxima tentativa será automática.",
+    ),
+    (
+        "Подтверждено {confirmed} из {total}",
+        "{confirmed} of {total} confirmed",
+        "{confirmed} de {total} confirmados",
+        "{confirmed} von {total} bestätigt",
+        "{confirmed} sur {total} confirmées",
+        "{confirmed} de {total} confirmadas",
     ),
     ("Подготовка первоначальных заметок.", "Preparing initial notes.", "Preparando las notas iniciales.", "Ursprüngliche Notizen werden vorbereitet.", "Préparation des notes initiales.", "Preparando as notas iniciais."),
     (
@@ -3307,7 +3483,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>worta combines changes to different project or stage settings. The later edit takes precedence for the same setting or a group of related settings. Independent changes to the order of projects, stages or folders are combined if the list still contains the same items.</p>
 <p>When two devices edit the same starting version of a document, note or map, worta usually combines independent changes automatically. Additions and deletions are preserved. If both edits replace the same passage, the later edit takes precedence. On the Web, wait for confirmation that your changes were saved.</p>
 <p>Import uses verified cloud settings. Local paths and file links are not transferred.</p>
-<p>Long histories load in batches. If local edits cannot be verified, worta keeps a separate copy on the device and pauses sync.</p>
+<p>Long histories load in batches. While worta reconnects your cloud projects, “Change history” in cloud settings shows how many changes have been confirmed. If the connection drops, worta retries automatically.</p>
+<p>If local edits cannot be verified, worta keeps a separate copy on the device and pauses sync.</p>
 <p>Stages sync before their order. Deleting a stage that affects related data is deferred until verification.</p>
 </body></html>""",
     "es": """<html><body>
@@ -3319,7 +3496,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>worta combina los cambios en distintos ajustes de un proyecto o etapa. Para un mismo ajuste o grupo de ajustes relacionados se aplica el cambio más reciente. Los cambios independientes en el orden de los proyectos, las etapas o las carpetas se combinan si la lista conserva los mismos elementos.</p>
 <p>Si en dos dispositivos se edita la misma versión inicial de un texto, una nota o un mapa, worta suele combinar automáticamente los cambios independientes. Se conservan las adiciones y eliminaciones. Si se reemplaza el mismo fragmento dos veces, se aplica el cambio más reciente. En la web espera a que se confirme el guardado.</p>
 <p>Al importar se usan los ajustes verificados de la nube. Las rutas y los vínculos a archivos no se transfieren.</p>
-<p>Los historiales largos se cargan por partes. Si no se pueden verificar los cambios locales, worta guarda una copia separada en el dispositivo y pausa la sincronización.</p>
+<p>Los historiales largos se cargan por partes. Mientras worta restablece la conexión con tus proyectos en la nube, «Historial de cambios» en los ajustes de la nube muestra cuántos cambios se han confirmado. Si se pierde la conexión, worta vuelve a intentarlo automáticamente.</p>
+<p>Si no se pueden verificar los cambios locales, worta guarda una copia separada en el dispositivo y pausa la sincronización.</p>
 <p>Primero se sincronizan las etapas y luego su orden. Si al eliminar una etapa se afectan datos vinculados, la eliminación se aplaza hasta verificarlos.</p>
 </body></html>""",
     "de": """<html><body>
@@ -3331,7 +3509,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>worta führt Änderungen an verschiedenen Projekt- oder Etappeneinstellungen zusammen. Für dieselbe Einstellung oder eine Gruppe zusammengehöriger Einstellungen gilt die spätere Änderung. Unabhängige Änderungen an der Reihenfolge von Projekten, Etappen oder Ordnern werden zusammengeführt, wenn die Liste dieselben Einträge enthält.</p>
 <p>Wenn du auf zwei Geräten dieselbe Ausgangsversion eines Texts, einer Notiz oder einer Karte bearbeitest, führt worta unabhängige Änderungen in der Regel automatisch zusammen. Ergänzungen und Löschungen bleiben erhalten. Wird dieselbe Stelle zweimal ersetzt, gilt die spätere Änderung. Warte im Web auf die Speicherbestätigung.</p>
 <p>Der Import verwendet geprüfte Cloud-Einstellungen. Lokale Pfade und Dateiverknüpfungen werden nicht übertragen.</p>
-<p>Lange Verläufe werden in Abschnitten geladen. Kann worta lokale Änderungen nicht prüfen, bleibt eine separate Kopie auf dem Gerät und die Synchronisierung pausiert.</p>
+<p>Lange Verläufe werden in Abschnitten geladen. Während worta die Verbindung zu deinen Cloud-Projekten wiederherstellt, siehst du unter „Änderungsverlauf“ in den Cloud-Einstellungen, wie viele Änderungen bereits bestätigt wurden. Bei einem Verbindungsabbruch versucht es worta automatisch erneut.</p>
+<p>Kann worta lokale Änderungen nicht prüfen, bleibt eine separate Kopie auf dem Gerät und die Synchronisierung pausiert.</p>
 <p>Zuerst werden die Etappen synchronisiert, dann ihre Reihenfolge. Betrifft das Löschen einer Etappe verknüpfte Daten, wird es bis zur Prüfung aufgeschoben.</p>
 </body></html>""",
     "fr": """<html><body>
@@ -3343,7 +3522,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>worta combine les modifications de paramètres distincts du projet ou de l’étape. Pour un même paramètre ou un groupe de paramètres liés, la modification la plus récente prévaut. Les réorganisations indépendantes des projets, étapes ou dossiers sont combinées si la liste contient toujours les mêmes éléments.</p>
 <p>Si deux appareils partent de la même version d’un texte, d’une note ou d’une carte, worta combine généralement les modifications indépendantes de façon automatique. Les ajouts et les suppressions sont conservés. Si le même passage est remplacé deux fois, la modification la plus récente prévaut. Sur le Web, attendez la confirmation de l’enregistrement.</p>
 <p>L’importation utilise les paramètres vérifiés du cloud. Les chemins locaux et les liens vers les fichiers ne sont pas transmis.</p>
-<p>Les longs historiques sont chargés par lots. Si les modifications locales ne peuvent pas être vérifiées, worta conserve une copie distincte sur l’appareil et suspend la synchronisation.</p>
+<p>Les longs historiques sont chargés par lots. Pendant que worta rétablit la connexion à vos projets dans le cloud, « Historique des modifications » dans les paramètres du cloud indique le nombre de modifications confirmées. Si la connexion est interrompue, worta réessaie automatiquement.</p>
+<p>Si les modifications locales ne peuvent pas être vérifiées, worta conserve une copie distincte sur l’appareil et suspend la synchronisation.</p>
 <p>Les étapes sont synchronisées avant leur ordre. Si la suppression d’une étape affecte des données liées, elle est différée jusqu’à leur vérification.</p>
 </body></html>""",
     "pt_BR": """<html><body>
@@ -3355,7 +3535,8 @@ _ACCOUNT_CATALOG_HELP_BASE = {
 <p>O worta combina alterações em diferentes configurações de um projeto ou etapa. Para a mesma configuração ou um grupo de configurações relacionadas, vale a alteração mais recente. Mudanças independentes na ordem de projetos, etapas ou pastas são combinadas se a lista mantiver os mesmos itens.</p>
 <p>Quando dois dispositivos editam a mesma versão inicial de um texto, uma nota ou um mapa, o worta costuma combinar as alterações independentes automaticamente. As inclusões e exclusões são preservadas. Se o mesmo trecho for substituído duas vezes, vale a alteração mais recente. Na Web, aguarde a confirmação de que as alterações foram salvas.</p>
 <p>A importação usa as configurações verificadas da nuvem. Caminhos locais e vínculos de arquivos não são enviados.</p>
-<p>Históricos longos são carregados em partes. Se as alterações locais não puderem ser verificadas, o worta mantém uma cópia separada no dispositivo e pausa a sincronização.</p>
+<p>Históricos longos são carregados em partes. Enquanto o worta restabelece a conexão com seus projetos na nuvem, o indicador “Histórico de alterações” nas configurações da nuvem mostra quantas alterações já foram confirmadas. Se a conexão cair, o worta tentará novamente de forma automática.</p>
+<p>Se as alterações locais não puderem ser verificadas, o worta mantém uma cópia separada no dispositivo e pausa a sincronização.</p>
 <p>Primeiro, as etapas são sincronizadas e depois a ordem delas. Se excluir uma etapa afetar dados vinculados, a exclusão é adiada até a verificação.</p>
 </body></html>""",
 }
@@ -6964,11 +7145,11 @@ for _external_language,_external_index in zip(("en","es","de","fr","pt_BR"),rang
 
 _WEB_READING_HELP = next(section["content"] for section in HELP_SECTIONS if section["key"] == "web_document_reading")
 for _language, _article in {
-    'en': '<html><body>\n<h2>Reading cloud documents on Web</h2>\n<p>Check the connected account name in Web settings. Select Refresh project status to fetch the list and read project data from the server again. You can also lock the key or sign out there.</p>\n<p>Under Projects, find the manuscript by name or ID and select Check settings. The status applies only to project settings. If the check fails, reconnect and try again.</p>\n<p>When setting up encryption for the first time, keep your recovery key in a safe place and confirm that you saved it. The key disappears from the screen after confirmation. Restoring access with the key is not available yet.</p>\n<p>Sign in and unlock the key. In Texts, search by project or stage name. In Notes, choose a project and scope.</p>\n<p>On a private device, Remember me keeps you signed in and Trust this device unlocks your key without retyping the encryption password. Each lasts up to 30 days. Locking the key clears trust. Signing out clears both. Internet access is required.</p>\n<p>For manual entry, open the text from its project or stage and confirm the change of work method. Wait for autosave confirmation. Keep the tab open on error.</p>\n<p>To change goals and deadlines, open the project and click Edit. Reopen the project in the browser after syncing on Desktop.</p>\n<p>If another device changes the text, expand the saved version. You can replace your draft with it or save your text over the displayed version. Choose again if the server version changes.</p>\n</body></html>',
-    'es': '<html><body>\n<h2>Leer documentos de la nube en Web</h2>\n<p>Comprueba el nombre de la cuenta conectada en los ajustes web. Actualiza el estado de los proyectos para volver a obtener la lista y los datos del servidor. También puedes bloquear la clave o cerrar sesión.</p>\n<p>En Proyectos, busca el manuscrito por nombre o identificador y pulsa «comprobar la configuración». El estado solo se refiere a la configuración del proyecto. Si falla la comprobación, vuelve a conectarte e inténtalo de nuevo.</p>\n<p>Al configurar el cifrado por primera vez, guarda la clave de recuperación en un lugar seguro y confirma que la has guardado. La clave desaparecerá de la pantalla. Aún no se puede recuperar el acceso con la clave.</p>\n<p>Inicia sesión y desbloquea la clave. En Textos busca por nombre de proyecto o etapa. En Notas elige proyecto y ámbito.</p>\n<p>En un dispositivo privado, Recordarme mantiene la sesión y Confiar en este dispositivo desbloquea la clave sin volver a escribir la contraseña de cifrado. Cada opción dura hasta 30 días. Bloquear la clave elimina la confianza y cerrar sesión desactiva ambas opciones. Se requiere internet.</p>\n<p>Si usas el registro manual, abre el texto desde el proyecto o etapa y confirma el cambio de método. Espera la confirmación del guardado automático. En caso de error deja la pestaña abierta.</p>\n<p>Para cambiar objetivos y plazos, abre el proyecto y pulsa Editar. Tras sincronizar en Desktop, vuelve a abrir el proyecto en el navegador.</p>\n<p>Si el texto cambia en otro dispositivo, despliega la versión guardada. Puedes sustituir tu borrador por esa versión o guardar tu texto sobre ella. Si vuelve a cambiar, elige de nuevo.</p>\n</body></html>',
-    'de': '<html><body>\n<h2>Clouddokumente im Web lesen</h2>\n<p>Prüfe in den Webeinstellungen den Namen des verbundenen Kontos. Aktualisiere den Projektstatus, um die Liste und die Projektdaten erneut vom Server abzurufen. Dort kannst du auch den Schlüssel sperren oder dich abmelden.</p>\n<p>Suche unter „Projekte“ nach dem Namen oder der Kennung des Manuskripts und wähle „Überprüfen Sie die Einstellungen“. Der Status gilt nur für die Projekteinstellungen. Falls die Prüfung fehlschlägt, stelle die Verbindung wieder her und versuche es erneut.</p>\n<p>Bewahre den Wiederherstellungsschlüssel beim ersten Einrichten der Verschlüsselung sicher auf und bestätige, dass du ihn gespeichert hast. Danach verschwindet er vom Bildschirm. Die Wiederherstellung des Zugangs mit dem Schlüssel ist noch nicht verfügbar.</p>\n<p>Melde dich an und entsperre den Schlüssel. Suche unter Texte nach Projekt oder Phase. Wähle unter Notizen das Projekt und den Bereich.</p>\n<p>Auf einem privaten Gerät hält Angemeldet bleiben die Sitzung aktiv. Diesem Gerät vertrauen entsperrt den Schlüssel ohne erneute Passworteingabe. Beides gilt jeweils bis zu 30 Tage. Sperren des Schlüssels hebt das Vertrauen auf, Abmelden beendet beides. Internet ist erforderlich.</p>\n<p>Öffne bei manueller Eingabe den Text im Projekt oder in der Phase und bestätige den Methodenwechsel. Warte auf die Bestätigung der automatischen Speicherung. Lass bei Fehlern den Tab offen.</p>\n<p>Öffne das Projekt und klicke auf Bearbeiten, um Ziele und Fristen zu ändern. Öffne es nach der Synchronisierung in Desktop erneut im Browser.</p>\n<p>Bei Änderungen auf einem anderen Gerät klappe die gespeicherte Version auf. Du kannst deinen Entwurf durch diese Version ersetzen oder deinen Text darüber speichern. Bei weiteren Änderungen musst du erneut wählen.</p>\n</body></html>',
-    'fr': '<html><body>\n<h2>Lire les documents cloud sur le Web</h2>\n<p>Vérifiez le nom du compte connecté dans les paramètres Web. Actualisez l’état des projets pour charger à nouveau la liste et les données depuis le serveur. Vous pouvez aussi verrouiller la clé ou vous déconnecter.</p>\n<p>Dans Projets, retrouvez le manuscrit par son nom ou son identifiant et sélectionnez « Vérifier les paramètres ». Le statut concerne uniquement les paramètres du projet. En cas d’échec, reconnectez-vous et réessayez.</p>\n<p>Lors de la première configuration du chiffrement, conservez la clé de récupération en lieu sûr et confirmez son enregistrement. La clé disparaît alors de l’écran. La restauration de l’accès avec cette clé n’est pas encore disponible.</p>\n<p>Connectez-vous et déverrouillez la clé. Dans Textes, cherchez par nom de projet ou d’étape. Dans Notes, choisissez le projet et la portée.</p>\n<p>Sur un appareil privé, Se souvenir de moi maintient la connexion et Faire confiance à cet appareil déverrouille la clé sans ressaisir le mot de passe de chiffrement. Chaque option dure jusqu’à 30 jours. Verrouiller la clé retire la confiance. La déconnexion annule les deux. Internet est requis.</p>\n<p>En saisie manuelle, ouvrez le texte depuis son projet ou son étape et confirmez le changement de méthode. Attendez la confirmation de l’enregistrement automatique. En cas d’erreur, gardez l’onglet ouvert.</p>\n<p>Pour modifier les objectifs et le délai, ouvrez le projet et cliquez sur Modifier. Rouvrez le projet dans le navigateur après synchronisation sur Desktop.</p>\n<p>Si le texte change sur un autre appareil, dépliez la version enregistrée. Vous pouvez remplacer votre brouillon par cette version ou enregistrer votre texte à sa place. En cas de nouvelle modification, choisissez à nouveau.</p>\n</body></html>',
-    'pt_BR': '<html><body>\n<h2>Ler documentos na nuvem na Web</h2>\n<p>Confira o nome da conta conectada nas configurações da Web. Atualize o status dos projetos para carregar novamente a lista e os dados do servidor. Você também pode bloquear a chave ou sair da conta.</p>\n<p>Em Projetos, localize o manuscrito pelo nome ou identificador e selecione “Verifique as configurações”. O status se refere apenas às configurações do projeto. Se a verificação falhar, reconecte-se e tente novamente.</p>\n<p>Ao configurar a criptografia pela primeira vez, guarde a chave de recuperação em um local seguro e confirme que a salvou. A chave desaparecerá da tela. A recuperação do acesso com a chave ainda não está disponível.</p>\n<p>Entre e desbloqueie a chave. Em Textos, pesquise pelo nome do projeto ou da etapa. Em Notas, escolha o projeto e o escopo.</p>\n<p>Em um dispositivo pessoal, Lembrar de mim mantém a sessão e Confiar neste dispositivo desbloqueia a chave sem digitar a senha de criptografia novamente. Cada opção dura até 30 dias. Bloquear a chave remove a confiança. Sair da conta desativa as duas opções. É preciso estar online.</p>\n<p>Se usar o registro manual, abra o texto pelo projeto ou pela etapa e confirme a mudança de método. Aguarde a confirmação do salvamento automático. Em caso de erro, mantenha a aba aberta.</p>\n<p>Para mudar metas e prazo, abra o projeto e clique em Editar. Após sincronizar no Desktop, reabra o projeto no navegador.</p>\n<p>Se o texto mudar em outro dispositivo, expanda a versão salva. Substitua o rascunho por essa versão ou salve seu texto sobre ela. Se houver outra alteração, escolha novamente.</p>\n</body></html>',
+    'en': '<html><body>\n<h2>Reading cloud documents on Web</h2>\n<p>Check the connected account name in Web settings. Select Refresh project status to fetch the list and read project data from the server again. You can also lock the key or sign out there.</p>\n<p>Under Projects, find the manuscript by name or ID and select Check settings. The status applies only to project settings. If the check fails, reconnect and try again.</p>\n<p>When setting up encryption for the first time, keep your recovery key in a safe place and confirm that you saved it. The key disappears from the screen after confirmation. Restoring access with the key is not available yet.</p>\n<p>Sign in and unlock the key. In Texts, search by project or stage name. Select “Notes” on the project or stage card.</p>\n<p>On a private device, Remember me keeps you signed in and Trust this device unlocks your key without retyping the encryption password. Each lasts up to 30 days. Locking the key clears trust. Signing out clears both. Internet access is required.</p>\n<p>For manual entry, open the text from its project or stage and confirm the change of work method. Wait for autosave confirmation. Keep the tab open on error.</p>\n<p>To change goals and deadlines, open the project and click Edit. Reopen the project in the browser after syncing on Desktop.</p>\n<p>If another device changes the text, expand the saved version. You can replace your draft with it or save your text over the displayed version. Choose again if the server version changes.</p>\n</body></html>',
+    'es': '<html><body>\n<h2>Leer documentos de la nube en Web</h2>\n<p>Comprueba el nombre de la cuenta conectada en los ajustes web. Actualiza el estado de los proyectos para volver a obtener la lista y los datos del servidor. También puedes bloquear la clave o cerrar sesión.</p>\n<p>En Proyectos, busca el manuscrito por nombre o identificador y pulsa «comprobar la configuración». El estado solo se refiere a la configuración del proyecto. Si falla la comprobación, vuelve a conectarte e inténtalo de nuevo.</p>\n<p>Al configurar el cifrado por primera vez, guarda la clave de recuperación en un lugar seguro y confirma que la has guardado. La clave desaparecerá de la pantalla. Aún no se puede recuperar el acceso con la clave.</p>\n<p>Inicia sesión y desbloquea la clave. En Textos busca por nombre de proyecto o etapa. Pulsa «Notas» en la tarjeta del proyecto o de la etapa.</p>\n<p>En un dispositivo privado, Recordarme mantiene la sesión y Confiar en este dispositivo desbloquea la clave sin volver a escribir la contraseña de cifrado. Cada opción dura hasta 30 días. Bloquear la clave elimina la confianza y cerrar sesión desactiva ambas opciones. Se requiere internet.</p>\n<p>Si usas el registro manual, abre el texto desde el proyecto o etapa y confirma el cambio de método. Espera la confirmación del guardado automático. En caso de error deja la pestaña abierta.</p>\n<p>Para cambiar objetivos y plazos, abre el proyecto y pulsa Editar. Tras sincronizar en Desktop, vuelve a abrir el proyecto en el navegador.</p>\n<p>Si el texto cambia en otro dispositivo, despliega la versión guardada. Puedes sustituir tu borrador por esa versión o guardar tu texto sobre ella. Si vuelve a cambiar, elige de nuevo.</p>\n</body></html>',
+    'de': '<html><body>\n<h2>Clouddokumente im Web lesen</h2>\n<p>Prüfe in den Webeinstellungen den Namen des verbundenen Kontos. Aktualisiere den Projektstatus, um die Liste und die Projektdaten erneut vom Server abzurufen. Dort kannst du auch den Schlüssel sperren oder dich abmelden.</p>\n<p>Suche unter „Projekte“ nach dem Namen oder der Kennung des Manuskripts und wähle „Überprüfen Sie die Einstellungen“. Der Status gilt nur für die Projekteinstellungen. Falls die Prüfung fehlschlägt, stelle die Verbindung wieder her und versuche es erneut.</p>\n<p>Bewahre den Wiederherstellungsschlüssel beim ersten Einrichten der Verschlüsselung sicher auf und bestätige, dass du ihn gespeichert hast. Danach verschwindet er vom Bildschirm. Die Wiederherstellung des Zugangs mit dem Schlüssel ist noch nicht verfügbar.</p>\n<p>Melde dich an und entsperre den Schlüssel. Suche unter Texte nach Projekt oder Phase. Wähle auf der Projekt- oder Etappenkarte „Notizen“ aus.</p>\n<p>Auf einem privaten Gerät hält Angemeldet bleiben die Sitzung aktiv. Diesem Gerät vertrauen entsperrt den Schlüssel ohne erneute Passworteingabe. Beides gilt jeweils bis zu 30 Tage. Sperren des Schlüssels hebt das Vertrauen auf, Abmelden beendet beides. Internet ist erforderlich.</p>\n<p>Öffne bei manueller Eingabe den Text im Projekt oder in der Phase und bestätige den Methodenwechsel. Warte auf die Bestätigung der automatischen Speicherung. Lass bei Fehlern den Tab offen.</p>\n<p>Öffne das Projekt und klicke auf Bearbeiten, um Ziele und Fristen zu ändern. Öffne es nach der Synchronisierung in Desktop erneut im Browser.</p>\n<p>Bei Änderungen auf einem anderen Gerät klappe die gespeicherte Version auf. Du kannst deinen Entwurf durch diese Version ersetzen oder deinen Text darüber speichern. Bei weiteren Änderungen musst du erneut wählen.</p>\n</body></html>',
+    'fr': '<html><body>\n<h2>Lire les documents cloud sur le Web</h2>\n<p>Vérifiez le nom du compte connecté dans les paramètres Web. Actualisez l’état des projets pour charger à nouveau la liste et les données depuis le serveur. Vous pouvez aussi verrouiller la clé ou vous déconnecter.</p>\n<p>Dans Projets, retrouvez le manuscrit par son nom ou son identifiant et sélectionnez « Vérifier les paramètres ». Le statut concerne uniquement les paramètres du projet. En cas d’échec, reconnectez-vous et réessayez.</p>\n<p>Lors de la première configuration du chiffrement, conservez la clé de récupération en lieu sûr et confirmez son enregistrement. La clé disparaît alors de l’écran. La restauration de l’accès avec cette clé n’est pas encore disponible.</p>\n<p>Connectez-vous et déverrouillez la clé. Dans Textes, cherchez par nom de projet ou d’étape. Cliquez sur « Notes » sur la fiche du projet ou de l’étape.</p>\n<p>Sur un appareil privé, Se souvenir de moi maintient la connexion et Faire confiance à cet appareil déverrouille la clé sans ressaisir le mot de passe de chiffrement. Chaque option dure jusqu’à 30 jours. Verrouiller la clé retire la confiance. La déconnexion annule les deux. Internet est requis.</p>\n<p>En saisie manuelle, ouvrez le texte depuis son projet ou son étape et confirmez le changement de méthode. Attendez la confirmation de l’enregistrement automatique. En cas d’erreur, gardez l’onglet ouvert.</p>\n<p>Pour modifier les objectifs et le délai, ouvrez le projet et cliquez sur Modifier. Rouvrez le projet dans le navigateur après synchronisation sur Desktop.</p>\n<p>Si le texte change sur un autre appareil, dépliez la version enregistrée. Vous pouvez remplacer votre brouillon par cette version ou enregistrer votre texte à sa place. En cas de nouvelle modification, choisissez à nouveau.</p>\n</body></html>',
+    'pt_BR': '<html><body>\n<h2>Ler documentos na nuvem na Web</h2>\n<p>Confira o nome da conta conectada nas configurações da Web. Atualize o status dos projetos para carregar novamente a lista e os dados do servidor. Você também pode bloquear a chave ou sair da conta.</p>\n<p>Em Projetos, localize o manuscrito pelo nome ou identificador e selecione “Verifique as configurações”. O status se refere apenas às configurações do projeto. Se a verificação falhar, reconecte-se e tente novamente.</p>\n<p>Ao configurar a criptografia pela primeira vez, guarde a chave de recuperação em um local seguro e confirme que a salvou. A chave desaparecerá da tela. A recuperação do acesso com a chave ainda não está disponível.</p>\n<p>Entre e desbloqueie a chave. Em Textos, pesquise pelo nome do projeto ou da etapa. Selecione “Notas” no cartão do projeto ou do estágio.</p>\n<p>Em um dispositivo pessoal, Lembrar de mim mantém a sessão e Confiar neste dispositivo desbloqueia a chave sem digitar a senha de criptografia novamente. Cada opção dura até 30 dias. Bloquear a chave remove a confiança. Sair da conta desativa as duas opções. É preciso estar online.</p>\n<p>Se usar o registro manual, abra o texto pelo projeto ou pela etapa e confirme a mudança de método. Aguarde a confirmação do salvamento automático. Em caso de erro, mantenha a aba aberta.</p>\n<p>Para mudar metas e prazo, abra o projeto e clique em Editar. Após sincronizar no Desktop, reabra o projeto no navegador.</p>\n<p>Se o texto mudar em outro dispositivo, expanda a versão salva. Substitua o rascunho por essa versão ou salve seu texto sobre ela. Se houver outra alteração, escolha novamente.</p>\n</body></html>',
 }.items():
     TRANSLATION_OVERRIDES[_language][_WEB_READING_HELP] = _article
 
@@ -7041,11 +7222,11 @@ for _language, _article in {
 
 _web_map_article = next(section["content"] for section in HELP_SECTIONS if section["key"] == "web_map_reading")
 for _language, (_title, _open, _edit) in {
-    'en': ('Project maps on the Web', 'Sign in, unlock your key and choose a project or stage. Open Map. An internet connection and verified history are required. Locking the key hides the map.', 'Floating notes are saved with the map. Use Edit to change your plan or Add stage to create the first stage. In compatible Web and Desktop projects, create and edit texts, maps and notes for the project or a stage. Saving is only available when the server verifies format support on all registered devices. To receive Web changes, connect the project to the same account on Desktop and sync. Notes support tags, pinning and checklists. Edit node text or add child nodes. External images and links stay closed. Click Save and wait for server confirmation. Keep the tab open if saving fails. If another device edited the map, expand the saved version and review its linked notes. Use this version replaces your draft. Keep this device’s map sends your map with its notes.'),
-    'es': ('Mapas del proyecto en la Web', 'Inicia sesión, desbloquea la clave y elige un proyecto o etapa. Abre Mapa. Se requieren conexión e historial verificado. Al bloquear la clave se oculta el mapa.', 'Las notas flotantes se guardan con el mapa. Usa Editar para cambiar el plan o añade la primera etapa. En proyectos compatibles de Web y Desktop puedes crear y editar textos, mapas y notas por proyecto o etapa. Solo puedes guardar si el servidor verifica los formatos en todos los dispositivos registrados. Para recibir cambios de Web, conecta el proyecto a la misma cuenta en Desktop y sincroniza. Puedes fijar notas y usar etiquetas y listas de tareas. Cambia el texto de los nodos o añade nodos hijos. No se abren imágenes ni enlaces externos. Pulsa Guardar y espera la confirmación del servidor. Si falla, mantén la pestaña abierta. Si se editó el mapa en otro dispositivo, despliega la versión guardada y revisa sus notas. Puedes reemplazar el borrador por esa versión o enviar el mapa de este dispositivo con sus notas.'),
-    'de': ('Projektkarten im Web', 'Melde dich an, entsperre den Schlüssel und wähle ein Projekt oder eine Phase. Öffne die Karte. Eine Verbindung und ein geprüfter Verlauf sind erforderlich. Beim Sperren wird die Karte ausgeblendet.', 'Schwebende Notizen werden mit der Karte gespeichert. Über Bearbeiten kannst du den Plan ändern oder die erste Phase hinzufügen. In kompatiblen Web- und Desktop-Projekten kannst du Texte, Karten und Notizen für das Projekt oder eine Phase erstellen und ändern. Speichern ist nur möglich, wenn der Server die Formatunterstützung aller registrierten Geräte bestätigt. Verbinde das Projekt auf dem Desktop mit demselben Konto und synchronisiere es, um Änderungen aus dem Web zu erhalten. Notizen lassen sich anheften und mit Tags und Checklisten ergänzen. Ändere Knotentexte oder füge Unterknoten hinzu. Externe Bilder und Links bleiben geschlossen. Klicke auf Speichern und warte auf die Serverbestätigung. Bei Fehlern lass den Tab offen. Bei einer Änderung auf einem anderen Gerät öffne die gespeicherte Karte und prüfe die Notizen. Ersetze den Entwurf durch diese Version oder sende die Karte dieses Geräts mit ihren Notizen.'),
-    'fr': ('Cartes de projet sur le Web', 'Connectez-vous, déverrouillez la clé et choisissez un projet ou une étape. Ouvrez la carte. Une connexion et un historique vérifié sont nécessaires. Le verrouillage masque la carte.', 'Les notes flottantes sont enregistrées avec la carte. Cliquez sur Modifier pour changer le plan ou ajoutez la première étape. Dans les projets Web et Desktop compatibles, créez et modifiez des textes, cartes et notes par projet ou étape. L’enregistrement nécessite la vérification des formats par le serveur sur tous les appareils enregistrés. Pour recevoir les modifications du Web, reliez le projet au même compte sur Desktop et synchronisez-le. Épinglez vos notes et ajoutez des étiquettes et des listes de tâches. Modifiez le texte des nœuds ou ajoutez des sous-nœuds. Les images et liens externes restent fermés. Cliquez sur Enregistrer et attendez la confirmation du serveur. En cas d’erreur, gardez l’onglet ouvert. Si un autre appareil a modifié la carte, ouvrez la version enregistrée et vérifiez les notes associées. Remplacez le brouillon par cette version ou envoyez la carte de cet appareil avec ses notes.'),
-    'pt_BR': ('Mapas do projeto na Web', 'Entre, desbloqueie a chave e escolha um projeto ou etapa. Abra o mapa. É preciso ter conexão e histórico verificado. Bloquear a chave oculta o mapa.', 'As notas flutuantes são salvas com o mapa. Use Editar para alterar o plano ou adicione a primeira etapa. Em projetos compatíveis da Web e do Desktop, crie e edite textos, mapas e notas do projeto ou da etapa. Só é possível salvar quando o servidor confirma o suporte aos formatos em todos os dispositivos registrados. Para receber alterações da Web, conecte o projeto à mesma conta no Desktop e sincronize. Fixe notas e adicione etiquetas e listas de tarefas. Altere o texto dos nós ou adicione nós filhos. Imagens e links externos não são abertos. Clique em Salvar e aguarde a confirmação do servidor. Em caso de erro, mantenha a aba aberta. Se outro dispositivo editou o mapa, abra a versão salva e confira as notas vinculadas. Substitua o rascunho por essa versão ou envie o mapa deste dispositivo com as notas.'),
+    'en': ('Project maps on the Web', 'Sign in, unlock your key and select “Maps” on the project or stage card. An internet connection and verified history are required. Locking the key hides the map.', 'Floating notes are saved with the map. Use Edit to change your plan or Add stage to create the first stage. In compatible Web and Desktop projects, create and edit texts, maps and notes for the project or a stage. Saving is only available when the server verifies format support on all registered devices. To receive Web changes, connect the project to the same account on Desktop and sync. Notes support tags, pinning and checklists. Edit node text or add child nodes. External images and links stay closed. Click Save and wait for server confirmation. Keep the tab open if saving fails. If another device edited the map, expand the saved version and review its linked notes. Use this version replaces your draft. Keep this device’s map sends your map with its notes.'),
+    'es': ('Mapas del proyecto en la Web', 'Inicia sesión, desbloquea la clave y pulsa «Mapas» en la tarjeta del proyecto o de la etapa. Se requieren conexión e historial verificado. Al bloquear la clave se oculta el mapa.', 'Las notas flotantes se guardan con el mapa. Usa Editar para cambiar el plan o añade la primera etapa. En proyectos compatibles de Web y Desktop puedes crear y editar textos, mapas y notas por proyecto o etapa. Solo puedes guardar si el servidor verifica los formatos en todos los dispositivos registrados. Para recibir cambios de Web, conecta el proyecto a la misma cuenta en Desktop y sincroniza. Puedes fijar notas y usar etiquetas y listas de tareas. Cambia el texto de los nodos o añade nodos hijos. No se abren imágenes ni enlaces externos. Pulsa Guardar y espera la confirmación del servidor. Si falla, mantén la pestaña abierta. Si se editó el mapa en otro dispositivo, despliega la versión guardada y revisa sus notas. Puedes reemplazar el borrador por esa versión o enviar el mapa de este dispositivo con sus notas.'),
+    'de': ('Projektkarten im Web', 'Melde dich an, entsperre den Schlüssel und wähle auf der Projekt- oder Etappenkarte „Karten“ aus. Eine Verbindung und ein geprüfter Verlauf sind erforderlich. Beim Sperren wird die Karte ausgeblendet.', 'Schwebende Notizen werden mit der Karte gespeichert. Über Bearbeiten kannst du den Plan ändern oder die erste Phase hinzufügen. In kompatiblen Web- und Desktop-Projekten kannst du Texte, Karten und Notizen für das Projekt oder eine Phase erstellen und ändern. Speichern ist nur möglich, wenn der Server die Formatunterstützung aller registrierten Geräte bestätigt. Verbinde das Projekt auf dem Desktop mit demselben Konto und synchronisiere es, um Änderungen aus dem Web zu erhalten. Notizen lassen sich anheften und mit Tags und Checklisten ergänzen. Ändere Knotentexte oder füge Unterknoten hinzu. Externe Bilder und Links bleiben geschlossen. Klicke auf Speichern und warte auf die Serverbestätigung. Bei Fehlern lass den Tab offen. Bei einer Änderung auf einem anderen Gerät öffne die gespeicherte Karte und prüfe die Notizen. Ersetze den Entwurf durch diese Version oder sende die Karte dieses Geräts mit ihren Notizen.'),
+    'fr': ('Cartes de projet sur le Web', 'Connectez-vous, déverrouillez la clé et cliquez sur « Cartes » sur la fiche du projet ou de l’étape. Une connexion et un historique vérifié sont nécessaires. Le verrouillage masque la carte.', 'Les notes flottantes sont enregistrées avec la carte. Cliquez sur Modifier pour changer le plan ou ajoutez la première étape. Dans les projets Web et Desktop compatibles, créez et modifiez des textes, cartes et notes par projet ou étape. L’enregistrement nécessite la vérification des formats par le serveur sur tous les appareils enregistrés. Pour recevoir les modifications du Web, reliez le projet au même compte sur Desktop et synchronisez-le. Épinglez vos notes et ajoutez des étiquettes et des listes de tâches. Modifiez le texte des nœuds ou ajoutez des sous-nœuds. Les images et liens externes restent fermés. Cliquez sur Enregistrer et attendez la confirmation du serveur. En cas d’erreur, gardez l’onglet ouvert. Si un autre appareil a modifié la carte, ouvrez la version enregistrée et vérifiez les notes associées. Remplacez le brouillon par cette version ou envoyez la carte de cet appareil avec ses notes.'),
+    'pt_BR': ('Mapas do projeto na Web', 'Entre, desbloqueie a chave e selecione “Mapas” no cartão do projeto ou do estágio. É preciso ter conexão e histórico verificado. Bloquear a chave oculta o mapa.', 'As notas flutuantes são salvas com o mapa. Use Editar para alterar o plano ou adicione a primeira etapa. Em projetos compatíveis da Web e do Desktop, crie e edite textos, mapas e notas do projeto ou da etapa. Só é possível salvar quando o servidor confirma o suporte aos formatos em todos os dispositivos registrados. Para receber alterações da Web, conecte o projeto à mesma conta no Desktop e sincronize. Fixe notas e adicione etiquetas e listas de tarefas. Altere o texto dos nós ou adicione nós filhos. Imagens e links externos não são abertos. Clique em Salvar e aguarde a confirmação do servidor. Em caso de erro, mantenha a aba aberta. Se outro dispositivo editou o mapa, abra a versão salva e confira as notas vinculadas. Substitua o rascunho por essa versão ou envie o mapa deste dispositivo com as notas.'),
 }.items():
     _refresh = {
         "en": "Reopen the project to see changes from Desktop.",
@@ -7515,6 +7696,62 @@ _PERFUME_HELP = {
     ),
 }
 
+_STREAK_STATISTICS = {
+    'За завершение стрика получено {0} монет и {1} оп.': (
+        'You earned {0} coins and {1} XP for completing your streak.',
+        'Has ganado {0} monedas y {1} puntos de experiencia por completar la racha.',
+        'Für den Abschluss deines Streaks hast du {0} Münzen und {1} EP erhalten.',
+        'Vous avez gagné {0} pièces et {1} points d’expérience pour avoir terminé la série.',
+        'Você ganhou {0} moedas e {1} pontos de experiência por concluir a sequência.',
+    ),
+    'С учётом эффектов на момент открытия': (
+        'With effects active when you opened this window',
+        'Con los efectos activos al abrir esta ventana',
+        'Mit den beim Öffnen aktiven Effekten',
+        'Avec les effets actifs à l’ouverture de la fenêtre',
+        'Com os efeitos ativos ao abrir esta janela',
+    ),
+    'Базовая награда': ('Base reward', 'Recompensa base', 'Grundbelohnung', 'Récompense de base', 'Recompensa base'),
+    'Вклад эффектов': ('Effect breakdown', 'Aporte de los efectos', 'Beitrag der Effekte', 'Détail des effets', 'Contribuição dos efeitos'),
+    'Не удалось обновить статистику стрика.': (
+        'Could not refresh streak statistics.', 'No se pudieron actualizar las estadísticas de la racha.',
+        'Die Streak-Statistik konnte nicht aktualisiert werden.', 'Impossible d’actualiser les statistiques de la série.',
+        'Não foi possível atualizar as estatísticas da sequência.',
+    ),
+    'Предыдущие дни': ('Previous days', 'Días anteriores', 'Vorherige Tage', 'Jours précédents', 'Dias anteriores'),
+    'Следующие дни': ('Next days', 'Días siguientes', 'Nächste Tage', 'Jours suivants', 'Próximos dias'),
+    'Предварительный расчёт. Начисление зависит от синхронизации стрика.': (
+        'This is an estimate. The reward depends on streak sync.',
+        'Es una estimación. La recompensa depende de la sincronización de la racha.',
+        'Dies ist eine Schätzung. Die Gutschrift hängt von der Synchronisierung des Streaks ab.',
+        'Il s’agit d’une estimation. La récompense dépend de la synchronisation de la série.',
+        'Esta é uma estimativa. A recompensa depende da sincronização da sequência.',
+    ),
+    'Рост стрика по дням': ('Daily streak growth', 'Evolución diaria de la racha', 'Streak nach Tagen', 'Progression quotidienne de la série', 'Evolução diária da sequência'),
+    'Цель выполнена': ('Goal reached', 'Objetivo cumplido', 'Ziel erreicht', 'Objectif atteint', 'Meta atingida'),
+    'Бонус за старт сегодня': ('Bonus for starting today', 'Bonificación por empezar hoy', 'Bonus für den Start heute', 'Bonus pour commencer aujourd’hui', 'Bônus por começar hoje'),
+    'Бонус за продление сегодня': ('Bonus for extending today', 'Bonificación por prolongar la racha hoy', 'Bonus für die Verlängerung heute', 'Bonus pour prolonger la série aujourd’hui', 'Bônus por prolongar a sequência hoje'),
+    'Выполните дневную цель хотя бы в одном проекте или этапе с включённым стриком.': (
+        'Reach the daily goal in at least one project or stage with streak tracking on.',
+        'Cumple el objetivo diario en al menos un proyecto o etapa con el seguimiento de rachas activado.',
+        'Erreiche das Tagesziel in mindestens einem Projekt oder einer Etappe mit aktivierter Streak-Erfassung.',
+        'Atteignez l’objectif du jour dans au moins un projet ou une étape avec le suivi des séries activé.',
+        'Alcance a meta diária em pelo menos um projeto ou etapa com acompanhamento de sequências ativado.',
+    ),
+}
+for _index, _language in enumerate(("en", "es", "de", "fr", "pt_BR")):
+    TRANSLATION_OVERRIDES[_language].update(
+        {source: values[_index] for source, values in _STREAK_STATISTICS.items()}
+    )
+
+_SHOP_SEARCH_HELP = {
+    "en": "The store and inventory open on the “All” tab by default. Enter part of a name or description to search all categories. Select a category to narrow the results.",
+    "es": "La tienda y el inventario se abren de forma predeterminada en la pestaña «Todos». Escribe parte de un nombre o de una descripción para buscar en todas las categorías. Elige una categoría para acotar los resultados.",
+    "de": "Im Shop und im Inventar ist standardmäßig der Tab „Alle“ geöffnet. Gib einen Teil des Namens oder der Beschreibung ein, um alle Kategorien zu durchsuchen. Wähle eine Kategorie aus, um die Ergebnisse einzugrenzen.",
+    "fr": "Le magasin et l’inventaire s’ouvrent par défaut sur l’onglet « Tout ». Saisissez une partie du nom ou de la description pour chercher dans toutes les catégories. Sélectionnez une catégorie pour affiner les résultats.",
+    "pt_BR": "A loja e o inventário abrem na aba “Todos” por padrão. Digite parte do nome ou da descrição para pesquisar em todas as categorias. Selecione uma categoria para filtrar os resultados.",
+}
+
 _web_shop = next(section for section in HELP_SECTIONS if section["key"] == "web_game_shop")
 for _language, (_title, _open, _use, _refresh) in {
     'en': ('Game shop on the Web', 'In Game → Store, choose potions, items or perfume. Open an item card to check its effect, required level and quantity limit. Set the quantity, check the total and select Buy or Add to cart.</p>\n<p>Select + on a card to add one item. Select the check mark that appears to open the cart and change the quantity. In the item window, hold Shift and select Buy to add the selected quantity to the cart.', 'In Game, open Inventory, choose Potions, enter a quantity and select Use. The web app supports instant health and inspiration potions when all devices support their use. Each potion is consumed even if the stat is already at its maximum. Under Items, prepare up to three streak shields and one quality medal. The inkwell adds 25% to your next successful session. The total bonus including the spark cannot exceed 100%. The compass and textbook store pending bonuses. Reduce the quantity if it exceeds the limit. Rejected actions cost no items. Update all devices to sync. A timed potion starts when used. Each ticket pays out once. Syncing again preserves the same numbers. Use one New Goal Token at a time to switch to the next option for the same day without spending inspiration. You need an unfinished goal and another available option.', 'Trading requires a connection, a verified game profile and format support on all devices. Cart lines are charged separately. If disconnected, reopen Inventory and check your purchases before retrying. You can also sell items there. Sync on Desktop to receive changes.'),
@@ -7525,7 +7762,7 @@ for _language, (_title, _open, _use, _refresh) in {
 }.items():
     TRANSLATION_OVERRIDES[_language][_web_shop["title"]] = _title
     TRANSLATION_OVERRIDES[_language][_web_shop["content"]] = (
-        f"<html><body>\n<h2>{_title}</h2>\n<p>{_open}</p>\n<p>{_PERFUME_HELP[_language]}</p>\n"
+        f"<html><body>\n<h2>{_title}</h2>\n<p>{_SHOP_SEARCH_HELP[_language]}</p>\n<p>{_open}</p>\n<p>{_PERFUME_HELP[_language]}</p>\n"
         f"<p>{_use}</p>\n<p>{_refresh}</p>\n</body></html>"
     )
 
@@ -7625,6 +7862,8 @@ _WEB_ACCOUNT_STRINGS = {
     '+25% к следующей записи.': ['+25% on the next entry.', '+25% en la próxima entrada.', '+25% für den nächsten Eintrag.', '+25% pour la prochaine entrée.', '+25% no próximo registro.'],
     'Тексты': ['Texts', 'Textos', 'Texte', 'Textes', 'Textos'],
     'Магазин': ['Store', 'Tienda', 'Shop', 'Magasin', 'Loja'],
+    'Поиск по магазину': ['Search store', 'Buscar en la tienda', 'Shop durchsuchen', 'Rechercher dans le magasin', 'Pesquisar na loja'],
+    'Поиск по инвентарю': ['Search inventory', 'Buscar en el inventario', 'Inventar durchsuchen', 'Rechercher dans l’inventaire', 'Pesquisar no inventário'],
     'Кабинет': ['Cabinet', 'Gabinete', 'Kabinett', 'Cabinet', 'Gabinete'],
     'Магазин и инвентарь': [
         'Store and inventory', 'Tienda e inventario', 'Shop und Inventar', 'Magasin et inventaire', 'Loja e inventário',
@@ -7637,6 +7876,7 @@ _WEB_ACCOUNT_STRINGS = {
     'Развивайте писательский ритм, а все награды доверяйте правилам worta.': ['Build your writing rhythm and let worta handle rewards.', 'Desarrolla tu ritmo de escritura y deja que worta gestione las recompensas.', 'Entwickle deinen Schreibrhythmus und überlasse worta die Belohnungen.', 'Trouvez votre rythme d’écriture et laissez worta gérer les récompenses.', 'Desenvolva seu ritmo de escrita e deixe as recompensas com o worta.'],
 
     # Existing project layout and mobile editor toolbar labels.
+    'Вернуться к этапу': ['Return to stage', 'Volver a la etapa', 'Zurück zur Etappe', 'Retour à l’étape', 'Voltar ao estágio'],
     'Крупные обложки': ['Large covers', 'Portadas grandes', 'Große Cover', 'Grandes couvertures', 'Capas grandes'],
     'Компактный список': ['Compact list', 'Lista compacta', 'Kompakte Liste', 'Liste compacte', 'Lista compacta'],
     'Табуляция': ['Tab', 'Tabulación', 'Tabulator', 'Tabulation', 'Tabulação'],
@@ -7893,13 +8133,14 @@ _GAME_GUIDES = {
     "shop_inventory": {
         "en": f"""<html><body>
 <h2>Store and inventory</h2>
+<p>{_SHOP_SEARCH_HELP["en"]}</p>
 <p>In Game → Store, choose potions, items or perfume. Open an item card to check its effect, required level and quantity limit. Set the quantity, check the total and select Buy or Add to cart.</p>
 <p>Select + on a card to add one item. Select the check mark that appears to open the cart and change the quantity. In the item window, hold Shift and select Buy to add the selected quantity to the cart.</p>
 <p>{_PERFUME_HELP["en"]}</p>
 <ul>
 <li>Starting at level 3, you may be offered a loan to cover a shortfall on eligible items.</li>
 <li>Perfume prices rise with inflation. Some items have stock limits or are one-of-a-kind items.</li>
-<li>Inventory remembers the selected category. Open a card to use an item, buy more or sell it. Check how many coins you will receive before confirming a sale. Equipment stays active while in your inventory. For a lottery ticket, select Play ticket.</li>
+<li>In Inventory, open a card to use an item, buy more or sell it. Check how many coins you will receive before confirming a sale. Equipment stays active while in your inventory. For a lottery ticket, select Play ticket.</li>
 <li>When you sell a standard item, you receive 75% of its base price. The amount per item is rounded to the nearest tenth of a coin, then multiplied by the number of items. Quest rewards and some unique items cannot be sold.</li>
 <li>“Freeze” is used through a separate selection of a suitable project or global streak.</li>
 <li>The lottery ticket opens a separate “5 out of 30” drawing window: the numbers appear in order, matches are highlighted in green, and mismatches are highlighted in red. The prize is awarded after the drawing is completed and depends on two or more matching numbers.</li>
@@ -7909,13 +8150,14 @@ _GAME_GUIDES = {
 </body></html>""",
         "es": f"""<html><body>
 <h2>Tienda e inventario</h2>
+<p>{_SHOP_SEARCH_HELP["es"]}</p>
 <p>En Juego → Tienda, elige pociones, artículos o perfume. Abre la tarjeta de un artículo para consultar su efecto, el nivel requerido y el límite de unidades. Indica la cantidad, comprueba el total y pulsa «Comprar» o «Añadir al carrito».</p>
 <p>El botón «+» de la tarjeta añade una unidad. Pulsa la marca de verificación que aparece para abrir el carrito y cambiar la cantidad. En la ventana del artículo, mantén pulsada la tecla Shift y pulsa «Comprar» para añadir al carrito la cantidad elegida.</p>
 <p>{_PERFUME_HELP["es"]}</p>
 <ul>
 <li>A partir del nivel 3, si no tienes suficientes monedas, puedes recibir una oferta de crédito por la cantidad que falte para ciertos artículos.</li>
 <li>Los precios de los perfumes aumentan con la inflación. Algunos artículos tienen límites de stock o son artículos únicos.</li>
-<li>El inventario recuerda la categoría seleccionada. Abre una tarjeta para usar el artículo, comprar más unidades o venderlo. Comprueba cuántas monedas recibirás antes de confirmar la venta. El equipo mantiene su efecto mientras está en el inventario. Para participar en la lotería, pulsa «Jugar boleto».</li>
+<li>En el inventario, abre una tarjeta para usar el artículo, comprar más unidades o venderlo. Comprueba cuántas monedas recibirás antes de confirmar la venta. El equipo mantiene su efecto mientras está en el inventario. Para participar en la lotería, pulsa «Jugar boleto».</li>
 <li>Al vender un artículo estándar, recibes el 75 % de su precio base. El importe por unidad se redondea a la décima de moneda más cercana y luego se multiplica por la cantidad de artículos. Las recompensas de misiones y algunos artículos únicos no se pueden vender.</li>
 <li>"Congelar" se utiliza mediante una selección separada de un proyecto adecuado o racha global.</li>
 <li>El billete de lotería abre una ventana de sorteo separada "5 de 30": los números aparecen en orden, las coincidencias se resaltan en verde y las discrepancias se resaltan en rojo. El premio se otorga una vez completado el sorteo y depende de dos o más números coincidentes.</li>
@@ -7925,13 +8167,14 @@ _GAME_GUIDES = {
 </body></html>""",
         "de": f"""<html><body>
 <h2>Shop und Inventar</h2>
+<p>{_SHOP_SEARCH_HELP["de"]}</p>
 <p>Wähle unter Spiel → Shop Zaubertränke, Artikel oder Parfüm aus. Öffne eine Artikelkarte, um Wirkung, erforderliche Stufe und Höchstmenge zu sehen. Gib die Menge an, prüfe die Summe und wähle „Kaufen“ oder „In den Warenkorb legen“.</p>
 <p>Mit „+“ auf der Karte legst du ein Stück in den Warenkorb. Über das Häkchen öffnest du den Warenkorb und kannst die Menge ändern. Halte im Artikelfenster die Umschalttaste (Shift) gedrückt und wähle „Kaufen“, um die gewählte Menge in den Warenkorb zu legen.</p>
 <p>{_PERFUME_HELP["de"]}</p>
 <ul>
 <li>Wenn dir Münzen fehlen, ist ab Stufe 3 bei bestimmten Artikeln ein Kredit in Höhe des fehlenden Betrags möglich.</li>
 <li>Die Preise für Parfüms steigen mit der Inflation. Einige Artikel unterliegen einer Lagerbeschränkung oder sind Unikate.</li>
-<li>Das Inventar merkt sich die ausgewählte Kategorie. Öffne eine Karte, um den Artikel zu benutzen, nachzukaufen oder zu verkaufen. Prüfe vor dem Bestätigen, wie viele Münzen du für den Verkauf erhältst. Ausrüstung wirkt, solange sie im Inventar liegt. Wähle bei einem Lotterielos „Los spielen“.</li>
+<li>Öffne im Inventar eine Karte, um den Artikel zu benutzen, nachzukaufen oder zu verkaufen. Prüfe vor dem Bestätigen, wie viele Münzen du für den Verkauf erhältst. Ausrüstung wirkt, solange sie im Inventar liegt. Wähle bei einem Lotterielos „Los spielen“.</li>
 <li>Beim Verkauf eines Standardartikels erhalten Sie 75 % des Grundpreises. Der Betrag pro Stück wird auf eine Nachkommastelle gerundet und dann mit der Stückzahl multipliziert. Questbelohnungen und einige einzigartige Gegenstände können nicht verkauft werden.</li>
 <li>„Freeze“ wird durch eine separate Auswahl eines geeigneten Projekts oder globalen Streaks verwendet.</li>
 <li>Der Lottoschein öffnet ein separates Ziehungsfenster „5 aus 30“: Die Zahlen werden der Reihe nach angezeigt, Übereinstimmungen werden grün hervorgehoben und Nichtübereinstimmungen werden rot hervorgehoben. Der Preis wird nach Abschluss der Ziehung vergeben und hängt von zwei oder mehr übereinstimmenden Zahlen ab.</li>
@@ -7941,13 +8184,14 @@ _GAME_GUIDES = {
 </body></html>""",
         "fr": f"""<html><body>
 <h2>Magasin et inventaire</h2>
+<p>{_SHOP_SEARCH_HELP["fr"]}</p>
 <p>Dans Jeu → Magasin, choisissez les potions, les articles ou le parfum. Ouvrez la fiche d’un article pour consulter son effet, le niveau requis et la quantité maximale. Indiquez la quantité, vérifiez le total et sélectionnez « Acheter » ou « Ajouter au panier ».</p>
 <p>Le bouton « + » de la fiche ajoute une unité. Sélectionnez la coche qui apparaît pour ouvrir le panier et modifier la quantité. Dans la fenêtre de l’article, maintenez la touche Maj (Shift) et sélectionnez « Acheter » pour ajouter la quantité choisie au panier.</p>
 <p>{_PERFUME_HELP["fr"]}</p>
 <ul>
 <li>À partir du niveau 3, un crédit peut vous être proposé pour couvrir la somme manquante sur certains articles.</li>
 <li>Le prix des parfums augmente avec l’inflation. Certains articles ont des limites de stock ou sont des pièces uniques.</li>
-<li>L’inventaire mémorise la catégorie choisie. Ouvrez une fiche pour utiliser un article, en racheter ou le vendre. Vérifiez le montant que vous recevrez avant de confirmer la vente. L’équipement reste actif tant qu’il est dans l’inventaire. Pour un billet de loterie, sélectionnez « Jouer le billet ».</li>
+<li>Dans l’inventaire, ouvrez une fiche pour utiliser un article, en racheter ou le vendre. Vérifiez le montant que vous recevrez avant de confirmer la vente. L’équipement reste actif tant qu’il est dans l’inventaire. Pour un billet de loterie, sélectionnez « Jouer le billet ».</li>
 <li>Quand vous vendez un objet standard, vous recevez 75 % de son prix de base. Le montant par objet est arrondi au dixième de pièce le plus proche, puis multiplié par le nombre d’objets. Les récompenses de quête et certains objets uniques ne peuvent pas être vendus.</li>
 <li>« Freeze » est utilisé via une sélection séparée d'un projet approprié ou d'une série globale.</li>
 <li>Le billet de loterie ouvre une fenêtre de tirage distincte « 5 sur 30 » : les numéros apparaissent dans l'ordre, les correspondances sont surlignées en vert et les disparités sont surlignées en rouge. Le prix est attribué une fois le tirage terminé et dépend de deux ou plusieurs numéros correspondants.</li>
@@ -7957,13 +8201,14 @@ _GAME_GUIDES = {
 </body></html>""",
         "pt_BR": f"""<html><body>
 <h2>Loja e inventário</h2>
+<p>{_SHOP_SEARCH_HELP["pt_BR"]}</p>
 <p>Em Jogo → Loja, escolha poções, itens ou perfume. Abra o cartão de um item para conferir o efeito, o nível exigido e a quantidade máxima. Informe a quantidade, confira o total e selecione “Comprar” ou “Adicionar ao carrinho”.</p>
 <p>O botão “+” no cartão adiciona uma unidade. Selecione a marca de verificação que aparece para abrir o carrinho e alterar a quantidade. Na janela do item, mantenha Shift pressionado e selecione “Comprar” para adicionar a quantidade escolhida ao carrinho.</p>
 <p>{_PERFUME_HELP["pt_BR"]}</p>
 <ul>
 <li>A partir do nível 3, se faltarem moedas, você poderá receber uma oferta de crédito para cobrir a diferença em certos itens.</li>
 <li>Os preços dos perfumes aumentam com a inflação. Alguns itens têm limites de estoque ou são itens únicos.</li>
-<li>O inventário lembra a categoria selecionada. Abra o cartão para usar o item, comprar mais ou vender. Confira quantas moedas receberá antes de confirmar a venda. O equipamento permanece ativo enquanto estiver no inventário. Para um bilhete de loteria, selecione “Jogar bilhete”.</li>
+<li>No inventário, abra o cartão para usar o item, comprar mais ou vender. Confira quantas moedas receberá antes de confirmar a venda. O equipamento permanece ativo enquanto estiver no inventário. Para um bilhete de loteria, selecione “Jogar bilhete”.</li>
 <li>Ao vender um item padrão, você recebe 75% do preço base. O valor por unidade é arredondado para o décimo de moeda mais próximo e depois multiplicado pela quantidade de itens. As recompensas da missão e alguns itens exclusivos não podem ser vendidos.</li>
 <li>“Congelar” é usado por meio de uma seleção separada de um projeto adequado ou sequência global.</li>
 <li>O bilhete de loteria abre uma janela de sorteio separada “5 de 30”: os números aparecem em ordem, as correspondências são destacadas em verde e as incompatibilidades são destacadas em vermelho. O prêmio é concedido após a conclusão do sorteio e depende de dois ou mais números acertados.</li>
@@ -8097,7 +8342,11 @@ _GAME_GUIDES = {
 <ul>
 <li>The global streak is extended if the daily goal is met in at least one active streak source.</li>
 <li>Statuses show whether the streak has started, was renewed today, is awaiting renewal, frozen, lost or completed along with the project.</li>
-<li>In the new interface, the global streak is located above the list of projects. The project's streak is shown when the parent's deadline; if the parent does not have a deadline, own streaks are shown on the tiles of sources with deadlines and inside the open source.</li>
+<li>Select the global streak card above your projects or its icon in the sidebar to compare your current streak with your best. The chart shows your current streak in 14-day periods. Use the arrows to switch periods. Select a bar to see the date, streak length and any freeze.</li>
+<li>In game mode, each time you open the window, the forecast for starting or extending your streak includes active coin and experience effects. The totals show coins and experience. Each effect is listed separately and already included in the totals. Starting a streak earns only coins, so experience is zero. The forecast disappears once you earn the bonus for this writing day.</li>
+<li>The forecast and payout use the same calculation. To sync new bonuses, update the app on all connected devices. If an effect expires before you reach your goal, the reward changes. Completing a project or stage with a deadline and a streak earns a separate bonus of 25 coins and 5,000 XP per streak day before modifiers.</li>
+<li>A streak is shown as lost only on the writing day when the app records the loss. After that, you see “Not started yet” or the status of your new streak.</li>
+<li>Projects with a deadline show their streak on the project card. If the project has no deadline, stages with deadlines show their streaks on their cards and inside each stage.</li>
 <li>The Freeze item covers one missed day of a suitable local or global streak. Autofreeze uses the item automatically if the condition has not yet been met and freezing is allowed.</li>
 <li>Archiving a project removes its deadline and interrupts the streak. Disabling an entity's streak clears its current streak.</li>
 <li>Disabling the general Streaks setting clears local and global streaks in all projects and sources.</li>
@@ -8111,7 +8360,11 @@ _GAME_GUIDES = {
 <ul>
 <li>La racha global se extiende si se cumple el objetivo diario en al menos una fuente de racha activa.</li>
 <li>Los estados muestran si la racha comenzó, se renovó hoy, está pendiente de renovación, está congelada, perdida o completada junto con el proyecto.</li>
-<li>En la nueva interfaz, la racha global se encuentra encima de la lista de proyectos. La racha del proyecto se muestra cuando llega la fecha límite de los padres; Si el padre no tiene una fecha límite, sus propias rayas se muestran en los mosaicos de fuentes con fechas límite y dentro del código abierto.</li>
+<li>Pulsa la tarjeta de la racha global sobre tus proyectos o su icono en la barra lateral para comparar tu racha actual con la mejor. El gráfico muestra la racha actual en períodos de 14 días. Usa las flechas para cambiar de período. Pulsa una barra para ver la fecha, la duración de la racha y si hubo congelación.</li>
+<li>En el modo de juego, cada vez que abres la ventana, la previsión por iniciar o prolongar la racha incluye los efectos activos de monedas y experiencia. El total muestra las monedas y la experiencia. El aporte de cada efecto se desglosa por separado y ya está incluido en el total. Al iniciar una racha solo recibes monedas, por lo que la experiencia es cero. La previsión desaparece al recibir la bonificación de ese día de escritura.</li>
+<li>La previsión y el pago usan el mismo cálculo. Para sincronizar los nuevos bonos, actualiza la aplicación en todos los dispositivos conectados. Si un efecto caduca antes de alcanzar la meta, la recompensa cambia. Al completar un proyecto o etapa con fecha límite y racha, recibes un bono adicional de 25 monedas y 5000 puntos de experiencia por día de racha antes de aplicar los modificadores.</li>
+<li>La racha solo se muestra como perdida el día de escritura en que la aplicación registra la pérdida. Después, verás que la racha aún no ha comenzado o el estado de la nueva racha.</li>
+<li>Si un proyecto tiene fecha límite, su tarjeta muestra la racha. Si no la tiene, las etapas con fecha límite muestran sus rachas en sus tarjetas y dentro de cada etapa.</li>
 <li>El elemento Congelar cubre un día perdido de una racha local o global adecuada. La congelación automática utiliza el elemento automáticamente si aún no se ha cumplido la condición y se permite la congelación.</li>
 <li>Archivar un proyecto elimina su fecha límite e interrumpe la racha. Deshabilitar la racha de una entidad borra su racha actual.</li>
 <li>Al deshabilitar la configuración general de Rayas se borran las rayas locales y globales en todos los proyectos y fuentes.</li>
@@ -8125,7 +8378,11 @@ _GAME_GUIDES = {
 <ul>
 <li>Der globale Streak wird verlängert, wenn das Tagesziel in mindestens einer aktiven Streak-Quelle erreicht wird.</li>
 <li>Der Status zeigt an, ob der Streak begonnen hat, heute erneuert wurde, auf eine Erneuerung wartet, eingefroren ist, verloren gegangen ist oder zusammen mit dem Projekt abgeschlossen wurde.</li>
-<li>In der neuen Benutzeroberfläche befindet sich der globale Streak über der Liste der Projekte. Der Streak des Projekts wird angezeigt, wenn die Frist der Eltern abgelaufen ist; Wenn das übergeordnete Element keine Frist hat, werden eigene Streaks auf den Kacheln von Quellen mit Fristen und innerhalb der Open Source angezeigt.</li>
+<li>Wähle die Karte für den globalen Streak über der Projektliste oder das Symbol in der Seitenleiste aus, um deinen aktuellen Streak mit deinem Rekord zu vergleichen. Das Diagramm zeigt den aktuellen Streak in Abschnitten von 14 Tagen. Wechsle den Zeitraum mit den Pfeilen. Wähle eine Säule aus, um Datum, Länge und eingefrorene Tage zu sehen.</li>
+<li>Im Spielmodus berücksichtigt die Vorschau für den Start oder die Verlängerung deines Streaks bei jedem Öffnen die aktiven Effekte für Münzen und Erfahrung. Die Summe zeigt Münzen und Erfahrung. Der Beitrag jedes Effekts wird einzeln aufgeführt und ist bereits enthalten. Für den Start eines Streaks erhältst du nur Münzen, daher beträgt die Erfahrung null. Sobald du den Bonus für diesen Schreibtag erhältst, verschwindet die Vorschau.</li>
+<li>Vorschau und Auszahlung werden gleich berechnet. Aktualisiere die App auf allen verbundenen Geräten, um neue Boni zu synchronisieren. Läuft ein Effekt vor dem Erreichen des Ziels ab, ändert sich die Belohnung. Beim Abschluss eines Projekts oder einer Phase mit Frist und Streak erhältst du vor Anwendung der Effekte zusätzlich 25 Münzen und 5.000 EP pro Streak-Tag.</li>
+<li>Ein Streak gilt nur an dem Schreibtag als verloren, an dem die App den Verlust erfasst. Danach siehst du den Status „Noch nicht begonnen“ oder den Status des neuen Streaks.</li>
+<li>Bei Projekten mit Frist steht der Streak auf der Projektkarte. Ohne Projektfrist siehst du die Streaks der Etappen mit Frist auf ihren Karten und in der jeweiligen Etappe.</li>
 <li>Der Freeze-Artikel deckt einen verpassten Tag eines geeigneten lokalen oder globalen Streaks ab. Autofreeze verwendet den Artikel automatisch, wenn die Bedingung noch nicht erfüllt ist und das Einfrieren erlaubt ist.</li>
 <li>Durch die Archivierung eines Projekts wird dessen Frist aufgehoben und der Streak unterbrochen. Durch das Deaktivieren des Streaks einer Entität wird der aktuelle Streak gelöscht.</li>
 <li>Durch Deaktivieren der allgemeinen Streaks-Einstellung werden lokale und globale Streaks in allen Projekten und Quellen gelöscht.</li>
@@ -8139,7 +8396,11 @@ _GAME_GUIDES = {
 <ul>
 <li>La série globale est prolongée si l'objectif quotidien est atteint dans au moins une source de série active.</li>
 <li>Les statuts indiquent si la série a commencé, a été renouvelée aujourd'hui, est en attente de renouvellement, gelée, perdue ou terminée avec le projet.</li>
-<li>Dans la nouvelle interface, la série globale se situe au dessus de la liste des projets. La série du projet est affichée lorsque la date limite du parent ; si le parent n'a pas de date limite, ses propres séries sont affichées sur les vignettes des sources avec des dates limites et à l'intérieur de l'open source.</li>
+<li>Sélectionnez la carte de la série globale au-dessus des projets ou son icône dans la barre latérale pour comparer votre série actuelle à votre record. Le graphique présente la série en cours par périodes de 14 jours. Changez de période avec les flèches. Sélectionnez une barre pour voir la date, la durée et les jours gelés.</li>
+<li>En mode jeu, à chaque ouverture de la fenêtre, la prévision du bonus de début ou de prolongation de la série tient compte des effets actifs sur les pièces et l’expérience. Le total indique les pièces et l’expérience. Chaque effet est détaillé séparément et déjà inclus dans le total. Commencer une série ne rapporte que des pièces, donc l’expérience est à zéro. La prévision disparaît une fois le bonus de la journée d’écriture obtenu.</li>
+<li>La prévision et la récompense suivent le même calcul. Pour synchroniser les nouveaux bonus, mettez à jour l’application sur tous les appareils connectés. Si un effet expire avant que vous atteigniez votre objectif, la récompense change. Terminer un projet ou une étape avec une échéance et une série rapporte un bonus distinct de 25 pièces et 5 000 points d’expérience par jour de série avant application des effets.</li>
+<li>La série s’affiche comme perdue uniquement le jour d’écriture où l’application enregistre la perte. Ensuite, vous verrez que la série n’a pas encore commencé ou le statut de la nouvelle série.</li>
+<li>Si le projet a une échéance, sa carte affiche sa série. Sinon, les étapes avec une échéance affichent leurs séries sur leurs cartes et dans chaque étape.</li>
 <li>L'élément Gel couvre une journée manquée d'une série locale ou globale appropriée. Autofreeze utilise l'élément automatiquement si la condition n'est pas encore remplie et que le gel est autorisé.</li>
 <li>L'archivage d'un projet supprime sa date limite et interrompt la série. La désactivation de la série d'une entité efface sa série actuelle.</li>
 <li>La désactivation du paramètre général Stries efface les stries locales et globales dans tous les projets et sources.</li>
@@ -8153,7 +8414,11 @@ _GAME_GUIDES = {
 <ul>
 <li>A sequência global será estendida se a meta diária for atingida em pelo menos uma fonte de sequência ativa.</li>
 <li>Os status mostram se a sequência foi iniciada, foi renovada hoje, está aguardando renovação, congelada, perdida ou concluída junto com o projeto.</li>
-<li>Na nova interface, a sequência global está localizada acima da lista de projetos. A sequência do projeto é mostrada quando termina o prazo dos pais; caso o pai não tenha prazo, sequências próprias são mostradas nos blocos de fontes com prazos e dentro do código aberto.</li>
+<li>Selecione o cartão da sequência global acima dos projetos ou o ícone na barra lateral para comparar a sequência atual com o recorde. O gráfico mostra a sequência atual em períodos de 14 dias. Use as setas para mudar de período. Selecione uma barra para ver a data, a duração e os dias congelados.</li>
+<li>No modo de jogo, cada vez que você abre a janela, a previsão do bônus por iniciar ou prolongar a sequência considera os efeitos ativos de moedas e experiência. O total mostra as moedas e a experiência. A contribuição de cada efeito aparece separadamente e já está incluída no total. Ao iniciar uma sequência, você recebe apenas moedas, por isso a experiência é zero. A previsão desaparece após você receber o bônus do dia de escrita.</li>
+<li>A previsão e o pagamento usam o mesmo cálculo. Para sincronizar os novos bônus, atualize o aplicativo em todos os dispositivos conectados. Se um efeito expirar antes de você atingir a meta, a recompensa muda. Concluir um projeto ou uma etapa com prazo e sequência rende um bônus extra de 25 moedas e 5.000 pontos de experiência por dia de sequência antes dos modificadores.</li>
+<li>A sequência só aparece como perdida no dia de escrita em que o aplicativo registra a perda. Depois, você verá que a sequência ainda não começou ou o status da nova sequência.</li>
+<li>Se o projeto tiver prazo, o cartão do projeto mostrará a sequência. Caso contrário, as etapas com prazo mostrarão as sequências nos cartões e dentro de cada etapa.</li>
 <li>O item Congelar cobre um dia perdido de uma sequência local ou global adequada. O Autofreeze usa o item automaticamente se a condição ainda não tiver sido atendida e o congelamento for permitido.</li>
 <li>Arquivar um projeto elimina seu prazo e interrompe a sequência. Desabilitar a sequência de uma entidade limpa sua sequência atual.</li>
 <li>Desativar a configuração geral de sequências limpa as sequências locais e globais em todos os projetos e fontes.</li>
@@ -8285,6 +8550,8 @@ for _language, (_title, *_paragraphs) in {
         'If you received an invitation, follow the link in the email, choose an available username and set a password. If a username is already shown, use it. Read and accept the required terms.',
         'If self-registration is available, select Sign up on the website or sign-in page. Enter your username and email, and choose a password. Read the documents, accept the required terms and complete the anti-bot check. Repeat the check if it expires.',
         'Open the link in your email and confirm your address. If you applied for access, wait for approval. Sign in with your username or email and password. After email verification or an agreement update, you may need to accept the terms at sign-in.',
+        'The first document is already open in the “Updated documents” window. Select another title to read that document. The checkboxes and buttons stay at the bottom of the window as you scroll. If you agree to the terms, check each required box and select “Confirm selection”.',
+        'You can close the window without accepting the terms. To return to them, select “Open documents” at sign-in or in cloud settings.',
         'Your account password and encryption password serve different purposes. Resetting your account password by email does not unlock encrypted projects. Keep your recovery key in a safe place.',
     ),
     "es": (
@@ -8292,6 +8559,8 @@ for _language, (_title, *_paragraphs) in {
         'Si has recibido una invitación, abre el enlace del correo, elige un nombre de usuario disponible y crea una contraseña. Si ya hay un nombre asignado, úsalo. Lee y acepta las condiciones obligatorias.',
         'Si el registro está abierto, pulsa Registro en el sitio web o en la página de acceso. Introduce tu nombre de usuario y correo y crea una contraseña. Lee los documentos, acepta las condiciones obligatorias y confirma que no eres un robot. Si la verificación caduca, repítela.',
         'Abre el enlace del mensaje y confirma tu correo. Si solicitaste acceso, espera la aprobación. Inicia sesión con tu nombre de usuario o correo y contraseña. Tras verificar el correo o si cambia el acuerdo, puede que debas aceptar las condiciones al iniciar sesión.',
+        'En la ventana «Documentos actualizados», el primer documento ya está abierto. Para leer otro, pulsa su título. Las casillas y los botones permanecen en la parte inferior de la ventana mientras te desplazas por el texto. Si aceptas las condiciones, marca cada casilla obligatoria y pulsa «Confirmar selección».',
+        'Puedes cerrar la ventana sin aceptar las condiciones. Para volver a consultarlas, pulsa «Abrir documentos» al iniciar sesión o en los ajustes de la nube.',
         'La contraseña de la cuenta y la de cifrado tienen funciones distintas. Restablecer el acceso por correo no desbloquea los proyectos cifrados. Guarda la clave de recuperación en un lugar seguro.',
     ),
     "de": (
@@ -8299,6 +8568,8 @@ for _language, (_title, *_paragraphs) in {
         'Wenn Sie eine Einladung erhalten haben, öffnen Sie den Link in der E-Mail, wählen Sie einen freien Benutzernamen und legen Sie ein Passwort fest. Falls bereits ein Benutzername angegeben ist, verwenden Sie diesen. Lesen und akzeptieren Sie die erforderlichen Bedingungen.',
         'Wenn die Registrierung geöffnet ist, wählen Sie auf der Website oder auf der Anmeldeseite „Registrieren“. Geben Sie Ihren Benutzernamen und Ihre E-Mail-Adresse ein und legen Sie ein Passwort fest. Lesen Sie die Dokumente, akzeptieren Sie die erforderlichen Bedingungen und bestätigen Sie, dass Sie kein Roboter sind. Wiederholen Sie die Prüfung, wenn sie abgelaufen ist.',
         'Öffnen Sie den Link in der E-Mail und bestätigen Sie Ihre Adresse. Falls Sie Zugang beantragt haben, warten Sie auf die Freigabe. Melden Sie sich mit Benutzernamen oder E-Mail-Adresse und Passwort an. Nach der Bestätigung der E-Mail-Adresse oder einer Änderung der Vereinbarung müssen Sie die Bedingungen eventuell bei der Anmeldung akzeptieren.',
+        'Im Fenster „Aktualisierte Dokumente“ ist das erste Dokument bereits geöffnet. Um ein anderes zu lesen, wählen Sie dessen Titel aus. Beim Scrollen bleiben die Kontrollkästchen und Schaltflächen unten im Fenster sichtbar. Wenn Sie den Bedingungen zustimmen, markieren Sie alle erforderlichen Kästchen und wählen Sie „Auswahl bestätigen“.',
+        'Sie können das Fenster schließen, ohne die Bedingungen zu akzeptieren. Um sie erneut zu lesen, wählen Sie bei der Anmeldung oder in den Cloud-Einstellungen „Dokumente öffnen“.',
         'Kontopasswort und Verschlüsselungspasswort erfüllen unterschiedliche Aufgaben. Das Zurücksetzen des Kontopassworts per E-Mail entsperrt keine verschlüsselten Projekte. Bewahren Sie den Wiederherstellungsschlüssel sicher auf.',
     ),
     "fr": (
@@ -8306,6 +8577,8 @@ for _language, (_title, *_paragraphs) in {
         'Si vous avez reçu une invitation, ouvrez le lien du courriel, choisissez un identifiant disponible et créez un mot de passe. Si un identifiant est déjà indiqué, utilisez-le. Lisez et acceptez les conditions obligatoires.',
         'Si les inscriptions sont ouvertes, cliquez sur Inscription sur le site ou la page de connexion. Indiquez votre identifiant et votre adresse électronique, puis choisissez un mot de passe. Lisez les documents, acceptez les conditions requises et confirmez que vous êtes une personne. Recommencez si la vérification expire.',
         'Ouvrez le lien reçu par courriel et confirmez votre adresse. Si vous avez demandé un accès, attendez son approbation. Connectez-vous avec votre identifiant ou votre adresse et votre mot de passe. Après la vérification de votre adresse ou une modification du contrat, vous devrez peut-être accepter les conditions à la connexion.',
+        'Le premier document est déjà ouvert dans la fenêtre « Documents mis à jour ». Pour en lire un autre, sélectionnez son titre. Les cases à cocher et les boutons restent visibles en bas de la fenêtre lorsque vous faites défiler le texte. Si vous acceptez les conditions, cochez chaque case obligatoire et sélectionnez « Confirmer la sélection ».',
+        'Vous pouvez fermer la fenêtre sans accepter les conditions. Pour les consulter à nouveau, sélectionnez « Ouvrir les documents » à la connexion ou dans les paramètres du cloud.',
         'Le mot de passe du compte et celui du chiffrement ont des fonctions différentes. La récupération du compte par courriel ne déverrouille pas les projets chiffrés. Conservez votre clé de récupération en lieu sûr.',
     ),
     "pt_BR": (
@@ -8313,6 +8586,8 @@ for _language, (_title, *_paragraphs) in {
         'Se recebeu um convite, abra o link no e-mail, escolha um nome de usuário disponível e crie uma senha. Se já houver um nome atribuído, use esse nome. Leia e aceite os termos obrigatórios.',
         'Se o cadastro estiver aberto, selecione Cadastro no site ou na página de entrada. Informe o nome de usuário e o e-mail e crie uma senha. Leia os documentos, aceite os termos obrigatórios e confirme que você não é um robô. Se a verificação expirar, repita-a.',
         'Abra o link recebido e confirme seu e-mail. Se solicitou acesso, aguarde a aprovação. Entre com seu nome de usuário ou e-mail e senha. Após a confirmação do e-mail ou uma atualização do contrato, talvez seja necessário aceitar os termos ao entrar.',
+        'Na janela “Documentos atualizados”, o primeiro documento já está aberto. Para ler outro, selecione o título dele. As caixas de seleção e os botões permanecem na parte inferior da janela enquanto você rola o texto. Se concordar com os termos, marque todas as caixas obrigatórias e selecione “Confirmar seleção”.',
+        'Você pode fechar a janela sem aceitar os termos. Para consultá-los novamente, selecione “Abrir documentos” ao entrar ou nas configurações da nuvem.',
         'A senha da conta e a senha de criptografia têm funções diferentes. Recuperar o acesso por e-mail não desbloqueia os projetos criptografados. Guarde a chave de recuperação em um lugar seguro.',
     ),
 }.items():
@@ -8384,6 +8659,8 @@ _ADMIN_CONSOLE_STRINGS = {
     'Перед продолжением ознакомьтесь с документами.': ('Review the documents before continuing.', 'Revisa los documentos antes de continuar.', 'Lies die Dokumente, bevor du fortfährst.', 'Consultez les documents avant de continuer.', 'Leia os documentos antes de continuar.'),
     'Перемещение не подтверждено. Обновите список.': ('Move not confirmed. Refresh the list.', 'Traslado sin confirmar. Actualice la lista.', 'Verschieben nicht bestätigt. Aktualisieren Sie die Liste.', 'Déplacement non confirmé. Actualisez la liste.', 'Movimentação não confirmada. Atualize a lista.'),
     'Письмо слишком большое для просмотра.': ('This message is too large to display.', 'El mensaje es demasiado grande para mostrarlo.', 'Die Nachricht ist zu groß für die Anzeige.', 'Ce message est trop volumineux pour être affiché.', 'A mensagem é grande demais para exibir.'),
+    'Обновлённые документы': ('Updated documents', 'Documentos actualizados', 'Aktualisierte Dokumente', 'Documents mis à jour', 'Documentos atualizados'),
+    'Открыть документы': ('Open documents', 'Abrir documentos', 'Dokumente öffnen', 'Ouvrir les documents', 'Abrir documentos'),
     'Подтвердить выбор': ('Confirm selection', 'Confirmar selección', 'Auswahl bestätigen', 'Confirmer la sélection', 'Confirmar seleção'),
     'Подтвердить отправку': ('Confirm send', 'Confirmar envío', 'Versand bestätigen', 'Confirmer l’envoi', 'Confirmar envio'),
     'Показано только начало письма.': ('Only the beginning of the message is shown.', 'Solo se muestra el inicio del mensaje.', 'Nur der Anfang der Nachricht wird angezeigt.', 'Seul le début du message est affiché.', 'Apenas o início da mensagem é exibido.'),
@@ -8606,3 +8883,114 @@ for _index, _language in enumerate(("en", "es", "de", "fr", "pt_BR")):
     TRANSLATION_OVERRIDES[_language].update(
         {source: values[_index] for source, values in _ADMIN_CONSOLE_STRINGS.items()}
     )
+
+_DIAGNOSTIC_STATUS_STRINGS = {
+    'Синхронизация игрового прогресса приостановлена': ('Game progress sync paused', 'Sincronización del progreso del juego en pausa', 'Synchronisierung des Spielfortschritts pausiert', 'Synchronisation de la progression dans le jeu en pause', 'Sincronização do progresso no jogo pausada'),
+    'Обмен продолжится, когда все подключённые устройства смогут читать игровую историю.': ('Sync will resume when all connected devices can read the game history.', 'La sincronización se reanudará cuando todos los dispositivos conectados puedan leer el historial del juego.', 'Die Synchronisierung wird fortgesetzt, sobald alle verbundenen Geräte den Spielverlauf lesen können.', 'La synchronisation reprendra lorsque tous les appareils connectés pourront lire l’historique du jeu.', 'A sincronização será retomada quando todos os dispositivos conectados puderem ler o histórico do jogo.'),
+    'Игровая история пока не синхронизирована': ('Game history has not synced yet', 'El historial del juego aún no se ha sincronizado', 'Spielverlauf noch nicht synchronisiert', 'Historique du jeu pas encore synchronisé', 'O histórico do jogo ainda não foi sincronizado'),
+    'Эта версия worta не поддерживает часть игровых данных. Они остались на устройстве.': ('This version of worta does not support some game data. That data remains on this device.', 'Esta versión de worta no admite algunos datos del juego. Esos datos permanecen en este dispositivo.', 'Diese Version von worta unterstützt einige Spieldaten nicht. Sie bleiben auf diesem Gerät.', 'Cette version de worta ne prend pas en charge certaines données du jeu. Elles restent sur cet appareil.', 'Esta versão do worta não é compatível com alguns dados do jogo. Eles continuam neste dispositivo.'),
+    'Изменения режима разработчика не входят в общую игровую историю.': ('Changes made in developer mode are excluded from the shared game history.', 'Los cambios realizados en modo de desarrollador no se incluyen en el historial compartido del juego.', 'Änderungen im Entwicklermodus werden nicht in den gemeinsamen Spielverlauf aufgenommen.', 'Les modifications en mode développeur ne figurent pas dans l’historique partagé du jeu.', 'As alterações no modo de desenvolvedor não fazem parte do histórico compartilhado do jogo.'),
+    'Не удалось подтвердить отправку в облако. При синхронизации worta снова проверит изменения.': ('The cloud upload could not be confirmed. worta will check the changes again during sync.', 'No se pudo confirmar la subida a la nube. worta volverá a comprobar los cambios durante la sincronización.', 'Der Upload in die Cloud konnte nicht bestätigt werden. worta prüft die Änderungen bei der Synchronisierung erneut.', 'L’envoi vers le cloud n’a pas pu être confirmé. worta vérifiera de nouveau les modifications lors de la synchronisation.', 'Não foi possível confirmar o envio para a nuvem. O worta verificará as alterações novamente durante a sincronização.'),
+    'Синхронизация прогресса приостановлена': ('Progress sync paused', 'Sincronización del progreso en pausa', 'Synchronisierung des Fortschritts pausiert', 'Synchronisation de la progression en pause', 'Sincronização do progresso pausada'),
+    'Обмен продолжится, когда все подключённые устройства смогут читать историю прогресса.': ('Sync will resume when all connected devices can read the progress history.', 'La sincronización se reanudará cuando todos los dispositivos conectados puedan leer el historial de progreso.', 'Die Synchronisierung wird fortgesetzt, sobald alle verbundenen Geräte den Fortschrittsverlauf lesen können.', 'La synchronisation reprendra lorsque tous les appareils connectés pourront lire l’historique de progression.', 'A sincronização será retomada quando todos os dispositivos conectados puderem ler o histórico de progresso.'),
+    'Итоги не совпадают с записями прогресса. Исходная история сохранена.': ('The totals do not match the progress entries. The original history has been preserved.', 'Los totales no coinciden con las entradas de progreso. Se ha conservado el historial original.', 'Die Summen stimmen nicht mit den Fortschrittseinträgen überein. Der ursprüngliche Verlauf bleibt erhalten.', 'Les totaux ne correspondent pas aux entrées de progression. L’historique d’origine a été conservé.', 'Os totais não correspondem aos registros de progresso. O histórico original foi preservado.'),
+    'Запись прогресса пока не изменена': ('The progress entry has not changed yet', 'La entrada de progreso aún no ha cambiado', 'Fortschrittseintrag noch unverändert', 'Entrée de progression encore inchangée', 'O registro de progresso ainda não foi alterado'),
+    'Следующие записи зависят от неё. История сохранена.': ('Later entries depend on this one. The history has been preserved.', 'Las entradas posteriores dependen de esta. Se ha conservado el historial.', 'Spätere Einträge hängen von diesem Eintrag ab. Der Verlauf bleibt erhalten.', 'Les entrées suivantes dépendent de celle-ci. L’historique a été conservé.', 'Os registros posteriores dependem deste. O histórico foi preservado.'),
+    'Синхронизация документов приостановлена': ('Document sync paused', 'Sincronización de documentos en pausa', 'Synchronisierung der Dokumente pausiert', 'Synchronisation des documents en pause', 'Sincronização de documentos pausada'),
+    'Обмен продолжится, когда все подключённые устройства смогут читать документы.': ('Sync will resume when all connected devices can read the documents.', 'La sincronización se reanudará cuando todos los dispositivos conectados puedan leer los documentos.', 'Die Synchronisierung wird fortgesetzt, sobald alle verbundenen Geräte die Dokumente lesen können.', 'La synchronisation reprendra lorsque tous les appareils connectés pourront lire les documents.', 'A sincronização será retomada quando todos os dispositivos conectados puderem ler os documentos.'),
+    'Эта версия worta не поддерживает часть данных документа. Исходный документ остался на устройстве.': ('This version of worta does not support some document data. The original document remains on this device.', 'Esta versión de worta no admite algunos datos del documento. El documento original permanece en este dispositivo.', 'Diese Version von worta unterstützt einige Dokumentdaten nicht. Das Originaldokument bleibt auf diesem Gerät.', 'Cette version de worta ne prend pas en charge certaines données du document. Le document d’origine reste sur cet appareil.', 'Esta versão do worta não é compatível com alguns dados do documento. O documento original continua neste dispositivo.'),
+    'Не удалось определить, к каким проектам относятся некоторые документы. Они остались на устройстве.': ('Some documents could not be matched to their projects. They remain on this device.', 'No se pudo determinar a qué proyectos pertenecen algunos documentos. Permanecen en este dispositivo.', 'Einige Dokumente konnten keinem Projekt zugeordnet werden. Sie bleiben auf diesem Gerät.', 'Certains documents n’ont pas pu être associés à leurs projets. Ils restent sur cet appareil.', 'Não foi possível identificar os projetos de alguns documentos. Eles continuam neste dispositivo.'),
+    'Часть записей не удалось проверить. Исходная история сохранена.': ('Some entries could not be verified. The original history has been preserved.', 'No se pudieron verificar algunas entradas. Se ha conservado el historial original.', 'Einige Einträge konnten nicht geprüft werden. Der ursprüngliche Verlauf bleibt erhalten.', 'Certaines entrées n’ont pas pu être vérifiées. L’historique d’origine a été conservé.', 'Não foi possível verificar alguns registros. O histórico original foi preservado.'),
+    'Синхронизация карт приостановлена': ('Map sync paused', 'Sincronización de mapas en pausa', 'Synchronisierung der Karten pausiert', 'Synchronisation des cartes en pause', 'Sincronização de mapas pausada'),
+    'Обмен продолжится, когда все подключённые устройства смогут читать карты.': ('Sync will resume when all connected devices can read the maps.', 'La sincronización se reanudará cuando todos los dispositivos conectados puedan leer los mapas.', 'Die Synchronisierung wird fortgesetzt, sobald alle verbundenen Geräte die Karten lesen können.', 'La synchronisation reprendra lorsque tous les appareils connectés pourront lire les cartes.', 'A sincronização será retomada quando todos os dispositivos conectados puderem ler os mapas.'),
+    'Синхронизация заметок приостановлена': ('Note sync paused', 'Sincronización de notas en pausa', 'Synchronisierung der Notizen pausiert', 'Synchronisation des notes en pause', 'Sincronização de notas pausada'),
+    'Обмен продолжится, когда все подключённые устройства смогут читать заметки.': ('Sync will resume when all connected devices can read the notes.', 'La sincronización se reanudará cuando todos los dispositivos conectados puedan leer las notas.', 'Die Synchronisierung wird fortgesetzt, sobald alle verbundenen Geräte die Notizen lesen können.', 'La synchronisation reprendra lorsque tous les appareils connectés pourront lire les notes.', 'A sincronização será retomada quando todos os dispositivos conectados puderem ler as notas.'),
+    'Отправка и проверка изменений ещё не завершены.': ('Sending and verifying changes is not yet complete.', 'Aún no se han terminado de enviar y verificar los cambios.', 'Übertragung und Prüfung der Änderungen sind noch nicht abgeschlossen.', 'L’envoi et la vérification des modifications ne sont pas encore terminés.', 'O envio e a verificação das alterações ainda não foram concluídos.'),
+    'Не удалось подтвердить изменения. При синхронизации worta снова проверит данные.': ('Changes could not be confirmed. worta will check the data again during sync.', 'No se pudieron confirmar los cambios. worta volverá a comprobar los datos durante la sincronización.', 'Die Änderungen konnten nicht bestätigt werden. worta prüft die Daten bei der Synchronisierung erneut.', 'Les modifications n’ont pas pu être confirmées. worta vérifiera de nouveau les données lors de la synchronisation.', 'Não foi possível confirmar as alterações. O worta verificará os dados novamente durante a sincronização.'),
+    'Эта версия worta не может безопасно обработать данные. Синхронизация этой части приостановлена.': ('This version of worta cannot process the data safely. Sync for this part has been paused.', 'Esta versión de worta no puede procesar los datos de forma segura. Se ha pausado la sincronización de esta parte.', 'Diese Version von worta kann die Daten nicht sicher verarbeiten. Die Synchronisierung dieses Teils wurde pausiert.', 'Cette version de worta ne peut pas traiter les données en toute sécurité. La synchronisation de cette partie est en pause.', 'Esta versão do worta não pode processar os dados com segurança. A sincronização desta parte foi pausada.'),
+    'Обработка приостановлена. Остальные изменения ещё не подтверждены.': ('Processing has paused. The remaining changes have not yet been confirmed.', 'El procesamiento está en pausa. Los demás cambios aún no se han confirmado.', 'Die Verarbeitung wurde pausiert. Die übrigen Änderungen wurden noch nicht bestätigt.', 'Le traitement est en pause. Les autres modifications n’ont pas encore été confirmées.', 'O processamento foi pausado. As demais alterações ainda não foram confirmadas.'),
+    'Удаление приостановлено': ('Deletion paused', 'Eliminación en pausa', 'Löschen pausiert', 'Suppression en pause', 'Exclusão pausada'),
+    'Не удалось проверить все связанные данные. Пока они сохранятся вместе с исходной записью.': ('Some related data could not be verified. It will be kept with the original entry for now.', 'No se pudieron verificar todos los datos relacionados. Por ahora se conservarán con la entrada original.', 'Nicht alle verknüpften Daten konnten geprüft werden. Sie bleiben vorerst zusammen mit dem ursprünglichen Eintrag erhalten.', 'Certaines données associées n’ont pas pu être vérifiées. Elles restent pour le moment avec l’entrée d’origine.', 'Não foi possível verificar todos os dados relacionados. Por enquanto, eles serão mantidos com o registro original.'),
+    'При синхронизации worta продолжит обмен оставшимися изменениями.': ('worta will transfer the remaining changes during the next sync.', 'worta continuará con los cambios pendientes durante la sincronización.', 'Bei der Synchronisierung setzt worta die Übertragung der übrigen Änderungen fort.', 'Lors de la synchronisation, worta poursuivra le transfert des modifications restantes.', 'Durante a sincronização, o worta continuará a transferir as alterações restantes.'),
+    'Обмен изменениями для этого проекта остановлен.': ('Sync has stopped for this project.', 'La sincronización de este proyecto se ha detenido.', 'Die Synchronisierung für dieses Projekt wurde angehalten.', 'La synchronisation de ce projet est arrêtée.', 'A sincronização deste projeto foi interrompida.'),
+    'Откройте worta на компьютере для этой операции.': ('Open worta on a computer for this action.', 'Abra worta en un ordenador para realizar esta acción.', 'Öffnen Sie worta für diese Aktion auf einem Computer.', 'Ouvrez worta sur un ordinateur pour effectuer cette opération.', 'Abra o worta em um computador para realizar esta ação.'),
+    'Восстановление серии пока не подтверждено.': ('Streak restoration has not yet been confirmed.', 'La recuperación de la racha aún no se ha confirmado.', 'Die Wiederherstellung der Serie wurde noch nicht bestätigt.', 'Le rétablissement de la série n’a pas encore été confirmé.', 'A restauração da sequência ainda não foi confirmada.'),
+    'Приложение не получило подтверждения результата.': ('The app did not receive confirmation of the result.', 'La aplicación no recibió confirmación del resultado.', 'Die App hat keine Bestätigung des Ergebnisses erhalten.', 'L’application n’a pas reçu de confirmation du résultat.', 'O aplicativo não recebeu a confirmação do resultado.'),
+}
+for _index, _language in enumerate(("en", "es", "de", "fr", "pt_BR")):
+    TRANSLATION_OVERRIDES[_language].update(
+        {source: values[_index] for source, values in _DIAGNOSTIC_STATUS_STRINGS.items()}
+    )
+
+_RECOVERY_LABELS = {
+    'Группы изменились или удалены. Устаревшие изменения не применены.': ('Groups changed or expired. Outdated changes were not applied.', 'Los grupos han cambiado o caducado. No se aplicaron cambios obsoletos.', 'Gruppen geändert oder abgelaufen. Veraltete Änderungen wurden nicht angewendet.', 'Groupes modifiés ou expirés. Les modifications obsolètes n’ont pas été appliquées.', 'Os grupos mudaram ou expiraram. As alterações desatualizadas não foram aplicadas.'),
+    'Проверить нерешённые': ('Review open issues', 'Revisar errores pendientes', 'Offene Fehler prüfen',
+                           'Vérifier les erreurs ouvertes', 'Verificar erros pendentes'),
+    'Все нерешённые': ('All open issues', 'Todos los pendientes', 'Alle offenen Fehler',
+                       'Toutes les erreurs ouvertes', 'Todos os pendentes'),
+    'Версия на сервере изменилась. Обе версии сохранены отдельно.': (
+        'The server version changed. Both versions are kept separately.',
+        'La versión del servidor cambió. Ambas versiones se conservan por separado.',
+        'Die Serverversion hat sich geändert. Beide Versionen bleiben getrennt erhalten.',
+        'La version sur le serveur a changé. Les deux versions sont conservées séparément.',
+        'A versão no servidor mudou. As duas versões são mantidas separadamente.'),
+    'Не удалось получить манифест обновления:': ('Could not fetch the update manifest:', 'No se pudo obtener el manifiesto de actualización:',
+        'Das Update-Manifest konnte nicht abgerufen werden:', 'Impossible de récupérer le manifeste de mise à jour :',
+        'Não foi possível obter o manifesto da atualização:'),
+    'Word и worta содержат разные версии. Обе сохранены отдельно.': (
+        'Word and worta have different versions. Both are kept separately.',
+        'Word y worta tienen versiones diferentes. Ambas se conservan por separado.',
+        'Word und worta enthalten unterschiedliche Versionen. Beide bleiben getrennt erhalten.',
+        'Les versions dans Word et worta diffèrent. Les deux sont conservées séparément.',
+        'Word e worta têm versões diferentes. Ambas são mantidas separadamente.'),
+    'Оставить worta': ('Keep worta', 'Conservar worta', 'worta behalten', 'Garder worta', 'Manter worta'),
+    'Принять Word': ('Accept Word', 'Aceptar Word', 'Word übernehmen', 'Accepter Word', 'Aceitar Word'),
+    'Сохранить обе': ('Keep both', 'Conservar ambas', 'Beide behalten', 'Conserver les deux', 'Manter ambas'),
+    'Использовать версию worta': ('Use the worta version', 'Usar la versión de worta', 'worta-Version verwenden',
+                                  'Utiliser la version de worta', 'Usar a versão do worta'),
+    'Проверенные страницы сохранены. Чтение истории пока не завершено.': (
+        'Verified pages are saved. Reading the history is still incomplete.',
+        'Las páginas verificadas se han guardado. La lectura del historial aún no ha terminado.',
+        'Geprüfte Seiten wurden gespeichert. Der Verlauf wurde noch nicht vollständig gelesen.',
+        'Les pages vérifiées sont enregistrées. La lecture de l’historique est encore incomplète.',
+        'As páginas verificadas foram salvas. A leitura do histórico ainda não terminou.'),
+    'Не удалось обработать всю историю проекта. Проверенная часть сохранена.': (
+        'Could not process the full project history. The verified part is saved.',
+        'No se pudo procesar todo el historial del proyecto. Se guardó la parte verificada.',
+        'Der Projektverlauf konnte nur teilweise verarbeitet werden. Der geprüfte Teil wurde gespeichert.',
+        'Impossible de traiter tout l’historique du projet. La partie vérifiée est enregistrée.',
+        'Não foi possível processar todo o histórico do projeto. A parte verificada foi salva.'),
+    'Обмен изменениями завершён. Не удалось обновить уведомления.': (
+        'Changes synced. Could not refresh notifications.',
+        'Cambios sincronizados. No se pudieron actualizar las notificaciones.',
+        'Änderungen synchronisiert. Die Benachrichtigungen konnten nicht aktualisiert werden.',
+        'Modifications synchronisées. Impossible d’actualiser les notifications.',
+        'Alterações sincronizadas. Não foi possível atualizar as notificações.'),
+    'Не удалось связаться с сервером.': ('Could not reach the server.', 'No se pudo contactar con el servidor.',
+        'Der Server war nicht erreichbar.', 'Impossible de joindre le serveur.', 'Não foi possível contatar o servidor.'),
+}
+for _index, _language in enumerate(("en", "es", "de", "fr", "pt_BR")):
+    TRANSLATION_OVERRIDES[_language].update(
+        {source: values[_index] for source, values in _RECOVERY_LABELS.items()}
+    )
+
+_RECOVERY_GUIDES = {
+    "application_diagnostics": (
+        '<html><body>\n<h2>Diagnosis and problem reporting</h2>\n<p>On the web, open Settings → Diagnostics before reloading the page. The log stays in this tab’s memory until you lock the key or sign out. Nothing is sent automatically.</p>\n<p>In the desktop app, go to Settings → Diagnostics. The log helps you find the cause of the error and is stored only on this computer, including after a restart. The texts of documents and notes, names, passwords, keys and login data are not recorded in it. There is no automatic sending.</p>\n<ol><li>worta retries operations after temporary failures and merges compatible changes automatically.</li><li>When a safe merge is not possible, versions stay separate. On the web, keep the tab open if you have unsaved edits.</li><li>The log shows errors and recovery results. You do not need to send it manually.</li></ol>\n<p>The last 512 events are stored, with a maximum of 512 KB of content. Up to 100 latest events are copied, no more than 60 KB, with a mark for reduction. Export saves all available log. Clearing only deletes the diagnostic log.</p>\n<p>In the status cards, the “Technical Information” section shows the code and number of the request. They help you associate the error with activity in the log.</p>\n</body></html>',
+        '<html><body>\n<h2>Diagnóstico y notificación de problemas.</h2>\n<p>En la web, abre Ajustes → Diagnóstico antes de recargar la página. El registro se guarda en la memoria de esta pestaña hasta que bloquees la clave o cierres sesión. No se envía automáticamente.</p>\n<p>En la aplicación de escritorio, vaya a Configuración → Diagnóstico. El registro le ayuda a encontrar la causa del error y se almacena únicamente en esta computadora, incluso después de reiniciar. En él no se registran los textos de documentos y notas, nombres, contraseñas, claves y datos de inicio de sesión. No hay envío automático.</p>\n<ol><li>worta reintenta las operaciones tras fallos temporales y combina automáticamente los cambios compatibles.</li><li>Si no es seguro combinarlas, las versiones se mantienen separadas. En la web, mantén la pestaña abierta si hay cambios sin guardar.</li><li>El registro muestra los errores y los resultados de la recuperación. No tienes que enviarlo manualmente.</li></ol>\n<p>Se almacenan los últimos 512 eventos, con un máximo de 512 KB de contenido. Se copian hasta 100 últimos eventos, no más de 60 KB, con una marca de reducción. Exportar guarda todos los registros disponibles. Al borrar solo se elimina el registro de diagnóstico.</p>\n<p>En las tarjetas de estado, en el apartado “Información Técnica” se muestra el código y número de la solicitud. Le ayudan a asociar el error con la actividad en el registro.</p>\n</body></html>',
+        '<html><body>\n<h2>Diagnose und Problemmeldung</h2>\n<p>Öffne im Web Einstellungen → Diagnose, bevor du die Seite neu lädst. Das Protokoll bleibt im Speicher dieses Tabs, bis du den Schlüssel sperrst oder dich abmeldest. Es wird nicht automatisch gesendet.</p>\n<p>Gehen Sie in der Desktop-App zu Einstellungen → Diagnose. Das Protokoll hilft Ihnen, die Fehlerursache zu finden und wird nur auf diesem Computer gespeichert, auch nach einem Neustart. Die Texte von Dokumenten und Notizen, Namen, Passwörter, Schlüssel und Anmeldedaten werden darin nicht erfasst. Es erfolgt kein automatischer Versand.</p>\n<ol><li>worta wiederholt Vorgänge nach vorübergehenden Fehlern und führt kompatible Änderungen automatisch zusammen.</li><li>Ist eine sichere Zusammenführung nicht möglich, bleiben die Versionen getrennt. Lassen Sie im Web den Tab mit ungespeicherten Änderungen geöffnet.</li><li>Das Protokoll zeigt Fehler und Wiederherstellungsergebnisse. Sie müssen es nicht manuell senden.</li></ol>\n<p>Es werden die letzten 512 Ereignisse mit maximal 512 KB Inhalt gespeichert. Es werden bis zu 100 aktuelle Ereignisse kopiert, nicht mehr als 60 KB, mit einer Markierung zur Reduzierung. Beim Exportieren werden alle verfügbaren Protokolle gespeichert. Durch das Löschen wird nur das Diagnoseprotokoll gelöscht.</p>\n<p>In den Statuskarten werden im Abschnitt „Technische Informationen“ der Code und die Nummer der Anfrage angezeigt. Sie helfen Ihnen dabei, den Fehler mit der Aktivität im Protokoll zu verknüpfen.</p>\n</body></html>',
+        "<html><body>\n<h2>Diagnostic et rapport de problèmes</h2>\n<p>Sur le Web, ouvrez Paramètres → Diagnostic avant de recharger la page. Le journal reste en mémoire dans cet onglet jusqu’au verrouillage de la clé ou à la déconnexion. Aucun envoi automatique.</p>\n<p>Dans l'application de bureau, accédez à Paramètres → Diagnostics. Le journal vous aide à trouver la cause de l'erreur et est stocké uniquement sur cet ordinateur, y compris après un redémarrage. Les textes des documents et notes, les noms, les mots de passe, les clés et les données de connexion n'y sont pas enregistrés. Il n'y a pas d'envoi automatique.</p>\n<ol><li>worta relance les opérations après une panne temporaire et fusionne automatiquement les modifications compatibles.</li><li>Si la fusion présente un risque, les versions restent séparées. Sur le Web, gardez ouvert tout onglet contenant des modifications non enregistrées.</li><li>Le journal indique les erreurs et les résultats de la récupération. Vous n’avez pas à l’envoyer manuellement.</li></ol>\n<p>Les 512 derniers événements sont stockés, avec un maximum de 512 Ko de contenu. Jusqu'à 100 derniers événements sont copiés, pas plus de 60 Ko, avec une marque de réduction. L'exportation enregistre tous les journaux disponibles. L'effacement supprime uniquement le journal de diagnostic.</p>\n<p>Dans les fiches de statut, la section «\xa0Informations techniques\xa0» indique le code et le numéro de la demande. Ils vous aident à associer l'erreur à l'activité dans le journal.</p>\n</body></html>",
+        '<html><body>\n<h2>Diagnóstico e relato de problemas</h2>\n<p>Na Web, abra Configurações → Diagnóstico antes de recarregar a página. O registro fica na memória desta aba até você bloquear a chave ou sair da conta. Nada é enviado automaticamente.</p>\n<p>No aplicativo de desktop, vá para Configurações → Diagnóstico. O log ajuda a encontrar a causa do erro e é armazenado somente neste computador, inclusive após uma reinicialização. Nele não ficam registrados os textos de documentos e notas, nomes, senhas, chaves e dados de login. Não há envio automático.</p>\n<ol><li>O worta repete operações após falhas temporárias e combina alterações compatíveis automaticamente.</li><li>Se não for seguro combiná-las, as versões ficam separadas. Na Web, mantenha a aba aberta se houver alterações não salvas.</li><li>O registro mostra os erros e os resultados da recuperação. Não é preciso enviá-lo manualmente.</li></ol>\n<p>São armazenados os últimos 512 eventos, com no máximo 512 KB de conteúdo. São copiados até 100 eventos mais recentes, com no máximo 60 KB, com uma marca para redução. A exportação salva todos os logs disponíveis. A limpeza exclui apenas o log de diagnóstico.</p>\n<p>Nos cartões de status, a seção “Informações Técnicas” mostra o código e o número da solicitação. Eles ajudam você a associar o erro à atividade no log.</p>\n</body></html>',
+    ),
+    "local_external_reattachment": (
+        '<html><body><h2>Local files on each device</h2><p>Word and Scrivener are attached separately on each device. Paths, selected sources and local checks are not synchronized.</p><p>Export a Word copy first or reattach an existing file. Selecting an existing file compares content without overwriting it. When versions differ, worta keeps both separately and compares them after changes. Sync resumes automatically when the contents match. Actions lets you import Word or write the worta version.</p><p>After syncing, edits to a local text in the worta editor are saved to the linked DOCX if the Word file has stayed unchanged. You can import changes made in Word.</p><p>A missing local file does not delete cloud text or progress. Choose another path explicitly. Word/Scrivener progress changes require confirmation of the comparison. Local links are unavailable on Web; worta text remains available.</p></body></html>',
+        '<html><body><h2>Archivos locales en cada dispositivo</h2><p>Word y Scrivener se vinculan por separado en cada dispositivo. Las rutas, fuentes seleccionadas y comprobaciones locales no se sincronizan.</p><p>Exporta una copia Word o vuelve a vincular un archivo existente. Seleccionarlo compara el contenido sin sobrescribirlo. Si las versiones difieren, worta conserva ambas por separado y las compara tras cada cambio. La sincronización se reanuda automáticamente cuando los contenidos coinciden. En Acciones puedes importar Word o escribir la versión de worta.</p><p>Después de sincronizar, los cambios en un texto local del editor de worta se guardan en el DOCX vinculado si el archivo Word sigue intacto. Puedes importar los cambios hechos en Word.</p><p>Un archivo local ausente no elimina el texto ni el progreso en la nube. Elige otra ruta explícitamente. Los cambios de progreso Word/Scrivener requieren confirmar la comparación. Los vínculos locales no están disponibles en Web; el texto worta sigue disponible.</p></body></html>',
+        '<html><body><h2>Lokale Dateien auf jedem Gerät</h2><p>Word und Scrivener werden auf jedem Gerät separat verknüpft. Pfade, ausgewählte Quellen und lokale Prüfungen werden nicht synchronisiert.</p><p>Exportieren Sie eine Word-Kopie oder verknüpfen Sie eine vorhandene Datei erneut. Die Auswahl vergleicht Inhalte ohne Überschreiben. Bei Unterschieden behält worta beide Versionen getrennt und vergleicht sie nach Änderungen. Stimmen die Inhalte überein, wird die Synchronisierung automatisch fortgesetzt. Unter Aktionen können Sie Word importieren oder die worta-Version schreiben.</p><p>Nach der Synchronisierung werden Änderungen an einem lokalen Text im worta-Editor in der verknüpften DOCX-Datei gespeichert, wenn die Word-Datei unverändert geblieben ist. Änderungen aus Word können importiert werden.</p><p>Eine fehlende lokale Datei löscht weder Cloud-Text noch Fortschritt. Wählen Sie ausdrücklich einen anderen Pfad. Word/Scrivener-Fortschrittsänderungen erfordern eine Bestätigung des Vergleichs. Lokale Verknüpfungen sind im Web nicht verfügbar; worta-Text bleibt verfügbar.</p></body></html>',
+        '<html><body><h2>Fichiers locaux sur chaque appareil</h2><p>Word et Scrivener sont connectés séparément sur chaque appareil. Les chemins, sources choisies et vérifications locales ne sont pas synchronisés.</p><p>Exportez une copie Word ou reconnectez un fichier existant. Sa sélection compare le contenu sans l’écraser. Si les versions diffèrent, worta les conserve séparément et les compare après chaque modification. La synchronisation reprend automatiquement quand les contenus correspondent. Le menu Actions permet d’importer Word ou d’écrire la version de worta.</p><p>Après la synchronisation, les modifications d’un texte local dans l’éditeur worta sont enregistrées dans le DOCX associé si le fichier Word est resté inchangé. Vous pouvez importer les modifications faites dans Word.</p><p>Un fichier local manquant ne supprime ni le texte ni la progression cloud. Choisissez explicitement un autre chemin. La progression Word/Scrivener nécessite de confirmer la comparaison. Les liens locaux sont indisponibles sur Web ; le texte worta reste accessible.</p></body></html>',
+        '<html><body><h2>Arquivos locais em cada dispositivo</h2><p>Word e Scrivener são vinculados separadamente em cada dispositivo. Caminhos, fontes selecionadas e verificações locais não são sincronizados.</p><p>Exporte uma cópia Word ou reconecte um arquivo existente. A seleção compara o conteúdo sem sobrescrevê-lo. Quando as versões diferem, o worta mantém as duas separadas e as compara após alterações. A sincronização é retomada automaticamente quando os conteúdos coincidem. Em Ações, você pode importar o Word ou gravar a versão do worta.</p><p>Após a sincronização, as alterações em um texto local no editor do worta são salvas no DOCX vinculado se o arquivo do Word permanecer igual. Você pode importar as alterações feitas no Word.</p><p>Um arquivo local ausente não exclui o texto ou progresso na nuvem. Escolha outro caminho explicitamente. O progresso Word/Scrivener requer confirmar a comparação. Os vínculos locais não estão disponíveis na Web; o texto worta permanece disponível.</p></body></html>',
+    ),
+}
+for _key, _articles in _RECOVERY_GUIDES.items():
+    _article = next(section["content"] for section in HELP_SECTIONS if section["key"] == _key)
+    for _lang, _translation in zip(("en", "es", "de", "fr", "pt_BR"), _articles):
+        TRANSLATION_OVERRIDES[_lang][_article] = _translation

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
-import { projectStreakView, streakView } from '@/platform/web/streakView'
+import { globalStreakView, projectStreakView } from '@/platform/web/streakView'
 import { phoneLayout, useLayoutQuery } from '@/composables/useLayoutQuery'
 import ProjectsHeader from "@/components/projects/ProjectsHeader.vue"
 import { cardPercentage, compareProjects } from '@/core/projects/catalog'
@@ -20,13 +20,14 @@ import { catalogView, type CatalogEdit } from '@/platform/web/webCatalog'
 import { sparklesOutline, searchOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
-import { projectDaySymbols } from '@/platform/web/writingDay'
+import { projectDaySymbols, writingDate } from '@/platform/web/writingDay'
 import { progressMicros } from '@/cloud/progressCodec'
 import { progressPercentage } from '@/core/projects/calculations'
-import type { UnitCode } from '@/types/api'
+import type { GlobalStreakSummary, UnitCode } from '@/types/api'
 import { RouterLink } from 'vue-router'
 import WebRegistrationLink from './WebRegistrationLink.vue'
-import CloudLegalDocuments from '@/components/agreement/CloudLegalDocuments.vue'
+import CloudLegalReviewDialog from '@/components/agreement/CloudLegalReviewDialog.vue'
+import { cloudLegalCopy } from '@/components/agreement/cloudLegalCopy'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { documentViewsKey, type DocumentViewState } from './documentViewState'
 import type { SearchRecovery } from '@/search/web'
@@ -46,7 +47,6 @@ import { BrowserCloudReadError, FolderRevisionConflict, type BrowserCloudProject
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
-import { diagnostics } from '@/diagnostics/service'
 import type { ProjectCreate, ProjectStatus, ProjectSort, SupportedLanguage } from '@/types/api'
 import StatePanel from '@/components/ui/StatePanel.vue'
 
@@ -55,14 +55,14 @@ import BrowserCloudProjectRead from './BrowserCloudProjectRead.vue'
 import { manuscriptNames, manuscriptNamesKey } from '@/components/game/room/library'
 const planOpen = ref(false)
 const BrowserEncryptedWorkspace = defineAsyncComponent(() => import('./BrowserEncryptedWorkspace.vue'))
-type Copy = { unlocked: string; badPassword: string; writerBusy: string; storageUnavailable: string; legalRequired: string; acceptCurrent: string; stale: string; onlineOnly: string; cloudProjects: string; refreshProjects: string; projectCount: string; noCloudProjects: string; projectIdsOnly: string; localWorkspace: string; connectionFailed: string; openCloudProject: string }
+type Copy = { unlocked: string; badPassword: string; writerBusy: string; storageUnavailable: string; legalRequired: string; stale: string; onlineOnly: string; cloudProjects: string; refreshProjects: string; projectCount: string; noCloudProjects: string; projectIdsOnly: string; localWorkspace: string; connectionFailed: string; openCloudProject: string }
 const copy: Record<SupportedLanguage, Copy> = {
-  ru: { unlocked: 'Ключ шифрования разблокирован.', badPassword: 'Не удалось разблокировать ключ. Проверьте пароль шифрования.', writerBusy: 'Другая вкладка использует защищённое хранилище. Закройте её и повторите попытку.', storageUnavailable: 'Защищённое хранилище браузера недоступно.', legalRequired: 'Требуется принять действующие условия', acceptCurrent: 'Принять действующие условия', stale: 'Редакция условий изменилась. Ознакомьтесь с новым текстом и подтвердите его заново.', onlineOnly: 'Web-версия требует подключения к серверу. Сервер хранит постоянные пользовательские данные; E2EE выполняется в браузере.', cloudProjects: 'Облачные проекты worta', refreshProjects: 'Обновить список', projectCount: 'Проектов на сервере: {count} из {limit}', noCloudProjects: 'На сервере пока нет облачных проектов.', projectIdsOnly: 'Сервер вернул только идентификаторы. После разблокировки можно открыть поддерживаемые заметки для чтения.', localWorkspace: 'Открыть локальные тестовые проекты (не синхронизированы)', connectionFailed: 'Не удалось получить список с сервера. Проверьте подключение и повторите попытку.', openCloudProject: 'Открыть облачный проект' },
-  en: { unlocked: 'Encryption key unlocked.', badPassword: 'Could not unlock the key. Check the encryption password.', writerBusy: 'Another tab is using secure storage. Close it and try again.', storageUnavailable: 'Secure browser storage is unavailable.', legalRequired: 'Current terms must be accepted', acceptCurrent: 'Accept current terms', stale: 'The terms changed. Review the new text and confirm it again.', onlineOnly: 'Web requires a server connection. The server stores persistent user data; E2EE runs in this browser.', cloudProjects: 'worta cloud projects', refreshProjects: 'Refresh list', projectCount: 'Server projects: {count} of {limit}', noCloudProjects: 'There are no cloud projects on the server yet.', projectIdsOnly: 'The server returns identifiers only. Unlock to read supported notes.', localWorkspace: 'Open local test projects (not synced)', connectionFailed: 'Could not load the server list. Check your connection and try again.', openCloudProject: 'Open cloud project' },
-  es: { unlocked: 'Clave de cifrado desbloqueada.', badPassword: 'No se pudo desbloquear la clave. Comprueba la contraseña de cifrado.', writerBusy: 'Otra pestaña está usando el almacenamiento seguro. Ciérrala e inténtalo de nuevo.', storageUnavailable: 'El almacenamiento seguro del navegador no está disponible.', legalRequired: 'Debes aceptar las condiciones vigentes', acceptCurrent: 'Aceptar las condiciones vigentes', stale: 'Las condiciones han cambiado. Revisa el texto nuevo y confírmalo otra vez.', onlineOnly: 'La Web requiere conexión al servidor. El servidor guarda los datos; E2EE se ejecuta en este navegador.', cloudProjects: 'Proyectos en la nube de worta', refreshProjects: 'Actualizar lista', projectCount: 'Proyectos en el servidor: {count} de {limit}', noCloudProjects: 'Aún no hay proyectos en la nube.', projectIdsOnly: 'El servidor solo devuelve identificadores. Desbloquea para leer las notas compatibles.', localWorkspace: 'Abrir proyectos locales de prueba (sin sincronizar)', connectionFailed: 'No se pudo cargar la lista del servidor. Comprueba la conexión e inténtalo de nuevo.', openCloudProject: 'Abrir proyecto en la nube' },
-  de: { unlocked: 'Verschlüsselungsschlüssel entsperrt.', badPassword: 'Der Schlüssel konnte nicht entsperrt werden. Prüfe das Verschlüsselungspasswort.', writerBusy: 'Ein anderer Tab verwendet den sicheren Speicher. Schließe ihn und versuche es erneut.', storageUnavailable: 'Sicherer Browserspeicher ist nicht verfügbar.', legalRequired: 'Die aktuellen Bedingungen müssen akzeptiert werden', acceptCurrent: 'Aktuelle Bedingungen akzeptieren', stale: 'Die Bedingungen wurden geändert. Lies den neuen Text und bestätige ihn erneut.', onlineOnly: 'Web benötigt eine Serververbindung. Der Server speichert Nutzerdaten; E2EE läuft im Browser.', cloudProjects: 'worta-Cloudprojekte', refreshProjects: 'Liste aktualisieren', projectCount: 'Serverprojekte: {count} von {limit}', noCloudProjects: 'Es gibt noch keine Cloudprojekte auf dem Server.', projectIdsOnly: 'Der Server liefert nur Kennungen. Entsperre den Schlüssel, um unterstützte Notizen zu lesen.', localWorkspace: 'Lokale Testprojekte öffnen (nicht synchronisiert)', connectionFailed: 'Die Serverliste konnte nicht geladen werden. Verbindung prüfen und erneut versuchen.', openCloudProject: 'Cloudprojekt öffnen' },
-  fr: { unlocked: 'Clé de chiffrement déverrouillée.', badPassword: 'Impossible de déverrouiller la clé. Vérifiez le mot de passe de chiffrement.', writerBusy: 'Un autre onglet utilise le stockage sécurisé. Fermez-le et réessayez.', storageUnavailable: 'Le stockage sécurisé du navigateur est indisponible.', legalRequired: 'Les conditions en vigueur doivent être acceptées', acceptCurrent: 'Accepter les conditions en vigueur', stale: 'Les conditions ont changé. Consultez le nouveau texte et confirmez-le à nouveau.', onlineOnly: 'Le Web nécessite une connexion au serveur. Le serveur conserve les données ; E2EE est exécuté dans ce navigateur.', cloudProjects: 'Projets cloud worta', refreshProjects: 'Actualiser la liste', projectCount: 'Projets serveur : {count} sur {limit}', noCloudProjects: 'Aucun projet cloud sur le serveur pour le moment.', projectIdsOnly: 'Le serveur ne renvoie que des identifiants. Déverrouillez pour lire les notes prises en charge.', localWorkspace: 'Ouvrir les projets de test locaux (non synchronisés)', connectionFailed: 'Impossible de charger la liste du serveur. Vérifiez la connexion et réessayez.', openCloudProject: 'Ouvrir le projet cloud' },
-  pt_BR: { unlocked: 'Chave de criptografia desbloqueada.', badPassword: 'Não foi possível desbloquear a chave. Verifique a senha de criptografia.', writerBusy: 'Outra aba está usando o armazenamento seguro. Feche-a e tente novamente.', storageUnavailable: 'O armazenamento seguro do navegador não está disponível.', legalRequired: 'É necessário aceitar os termos atuais', acceptCurrent: 'Aceitar os termos atuais', stale: 'Os termos mudaram. Leia o novo texto e confirme novamente.', onlineOnly: 'A Web exige conexão com o servidor. O servidor mantém os dados; E2EE é executado neste navegador.', cloudProjects: 'Projetos na nuvem worta', refreshProjects: 'Atualizar lista', projectCount: 'Projetos no servidor: {count} de {limit}', noCloudProjects: 'Ainda não há projetos na nuvem no servidor.', projectIdsOnly: 'O servidor retorna apenas identificadores. Desbloqueie para ler as notas compatíveis.', localWorkspace: 'Abrir projetos locais de teste (não sincronizados)', connectionFailed: 'Não foi possível carregar a lista do servidor. Verifique a conexão e tente novamente.', openCloudProject: 'Abrir projeto na nuvem' },
+  ru: { unlocked: 'Ключ шифрования разблокирован.', badPassword: 'Не удалось разблокировать ключ. Проверьте пароль шифрования.', writerBusy: 'Другая вкладка использует защищённое хранилище. Закройте её и повторите попытку.', storageUnavailable: 'Защищённое хранилище браузера недоступно.', legalRequired: 'Требуется принять действующие условия', stale: 'Редакция условий изменилась. Ознакомьтесь с новым текстом и подтвердите его заново.', onlineOnly: 'Web-версия требует подключения к серверу. Сервер хранит постоянные пользовательские данные; E2EE выполняется в браузере.', cloudProjects: 'Облачные проекты worta', refreshProjects: 'Обновить список', projectCount: 'Проектов на сервере: {count} из {limit}', noCloudProjects: 'На сервере пока нет облачных проектов.', projectIdsOnly: 'Сервер вернул только идентификаторы. После разблокировки можно открыть поддерживаемые заметки для чтения.', localWorkspace: 'Открыть локальные тестовые проекты (не синхронизированы)', connectionFailed: 'Не удалось получить список с сервера. Проверьте подключение и повторите попытку.', openCloudProject: 'Открыть облачный проект' },
+  en: { unlocked: 'Encryption key unlocked.', badPassword: 'Could not unlock the key. Check the encryption password.', writerBusy: 'Another tab is using secure storage. Close it and try again.', storageUnavailable: 'Secure browser storage is unavailable.', legalRequired: 'Current terms must be accepted', stale: 'The terms changed. Review the new text and confirm it again.', onlineOnly: 'Web requires a server connection. The server stores persistent user data; E2EE runs in this browser.', cloudProjects: 'worta cloud projects', refreshProjects: 'Refresh list', projectCount: 'Server projects: {count} of {limit}', noCloudProjects: 'There are no cloud projects on the server yet.', projectIdsOnly: 'The server returns identifiers only. Unlock to read supported notes.', localWorkspace: 'Open local test projects (not synced)', connectionFailed: 'Could not load the server list. Check your connection and try again.', openCloudProject: 'Open cloud project' },
+  es: { unlocked: 'Clave de cifrado desbloqueada.', badPassword: 'No se pudo desbloquear la clave. Comprueba la contraseña de cifrado.', writerBusy: 'Otra pestaña está usando el almacenamiento seguro. Ciérrala e inténtalo de nuevo.', storageUnavailable: 'El almacenamiento seguro del navegador no está disponible.', legalRequired: 'Debes aceptar las condiciones vigentes', stale: 'Las condiciones han cambiado. Revisa el texto nuevo y confírmalo otra vez.', onlineOnly: 'La Web requiere conexión al servidor. El servidor guarda los datos; E2EE se ejecuta en este navegador.', cloudProjects: 'Proyectos en la nube de worta', refreshProjects: 'Actualizar lista', projectCount: 'Proyectos en el servidor: {count} de {limit}', noCloudProjects: 'Aún no hay proyectos en la nube.', projectIdsOnly: 'El servidor solo devuelve identificadores. Desbloquea para leer las notas compatibles.', localWorkspace: 'Abrir proyectos locales de prueba (sin sincronizar)', connectionFailed: 'No se pudo cargar la lista del servidor. Comprueba la conexión e inténtalo de nuevo.', openCloudProject: 'Abrir proyecto en la nube' },
+  de: { unlocked: 'Verschlüsselungsschlüssel entsperrt.', badPassword: 'Der Schlüssel konnte nicht entsperrt werden. Prüfe das Verschlüsselungspasswort.', writerBusy: 'Ein anderer Tab verwendet den sicheren Speicher. Schließe ihn und versuche es erneut.', storageUnavailable: 'Sicherer Browserspeicher ist nicht verfügbar.', legalRequired: 'Die aktuellen Bedingungen müssen akzeptiert werden', stale: 'Die Bedingungen wurden geändert. Lies den neuen Text und bestätige ihn erneut.', onlineOnly: 'Web benötigt eine Serververbindung. Der Server speichert Nutzerdaten; E2EE läuft im Browser.', cloudProjects: 'worta-Cloudprojekte', refreshProjects: 'Liste aktualisieren', projectCount: 'Serverprojekte: {count} von {limit}', noCloudProjects: 'Es gibt noch keine Cloudprojekte auf dem Server.', projectIdsOnly: 'Der Server liefert nur Kennungen. Entsperre den Schlüssel, um unterstützte Notizen zu lesen.', localWorkspace: 'Lokale Testprojekte öffnen (nicht synchronisiert)', connectionFailed: 'Die Serverliste konnte nicht geladen werden. Verbindung prüfen und erneut versuchen.', openCloudProject: 'Cloudprojekt öffnen' },
+  fr: { unlocked: 'Clé de chiffrement déverrouillée.', badPassword: 'Impossible de déverrouiller la clé. Vérifiez le mot de passe de chiffrement.', writerBusy: 'Un autre onglet utilise le stockage sécurisé. Fermez-le et réessayez.', storageUnavailable: 'Le stockage sécurisé du navigateur est indisponible.', legalRequired: 'Les conditions en vigueur doivent être acceptées', stale: 'Les conditions ont changé. Consultez le nouveau texte et confirmez-le à nouveau.', onlineOnly: 'Le Web nécessite une connexion au serveur. Le serveur conserve les données ; E2EE est exécuté dans ce navigateur.', cloudProjects: 'Projets cloud worta', refreshProjects: 'Actualiser la liste', projectCount: 'Projets serveur : {count} sur {limit}', noCloudProjects: 'Aucun projet cloud sur le serveur pour le moment.', projectIdsOnly: 'Le serveur ne renvoie que des identifiants. Déverrouillez pour lire les notes prises en charge.', localWorkspace: 'Ouvrir les projets de test locaux (non synchronisés)', connectionFailed: 'Impossible de charger la liste du serveur. Vérifiez la connexion et réessayez.', openCloudProject: 'Ouvrir le projet cloud' },
+  pt_BR: { unlocked: 'Chave de criptografia desbloqueada.', badPassword: 'Não foi possível desbloquear a chave. Verifique a senha de criptografia.', writerBusy: 'Outra aba está usando o armazenamento seguro. Feche-a e tente novamente.', storageUnavailable: 'O armazenamento seguro do navegador não está disponível.', legalRequired: 'É necessário aceitar os termos atuais', stale: 'Os termos mudaram. Leia o novo texto e confirme novamente.', onlineOnly: 'A Web exige conexão com o servidor. O servidor mantém os dados; E2EE é executado neste navegador.', cloudProjects: 'Projetos na nuvem worta', refreshProjects: 'Atualizar lista', projectCount: 'Projetos no servidor: {count} de {limit}', noCloudProjects: 'Ainda não há projetos na nuvem no servidor.', projectIdsOnly: 'O servidor retorna apenas identificadores. Desbloqueie para ler as notas compatíveis.', localWorkspace: 'Abrir projetos locais de teste (não sincronizados)', connectionFailed: 'Não foi possível carregar a lista do servidor. Verifique a conexão e tente novamente.', openCloudProject: 'Abrir projeto na nuvem' },
 }
 
 const creationCopy = {
@@ -118,7 +118,8 @@ const provisioningPasswordInput = ref<HTMLInputElement | null>(null)
 const provisioningConfirmInput = ref<HTMLInputElement | null>(null)
 const workspaceOpen = ref(false)
 const workspace = ref<{ canLeave: () => boolean } | null>(null)
-const legalConfirmed = ref<Record<string, boolean>>({})
+const legalOpen = ref(false)
+const legalStale = ref(false)
 const cloudProjects = ref<CloudProjectsResponse | null>(null)
 const covers = ref<Record<string, { blob: string; url: string }>>({})
 const cloudProjectMetadata = ref<Record<string, CloudProjectMetadata | null>>({})
@@ -175,9 +176,8 @@ const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode
 const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const globalStreak = computed(() => {
   const game = (gameSource.value ? cloudProjectMetadata.value[gameSource.value] : emptyCatalog.value)?.game
-  const streak = game?.displayStreak ?? game?.state.global_streak
-  if (!streak) return null
-  return { enabled: streakEnabled.value && streak.enabled, ...streakView(streak, planningDay.value) }
+  return game ? globalStreakView(game, planningDay.value, streakEnabled.value,
+    gameEnabled.value && !!preferences?.snapshot.value) : null
 })
 // A missing encrypted stream must not turn a partial sum into an account total.
 const todaySymbols = computed(() => {
@@ -797,9 +797,10 @@ async function act(action: 'login' | 'unlock' | 'lock' | 'logout', operation: ()
   if (action === 'lock' || action === 'logout') { resetSyncSetup(); resetCloudCreate(); workspaceOpen.value = false; selectedCloudProject.value = null }
   busy.value = true
   error.value = null
+  legalStale.value = false
   try { await operation() }
   catch (cause) {
-    if (cause instanceof ApiError && cause.code === 'legal_document_version_changed') legalConfirmed.value = {}
+    legalStale.value = cause instanceof ApiError && cause.code === 'legal_document_version_changed'
     error.value = safeError(cause, action === 'unlock' ? 'unlock' : 'login')
   }
   finally {
@@ -814,7 +815,6 @@ async function signIn(): Promise<void> {
   const password = input.value
   input.value = ''
   clearCloudCatalog()
-  legalConfirmed.value = {}
   if (busy.value) return
   busy.value = true
   error.value = null
@@ -827,7 +827,6 @@ async function signIn(): Promise<void> {
       needsProvisioning.value = true
       return
     }
-    if (cause instanceof ApiError && cause.code === 'legal_document_version_changed') legalConfirmed.value = {}
     const message = loginErrorMessage(cause)
     error.value = message ? t(message) : safeError(cause, 'login')
   } finally {
@@ -835,9 +834,9 @@ async function signIn(): Promise<void> {
     busy.value = false
   }
 }
-function acceptLegal(): Promise<void> {
+function acceptLegal(confirmed: Record<string, boolean>): Promise<void> {
   const required = session.legalDocuments.filter(document => document.mandatory)
-  if (!required.length || !required.every(document => legalConfirmed.value[document.document_id])) return Promise.resolve()
+  if (!required.length || !required.every(document => confirmed[document.document_id] === true)) return Promise.resolve()
   return act('login', async () => {
     try {
       await session.acceptLegalDocuments(locale.language, required.map(confirmationFor))
@@ -931,6 +930,8 @@ watch(() => props.workspacePage, workspacePage => {
 }, { immediate: true })
 
 watch(status, next => {
+  legalOpen.value = next === 'legal_required'
+  legalStale.value = false
   if (next === 'unlocked') recoveryKey.value = null
   emit('statusChange', next)
   if (next === 'unlocked') void checkSyncMode()
@@ -992,7 +993,7 @@ function finishCatalogSync(verified: boolean) {
     notice.kind = verified ? 'success' : 'warning'
     notice.message = t(verified ? 'Обмен изменениями завершён' : 'Часть изменений ещё не синхронизирована.')
     notice.syncPhase = 'finished'
-    diagnostics.record('sync', 'sync_phase', verified ? 'succeeded' : 'failed', undefined,
+    session.diagnostics?.record('sync', 'sync_phase', verified ? 'succeeded' : 'failed', undefined,
       { count: cloudProjects.value?.cloud_project_count ?? 0 }, verified ? 'info' : 'warning')
   }
   manualRefresh.value = null
@@ -1067,6 +1068,28 @@ async function refreshSection() {
   else if (gameReader.value) await gameReader.value.refreshSection()
   else await requestCatalog(true)
 }
+async function loadStreak(signal: AbortSignal): Promise<GlobalStreakSummary | null> {
+  signal.throwIfAborted()
+  const opened = new Date()
+  const catalog = cloudCatalogController
+  const projects = cloudProjects.value
+  const id = gameSource.value
+  if (!props.workspacePage || session.status !== 'unlocked' || !catalog || !projects
+    || (!id && projects.cloud_project_count !== 0)) throw new Error('unavailable')
+  const active = AbortSignal.any([signal, catalog.signal])
+  // Read the account without replacing an open project, running calendar
+  // actions or using the catalog's cached transport.
+  const [read, { values }] = await Promise.all([
+    id ? session.readCloudProject(id, active, 'recovery') : session.readEmptyCatalog(active),
+    session.preferences(active),
+  ])
+  active.throwIfAborted()
+  if (session.status !== 'unlocked' || projects !== cloudProjects.value) throw new Error('unavailable')
+  if (!read.game) return null
+  return globalStreakView(read.game, writingDate(opened, values.start_day_time),
+    values.global_streak !== false, values.game_mode !== false, opened)
+}
+
 async function loadSearch(signal: AbortSignal, retry = false) {
   // Retrying a failed catalog must keep the active editor mounted. The shell
   // waits for the refreshed reads before rebuilding the search index.
@@ -1089,7 +1112,7 @@ async function loadSearch(signal: AbortSignal, retry = false) {
   return result
 }
 
-defineExpose({ refreshDisabled, refreshSection, loadSearch, notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
+defineExpose({ refreshDisabled, refreshSection, loadSearch, loadStreak, notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>
@@ -1127,11 +1150,12 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, notificationHost, se
       <RouterLink v-if="props.session" :to="{ name: 'web-password-reset' }">{{ t('Восстановление пароля') }}</RouterLink>
     </form>
     <div v-else-if="status === 'legal_required'" class="browser-cloud-account__legal">
-      <CloudLegalDocuments v-model="legalConfirmed" :documents="session.legalDocuments" :disabled="busy" />
-      <button class="nf-button" type="button" :disabled="busy || session.legalDocuments.filter(document => document.mandatory).some(document => !legalConfirmed[document.document_id])" @click="acceptLegal">
-        {{ words.acceptCurrent }}
+      <button class="nf-button" type="button" aria-haspopup="dialog" data-open-legal-review :disabled="busy" @click="legalOpen = true">
+        {{ cloudLegalCopy[locale.language].open }}
       </button>
       <button class="nf-button nf-button--secondary" type="button" :disabled="busy" @click="logout">{{ t('Выйти из аккаунта') }}</button>
+      <CloudLegalReviewDialog v-if="legalOpen" :documents="session.legalDocuments" :busy="busy" :error="error"
+        :stale="legalStale" @accept="acceptLegal" @close="legalOpen = false" />
     </div>
     <div v-else class="browser-cloud-account__inputs">
       <p v-if="!props.session" class="browser-cloud-account__online-policy">{{ words.onlineOnly }}</p>
@@ -1186,7 +1210,7 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, notificationHost, se
         data-testid="project-catalog-loading" :title="t('Загружаем проекты')" loading />
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :class="{ 'phone-catalog': phoneCatalog }" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
-        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :phone="phoneCatalog" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" />
+        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :phone="phoneCatalog" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" :load-streak="loadStreak" />
         <ProjectToolbar :phone="phoneCatalog" :compact="compact" @toggle-layout="toggleLayout" v-if="!section || section === 'project'" v-model:search="search" :status="statusFilter" :sort="sort"
           @update:status="changeFilter($event,sort)" @update:sort="changeFilter(statusFilter,$event)" />
         <div v-else class="project-toolbar">

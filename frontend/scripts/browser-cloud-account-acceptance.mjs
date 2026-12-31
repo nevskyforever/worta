@@ -32,7 +32,7 @@ async function launch() {
     }
     if (path === '/api/v1/legal/documents/status' && request.method() === 'GET') {
       if (!requireLegalForCard || name === 'two') return send({ documents: [], missing_required_document_ids: [] })
-      const legal = { document_id: 'wotra.beta_terms', document_type: 'beta_terms', revision: 'test-warning-1', content_checksum: 'a'.repeat(64), language: 'ru', title: 'Закрытое тестирование WORTA', content: 'Возможны ошибки и потеря данных.', mandatory: true, requires_explicit_acceptance: true, accepted: false }
+      const legal = { document_id: 'wotra.beta_terms', document_type: 'beta_terms', revision: 'test-warning-1', content_checksum: 'a'.repeat(64), language: 'ru', title: 'Закрытое тестирование worta', content: 'Возможны ошибки и потеря данных.', mandatory: true, requires_explicit_acceptance: true, accepted: false }
       return send({ documents: [legal], missing_required_document_ids: ['wotra.beta_terms'] })
     }
     if (path === '/api/v1/legal/documents/accept' && request.method() === 'POST') return send({ documents: [], missing_required_document_ids: [] })
@@ -180,9 +180,14 @@ try {
   await card.locator('input[autocomplete="current-password"]').fill('account-password')
   await card.getByRole('button', { name: 'Войти в облачный аккаунт' }).click()
   await card.getByText('Требуется принять действующие условия').waitFor()
-  await card.getByText('Закрытое тестирование WORTA').waitFor()
-  await card.locator('input[type="checkbox"]').check()
-  await card.getByRole('button', { name: 'Принять действующие условия' }).click()
+  const review = page.getByRole('dialog', { name: 'Обновлённые документы' })
+  await review.getByRole('tab', { name: 'Закрытое тестирование worta' }).waitFor()
+  await review.getByText('Возможны ошибки и потеря данных.').waitFor()
+  const confirm = review.getByRole('button', { name: 'Подтвердить выбор' })
+  assert.equal(await confirm.isDisabled(), true)
+  await review.getByRole('checkbox', { name: 'Я принимаю условия тестирования' }).check()
+  await confirm.click()
+  await review.waitFor({ state: 'hidden' })
   await card.getByRole('button', { name: 'Облачные проекты WORTA' }).waitFor()
   await card.getByRole('button', { name: 'Облачные проекты WORTA' }).click()
   await card.getByText('server-one-project').waitFor()

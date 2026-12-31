@@ -24,6 +24,9 @@ export async function readPreferences(op: PreferenceContext): Promise<Preference
 export async function writePreferences(op: PreferenceContext, prior:PreferenceSnapshot,
   patch:PreferenceSnapshot['values'], independentRetries = 0): Promise<PreferenceSnapshot> {
   const next = {revision:prior.revision+1, values:{...prior.values,...patch}}
+  // "Все" clears the filter. Keep the envelope readable by clients that
+  // only recognise the four real inventory category keys.
+  if (patch.inventory_filter === 'Все') delete next.values.inventory_filter
   const envelope = await op.lease.use(amk => sealPreferences(amk,op.scope.canonicalUserId,next))
   try {
     let uncertain: ApiError | undefined

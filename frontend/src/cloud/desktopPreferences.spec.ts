@@ -5,7 +5,7 @@ import { generateAccountMasterKey } from '@/crypto'
 import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import { openPreferences, sealPreferences } from '@/platform/web/webPreferences'
 import { mergePreferences, sharedValues, syncDesktopPreferences, PreferenceConflict } from './desktopPreferences'
-import type { PreferenceContext } from './sharedPreferences'
+import { writePreferences, type PreferenceContext } from './sharedPreferences'
 import { ApiError } from '@/api/client'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
@@ -85,6 +85,21 @@ async function setupPreferences() {
   })
   return {op,key,get,put,commit,local,read:()=>openPreferences(key,scope.canonicalUserId,stored.revision,stored.object)}
 }
+
+it.each(['desktop','web'])('clears the category from %s without extending the shared schema or restoring the old filter', async source=>{
+  const {op,local,put,read}=await setupPreferences()
+  local.inventory_filter='Предметы'
+  await syncDesktopPreferences(op)
+  const previous = await read()
+  expect(previous.values.inventory_filter).toBe('Предметы')
+  if (source==='desktop') local.inventory_filter='Все'
+  else await writePreferences(op,previous,{inventory_filter:'Все'})
+  expect(await syncDesktopPreferences(op)).toBe(true)
+  expect(local.inventory_filter).toBe('Все')
+  expect(await read()).toEqual({revision:3,values:{language:'de',game_mode:true}})
+  expect(await syncDesktopPreferences(op)).toBe(false)
+  expect(put).toHaveBeenCalledTimes(2)
+})
 
 it('rebases after a server CAS race and archives the displaced version only in SQLite', async()=>{
   const {op,key,get,put,commit,local,read}=await setupPreferences()

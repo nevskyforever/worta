@@ -1469,10 +1469,8 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
     scope(&tx, s)?;
     let a = &s.account_id;
     let mut repaired = false;
-    let owners = rows(
-        &tx,
-        &format!(
-            "SELECT c.entity_type,c.entity_id FROM ({CATALOG_CONFLICTS}) c
+    let mut q = tx.prepare(&format!(
+        "SELECT c.entity_type,c.entity_id FROM ({CATALOG_CONFLICTS}) c
          WHERE NOT EXISTS(SELECT 1 FROM cloud_catalog_events e WHERE e.account_id=?1
            AND e.entity_type=c.entity_type AND e.entity_id=c.entity_id
            AND e.state IN ('unsealed','sealed','accepted','orphan','blocked'))
@@ -1480,12 +1478,25 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
            AND i.entity_type=c.entity_type AND i.entity_id=c.entity_id
            AND NOT EXISTS(SELECT 1 FROM cloud_catalog_apply_ledger l
              WHERE l.account_id=?1 AND l.event_id=i.event_id))
+         AND (c.entity_type,c.entity_id) > (?2,?3)
          ORDER BY c.entity_type,c.entity_id LIMIT 128"
-        ),
-        a,
-    )?;
+    ))?;
+    let mut owners = Vec::new().into_iter();
+    let mut cursor = (String::new(), String::new());
     let mut queued = 0;
-    'owner: for (t, id) in owners {
+    'owner: while queued < 8 {
+        // Retain ambiguous local edits without starving subsequent owners.
+        if owners.len() == 0 {
+            let page = q
+                .query_map(params![a, cursor.0, cursor.1], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let Some(last) = page.last() else { break };
+            cursor = last.clone();
+            owners = page.into_iter();
+        }
+        let Some((t, id)) = owners.next() else { break };
         let current = tips(&tx, a, &t, &id)?;
         if current.is_empty() || current.len() > 64 {
             continue;
@@ -1497,8 +1508,7 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
                 continue 'owner;
             };
             latest = latest.max(Some((e.header.updated_at.clone(), seq, tip.clone())));
-            if current.len() == 2
-                && matches!(t.as_str(), "project_order" | "folder_order")
+            if matches!(t.as_str(), "project_order" | "folder_order")
                 && e.header.operation == "update"
             {
                 permutations.push(e);
@@ -1565,18 +1575,22 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
             continue;
         }
         let mut proposal = None;
-        if let [left, right] = permutations.as_slice() {
-            if left.header.parent_event_ids == right.header.parent_event_ids {
+        if permutations.len() == current.len() && permutations.len() >= 2 {
+            let left = &permutations[0];
+            if permutations
+                .iter()
+                .all(|v| v.header.parent_event_ids == left.header.parent_event_ids)
+            {
                 let parent = &left.header.parent_event_ids[0];
                 let Some((base, _)) = proven_catalog(&tx, s, &t, &id, parent)? else {
                     continue;
                 };
-                proposal = metadata::merge_order(
-                    &base.payload["ids"],
-                    &left.payload["ids"],
-                    &right.payload["ids"],
-                )
-                .map(|ids| json!({"ids":ids}));
+                proposal = permutations
+                    .iter()
+                    .try_fold(base.payload["ids"].clone(), |order, v| {
+                        metadata::merge_order(&base.payload["ids"], &order, &v.payload["ids"])
+                    })
+                    .map(|ids| json!({"ids":ids}));
             }
         }
         let d = Decision {
@@ -1600,10 +1614,8 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
             )) => continue,
             Err(err) => return Err(err),
         }
-        if queued >= 8 {
-            break;
-        }
     }
+    drop(q);
     if repaired {
         refresh(&tx, a)?;
     }
@@ -2255,6 +2267,38 @@ pub(crate) mod tests {
         assert_eq!(arrival(&mut db, &resolved, 12), "applied");
         assert_eq!(arrival(&mut db, &order, 11), "applied");
         assert!(ack_proven(&db, "a", 11).unwrap());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn account_catalog_automatic_catalog_keeps_searching_past_unproven_candidates() {
+        let (mut db, path) = setup();
+        seed(&mut db);
+        migrate(&mut db);
+        let first = next_event(&db, "folder", "F1", json!({"name":"First"}));
+        let later = next_event(&db, "folder", "F1", json!({"name":"Later"}));
+        assert_eq!(arrival(&mut db, &first, 9), "applied");
+        assert_eq!(arrival(&mut db, &later, 10), "conflict_preserved");
+        db.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<128)
+             INSERT INTO cloud_catalog_local_conflicts
+             SELECT 'a','folder',printf('A%d',i),'{}' FROM n;",
+        )
+        .unwrap();
+        assert_eq!(reconcile_latest(&mut db, &scope()).unwrap()["queued"], 1);
+        assert_eq!(reconcile_latest(&mut db, &scope()).unwrap()["queued"], 0);
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM cloud_catalog_local_conflicts WHERE entity_id LIKE 'A%'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            128
+        );
+        let row = pending(&db, &scope(), false).unwrap().pop().unwrap();
+        assert_eq!(row["event"]["payload"], later.payload);
         drop(db);
         std::fs::remove_file(path).unwrap();
     }

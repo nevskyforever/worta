@@ -16,11 +16,11 @@ const pending = ref<Resource | null>(null)
 const shortcuts = [
   ['texts', 'Текст', documentTextOutline],
   ['notes', 'Заметки', journalOutline],
-  ['maps', 'Карта', gitBranchOutline],
+  ['maps', 'Карты', gitBranchOutline],
 ] as const
 
 function choose(resource: Resource | null) {
-  if (resource && !props.stages.length) return emit('open', resource)
+  if (resource && (resource !== 'texts' || !props.stages.length)) return emit('open', resource)
   pending.value = resource
   void nextTick(() => sheet.value?.showModal())
 }
@@ -38,7 +38,7 @@ function closeAfterAction(event: MouseEvent) {
   <nav class="phone-actions" :aria-label="t('Действия проекта')">
     <button v-for="[key, label, icon] in shortcuts" :key="key" type="button" :data-panel="key"
       :disabled="key === 'texts' && textDisabled" @click="choose(key)">
-      <IonIcon :icon="icon" />{{ t(label) }}
+      <IonIcon :icon="icon" aria-hidden="true" />{{ t(label) }}
     </button>
     <button type="button" aria-haspopup="dialog" @click="choose(null)">
       <IonIcon :icon="ellipsisHorizontal" />{{ t('Ещё') }}

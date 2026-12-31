@@ -27,7 +27,7 @@ vi.mock('@/api/documents', () => ({
 }))
 
 vi.mock('@/services/dataChanges', () => ({ announceDataChange: vi.fn() }))
-vi.mock('@/diagnostics/service', () => ({ diagnostics: { record: vi.fn() } }))
+vi.mock('@/diagnostics/service', () => ({ diagnostics: { record: vi.fn().mockReturnValue('attempt'), failure: vi.fn().mockReturnValue('incident') } }))
 vi.mock('@/platform/runtime', () => ({ currentPlatform: vi.fn(() => 'web') }))
 vi.mock('@/services/documentDocx', () => ({
   blobToBase64: vi.fn(),
@@ -106,6 +106,7 @@ describe('useDocumentSync', () => {
     expect(documentsApi.recordProgress).toHaveBeenNthCalledWith(1, stageScope, editedDocument, saved.expected_heads)
     expect(documentsApi.recordProgress).toHaveBeenNthCalledWith(2, stageScope, editedDocument, fresh.expected_heads)
     expect(sync.hasUnsavedChanges()).toBe(false)
+    expect(diagnostics.record).toHaveBeenCalledWith('documents', 'progress_writer', 'recovered', 'attempt')
     wrapper.unmount()
   })
 
@@ -125,7 +126,7 @@ describe('useDocumentSync', () => {
     expect(documentsApi.recordProgress).toHaveBeenCalledOnce()
     expect(sync.documentState.value?.expected_heads).toEqual(base.expected_heads)
     expect(sync.hasUnsavedChanges()).toBe(true)
-    expect(diagnostics.record).toHaveBeenCalledWith('documents', 'progress_writer', 'failed', undefined, expect.any(Object), 'error')
+    expect(diagnostics.failure).toHaveBeenCalledWith('documents', 'progress_writer', 'document_conflict', undefined, {}, 'desktop_editor')
     vi.mocked(documentsApi.save).mockResolvedValueOnce(base)
     wrapper.unmount()
     await flushPromises()
@@ -146,6 +147,58 @@ describe('useDocumentSync', () => {
     expect(sync.bindingWarning.value).toBe(false)
     expect(documentsApi.pollBinding).toHaveBeenCalledTimes(2)
     expect(documentsApi.recordProgress).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('tracks a durable Word conflict once until verified convergence', async () => {
+    const linked = { ...connectedDocument(['a']), docx_path: '/word.docx', sync_state: 'external_proposal' }
+    vi.mocked(diagnostics.failure).mockClear()
+    const wrapper = await openStage(linked)
+    vi.mocked(documentsApi.pollBinding).mockResolvedValueOnce(linked)
+      .mockResolvedValueOnce({ ...linked, sync_state: 'synced' })
+    await wrapper.vm.sync.checkExternal()
+    expect(diagnostics.failure).toHaveBeenCalledExactlyOnceWith('documents', 'documents_sync', 'external_proposal',
+      undefined, { conflicts: 1 }, 'desktop_word')
+    await wrapper.vm.sync.checkExternal()
+    expect(diagnostics.record).toHaveBeenCalledWith('documents', 'documents_sync', 'recovered', 'incident')
+    vi.mocked(documentsApi.save).mockResolvedValueOnce(linked)
+    wrapper.unmount()
+    await flushPromises()
+  })
+
+  it('preserves both versions after a refused Word import and during a later editor save', async () => {
+    const linked = { ...documentResponse(editedDocument), docx_path: '/word.docx' }
+    const wrapper = await openStage(linked)
+    const { sync } = wrapper.vm
+    vi.mocked(documentsApi.external).mockResolvedValueOnce({ state: 'external_changed', hash: 'changed', content_base64: 'AQI=' })
+    vi.mocked(documentsApi.parseWord).mockResolvedValueOnce({ content: emptyDocument, hash: 'changed', symbols: 0 })
+    await sync.checkExternal()
+    vi.mocked(documentsApi.acceptWord).mockRejectedValueOnce('external_hash_stale')
+    await expect(sync.acknowledgeExternal(emptyDocument, 'changed')).rejects.toBe('external_hash_stale')
+    expect(sync.content.value).toEqual(editedDocument)
+    vi.mocked(documentsApi.save).mockResolvedValueOnce(linked)
+    await sync.save()
+    expect(documentsApi.save).toHaveBeenCalledOnce()
+    expect(documentsApi.writeDocxContent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('retains a newer draft when the previous Word import returns late', async () => {
+    const linked = { ...connectedDocument(['a']), docx_path: '/word.docx', sync_state: 'external_proposal' }
+    const wrapper = await openStage(linked)
+    const { sync } = wrapper.vm
+    let finish!: (value: ProjectDocument) => void
+    vi.mocked(documentsApi.resolveExternal).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const loading = sync.resolveExternal('import')
+    await flushPromises()
+    sync.scheduleSave(emptyDocument)
+    finish({ ...linked, sync_state: 'synced' })
+    await loading
+    expect(sync.content.value).toEqual(emptyDocument)
+    expect(sync.hasUnsavedChanges()).toBe(true)
+    vi.mocked(documentsApi.save).mockResolvedValueOnce(connectedDocument(['b'], emptyDocument))
+    await sync.save()
+    expect(documentsApi.save).toHaveBeenCalledWith(stageScope, emptyDocument, linked.expected_heads)
     wrapper.unmount()
   })
 

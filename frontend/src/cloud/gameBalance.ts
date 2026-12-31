@@ -13,3 +13,9 @@ export function changeGameAmount(account: AccountGameBase, field: 'coins' | 'exp
   if (value < 0n && (field !== 'coins' || delta < 0n)) throw new Error('game_invalid_rule')
   account[field] = formatGameMicros(value)
 }
+
+export function decimal(value: number): string {
+  if (!Number.isFinite(value) || value < 0 || value > 1e12) throw new Error('game_invalid_rule')
+  return value.toFixed(6)
+}
+export const tenth = (value: number) => Math.max(0, Math.ceil((value - 1e-9) * 10) / 10)

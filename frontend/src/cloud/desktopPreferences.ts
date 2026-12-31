@@ -82,6 +82,10 @@ export async function syncDesktopPreferences(op: PreferenceContext, choice?: Pre
     const prior = resume ?? (sameAccount ? previous : undefined)
     const changes = switched ? {} : Object.fromEntries(Object.entries(local)
       .filter(([key, value]) => value !== prior?.local[key]))
+    // Only an explicit change from a previously synced category is a reset.
+    // Other unrecognised or absent SQLite settings must stay local.
+    if (raw.inventory_filter === 'Все' && prior?.local.inventory_filter !== undefined)
+      changes.inventory_filter = 'Все'
     const patch = mergePreferences(prior?.snapshot, changes, remote, choice)
     let snapshot = remote
     if (Object.keys(patch).length) {
@@ -110,10 +114,15 @@ export async function syncDesktopPreferences(op: PreferenceContext, choice?: Pre
       if (!recovery.some(saved => canonical(saved) === canonical(backup))) recovery.push(backup)
     }
     const next: PreferenceMarker = { owner, snapshot, local: { ...local, ...snapshot.values } }
+    const values = { ...snapshot.values }
+    if (sameAccount && previous.snapshot.values.inventory_filter !== undefined && snapshot.values.inventory_filter === undefined) {
+      values.inventory_filter = 'Все'
+      delete next.local.inventory_filter
+    }
     if (recovery.length) next.recovery = recovery
     const expected = Object.fromEntries([...preferenceKeys, marker].map(key => [key, raw[key] ?? null]))
     try {
-      await invoke('set_settings', { values: { ...snapshot.values, [marker]: next }, expected })
+      await invoke('set_settings', { values: { ...values, [marker]: next }, expected })
     } catch (error) {
       op.check()
       if (error !== 'settings_changed') throw error

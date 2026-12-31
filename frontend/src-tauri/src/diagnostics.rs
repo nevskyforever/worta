@@ -17,6 +17,9 @@ const SUBSYSTEMS: &[&str] = &[
     "migrations",
     "game",
     "developer",
+    "notes",
+    "maps",
+    "settings",
 ];
 const OPERATIONS: &[&str] = &[
     "sync_phase",
@@ -56,6 +59,7 @@ const OPERATIONS: &[&str] = &[
     "copy",
     "export",
     "clear",
+    "remove",
 ];
 const EVENT_CODES: &[&str] = &[
     "phase_end",
@@ -74,6 +78,8 @@ const EVENT_CODES: &[&str] = &[
     "upload_result",
     "apply_result",
     "ack_result",
+    "retrying",
+    "recovered",
 ];
 const SAFE_CODES: &[&str] = &[
     "v3_scan_outbox",
@@ -329,6 +335,22 @@ const SAFE_CODES: &[&str] = &[
     "initializing",
     "legacy",
     "paused",
+    "RangeError",
+    "ReferenceError",
+    "SyntaxError",
+    "http_5xx",
+    "request_timeout",
+    "network_error",
+    "storage_failed",
+    "quota_exceeded",
+    "unsupported_history",
+    "sync_unresolved_conflict",
+    "sync_unresolved_error",
+    "external_proposal",
+    "external_source_missing",
+    "metadata_conflict",
+    "structural_conflict",
+    "sync_failed",
 ];
 fn allowed(value: &Value, values: &[&str]) -> bool {
     value.as_str().is_some_and(|s| values.contains(&s))

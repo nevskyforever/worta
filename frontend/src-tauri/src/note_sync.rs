@@ -16092,7 +16092,10 @@ fn apply_received_note_with_content(
                     if let Some(local)=existing.filter(|_|!authenticated){
                         transaction.execute("INSERT INTO cloud_content_note_local_candidates VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,event_id) DO NOTHING",rusqlite::params![command.account_id,command.event_id,incoming.project_id,incoming.entity_id,local])?;
                         let expected:Option<String>=transaction.query_row("SELECT expected_local FROM cloud_content_note_import_decisions WHERE account_id=?1 AND event_id=?2 ORDER BY rowid DESC LIMIT 1",rusqlite::params![command.account_id,command.event_id],|r|r.get(0)).optional()?;
-                        if expected.as_deref()!=Some(local.as_str()) {
+                        if expected.as_deref()!=Some(local.as_str()) ||
+                            crate::content_note_writer::import_has_immutable_edit(
+                                transaction, &command.account_id, &incoming.project_id, &incoming.entity_id,
+                            )? {
                             return classify_remote_apply(transaction,command,ApplyVerifiedReceivedNoteResult::Conflict,"conflict","content_note_local_candidate").map_err(Into::into);
                         }
                         true
@@ -16167,6 +16170,15 @@ fn apply_received_note_with_content(
                     return classify_remote_apply(transaction, command,
                         ApplyVerifiedReceivedNoteResult::Conflict, "conflict", "conflicting_head")
                         .map_err(Into::into);
+                }
+                // A restart, fresh edit or dependency failure between choosing and applying
+                // must leave the local draft intact. Supersede it only with the verified write.
+                if import_choice {
+                    transaction.execute(
+                        "UPDATE cloud_sync_outbox SET lifecycle='superseded' WHERE account_id=?1
+                         AND project_id=?2 AND entity_type='note' AND entity_id=?3 AND lifecycle='unsealed'",
+                        rusqlite::params![command.account_id, incoming.project_id, incoming.entity_id],
+                    )?;
                 }
                 let (mutation, authorization) = match (&incoming.payload_json, existing) {
                     (Some(_), Some(_)) if same_initial_note => (RemoteNoteMutation::None, None),

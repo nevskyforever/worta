@@ -124,7 +124,10 @@ describe('GamePage', () => {
     expect(gameApi.state).toHaveBeenCalledTimes(1)
     expect(settingsApi.get).toHaveBeenCalledTimes(1)
     expect(useNotificationsStore(pinia).gameHistory.unread_count).toBe(1)
-    expect(wrapper.text()).toContain('Игровой режим')
+    const header = wrapper.get('.game-workspace > .page-header')
+    expect(header.get('h1').text()).toBe('Игровой режим')
+    expect(header.text()).toBe('Игровой режим')
+    expect(wrapper.get('.game-tabs [role="tab"][aria-selected="true"]').text()).toBe('Обзор')
     expect(wrapper.text()).toContain('Дом у моря')
 
     const freezeButton = wrapper

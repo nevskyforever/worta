@@ -230,30 +230,33 @@ watch(clock, () => {
       </div>
     </section>
 
-    <ul v-if="pendingBonuses.length" class="tag-list" :aria-label="t('Ожидающие усиления')">
-      <li v-for="row in pendingBonuses" :key="row.key">
-        <button type="button" class="game-tile effect-card" aria-haspopup="dialog" @click="selectedBonusKey = row.key">
-          <GameArt :icon="row.icon" class="effect-art" />
-          <span class="game-tile-copy">
-            <strong class="game-tile-name">{{ row.title }}</strong>
-            <span class="game-tile-meta">{{ row.text }}</span>
-            <span class="effect-status">{{ t('Ожидает применения') }}</span>
-          </span>
-        </button>
-      </li>
-    </ul>
+    <section v-if="pendingBonuses.length" class="buff-panel buff-panel--pending" :aria-label="t('Ожидающие усиления')">
+      <h3>{{ t('Ожидающие усиления') }} <span>{{ locale.formatNumber(pendingBonuses.length) }}</span></h3>
+      <ul class="tag-list">
+        <li v-for="row in pendingBonuses" :key="row.key">
+          <button type="button" class="game-tile effect-card" aria-haspopup="dialog" @click="selectedBonusKey = row.key">
+            <GameArt :icon="row.icon" compact />
+            <span class="effect-copy">
+              <strong>{{ row.title }}</strong>
+              <span class="effect-value">{{ row.text }}</span>
+            </span>
+          </button>
+        </li>
+      </ul>
+    </section>
 
     <div v-if="buffs" class="buff-columns">
-      <section
-        v-for="group in groups"
-        :key="group.kind"
-        class="buff-panel"
-        :class="'buff-panel--' + group.kind"
-        :aria-label="t(group.title)"
-      >
-        <p v-if="!activeBuffs[group.kind].length" class="empty-copy">{{ t(group.empty) }}</p>
-        <template v-else>
-          <h3>{{ t(group.title) }}</h3>
+      <div v-if="!activeBuffs.positive.length && !activeBuffs.negative.length" class="empty-effects">
+        <p v-for="group in groups" :key="group.kind" class="empty-copy">{{ t(group.empty) }}</p>
+      </div>
+      <template v-for="group in groups" :key="group.kind">
+        <section
+          v-if="activeBuffs[group.kind].length"
+          class="buff-panel"
+          :class="'buff-panel--' + group.kind"
+          :aria-label="t(group.title)"
+        >
+          <h3>{{ t(group.title) }} <span>{{ locale.formatNumber(activeBuffs[group.kind].length) }}</span></h3>
           <ul class="buff-list">
             <li v-for="(buff, index) in activeBuffs[group.kind]" :key="buff.name + ':' + buff.started_at + ':' + index">
               <button
@@ -263,24 +266,26 @@ watch(clock, () => {
                 aria-haspopup="dialog"
                 @click="selectedBuff = buff"
               >
-                <GameArt :icon="buffIcon(buff)" class="effect-art" />
-                <span class="game-tile-copy">
-                  <strong class="game-tile-name">
-                    {{ gameLabel(t(buff.name)) }}<span v-if="buff.stacks > 1"> ×{{ buff.stacks }}</span>
+                <GameArt :icon="buffIcon(buff)" compact />
+                <span class="effect-copy">
+                  <strong>
+                    {{ gameLabel(t(buff.name)) }}
+                    <span v-if="buff.stacks > 1" class="effect-stacks">×{{ buff.stacks }}</span>
                   </strong>
-                  <span class="game-tile-meta">{{ modifier(buff) }}</span>
-                  <span class="effect-status">
-                    <template v-if="remainingLabel(buff)">
-                      {{ t('Осталось') }} <time class="buff-timer">{{ remainingLabel(buff) }}</time>
-                    </template>
-                    <template v-else>{{ t('Бессрочно') }}</template>
+                  <span class="effect-meta">
+                    <span class="effect-value">{{ modifier(buff) }}</span>
+                    <span v-if="remainingLabel(buff)" class="effect-countdown">
+                      <span class="visually-hidden">{{ t('Осталось') }}</span>
+                      <time class="buff-timer">{{ remainingLabel(buff) }}</time>
+                    </span>
+                    <span v-else class="effect-duration">{{ t('Бессрочно') }}</span>
                   </span>
                 </span>
               </button>
             </li>
           </ul>
-        </template>
-      </section>
+        </section>
+      </template>
     </div>
 
     <section class="freeze-panel" aria-labelledby="streak-freeze-title">
@@ -421,25 +426,42 @@ h3 { font-size: .95rem; }
 .detail-link:hover { background: var(--nf-color-primary-soft); }
 .detail-link:focus-visible { outline: 3px solid var(--nf-color-focus); }
 .detail-link span { font-size: 1.2rem; }
+.buff-summary-card--positive, .buff-panel--positive { --effect-accent: var(--nf-color-success); }
+.buff-summary-card--negative, .buff-panel--negative { --effect-accent: var(--nf-color-danger); }
+.buff-panel--pending { --effect-accent: var(--nf-color-primary); }
 .buff-summary-card {
-  padding: .35rem .75rem;
-  border-radius: var(--nf-radius-pill);
-  background: var(--nf-color-surface);
-  border: 1px solid var(--nf-color-border);
-  font-size: .85rem;
+  gap: .15rem .45rem;
+  padding: .3rem .6rem;
+  border-radius: var(--nf-radius-sm);
+  background: color-mix(in srgb, var(--effect-accent) 9%, var(--nf-color-surface));
+  font-size: .84rem;
+  overflow-wrap: anywhere;
 }
-.buff-summary-card--positive strong, .buff-panel--positive .effect-status {
-  color: color-mix(in srgb, var(--nf-color-success) 60%, var(--nf-color-text));
-}
-.buff-summary-card--negative strong, .buff-panel--negative .effect-status {
-  color: color-mix(in srgb, var(--nf-color-danger) 65%, var(--nf-color-text));
+.buff-summary-card strong, .effect-value {
+  color: color-mix(in srgb, var(--effect-accent) 45%, var(--nf-color-text));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .buff-columns, .buff-panel, .tag-list, .buff-list, .detail-content {
   display: grid;
   gap: var(--nf-space-2);
 }
+.buff-columns { gap: var(--nf-space-3); }
+.buff-panel h3, .empty-effects {
+  display: flex;
+  align-items: center;
+  gap: var(--nf-space-2);
+}
+.empty-effects { flex-wrap: wrap; gap: .25rem 1rem; }
+.buff-panel h3 span, .effect-stacks {
+  padding: .1rem .4rem;
+  border-radius: var(--nf-radius-pill);
+  background: color-mix(in srgb, var(--effect-accent) 12%, var(--nf-color-surface));
+  font-size: .76rem;
+  white-space: nowrap;
+}
 .tag-list, .buff-list {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 0;
   margin: 0;
   list-style: none;
@@ -451,24 +473,50 @@ h3 { font-size: .95rem; }
   margin: -.25rem;
 }
 .effect-card.game-tile {
+  --game-art-size: 2.5rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   width: 100%;
   height: 100%;
-  flex-direction: row;
   align-items: center;
-  text-align: left;
-  gap: var(--nf-space-2);
+  text-align: start;
+  gap: .65rem;
+  padding: .55rem .7rem;
+  box-shadow: none;
 }
-.effect-art {
-  --game-art-size: 3.75rem;
-  flex: 0 0 4.75rem;
-  width: 4.75rem;
+.buff-panel--negative .effect-card {
+  background: color-mix(in srgb, var(--effect-accent) 4%, var(--nf-color-surface));
 }
-.effect-card .game-tile-copy { min-width: 0; overflow-wrap: anywhere; }
-.effect-status, .empty-copy {
-  font-size: .85rem;
+.effect-copy {
+  display: grid;
+  gap: .2rem;
+  font-size: .84rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.effect-copy strong { font-size: .92rem; }
+.effect-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .15rem .5rem;
+}
+.effect-duration, .effect-countdown {
+  margin-inline-start: auto;
+  font-size: .78rem;
+}
+.effect-duration, .empty-copy {
   color: var(--nf-color-text-muted);
 }
-.effect-status { font-weight: 650; }
+.empty-copy { font-size: .85rem; }
+.effect-countdown {
+  padding: .1rem .4rem;
+  border-radius: var(--nf-radius-sm);
+  background: var(--nf-color-primary-soft);
+  color: color-mix(in srgb, var(--nf-color-primary) 60%, var(--nf-color-text));
+  font-weight: 700;
+  white-space: nowrap;
+}
 .buff-timer { font-variant-numeric: tabular-nums; }
 .detail-content { line-height: 1.45; overflow-wrap: anywhere; }
 .detail-content + .detail-content { margin-top: var(--nf-space-4); }
@@ -481,6 +529,11 @@ h3 { font-size: .95rem; }
 }
 .detail-line strong { text-align: right; }
 
+.effect-art {
+  --game-art-size: 3.75rem;
+  flex: 0 0 4.75rem;
+  width: 4.75rem;
+}
 .freeze-panel {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) minmax(10rem, 13rem) auto;
@@ -510,12 +563,16 @@ h3 { font-size: .95rem; }
   font-weight: 700;
 }
 .freeze-panel > .nf-button { align-self: end; min-height: 2.75rem; }
+@container (max-width: 68rem) {
+  .tag-list, .buff-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @container (max-width: 55rem) {
   .freeze-panel { grid-template-columns: auto minmax(0, 1fr); }
   .freeze-panel label, .freeze-panel > .nf-button { grid-column: 1 / -1; }
 }
 @container (max-width: 42rem) {
   .tag-list, .buff-list { grid-template-columns: minmax(0, 1fr); }
+  .effect-card.game-tile { --game-art-size: 2.25rem; gap: .5rem; padding: .5rem; }
   .effect-art { --game-art-size: 3rem; width: 4rem; flex-basis: 4rem; }
 }
 </style>

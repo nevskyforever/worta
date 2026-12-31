@@ -148,33 +148,45 @@ fn local_wall_time(connection: &Connection, timestamp: &str) -> Result<String, S
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn streak_summary(streaks: Option<&Value>) -> (Option<i64>, usize, bool) {
+pub(crate) fn streak_days(streaks: Option<&Value>) -> impl Iterator<Item = (i64, bool)> + '_ {
     let mut current_day = None;
-    let mut length = 0;
-    let mut last_is_freeze = false;
-    for entry in streaks.and_then(Value::as_array).into_iter().flatten() {
-        if entry.as_str() == Some("freeze") && current_day.is_some() {
-            current_day = current_day.map(|day| day + 1);
-            length += 1;
-            last_is_freeze = true;
-        } else if let Some(day) = streak_date_days(entry) {
+    streaks
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(move |entry| {
+            let frozen = entry == "freeze";
+            let day = if frozen {
+                current_day? + 1
+            } else {
+                streak_date_days(entry)?
+            };
             current_day = Some(day);
-            length += 1;
-            last_is_freeze = false;
-        }
+            Some((day, frozen))
+        })
+}
+
+pub(crate) fn streak_summary(streaks: Option<&Value>) -> (Option<i64>, usize, bool) {
+    streak_days(streaks).fold((None, 0, false), |(_, count, _), (day, frozen)| {
+        (Some(day), count + 1, frozen)
+    })
+}
+
+pub(crate) fn current_length(status: &str, length: usize) -> usize {
+    if status == "No" || (status.starts_with("Lose ") && !status.ends_with(" Start")) {
+        0
+    } else {
+        length
     }
-    (current_day, length, last_is_freeze)
 }
 
 fn canonical_status_with_history(
-    fields: &Map<String, Value>,
+    status: Option<&Value>,
     streaks: Option<&Value>,
+    lost: Option<&Value>,
     logical_day: &str,
 ) -> String {
-    let saved = fields
-        .get("streak_status")
-        .and_then(Value::as_str)
-        .unwrap_or("No");
+    let saved = status.and_then(Value::as_str).unwrap_or("No");
     if matches!(saved, "Off" | "Complete") {
         return saved.to_string();
     }
@@ -186,7 +198,13 @@ fn canonical_status_with_history(
         if last_is_freeze {
             return "Freeze".to_string();
         }
-        if saved.starts_with("Lose ") && saved.split_whitespace().count() == 3 {
+        if saved.starts_with("Lose ")
+            && saved.ends_with(" Start")
+            && length == 1
+            && lost
+                .and_then(streak_date_days)
+                .is_none_or(|day| day == today)
+        {
             return saved.to_string();
         }
         return if length > 1 { "Go" } else { "Start" }.to_string();
@@ -195,20 +213,28 @@ fn canonical_status_with_history(
         if last_day == today - 1 || last_day > today {
             return "Active".to_string();
         }
-        return format!("Lose {length}");
+        // Local series and accounts with Game disabled can retain the expired
+        // entries until the next completion. A read must never move loss day.
+        let lost_day = lost
+            .and_then(streak_date_days)
+            .filter(|day| *day >= last_day + 2)
+            .unwrap_or(last_day + 2);
+        return if today == lost_day {
+            format!("Lose {length}")
+        } else {
+            "No".to_owned()
+        };
     }
-    let lost_today = fields
-        .get("last_streak_lost_date")
-        .and_then(streak_date_days)
-        == Some(today);
+    let lost_today = lost.and_then(streak_date_days) == Some(today);
     if saved.starts_with("Lose ") && saved.split_whitespace().count() == 2 && lost_today {
         return saved.to_string();
     }
     "No".to_string()
 }
 
+#[cfg(test)]
 fn canonical_status(fields: &Map<String, Value>, logical_day: &str) -> String {
-    canonical_status_with_history(fields, fields.get("streaks"), logical_day)
+    canonical_local_status(fields, logical_day, &Map::new())
 }
 
 pub(crate) fn canonical_local_status(
@@ -226,34 +252,25 @@ pub(crate) fn canonical_local_status(
         .get("streaks")
         .filter(|value| value.is_array())
         .or_else(|| entity.get("streaks").filter(|value| value.is_array()));
-    canonical_status_with_history(fields, streaks, logical_day)
+    canonical_status_with_history(
+        fields
+            .get("streak_status")
+            .or_else(|| entity.get("streak_status")),
+        streaks,
+        fields
+            .get("last_streak_lost_date")
+            .or_else(|| entity.get("last_streak_lost_date")),
+        logical_day,
+    )
 }
 
 pub(crate) fn canonical_global_status(fields: &Map<String, Value>, logical_day: &str) -> String {
-    let normalized = Map::from_iter([
-        (
-            "streak_status".to_string(),
-            fields
-                .get("global_streak_status")
-                .cloned()
-                .unwrap_or_else(|| Value::String("No".to_string())),
-        ),
-        (
-            "streaks".to_string(),
-            fields
-                .get("global_streaks")
-                .cloned()
-                .unwrap_or_else(|| Value::Array(Vec::new())),
-        ),
-        (
-            "last_streak_lost_date".to_string(),
-            fields
-                .get("last_global_streak_lost_date")
-                .cloned()
-                .unwrap_or(Value::Null),
-        ),
-    ]);
-    canonical_status(&normalized, logical_day)
+    canonical_status_with_history(
+        fields.get("global_streak_status"),
+        fields.get("global_streaks"),
+        fields.get("last_global_streak_lost_date"),
+        logical_day,
+    )
 }
 
 #[cfg(test)]

@@ -6,8 +6,6 @@ import { IonContent, IonIcon, IonPage, IonSpinner } from '@ionic/vue'
 import {
   alertCircleOutline,
   checkmarkCircleOutline,
-  cloudOutline,
-  desktopOutline,
   logoGithub,
   refreshOutline,
   settingsOutline,
@@ -111,19 +109,6 @@ const visibleKeys = computed<ReadonlyArray<keyof SettingsForm>>(() => [
 const dirty = computed(() =>
   visibleKeys.value.some((key) => form[key] !== originalValues.value[key]),
 )
-
-const platformName = computed(() => {
-  switch (response.value?.platform) {
-    case 'desktop':
-      return t('Настольное приложение')
-    case 'ios':
-      return 'iOS'
-    case 'android':
-      return 'Android'
-    default:
-      return t('Веб-приложение')
-  }
-})
 
 function booleanValue(values: SettingsValues, key: keyof SettingsForm): boolean {
   return values[key] === true
@@ -294,23 +279,6 @@ onBeforeUnmount(() => {
         </StatePanel>
 
         <form v-else class="settings-layout" @submit.prevent="saveSettings">
-          <aside class="platform-card" aria-labelledby="platform-title">
-            <IonIcon :icon="isDesktop ? desktopOutline : cloudOutline" aria-hidden="true" />
-            <div>
-              <h2 id="platform-title">{{ platformName }}</h2>
-              <p v-if="response.capabilities.local_file_sync">
-                {{ t('Доступна прямая синхронизация с локальными файлами.') }}
-              </p>
-              <p v-else>
-                {{ t('Локальные файлы доступны только после явного выбора или загрузки.') }}
-              </p>
-              <p v-if="response.capabilities.remote_api">
-                {{ t('Адрес удалённого API задаётся конфигурацией приложения, а не хранится как пользовательский секрет.') }}
-              </p>
-              <p class="platform-card__author">{{ t('Автор') }}: nevskyforever / nfproject</p>
-            </div>
-          </aside>
-
           <div class="settings-groups">
             <div v-if="cloudSettings" class="settings-card"><slot name="account" /></div>
             <BrowserCloudAccountCard v-if="!cloudSettings && currentPlatform() === 'web' && response?.platform !== 'desktop'" />
@@ -531,7 +499,7 @@ onBeforeUnmount(() => {
 .settings-page {
   display: flex;
   flex-direction: column;
-  width: min(100%, 78rem);
+  width: min(100%, 64rem);
   min-height: 100%;
   margin: 0 auto;
   padding: calc(var(--nf-space-7) + env(safe-area-inset-top)) clamp(1rem, 3vw, 3.5rem) 0;
@@ -582,63 +550,18 @@ onBeforeUnmount(() => {
   font-size: 2rem;
 }
 
-.settings-layout {
-  display: grid;
-  grid-template-columns: minmax(14rem, 18rem) minmax(0, 1fr);
-  gap: var(--nf-space-6);
-  align-items: start;
-}
-
-.platform-card,
-.settings-card {
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-md);
-  background: var(--nf-color-surface);
-  box-shadow: var(--nf-shadow-card);
-}
-
-.platform-card {
-  position: sticky;
-  top: var(--nf-space-5);
-  display: grid;
-  gap: var(--nf-space-3);
-  padding: var(--nf-space-5);
-}
-
-.platform-card > ion-icon {
-  color: var(--nf-color-primary);
-  font-size: 1.7rem;
-}
-
-.platform-card h2,
-.platform-card p {
-  margin: 0;
-}
-
-.platform-card .platform-card__author {
-  margin-top: var(--nf-space-5);
-  font-weight: 700;
-}
-
-.platform-card h2 {
-  font-family: var(--nf-font-serif);
-  font-size: 1.25rem;
-}
-
-.platform-card p {
-  margin-top: var(--nf-space-3);
-  color: var(--nf-color-text-muted);
-  font-size: 0.85rem;
-  line-height: 1.5;
-}
-
 .settings-groups {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--nf-space-5);
 }
 
 .settings-card {
   padding: var(--nf-space-5);
+  border: 1px solid var(--nf-color-border);
+  border-radius: var(--nf-radius-md);
+  background: var(--nf-color-surface);
+  box-shadow: var(--nf-shadow-card);
 }
 
 .settings-card__heading {
@@ -769,17 +692,6 @@ onBeforeUnmount(() => {
 .settings-repository-link {
   min-width: 2.25rem;
   padding: var(--nf-space-2);
-}
-
-@media (max-width: 52rem) {
-  .settings-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .platform-card {
-    position: static;
-    grid-template-columns: auto 1fr;
-  }
 }
 
 @media (max-width: 36rem) {

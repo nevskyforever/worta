@@ -70,9 +70,52 @@ describe('GameOverview effects', () => {
     })
 
     expect(wrapper.get('.buff-list strong').text()).toBe('Квестовая специализация: опыт')
-    expect(wrapper.get('.buff-list').findComponent(GameArt).exists()).toBe(true)
-    expect(wrapper.get('.buff-list').text()).toContain('Бессрочно')
+    expect(wrapper.get('.buff-list').getComponent(GameArt).props('compact')).toBe(true)
+    expect(wrapper.get('.effect-meta .effect-duration').text()).toBe('Бессрочно')
     expect(wrapper.find('.buff-timer').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps six effects individually accessible next to the totals, including long names and stacks', async () => {
+    const name = 'Очень длинное название эффекта для восстановления здоровья персонажа'
+    const wrapper = mountOverview({
+      server_time: '2026-09-06T15:00:00Z',
+      positive: [
+        buff({ name, target: 'health_recovery', stacks: 2, value: 0.125 }),
+        buff({ name: 'Дополнительное восстановление', target: 'health_recovery', value: 0.25 }),
+        buff({ name: 'Опыт', value: 1 }),
+        buff({ name: 'Ещё опыт', value: 2 }),
+        buff({ name: 'Доход', target: 'coins' }),
+        buff({ name: 'Бонус', target: 'coins' }),
+      ],
+      negative: [],
+    })
+    expect(wrapper.findAll('.buff-summary-card strong').map(value => value.text())).toEqual(['+0,5', '+3', '+2'])
+    expect(wrapper.get('.buff-panel--positive h3 span').text()).toBe('6')
+    expect(wrapper.findAll('.buff-list button[aria-haspopup="dialog"]')).toHaveLength(6)
+    expect(wrapper.find('.buff-columns .empty-copy').exists()).toBe(false)
+    const card = wrapper.get('.buff-list button')
+    expect(card.get('strong').text()).toContain(name)
+    expect(card.get('.effect-stacks').text()).toBe('×2')
+    expect(card.get('.effect-value').text()).toBe('+0,25 · Восстановление здоровья')
+    await card.trigger('click')
+    expect(wrapper.getComponent(GameDetailDialog).text()).toContain(name)
+    wrapper.unmount()
+  })
+
+  it('shows only the applicable group and returns to a compact empty state when the last restriction is lifted', async () => {
+    const wrapper = mountOverview({
+      server_time: '2026-09-06T15:00:00Z',
+      positive: [],
+      negative: [buff({ type: 'negative', name: 'Ограничение', value: 0.125, stacks: 2 })],
+    })
+    expect(wrapper.find('.buff-panel--positive').exists()).toBe(false)
+    expect(wrapper.get('.buff-panel--negative .effect-value').text()).toBe('−0,25 · Опыт')
+    expect(wrapper.get('.buff-summary-card--negative strong').text()).toBe('−0,25')
+    await wrapper.setProps({ buffs: gameStateFixture().buffs })
+    expect(wrapper.find('.buff-panel').exists()).toBe(false)
+    expect(wrapper.find('.buff-summary-grid').exists()).toBe(false)
+    expect(wrapper.findAll('.empty-effects .empty-copy')).toHaveLength(2)
     wrapper.unmount()
   })
 
@@ -94,6 +137,8 @@ describe('GameOverview effects', () => {
     })
 
     expect(wrapper.get('.buff-list strong').text()).toBe('Супер бустер опыта')
+    expect(wrapper.get('.effect-meta .effect-countdown').text()).toContain('Осталось')
+    expect(wrapper.find('.effect-duration').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Применено зелье познания')
     await wrapper.get('.buff-list button').trigger('click')
     expect(wrapper.getComponent(GameDetailDialog).text()).toContain('Применено зелье познания')
@@ -184,6 +229,9 @@ describe('Character resource cards', () => {
     })
     expect(wrapper.get('.overview-heading').text()).toContain('Ритуалист · Ранг 2')
     expect(wrapper.findAll('.tag-list button')).toHaveLength(2)
+    expect(wrapper.get('.buff-panel--pending h3').text()).toContain('Ожидающие усиления')
+    expect(wrapper.get('.tag-list').getComponent(GameArt).props('compact')).toBe(true)
+    expect(wrapper.get('.tag-list .effect-value').text()).toBe('+50%')
     expect(wrapper.get('.tag-list').text()).toContain('Сила ритуала')
     expect(wrapper.find('.buff-summary-card').exists()).toBe(false)
     await wrapper.get('.tag-list button').trigger('click')

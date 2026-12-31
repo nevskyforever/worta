@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DOMParser as ProseMirrorParser } from '@tiptap/pm/model'
 import { readEditorViewState, writeEditorViewState } from './editorViewState'
 import { singleTip } from '@/cloud/workPositions'
 import { documentGoal } from './documentGoal'
@@ -7,7 +8,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { pickDesktopWordFile, pickDesktopWordSavePath } from '@/platform/files'
 import { currentPlatform } from '@/platform/runtime'
-import { documentSaveFailure, useDocumentSync, type ConflictChoice } from '@/composables/useDocumentSync'
+import { documentSaveFailure, useDocumentSync, type ConflictChoice, type ExternalDocumentChange } from '@/composables/useDocumentSync'
 import { exportDocx } from '@/services/documentDocx'
 import type { DocumentScope, TiptapDocument } from '@/types/documents'
 import { projectsApi } from '@/api/projects'
@@ -37,9 +38,8 @@ const sharedSource = computed(() => {
   return project?.name === 'Общий проект'
 })
 const editorRef = shallowRef<InstanceType<typeof NFDocumentEditor> | null>(null)
-const showConflict = ref(false)
+const externalVersion = shallowRef<ExternalDocumentChange>()
 const showWordBindingDialog = ref(false)
-const pendingConflictResolve = ref<((choice: ConflictChoice) => void) | null>(null)
 const editorContent = ref<TiptapDocument>({ type: 'doc', content: [{ type: 'paragraph' }] })
 const projectEntity = ref<Project | null>(null)
 function positionStorageKey(): string {
@@ -161,11 +161,6 @@ async function loadProjectEntity() {
     throw error
   }
 }
-function resolveConflict(choice: ConflictChoice) { showConflict.value = false; pendingConflictResolve.value?.(choice); pendingConflictResolve.value = null }
-function chooseExternalVersion(): Promise<ConflictChoice> {
-  showConflict.value = true
-  return new Promise<ConflictChoice>((resolve) => { pendingConflictResolve.value = resolve })
-}
 async function recordTextProgress(snapshot: TiptapDocument): Promise<void> {
   recording.value = true
   try {
@@ -243,39 +238,42 @@ function closeEditor() {
   void router.push({ name: 'project-detail', params: { projectId: props.scope.projectId } })
 }
 function handleEscape(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || showConflict.value || showWordBindingDialog.value || processing.value) return
+  if (event.key !== 'Escape' || showWordBindingDialog.value || processing.value) return
   event.preventDefault()
   closeEditor()
 }
-async function importExternal() {
-  if (externalImportInProgress) return
+async function importExternal(choice?: ConflictChoice) {
+  if (externalImportInProgress || processing.value) return
   externalImportInProgress = true
   try {
-    const external = await checkExternal()
+    const external = choice ? externalVersion.value : await checkExternal()
     const editorApi = editorRef.value
-    if (!external || !editorApi) return
+    if (!external || !editorApi) {
+      externalVersion.value = undefined
+      return
+    }
     const editor = editorApi.getEditor()
     if (!editor) return
 
-    const current = editor.getJSON() as TiptapDocument
-    if (external.state === 'conflict' || countTextSymbols(current) > 0) {
-      const choice = await chooseExternalVersion()
-      if (choice === 'nfprogress') {
-        await resolveExternal('cloud')
-        status.value = t('Сохранено')
-        return
-      }
+    // Older bindings can provide bytes instead of a native proposal. Keep
+    // both sources available without blocking editing, closing or future polls.
+    if (!choice && (external.state === 'conflict' || hasUnsavedChanges()
+      || countTextSymbols(editor.getJSON()) > 0)) {
+      externalVersion.value = external
+      return
+    }
+    if (choice === 'nfprogress') {
+      await resolveExternal('cloud')
+    } else {
       if (choice === 'both') await downloadWordCopy()
+      // Parse off-screen. A refused or delayed import must not replace the live draft.
+      const candidate = external.content ?? (external.html ? ProseMirrorParser.fromSchema(editor.schema)
+        .parse(new DOMParser().parseFromString(external.html, 'text/html').body).toJSON() as TiptapDocument : undefined)
+      if (candidate && await acknowledgeExternal(candidate, external.hash)) editorApi.setContent(candidate, false)
     }
-
-    if (external.content) {
-      editorApi.setContent(external.content, true)
-    } else if (external.html) {
-      editorApi.setContent(external.html, true)
-    }
-    const json = external.content ?? editor.getJSON() as TiptapDocument
-    editorContent.value = json
-    await acknowledgeExternal(json, external.hash)
+    externalVersion.value = undefined
+  } catch {
+    bindingWarning.value = true
   } finally {
     externalImportInProgress = false
   }
@@ -283,7 +281,7 @@ async function importExternal() {
 async function decideLocalFile(choice: 'compare' | 'cloud' | 'import' | 'unlink') {
   try {
     await resolveExternal(choice)
-    if (choice === 'import') editorRef.value?.setContent(content.value, false)
+    if (choice === 'import' && !hasUnsavedChanges()) editorRef.value?.setContent(content.value, false)
   }
   catch (error) {
     const code=String(error)
@@ -347,7 +345,7 @@ watch(content, (next) => { editorContent.value = next }, { deep: true })
 onMounted(() => {
   window.addEventListener('keydown', handleEscape, true)
   window.addEventListener('pagehide', saveEditorPosition)
-  externalTimer = window.setInterval(() => void importExternal().catch(() => undefined), 5000)
+  externalTimer = window.setInterval(() => void importExternal(), 5000)
   void loadProjectEntity().catch(() => undefined)
   stopProjectDataChanges = onDataChange((scope) => {
     if (scope === 'projects') void loadProjectEntity().catch(() => undefined)
@@ -407,6 +405,7 @@ onBeforeRouteUpdate((to, from) => {
 
     </template>
     <template #binding>
+    <DocumentConflictResolver v-if="externalVersion" @resolve="importExternal" />
     <LocalWordBindingPanel v-if="showWordBindingPanel" :attached="linked" :state="documentState?.sync_state" :external-content="documentState?.external_content" :show-conflict-actions="true" @reattach="linkWord" @decision="decideLocalFile" @cancel="status=''" />
     </template>
         <NFDocumentEditor
@@ -424,7 +423,6 @@ onBeforeRouteUpdate((to, from) => {
         />
     <template #dialogs>
     <WordBindingDialog v-if="showWordBindingDialog" @choose="chooseWordBinding" @cancel="showWordBindingDialog = false" />
-    <DocumentConflictResolver v-if="showConflict" @resolve="resolveConflict" />
     </template>
   </DocumentEditorFrame>
 </template>

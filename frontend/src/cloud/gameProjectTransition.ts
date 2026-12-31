@@ -5,7 +5,8 @@ import { applyAward } from './gameAwards'
 import { canonical } from './projectMetadataCodec'
 import { progressMicros } from './progressCodec'
 import { perfumeBonus, perfumePrices, writingPerfumes } from './perfumes'
-import { changeGameAmount, formatGameMicros } from './gameBalance'
+import { creditRewards } from '@/platform/web/streakEffects'
+import { changeGameAmount, decimal, formatGameMicros, tenth } from './gameBalance'
 import { freezeAfter, GAME_LIMITS, validateAccountProjection, validateGameEvent, type GameEvent, type ProjectGameEvent, type AccountGameBase, type StreakBase, type GameReward } from './gameCodec'
 export interface ProjectGameState { streak: StreakBase; completion_claimed: boolean }
 export type GameState = ProjectGameState | AccountGameBase
@@ -76,14 +77,10 @@ export function consumableEffect(item: string, maximumHealth: number) {
 }
 
 const amount = (value:string) => Number(progressMicros(value))/1e6
-const decimal = (value:number):string => {
-  if(!Number.isFinite(value)||value<0||value>1e12)fail()
-  return value.toFixed(6)
-}
-const tenth = (value:number) => Math.max(0,Math.ceil((value-1e-9)*10)/10)
+// Keep the signed v1 arithmetic order unchanged. The v23 account action
+// uses the pre-writing snapshot and the legacy calculation in streakEffects.
 export function streakReward(account: AccountGameBase, length: number): GameReward {
-  const coins = amount(account.coin_coefficient)
-  const xp = amount(account.experience_coefficient)
+  const coins = amount(account.coin_coefficient), xp = amount(account.experience_coefficient)
   return {
     coins: decimal(tenth(length === 1 ? 50 * coins : 10 * length * coins * (1 + (account.level - 1) * 0.15))),
     experience: decimal(tenth(length === 1 ? 0 : 1000 * length * xp)),
@@ -159,12 +156,12 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     const account=state as AccountGameBase
     if(canonical(account.global_streak)!==canonical(a.before))fail()
     account.global_streak=structuredClone(a.after)
-    if(e.version===1){
+    if(e.version===1 || e.version===23){
       if(!source||source.header.scope!=='project'||source.action.kind!=='writing')fail()
       const reward=a.reward
       changeGameAmount(account, 'coins',progressMicros(reward.coins))
       changeGameAmount(account, 'experience',progressMicros(reward.experience))
-      return account
+      return e.version === 23 ? applyLevels(account) : account
     }
     if(e.version!==2)fail()
     const damage=BigInt(a.after.lost_length)*5000000n
@@ -385,7 +382,7 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
   }
   if(a.kind!=='reward'||!source||source.header.scope!=='project'||source.header.account_id!==e.header.account_id
     ||source.header.event_id!==a.project_action_id||source.header.project_id!==a.project_id||source.header.rule!==e.header.rule
-    ||!('reward' in source.action)||canonical(source.action.reward)!==canonical(a.reward))fail()
+    ||(source.action.kind!=='writing' && source.action.kind!=='completion'))fail()
   verifyProjectReward(source)
   const account=state as AccountGameBase
   if(source.action.kind==='writing'){
@@ -394,14 +391,23 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
       || source.action.coin_coefficient !== expected.coin_coefficient
       || source.action.experience_coefficient !== expected.experience_coefficient) fail()
   }
-  return applyVerifiedReward(account, source)
+  if (e.version === 23) {
+    if (source.header.updated_at !== e.header.updated_at || source.header.rule !== 'native-game-v1') fail()
+    const { total } = creditRewards(account, source, a.streak_days!, a.utc_offset_minutes!)
+    if (canonical(total) !== canonical(a.reward)) fail()
+    const specialty = account.specialty
+    if (source.action.kind === 'completion' && specialty?.selected === 'finisher') {
+      specialty.mastery.finisher = Math.min(1_000_000_000, (specialty.mastery.finisher ?? 0) + 3)
+    }
+  } else if (canonical(source.action.reward) !== canonical(a.reward)) fail()
+  return applyVerifiedReward(account, source, a.reward)
 }
 
 // The original transition already checked the source and writing coefficients
 // against its own parent. Reuse its exact reward, advancing goals only once.
-export function applyVerifiedReward(account: AccountGameBase, source: ProjectGameEvent) {
+export function applyVerifiedReward(account: AccountGameBase, source: ProjectGameEvent, verified?: GameReward) {
   if (source.action.kind !== 'writing' && source.action.kind !== 'completion') fail()
-  const reward = source.action.reward
+  const reward = verified ?? source.action.reward
   if(source.action.kind==='writing'){
     const balance = amount(account.coins) + amount(reward.coins)
     // Native rounds the resulting balance upward to a tenth. BigInt division

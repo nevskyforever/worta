@@ -1,6 +1,4 @@
-import { diagnostics } from './diagnostics/service'
-import { reportFailure } from './diagnostics/reports'
-import { safeError } from './diagnostics/events'
+import { applicationFailure, diagnostics } from './diagnostics/service'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { IonicVue } from '@ionic/vue'
@@ -27,19 +25,12 @@ export async function bootstrap(): Promise<void> {
   const pinia = createPinia()
 
   app.use(pinia)
-  diagnostics.record('application', 'runtime_start', 'succeeded')
-  app.config.errorHandler = error => {
-    reportFailure('vue_handler', 'application', 'load', error)
-    diagnostics.record('application', 'runtime_start', 'failed', undefined, safeError(error), 'error')
-  }
-  window.addEventListener('unhandledrejection', event => {
-    reportFailure('unhandled_rejection', 'application', 'load', event.reason)
-    diagnostics.record('application', 'load', 'failed', undefined, safeError(event.reason), 'error')
-  })
+  app.config.errorHandler = error => applicationFailure('vue_handler', error)
+  window.addEventListener('unhandledrejection', event => applicationFailure('unhandled_rejection', event.reason))
   window.addEventListener('error', event => {
-    if (event.error) reportFailure('window_error', 'application', 'load', event.error)
+    if (event.error) applicationFailure('window_error', event.error)
   })
-  router.onError(error => reportFailure('route_load', 'application', 'load', error))
+  router.onError(error => applicationFailure('route_load', error))
   app.use(IonicVue)
   app.use(router)
 
@@ -50,4 +41,5 @@ export async function bootstrap(): Promise<void> {
 
   await router.isReady()
   app.mount('#app')
+  if (!window.__NFPROGRESS_RUNTIME__?.startupError) diagnostics.record('application', 'runtime_start', 'succeeded')
 }

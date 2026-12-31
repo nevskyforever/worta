@@ -179,7 +179,7 @@ const growthSkills = computed<GameSkills>(() => {
     })),
   }
 })
-const status = computed(() => streakView(props.value.global_streak, props.day).status)
+const streak = computed(() => streakView(props.value.global_streak, props.day))
 const buffs = computed(() => {
   const view = inventoryEffects(props.value.inventory)
   const timed = props.value.item_effects?.potions.map(([name, at]) => timedEffect(name, at)!) ?? []
@@ -265,7 +265,7 @@ const freezes = computed(() => ({
     </template>
     <template v-if="!view || view === 'all'">
     <dl><dt>{{ t('Использовано заморозок') }}</dt><dd data-testid="cloud-account-freezes">{{ value.global_streak.freezes }}</dd></dl>
-    <StreakBadge v-if="!hideStreak" data-testid="cloud-account-streak" :length="value.global_streak.history.length" :max-length="value.global_streak.maximum" :status="status" scope="global" show-max />
+    <StreakBadge v-if="!hideStreak" data-testid="cloud-account-streak" :length="streak.length" :max-length="streak.max_length" :status="streak.status" scope="global" show-max />
     </template>
     <div v-if="!view || view === 'all' || (view === 'inventory' && !interactiveInventory)" data-testid="cloud-game-inventory"><InventoryShopPanel :inventory="inventory" :shop="{categories:[],custom_awards:{items:[]}}" :busy="false" view="inventory"
       :initial-inventory-category="inventoryCategory" @inventory-category="$emit('inventoryCategory', $event)"

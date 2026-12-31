@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 
 import { useLocaleStore } from '@/stores/locale'
 import type { GameQuests } from '@/types/game'
+import GameArt from './GameArt.vue'
 
 const props = defineProps<{
   quests: GameQuests
@@ -32,13 +33,10 @@ const visibleQuests = computed(() => {
     .map(({ quest }) => quest)
 })
 
-function questStatus(status: string): string {
-  const labels: Record<string, string> = {
-    available: 'Доступно',
-    active: 'Выполняется',
-    completed: 'Выполнено',
-  }
-  return t(labels[status] ?? status)
+const statuses: Record<string, { label: string; icon: string }> = {
+  available: { label: 'Доступно', icon: 'scroll' },
+  active: { label: 'Выполняется', icon: 'quill' },
+  completed: { label: 'Выполнено', icon: 'medal' },
 }
 </script>
 
@@ -60,7 +58,10 @@ function questStatus(status: string): string {
     <p v-if="visibleQuests.length === 0" class="notice">{{ t('Нет заданий для отображения.') }}</p>
     <article v-for="quest in visibleQuests" v-else :key="quest.id" :data-quest-id="quest.id" class="quest-card">
       <div>
-        <span class="status" :class="`status--${quest.status}`">{{ questStatus(quest.status) }}</span>
+        <span class="status" :class="`status--${quest.status}`">
+          <GameArt :icon="statuses[quest.status]?.icon ?? 'scroll'" compact />
+          {{ t(statuses[quest.status]?.label ?? quest.status) }}
+        </span>
         <h3>{{ t(quest.name) }}</h3>
         <p>{{ t(quest.description) }}</p>
         <small>
@@ -172,6 +173,10 @@ function questStatus(status: string): string {
 }
 
 .status {
+  --game-art-size: 1.15rem;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nf-space-1);
   width: fit-content;
   padding: 0.35rem 0.6rem;
   border-radius: var(--nf-radius-pill);

@@ -51,3 +51,63 @@ def test_project_cover_help_uses_the_localized_controls_and_distinct_preset_name
         assert len(labels) == len(presets)
         if language != 'ru':
             assert labels.isdisjoint(presets)
+
+
+def test_cloud_recovery_progress_matches_the_guide_in_every_language():
+    payloads = build_payloads()
+    history = 'История изменений'
+    counter = 'Подтверждено {confirmed} из {total}'
+    statuses = (
+        'Проверяем связь с облачными проектами.',
+        'Применяем изменения.',
+        'Синхронизация продолжится автоматически.',
+        'Нет связи с сервером. Повторим попытку автоматически.',
+        'Первоначальное подключение удалённого проекта выполняется на другом устройстве.',
+    )
+    for language in payloads['manifest.json']['languages']:
+        locale = payloads[f'locales/{language}.json']
+        guide = next(s for s in payloads[f'help/{language}.json'] if s['key'] == 'cloud_project_metadata')
+        assert locale[history] in guide['content']
+        rendered = locale[counter].format(confirmed='40', total='128')
+        assert '40' in rendered and '128' in rendered
+        if language != 'ru':
+            for key in (history, counter, *statuses):
+                assert locale[key] and locale[key] != key
+
+
+def test_updated_documents_guide_uses_the_localized_dialog_and_buttons():
+    payloads = build_payloads()
+    for language in payloads['manifest.json']['languages']:
+        locale = payloads[f'locales/{language}.json']
+        guide = next(s for s in payloads[f'help/{language}.json'] if s['key'] == 'registration_admin')
+        for key in ('Обновлённые документы', 'Подтвердить выбор', 'Открыть документы'):
+            assert locale[key] in guide['content']
+
+
+def test_project_guides_use_the_localized_notes_maps_and_stage_actions():
+    payloads = build_payloads()
+    for language in payloads['manifest.json']['languages']:
+        locale = payloads[f'locales/{language}.json']
+        guide = {s['key']: s for s in payloads[f'help/{language}.json']}
+        projects = {s['key']: s['content'] for s in guide['projects']['children']}
+        for key in ('Заметки', 'Карты', 'Вернуться к этапу'):
+            assert locale[key] in projects['stages']
+            assert locale[key] in projects['project_notes']
+        assert locale['Карты'] in projects['mind_maps']
+        assert locale['Карты'] in guide['web_map_reading']['content']
+        assert locale['Заметки'] in guide['web_document_reading']['content']
+
+
+def test_store_and_inventory_search_is_localized_for_desktop_and_web():
+    payloads = build_payloads()
+    for language in payloads['manifest.json']['languages']:
+        locale = payloads[f'locales/{language}.json']
+        guide = {s['key']: s for s in payloads[f'help/{language}.json']}
+        shop = next(s for s in guide['game_mode']['children'] if s['key'] == 'shop_inventory')
+        assert locale['Все'] in shop['content']
+        assert locale['Все'] in guide['web_game_shop']['content']
+        assert locale['Поиск по магазину'] != locale['Поиск по инвентарю']
+        for key in ('Поиск по магазину', 'Поиск по инвентарю', 'Очистить поиск', 'Ничего не найдено'):
+            assert locale[key]
+            if language != 'ru':
+                assert locale[key] != key

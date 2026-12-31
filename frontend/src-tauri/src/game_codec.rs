@@ -742,6 +742,13 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
+        || (e["version"] == 23
+            && !project
+            && matches!(
+                e["action"]["kind"].as_str(),
+                Some("reward" | "global_streak")
+            )
+            && h["rule"] == "native-game-v1")
         || (e["version"] == 22
             && !project
             && matches!(
@@ -1025,6 +1032,9 @@ pub fn validate(e: &Value) -> Result<()> {
                 return bad();
             }
             heads(&a[refs], e["version"] != 2)?;
+            if e["version"] == 23 && a[refs].as_array().is_none_or(|v| v.len() != 1) {
+                return bad();
+            }
             if e["version"] == 2 {
                 if a[refs] != json!([])
                     || a["reward"] != json!({"coins":"0.000000","experience":"0.000000"})
@@ -1061,16 +1071,24 @@ pub fn validate(e: &Value) -> Result<()> {
             streak(&a["after"])?;
         }
         (false, "reward") => {
-            exact(
-                a,
-                &[
-                    "kind",
-                    "reward_id",
-                    "project_id",
-                    "project_action_id",
-                    "reward",
-                ],
-            )?;
+            let mut keys = vec![
+                "kind",
+                "reward_id",
+                "project_id",
+                "project_action_id",
+                "reward",
+            ];
+            if e["version"] == 23 {
+                keys.extend(["streak_days", "utc_offset_minutes"]);
+                if !integer(&a["streak_days"], 4096)
+                    || !a["utc_offset_minutes"]
+                        .as_i64()
+                        .is_some_and(|n| (-840..=840).contains(&n))
+                {
+                    return bad();
+                }
+            }
+            exact(a, &keys)?;
             if !id(&a["project_id"])
                 || !uuid(&a["project_action_id"])
                 || a["reward_id"] != format!("reward:{}", a["project_action_id"].as_str().unwrap())

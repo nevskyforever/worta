@@ -290,6 +290,112 @@ describe('safe cloud project bootstrap coordinator', () => {
     expect(work.runOnce).not.toHaveBeenCalled()
   })
 
+  async function historyRecovery() {
+    const session = auth(); await session.login('user', 'password')
+    const list = vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({
+      projects: [descriptor()], current_cursor: 538,
+    })
+    const pending = { ...record('captured'), mode: 'import_remote' as const, remote_state: 'active' as const,
+      remote_high_water: 535 }
+    const { repo } = repository([pending])
+    vi.mocked(repo.importRemote).mockResolvedValue(pending)
+    const work = { ...workers(), readConfirmed: vi.fn().mockResolvedValue(65) }
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repo, work)
+    const report = vi.fn()
+    const start = () => coordinator.importRemoteProject(IDENTITY, PROJECT, 'Remote', report)
+    return { start, repo, work, list, report }
+  }
+
+  function documentPage(cursor: number, waitingThrough?: number) {
+    const blocked = waitingThrough ? ['waiting'] : []
+    const cycle = { stages: [], noteUploaded: 0, resolutionUploaded: 0, metadataUploaded: 0,
+      pulled: [{ new_events: 0, replayed_events: 0, committed_cursor: 538, has_more: false }],
+      ack: { status: cursor === 65 ? 'no_progress' : 'advanced', cursor },
+      documentApply: { applied: 0, conflicts: 0, listed: 32, blocked, hasRemainingWork: !!waitingThrough, waitingThrough },
+      blocked, errors: [], hasRemainingWork: !!waitingThrough }
+    return { transport_version: 3, cutover_epoch: 2, cycle, blocked, errors: [], hasRemainingWork: !!waitingThrough }
+  }
+
+  it('continues a large history immediately while independent pages advance, reporting only durable confirmations', async () => {
+    const { start, repo, work, report } = await historyRecovery()
+    for (const cursor of [192, 230, 268, 322, 360, 405]) {
+      work.runOnce.mockResolvedValueOnce(documentPage(65, cursor))
+      vi.mocked(repo.markReady).mockRejectedValueOnce(new Error('ACK pending'))
+    }
+    work.runOnce.mockResolvedValueOnce(documentPage(158)).mockResolvedValueOnce(documentPage(538))
+    vi.mocked(repo.markReady).mockRejectedValueOnce(new Error('ACK pending'))
+    vi.useFakeTimers()
+    try {
+      const result = await start()
+      expect(result.registry.readyForNormalCycle).toBe(true)
+      expect(work.readConfirmed).toHaveBeenCalledExactlyOnceWith(IDENTITY, USER)
+      expect(repo.importRemote).toHaveBeenCalledOnce()
+      expect(repo.markReady).toHaveBeenCalledTimes(8)
+      expect(work.runOnce).toHaveBeenCalledTimes(8)
+      expect(report.mock.calls.map(([, history]) => history.confirmed)).toEqual([65, 65, 65, 65, 65, 65, 65, 158, 538])
+      expect(report.mock.calls.every(([, history]) => history.total === 538)).toBe(true)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('stops on the same waiting page and does not acknowledge the pull position', async () => {
+    const { start, repo, work, report } = await historyRecovery()
+    vi.mocked(repo.markReady).mockRejectedValue(new Error('ACK pending'))
+    work.runOnce.mockResolvedValue(documentPage(65, 300))
+    expect((await start()).registry.readyForNormalCycle).toBe(false)
+    expect(work.runOnce).toHaveBeenCalledTimes(2)
+    expect(report).toHaveBeenLastCalledWith('remaining_work', { confirmed: 65, total: 538 })
+  })
+
+  it('lets a received stage release earlier document versions before the ACK advances', async () => {
+    const { start, repo, work, report } = await historyRecovery()
+    vi.mocked(repo.markReady).mockRejectedValueOnce(new Error('ACK pending'))
+    const page = documentPage(65)
+    work.runOnce.mockResolvedValueOnce({ ...page, cycle: { ...page.cycle,
+      structuralApply: { applied: 1, conflicts: 0, listed: 1, orphans: 0, blocked: [] } } })
+      .mockResolvedValueOnce(documentPage(538))
+    expect((await start()).registry.readyForNormalCycle).toBe(true)
+    expect(work.runOnce).toHaveBeenCalledTimes(2)
+    expect(report.mock.calls.map(([, history]) => history.confirmed)).toEqual([65, 65, 538])
+  })
+
+  it('bounds duplicate work that never changes a cursor and requires native readiness even at the total', async () => {
+    const { start, repo, work } = await historyRecovery()
+    vi.mocked(repo.markReady).mockRejectedValue(new Error('ACK pending'))
+    const repeated = documentPage(65)
+    repeated.cycle.documentApply.conflicts = 1
+    work.runOnce.mockResolvedValue(repeated)
+    expect((await start()).registry.readyForNormalCycle).toBe(false)
+    expect(work.runOnce).toHaveBeenCalledTimes(12)
+    work.runOnce.mockClear().mockResolvedValue(documentPage(538))
+    expect((await start()).registry.readyForNormalCycle).toBe(false)
+    expect(work.runOnce).toHaveBeenCalledOnce()
+  })
+
+  it('never promotes a stale ACK candidate or spins on an error', async () => {
+    const { start, repo, work, report } = await historyRecovery()
+    vi.mocked(repo.markReady).mockRejectedValue(new Error('ACK pending'))
+    const stale = documentPage(535, 300)
+    stale.cycle.ack.status = 'stale'
+    work.runOnce.mockResolvedValueOnce(stale)
+    await start()
+    expect(work.runOnce).toHaveBeenCalledOnce()
+    expect(report).toHaveBeenLastCalledWith('remaining_work', { confirmed: 65, total: 538 })
+    work.runOnce.mockResolvedValueOnce({ ...documentPage(65, 301), errors: [{ stage: 'pull', code: 'network_error' }] })
+    await start()
+    expect(work.runOnce).toHaveBeenCalledTimes(2)
+  })
+
+  it('rechecks the registry before continuing, even after a productive page', async () => {
+    const { start, repo, work, list } = await historyRecovery()
+    vi.mocked(repo.markReady).mockRejectedValue(new Error('ACK pending'))
+    work.runOnce.mockImplementationOnce(async () => {
+      list.mockResolvedValue({ projects: [descriptor('initializing')], current_cursor: 538 })
+      return documentPage(158)
+    })
+    expect((await start()).registry.readyForCycle).toBe(false)
+    expect(work.runOnce).toHaveBeenCalledOnce()
+  })
+
   it('does not finish a pending import in a session that ended during pull', async () => {
     const session = auth(); await session.login('user', 'password')
     vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [descriptor()], current_cursor: 2 })
