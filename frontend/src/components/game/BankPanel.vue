@@ -84,10 +84,7 @@ function confirmEarlyWithdrawal(): void {
   <div class="bank-panel">
     <header class="bank-hero">
       <img class="bank-safe" src="@/assets/game/bank-safe.webp" alt="" width="160" height="160" />
-      <div class="bank-heading">
-        <p>{{ t('Личные цели и экономика') }}</p>
-        <h2 id="rewards-bank-title">{{ t('Банк') }}</h2>
-      </div>
+      <h2 id="rewards-bank-title" class="bank-heading">{{ t('Банк') }}</h2>
       <button class="nf-button process-button" type="button" :disabled="busy" @click="emit('process')">
         <IonIcon :icon="refreshOutline" aria-hidden="true" />
         {{ t('Проверить банковские события') }}
@@ -267,7 +264,7 @@ function confirmEarlyWithdrawal(): void {
   font-variant-numeric: tabular-nums;
 }
 
-h2, h3, p, dl, dd, fieldset, legend { margin: 0; }
+h2, h3, dl, dd, fieldset, legend { margin: 0; }
 h3 { font-size: 1.1rem; line-height: 1.3; }
 dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--nf-space-3); }
 dt, label, legend { color: var(--muted); font-size: .86rem; font-weight: 600; line-height: 1.35; }
@@ -314,9 +311,7 @@ ion-icon { flex: none; font-size: 1.15rem; }
   height: auto;
   filter: drop-shadow(0 .45rem .65rem rgb(12 14 66 / 35%));
 }
-.bank-heading { grid-area: heading; }
-.bank-heading p { color: #d7ddff; font-size: .75rem; line-height: 1.4; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-.bank-heading h2 { margin-top: .125rem; font: 800 1.75rem/1.1 var(--nf-font-serif); }
+.bank-heading { grid-area: heading; font: 800 1.75rem/1.1 var(--nf-font-serif); }
 .process-button {
   grid-area: action;
   padding-inline: .85rem;
@@ -471,7 +466,7 @@ input { accent-color: var(--accent); }
   .process-button { margin-top: .75rem; }
 }
 @container bank (max-width: 30rem) {
-  .bank-heading h2 { font-size: 1.4rem; }
+  .bank-heading { font-size: 1.4rem; }
   .bank-summary dt { font-size: .8rem; }
   .bank-form-actions { width: 100%; }
   .bank-form-actions button { flex: 1 1 8rem; padding-inline: .5rem; font-size: .9rem; }

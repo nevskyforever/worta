@@ -46,6 +46,7 @@ describe('game bank', () => {
     for (const { code } of SUPPORTED_LANGUAGES) {
       await locale.setLanguage(code)
       expect(wrapper.get('#rewards-bank-title').text()).toBe(locale.translate('Банк'))
+      expect(wrapper.text()).not.toContain(locale.translate('Личные цели и экономика'))
       expect(wrapper.get('.process-button').text()).toBe(locale.translate('Проверить банковские события'))
       expect(wrapper.findAll('.bank-summary dd').map(item => item.text())).toEqual([
         '500', locale.formatNumber(12345), '3%', locale.formatNumber(1.234, 3) + '%',
@@ -56,6 +57,8 @@ describe('game bank', () => {
     }
     await wrapper.setProps({ bank: { credit_score: null, deposit: null, credit: null } })
     expect(wrapper.findAll('.bank-summary dd').every(item => item.text() === '—')).toBe(true)
+    await wrapper.setProps({ bank: undefined })
+    expect(wrapper.get('.panel-heading').text()).toBe(locale.translate('Банк'))
   })
 
   it('keeps deposit selected by default and passes the entered values and interest flag through the original commands', async () => {

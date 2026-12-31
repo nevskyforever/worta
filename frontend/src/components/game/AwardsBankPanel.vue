@@ -44,10 +44,7 @@ const t = locale.translate
 <template>
   <section class="game-panel" :class="{ 'game-panel--bank': view === 'bank' && bank }" aria-labelledby="rewards-bank-title">
     <header v-if="view === 'bank' && !bank" class="panel-heading">
-      <div>
-        <p>{{ t('Личные цели и экономика') }}</p>
-        <h2 id="rewards-bank-title">{{ t('Банк') }}</h2>
-      </div>
+      <h2 id="rewards-bank-title">{{ t('Банк') }}</h2>
     </header>
 
     <CustomAwardsPanel
