@@ -777,6 +777,48 @@ fn order_dependency(
     }
     Ok(None)
 }
+// A recovered import may recognize an existing value, never supersede
+// a local migration or decision. A matching permutation alone says nothing
+// about edits to its members since the Stage events were applied.
+fn recovered_genesis_matches(
+    db: &Connection,
+    a: &str,
+    e: &Event,
+    local: &Value,
+) -> Result<bool, Error> {
+    let h = &e.header;
+    let order = h.entity_type == "stage_order";
+    let incoming = if order { &e.stage_ids } else { &e.stage };
+    if local != incoming {
+        return Ok(false);
+    }
+    let competing: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cloud_sync_stage_candidates
+             WHERE account_id=?1 AND project_id=?2 AND (?3 OR stage_id=?4))
+         OR EXISTS(SELECT 1 FROM cloud_sync_structural_migrations WHERE account_id=?1 AND project_id=?2)
+         OR EXISTS(SELECT 1 FROM cloud_sync_structural_order_intents WHERE account_id=?1 AND project_id=?2)
+         OR EXISTS(SELECT 1 FROM cloud_sync_structural_local_orders WHERE account_id=?1 AND project_id=?2)
+         OR EXISTS(SELECT 1 FROM cloud_sync_structural_events
+             WHERE account_id=?1 AND project_id=?2 AND event_id!=?5
+               AND (state IN ('unsealed','sealed') OR
+                    (entity_type=?6 AND entity_id=?4 AND operation='create')))",
+        params![a, h.project_id, order, h.entity_id, h.event_id, h.entity_type],
+        |r| r.get(0),
+    )?;
+    if competing {
+        return Ok(false);
+    }
+    if order {
+        for (stage, heads) in e.stage_heads.as_object().ok_or(Error::Invalid)? {
+            let refs: Vec<String> =
+                serde_json::from_value(heads.clone()).map_err(|_| Error::Invalid)?;
+            if content_reference_ready(db, a, &h.project_id, stage, &refs).is_err() {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
 fn write_stage(tx: &Transaction<'_>, e: &Event) -> Result<(), Error> {
     let h = &e.header;
     let s = &e.stage;
@@ -887,14 +929,17 @@ pub(crate) fn apply(
     }
     let mut max_revision = 0;
     let mut max_generation = 0;
+    let mut parent_conflict = false;
     for parent in &h.parent_event_ids {
-        let prior:Option<(i64,i64,String)>=tx.query_row("SELECT revision,generation,operation FROM cloud_sync_structural_events WHERE account_id=?1 AND event_id=?2 AND project_id=?3 AND entity_type=?4 AND entity_id=?5 AND state IN ('applied','conflict_preserved','tombstone_blocked')",params![a,parent,h.project_id,h.entity_type,h.entity_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-        let Some((r, g, op)) = prior else {
+        let prior:Option<(i64,i64,String,String)>=tx.query_row("SELECT revision,generation,operation,state FROM cloud_sync_structural_events WHERE account_id=?1 AND event_id=?2 AND project_id=?3 AND entity_type=?4 AND entity_id=?5 AND state IN ('applied','conflict_preserved','tombstone_blocked')",params![a,parent,h.project_id,h.entity_type,h.entity_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+        let Some((r, g, op, state)) = prior else {
             return block(tx, a, &e, "structural_parent_unknown");
         };
         if e.version == 1 && op == "delete" {
             return block(tx, a, &e, "structural_parent_revision_invalid");
         }
+        // A normal child cannot resolve a preserved local Stage or order.
+        parent_conflict |= e.version == 1 && state == "conflict_preserved";
         max_revision = max_revision.max(r);
         max_generation = max_generation.max(g);
     }
@@ -922,7 +967,7 @@ pub(crate) fn apply(
         return Err(Error::Invalid);
     }
     let old_tips = tips(&tx, a, &h.project_id, &h.entity_type, &h.entity_id)?;
-    let mut conflict = old_tips != h.parent_event_ids;
+    let mut conflict = parent_conflict || old_tips != h.parent_event_ids;
     if e.version == 2 {
         let expected:Option<String>=tx.query_row("SELECT expected_local_json FROM cloud_sync_structural_decisions WHERE account_id=?1 AND event_id=?2",params![a,h.event_id],|r|r.get(0)).optional()?;
         if let Some(expected) = expected {
@@ -949,6 +994,11 @@ pub(crate) fn apply(
     }
     // A distinct existing legacy value is never overwritten by remote genesis.
     // Preserve its exact raw source as a durable candidate before ACKing conflict.
+    let recovering = !own_event
+        && h.operation == "create"
+        && old_tips.is_empty()
+        && metadata::is_recovered_import(&tx, a, &h.project_id, seq)?;
+    let mut reuse_local = false;
     if h.entity_type == "stage" && h.operation == "create" && old_tips.is_empty() {
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM stages WHERE id=?1)",
@@ -957,8 +1007,10 @@ pub(crate) fn apply(
         )?;
         if exists {
             let (local, raw, unsupported) = snapshot(&tx, &h.project_id, &h.entity_id)?;
-            let self_echo = own_event;
-            if !self_echo || local != e.stage || !unsupported.is_empty() {
+            reuse_local = recovering
+                && unsupported.is_empty()
+                && recovered_genesis_matches(&tx, a, &e, &local)?;
+            if !reuse_local && (!own_event || local != e.stage || !unsupported.is_empty()) {
                 conflict = true;
                 let device: String = tx.query_row(
                     "SELECT device_id FROM cloud_sync_state WHERE account_id=?1",
@@ -986,19 +1038,32 @@ pub(crate) fn apply(
             }
         }
     }
-    if h.entity_type == "stage_order" && h.operation == "create" && old_tips.is_empty() {
+    if h.entity_type == "stage_order"
+        && h.operation == "create"
+        && old_tips.is_empty()
+        && !own_event
+    {
         let legacy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_sync_stage_candidates c WHERE c.account_id=?1 AND c.project_id=?2 AND NOT EXISTS(SELECT 1 FROM cloud_sync_structural_projection p WHERE p.account_id=c.account_id AND p.project_id=c.project_id AND p.entity_type='stage' AND p.entity_id=c.stage_id))",params![a,h.project_id],|r|r.get(0))?;
-        if legacy && !own_event {
-            conflict = true;
-            tx.execute(
-                "INSERT OR IGNORE INTO cloud_sync_structural_local_orders VALUES(?1,?2,?3,?4)",
-                params![
-                    a,
-                    h.project_id,
-                    h.event_id,
-                    json!(stage_ids(&tx, &h.project_id)?).to_string()
-                ],
+        // The origin may publish its first order after the recovered prefix.
+        // Keep a different local order even then, without extending adoption.
+        let late_order = !recovering
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM cloud_sync_project_bootstraps
+             WHERE account_id=?1 AND project_id=?2 AND bootstrap_id=?3
+               AND mode='import_remote' AND initial_max_server_sequence IS NOT NULL)",
+                params![a, h.project_id, h.bootstrap_id],
+                |r| r.get::<_, bool>(0),
             )?;
+        if legacy || recovering || late_order {
+            let local = json!(stage_ids(&tx, &h.project_id)?);
+            reuse_local = recovering && !legacy && recovered_genesis_matches(&tx, a, &e, &local)?;
+            if legacy || (recovering && !reuse_local) || (late_order && local != e.stage_ids) {
+                conflict = true;
+                tx.execute(
+                    "INSERT OR IGNORE INTO cloud_sync_structural_local_orders VALUES(?1,?2,?3,?4)",
+                    params![a, h.project_id, h.event_id, local.to_string()],
+                )?;
+            }
         }
     }
     let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_sync_structural_events WHERE account_id=?1 AND project_id=?2 AND entity_type=?3 AND entity_id=?4 AND event_id!=?5 AND state IN ('unsealed','sealed'))",params![a,h.project_id,h.entity_type,h.entity_id,h.event_id],|r|r.get(0))?;
@@ -1024,7 +1089,7 @@ pub(crate) fn apply(
     } else {
         "applied"
     };
-    if !conflict {
+    if !conflict && !reuse_local {
         if h.entity_type == "stage" {
             write_stage(&tx, &e)?;
         } else {
@@ -1039,6 +1104,8 @@ pub(crate) fn apply(
                 )?;
             }
         }
+    }
+    if !conflict {
         tx.execute("INSERT INTO cloud_sync_structural_projection VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,project_id,entity_type,entity_id) DO UPDATE SET head_event_id=excluded.head_event_id",params![a,h.project_id,h.entity_type,h.entity_id,h.event_id])?;
     }
     tx.execute("UPDATE cloud_sync_structural_events SET state=?1,blocker=NULL WHERE account_id=?2 AND event_id=?3",params![outcome,a,h.event_id])?;
@@ -3105,6 +3172,143 @@ mod tests {
             1
         );
         assert!(normal_order(&mut db, "project", &[], NOW).is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn stage_sync_recovered_import_reuses_exact_structural_genesis() {
+        let (mut db, path) = database();
+        metadata_active(&mut db);
+        legacy_stage(&db, "S1");
+        legacy_stage(&db, "S2");
+        metadata::mark_recovered_import_for_test(&db, ACCOUNT, "project");
+        // Preserve the full local bytes and order positions, even though only
+        // the portable fields and permutation participate in the comparison.
+        db.execute_batch(
+            "UPDATE stages SET payload_json=json_set(payload_json,'$.total',123);
+             CREATE TRIGGER forbid_stage_rewrite BEFORE UPDATE ON stages
+               BEGIN SELECT RAISE(ABORT,'rewrote existing stage'); END;
+             CREATE TRIGGER forbid_order_rewrite BEFORE DELETE ON stage_order
+               BEGIN SELECT RAISE(ABORT,'rewrote existing order'); END;",
+        )
+        .unwrap();
+        let one = event(101);
+        let mut two = event(102);
+        two.header.entity_id = "S2".into();
+        assert_eq!(apply_event(&mut db, &one, 2), "applied");
+        assert_eq!(apply_event(&mut db, &two, 3), "applied");
+        let permutation = order(103, &[one, two]);
+        assert_eq!(apply_event(&mut db, &permutation, 4), "applied");
+        assert_eq!(authority(&db, ACCOUNT, "project").unwrap().state, "active");
+        assert_eq!(ack(&mut db), 4);
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM cloud_sync_stage_candidates",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn stage_sync_recovered_import_keeps_unproven_stages() {
+        for source in [
+            "different",
+            "unsupported",
+            "captured",
+            "outside_initial_prefix",
+        ] {
+            let (mut db, path) = database();
+            metadata_active(&mut db);
+            legacy_stage(&db, "S1");
+            metadata::mark_recovered_import_for_test(&db, ACCOUNT, "project");
+            match source {
+                "different" => {
+                    db.execute("UPDATE stages SET payload_json=json_set(payload_json,'$.personal_goal',101)", []).unwrap();
+                }
+                "unsupported" => {
+                    db.execute(
+                        "UPDATE stages SET payload_json=json_set(payload_json,'$.private_field',1)",
+                        [],
+                    )
+                    .unwrap();
+                }
+                "captured" => {
+                    capture_candidate(&mut db, ACCOUNT, "project", "S1", NOW).unwrap();
+                }
+                _ => {}
+            }
+            let seq = if source == "outside_initial_prefix" {
+                101
+            } else {
+                2
+            };
+            let before = snapshot(&db, "project", "S1").unwrap();
+            let genesis = event(101);
+            assert_eq!(
+                apply_event(&mut db, &genesis, seq),
+                "conflict_preserved",
+                "{source}"
+            );
+            let child = update(&genesis, 102, "Later change");
+            assert_eq!(apply_event(&mut db, &child, seq + 1), "conflict_preserved");
+            assert_eq!(
+                apply_event(&mut db, &order(103, &[child]), seq + 2),
+                "conflict_preserved"
+            );
+            assert_eq!(snapshot(&db, "project", "S1").unwrap(), before);
+            assert!(has_conflicts(&db, ACCOUNT).unwrap());
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    #[test]
+    fn stage_sync_recovered_import_keeps_different_local_permutation() {
+        check_recovered_permutation(false);
+    }
+    #[test]
+    fn stage_sync_recovered_import_keeps_local_permutation_after_ready() {
+        check_recovered_permutation(true);
+    }
+    fn check_recovered_permutation(late: bool) {
+        let (mut db, path) = database();
+        metadata_active(&mut db);
+        legacy_stage(&db, "S1");
+        legacy_stage(&db, "S2");
+        metadata::mark_recovered_import_for_test(&db, ACCOUNT, "project");
+        let one = event(101);
+        let mut two = event(102);
+        two.header.entity_id = "S2".into();
+        assert_eq!(apply_event(&mut db, &one, 2), "applied");
+        assert_eq!(apply_event(&mut db, &two, 3), "applied");
+        let genesis = order(103, &[two, one]);
+        let seq = if late {
+            db.execute("UPDATE cloud_sync_project_bootstraps SET phase='ready'", [])
+                .unwrap();
+            101
+        } else {
+            4
+        };
+        assert_eq!(apply_event(&mut db, &genesis, seq), "conflict_preserved");
+        let mut child = genesis.clone();
+        child.header.event_id = id(104);
+        child.header.operation = "update".into();
+        child.header.revision = 2;
+        child.header.generation = 2;
+        child.header.parent_event_ids = vec![id(103)];
+        assert_eq!(apply_event(&mut db, &child, seq + 1), "conflict_preserved");
+        assert_eq!(stage_ids(&db, "project").unwrap(), vec!["S1", "S2"]);
+        let local: String = db
+            .query_row(
+                "SELECT order_json FROM cloud_sync_structural_local_orders",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(local, json!(["S1", "S2"]).to_string());
         drop(db);
         std::fs::remove_file(path).unwrap();
     }

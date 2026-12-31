@@ -269,6 +269,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const metadataAuthority = ref<Record<string, MetadataAuthorityView>>({})
   const canRunCycle = ref(false)
   const bindingPending = ref(false)
+  // Only for the current automatic recovery. Never retry a rejected registration
+  // on every page of another project's import or expose its token in Pinia.
+  const unprovenBindings = new Map<string, { token: string, cursor: number }>()
   const projectBindingWarning = computed(() => {
     if (canRunCycle.value || !['blocked', 'retryable_error'].includes(status.value)) return null
     if (bindingPending.value) {
@@ -360,6 +363,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     legalStale.value = false
     unlocked = false
     bindingPending.value = false
+    unprovenBindings.clear()
     pendingWrites.clear()
     readyNoteProjects.clear()
     incompleteSync.value = false
@@ -784,11 +788,25 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     function check() {
       if (!current(epoch) || !unlocked) throw new StaleAuthContextError()
     }
-    function blocked(code = registry.reasons[0]?.split(':', 1)[0] ?? 'cloud_projects_not_connected') {
-      return new CloudProjectBootstrapBlockedError(code, registry)
+    function pendingBindings() {
+      if (!projectBootstrapEnabled) return null
+      if (!unprovenBindings.size) return automaticBindingWork(registry)
+      // Only scheduling ignores rejected registrations, until new history
+      // arrives. Never change the actual registry or the exchange gate.
+      const remote = registry.remote.filter(item => {
+        const rejected = unprovenBindings.get(item.project_id)
+        return !rejected || rejected.token !== item.bootstrap_id || rejected.cursor !== registry.currentCursor
+      })
+      return automaticBindingWork({ ...registry, remote })
+    }
+    function blocked(code?: string) {
+      if (!code && unprovenBindings.size && automaticBindingWork(registry)?.length && pendingBindings() === null) {
+        code = 'local_binding_unproven'
+      }
+      return new CloudProjectBootstrapBlockedError(code ?? registry.reasons[0]?.split(':', 1)[0] ?? 'cloud_projects_not_connected', registry)
     }
     check()
-    const work = projectBootstrapEnabled ? automaticBindingWork(registry) : null
+    const work = pendingBindings()
     if (!registry.readyForNormalCycle && !work?.length) throw blocked()
     await applyRegistry(registry, epoch)
     check()
@@ -798,22 +816,26 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     // newly paused project or changed registration is not replayed blindly.
     for (const id of work ?? []) {
       check()
-      if (!automaticBindingWork(registry)?.includes(id)) break
+      if (!pendingBindings()?.includes(id)) continue
+      const token = registry.remote.find(remote => remote.project_id === id)?.bootstrap_id
+      if (!token) continue
       const project = projects.value.find(item => item.projectId === id)
-      if (!project) throw blocked('local_binding_unproven')
       let result: CloudProjectBootstrapProgress
       try {
         result = await diagnostics.run('projects', 'project_import', () => {
+          if (!project) throw blocked('local_binding_unproven')
           if (project.origin === 'remote') return runtime.importRemoteProject(id)
           if (!project.name) throw blocked('local_binding_unproven')
           return runtime.recoverExistingProject(id, project.name)
         })
       } catch (error) {
+        check()
         // Keep the durable cursor and give the other projects a turn.
         if (error instanceof MetadataImportContinuationError) continue
         if (error === 'local_binding_unproven'
           || (error instanceof CloudProjectBootstrapBlockedError && error.code === 'local_binding_unproven')) {
-          throw blocked('local_binding_unproven')
+          unprovenBindings.set(id, { token, cursor: registry.currentCursor })
+          continue
         }
         throw error
       }
@@ -961,6 +983,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         if (current(epoch) && bindingPending.value && !isSyncNetworkFailure(error)
           && !(error instanceof CloudProjectBootstrapBlockedError && error.registry)) {
           bindingPending.value = false
+          unprovenBindings.clear()
           stopRecovery()
         }
         setFailure(error, epoch)
@@ -1089,6 +1112,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     canRunCycle.value = registry.readyForNormalCycle
     if (!canRunCycle.value || bindingPending.value) stopRecovery()
     bindingPending.value = allowRecovery && projectBootstrapEnabled && automaticBindingWork(registry) !== null
+    if (!bindingPending.value) unprovenBindings.clear()
     if (!canRunCycle.value) {
       if (bindingPending.value) scheduleRecovery(epoch, recoveryGeneration, false)
       if (unlocked && status.value !== 'syncing') status.value = 'blocked'
@@ -1888,6 +1912,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     stopRecovery()
     unlocked = false
     bindingPending.value = false
+    unprovenBindings.clear()
     pendingWrites.clear()
     readyNoteProjects.clear()
     clearPending()

@@ -67,6 +67,12 @@ interface BootstrapIdentity {
   readonly deviceId: string
 }
 
+type ImportSource = MetadataImportSnapshot | 'recover_existing' | { recoverExisting: MetadataImportSnapshot } | null
+
+function isRecovery(source?: ImportSource) {
+  return source === 'recover_existing' || (source != null && 'recoverExisting' in source)
+}
+
 interface BootstrapWorkers {
   assertUnlocked(context: AuthContextSnapshot, identity: BootstrapIdentity): void
   registerDevice(localAccountId: string, deviceId: string): Promise<unknown>
@@ -163,10 +169,10 @@ export class CloudProjectBootstrapCoordinator {
     projectId: string,
     displayName: string,
     report?: CloudProjectBootstrapReporter,
-    source?: MetadataImportSnapshot | 'recover_existing' | null,
+    source?: ImportSource,
   ): Promise<CloudProjectBootstrapProgress> {
     return this.runSingleFlight(
-      `${source === 'recover_existing' ? 'recover' : 'import'}:${identity.localAccountId}:${identity.deviceId}:${projectId}`,
+      `${isRecovery(source) ? 'recover' : 'import'}:${identity.localAccountId}:${identity.deviceId}:${projectId}`,
       () => this.importRemoteProjectOnce(identity, projectId, displayName, report, source),
     )
   }
@@ -252,7 +258,7 @@ export class CloudProjectBootstrapCoordinator {
     projectId: string,
     displayName: string,
     report?: CloudProjectBootstrapReporter,
-    source?: MetadataImportSnapshot | 'recover_existing' | null,
+    source?: ImportSource,
   ): Promise<CloudProjectBootstrapProgress> {
     const context = this.auth.requireContext()
     const remote = await this.auth.authorized(token => cloudProjectsApi.listBootstraps(token))
@@ -261,13 +267,20 @@ export class CloudProjectBootstrapCoordinator {
     if (!descriptor || descriptor.state !== 'active' || !descriptor.bootstrap_id || !descriptor.origin_device_id) {
       throw new CloudProjectBootstrapBlockedError('remote_project_not_active')
     }
-    const metadataImport = source === 'recover_existing' ? null : source
+    const metadataImport = !source || source === 'recover_existing' ? null
+      : 'recoverExisting' in source ? source.recoverExisting : source
     if (metadataImport?.cursor !== undefined && remote.value.current_cursor > metadataImport.cursor) throw new MetadataImportContinuationError(metadataImport.cursor)
     if (metadataImport && metadataImport.bootstrapId !== descriptor.bootstrap_id) throw new CloudProjectBootstrapBlockedError('metadata_import_lineage')
     // Existing local data must never fall back to creating an imported shell.
-    // Only the native transaction can verify its previously applied history.
+    // SQLite must check the retained authenticated history against the local
+    // project in the same transaction that installs the binding.
     let recovery
-    if (source === 'recover_existing') {
+    if (isRecovery(source)) {
+      if (metadataImport && (!metadataImport.metadata || !metadataImport.head
+        || metadataImport.tips.length !== 1 || metadataImport.tips[0] !== metadataImport.head
+        || metadataImport.cursor !== remote.value.current_cursor || descriptor.origin_device_id === identity.deviceId)) {
+        throw new CloudProjectBootstrapBlockedError('local_binding_unproven')
+      }
       const { initial_event_count: count, initial_max_server_sequence: sequence } = descriptor
       if (count === null || sequence === null || !Number.isSafeInteger(count)
         || !Number.isSafeInteger(sequence) || count < 0 || sequence < count || sequence > remote.value.current_cursor) {

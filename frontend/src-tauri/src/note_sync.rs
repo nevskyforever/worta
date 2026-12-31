@@ -1839,6 +1839,88 @@ mod remote_apply_tests {
     }
 
     #[test]
+    fn bootstrap_recovery_adopts_only_equal_initial_note_without_mutation() {
+        for (verified, same) in [(true, true), (true, false), (false, true)] {
+            let mut connection = database();
+            let db = connection.connection();
+            if verified {
+                db.execute(
+                    "INSERT INTO cloud_sync_project_bootstraps(
+                    project_id,account_id,device_id,bootstrap_id,mode,phase,created_at,updated_at)
+                    VALUES('p',?1,?2,?3,'upload_existing','prepared','now','now')",
+                    rusqlite::params![ACCOUNT, PULLING_DEVICE, canonical_uuid_v4().unwrap()],
+                )
+                .unwrap();
+                crate::project_metadata_sync::mark_recovered_import_for_test(db, ACCOUNT, "p");
+            }
+            let first = plaintext(
+                CREATE_EVENT,
+                None,
+                1,
+                "upsert",
+                "2026-01-01T00:00:00.000000Z",
+                "original",
+            );
+            let mut local: serde_json::Value =
+                serde_json::from_str(&verified_incoming_note(&first).unwrap().version_json)
+                    .unwrap();
+            local["revision"] = 7.into();
+            local["updated_at"] = "2026-01-01T00:00:00+00:00".into();
+            if !same {
+                local["content"] = "unsent edit".into();
+            }
+            let raw = local.to_string();
+            connection
+                .authorize_once(
+                    RemoteApplyAuthorization {
+                        event_id: CREATE_EVENT,
+                        account_id: ACCOUNT,
+                        project_id: "p",
+                        entity_id: "n",
+                        operation: "upsert",
+                        payload_json: Some(&raw),
+                        prior_payload_json: None,
+                    },
+                    |tx| {
+                        tx.execute(
+                            "INSERT INTO notes(id,project_id,updated_at,payload_json)
+                            VALUES('n','p','2026-01-01T00:00:00+00:00',?1)",
+                            [&raw],
+                        )?;
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            let command = received(&connection, first, 1, REMOTE_DEVICE);
+            let result = apply_verified_received_note(&mut connection, &command).unwrap();
+            assert_eq!(
+                result,
+                if verified && same {
+                    ApplyVerifiedReceivedNoteResult::Applied
+                } else {
+                    ApplyVerifiedReceivedNoteResult::Conflict
+                }
+            );
+            let db = connection.connection();
+            assert_eq!(
+                db.query_row("SELECT payload_json FROM notes", [], |r| r
+                    .get::<_, String>(0))
+                    .unwrap(),
+                raw
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM cloud_sync_note_causal_history",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                i64::from(verified && same)
+            );
+        }
+    }
+
+    #[test]
     fn remote_apply_create_does_not_overwrite_unproven_existing_note() {
         let mut connection = database();
         let local_plaintext = plaintext(
@@ -9946,7 +10028,7 @@ pub(crate) fn list_cloud_project_bootstraps(
     Ok(records)
 }
 
-/// Recover only the lost bootstrap row. Never recreate the project, write the
+/// Recover only the binding records. Never recreate the project, write the
 /// incoming metadata over local edits, or advance either account cursor.
 fn recover_project_bootstrap(
     tx: &Transaction<'_>,
@@ -9956,8 +10038,7 @@ fn recover_project_bootstrap(
     let origin = &descriptor.origin_device_id;
     let count = descriptor.initial_event_count;
     let max_sequence = descriptor.initial_max_server_sequence;
-    if command.authenticated_metadata.is_some()
-        || !crate::project_metadata_sync::uuid(origin)
+    if !crate::project_metadata_sync::uuid(origin)
         || !(0..=command.remote_high_water).contains(&max_sequence)
         || !(0..=max_sequence).contains(&count)
         || (count == 0) != (max_sequence == 0)
@@ -9977,17 +10058,27 @@ fn recover_project_bootstrap(
         ],
         |r| r.get(0),
     )?;
-    if !available
-        || !crate::project_metadata_sync::has_bootstrap_history(
-            tx,
-            &command.account_id,
-            &command.project_id,
-            &command.device_id,
-            &command.bootstrap_id,
-            origin,
-            command.remote_high_water,
-        )?
-    {
+    if !available {
+        return Err(NoteSyncError::UnprovenLocalBinding);
+    }
+    if let Some(head) = &command.authenticated_metadata {
+        if !crate::project_metadata_sync::matches_initial_import(tx, command, origin, head)? {
+            return Err(NoteSyncError::UnprovenLocalBinding);
+        }
+        tx.execute(
+            "INSERT INTO cloud_sync_project_bindings(project_id,account_id,created_at,updated_at)
+             VALUES(?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            rusqlite::params![command.project_id, command.account_id],
+        )?;
+    } else if !crate::project_metadata_sync::has_bootstrap_history(
+        tx,
+        &command.account_id,
+        &command.project_id,
+        &command.device_id,
+        &command.bootstrap_id,
+        origin,
+        command.remote_high_water,
+    )? {
         return Err(NoteSyncError::UnprovenLocalBinding);
     }
     // On the originating device, recover the original frozen cohort boundary
@@ -10018,7 +10109,16 @@ fn recover_project_bootstrap(
                 Some(sequence),
             )
         } else {
-            ("import_remote", "captured", 0, 0, None)
+            (
+                "import_remote",
+                "captured",
+                0,
+                0,
+                command
+                    .authenticated_metadata
+                    .as_ref()
+                    .map(|_| max_sequence),
+            )
         };
     tx.execute(
         "INSERT INTO cloud_sync_project_bootstraps(
@@ -15859,7 +15959,27 @@ fn apply_received_note_with_content(
                     return Ok((None, plan));
                 }
 
-                let import_choice=if content.is_some() && incoming.revision==1 && source_device_id!=command.pulling_device_id {
+                // A verified, previously unbound copy can contain the very
+                // first Note snapshot already. Adopt its causal history only
+                // when the complete visible record still matches. Leave its
+                // local revision, timestamps and editor payload untouched.
+                let same_initial_note = if incoming.revision == 1 && incoming.payload_json.is_some()
+                    && crate::project_metadata_sync::is_recovered_import(
+                        transaction, &command.account_id, &incoming.project_id, command.server_sequence,
+                    )? {
+                    let local: Option<String> = transaction.query_row(
+                        "SELECT payload_json FROM notes WHERE id=?1 AND project_id=?2
+                         AND NOT EXISTS(SELECT 1 FROM cloud_sync_outbox WHERE project_id=?2
+                                        AND entity_type='note' AND entity_id=?1)
+                         AND NOT EXISTS(SELECT 1 FROM cloud_sync_note_causal_history
+                                        WHERE project_id=?2 AND entity_id=?1)",
+                        rusqlite::params![incoming.entity_id, incoming.project_id], |r|r.get(0),
+                    ).optional()?;
+                    local.is_some_and(|raw| note_snapshot_semantically_matches_visible(
+                        &incoming.version_json, &raw, "remote_applied",
+                    ))
+                } else { false };
+                let import_choice=if !same_initial_note && content.is_some() && incoming.revision==1 && source_device_id!=command.pulling_device_id {
                     let existing:Option<String>=transaction.query_row("SELECT payload_json FROM notes WHERE id=?1 AND project_id=?2",rusqlite::params![incoming.entity_id,incoming.project_id],|r|r.get(0)).optional()?;
                     let authenticated:bool=transaction.query_row("SELECT EXISTS(SELECT 1 FROM cloud_sync_note_causal_history WHERE account_id=?1 AND project_id=?2 AND entity_id=?3)",rusqlite::params![command.account_id,incoming.project_id,incoming.entity_id],|r|r.get(0))?;
                     if let Some(local)=existing.filter(|_|!authenticated){
@@ -15936,12 +16056,13 @@ fn apply_received_note_with_content(
                         ApplyVerifiedReceivedNoteResult::Conflict, "conflict", "conflicting_head")
                         .map_err(Into::into);
                 }
-                if incoming.revision == 1 && existing.is_some() && !import_choice {
+                if incoming.revision == 1 && existing.is_some() && !import_choice && !same_initial_note {
                     return classify_remote_apply(transaction, command,
                         ApplyVerifiedReceivedNoteResult::Conflict, "conflict", "conflicting_head")
                         .map_err(Into::into);
                 }
                 let (mutation, authorization) = match (&incoming.payload_json, existing) {
+                    (Some(_), Some(_)) if same_initial_note => (RemoteNoteMutation::None, None),
                     (Some(payload_json), None) => (
                         RemoteNoteMutation::Insert { payload_json: payload_json.clone(), updated_at: incoming.updated_at.clone() },
                         Some(OwnedRemoteApplyAuthorization {

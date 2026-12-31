@@ -311,7 +311,20 @@ export class NoteSyncRuntime {
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
     this.assertUnlocked(context, identity)
-    const result = await this.bootstrap.importRemoteProject(this.bootstrapIdentity(identity), projectId, localName, undefined, 'recover_existing')
+    const scope = this.bootstrapIdentity(identity)
+    let result: CloudProjectBootstrapProgress
+    try {
+      result = await this.bootstrap.importRemoteProject(scope, projectId, localName, undefined, 'recover_existing')
+    } catch (error) {
+      // Only a native refusal to prove the old binding permits a second
+      // attempt. A fresh profile can still contain the original local project.
+      if (error !== 'local_binding_unproven') throw error
+      this.assertUnlocked(context, identity)
+      const snapshot = await this.metadata.importSnapshot(identity.local_account_id, identity.device_id, projectId)
+      this.assertUnlocked(context, identity)
+      if (!snapshot?.head || !snapshot.metadata) throw error
+      result = await this.bootstrap.importRemoteProject(scope, projectId, localName, undefined, { recoverExisting: snapshot })
+    }
     this.assertUnlocked(context, identity)
     return result
   }

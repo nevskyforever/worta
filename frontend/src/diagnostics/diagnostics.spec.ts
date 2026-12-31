@@ -56,9 +56,10 @@ describe('support diagnostic privacy and orchestration', () => {
     expect(safeError(new Error(secret)).error_code).toBe('unknown_error')
     expect(safeError({code: secret, message: secret})).toEqual({error_code: 'unknown_error', error_class: 'Error'})
   })
-  it('keeps only exact allowlisted document and progress rejections from native commands', () => {
-    for (const code of ['document_stale_heads', 'progress_expected_head_stale', 'progress_histories_diverged']) {
+  it('keeps only exact allowlisted rejections from native commands', () => {
+    for (const code of ['document_stale_heads', 'progress_expected_head_stale', 'progress_histories_diverged', 'local_binding_unproven']) {
       expect(safeError(code).error_code).toBe(code)
+      expect(safeError({ code }).error_code).toBe(code)
       expect(safeError(new Error(code)).error_code).toBe(code)
       expect(safeError(code + ':' + secret).error_code).toBe('unknown_error')
       expect(safeError(new Error(code + ':' + secret)).error_code).toBe('unknown_error')
@@ -83,6 +84,7 @@ describe('central friendly presentations', () => {
     ['error','content_note_map_owned','Эти данные пока не поддерживаются'],
     ['error','content_note_unsupported_source','Эти данные пока не поддерживаются'],
     ['error','content_note_scope_mismatch','Требуется ваше внимание'],
+    ['error','local_binding_unproven','Требуется ваше внимание'],
     ['error','content_note_resource_limit','Не удалось обработать всю историю'],
     ['error','orphan','Ожидает связанных данных'], ['error','conflict_preserved','Изменения ожидают подтверждения'],
     ['error','stale_structural_resolution','Получены новые изменения'], ['error','metadata_import_resource_limit','Не удалось обработать всю историю'],

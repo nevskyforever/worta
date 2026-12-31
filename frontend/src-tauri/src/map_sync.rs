@@ -275,6 +275,26 @@ fn current(db: &Connection, p: &str, s: Option<&str>, now: &str) -> Result<Value
     let a = annotations(db, p, s, &data, now, None)?;
     canonical_map(&json!({"data":data,"annotations":a}))
 }
+// The canonical map gets note text from its nodes. Recovery also needs the
+// visible linked notes to exist and agree, including their original IDs.
+fn linked_notes_match(src: &Value, map: &Value) -> Result<bool> {
+    let mut linked = codec::validate_map(&map["data"], &map["annotations"])?;
+    for note in src["notes"].as_array().into_iter().flatten() {
+        if note["source_type"] != "mindmap" {
+            continue;
+        }
+        let Some(node) = note["source_node_id"].as_str() else {
+            return Ok(false);
+        };
+        let Some(text) = linked.remove(node) else {
+            return Ok(false);
+        };
+        if note["content"] != text || note["id"] != map["annotations"][node]["note_id"] {
+            return Ok(false);
+        }
+    }
+    Ok(linked.is_empty())
+}
 fn header(
     db: &Connection,
     a: &str,
@@ -925,6 +945,21 @@ pub(crate) fn apply(
   let mut unchanged=match(&prior,&local){(Some(raw),Ok(local))=>parse(raw)?==*local,(None,Ok(local))=>local.is_null(),_=>false};
   let decision:Option<String>=tx.query_row("SELECT expected_local FROM cloud_map_decisions WHERE account_id=?1 AND event_id=?2",params![a,h.event_id],|r|r.get(0)).optional()?;
   let decision_matches=decision.as_ref().is_some_and(|raw|parse(raw).ok()==Some(src.clone()));
+  // During verified recovery an exact first snapshot can authenticate the
+  // existing local value. A draft or any competing history still conflicts.
+  let reuse_local=!own && h.operation=="create" && e.mutation=="upsert"
+      && old.is_empty() && prior.is_none() && decision.is_none()
+      && local.as_ref().is_ok_and(|value|value==&e.map)
+      && metadata::is_recovered_import(tx,a,&h.project_id,seq)?
+      && !tx.query_row(
+       "SELECT EXISTS(SELECT 1 FROM cloud_map_events
+           WHERE account_id=?1 AND project_id=?2 AND entity_id=?3 AND event_id!=?4)
+        OR EXISTS(SELECT 1 FROM cloud_map_local_drafts WHERE account_id=?1 AND project_id=?2 AND entity_id=?3)
+        OR EXISTS(SELECT 1 FROM cloud_map_migrations WHERE account_id=?1 AND project_id=?2 AND entity_id=?3)
+        OR EXISTS(SELECT 1 FROM cloud_map_candidates WHERE account_id=?1 AND project_id=?2 AND entity_id=?3)",
+       params![a,h.project_id,h.entity_id,h.event_id],|r|r.get::<_,bool>(0))?
+      && linked_notes_match(&src,&e.map)?;
+  unchanged|=reuse_local;
   // A remote full-tip resolution may replace an already authenticated local
   // branch. Preserve an unpublished local draft that differs from every parent.
   if h.operation=="resolution" && !unchanged && !pending_owner(tx,a,&h.project_id,&h.entity_id)? {
@@ -940,6 +975,8 @@ pub(crate) fn apply(
   if !unchanged && (!own||conflict) {tx.execute("INSERT OR IGNORE INTO cloud_map_local_candidates VALUES(?1,?2,?3,?4,?5)",params![a,h.event_id,h.project_id,h.entity_id,src.to_string()])?;}
   let new_tips=advance_tips(tx,a,h,old)?;
   let plan=if conflict || own&&decision.is_none()&&local.as_ref().is_ok_and(|local|local!=&e.map){None}else{match projection(tx,&h.project_id,h.stage_id.as_deref(),&e.map,&h.updated_at){Ok(p)=>Some(p),Err(blocker)=>{tx.execute("UPDATE cloud_map_events SET state='waiting',blocker=?1 WHERE account_id=?2 AND event_id=?3",params![blocker.to_string(),a,h.event_id])?;tx.execute("UPDATE cloud_sync_inbox SET state='orphan',error_code=?1 WHERE account_id=?2 AND event_id=?3",params![blocker.to_string(),a,h.event_id])?;return Ok((vec![],None))}}};
+  // Keep projection validation and the receipt, without authorizing a visible rewrite.
+  let plan=plan.filter(|_|!reuse_local);
   let auth=plan.as_ref().map(|plan|sqlite::OwnedRemoteApplyAuthorization{event_id:h.event_id.clone(),account_id:a.clone(),project_id:h.project_id.clone(),entity_id:h.entity_id.clone(),operation:"upsert".into(),payload_json:Some(plan.encoded.clone()),prior_payload_json:Some(src.to_string())}).into_iter().collect();
   Ok((auth,Some(ApplyPlan{event:e.clone(),seq,nonce:nonce.to_vec(),ciphertext:ciphertext.to_vec(),outcome:if conflict{"conflict_preserved"}else{"applied"}.into(),projection:plan,new_tips,own})))
  },|tx,plan|->Result<String>{let a=&scope.account_id;let Some(plan)=plan else{let outcome:Option<String>=tx.query_row("SELECT outcome FROM cloud_map_apply_ledger WHERE account_id=?1 AND event_id=?2",params![a,e.header.event_id],|r|r.get(0)).optional()?;return Ok(outcome.unwrap_or("waiting".into()))};let h=&plan.event.header;
@@ -1359,6 +1396,72 @@ mod tests {
         assert_eq!(receive(&path, &e, 2), "applied");
         (sqlite::open_database(&path).unwrap(), path, e)
     }
+    #[test]
+    fn recovered_map_only_adopts_exact_genesis_without_rewriting_visible_data() {
+        for case in [
+            "equal",
+            "different",
+            "draft",
+            "ordinary",
+            "later",
+            "linked_note",
+        ] {
+            let (mut db, path) = seed(true);
+            let mut e = fixture();
+            if case != "ordinary" {
+                metadata::mark_recovered_import_for_test(&db, A, "P1");
+            }
+            if case == "different" {
+                e.map["data"]["nodeData"]["topic"] = json!("Another map");
+            }
+            if case == "draft" {
+                let tx = db.transaction().unwrap();
+                draft(&tx, A, "P1", None, &e.map, NOW).unwrap();
+                tx.commit().unwrap();
+            }
+            if case == "linked_note" {
+                let note = e.map["annotations"]["note-1"]["note_id"].as_str().unwrap();
+                assert_eq!(db.execute(
+                    "UPDATE notes SET payload_json=json_set(payload_json,'$.content','Local text') WHERE id=?1",
+                    [note],
+                ).unwrap(), 1);
+            }
+            let local = source(&db, "P1", None).unwrap();
+            let seq = if case == "later" { 101 } else { 2 };
+            drop(db);
+            let expected = if case == "equal" {
+                "applied"
+            } else {
+                "conflict_preserved"
+            };
+            assert_eq!(receive(&path, &e, seq), expected, "{case}");
+            let db = sqlite::open_database(&path).unwrap();
+            assert!(ack_proven(&db, A, seq).unwrap());
+            assert_eq!(source(&db, "P1", None).unwrap(), local);
+            let (remote, saved, candidate): (Vec<u8>, Option<String>, Option<String>) = db
+                .query_row(
+                    "SELECT e.canonical_frame, p.snapshot_json, c.source_json
+                 FROM cloud_map_events e
+                 LEFT JOIN cloud_map_projection p ON p.head_event_id=e.event_id
+                 LEFT JOIN cloud_map_local_candidates c ON c.event_id=e.event_id
+                 WHERE e.event_id=?1",
+                    [&e.header.event_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(remote, codec::encode(&e).unwrap());
+            if case == "equal" {
+                assert_eq!(parse(&saved.unwrap()).unwrap(), e.map);
+                assert!(candidate.is_none());
+            } else {
+                assert!(saved.is_none());
+                assert_eq!(parse(&candidate.unwrap()).unwrap(), local);
+            }
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     #[test]
     fn map_capture_preserves_guarded_progress_json() {
         let (mut db, path) = seed(true);

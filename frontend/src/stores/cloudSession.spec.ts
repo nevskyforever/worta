@@ -1866,6 +1866,97 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('recovers the other three local projects after an unproven first match and leaves the exchange blocked', async () => {
+    vi.useFakeTimers()
+    const instance = runtime()
+    const local = [1, 2, 3, 4].map(n => ({ id: 'private-id-' + n, name: 'Private book ' + n }))
+    const remote = local.map(({ id }) => ({
+      project_id: id, bootstrap_id: 'private-token-' + id, origin_device_id: DEVICE, state: 'active' as const,
+      initial_event_count: 1, initial_max_server_sequence: 1,
+    }))
+    let current = registry({ readyForCycle: false, readyForNormalCycle: false, remote,
+      reasons: local.map(({ id }) => 'missing_local_binding:' + id) })
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: current })
+    vi.mocked(instance.reconcileProjects).mockImplementation(async () => current)
+    vi.mocked(instance.recoverExistingProject).mockRejectedValueOnce('local_binding_unproven')
+      .mockImplementation(async id => {
+        const project = { ...bootstrapRecord('completing'), project_id: id, bootstrap_id: 'private-token-' + id }
+        current = { ...current, local: [...current.local, project], reasons: current.reasons.filter(r => r !== 'missing_local_binding:' + id) }
+        return { registry: current, project, hasRemainingWork: true }
+      })
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    configureCloudSessionProjectLoaderForTests(async () => local)
+    const store = useCloudSessionStore(); store.initialize()
+    const record = vi.spyOn(diagnostics, 'record')
+    try {
+      await store.login('user', 'password')
+      await store.unlock('key')
+      await vi.advanceTimersByTimeAsync(300_000)
+      window.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vi.mocked(instance.recoverExistingProject).mock.calls).toEqual(local.map(({ id, name }) => [id, name]))
+      expect(store.projects.map(project => project.status)).toEqual([
+        'blocked', 'completing_registration', 'completing_registration', 'completing_registration',
+      ])
+      expect(store.errorCode).toBe('local_binding_unproven')
+      expect(store.canRunCycle).toBe(false)
+      expect(store.projectBindingWarning).toContain('связь с облачной версией')
+      expect(instance.retry).not.toHaveBeenCalled()
+      expect(instance.importRemoteProject).not.toHaveBeenCalled()
+      expect(instance.bootstrapLocalProject).not.toHaveBeenCalled()
+      expect(record).toHaveBeenCalledWith('projects', 'project_import', 'failed', expect.any(String),
+        expect.objectContaining({ error_code: 'local_binding_unproven' }), 'error')
+      expect(JSON.stringify(record.mock.calls)).not.toMatch(/private-id|private-token|Private book/)
+      expect(JSON.stringify(store.$state)).not.toContain('private-token')
+    } finally {
+      record.mockRestore()
+      await store.dispose()
+    }
+  })
+
+  it('waits for registration and bounded imports beside an unproven match without looping on it', async () => {
+    vi.useFakeTimers()
+    const instance = runtime()
+    const first = { project_id: PROJECT, bootstrap_id: TOKEN, origin_device_id: DEVICE, state: 'active' as const,
+      initial_event_count: 1, initial_max_server_sequence: 1 }
+    const second = { ...first, project_id: 'second', bootstrap_id: 'second-token' }
+    const missing = registry({ readyForCycle: false, readyForNormalCycle: false,
+      reasons: ['missing_local_binding:' + PROJECT, 'missing_local_binding:second'],
+      remote: [first, { ...second, state: 'initializing', initial_event_count: null, initial_max_server_sequence: null }] })
+    const active = { ...missing, remote: [first, second] }
+    const imported = { ...bootstrapRecord('captured', 'import_remote'), project_id: 'second', bootstrap_id: second.bootstrap_id }
+    const partial = { ...active, local: [imported], reasons: ['missing_local_binding:' + PROJECT] }
+    vi.mocked(instance.unlock).mockResolvedValue({ identity: {} as never, registry: missing })
+    vi.mocked(instance.reconcileProjects).mockResolvedValueOnce(missing).mockResolvedValue(active)
+    vi.mocked(instance.recoverExistingProject).mockRejectedValue(new CloudProjectBootstrapBlockedError('local_binding_unproven'))
+    vi.mocked(instance.importRemoteProject).mockRejectedValueOnce(new MetadataImportContinuationError(16))
+      .mockResolvedValueOnce({ project: imported, registry: partial, hasRemainingWork: true })
+    configureCloudSessionRuntimeFactoryForTests(() => instance)
+    configureCloudSessionProjectLoaderForTests(async () => [{ id: PROJECT, name: 'Local' }])
+    const store = useCloudSessionStore(); store.initialize()
+    await store.login('user', 'password')
+    await store.unlock('key')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.projectBindingWarning).toContain('на другом устройстве')
+    expect(instance.importRemoteProject).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(store.projectBindingWarning).toContain('автоматически')
+    expect(instance.importRemoteProject).toHaveBeenCalledExactlyOnceWith('second')
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(instance.importRemoteProject).toHaveBeenCalledTimes(2)
+    expect(instance.recoverExistingProject).toHaveBeenCalledOnce()
+    expect(store.errorCode).toBe('local_binding_unproven')
+    expect(store.projectBindingWarning).toContain('связь с облачной версией')
+    expect(store.canRunCycle).toBe(false)
+    expect(instance.retry).not.toHaveBeenCalled()
+    vi.mocked(instance.reconcileProjects).mockResolvedValue(partial)
+    await store.syncAll()
+    expect(instance.recoverExistingProject).toHaveBeenCalledTimes(2)
+    expect(instance.importRemoteProject).toHaveBeenCalledTimes(2)
+    expect(instance.retry).not.toHaveBeenCalled()
+    await store.dispose()
+  })
+
   it('keeps an unproven same-ID copy blocked without retries, overwrite or a fallback import', async () => {
     vi.useFakeTimers()
     const missing = registry({

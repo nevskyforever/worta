@@ -368,8 +368,7 @@ pub(crate) fn prepare_metadata_genesis(
     Ok(event_id)
 }
 
-/// A registry descriptor or a freshly downloaded import snapshot alone cannot
-/// prove this local project's lineage. Require the previous reconciled head,
+/// Recover a missing bootstrap on a device with history. Require the previous reconciled head,
 /// its authenticated apply ledger and the retained envelope in the same scope.
 /// The current editor values can differ from this head (a pending local edit).
 pub(crate) fn has_bootstrap_history(
@@ -454,6 +453,146 @@ pub(crate) fn has_bootstrap_history(
         && h["updated_at"] == row.get::<_, String>(9)?)
 }
 
+/// A separate profile may already contain the source projects, but no cloud
+/// records at all. Verify the original portable snapshot, not just today's
+/// head (which may have advanced on the other device). This check never
+/// grants permission to replace local content or acknowledge an event.
+pub(crate) fn matches_initial_import(
+    tx: &rusqlite::Transaction<'_>,
+    command: &crate::note_sync::ImportRemoteCloudProjectCommand,
+    origin: &str,
+    expected: &Value,
+) -> rusqlite::Result<bool> {
+    let account = &command.account_id;
+    let project = &command.project_id;
+    let proof: Option<(String, String, i64, i64, Option<String>)> = tx.query_row(
+        "SELECT a.canonical_user_id,t.event_id,m.event_count,m.payload_bytes,
+                json_extract(p.payload_json,'$.cover_image')
+         FROM cloud_sync_metadata_imports m
+         JOIN cloud_sync_state s USING(account_id)
+         JOIN cloud_account_bindings a ON a.local_account_id=s.account_id
+         JOIN cloud_sync_metadata_import_tips t USING(account_id,project_id)
+         JOIN projects p ON p.id=m.project_id
+         WHERE m.account_id=?1 AND m.project_id=?2 AND m.bootstrap_id=?3
+           AND m.state='complete' AND m.blocker IS NULL AND m.cursor=?4
+           AND s.device_id=?5 AND s.pull_cursor=0 AND s.ack_cursor=0
+           AND (SELECT count(*) FROM cloud_sync_metadata_import_tips
+                WHERE account_id=?1 AND project_id=?2)=1
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_imports WHERE project_id=?2 AND account_id!=?1)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings WHERE project_id=?2)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_inbox WHERE project_id=?2)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_outbox WHERE project_id=?2)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_events WHERE project_id=?2)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_candidates WHERE project_id=?2)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_reconciliation WHERE project_id=?2)
+           AND NOT EXISTS(SELECT 1 FROM cloud_sync_metadata_projection WHERE project_id=?2)
+           AND NOT EXISTS(SELECT 1 FROM projects WHERE id!=?2 AND name=?6)",
+        params![account,project,command.bootstrap_id,command.remote_high_water,
+            command.device_id,expected["name"].as_str()],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
+    ).optional()?;
+    let Some((user, head, count, bytes, cover)) = proof else {
+        return Ok(false);
+    };
+    if origin == command.device_id || !uuid(&user) || count == 0 {
+        return Ok(false);
+    }
+    let Ok(local) = visible_metadata(tx, project) else {
+        return Ok(false);
+    };
+    let mut statement = tx.prepare(
+        "SELECT event_id,server_sequence,canonical_payload FROM cloud_sync_metadata_import_events
+         WHERE account_id=?1 AND project_id=?2 ORDER BY server_sequence",
+    )?;
+    let mut rows = statement.query(params![account, project])?;
+    let mut previous = None;
+    let mut seen = 0;
+    let mut size = 0;
+    let mut cover_checked = false;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let sequence: i64 = row.get(1)?;
+        let raw: Vec<u8> = row.get(2)?;
+        let Ok(value) = decode_metadata_event(&raw, project) else {
+            return Ok(false);
+        };
+        let h = &value["header"];
+        let metadata = &value["metadata"];
+        if sequence > command.remote_high_water
+            || h["account_id"] != user
+            || h["event_id"] != id
+            || h["bootstrap_id"] != command.bootstrap_id
+            || metadata.is_null()
+            || (id == head && metadata != expected)
+        {
+            return Ok(false);
+        }
+        // Only a linear series of authenticated descendants of this origin
+        // is unambiguous. Do not select branches during account bootstrap.
+        if let Some(parent) = previous {
+            if h["operation"] != "update" || h["parent_event_ids"] != json!([parent]) {
+                return Ok(false);
+            }
+        } else if h["operation"] != "create" || h["device_id"] != origin || *metadata != local {
+            return Ok(false);
+        }
+        if !cover_checked {
+            if let Some(reference) = metadata.get("cover_reference") {
+                let Ok(verified) =
+                    crate::project_cover_sync::require_material(tx, account, project, reference)
+                else {
+                    return Ok(false);
+                };
+                if verified != cover {
+                    return Ok(false);
+                }
+                cover_checked = true;
+            }
+        }
+        previous = Some(id);
+        size += raw.len() as i64;
+        seen += 1;
+    }
+    Ok(previous.as_ref() == Some(&head)
+        && seen.min(IMPORT_COUNTER_MAX) == count
+        && size == bytes
+        && (cover.is_none() || cover_checked))
+}
+
+/// Only recovery of a pre-existing copy retains the origin's cohort boundary
+/// on an import. Restrict exact-value adoption to the verified initial prefix.
+pub(crate) fn is_recovered_import(
+    db: &Connection,
+    account: &str,
+    project: &str,
+    sequence: i64,
+) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cloud_sync_project_bootstraps b
+         JOIN cloud_sync_metadata_imports m USING(account_id,project_id,bootstrap_id)
+         WHERE b.account_id=?1 AND b.project_id=?2 AND b.mode='import_remote'
+           AND b.phase='captured' AND b.remote_state='active'
+           AND b.initial_max_server_sequence IS NOT NULL AND ?3 BETWEEN 1 AND b.remote_high_water
+           AND m.state='complete' AND m.event_count>0 AND m.cursor=b.remote_high_water)",
+        params![account, project, sequence],
+        |r| r.get(0),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn mark_recovered_import_for_test(db: &Connection, account: &str, project: &str) {
+    db.execute(
+        "UPDATE cloud_sync_project_bootstraps SET mode='import_remote',phase='captured',
+        remote_state='active',initial_max_server_sequence=0,remote_high_water=100
+        WHERE account_id=?1 AND project_id=?2",
+        params![account, project],
+    )
+    .unwrap();
+    db.execute("INSERT INTO cloud_sync_metadata_imports(account_id,project_id,bootstrap_id,cursor,state,event_count)
+        SELECT account_id,project_id,bootstrap_id,100,'complete',1 FROM cloud_sync_project_bootstraps
+        WHERE account_id=?1 AND project_id=?2",params![account,project]).unwrap();
+}
+
 /// Stores an authenticated plaintext event in a transaction. The visible
 /// project row is untouched; concurrent genesis tips remain explicit.
 pub(crate) fn preserve_authenticated_event(
@@ -527,6 +666,19 @@ pub(crate) fn preserve_authenticated_event_checked(
         }
         return Err(MetadataError::Scope);
     };
+    // The preview has its own cursor. During the normal account pull
+    // authenticate and apply the very same events at the same positions.
+    if is_recovered_import(&tx, account, project, server_sequence)?
+        && !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cloud_sync_metadata_import_events
+             WHERE account_id=?1 AND project_id=?2 AND event_id=?3
+               AND server_sequence=?4 AND canonical_payload=?5)",
+            params![account, project, event_id, server_sequence, bytes],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(MetadataError::Conflict);
+    }
     if in_device != device
         || in_project != project
         || in_entity != project
@@ -2058,6 +2210,167 @@ mod tests {
                 initial_max_server_sequence: 0,
             }),
         }
+    }
+
+    #[test]
+    fn bootstrap_recovery_checks_initial_snapshot_and_verified_cover_atomically() {
+        use sha2::{Digest, Sha256};
+        let (mut db, path) = database_with_contents(true);
+        db.execute_batch(
+            "DELETE FROM cloud_sync_project_bootstraps;
+            DELETE FROM cloud_sync_project_bindings;",
+        )
+        .unwrap();
+        let peer = new_event_id().unwrap();
+        let genesis = new_event_id().unwrap();
+        let head = new_event_id().unwrap();
+        let reference = json!({"version":1,"blob_id":new_event_id().unwrap(),"crypto_version":1,
+            "aad_version":1,"mime_type":"image/jpeg","plaintext_size":4,"key_fingerprint":"a".repeat(64),
+            "envelope_sha256":format!("{:x}",Sha256::digest(json!({"aad_version":1,"crypto_version":1,
+                "nonce":crate::note_sync::encode_canonical_base64url(&[0;24]),
+                "ciphertext":crate::note_sync::encode_canonical_base64url(&[1;20])}).to_string().as_bytes()))});
+        let scope = MetadataScope {
+            account_id: ACCOUNT.into(),
+            canonical_user_id: USER.into(),
+            device_id: DEVICE.into(),
+        };
+        crate::project_cover_sync::command(&mut db,&scope,"project","material",
+            &json!({"reference":reference,"nonce":vec![0;24],"ciphertext":vec![1;20],"jpeg":[255,216,255,217]}),NOW).unwrap();
+        let mut next: Value = serde_json::from_slice(&causal_event(
+            &head,
+            &peer,
+            "New name",
+            "update",
+            std::slice::from_ref(&genesis),
+            2,
+            2,
+        ))
+        .unwrap();
+        next["version"] = json!(2);
+        next["metadata"]["cover_reference"] = reference.clone();
+        let mut cmd = recovery_command(&peer);
+        cmd.authenticated_metadata = Some(next["metadata"].clone());
+        let rejected =
+            |db: &mut Connection, command: &note_sync::ImportRemoteCloudProjectCommand| {
+                assert!(matches!(
+                    note_sync::import_remote_cloud_project(db, command),
+                    Err(note_sync::NoteSyncError::UnprovenLocalBinding)
+                ));
+                assert_eq!(
+                    db.query_row(
+                        "SELECT COUNT(*) FROM cloud_sync_project_bindings",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                    0
+                );
+            };
+        rejected(&mut db, &cmd);
+        let page = MetadataImportPage {
+            expected_cursor: 0,
+            next_cursor: 2,
+            has_more: false,
+            page_events: 2,
+            page_identity: "a".repeat(64),
+            events: vec![
+                MetadataImportEvent {
+                    server_sequence: 1,
+                    plaintext: event(&genesis, &peer, "Local name"),
+                },
+                MetadataImportEvent {
+                    server_sequence: 2,
+                    plaintext: next.to_string().into_bytes(),
+                },
+            ],
+        };
+        commit_metadata_import_page(&mut db, ACCOUNT, USER, "project", BOOT, &page).unwrap();
+        // No visible cover, then an exact cover with a distinct local edit.
+        rejected(&mut db, &cmd);
+        let cover =
+            crate::project_cover_sync::require_material(&db, ACCOUNT, "project", &reference)
+                .unwrap()
+                .unwrap();
+        db.execute("UPDATE projects SET payload_json=json_set(payload_json,'$.cover_image',?1,'$.personal_goal',101)",[cover]).unwrap();
+        rejected(&mut db, &cmd);
+        db.execute(
+            "UPDATE projects SET payload_json=json_set(payload_json,'$.personal_goal',100)",
+            [],
+        )
+        .unwrap();
+        for invalid in [
+            note_sync::ImportRemoteCloudProjectCommand {
+                remote_high_water: 3,
+                ..cmd.clone()
+            },
+            note_sync::ImportRemoteCloudProjectCommand {
+                recover_existing: recovery_command(DEVICE).recover_existing,
+                ..cmd.clone()
+            },
+            note_sync::ImportRemoteCloudProjectCommand {
+                authenticated_metadata: Some(visible_metadata(&db, "project").unwrap()),
+                ..cmd.clone()
+            },
+        ] {
+            rejected(&mut db, &invalid);
+        }
+        db.execute_batch(
+            "CREATE TRIGGER reject_bootstrap BEFORE INSERT ON cloud_sync_project_bootstraps
+            BEGIN SELECT RAISE(ABORT,'rollback test'); END;",
+        )
+        .unwrap();
+        assert!(note_sync::import_remote_cloud_project(&mut db, &cmd).is_err());
+        assert_eq!(
+            db.query_row(
+                "SELECT COUNT(*) FROM cloud_sync_project_bindings",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        db.execute_batch("DROP TRIGGER reject_bootstrap").unwrap();
+        drop(db);
+        let mut db = sqlite::open_database(&path).unwrap();
+        let restored = note_sync::import_remote_cloud_project(&mut db, &cmd).unwrap();
+        assert_eq!(restored.phase, "captured");
+        assert!(is_recovered_import(&db, ACCOUNT, "project", 2).unwrap());
+        assert!(!is_recovered_import(&db, ACCOUNT, "project", 3).unwrap());
+        inbound(&db, &genesis, &peer, 1);
+        assert!(matches!(
+            preserve_authenticated_event(
+                &mut db,
+                ACCOUNT,
+                "project",
+                &event(&genesis, &peer, "Substituted"),
+                NOW
+            ),
+            Err(MetadataError::Conflict)
+        ));
+        assert_eq!(
+            preserve_authenticated_event(
+                &mut db,
+                ACCOUNT,
+                "project",
+                &page.events[0].plaintext,
+                NOW
+            )
+            .unwrap(),
+            "applied"
+        );
+        assert_eq!(
+            visible_metadata(&db, "project").unwrap()["name"],
+            "Local name"
+        );
+        assert_eq!(
+            db.query_row("SELECT payload_json FROM notes", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "{}"
+        );
+        assert_eq!(ack_candidate(&mut db), 0);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

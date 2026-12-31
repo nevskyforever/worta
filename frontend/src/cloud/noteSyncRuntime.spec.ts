@@ -213,6 +213,28 @@ describe('headless normal-user Notes sync runtime', () => {
     expect(h.bootstrap.setPaused).toHaveBeenCalledWith(identity, 'project', true)
   })
 
+  it('checks authenticated history on a fresh profile without importing over local data', async () => {
+    const h = harness(); await h.runtime.login('user', 'account-password'); await h.runtime.unlock('passphrase')
+    const snapshot = { bootstrapId: 'token', cursor: 15, metadata: { name: 'Updated' } as never, head: 'head', tips: ['head'] }
+    const preview = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'importSnapshot').mockResolvedValue(snapshot)
+    const result = { project: {}, registry: READY_REGISTRY, hasRemainingWork: false }
+    h.bootstrap.importRemoteProject.mockRejectedValueOnce('local_binding_unproven').mockResolvedValueOnce(result)
+    try {
+      await expect(h.runtime.recoverExistingProject('project', 'Original')).resolves.toEqual(result)
+      expect(preview).toHaveBeenCalledExactlyOnceWith(IDENTITY.local_account_id, IDENTITY.device_id, 'project')
+      expect(h.bootstrap.importRemoteProject).toHaveBeenLastCalledWith(
+        { localAccountId: IDENTITY.local_account_id, deviceId: IDENTITY.device_id },
+        'project', 'Original', undefined, { recoverExisting: snapshot })
+      h.bootstrap.importRemoteProject.mockRejectedValueOnce('local_binding_unproven').mockRejectedValueOnce('storage_error')
+      preview.mockResolvedValueOnce(null)
+      await expect(h.runtime.recoverExistingProject('project', 'Original')).rejects.toBe('local_binding_unproven')
+      await expect(h.runtime.recoverExistingProject('project', 'Original')).rejects.toBe('storage_error')
+      expect(preview).toHaveBeenCalledTimes(2)
+      expect(h.bootstrap.importRemoteProject).toHaveBeenCalledTimes(4)
+      expect(h.bootstrap.bootstrapLocalProject).not.toHaveBeenCalled()
+    } finally { preview.mockRestore() }
+  })
+
   it('waits for the authenticated project name before automatic import, including after a partial registration', async () => {
     const h = harness(); await h.runtime.login('user', 'account-password'); await h.runtime.unlock('passphrase')
     const snapshot = { bootstrapId: 'token', cursor: 15, metadata: { name: 'Verified' } as never, head: 'head', tips: ['head'] }

@@ -321,6 +321,7 @@ const SAFE_CODES: &[&str] = &[
     "bootstrap_operation_in_progress",
     "local_project_lineage_not_found",
     "missing_local_binding",
+    "local_binding_unproven",
     "missing_remote_registration",
     "lineage_conflict",
     "local_device_conflict",
@@ -652,6 +653,18 @@ mod tests {
         assert!(rows.iter().all(|e| e["correlation_id"] == id));
         assert_eq!(rows[2]["context"]["error_code"], "Validation");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn diagnostics_only_keep_exact_unproven_binding_code() {
+        let db = Connection::open_in_memory().unwrap();
+        let mut event = fixture("failed", 1);
+        event["subsystem"] = json!("projects");
+        event["operation"] = json!("project_import");
+        event["context"] = json!({"error_code":"local_binding_unproven"});
+        let safe = sanitize(&db, &event).unwrap();
+        assert_eq!(safe["context"], event["context"]);
+        event["context"] = json!({"error_code":"local_binding_unproven:private-project"});
+        assert_eq!(sanitize(&db, &event).unwrap()["context"], json!({}));
     }
     #[test]
     fn diagnostics_frontend_and_native_allowlists_match() {

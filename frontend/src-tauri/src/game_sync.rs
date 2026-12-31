@@ -1853,6 +1853,7 @@ struct ApplyPlan {
     snapshot: Value,
     tips: Vec<String>,
     payload: Option<String>,
+    reuse_local: bool,
     recheck_local_reward: bool,
 }
 fn retain_blocker(db: &Connection, a: &str, key: &str, id: &str, code: &str) -> Result<()> {
@@ -1885,16 +1886,7 @@ fn local_source(db: &Connection) -> Result<(Option<String>, Value)> {
     };
     Ok((raw, value))
 }
-fn local_matches(db: &Connection, a: &str, e: &Value, current: &Value) -> Result<bool> {
-    let key = owner(e);
-    let prior: Option<String> = db
-        .query_row(
-            "SELECT snapshot_json FROM cloud_game_projection WHERE account_id=?1 AND owner_key=?2",
-            params![a, key],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(sql)?;
+fn local_snapshot(db: &Connection, key: &str, e: &Value, current: &Value) -> Result<Option<Value>> {
     let actual = if e["header"]["scope"] == "account" {
         crate::game_projection::account_base(current)
     } else {
@@ -1907,7 +1899,21 @@ fn local_matches(db: &Connection, a: &str, e: &Value, current: &Value) -> Result
             json!({"streak":streak,"completion_claimed":claims.as_array().is_some_and(|v|v.contains(&json!(legacy))||v.contains(&json!(format!("completion:{key}"))))})
         })
     };
-    let Ok(actual) = actual else { return Ok(false) };
+    Ok(actual.ok())
+}
+fn local_matches(db: &Connection, a: &str, e: &Value, current: &Value) -> Result<bool> {
+    let key = owner(e);
+    let prior: Option<String> = db
+        .query_row(
+            "SELECT snapshot_json FROM cloud_game_projection WHERE account_id=?1 AND owner_key=?2",
+            params![a, key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(sql)?;
+    let Some(actual) = local_snapshot(db, &key, e, current)? else {
+        return Ok(false);
+    };
     if let Some(raw) = prior {
         return Ok(
             actual == serde_json::from_str::<Value>(&raw).map_err(|_| "invalid_game_payload")?
@@ -2382,7 +2388,28 @@ pub fn apply(
         let own=h["device_id"]==scope.device_id&&prior.as_ref().is_some_and(|(_,n,_,_,_)|n.is_some());
         let current_head:Option<String>=tx.query_row("SELECT head_event_id FROM cloud_game_projection WHERE account_id=?1 AND owner_key=?2",params![a,key],|r|r.get(0)).optional()?;
         let descended=match &current_head {Some(head)=>covers(tx,a,&key,head,id)?,None=>false};
-        let matching=local_matches(tx,a,&e,&current)?;
+        // A verified recovery may already contain the complete project/stage
+        // genesis, including a claimed bonus. Record its proof without writing
+        // the shared game payload or running any reward action.
+        let recovering = project && h["scope"]=="project" && e["action"]["kind"]=="genesis"
+            && !own && current_head.is_none() && next.len()==1 && next[0]==id
+            && metadata::is_recovered_import(tx,a,text(h,"project_id")?,sequence)?;
+        let matching = if recovering {
+            let competing: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM cloud_game_events
+                   WHERE account_id=?1 AND owner_key=?2 AND (state IN ('unsealed','sealed')
+                     OR (event_id!=?3 AND (revision=1 OR state!='waiting')))
+                 UNION ALL SELECT 1 FROM cloud_game_candidates WHERE account_id=?1 AND owner_key=?2
+                 UNION ALL SELECT 1 FROM cloud_game_migrations WHERE account_id=?1 AND owner_key=?2
+                 UNION ALL SELECT 1 FROM cloud_game_blockers WHERE account_id=?1 AND
+                   ((owner_key=?2 AND event_id!=?3) OR code='game_unsupported_local_mutation')
+                 UNION ALL SELECT 1 FROM cloud_game_local_restrictions)",
+                params![a,key,id], |r| r.get(0),
+            )?;
+            !competing && local_snapshot(tx,&key,&e,&current)?.as_ref()==Some(&snapshot)
+        } else {
+            local_matches(tx,a,&e,&current)?
+        };
         let decision:Option<(String,String,String)>=tx.query_row(
             "SELECT expected_payload_json,expected_tips_json,expected_local_json
              FROM cloud_game_decisions WHERE account_id=?1 AND event_id=?2",
@@ -2404,10 +2431,11 @@ pub fn apply(
             && (!explicit || (e["action"]["kind"]=="adopt_local"
                 || e["action"]["kind"]=="merge" && !matching) && !recheck_local_reward);
         let conflict=next.len()>1||!matching&&!explicit||stale_decision;
+        let reuse_local = recovering && matching && !conflict;
         if !matching&&!explicit {
             tx.execute("INSERT OR IGNORE INTO cloud_game_candidates VALUES(?1,?2,?3,?4,NULL,?5)",params![id,a,key,canonical(&current),text(h,"updated_at")?])?;
         }
-        let payload=if !conflict&&!descended {
+        let payload=if !conflict&&!descended&&!reuse_local {
             let mut value=if project {crate::game_projection::materialize_project(&current,text(h,"project_id")?,h["stage_id"].as_str(),&snapshot)?} else {crate::game_projection::materialize_account(&current,&snapshot)?};
             if e["version"]==2 && e["action"]["kind"]=="global_streak" {
                 value["gamer"]["last_health_recovery_at"]=json!({"__type__":"datetime","value":h["updated_at"]});
@@ -2420,12 +2448,14 @@ pub fn apply(
         if own&&!matching&&!explicit{retain_blocker(tx,a,&key,id,"game_legacy_local_conflict")?;}
         let auth=payload.as_ref().map(|payload|crate::sqlite::OwnedRemoteApplyAuthorization{event_id:id.into(),account_id:a.clone(),project_id:h["project_id"].as_str().unwrap_or("account").into(),entity_id:"game_state".into(),operation:"upsert".into(),payload_json:Some(payload.clone()),prior_payload_json:raw}).into_iter().collect();
         let outcome=if conflict{"conflict_preserved"}else{"applied"}.to_string();
-        Ok((auth,(outcome.clone(),Some(ApplyPlan{sequence,outcome,snapshot,tips:next,payload,recheck_local_reward}))))
+        Ok((auth,(outcome.clone(),Some(ApplyPlan{sequence,outcome,snapshot,tips:next,payload,reuse_local,recheck_local_reward}))))
     },|tx,(result,plan)|->std::result::Result<String,ApplyError>{
         let Some(plan)=plan else{return Ok(result)};
         if e["action"]["kind"]=="reward"{reward_identity(tx,a,&e)?;}
-        if let Some(payload)=plan.payload {
+        if plan.payload.is_some() || plan.reuse_local {
             tx.execute("INSERT INTO cloud_game_projection VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,owner_key) DO UPDATE SET head_event_id=excluded.head_event_id,snapshot_json=excluded.snapshot_json,generation=excluded.generation",params![a,key,id,canonical(&plan.snapshot),h["revision"].as_i64()])?;
+        }
+        if let Some(payload)=plan.payload {
             tx.execute("INSERT INTO game_state(id,schema_version,payload_json,updated_at) VALUES(1,2,?1,?2) ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at",params![payload,text(h,"updated_at")?])?;
             tx.execute("DELETE FROM cloud_sync_remote_apply_authorizations WHERE event_id=?1",[id])?;
         }
@@ -4153,6 +4183,112 @@ mod tests {
     fn receive_account(db: &Connection, e: &Value, sequence: i64, n: &[u8], c: &[u8]) {
         let h = &e["header"];
         db.execute("INSERT INTO cloud_sync_account_inbox(account_id,event_id,canonical_user_id,scope,server_sequence,device_id,entity_id,entity_type,operation,sync_revision,updated_at,crypto_version,aad_version,nonce,ciphertext,received_at) VALUES(?1,?2,?3,'account',?4,?5,?6,'account_game','upsert',?7,?8,2,2,?9,?10,'now')",params![ACCOUNT,h["event_id"].as_str(),h["account_id"].as_str(),sequence,h["device_id"].as_str(),h["entity_id"].as_str(),h["revision"].as_i64(),h["updated_at"].as_str(),n,c]).unwrap();
+    }
+    #[test]
+    fn game_project_recovered_genesis_requires_exact_uncontested_state_and_never_repays() {
+        for case in ["equal", "claim", "streak", "pending", "ordinary", "late"] {
+            let (mut db, path) = setup();
+            let scope = bind(&db);
+            let e = vectors()
+                .into_iter()
+                .find(|e| e["header"]["scope"] == "project" && e["action"]["kind"] == "genesis")
+                .unwrap();
+            let h = &e["header"];
+            let now = text(h, "updated_at").unwrap();
+            let meta_id = text(h, "metadata_event_id").unwrap();
+            db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES('p','Project',1,'symbols','active','{}')",[]).unwrap();
+            db.execute("INSERT INTO project_order VALUES('p',0)", [])
+                .unwrap();
+            db.execute(
+                "INSERT INTO cloud_sync_project_bindings VALUES('p',?1,?2,?2)",
+                params![ACCOUNT, now],
+            )
+            .unwrap();
+            db.execute("INSERT INTO cloud_sync_project_bootstraps(project_id,account_id,device_id,bootstrap_id,mode,phase,remote_state,created_at,updated_at) VALUES('p',?1,?2,?3,'import_remote','captured','active',?4,?4)",params![ACCOUNT,scope.device_id,h["bootstrap_id"].as_str(),now]).unwrap();
+            let meta = json!({"version":1,"header":{"account_id":scope.canonical_user_id,"project_id":"p","entity_id":"p","device_id":scope.device_id,"bootstrap_id":h["bootstrap_id"],"event_id":meta_id,"revision":1,"generation":1,"operation":"create","parent_event_ids":[],"updated_at":now},"metadata":{"name":"Project","goal":null,"infinite":true,"unit":"symbols","status":"active","deadline":null,"personal_goal":0,"auto_freeze":true,"streak_enabled":true,"work_method":"manual","stages_enabled":false,"combine_stage_mindmaps":false},"deleted_at":null});
+            db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES(?1,?2,1,?3,'p','p','project_metadata','upsert',1,?4,'received',?4)",params![ACCOUNT,meta_id,scope.device_id,now]).unwrap();
+            db.execute("INSERT INTO cloud_sync_event_objects VALUES(?1,?2,1,1,zeroblob(24),zeroblob(16),?3)",params![ACCOUNT,meta_id,now]).unwrap();
+            metadata::preserve_authenticated_event(
+                &mut db,
+                ACCOUNT,
+                "p",
+                &serde_json::to_vec(&meta).unwrap(),
+                now,
+            )
+            .unwrap();
+            if case != "ordinary" {
+                metadata::mark_recovered_import_for_test(&db, ACCOUNT, "p");
+            }
+            let mut source = json!({"gamer":{"coins":321,"complete_bonus_projects":["project:p"]},"notifications":{"read":["local"]}});
+            if case == "claim" {
+                source["gamer"]["complete_bonus_projects"] = json!([]);
+            }
+            let mut snapshot = transition(&e, &BTreeMap::new()).unwrap();
+            if case == "streak" {
+                snapshot["streak"]["maximum"] = json!(17);
+            }
+            let raw = crate::game_projection::materialize_project(&source, "p", None, &snapshot)
+                .unwrap()
+                .to_string();
+            db.execute("INSERT INTO game_state VALUES(1,2,?1,'local')", [&raw])
+                .unwrap();
+            if case == "pending" {
+                let mut local = e.clone();
+                let id = metadata::new_event_id().unwrap();
+                local["header"]["event_id"] = json!(id);
+                local["header"]["entity_id"] = json!(format!("game:project:{id}"));
+                preserve(&db, ACCOUNT, &local, "unsealed").unwrap();
+            }
+            let seq = if case == "late" { 101 } else { 2 };
+            db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES(?1,?2,?3,?4,'p',?5,'project_game','event',1,?6,'received',?6)",params![ACCOUNT,h["event_id"].as_str(),seq,scope.device_id,h["entity_id"].as_str(),now]).unwrap();
+            db.execute("INSERT INTO cloud_sync_event_objects VALUES(?1,?2,1,1,zeroblob(24),zeroblob(16),?3)",params![ACCOUNT,h["event_id"].as_str(),now]).unwrap();
+            drop(db);
+            let mut privileged =
+                crate::sqlite::open_privileged_remote_apply_database(&path).unwrap();
+            let frame = codec::frame(&e).unwrap();
+            for _ in 0..2 {
+                assert_eq!(
+                    apply(&mut privileged, &scope, &frame, &[0; 24], &[0; 16], true).unwrap(),
+                    if case == "equal" {
+                        "applied"
+                    } else {
+                        "conflict_preserved"
+                    },
+                    "{case}"
+                );
+            }
+            let db = privileged.connection();
+            assert_eq!(
+                db.query_row(
+                    "SELECT payload_json FROM game_state WHERE updated_at='local'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+                raw
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM cloud_game_rewards", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM cloud_game_apply_ledger", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                db.query_row("SELECT snapshot_json FROM cloud_game_projection", [], |r| r
+                    .get::<_, String>(0))
+                    .optional()
+                    .unwrap(),
+                (case == "equal").then(|| canonical(&snapshot))
+            );
+            drop(privileged);
+            std::fs::remove_file(path).unwrap();
+        }
     }
     #[test]
     fn game_account_atomic_genesis_import_restart_replay_preserves_local_notifications() {

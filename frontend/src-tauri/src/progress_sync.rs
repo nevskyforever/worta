@@ -510,6 +510,14 @@ fn raw_evidence(db: &Connection, p: &str, s: Option<&str>) -> Result<Value> {
     Ok(evidence)
 }
 pub fn source(db: &Connection, p: &str, s: Option<&str>) -> Result<Value> {
+    read_source(db, p, s, None)
+}
+
+/// During verified recovery a legacy row can have an impossible derived
+/// increment between two unchanged totals. Recompute only that difference.
+/// The caller still compares the whole chain to authenticated history and
+/// archives the raw rows before allowing the normal transactional projection.
+fn read_source(db: &Connection, p: &str, s: Option<&str>, repair: Option<&Chain>) -> Result<Value> {
     let table = if s.is_some() { "stages" } else { "projects" };
     let id = s.unwrap_or(p);
     let (unit, raw): (String, String) = db
@@ -559,7 +567,15 @@ pub fn source(db: &Connection, p: &str, s: Option<&str>) -> Result<Value> {
     if row_count != raw_entries.len() {
         return Err("progress_order_incomplete".into());
     }
-    let mut entries = vec![];
+    let mut entries: Vec<codec::Fact> = vec![];
+    if let Some(chain) = repair {
+        if unit != "symbols"
+            || chain.entries.len() != raw_entries.len()
+            || payload["progress_entries"].as_array().map(Vec::len) != Some(raw_entries.len())
+        {
+            return Err("progress_base_inconsistent".into());
+        }
+    }
     for (raw, extension, id, created, added) in raw_entries {
         let v = parse(&raw)?;
         if v["id"].as_str() != Some(&id)
@@ -602,8 +618,25 @@ pub fn source(db: &Connection, p: &str, s: Option<&str>) -> Result<Value> {
         } else if v.get("recorded_unit").is_some() {
             return Err("progress_unsupported_extension".into());
         }
-        let f = fact(&v, &unit)?;
+        let mut f = fact(&v, &unit)?;
         codec::validate_fact(&f)?;
+        if repair.is_some() {
+            if v.get("progress_fact").is_some()
+                || v.get("recorded_unit").is_some()
+                || payload["progress_entries"][entries.len()] != v
+                || v["new_total"].as_f64() != v["new_total_symbols"].as_f64()
+                || v["added"].as_f64() != v["added_symbols"].as_f64()
+            {
+                return Err("progress_base_inconsistent".into());
+            }
+            if let Some(prior) = entries.last() {
+                let delta = codec::symbols(&f)? - codec::symbols(prior)?;
+                if (delta - codec::delta_symbols(&f)?).abs() > 1 {
+                    f.delta = codec::decimal(delta);
+                    codec::validate_fact(&f)?;
+                }
+            }
+        }
         entries.push(f)
     }
     let total = amount(
@@ -1168,11 +1201,23 @@ pub fn apply(
         let migration_event=match &capture{Some((_,tail,_))=>covered(tx,a,&h.project_id,&h.entity_id,tail,&h.event_id)?,None=>false};
         let capture_last=match &capture{Some((position,tail,snapshot))=>*tail==h.event_id&&parse(snapshot)?["chain"]["entries"].as_array().is_some_and(|v|v.len()==*position),None=>false};
         let capture_matches=match (&capture,&current){(Some((_,_,snapshot)),Ok(local))=>parse(snapshot)?["chain"]==local["chain"],_=>true};
-        let preserve_local = !unchanged && (!own || matches!(h.operation.as_str(), "tombstone" | "select"));
-        let conflict=new_tips.len()>1||preserve_local||own&&migration_event&&!capture_matches;
+        // The entire ordered chain, including the original base and dates,
+        // must agree. A matching total or a partial migration is insufficient.
+        let recovery = !own && !unchanged && old.is_empty() && selected.is_none()
+            && h.operation=="genesis" && capture.is_none() && c.migration_complete()
+            && metadata::is_recovered_import(tx,a,&h.project_id,seq)?;
+        let same_initial_chain = recovery && current.as_ref().is_ok_and(|v| v["chain"]==json!(c));
+        let derived_delta = recovery && current.as_ref().is_err_and(|e| e=="progress_base_inconsistent")
+            && read_source(tx,&h.project_id,h.stage_id.as_deref(),Some(&c)).is_ok_and(|v| v["chain"]==json!(c));
+        let preserve_local = !unchanged && !same_initial_chain && (!own || matches!(h.operation.as_str(), "tombstone" | "select"));
+        let conflict=new_tips.len()>1||preserve_local&&!derived_delta||own&&migration_event&&!capture_matches;
         if preserve_local{let evidence=match current{Ok(v)=>v,Err(code)=>json!({"blocker":code,"source":raw_evidence(tx,&h.project_id,h.stage_id.as_deref())?})};exec(tx,"INSERT OR IGNORE INTO cloud_progress_local_candidates VALUES(?1,?2,?3,?4,?5)",params![a,h.event_id,h.project_id,h.entity_id,evidence.to_string()])?}
         let outcome=if conflict{"conflict_preserved"}else{"applied"}.to_string();
-        let write=!conflict&&!descended&&c.migration.is_none()&&(!own||!migration_event||capture_last);let auth=if write{let(payload,entries)=projection(tx,&h.project_id,h.stage_id.as_deref(),&c)?;vec![crate::sqlite::OwnedRemoteApplyAuthorization{event_id:h.event_id.clone(),account_id:a.clone(),project_id:h.project_id.clone(),entity_id:h.entity_id.clone(),operation:"upsert".into(),payload_json:Some(json!({"entity_payload":payload,"entries":entries}).to_string()),prior_payload_json:None}]}else{vec![]};
+        if same_initial_chain && !conflict {
+            exec(tx,"INSERT INTO cloud_progress_projection VALUES(?1,?2,?3,?4,?5)",
+                params![a,h.project_id,h.entity_id,h.event_id,json!(c).to_string()])?;
+        }
+        let write=!same_initial_chain&&!conflict&&!descended&&c.migration.is_none()&&(!own||!migration_event||capture_last);let auth=if write{let(payload,entries)=projection(tx,&h.project_id,h.stage_id.as_deref(),&c)?;vec![crate::sqlite::OwnedRemoteApplyAuthorization{event_id:h.event_id.clone(),account_id:a.clone(),project_id:h.project_id.clone(),entity_id:h.entity_id.clone(),operation:"upsert".into(),payload_json:Some(json!({"entity_payload":payload,"entries":entries}).to_string()),prior_payload_json:None}]}else{vec![]};
         let lifecycle=if conflict{"conflict"}else if c.migration.is_some()||migration_event&&!capture_last{"self_echo_pending"}else{"active"}.to_string();
         Ok((auth,Some((seq,outcome,c,new_tips,write,lifecycle))))
     },|tx,plan|->ApplyResult<String>{let Some((seq,outcome,c,new_tips,write,lifecycle))=plan else{return Ok(tx.query_row("SELECT outcome FROM cloud_progress_apply_ledger WHERE account_id=?1 AND event_id=?2",params![a,h.event_id],|r|r.get(0)).optional().map_err(sql)?.unwrap_or("waiting".into()))};
@@ -2158,6 +2203,142 @@ mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn progress_recovery_attaches_only_equal_genesis_without_rewriting_entries() {
+        for same in [true, false] {
+            let (db, path) = seed();
+            metadata::mark_recovered_import_for_test(&db, A, "P1");
+            let root = fixture();
+            let f = &root.entries[0];
+            let day = if same {
+                f.writing_day.as_str()
+            } else {
+                "2026-10-03"
+            };
+            let entry = json!({"id":f.entry_id,"new_total":120,"added_symbols":20,
+                "created_at":f.occurred_at,"writing_day":day});
+            db.execute(
+                "INSERT INTO progress_entries VALUES(?1,'P1',NULL,?2,20,0,?3)",
+                params![f.entry_id, f.occurred_at, entry.to_string()],
+            )
+            .unwrap();
+            db.execute("INSERT INTO progress_order VALUES(?1,0)", [&f.entry_id])
+                .unwrap();
+            db.execute(
+                "UPDATE projects SET payload_json=?1",
+                [json!({"total":120,"progress_entries":[entry]}).to_string()],
+            )
+            .unwrap();
+            drop(db);
+            assert_eq!(
+                incoming(&path, &root, 2),
+                if same {
+                    "applied"
+                } else {
+                    "conflict_preserved"
+                }
+            );
+            let db = sqlite::open_database(&path).unwrap();
+            assert_eq!(
+                db.query_row("SELECT payload_json FROM progress_entries", [], |r| r
+                    .get::<_, String>(0))
+                    .unwrap(),
+                entry.to_string()
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM cloud_progress_projection", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap(),
+                i64::from(same)
+            );
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn progress_recovery_preserves_original_if_rebuilding_an_impossible_increment() {
+        for (verified, other_edit) in [(true, false), (true, true), (false, false)] {
+            let (db, path) = seed();
+            if verified {
+                metadata::mark_recovered_import_for_test(&db, A, "P1");
+            }
+            let mut root = fixture();
+            let mut second = root.entries[0].clone();
+            second.entry_id = metadata::new_event_id().unwrap();
+            second.new_total = "140.000000".into();
+            root.entries.push(second);
+            root.migration = Some(codec::MigrationProof {
+                entry_count: 2,
+                final_total: "140.000000".into(),
+            });
+            let mut rows = vec![];
+            for (i, f) in root.entries.iter().enumerate() {
+                let total = if i == 0 { 120 } else { 140 };
+                let added = if i == 0 { 20 } else { 99 };
+                let day = if other_edit {
+                    "2026-10-03"
+                } else {
+                    f.writing_day.as_str()
+                };
+                let raw = json!({"id":f.entry_id,"new_total":total,"new_total_symbols":total,
+                    "added_symbols":added,"added":added,"created_at":f.occurred_at,"writing_day":day});
+                db.execute(
+                    "INSERT INTO progress_entries VALUES(?1,'P1',NULL,?2,?3,0,?4)",
+                    params![f.entry_id, f.occurred_at, added, raw.to_string()],
+                )
+                .unwrap();
+                db.execute(
+                    "INSERT INTO progress_order VALUES(?1,?2)",
+                    params![f.entry_id, i],
+                )
+                .unwrap();
+                rows.push(raw);
+            }
+            let original = json!({"total":140,"progress_entries":rows}).to_string();
+            db.execute("UPDATE projects SET payload_json=?1", [&original])
+                .unwrap();
+            assert_eq!(
+                source(&db, "P1", None).unwrap_err(),
+                "progress_base_inconsistent"
+            );
+            drop(db);
+            let repair = verified && !other_edit;
+            assert_eq!(
+                incoming(&path, &root, 2),
+                if repair {
+                    "applied"
+                } else {
+                    "conflict_preserved"
+                }
+            );
+            let db = sqlite::open_database(&path).unwrap();
+            let saved: String = db
+                .query_row(
+                    "SELECT source_json FROM cloud_progress_local_candidates",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(parse(&saved).unwrap()["source"]["raw_entity"], original);
+            if repair {
+                let restored = source(&db, "P1", None).unwrap();
+                assert_eq!(restored["chain"]["entries"], json!(root.entries));
+                assert_eq!(restored["entity_payload"]["total"], 140.0);
+            } else {
+                assert_eq!(
+                    db.query_row("SELECT payload_json FROM projects", [], |r| r
+                        .get::<_, String>(0))
+                        .unwrap(),
+                    original
+                );
+            }
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     #[test]
     fn progress_local_candidate_and_invalid_base_block_without_partial_apply() {
         let (mut db, path) = seed();

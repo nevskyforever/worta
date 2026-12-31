@@ -1,10 +1,14 @@
 """Bounded C18 metadata acceptance: production crypto, file-backed SQLite and PostgreSQL."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+
+import pytest
 
 from nfprogress.core.sqlite.connection import register_remote_apply_authorization_guard
 
@@ -103,6 +107,10 @@ def _recover_project_binding(client, tmp_path, token, path, identity, user):
         assert db.execute('SELECT pull_cursor,ack_cursor FROM cloud_sync_state').fetchone() == (cursor, 0)
         assert db.execute(ledger).fetchall() == applied
 
+    _confirm_binding(client, tmp_path, token, path, identity, user, project['bootstrap_id'], cursor)
+
+
+def _confirm_binding(client, tmp_path, token, path, identity, user, boot, cursor):
     # Only a confirmed ACK can complete the restored binding.
     proof = bootstrap(tmp_path, path, identity, 'structural', step='ack', canonical_user_id=user)
     assert proof['candidate_cursor'] == cursor
@@ -113,20 +121,13 @@ def _recover_project_binding(client, tmp_path, token, path, identity, user):
     committed = bootstrap(tmp_path, path, identity, 'commit_ack', canonical_user_id=user,
         expected_old_ack_cursor=proof['current_ack_cursor'], acknowledged_cursor=cursor)
     assert committed['ack_cursor'] == cursor
-    ready = bootstrap(tmp_path, path, identity, 'bootstrap_mark_ready', bootstrap_id=project['bootstrap_id'])
+    ready = bootstrap(tmp_path, path, identity, 'bootstrap_mark_ready', bootstrap_id=boot)
     assert ready['phase'] == 'ready'
 
 
-def test_metadata_migration_import_mismatch_and_concurrent_rename(cloud_client, tmp_path: Path):
-    client, engine = cloud_client
-    user = str(create_user(engine)); token = login(client).json()['access_token']; headers = _headers(token)
-    a, ia = provision(tmp_path, 'A', user, True)
-    with sqlite3.connect(a) as db:
-        register_remote_apply_authorization_guard(db)
-        db.execute("UPDATE projects SET goal=1234.0,infinite=0,payload_json=json_set(payload_json,'$.personal_goal',200.0)")
-    b, ib = provision(tmp_path, 'B', user, False)
-    c, ic = provision(tmp_path, 'C-legacy-shell', user, False)
-    for identity in (ia, ib, ic):
+def _publish_genesis(client, tmp_path, token, user, a, ia, *peers):
+    headers = _headers(token)
+    for identity in (ia, *peers):
         assert client.put(f"/api/v1/sync/devices/{identity['device_id']}", headers=headers).status_code == 200
     prepared = bootstrap(tmp_path, a, ia, 'bootstrap_prepare')
     boot = prepared['bootstrap_id']
@@ -139,13 +140,100 @@ def test_metadata_migration_import_mismatch_and_concurrent_rename(cloud_client, 
     bootstrap(tmp_path, a, ia, 'bootstrap_confirm_active', bootstrap_id=boot, remote_high_water=0)
     assert native(tmp_path, a, ia, user, 'read')['view']['state'] == 'local_legacy_only'
     assert client.post('/api/v2/sync/encrypted/cutover', headers=headers, json=dict(expected_cutover_epoch=0)).status_code == 200
-    for identity in (ia, ib, ic):
+    for identity in (ia, *peers):
         assert client.post('/api/v3/sync/encrypted/reader-ready', headers=headers,
             json=dict(device_id=identity['device_id'], reader_transport_version=3)).status_code == 204
     assert client.post('/api/v3/sync/encrypted/cutover', headers=headers, json=dict(expected_cutover_epoch=1)).status_code == 200
     native(tmp_path, a, ia, user, 'begin'); amk = list(os.urandom(32))
     genesis, _ = publish(client, tmp_path, token, a, ia, user, amk)
     assert sync(client, tmp_path, token, a, ia, user, amk)['view']['state'] == 'active'
+    return boot, amk, genesis
+
+
+def test_metadata_recovery_on_fresh_device_needs_verified_history(cloud_client, tmp_path: Path):
+    client, engine = cloud_client
+    user = str(create_user(engine))
+    token = login(client).json()['access_token']
+    headers = _headers(token)
+    a, ia = provision(tmp_path, 'origin', user, True)
+    b, ib = provision(tmp_path, 'legacy-copy', user, True)
+    with sqlite3.connect(b) as db:
+        db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json) "
+                   "VALUES('local','Only here',1,'symbols','active','{}')")
+        db.execute("INSERT INTO project_order VALUES('local',1)")
+        original = db.execute('SELECT * FROM projects WHERE id=?', (PROJECT_ID,)).fetchone()
+        unrelated = db.execute("SELECT * FROM projects WHERE id='local'").fetchone()
+        order = db.execute('SELECT * FROM project_order ORDER BY position').fetchall()
+
+    boot, amk, genesis = _publish_genesis(client, tmp_path, token, user, a, ia, ib)
+    changed = {**genesis['metadata'], 'name': 'Renamed on the origin'}
+    native(tmp_path, a, ia, user, 'normal_edit', proposed=changed)
+    latest, _ = publish(client, tmp_path, token, a, ia, user, amk)
+    response = client.get('/api/v1/cloud/projects/bootstrap', headers=headers)
+    assert response.status_code == 200
+    registry = response.json()
+    project, = registry['projects']
+    assert project['bootstrap_id'] == boot and project['state'] == 'active'
+    assert project['origin_device_id'] == ia['device_id'] != ib['device_id']
+    assert registry['current_cursor'] == 2
+    recovery = dict(bootstrap_id=boot, remote_high_water=registry['current_cursor'],
+        display_name=genesis['metadata']['name'], recover_existing={key: project[key] for key in (
+            'origin_device_id', 'initial_event_count', 'initial_max_server_sequence',
+        )})
+
+    # Neither a matching name nor caller-supplied metadata proves the local copy.
+    for fields in ({}, {'authenticated_metadata': changed}):
+        with pytest.raises(AssertionError, match='UnprovenLocalBinding'):
+            bootstrap(tmp_path, b, ib, 'bootstrap_import', **recovery, **fields)
+    with sqlite3.connect(b) as db:
+        assert db.execute('SELECT * FROM projects WHERE id=?', (PROJECT_ID,)).fetchone() == original
+        assert db.execute('SELECT * FROM cloud_sync_project_bindings').fetchall() == []
+        assert db.execute('SELECT * FROM cloud_sync_project_bootstraps').fetchall() == []
+
+    response = client.get('/api/v3/sync/encrypted/pull', headers=headers, params={
+        'device_id': ib['device_id'], 'since': 0, 'limit': 100, 'protocol_version': 3, 'encrypted_sync_version': 3,
+    })
+    assert response.status_code == 200
+    wire = response.json()
+    events = []
+    for item in wire['items']:
+        opened = _crypto_bridge(tmp_path, dict(action='metadata_open', canonical_user_id=user, amk=amk, item=item))
+        events.append(dict(server_sequence=item['event']['server_sequence'], plaintext=opened['plaintext']))
+    page = dict(expected_cursor=0, next_cursor=wire['next_cursor'], has_more=wire['has_more'],
+        page_events=len(wire['items']), page_identity=hashlib.sha256(json.dumps(wire, sort_keys=True).encode()).hexdigest(),
+        events=events)
+    progress = native(tmp_path, b, ib, user, 'import_page', bootstrap_id=boot, page=page)
+    assert progress['state'] == 'complete' and progress['head'] == latest['header']['event_id']
+    assert progress['tips'] == [progress['head']] and progress['event_count'] == 2
+    assert progress['metadata'] == changed
+    with pytest.raises(AssertionError, match='UnprovenLocalBinding'):
+        bootstrap(tmp_path, b, ib, 'bootstrap_import', **recovery, authenticated_metadata=genesis['metadata'])
+    restored = bootstrap(tmp_path, b, ib, 'bootstrap_import', **recovery, authenticated_metadata=progress['metadata'])
+    assert (restored['mode'], restored['phase']) == ('import_remote', 'captured')
+    with sqlite3.connect(b) as db:
+        assert db.execute('SELECT pull_cursor,ack_cursor FROM cloud_sync_state').fetchone() == (0, 0)
+        assert db.execute('SELECT project_id FROM cloud_sync_project_bindings').fetchall() == [(PROJECT_ID,)]
+        assert db.execute('SELECT * FROM projects WHERE id=?', (PROJECT_ID,)).fetchone() == original
+    view = sync(client, tmp_path, token, b, ib, user, amk)['view']
+    assert view['state'] == 'active' and view['local'] == changed
+    _confirm_binding(client, tmp_path, token, b, ib, user, boot, registry['current_cursor'])
+    with sqlite3.connect(b) as db:
+        assert db.execute('SELECT * FROM project_order ORDER BY position').fetchall() == order
+        assert db.execute("SELECT * FROM projects WHERE id='local'").fetchone() == unrelated
+        assert db.execute('SELECT COUNT(*) FROM cloud_sync_metadata_apply_ledger').fetchone()[0] == 2
+        assert db.execute('SELECT COUNT(*) FROM cloud_sync_outbox').fetchone()[0] == 0
+
+
+def test_metadata_migration_import_mismatch_and_concurrent_rename(cloud_client, tmp_path: Path):
+    client, engine = cloud_client
+    user = str(create_user(engine)); token = login(client).json()['access_token']; headers = _headers(token)
+    a, ia = provision(tmp_path, 'A', user, True)
+    with sqlite3.connect(a) as db:
+        register_remote_apply_authorization_guard(db)
+        db.execute("UPDATE projects SET goal=1234.0,infinite=0,payload_json=json_set(payload_json,'$.personal_goal',200.0)")
+    b, ib = provision(tmp_path, 'B', user, False)
+    c, ic = provision(tmp_path, 'C-legacy-shell', user, False)
+    boot, amk, genesis = _publish_genesis(client, tmp_path, token, user, a, ia, ib, ic)
     # New shell uses authenticated portable values; no invented competing authoritative name.
     bootstrap(tmp_path, b, ib, 'bootstrap_import', bootstrap_id=boot, remote_high_water=1,
         display_name=genesis['metadata']['name'], authenticated_metadata=genesis['metadata'])

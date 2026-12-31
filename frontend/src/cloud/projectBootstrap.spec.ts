@@ -158,6 +158,31 @@ describe('safe cloud project bootstrap coordinator', () => {
     expect(work.runOnce).not.toHaveBeenCalled()
   })
 
+  it('binds a recovered copy to the exact complete snapshot of an active peer', async () => {
+    const session = auth(); await session.login('user', 'password')
+    const remote = { ...descriptor(), origin_device_id: '123e4567-e89b-42d3-a456-426614174002' }
+    const list = vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [remote], current_cursor: 4 })
+    const { repo } = repository()
+    const work = workers()
+    const coordinator = new CloudProjectBootstrapCoordinator(session, repo, work)
+    const snapshot = { bootstrapId: TOKEN, head: 'head', tips: ['head'], cursor: 4, metadata: { name: 'Updated' } as never }
+    const recover = (changes = {}) => coordinator.importRemoteProject(IDENTITY, PROJECT, 'Original', undefined,
+      { recoverExisting: { ...snapshot, ...changes } })
+    await expect(recover({ cursor: 3 })).rejects.toBeInstanceOf(MetadataImportContinuationError)
+    await expect(recover({ bootstrapId: 'other' })).rejects.toMatchObject({ code: 'metadata_import_lineage' })
+    for (const changes of [{ cursor: 5 }, { cursor: undefined }, { tips: ['head', 'branch'] }, { metadata: null }]) {
+      await expect(recover(changes)).rejects.toMatchObject({ code: 'local_binding_unproven' })
+    }
+    list.mockResolvedValueOnce({ projects: [descriptor()], current_cursor: 4 })
+    await expect(recover()).rejects.toMatchObject({ code: 'local_binding_unproven' })
+    expect(repo.importRemote).not.toHaveBeenCalled()
+    vi.mocked(repo.importRemote).mockResolvedValue({ ...record('captured'), mode: 'import_remote', remote_state: 'active' })
+    await recover()
+    expect(repo.importRemote).toHaveBeenCalledExactlyOnceWith(PROJECT, 'Original', IDENTITY.localAccountId, DEVICE,
+      TOKEN, 4, snapshot.metadata, { origin_device_id: remote.origin_device_id, initial_event_count: 2, initial_max_server_sequence: 2 })
+    expect(work.runOnce).not.toHaveBeenCalled()
+  })
+
   it('finishes a lost registration response only for the matching accepted cohort, without another upload', async () => {
     const session = auth(); await session.login('user', 'password')
     const list = vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [descriptor()], current_cursor: 4 })
