@@ -2,6 +2,7 @@ import { ProjectMetadataMigrationRuntime } from './projectMetadataMigrationRunti
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
+import { cloudProjectsApi } from '@/api/cloudProjects'
 import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import type { SyncGroup } from '@/api/syncCompatibility'
 import { legalDocumentsApi, type LegalDocumentStatus } from '@/api/legalDocuments'
@@ -80,6 +81,24 @@ function harness() {
 }
 
 describe('headless normal-user Notes sync runtime', () => {
+  it('hands off the notification replay only with a current identity and key lease', async () => {
+    const h = harness()
+    const registry = vi.spyOn(cloudProjectsApi, 'listBootstraps').mockResolvedValue({ projects: [], current_cursor: 0 })
+    const onReplay = vi.fn()
+    const read = () => h.runtime.notificationHistory(new AbortController().signal, [], onReplay)
+    try {
+      await h.runtime.login('user', 'account-password')
+      await expect(read()).rejects.toBeInstanceOf(KeyNotProvisionedError)
+      h.activate()
+      await expect(read()).resolves.toEqual({ unread: [], read: [], unread_count: 0 })
+      expect(onReplay).toHaveBeenCalledBefore(registry)
+      h.staleKey()
+      await expect(read()).rejects.toBeInstanceOf(StaleAuthContextError)
+      expect(onReplay).toHaveBeenCalledOnce()
+      expect(registry).toHaveBeenCalledOnce()
+    } finally { registry.mockRestore() }
+  })
+
   it('sends legal requests under the current identity and rejects a late response from another session', async () => {
     const h = harness()
     const submitted = deferred<LegalDocumentStatus>()

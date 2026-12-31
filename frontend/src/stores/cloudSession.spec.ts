@@ -19,6 +19,8 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 import type { CurrentUserCryptoRecord } from '@/api/accountCrypto'
 import { diagnostics } from '@/diagnostics/service'
+import { sanitizeContext } from '@/diagnostics/events'
+import * as reports from '@/diagnostics/reports'
 import { ApiError } from '@/api/client'
 import { confirmationFor, type LegalDocument } from '@/api/legalDocuments'
 import { useLocaleStore } from './locale'
@@ -889,22 +891,197 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
-  it('replays a transient notification failure without another project exchange or read receipt', async () => {
+  it('lets a long notification replay finish once in the background without blocking project sync', async () => {
     const { instance, store } = await noteSetup()
     const empty = { unread: [], read: [], unread_count: 0 }
     const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(empty)
-    instance.notificationHistory = vi.fn().mockRejectedValueOnce(new ApiError(503, 'api_error', '')).mockResolvedValue(empty)
+    const publish = vi.spyOn(useNotificationsStore(), 'setGameHistory')
+    const log = vi.spyOn(diagnostics, 'record')
+    const load = vi.fn(async (signal: AbortSignal, _mark: string[], onReplay?: () => void) => {
+      onReplay?.()
+      for (let page = 0; page < 6; page++) {
+        await new Promise(resolve => setTimeout(resolve, 2_000))
+        signal.throwIfAborted()
+      }
+      return empty
+    })
+    instance.notificationHistory = load
     vi.useFakeTimers()
-    await store.syncAll()
-    expect(store.notificationSyncError).toBe(true)
-    await vi.advanceTimersByTimeAsync(150_000)
-    expect(instance.notificationHistory).toHaveBeenCalledTimes(2)
-    expect(instance.notificationHistory).toHaveBeenLastCalledWith(expect.any(AbortSignal), [])
+    const exchange = store.syncAll()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await exchange
+    expect(store.status).toBe('completed')
+    expect(store.syncingAll).toBe(false)
     expect(store.notificationSyncError).toBe(false)
+    expect(load.mock.calls[0]![0].aborted).toBe(false)
+    expect(publish).not.toHaveBeenCalled()
+    // A native reward arrived after the foreground wait. Keep it when the
+    // older read completes, without fetching the same cloud pages again.
+    const event = { id: 'new', text: 'local', status: 'new' as const, tag: null, created_at: null }
+    const latest = { read: [], unread: [event], unread_count: 1 }
+    useNotificationsStore().setGameHistory(latest)
+    publish.mockClear()
+    local.mockResolvedValue(latest)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(publish).toHaveBeenCalledExactlyOnceWith({ ...latest, unread: [{ ...event, id: 'local:new' }] })
+    await vi.advanceTimersByTimeAsync(160_000)
+    expect(load).toHaveBeenCalledOnce()
     expect(instance.retry).toHaveBeenCalledOnce()
+    expect(log.mock.calls.some(([, , code, , data]) => code === 'failed' && sanitizeContext(data).target_type === 'phase_notifications')).toBe(false)
+    log.mockRestore()
     local.mockRestore()
     await store.dispose()
   })
+
+  it('recovers after two notification deadlines with one correlation and no duplicate exchange', async () => {
+    const { instance, store } = await noteSetup()
+    const empty = { unread: [], read: [], unread_count: 0 }
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(empty)
+    const log = vi.spyOn(diagnostics, 'record')
+    const load = vi.fn().mockImplementationOnce(() => new Promise(() => {}))
+      .mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(empty)
+    instance.notificationHistory = load
+    vi.useFakeTimers()
+    const exchange = store.syncAll()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await exchange
+    expect(store.notificationSyncError).toBe(true)
+    await vi.advanceTimersByTimeAsync(150_000 + 10_000)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(load.mock.calls[1]![0].aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(load).toHaveBeenCalledTimes(3)
+    expect(load.mock.calls.every(([, mark]) => mark.length === 0)).toBe(true)
+    expect(store.notificationSyncError).toBe(false)
+    expect(instance.retry).toHaveBeenCalledOnce()
+    const events = log.mock.calls.filter(([, , , , data]) => sanitizeContext(data).target_type === 'phase_notifications')
+    const failures = events.filter(([, , code]) => code === 'failed')
+    expect(failures.map(([, , , , data]) => sanitizeContext(data).error_code)).toEqual(['request_timeout', 'request_timeout'])
+    const correlation = failures[0]![3]
+    expect(correlation).toBeTruthy()
+    expect(events.filter(([, , , id]) => id === correlation).map(([, , code]) => code)
+      .filter(code => ['failed', 'retrying', 'recovered'].includes(code)))
+      .toEqual(['failed', 'retrying', 'failed', 'retrying', 'recovered'])
+    log.mockRestore()
+    local.mockRestore()
+    await store.dispose()
+  })
+
+  it('limits stalled background replays and reports only the last timeout', async () => {
+    const { instance, store } = await noteSetup()
+    const empty = { unread: [], read: [], unread_count: 0 }
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(empty)
+    const publish = vi.spyOn(useNotificationsStore(), 'setGameHistory')
+    const report = vi.fn()
+    const consent = vi.spyOn(reports, 'reporterAtStart').mockReturnValue(report)
+    const late = deferred<typeof empty>()
+    const load = vi.fn((_signal: AbortSignal, _mark: string[], onReplay?: () => void) => {
+      onReplay?.()
+      return late.promise
+    })
+    instance.notificationHistory = load
+    vi.useFakeTimers()
+    const exchange = store.syncAll()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await exchange
+    await vi.advanceTimersByTimeAsync(110_000)
+    expect(store.notificationSyncError).toBe(true)
+    expect(load.mock.calls[0]![0].aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(150_000 + 120_000 + 300_000 + 119_999)
+    expect(load).toHaveBeenCalledTimes(3)
+    expect(report).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(report).toHaveBeenCalledExactlyOnceWith('desktop_sync_phase', 'sync', 'sync_phase',
+      expect.objectContaining({ name: 'ApiError', code: 'request_timeout', status: 0 }))
+    late.resolve(empty)
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(load).toHaveBeenCalledTimes(3)
+    expect(publish).not.toHaveBeenCalled()
+    expect(store.notificationSyncError).toBe(true)
+    expect(instance.retry).toHaveBeenCalledOnce()
+    consent.mockRestore()
+    local.mockRestore()
+    await store.dispose()
+  })
+
+  it.each(['lock', 'receipt'] as const)('discards a detached replay after a %s without recording a failure', async action => {
+    const { instance, store } = await noteSetup()
+    const empty = { unread: [], read: [], unread_count: 0 }
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(empty)
+    const publish = vi.spyOn(useNotificationsStore(), 'setGameHistory')
+    const log = vi.spyOn(diagnostics, 'record')
+    const late = deferred<typeof empty>()
+    const load = vi.fn((_signal: AbortSignal, mark: string[], onReplay?: () => void) => {
+      if (mark.length) return Promise.resolve(empty)
+      onReplay?.()
+      return late.promise
+    })
+    instance.notificationHistory = load
+    vi.useFakeTimers()
+    const exchange = store.syncAll()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await exchange
+    const center = store.notificationHistory(new AbortController().signal, [])
+    const cancelled = expect(center).rejects.toMatchObject({ name: 'AbortError' })
+    if (action === 'lock') await store.lock()
+    else await store.notificationHistory(new AbortController().signal, ['item'])
+    await cancelled
+    expect(load.mock.calls[0]![0].aborted).toBe(true)
+    late.resolve(empty)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(load.mock.calls.map(([, mark]) => mark)).toEqual(action === 'lock' ? [[]] : [[], ['item']])
+    expect(publish).not.toHaveBeenCalled()
+    expect(store.notificationSyncError).toBe(false)
+    expect(log).not.toHaveBeenCalledWith('sync', 'sync_phase', 'failed', expect.anything(),
+      expect.objectContaining({ target_type: 'phase_notifications' }), expect.anything())
+    log.mockRestore()
+    local.mockRestore()
+    await store.dispose()
+  })
+
+  it('discards a retry started during a read receipt when the receipt is confirmed', async () => {
+    const { instance, store } = await noteSetup()
+    const empty = { unread: [], read: [], unread_count: 0 }
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(empty)
+    const publish = vi.spyOn(useNotificationsStore(), 'setGameHistory')
+    const receipt = deferred<typeof empty>()
+    const late = deferred<typeof empty>()
+    const load = vi.fn().mockRejectedValueOnce(new ApiError(503, 'api_error', ''))
+      .mockReturnValueOnce(receipt.promise).mockReturnValueOnce(late.promise)
+    instance.notificationHistory = load
+    vi.useFakeTimers()
+    await store.syncAll()
+    const mark = store.notificationHistory(new AbortController().signal, ['item'])
+    await vi.advanceTimersByTimeAsync(150_000)
+    expect(load.mock.calls.map(([, ids]) => ids)).toEqual([[], ['item'], []])
+    receipt.resolve(empty)
+    await mark
+    expect(load.mock.calls[2]![0].aborted).toBe(true)
+    late.resolve(empty)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(store.notificationSyncError).toBe(false)
+    expect(publish).not.toHaveBeenCalled()
+    local.mockRestore()
+    await store.dispose()
+  })
+
+  it.each([[503, 'api_error'], [429, 'recovery_busy'], [409, 'recovery_snapshot_changed']] as const)(
+    'replays a transient notification failure (%i) without another project exchange or read receipt', async (status, code) => {
+      const { instance, store } = await noteSetup()
+      const empty = { unread: [], read: [], unread_count: 0 }
+      const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(empty)
+      instance.notificationHistory = vi.fn().mockRejectedValueOnce(new ApiError(status, code, '')).mockResolvedValue(empty)
+      vi.useFakeTimers()
+      await store.syncAll()
+      expect(store.notificationSyncError).toBe(true)
+      await vi.advanceTimersByTimeAsync(150_000)
+      expect(instance.notificationHistory).toHaveBeenCalledTimes(2)
+      expect(instance.notificationHistory).toHaveBeenLastCalledWith(expect.any(AbortSignal), [], expect.any(Function))
+      expect(store.notificationSyncError).toBe(false)
+      expect(instance.retry).toHaveBeenCalledOnce()
+      local.mockRestore()
+      await store.dispose()
+    })
 
   it('records an interrupted notification replay separately, with a redacted status and no new project exchange', async () => {
     const { instance, store } = await noteSetup()

@@ -18,14 +18,14 @@
     "desktop_migration", "desktop_sync", "desktop_sync_cycle", "desktop_sync_phase", "desktop_sync_background",
     "web_catalog", "web_project_read", "web_project_write", "web_stage", "web_progress", "web_material",
     "web_settings", "web_game", "web_catalog_write",
-    "v3_scan_outbox", "v3_scan_inbox", "v3_preflight", "v3_register_device", "v3_declare_note_readers",
+    "v3_scan_outbox", "v3_scan_inbox", "v3_preflight", "v3_compatibility", "v3_register_device", "v3_declare_note_readers",
     "v3_declare_progress_readers", "v3_declare_game_readers", "v3_declare_document_readers", "v3_declare_map_readers",
     "v3_seal_notes", "v3_seal_metadata", "v3_seal_structure", "v3_seal_catalog", "v3_seal_content_notes",
     "v3_seal_progress", "v3_seal_game", "v3_seal_documents", "v3_seal_maps", "v3_upload_notes",
     "v3_upload_resolutions", "v3_upload_metadata", "v3_upload_structure", "v3_upload_catalog",
     "v3_upload_content_notes", "v3_upload_progress", "v3_upload_game", "v3_upload_documents", "v3_upload_maps",
     "v3_pull_v3", "v3_apply_notes", "v3_apply_metadata", "v3_apply_structure", "v3_apply_content_notes",
-    "v3_apply_account", "v3_apply_maps", "v3_apply_documents", "v3_apply_progress", "v3_apply_game", "v3_ack_v3",
+    "v3_apply_account", "v3_apply_maps", "v3_apply_documents", "v3_apply_progress", "v3_apply_game", "v3_ack_v3", "v3_finish_replay",
     "web_workspace"
   ],
   "error": [

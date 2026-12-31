@@ -16,15 +16,19 @@ export function untilAborted<T>(signal: AbortSignal, task: Promise<T>): Promise<
 // manual sync wait for it. Never cache the result or combine read receipts.
 export function sharedNotificationReads() {
   let active: { controller: AbortController, task: Promise<GameNotifications>, readers: number } | undefined
-  function cancel() {
-    active?.controller.abort()
+  let replaying = false
+  function cancel(reason?: DOMException) {
+    active?.controller.abort(reason)
     active = undefined
   }
-  async function read(signal: AbortSignal, load: (signal: AbortSignal) => Promise<GameNotifications>) {
+  async function read(signal: AbortSignal, load: (signal: AbortSignal, onReplay: () => void) => Promise<GameNotifications>) {
     signal.throwIfAborted()
     if (!active) {
       const controller = new AbortController()
-      const task = untilAborted(controller.signal, load(controller.signal)).finally(() => {
+      replaying = false
+      const task = untilAborted(controller.signal, load(controller.signal, () => {
+        if (!controller.signal.aborted) replaying = true
+      })).finally(() => {
         if (active?.controller === controller) active = undefined
       })
       active = { controller, task, readers: 0 }
@@ -37,7 +41,7 @@ export function sharedNotificationReads() {
       if (request === active && !request.readers) cancel()
     }
   }
-  return { read, cancel }
+  return { read, cancel, isReplaying: () => !!active && replaying }
 }
 
 // Never send native notification identifiers to the server. They may contain
@@ -49,6 +53,7 @@ export function desktopNotifications(
   return async (signal: AbortSignal, mark: string[] = [], strict = false): Promise<GameNotifications> => {
     const remoteIds = mark.filter(id => id.startsWith('cloud:')).map(id => id.slice(6))
     const localIds = mark.filter(id => !id.startsWith('cloud:')).map(id => id.startsWith('local:') ? id.slice(6) : id)
+    const initial = previous?.()
     let local = await gameApi.notifications(signal)
     for (const id of localIds) {
       signal.throwIfAborted()
@@ -69,6 +74,12 @@ export function desktopNotifications(
       remote = { read: retained('read'), unread, unread_count: unread.length }
     }
     signal.throwIfAborted()
+    // Game actions may have replaced the local snapshot while a long replay
+    // was loading. Refresh only that part, never the receipts or cloud pages.
+    if (previous && previous() !== initial) {
+      local = await gameApi.notifications(signal)
+      signal.throwIfAborted()
+    }
     const merge = (section: 'read' | 'unread') => [
       ...local[section].map(item => ({ ...item, id: 'local:' + item.id })),
       ...remote[section].map(item => ({ ...item, id: 'cloud:' + item.id })),

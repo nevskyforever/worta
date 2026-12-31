@@ -65,6 +65,7 @@ describe('optional diagnostic reports', () => {
   it('covers every named sync and upload stage with compact ASCII codes', () => {
     const stages = Array.from(syncCycle.matchAll(/\b(?:stage|upload)\('([a-z0-9_]+)'/g), match => 'v3_' + match[1])
     expect(new Set(catalog.location.filter(name => name.startsWith('v3_')))).toEqual(new Set(stages))
+    expect(safeCodes).toEqual(expect.arrayContaining(stages))
     expect(operations).toEqual(expect.arrayContaining(catalog.operation))
     expect(subsystems).toEqual(expect.arrayContaining(catalog.subsystem))
     expect(safeCodes).toEqual(expect.arrayContaining(catalog.error))

@@ -401,7 +401,7 @@ export class NoteSyncRuntime {
 
   /** Explicit per-project candidate and genesis decision; no automatic publication. */
   async projectProgressAuthority(projectId:string):Promise<ProgressAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.progress.viewProgress(identity.local_account_id,identity.device_id,projectId)}
-  async notificationHistory(signal: AbortSignal, mark: string[]) {
+  async notificationHistory(signal: AbortSignal, mark: string[], onReplay?: () => void) {
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
     const lease = this.keys.leaseForAccount(identity.local_account_id)
@@ -418,6 +418,10 @@ export class NoteSyncRuntime {
     }
     const { cloudNotifications } = await import('./notificationHistory')
     const { readDesktopNotificationFeed } = await import('@/platform/web/cloudRead')
+    check()
+    // Native setup is complete. The authenticated replay has its own HTTP
+    // deadlines and can span many pages plus a final snapshot verification.
+    onReplay?.()
     return cloudNotifications({ signal, request, check }, (projectId, signal) =>
       readDesktopNotificationFeed({ auth: this.auth, lease, deviceId: identity.device_id, projectId, signal,
         current: () => this.auth.isCurrent(context) && lease.isCurrent() }), mark)

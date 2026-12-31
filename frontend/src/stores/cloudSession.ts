@@ -13,7 +13,7 @@ import type {MapAuthorityView,MapDecision} from '@/cloud/mapSyncRuntime'
 import type { ContentNoteMigrationView } from '@/cloud/contentNoteRuntime'
 import type { CatalogDecision,CatalogView } from '@/infrastructure/sqlite/accountCatalogRepository'
 import { diagnostics } from '@/diagnostics/service'
-import { reportFailure } from '@/diagnostics/reports'
+import { reporterAtStart, reportFailure } from '@/diagnostics/reports'
 import { safeError } from '@/diagnostics/events'
 import reportCatalog from '@/diagnostics/reportCatalog.json'
 import { presentStatus, technicalCode } from '@/diagnostics/presentation'
@@ -106,7 +106,7 @@ interface LocalProjectSummary {
 }
 
 export interface CloudSessionRuntime {
-  notificationHistory?(signal: AbortSignal, mark: string[]): Promise<import('@/types/game').GameNotifications>
+  notificationHistory?(signal: AbortSignal, mark: string[], onReplay?: () => void): Promise<import('@/types/game').GameNotifications>
   gameAuthority?():Promise<GameAuthorityView>
   beginGameMigration?():Promise<GameAuthorityView>
   chooseGameHistory?(decision:GameDecision):Promise<void>
@@ -259,6 +259,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   let lifecycleEpoch = 0
   const notificationSyncError = ref(false)
   const notificationReads = sharedNotificationReads()
+  // Compare the exact reason. Abort errors can come from different JS realms.
+  const supersededRead = new DOMException('Superseded by a read receipt', 'AbortError')
   let notificationSession = new AbortController()
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null
   let recoveringNetwork = false
@@ -268,6 +270,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   let pendingPhaseFailure: string | undefined
   let networkAttempts = 0
   let notificationRetry: ReturnType<typeof setTimeout> | undefined
+  let notificationRefresh: AbortController | undefined
+  let pendingNotificationFailure: string | undefined
   let noteListener: Promise<() => void> | null = null
   // null marks an account-wide change (game or catalog), independent of
   // whichever project happens to be first when the write completes.
@@ -1502,34 +1506,96 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   function cancelNotifications() {
     clearTimeout(notificationRetry)
     notificationRetry = undefined
+    pendingNotificationFailure = undefined
     notificationSession.abort()
     notificationSession = new AbortController()
+    notificationRefresh = undefined
     notificationReads.cancel()
     notificationSyncError.value = false
   }
 
-  // Refresh only the read-only history. Never repeat a mark-as-read command
-  // or make a failed notification refresh replay the entire project exchange.
-  function scheduleNotificationRetry(epoch: number, correlation: string, attempt = 1) {
-    if (notificationRetry !== undefined || attempt > 2) return
+  // The sync dialog waits at most ten seconds. Once local setup has finished,
+  // keep the same read-only replay alive behind it. Each HTTP call is bounded
+  // separately and even a stalled replay has an overall deadline.
+  async function refreshNotifications(epoch: number, correlation: string,
+    report: ReturnType<typeof reporterAtStart>, attempt = 0) {
+    if (notificationRefresh || !current(epoch) || !unlocked) return
+    clearTimeout(notificationRetry)
+    notificationRetry = undefined
+    const controller = new AbortController()
+    notificationRefresh = controller
     const session = notificationSession.signal
-    notificationRetry = setTimeout(async () => {
-      notificationRetry = undefined
-      if (session.aborted || !current(epoch) || !unlocked || !notificationSyncError.value) return
-      const signal = AbortSignal.any([session, AbortSignal.timeout(10_000)])
-      const context = { target_type: phaseCode('Уведомления'), step: attempt }
-      diagnostics.record('sync', 'sync_phase', 'retrying', correlation, context)
-      try {
-        const read = desktopNotifications(notificationHistory)
-        const history = await untilAborted(signal, read(signal, [], true))
-        if (current(epoch) && !session.aborted && unlocked) useNotificationsStore().setGameHistory(history)
-      } catch (error) {
-        if (session.aborted || !current(epoch) || !unlocked) return
-        diagnostics.failure('sync', 'sync_phase', error, correlation, context, 'desktop_sync_phase')
-        if (isSyncNetworkFailure(error) || error instanceof ApiError && error.status >= 500)
-          scheduleNotificationRetry(epoch, correlation, attempt + 1)
+    const signal = AbortSignal.any([controller.signal, session])
+    const target_type = phaseCode('Уведомления')
+    if (attempt) diagnostics.record('sync', 'sync_phase', 'retrying', correlation, { target_type, step: attempt })
+    const began = Date.now()
+    let step = 1
+    const notifications = useNotificationsStore()
+    const read = desktopNotifications((signal, mark) => {
+      step = 2
+      return notificationHistory(signal, mark)
+    }, () => notifications.gameHistory)
+    const timeout = () => controller.abort(new ApiError(0, 'request_timeout', ''))
+    const deadline = setTimeout(timeout, 120_000)
+    let foregroundTimer: ReturnType<typeof setTimeout>
+    const foreground = new Promise<void>(resolve => {
+      foregroundTimer = setTimeout(() => {
+        if (step === 2 && notificationReads.isReplaying()) resolve()
+        else timeout()
+      }, 10_000)
+    })
+    const task = untilAborted(signal, read(signal, [], true)).then(history => {
+      if (signal.aborted || !current(epoch) || !unlocked) return
+      notifications.setGameHistory(history)
+      confirmNotifications()
+    }).catch(error => {
+      if (session.aborted || !current(epoch) || !unlocked || error === supersededRead) return
+      if (isAuthenticationFailure(error) || needsLegalReview(error)) {
+        setFailure(error, epoch)
+        return
       }
-    }, attempt * 150_000)
+      notificationSyncError.value = true
+      pendingNotificationFailure ??= correlation
+      const moved = error instanceof ApiError && error.status === 409 && error.code === 'recovery_snapshot_changed'
+      const retry = attempt < 2 && (moved || isSyncNetworkFailure(error) ||
+        error instanceof ApiError && (error.status >= 500 || error.status === 429))
+      diagnostics.record('sync', 'sync_phase', 'failed', correlation, {
+        target_type, step: attempt || step, duration_ms: Date.now() - began,
+        retry, ...safeError(error),
+        ...(error instanceof ApiError && { http_status: error.status }),
+        ...(error instanceof ApiError && error.status >= 500 && { error_code: 'http_5xx' }),
+        ...(moved && { error_code: 'server_changed' }),
+      }, 'warning')
+      if (!retry) {
+        report('desktop_sync_phase', 'sync', 'sync_phase', error)
+        return
+      }
+      // Never replay a receipt or a project exchange. A new read starts from
+      // a fresh verified snapshot if the account changed between pages.
+      notificationRetry = setTimeout(() => {
+        if (!session.aborted && notificationSyncError.value)
+          void refreshNotifications(epoch, correlation, report, attempt + 1)
+      }, (attempt + 1) * 150_000)
+    }).finally(() => {
+      clearTimeout(deadline)
+      clearTimeout(foregroundTimer)
+      if (notificationRefresh === controller) notificationRefresh = undefined
+    })
+    await Promise.race([task, foreground])
+  }
+
+  function confirmNotifications() {
+    if (notificationSyncError.value) diagnostics.record('sync', 'sync_phase', 'recovered', pendingNotificationFailure,
+      { target_type: phaseCode('Уведомления') })
+    pendingNotificationFailure = undefined
+    clearTimeout(notificationRetry)
+    notificationRetry = undefined
+    notificationSyncError.value = false
+  }
+
+  function supersedeNotificationReads() {
+    notificationRefresh?.abort(supersededRead)
+    notificationReads.cancel(supersededRead)
   }
 
   async function notificationHistory(signal: AbortSignal, mark: string[]) {
@@ -1538,21 +1604,20 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     if (!unlocked || !runtime.notificationHistory) throw new StaleAuthContextError()
     const active = AbortSignal.any([signal, notificationSession.signal])
     active.throwIfAborted()
-    if (mark.length) notificationReads.cancel()
+    if (mark.length) supersedeNotificationReads()
     try {
       const history = mark.length
         ? await untilAborted(active, runtime.notificationHistory(active, mark))
-        : await notificationReads.read(active, shared => runtime.notificationHistory!(shared, []))
+        : await notificationReads.read(active, (shared, onReplay) => runtime.notificationHistory!(shared, [], onReplay))
       active.throwIfAborted()
       if (!current(epoch) || !unlocked) throw new StaleAuthContextError()
-      if (notificationSyncError.value) diagnostics.record('sync', 'sync_phase', 'recovered', undefined,
-        { target_type: phaseCode('Уведомления') })
-      clearTimeout(notificationRetry)
-      notificationRetry = undefined
-      notificationSyncError.value = false
+      // A retry may have started while the receipt was in flight. Its
+      // earlier unread snapshot must not overwrite the confirmed receipt.
+      if (mark.length) supersedeNotificationReads()
+      if (mark.length || !notificationRefresh) confirmNotifications()
       return history
     } catch (error) {
-      if (current(epoch) && unlocked && !active.aborted) {
+      if (current(epoch) && unlocked && !active.aborted && error !== supersededRead) {
         // The notification center can also discover expired credentials
         // outside a sync. Account and legal gates still apply in both paths.
         if (error instanceof AuthenticationRequiredError) setFailure(new StaleAuthContextError(), epoch)
@@ -1769,6 +1834,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const runtime = requireRuntime()
     if (syncFlight?.epoch !== epoch) syncActivity.value = { stage: '', cycle: 0, started: Date.now() }
     const correlation = diagnostics.record('sync', 'sync_phase', 'requested')
+    const reportNotificationFailure = reporterAtStart()
     const logPhase = phaseJournal(correlation)
     const started = Date.now()
     const reportedBlockers = new Set<string>()
@@ -2008,37 +2074,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       if (runtime.notificationHistory) {
         check()
         phase('Уведомления', 0, count * 7 + 3)
-        // This read-only replay cannot advance an ACK. Bound the foreground
-        // wait independently of per-page HTTP timeouts and of other readers.
-        const controller = new AbortController()
-        const signal = AbortSignal.any([controller.signal, notificationSession.signal])
-        const deadline = setTimeout(() => controller.abort(new ApiError(0, 'request_timeout', '')), 10_000)
-        const began = Date.now()
-        let step = 1
-        try {
-          const read = desktopNotifications((signal, mark) => {
-            step = 2
-            return notificationHistory(signal, mark)
-          })
-          const result = await untilAborted(signal, read(signal, [], true))
-          check()
-          useNotificationsStore().setGameHistory(result)
-        } catch (error) {
-          check()
-          if (isAuthenticationFailure(error) || needsLegalReview(error)) throw error
-          notificationSyncError.value = true
-          reportFailure('desktop_sync_phase', 'sync', 'sync_phase', error)
-          if (isSyncNetworkFailure(error) || error instanceof ApiError && error.status >= 500)
-            scheduleNotificationRetry(epoch, correlation)
-          diagnostics.record('sync', 'sync_phase', 'failed', correlation, {
-            target_type: phaseCode('Уведомления'), step, duration_ms: Date.now() - began,
-            retry: true, ...safeError(error),
-            ...(error instanceof ApiError && { http_status: error.status }),
-            ...(error instanceof ApiError && (error.status === 0 || error.status >= 500) && { error_code: 'connection_failed' }),
-          }, 'warning')
-        } finally {
-          clearTimeout(deadline)
-        }
+        await refreshNotifications(epoch, correlation, reportNotificationFailure)
       }
       // Saves can arrive during the final inspection, notifications or
       // settings exchange. Only a new save starts this extra budget, but a
