@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { useMotionStore } from '@/stores/motion'
+import { phoneLayout } from '@/composables/useLayoutQuery'
 import { createPinia, setActivePinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import { BrowserReplayError } from '@/platform/web/replayRecords'
@@ -233,36 +234,84 @@ it('keeps the previous total until the server-confirmed Progress projection arri
   wrapper.unmount()
 })
 
-it('keeps the active material section scoped to the selected stage and project', async () => {
+function materialReader(section: 'project' | 'notes' | 'maps') {
   const pinia = createPinia(); setActivePinia(pinia)
+  const note = { project_id: 'p', source_type: 'project', content_format: 'plain', tags: [], checklist: [], updated_at: '2026-01-01' }
+  const map = { project_id: 'p', data: {}, annotations: {} }
   const session = {
     status: 'unlocked', onRevoked: () => () => {},
     readCloudProject: async () => ({ empty: false }),
     readRecoveryProject: async () => ({
-      project: { name: 'Novel', goal: 500 }, stages: [{ id: 'b', name: 'Draft', settings: { goal: 100 } }],
-      notes: [{ id: 'n', stage_id: 'b', title: 'Private', content: 'Draft note', source_type: 'project', content_format: 'plain', tags: [], checklist: [], updated_at: '2026-01-01' }],
-      maps: [{ project_id: 'p', event_id: 'map', stage_id: 'b', data: {}, annotations: {} }],
+      project: { id: 'p', name: 'Novel', goal: 500 }, stages: [{ id: 'b', name: 'Draft', settings: { goal: 100 } }],
+      notes: [
+        { ...note, id: 'root', stage_id: null, title: 'Outline', content: 'Project note' },
+        { ...note, id: 'n', stage_id: 'b', title: 'Private', content: 'Draft note' },
+      ],
+      maps: [{ ...map, event_id: 'project-map', stage_id: null }, { ...map, event_id: 'stage-map', stage_id: 'b' }],
       documents: [{ id: 'd', stage_id: null, title: 'Main manuscript' }],
     }),
   } as unknown as BrowserCloudAccountSession
-  const wrapper = mount(BrowserCloudProjectRead, {
-    props: { session, projectId: 'p', autoOpenRecovery: true, workspace: true },
+  return mount(BrowserCloudProjectRead, {
+    props: { session, projectId: 'p', autoOpenRecovery: true, workspace: true, section },
     global: { plugins: [pinia], stubs: { MindMapEditor: true, NoteEditorDialog: true } },
   })
+}
+
+it.each(['wide', 'phone'])('opens notes and maps directly and returns to the same project or stage on %s screens', async layout => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: layout === 'phone' && query === phoneLayout }))
+  const wrapper = materialReader('project')
   await flushPromises()
-  expect(wrapper.text()).toContain('500')
-  expect(wrapper.find('[data-testid="cloud-materials"]').exists()).toBe(false)
-  await wrapper.setProps({ section: 'texts' })
-  expect(wrapper.text()).toContain('Main manuscript')
-  await wrapper.setProps({ section: 'notes' })
-  expect(wrapper.text()).not.toContain('Main manuscript')
-  expect(wrapper.find('[data-testid="cloud-stage-list"]').exists()).toBe(false)
-  expect(wrapper.text()).toContain('Draft note')
-  await wrapper.get('.stage-picker select').setValue('b')
-  expect(wrapper.text()).toContain('Draft note')
-  await wrapper.get('.workspace-tabs button:last-child').trigger('click')
-  expect(wrapper.getComponent({ name: 'MindMapEditor' }).props('secureReadOnly')).toBe(true)
-  await wrapper.get('.notes-back-link').trigger('click')
-  expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['project'])
-  wrapper.unmount()
+  try {
+    expect(wrapper.text()).toContain('500')
+    expect(wrapper.find('[data-testid="cloud-materials"]').exists()).toBe(false)
+    expect(wrapper.find('.phone-actions').exists()).toBe(layout === 'phone')
+    await wrapper.setProps({ section: 'texts' })
+    expect(wrapper.text()).toContain('Main manuscript')
+    await wrapper.setProps({ section: 'project' })
+    for (const stage of [null, 'b']) {
+      if (stage) await wrapper.get('[data-stage-id="b"] .stage-open-button').trigger('click')
+      expect(wrapper.find('[data-panel="texts"]').exists()).toBe(!!stage || layout === 'phone')
+      for (const section of ['notes', 'maps'] as const) {
+        const action = wrapper.get(`[data-panel="${section}"]`)
+        expect(action.text()).toBe(section === 'notes' ? 'Заметки' : 'Карты')
+        await action.trigger('click')
+        expect(wrapper.emitted('navigate')?.at(-1)).toEqual([section])
+        await wrapper.setProps({ section })
+        expect(wrapper.find('.stage-picker, .workspace-tabs, [data-testid="cloud-stage-list"]').exists()).toBe(false)
+        expect(wrapper.text()).not.toContain('Main manuscript')
+        if (section === 'notes') {
+          expect(wrapper.text()).toContain('Draft note')
+          expect(wrapper.text().includes('Project note')).toBe(!stage)
+          expect(wrapper.get('.new-note-button').attributes('disabled')).toBeDefined()
+        } else {
+          const editor = wrapper.getComponent({ name: 'MindMapEditor' })
+          expect(editor.props('map')).toMatchObject({ project_id: 'p', stage_id: stage })
+          expect(editor.props('secureReadOnly')).toBe(true)
+        }
+        const back = wrapper.get('.notes-back-link')
+        expect(back.text()).toBe(stage ? 'Вернуться к этапу' : 'Вернуться к проекту')
+        await back.trigger('click')
+        expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['project'])
+        await wrapper.setProps({ section: 'project' })
+        expect(wrapper.vm.selectedStage).toBe(stage)
+      }
+    }
+    await wrapper.get('[data-testid="cloud-project-notes-select"]').trigger('click')
+    expect(wrapper.vm.selectedStage).toBeNull()
+  } finally { wrapper.unmount(); vi.unstubAllGlobals() }
+})
+
+it.each(['notes', 'maps'] as const)('opens %s from the menu regardless of the old tab and returns to the list', async section => {
+  const key = `nfprogress:${section}:workspace-view`
+  const saved = section === 'maps' ? 'notes' : 'mindmap'
+  vi.stubGlobal('localStorage', { getItem: (name: string) => name === key ? saved : null })
+  const wrapper = materialReader(section)
+  try {
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'MindMapEditor' }).exists()).toBe(section === 'maps')
+    expect(wrapper.find('.new-note-button').exists()).toBe(section === 'notes')
+    await wrapper.get('.notes-back-link').trigger('click')
+    expect(wrapper.emitted('back')).toHaveLength(1)
+    expect(wrapper.emitted('navigate')).toBeUndefined()
+  } finally { wrapper.unmount(); vi.unstubAllGlobals() }
 })

@@ -18,6 +18,7 @@ import {
   checkmarkCircleOutline,
   createOutline,
   documentTextOutline,
+  gitBranchOutline,
   journalOutline,
   refreshOutline,
   trashOutline,
@@ -77,6 +78,13 @@ const openedStage = computed<Project | null>(() =>
 )
 const detailEntity = computed<Project>(() => openedStage.value ?? project.value)
 const isStageDetail = computed(() => openedStage.value !== null)
+function resourceRoute(name: 'project-notes' | 'project-map') {
+  return {
+    name,
+    params: { projectId: project.value.id },
+    query: openedStage.value ? { stageId: openedStage.value.id } : {},
+  }
+}
 const isSharedProject = computed(() => project.value.name === 'Общий проект')
 const streaksEnabled = ref(false)
 const gameModeEnabled = ref(false)
@@ -701,16 +709,11 @@ onBeforeUnmount(() => {
               >
                 <IonIcon :icon="addOutline" aria-hidden="true" />{{ t('Добавить источник') }}
               </button>
-              <RouterLink
-                v-if="isStageDetail || !project.stages.length"
-                class="nf-button nf-button--secondary project-notes-button"
-                :to="{
-                  name: 'project-notes',
-                  params: { projectId: project.id },
-                  ...(isStageDetail ? { query: { stageId: detailEntity.id } } : {}),
-                }"
-              >
-                <IonIcon :icon="journalOutline" aria-hidden="true" />{{ t('Заметки и карта') }}
+              <RouterLink class="nf-button nf-button--secondary project-notes-button" :to="resourceRoute('project-notes')">
+                <IonIcon :icon="journalOutline" aria-hidden="true" />{{ t('Заметки') }}
+              </RouterLink>
+              <RouterLink class="nf-button nf-button--secondary project-notes-button" :to="resourceRoute('project-map')">
+                <IonIcon :icon="gitBranchOutline" aria-hidden="true" />{{ t('Карты') }}
               </RouterLink>
               <button
                 v-if="canOpenText"

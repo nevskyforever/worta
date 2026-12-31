@@ -104,6 +104,7 @@ let writingDayRefreshInFlight = false
 const WRITING_DAY_CHECK_INTERVAL_MS = 5 * 60 * 1000
 const NOTES_WORKSPACE_ROUTES = new Set([
   'project-notes',
+  'project-map',
   'global-project-notes',
   'global-project-map',
 ])

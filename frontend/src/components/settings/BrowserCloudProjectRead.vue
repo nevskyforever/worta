@@ -19,7 +19,7 @@ import { cloudMapForSave } from '@/components/notes/mindMapBridge'
 import BrowserDocumentEditor from './BrowserDocumentEditor.vue'
 import type { ProgressAction } from '@/platform/web/workspaceProgress'
 import { IonIcon } from '@ionic/vue'
-import { documentTextOutline, journalOutline, createOutline, archiveOutline, refreshOutline, checkmarkCircleOutline, trashOutline, arrowBackOutline } from 'ionicons/icons'
+import { documentTextOutline, journalOutline, gitBranchOutline, createOutline, archiveOutline, refreshOutline, checkmarkCircleOutline, trashOutline, arrowBackOutline } from 'ionicons/icons'
 import { useNotificationsStore } from '@/stores/notifications'
 import { progressChangeNotification } from '@/utils/progressNotifications'
 import { gameHistoryMessage } from '@/utils/gameNotifications'
@@ -154,11 +154,9 @@ function navigate(section: NonNullable<typeof props.section>) {
   if (!props.section) panel.value = section
   emit('navigate', section)
 }
-watch(() => props.section, (section, previous) => {
+watch(() => props.section, section => {
   panel.value = section ?? 'project'
   dirty.value = false
-  // NotesPage returns to the parent project after the route guard accepts navigation.
-  if (panel.value === 'project' && (previous === 'notes' || previous === 'maps')) selectStage(null)
 })
 const showProject = computed(() => panel.value === 'project')
 const showTexts = computed(() => !props.workspace || panel.value === 'texts')
@@ -238,7 +236,6 @@ onMounted(() => window.addEventListener('beforeunload', warnUnsaved))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', warnUnsaved))
 async function changeStage(id: string | null) {
   if (id === selectedStage.value) return
-  // NotesPage already flushes the map before changing its scope filter.
   if (showProject.value && props.checkpoint ? await props.checkpoint() : canLeave()) {
     dirty.value = false
     selectStage(id)
@@ -872,7 +869,6 @@ const cloudNotes = {
   back() { if (fromHub) emit('back'); else navigate('project') },
   notes: cards, mindMap: projectMap, loading: busy, mutating: publishing, readOnly: notesReadOnly,
   unavailable: computed(() => !writable.value.note),
-  context: computed(() => ({ hasStages: !!recovery.value?.stages.length, stages: recovery.value?.stages ?? [] })),
   error: computed(() => !failed.value ? null : quotaRejected.value ? storageCopy(locale.language).rejected : t('Не удалось сохранить изменения.')),
   // The reader owns loading, cancellation and verified re-reads after publication.
   async load() {}, invalidate() {}, async refreshMindMap() { return projectMap.value },
@@ -1244,8 +1240,17 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :displayed-streak-scope="displayedStreak?.parent_project_id ? 'stage' : 'project'" :project="detail.project" :detail-entity="entity" cloud :is-shared-project="sharedProject"
             :unknown-total="detail.unknown.includes(entity.id)">
             <nav class="project-actions" :class="{ 'project-actions--wide': workspace && !phone }" :aria-label="t('Действия проекта')">
-              <button v-if="!(phone && workspace) && (selectedStage || !recovery.stages.length)" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')"><IonIcon :icon="journalOutline" />{{ t('Заметки и карта') }}</button>
-              <button v-if="!(phone && workspace) && (selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor"><IonIcon :icon="documentTextOutline" />{{ t('Текст') }}</button>
+              <template v-if="!(phone && workspace)">
+                <button class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')">
+                  <IonIcon :icon="journalOutline" aria-hidden="true" />{{ t('Заметки') }}
+                </button>
+                <button class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="maps" @click="navigate('maps')">
+                  <IonIcon :icon="gitBranchOutline" aria-hidden="true" />{{ t('Карты') }}
+                </button>
+                <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor">
+                  <IonIcon :icon="documentTextOutline" aria-hidden="true" />{{ t('Текст') }}
+                </button>
+              </template>
               <ProgressShareMenu v-if="!detail.unknown.includes(entity.id)" :caption="phone && workspace ? t('Поделиться') : undefined"
                 :label="t('Поделиться прогрессом «{name}»', { name: entity.name })"
                 :title="entity.infinite ? t('Для проекта без цели нельзя создать картинку прогресса') : undefined"

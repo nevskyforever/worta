@@ -6,13 +6,10 @@ import type {
   JsonObject,
   MindMapResponse,
   NotesScope,
-  NotesViewContext,
   ProjectNote,
   ProjectNotePatch,
   XMindImportResponse,
 } from '@/types/notes'
-
-const EMPTY_CONTEXT: NotesViewContext = { hasStages: false, stages: [] }
 
 function sortedNotes(notes: ProjectNote[]): ProjectNote[] {
   return [...notes].sort((left, right) => {
@@ -25,7 +22,6 @@ function sortedNotes(notes: ProjectNote[]): ProjectNote[] {
 
 export function useProjectNotes(projectId: Ref<string>, stageId: Ref<string | null>) {
   const notes = ref<ProjectNote[]>([])
-  const context = ref<NotesViewContext>(EMPTY_CONTEXT)
   const mindMap = ref<MindMapResponse | null>(null)
   const readOnly = ref(false)
   const loading = ref(false)
@@ -47,21 +43,25 @@ export function useProjectNotes(projectId: Ref<string>, stageId: Ref<string | nu
 
   async function load(): Promise<void> {
     const sequence = ++loadSequence
-    if (!projectId.value) return
-    loading.value = true
+    // The same page can be reused for a different stage. A failed read must
+    // never expose the previous owner's cards or mount its map for this stage.
+    notes.value = []
+    mindMap.value = null
+    readOnly.value = true
+    mutating.value = false
     error.value = null
+    loading.value = !!projectId.value
+    if (!projectId.value) return
     try {
-      const [notePayload, mapPayload, projectContextPayload] = await Promise.all([
+      const [notePayload, mapPayload] = await Promise.all([
         repository.list(scope.value),
         repository.mindMap(scope.value),
-        stageId.value ? repository.list({ projectId: projectId.value }) : Promise.resolve(null),
       ])
       if (sequence !== loadSequence) return
       // Native map loading reconciles map-linked Notes in the same SQLite
       // boundary. Prefer that post-reconciliation projection when available;
       // the Web adapter may omit it and continues to use the Notes response.
       notes.value = mapPayload.notes ?? notePayload.notes
-      context.value = projectContextPayload?.context ?? notePayload.context
       readOnly.value = notePayload.read_only
       mindMap.value = mapPayload
     } catch (reason) {
@@ -71,64 +71,43 @@ export function useProjectNotes(projectId: Ref<string>, stageId: Ref<string | nu
     }
   }
 
-  async function createNote(): Promise<ProjectNote | null> {
+  async function mutate<T>(write: (owner: NotesScope) => Promise<T>, apply: (result: T) => void): Promise<T | null> {
+    const sequence = loadSequence
     mutating.value = true
     error.value = null
     try {
-      const note = await repository.create(scope.value)
-      replaceNote(note)
-      return note
+      const result = await write(scope.value)
+      if (sequence !== loadSequence) return null
+      apply(result)
+      return result
     } catch (reason) {
-      error.value = apiErrorMessage(reason)
+      if (sequence === loadSequence) error.value = apiErrorMessage(reason)
       return null
     } finally {
-      mutating.value = false
+      if (sequence === loadSequence) mutating.value = false
     }
   }
 
-  async function updateNote(noteId: string, patch: ProjectNotePatch): Promise<ProjectNote | null> {
-    mutating.value = true
-    error.value = null
-    try {
-      const note = await repository.update(scope.value, noteId, patch)
-      replaceNote(note)
-      return note
-    } catch (reason) {
-      error.value = apiErrorMessage(reason)
-      return null
-    } finally {
-      mutating.value = false
-    }
+  function createNote(): Promise<ProjectNote | null> {
+    return mutate(owner => repository.create(owner), replaceNote)
+  }
+
+  function updateNote(noteId: string, patch: ProjectNotePatch): Promise<ProjectNote | null> {
+    return mutate(owner => repository.update(owner, noteId, patch), replaceNote)
   }
 
   async function deleteNote(noteId: string): Promise<boolean> {
-    mutating.value = true
-    error.value = null
-    try {
-      await repository.delete(scope.value, noteId)
+    const result = await mutate(owner => repository.delete(owner, noteId), () => {
       notes.value = notes.value.filter(({ id }) => id !== noteId)
-      return true
-    } catch (reason) {
-      error.value = apiErrorMessage(reason)
-      return false
-    } finally {
-      mutating.value = false
-    }
+    })
+    return result !== null
   }
 
   async function reorderNotes(noteIds: string[]): Promise<boolean> {
-    mutating.value = true
-    error.value = null
-    try {
-      const result = await repository.reorder(scope.value, noteIds)
-      notes.value = result.notes
-      return true
-    } catch (reason) {
-      error.value = apiErrorMessage(reason)
-      return false
-    } finally {
-      mutating.value = false
-    }
+    const result = await mutate(owner => repository.reorder(owner, noteIds), response => {
+      notes.value = response.notes
+    })
+    return result !== null
   }
 
   async function saveMindMap(
@@ -136,12 +115,13 @@ export function useProjectNotes(projectId: Ref<string>, stageId: Ref<string | nu
     requestedScope: NotesScope = scope.value,
     expectedHeads?: JsonObject,
   ): Promise<MindMapResponse> {
+    const sequence = loadSequence
     const expected=expectedHeads
     const result = expected?await repository.saveMindMap(requestedScope, data, expected):await repository.saveMindMap(requestedScope, data)
     const stillCurrent =
       projectId.value === requestedScope.projectId &&
       stageId.value === (requestedScope.stageId ?? null)
-    if (stillCurrent) {
+    if (sequence === loadSequence && stillCurrent) {
       mindMap.value = result
       if (result.notes) notes.value = result.notes
     }
@@ -149,13 +129,15 @@ export function useProjectNotes(projectId: Ref<string>, stageId: Ref<string | nu
   }
 
   async function refreshMindMap(): Promise<MindMapResponse | null> {
+    const sequence = loadSequence
     error.value = null
     try {
       const result = await repository.mindMap(scope.value)
+      if (sequence !== loadSequence) return null
       mindMap.value = result
       return result
     } catch (reason) {
-      error.value = apiErrorMessage(reason)
+      if (sequence === loadSequence) error.value = apiErrorMessage(reason)
       return null
     }
   }
@@ -173,7 +155,6 @@ export function useProjectNotes(projectId: Ref<string>, stageId: Ref<string | nu
 
   return {
     notes,
-    context,
     mindMap,
     readOnly,
     loading,

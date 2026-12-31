@@ -85,6 +85,33 @@ describe('useProjectNotes', () => {
     expect(workspace.mindMap.value).toBeNull()
   })
 
+  it('ignores a late note write and map refresh after switching stages', async () => {
+    const stage = ref<string | null>('a')
+    const workspace = useProjectNotes(ref('project-id'), stage)
+    const current = noteFixture({ id: 'b-note', stage_id: 'b' })
+    const map = mindMapFixture({ stage_id: 'b', notes: [current] })
+    vi.mocked(notesApi.list).mockResolvedValue({
+      notes: [], read_only: false, context: { hasStages: true, stages: [] },
+    })
+    let finishWrite!: (note: ReturnType<typeof noteFixture>) => void
+    let finishRefresh!: (map: ReturnType<typeof mindMapFixture>) => void
+    vi.mocked(notesApi.update).mockReturnValueOnce(new Promise(resolve => { finishWrite = resolve }))
+    vi.mocked(notesApi.mindMap)
+      .mockReturnValueOnce(new Promise(resolve => { finishRefresh = resolve }))
+      .mockResolvedValueOnce(map)
+    const writing = workspace.updateNote('a-note', { pinned: true })
+    const refreshing = workspace.refreshMindMap()
+    stage.value = 'b'
+    await workspace.load()
+    finishWrite(noteFixture({ id: 'a-note', stage_id: 'a', pinned: true }))
+    finishRefresh(mindMapFixture({ stage_id: 'a' }))
+    expect(await writing).toBeNull()
+    expect(await refreshing).toBeNull()
+    expect(workspace.notes.value).toEqual([current])
+    expect(workspace.mindMap.value).toEqual(map)
+    expect(workspace.mutating.value).toBe(false)
+  })
+
   it('persists an edit to a cloud-applied note and keeps it editable after reload', async () => {
     const received = noteFixture({
       content: '<p>Получено с другого устройства</p>',

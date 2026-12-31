@@ -25,4 +25,11 @@ describe('application routes', () => {
       expect(routeNames.has(routeName)).toBe(true)
     }
   })
+
+  it.each([['project-notes', 'notes'], ['project-map', 'mindmap']])('opens %s in the project', (name, view) => {
+    const target = router.resolve({ name, params: { projectId: 'p' }, query: { stageId: 's' } })
+    expect(target.meta.resourceView).toBe(view)
+    expect(target.meta.resourceHub).toBeUndefined()
+    expect(router.resolve(target.fullPath).query.stageId).toBe('s')
+  })
 })

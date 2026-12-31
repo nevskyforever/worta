@@ -1,6 +1,6 @@
 import { createPinia } from 'pinia'
-import { shallowRef } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { reactive, shallowRef } from 'vue'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { notesApi } from '@/api/notes'
@@ -12,14 +12,18 @@ import NotesPage from './NotesPage.vue'
 
 const replaceRoute = vi.fn()
 const pushRoute = vi.fn()
+const route = reactive({
+  params: { projectId: 'project-id' },
+  query: {} as { stageId?: string },
+  name: 'project-notes',
+  meta: {} as { resourceView?: string; resourceHub?: string },
+})
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({
-    params: { projectId: 'project-id' },
-    query: {},
-    name: 'project-notes',
-  }),
+  useRoute: () => route,
   useRouter: () => ({ replace: replaceRoute, push: pushRoute }),
+  onBeforeRouteLeave: vi.fn(),
+  onBeforeRouteUpdate: vi.fn(),
 }))
 
 vi.mock('@/api/notes', () => ({
@@ -37,6 +41,10 @@ vi.mock('@/api/notes', () => ({
 
 describe('NotesPage', () => {
   beforeEach(() => {
+    route.meta = {}
+    route.name = 'project-notes'
+    route.query = {}
+    vi.clearAllMocks()
     replaceRoute.mockReset()
     pushRoute.mockReset()
     vi.mocked(notesApi.list).mockResolvedValue({
@@ -85,7 +93,8 @@ describe('NotesPage', () => {
     } finally { wrapper.unmount() }
   })
 
-  it.each(['tab', 'search'])('forgets a previous map target after opening notes via %s', async via => {
+  it.each(['route', 'search'])('forgets a previous map target after opening notes via %s', async via => {
+    route.meta = { resourceView: 'mindmap' }
     const note = noteFixture({ read_only: true })
     vi.mocked(notesApi.mindMap).mockResolvedValue(mindMapFixture({ notes: [note] }))
     const focus = shallowRef<SearchTarget | null>({
@@ -101,13 +110,13 @@ describe('NotesPage', () => {
     try {
       await flushPromises()
       expect(wrapper.getComponent({ name: 'MindMapEditor' }).props('focusNodeId')).toBe('root-id')
-      if (via === 'tab') await wrapper.get('#notes-tab').trigger('click')
-      else {
-        focus.value = { kind: 'note', projectId: note.project_id, noteId: note.id, title: note.title }
-        await flushPromises()
-      }
+      if (via === 'route') route.meta.resourceView = 'notes'
+      else focus.value = { kind: 'note', projectId: note.project_id, noteId: note.id, title: note.title }
+      await flushPromises()
       expect(wrapper.findComponent({ name: 'MindMapEditor' }).exists()).toBe(false)
-      await wrapper.get('#mindmap-tab').trigger('click')
+      if (via === 'route') route.meta.resourceView = 'mindmap'
+      else focus.value = { kind: 'map', projectId: note.project_id, title: 'Дом у моря' }
+      await flushPromises()
       expect(wrapper.getComponent({ name: 'MindMapEditor' }).props('focusNodeId')).toBeNull()
     } finally { wrapper.unmount() }
   })
@@ -131,7 +140,7 @@ describe('NotesPage', () => {
     expect(notesApi.mindMap).toHaveBeenCalledWith({ projectId: 'project-id', stageId: null })
     expect(wrapper.get('h1').text()).toBe('Дом у моря')
     expect(wrapper.text()).toContain('Первая встреча')
-    expect(wrapper.get('[role="tablist"]').attributes('aria-label')).toBe('Заметки и карта')
+    expect(wrapper.find('[role="tablist"], [role="tabpanel"], .stage-picker').exists()).toBe(false)
     expect(wrapper.get('input[type="search"]').attributes('placeholder')).toBe('Поиск по заметкам')
     expect(wrapper.get('.new-note-button').text()).toBe('Новая заметка')
     wrapper.unmount()
@@ -183,7 +192,35 @@ describe('NotesPage', () => {
     wrapper.unmount()
   })
 
+  it.each(['notes', 'mindmap'])('opens %s for the selected stage and goes back to it without a picker', async view => {
+    route.query.stageId = 'chapter'
+    route.meta = { resourceView: view }
+    vi.mocked(notesApi.list).mockResolvedValue({
+      notes: [], read_only: false, context: { hasStages: true, stages: [{ id: 'chapter', name: 'Глава' }] },
+    })
+    const wrapper = mount(NotesPage, {
+      global: {
+        plugins: [createPinia()],
+        stubs: { IonIcon: true, IonSpinner: true, RouterLink: RouterLinkStub, MindMapEditor: true, NoteEditorDialog: true },
+      },
+    })
+    try {
+      await flushPromises()
+      const scope = { projectId: 'project-id', stageId: 'chapter' }
+      expect(notesApi.list).toHaveBeenCalledExactlyOnceWith(scope)
+      expect(notesApi.mindMap).toHaveBeenCalledExactlyOnceWith(scope)
+      expect(wrapper.find('.workspace-tabs, .stage-picker, [role=tab], [role=tabpanel]').exists()).toBe(false)
+      expect(wrapper.find('.notes-panel').exists()).toBe(view === 'notes')
+      expect(wrapper.find('.mindmap-panel').exists()).toBe(view === 'mindmap')
+      expect(wrapper.text()).not.toContain('Область заметок')
+      expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({ name: 'stage-detail', params: scope })
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      expect(pushRoute).toHaveBeenCalledWith({ name: 'stage-detail', params: scope })
+    } finally { wrapper.unmount() }
+  })
+
   it('gives the active map a full-height workspace', async () => {
+    route.meta = { resourceHub: 'maps', resourceView: 'mindmap' }
     const wrapper = mount(NotesPage, {
       global: {
         plugins: [createPinia()],
@@ -198,10 +235,10 @@ describe('NotesPage', () => {
     })
     await flushPromises()
 
-    await wrapper.get('#mindmap-tab').trigger('click')
-
     expect(wrapper.get('.notes-workspace').classes()).toContain('notes-workspace--map')
     expect(wrapper.find('.mindmap-panel').exists()).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(pushRoute).toHaveBeenCalledWith({ name: 'maps' })
     wrapper.unmount()
   })
 
