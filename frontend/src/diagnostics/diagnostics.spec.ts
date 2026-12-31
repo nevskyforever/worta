@@ -97,7 +97,7 @@ describe('central friendly presentations', () => {
     for (const code of ['metadata_conflict', 'catalog_conflict', 'structural_conflict', 'map_conflict_requires_resolution',
       'progress_histories_diverged', 'document_conflict', 'game_noncommutative_conflict', 'unresolved_note_conflict']) {
       const status = presentStatus('error', code + ':private-id')
-      expect(status.description).toContain('автоматически применит самую свежую версию')
+      expect(status.description).toContain('автоматически объединит совместимые изменения')
       expect(status.action).toBe('')
       expect(status.technicalCode).toBe(code)
     }

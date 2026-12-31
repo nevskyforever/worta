@@ -694,6 +694,19 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('sends independent decisions once while an ambiguous note remains pending', async () => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValue('pending')
+    const waiting = { ...noteCycle, cycle: { ...noteCycle.cycle, noteConflictPending: true } }
+    vi.mocked(instance.retry).mockResolvedValueOnce({ ...waiting, cycle: {...waiting.cycle, queuedResolutions: 1} })
+      .mockResolvedValue(waiting)
+    await store.retry()
+    expect(instance.retry).toHaveBeenCalledTimes(2)
+    expect(store.status).toBe('blocked')
+    expect(store.hasRemainingWork).toBe(true)
+    await store.dispose()
+  })
+
   it('shares positions only after completing the exchange and keeps content available on older servers', async () => {
     const { instance, store } = await noteSetup()
     instance.syncWorkPositions = vi.fn().mockRejectedValue(new Error('unavailable'))

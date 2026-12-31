@@ -14,7 +14,8 @@ import type { BrowserProjectProgress } from './progressApply'
 import { gameActionId } from '@/cloud/gameProjectTransition'
 import type { AccountDescriptor } from '@/api/encryptedSyncV3'
 import type { AccountGameEvent, ProjectGameEvent } from '@/cloud/gameCodec'
-import { appendInitialDesktopNote, appendWebMaterial, emptyMaterials, resourceDates, projectVerifiedNotes, type NoteHistory, type WebMaterials } from './webMaterials'
+import { appendInitialDesktopNote, appendWebMaterial, emptyMaterials, resourceDates, projectVerifiedMaterials, type NoteHistory, type WebMaterials } from './webMaterials'
+import type { DocumentParent } from '@/cloud/documentDelta'
 import { appendWebStage, type WebStructure } from './webStructure'
 import { readSyncState } from './syncState'
 import { encryptedSyncV3Api, isAccountItem, parseV3Pull } from '@/api/encryptedSyncV3'
@@ -51,6 +52,23 @@ const MAX_RETAINED_CHARS = 64 * 1024 * 1024
 class HistoryBudget {
   private readonly heads = new Map<string, number>()
   private retained = 0
+  private readonly parents = new Map<string, { value: DocumentParent; size: number }>()
+  private cached = 0
+
+  // A sibling delta can name a document which has already ceased to be a
+  // tip. Keep recent verified parents across pages within this scan only.
+  remember(value: DocumentParent) {
+    const size = JSON.stringify(value).length
+    this.parents.set(value.eventId, { value, size })
+    this.cached += size
+  }
+
+  get(id: string) { return this.parents.get(id)?.value }
+
+  forget(id: string) {
+    this.retained -= this.heads.get(id) ?? 0
+    this.heads.delete(id)
+  }
 
   keep(value: unknown, owner?: string) {
     const size = JSON.stringify(value).length
@@ -60,6 +78,11 @@ class HistoryBudget {
     }
     this.retained += size
     if (this.retained > MAX_RETAINED_CHARS) fail('history_limit')
+    while (this.parents.size > 64 || this.cached > Math.min(16 * 1024 * 1024, MAX_RETAINED_CHARS - this.retained)) {
+      const id = this.parents.keys().next().value!
+      this.cached -= this.parents.get(id)!.size
+      this.parents.delete(id)
+    }
   }
 }
 
@@ -239,6 +262,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     const histories = new Map<string, ProjectMetadataEvent[]>()
     const ids = new Map<string, number>()
     const budget = new HistoryBudget()
+    let requiresMaterialReplay = false
     // Reserve room for a full next upload before routing native saves to
     // the legacy inventory. Its rows include base64 and escaped descriptors.
     let legacyBytes = REPLAY_LIMITS.controlReserveBytes + Math.ceil(MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES * 4 / 3)
@@ -329,7 +353,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               } else {
                 if (!['document', 'map', 'note'].includes(e.entity_type)) fail('unsupported_history_family')
                 const view = materials.get(e.project_id) ?? emptyMaterials()
-                await appendWebMaterial(amk, view, metadata.header, structures.get(e.project_id), e, item.object,
+                const parents = await appendWebMaterial(amk, view, metadata.header, structures.get(e.project_id), e, item.object,
                   noteHistories?.get(e.project_id))
                 const tips = noteHistories?.get(e.project_id)?.notes.get(e.entity_id)?.tips
                 const live = e.entity_type === 'document' ? view.documents.find(doc => doc.id === e.entity_id)
@@ -340,9 +364,17 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
                 if (legacyBytes <= REPLAY_LIMITS.inventoryBytes && live && e.entity_type !== 'note') {
                   legacyBytes += Math.ceil(encoder.encode(JSON.stringify(live)).length * 4 / 3)
                 }
-                // Charge unresolved note branches independently until the scan finishes.
-                budget.keep([live, e], e.entity_type === 'note' && tips && tips.size > 1
-                  ? undefined : JSON.stringify([e.project_id, e.entity_type, e.entity_id]))
+                if (parents && (parents.length > 1 || !live)) requiresMaterialReplay = true
+                if (parents && e.entity_type === 'document') {
+                  // Charge every live tip, including decoded deltas. Only
+                  // superseded snapshots are eligible for cache eviction.
+                  for (const id of parents) budget.forget(id)
+                  budget.keep([live, e], e.event_id)
+                } else {
+                  // Only the most recent map is retained in the private view.
+                  budget.keep([live, e], e.entity_type === 'note' && tips && tips.size > 1
+                    ? undefined : JSON.stringify([e.project_id, e.entity_type, e.entity_id]))
+                }
                 materials.set(e.project_id, view)
               }
               check()
@@ -367,7 +399,8 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
             tips.set(e.project_id, heads)
             history.push(event); histories.set(e.project_id, history)
             if (noteHistories && event.metadata) {
-              const proof = noteHistories.get(e.project_id) ?? { notificationOnly, metadataIds: new Set<string>(), notes: new Map() }
+              const proof = noteHistories.get(e.project_id) ?? { notificationOnly, metadataIds: new Set<string>(),
+                notes: new Map(), materials: new Map(), parents: budget }
               proof.metadataIds.add(h.event_id)
               noteHistories.set(e.project_id, proof)
             }
@@ -386,7 +419,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     if (noteHistories && !notificationOnly) {
       for (const [id, history] of noteHistories) {
         const view = materials.get(id)
-        if (view) projectVerifiedNotes(history, view)
+        if (view) projectVerifiedMaterials(history, view)
       }
     }
     for (const [id, value] of structures) {
@@ -465,12 +498,11 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       const restored = recoveredGlobalStreak(game, accountEvents)
       if (restored) game.displayStreak = restored
     }
-    // A native-only account normally goes through the legacy owner. Switch
-    // before its next write could exceed that inventory; no prefix is imported
-    // or discarded. The checks below still gate each online projection.
+    // The legacy importer handles only linear upserts for documents and
+    // maps. Use the same guarded online path as oversized native histories.
     const streamNative = input.delivery === 'recovery' && !notificationOnly && registry.projects.length > 0
       && registry.projects.every(row => row.initial_event_count === 0)
-      && (cursor + REPLAY_LIMITS.page > REPLAY_LIMITS.events || legacyBytes > REPLAY_LIMITS.inventoryBytes)
+      && (requiresMaterialReplay || cursor + REPLAY_LIMITS.page > REPLAY_LIMITS.events || legacyBytes > REPLAY_LIMITS.inventoryBytes)
     if (streamNative) {
       check()
       await checkNativeReplay({ accountId: lease.localAccountId, canonicalUserId: context.userId, deviceId },

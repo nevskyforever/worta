@@ -1,6 +1,9 @@
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { BrowserCloudReadError, type BrowserCloudProjectRead } from './cloudRead'
 import type { CloudProjectPlan } from './cloudProjectMetadataCreate'
+import { mergeNoteChanges } from './webNoteChanges'
+import { mergeDocument } from './webDocumentChanges'
+import { mergeMap } from './webMapChanges'
 import type { MaterialEdit } from './materialAuthor'
 import { replaySame } from './replayRecords'
 import type { StageEdit } from './stageAuthor'
@@ -92,7 +95,7 @@ export function canRenameFolder(before: WebCatalog, current: WebCatalog, id: str
 }
 
 // Keep all incoming edits pinned to the same authenticated account cursor.
-// Changing a parent is allowed only for a newer draft of the same live owner.
+// Rebase only within the same live owner and preserve independent edits.
 // The server retains the prior encrypted event; no delete is replayed here.
 export function rebaseMaterial(before: WebMaterials, current: WebMaterials, edit: MaterialEdit) {
   const match = (row: WebMaterials['heads'][number]) => row.entity_type === edit.kind && row.project_id === edit.projectId
@@ -111,32 +114,29 @@ export function rebaseMaterial(before: WebMaterials, current: WebMaterials, edit
     const a = before.notes.find(row => row.id === edit.noteId), b = current.notes.find(row => row.id === edit.noteId)
     if (!a || !b || edit.create || edit.remove || a.source_type !== 'project' || b.source_type !== 'project'
       || a.stage_id !== edit.stageId || b.stage_id !== edit.stageId || a.content_format !== b.content_format) stale()
-    const merge = <T>(previous: T, local: T, remote: T) => mergeField(previous, local, remote, edit.editedAt!, fresh.updated_at)
-    edit.title = merge(a.title, edit.title, b.title)
-    edit.content = merge(a.content, edit.content, b.content)
-    edit.checklist = merge(a.checklist, edit.checklist, b.checklist)
-    edit.tags = merge(a.tags, edit.tags, b.tags)
-    edit.pinned = merge(a.pinned, edit.pinned, b.pinned)
-    if (edit.color !== undefined) edit.color = merge(a.color, edit.color, b.color)
-    if (edit.archived !== undefined) edit.archived = merge(a.archived, edit.archived, b.archived)
-    if (edit.sortOrder !== undefined) edit.sortOrder = merge(a.sort_order, edit.sortOrder, b.sort_order)
+    if (!mergeNoteChanges(a, b, edit, fresh.updated_at)) stale()
+    return
+  }
+  const newer = canonicalizeSyncTimestamp(edit.editedAt) > canonicalizeSyncTimestamp(fresh.updated_at)
+  if (edit.kind === 'document') {
+    const a = before.documents.find(doc => doc.id === old.entity_id)
+    const b = current.documents.find(doc => doc.id === fresh.entity_id)
+    if (!a || !b || a.stage_id !== edit.stageId || b.stage_id !== edit.stageId || a.created_at !== b.created_at) stale()
+    const content = mergeDocument(a.content_json, newer ? [b.content_json, edit.content] : [edit.content, b.content_json])
+    if (!content || !newer && !replaySame(a.content_json, edit.content)
+      && !replaySame(edit.content, b.content_json) && replaySame(content, b.content_json)) stale()
+    edit.title = mergeField(a.title, edit.title, b.title, edit.editedAt, fresh.updated_at)
+    edit.content = content
   } else {
-    if (canonicalizeSyncTimestamp(edit.editedAt) <= canonicalizeSyncTimestamp(fresh.updated_at)) stale()
-    if (edit.kind === 'document') {
-      const a = before.documents.find(doc => doc.id === old.entity_id), b = current.documents.find(doc => doc.id === fresh.entity_id)
-      if (!a || !b || a.title !== edit.title || b.title !== edit.title || a.created_at !== b.created_at) stale()
-    } else {
-      const a = before.maps.find(row => row.event_id === old.event_id)
-      const b = current.maps.find(row => row.event_id === fresh.event_id)
-      if (!a || !b) stale()
-      // Editing a card title must not roll back an independent layout change.
-      if (replaySame(a.data, edit.data)) edit.data = b.data
-      if (edit.annotations) {
-        for (const key of Object.keys(edit.annotations)) {
-          if (Object.hasOwn(a.annotations, key) && Object.hasOwn(b.annotations, key)
-            && replaySame(edit.annotations[key], a.annotations[key])) edit.annotations[key] = b.annotations[key]
-        }
-      }
-    }
+    const a = before.maps.find(row => row.event_id === old.event_id)
+    const b = current.maps.find(row => row.event_id === fresh.event_id)
+    if (!a || !b) stale()
+    const merged = mergeMap(a, newer ? [b, edit] : [edit, b])
+    const snapshot = (m: Pick<typeof edit, 'data' | 'annotations'>) => edit.annotations === undefined
+      ? { data: m.data } : { data: m.data, annotations: m.annotations }
+    if (!merged || !newer && !replaySame(snapshot(a), snapshot(edit))
+      && !replaySame(snapshot(edit), snapshot(b)) && replaySame(snapshot(merged), snapshot(b))) stale()
+    edit.data = merged.data
+    if (merged.annotations) edit.annotations = merged.annotations
   }
 }

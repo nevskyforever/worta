@@ -43,7 +43,7 @@ describe('explicit production codec8 writer',()=>{
   await runtime.beginNotes('a',DEVICE,'P')
   expect(invoke).toHaveBeenCalledWith('begin_content_note_migration',expect.objectContaining({scope:{account_id:'a',canonical_user_id:USER,device_id:DEVICE},projectId:'P'}))
  })
- it('preserves deletions and selects the latest edit by UTC microseconds regardless of order',async()=>{
+ it('preserves deletion, merges concurrent edits and keeps timestamp selection for imports without a base',async()=>{
   const {runtime,gate}=await setup()
   const edit=(event_id:string,updated_at:string)=>({event_id,operation:'upsert',note:{updated_at}})
   const deletion=(event_id:string,deleted_at:string)=>({event_id,operation:'delete',note:{deleted_at}})
@@ -52,21 +52,37 @@ describe('explicit production codec8 writer',()=>{
   const older=edit('z','2026-01-03T08:04:05.000001+05:00')
   const newer=edit('a','2026-01-03T03:04:05.000002Z')
   const tie=edit('b',newer.note.updated_at)
-  const groups=[[last,first],[newer,first],[older,newer],[newer,tie],[tie,newer]].map((versions,i)=>({
+  const groups=[[last,first],[newer,first],[older,newer],[newer,tie],[tie,newer],[older,newer],[tie,newer]].map((versions,i)=>({
     group_id:String(i),note_id:'n'+i,local:null,generation:2,versions,
+    ...(i>=5?{kind:'import'}:{}),
   }))
   vi.mocked(invoke).mockResolvedValueOnce(groups).mockResolvedValue(undefined)
-  expect(await runtime.resolveConflicts('a',DEVICE,['p'])).toBe(5)
+  expect(await runtime.resolveConflicts('a',DEVICE,['p'])).toBe(7)
   expect(gate).toHaveBeenCalledOnce()
-  for(const [i,selected] of ['last','first','a','b','b'].entries()){
+  for(const [i,selected] of ['last','first','auto_merge','auto_merge','auto_merge','a','b'].entries()){
     expect(invoke).toHaveBeenNthCalledWith(i+2,'choose_content_note_version',expect.objectContaining({
       projectId:'p',decision:groups[i],selected,scope:{account_id:'a',device_id:DEVICE,canonical_user_id:USER},
     }))
   }
  })
+ it('keeps an ambiguous group open while resolving unrelated notes and never hides stale or proof failures',async()=>{
+  const {runtime,gate}=await setup()
+  const versions=['a','b'].map(event_id=>({event_id,operation:'upsert',note:{updated_at:'2026-01-02T03:04:05Z'}}))
+  const groups=['first','second'].map(note_id=>({note_id,versions}))
+  vi.mocked(invoke).mockResolvedValueOnce(groups).mockRejectedValueOnce('note_merge_ambiguous').mockResolvedValueOnce(undefined)
+  expect(await runtime.resolveConflicts('a',DEVICE,['p'])).toBe(1)
+  expect(gate).toHaveBeenCalledOnce()
+  expect(vi.mocked(invoke).mock.calls.at(-1)?.[1]).toMatchObject({decision:groups[1],selected:'auto_merge'})
+  vi.mocked(invoke).mockResolvedValueOnce(groups.slice(0,1)).mockRejectedValueOnce('note_merge_ambiguous')
+  expect(await runtime.resolveConflicts('a',DEVICE,['p'])).toBe('pending')
+  for (const reason of ['stale_note_resolution','note_resolution_missing_proof','note_resolution_invalid']) {
+   vi.mocked(invoke).mockResolvedValueOnce(groups).mockRejectedValueOnce(reason)
+   await expect(runtime.resolveConflicts('a',DEVICE,['p'])).rejects.toBe(reason)
+  }
+ })
  it('never guesses when timestamps, reader readiness or the current snapshot are invalid',async()=>{
   const {runtime,gate}=await setup()
-  const group={versions:[{event_id:'local',operation:'upsert',note:{updated_at:'bad'}},
+  const group={kind:'import',versions:[{event_id:'local',operation:'upsert',note:{updated_at:'bad'}},
     {event_id:'remote',operation:'upsert',note:{updated_at:'2026-01-01T00:00:00Z'}}]}
   vi.mocked(invoke).mockResolvedValueOnce([group])
   await expect(runtime.resolveConflicts('a',DEVICE,['p'])).rejects.toThrow()

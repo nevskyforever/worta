@@ -2,7 +2,7 @@ import type { CloudSessionStatus, CloudProjectUiStatus } from '@/stores/cloudSes
 import type { MetadataAuthorityView } from '@/infrastructure/sqlite/projectMetadataMigrationRepository'
 import type { StructuralView } from '@/infrastructure/sqlite/stageStructuralRepository'
 export interface UserFacingStatus { title: string; description: string; action: string; severity: 'info' | 'warning' | 'error'; technicalCode: string }
-const automaticSync = 'После проверки worta автоматически применит самую свежую версию. Остальные версии останутся в истории.'
+const automaticSync = 'После проверки worta автоматически объединит совместимые изменения. Остальные версии останутся в истории.'
 const messages = {
   gameReaders: ['Обновите устройства для игровой истории', 'Одно из устройств пока не поддерживает синхронизацию игрового прогресса.', 'Обновите все подключённые устройства.'],
   gameLegacy: ['Игровая миграция требует проверки', 'Неподдерживаемые игровые данные сохранены на устройстве и блокируют публикацию.', 'Проверьте игровое состояние перед публикацией.'],

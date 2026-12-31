@@ -1209,7 +1209,7 @@ pub fn apply(
         let same_initial_chain = recovery && current.as_ref().is_ok_and(|v| v["chain"]==json!(c));
         let derived_delta = recovery && current.as_ref().is_err_and(|e| e=="progress_base_inconsistent")
             && read_source(tx,&h.project_id,h.stage_id.as_deref(),Some(&c)).is_ok_and(|v| v["chain"]==json!(c));
-        let preserve_local = !unchanged && !same_initial_chain && (!own || matches!(h.operation.as_str(), "tombstone" | "select"));
+        let preserve_local = !unchanged && !same_initial_chain && (!own || matches!(h.operation.as_str(), "tombstone" | "select" | "rebase"));
         let conflict=new_tips.len()>1||preserve_local&&!derived_delta||own&&migration_event&&!capture_matches;
         if preserve_local{let evidence=match current{Ok(v)=>v,Err(code)=>json!({"blocker":code,"source":raw_evidence(tx,&h.project_id,h.stage_id.as_deref())?})};exec(tx,"INSERT OR IGNORE INTO cloud_progress_local_candidates VALUES(?1,?2,?3,?4,?5)",params![a,h.event_id,h.project_id,h.entity_id,evidence.to_string()])?}
         let outcome=if conflict{"conflict_preserved"}else{"applied"}.to_string();
@@ -1395,6 +1395,57 @@ fn action_order(
     Err("progress_resource_limit".into())
 }
 
+// A deletion and a new fact on the same proven parent are independent.
+// Replay just the new fact on the deletion branch using the ordinary rebase
+// protocol. Never add two cumulative totals or infer a unit conversion.
+fn can_rebase_append(
+    db: &Connection,
+    scope: &metadata::MetadataScope,
+    deletion: &codec::Event,
+    addition: &codec::Event,
+    local_unit: &Value,
+) -> Result<bool> {
+    let h = &deletion.header;
+    let peer = &addition.header;
+    let ([parent], [added]) = (h.parents.as_slice(), addition.entries.as_slice()) else {
+        return Ok(false);
+    };
+    if local_unit.as_str() != Some(added.unit.as_str())
+        || h.parents != peer.parents
+        || h.bootstrap_id != peer.bootstrap_id
+        || h.metadata_event_id != peer.metadata_event_id
+        || h.stage_event_ids != peer.stage_event_ids
+        || h.stage_id != peer.stage_id
+    {
+        return Ok(false);
+    }
+    let a = &scope.account_id;
+    action_order(db, scope, &h.project_id, &h.entity_id, parent)?;
+    let original = chain(db, a, &h.project_id, &h.entity_id, parent)?;
+    let Some(removed) = original
+        .entries
+        .iter()
+        .find(|f| Some(&f.entry_id) == deletion.target_entry_id.as_ref())
+    else {
+        return Ok(false);
+    };
+    if original
+        .entries
+        .iter()
+        .any(|f| f.unit != added.unit || f.entry_id == added.entry_id)
+        || deletion
+            .entries
+            .iter()
+            .any(|f| f.entry_id == added.entry_id)
+    {
+        return Ok(false);
+    }
+    let removed_delta = codec::delta_symbols(removed)?;
+    let remaining = transition(deletion, HashMap::from([(parent.clone(), original)]))?;
+    let total = remaining.total()? + codec::delta_symbols(added)?;
+    Ok((0..=codec::MAX_AMOUNT).contains(&total) && total == codec::symbols(added)? - removed_delta)
+}
+
 pub fn reconcile(db: &mut Connection, scope: &metadata::MetadataScope, now: &str) -> Result<Value> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -1451,16 +1502,41 @@ pub fn reconcile(db: &mut Connection, scope: &metadata::MetadataScope, now: &str
             let rank = action_order(&tx, scope, &project, &owner, head)?;
             latest = latest.max(Some((rank, head.clone())));
         }
-        let (_, selected_event_id) = latest.ok_or("progress_parent_unknown")?;
+        let (_, mut selected_event_id) = latest.ok_or("progress_parent_unknown")?;
+        let mut rebased_from = Vec::new();
+        if let [left, right] = heads.as_slice() {
+            let first = event(&tx, a, &project, &owner, left)?;
+            let second = event(&tx, a, &project, &owner, right)?;
+            let pair = match (
+                first.header.operation.as_str(),
+                second.header.operation.as_str(),
+            ) {
+                ("tombstone", "append") => Some((first, second)),
+                ("append", "tombstone") => Some((second, first)),
+                _ => None,
+            };
+            if let Some((deletion, addition)) = pair {
+                if !can_rebase_append(&tx, scope, &deletion, &addition, &local["unit"])? {
+                    continue;
+                }
+                selected_event_id = deletion.header.event_id;
+                rebased_from.push(addition.entries[0].entry_id.clone());
+            }
+        }
         choice = Some(Decision {
             project_id: project,
             stage_id: stage,
             expected_tips: heads,
             expected_local: local,
             selected_event_id,
-            operation: "select".into(),
+            operation: if rebased_from.is_empty() {
+                "select"
+            } else {
+                "rebase"
+            }
+            .into(),
             target_entry_id: None,
-            rebased_from: vec![],
+            rebased_from,
             corrected_delta: None,
         });
         break;
@@ -1811,6 +1887,9 @@ mod tests {
         }
     }
     fn seed() -> (Connection, std::path::PathBuf) {
+        seed_device(&scope().device_id)
+    }
+    fn seed_device(device: &str) -> (Connection, std::path::PathBuf) {
         let path =
             std::env::temp_dir().join(format!("c18505-{}.db", metadata::new_event_id().unwrap()));
         let mut db = sqlite::open_database(&path).unwrap();
@@ -1824,7 +1903,7 @@ mod tests {
         db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES('P1','Project',1,'symbols','active','{\"total\":0,\"progress_entries\":[]}')",[]).unwrap();
         db.execute("INSERT INTO project_order VALUES('P1',0)", [])
             .unwrap();
-        db.execute("INSERT INTO cloud_sync_state(account_id,device_id,created_at,updated_at) VALUES(?1,?2,?3,?3)",params![A,h.device_id,NOW]).unwrap();
+        db.execute("INSERT INTO cloud_sync_state(account_id,device_id,created_at,updated_at) VALUES(?1,?2,?3,?3)",params![A,device,NOW]).unwrap();
         db.execute(
             "INSERT INTO cloud_account_bindings VALUES(?1,?2,?3,?3)",
             params![A, h.account_id, NOW],
@@ -1835,7 +1914,7 @@ mod tests {
             params![A, NOW],
         )
         .unwrap();
-        db.execute("INSERT INTO cloud_sync_project_bootstraps(project_id,account_id,device_id,bootstrap_id,mode,phase,created_at,updated_at) VALUES('P1',?1,?2,?3,'upload_existing','prepared',?4,?4)",params![A,h.device_id,h.bootstrap_id,NOW]).unwrap();
+        db.execute("INSERT INTO cloud_sync_project_bootstraps(project_id,account_id,device_id,bootstrap_id,mode,phase,created_at,updated_at) VALUES('P1',?1,?2,?3,'upload_existing','prepared',?4,?4)",params![A,device,h.bootstrap_id,NOW]).unwrap();
         let e = json!({"version":1,"header":{"account_id":h.account_id,"project_id":"P1","entity_id":"P1","device_id":h.device_id,"bootstrap_id":h.bootstrap_id,"event_id":h.metadata_event_id,"revision":1,"generation":1,"operation":"create","parent_event_ids":[],"updated_at":NOW},"metadata":{"name":"Project","goal":null,"infinite":true,"unit":"symbols","status":"active","deadline":null,"personal_goal":0,"auto_freeze":true,"streak_enabled":true,"work_method":"manual","stages_enabled":false,"combine_stage_mindmaps":false},"deleted_at":null});
         db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES(?1,?2,1,?3,'P1','P1','project_metadata','upsert',1,?4,'received',?4)",params![A,h.metadata_event_id,h.device_id,NOW]).unwrap();
         db.execute(
@@ -1858,6 +1937,14 @@ mod tests {
         (db, path)
     }
     fn incoming(path: &std::path::Path, e: &codec::Event, seq: i64) -> String {
+        incoming_on(&scope(), path, e, seq)
+    }
+    fn incoming_on(
+        s: &metadata::MetadataScope,
+        path: &std::path::Path,
+        e: &codec::Event,
+        seq: i64,
+    ) -> String {
         let mut db = crate::sqlite::open_database(path).unwrap();
         let h = &e.header;
         let frame = codec::encode(e).unwrap();
@@ -1873,7 +1960,7 @@ mod tests {
             seal(
                 &mut db,
                 A,
-                &scope().device_id,
+                &s.device_id,
                 &h.event_id,
                 &frame,
                 &[1; 24],
@@ -1889,7 +1976,7 @@ mod tests {
         .unwrap();
         drop(db);
         let mut db = crate::sqlite::open_privileged_remote_apply_database(path).unwrap();
-        apply(&mut db, &scope(), &frame, &[1; 24], &ciphertext).unwrap()
+        apply(&mut db, s, &frame, &[1; 24], &ciphertext).unwrap()
     }
     fn append(parent: &codec::Event, total: &str, delta: &str) -> codec::Event {
         let mut e = parent.clone();
@@ -1972,6 +2059,178 @@ mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+    fn deletion_and_append(underflow: bool) -> [codec::Event; 4] {
+        let mut root = fixture();
+        root.entries.clear();
+        root.base_total = Some("100.000000".into());
+        root.migration = Some(codec::MigrationProof {
+            entry_count: 0,
+            final_total: "100.000000".into(),
+        });
+        let old = append(&root, "120.000000", "20.000000");
+        let addition = if underflow {
+            append(&old, "10.000000", "-110.000000")
+        } else {
+            append(&old, "150.000000", "30.000000")
+        };
+        let mut deletion = addition.clone();
+        deletion.header.event_id = metadata::new_event_id().unwrap();
+        deletion.header.operation = "tombstone".into();
+        deletion.entries.clear();
+        deletion.target_entry_id = Some(old.entries[0].entry_id.clone());
+        [root, old, addition, deletion]
+    }
+
+    #[test]
+    fn automatic_progress_rebases_only_a_proven_append_after_concurrent_deletion() {
+        for (delete_first, underflow, late_edit) in [
+            (true, false, false),
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let (db, path) = seed();
+            drop(db);
+            let [root, old, addition, deletion] = deletion_and_append(underflow);
+            assert_eq!(incoming(&path, &root, 2), "applied");
+            assert_eq!(incoming(&path, &old, 3), "applied");
+            let (a, b) = if delete_first {
+                (&deletion, &addition)
+            } else {
+                (&addition, &deletion)
+            };
+            assert_eq!(incoming(&path, a, 4), "applied");
+            assert_eq!(incoming(&path, b, 5), "conflict_preserved");
+            let mut db = crate::sqlite::open_database(&path).unwrap();
+            let before = source(&db, "P1", None).unwrap();
+            assert!(!can_rebase_append(&db, &scope(), &deletion, &addition, &json!("A4")).unwrap());
+            assert_eq!(
+                reconcile(&mut db, &scope(), NOW).unwrap()["queued"],
+                if underflow { 0 } else { 1 }
+            );
+            assert_eq!(source(&db, "P1", None).unwrap(), before);
+            drop(db);
+            let mut db = crate::sqlite::open_database(&path).unwrap();
+            assert_eq!(reconcile(&mut db, &scope(), NOW).unwrap()["queued"], 0);
+            assert_eq!(tips(&db, A, "P1", None).unwrap().len(), 2);
+            if !underflow {
+                let id: String = db
+                    .query_row("SELECT event_id FROM cloud_progress_decisions", [], |r| {
+                        r.get(0)
+                    })
+                    .unwrap();
+                let rebased = event(&db, A, "P1", "project", &id).unwrap();
+                assert_eq!(rebased.header.operation, "rebase");
+                assert_eq!(
+                    rebased.selected_event_id.as_ref(),
+                    Some(&deletion.header.event_id)
+                );
+                assert_eq!(
+                    rebased.rebased_from,
+                    vec![addition.entries[0].entry_id.clone()]
+                );
+                assert_eq!(rebased.entries[0].delta, "30.000000");
+                assert_eq!(rebased.entries[0].new_total, "130.000000");
+                assert_eq!(
+                    rebased.entries[0].writing_day,
+                    addition.entries[0].writing_day
+                );
+                drop(db);
+                if late_edit {
+                    // This new tip was not covered by the queued decision.
+                    let later = append(&addition, "160.000000", "10.000000");
+                    assert_eq!(incoming(&path, &later, 6), "conflict_preserved");
+                    assert_eq!(incoming(&path, &rebased, 7), "conflict_preserved");
+                    let db = crate::sqlite::open_database(&path).unwrap();
+                    assert_eq!(source(&db, "P1", None).unwrap(), before);
+                    assert_eq!(tips(&db, A, "P1", None).unwrap().len(), 2);
+                    drop(db);
+                    std::fs::remove_file(path).unwrap();
+                    continue;
+                }
+                assert_eq!(incoming(&path, &rebased, 6), "applied");
+                db = crate::sqlite::open_database(&path).unwrap();
+                assert_eq!(reconcile(&mut db, &scope(), NOW).unwrap()["pending"], false);
+                let result = source(&db, "P1", None).unwrap();
+                assert_eq!(result["entity_payload"]["total"], 130.0);
+                assert_eq!(result["chain"]["entries"].as_array().unwrap().len(), 1);
+                assert!(ack_proven(&db, A, 6).unwrap());
+            }
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn automatic_progress_simultaneous_rebases_never_repeat_the_contribution() {
+        let [root, old, addition, deletion] = deletion_and_append(false);
+        let first = scope();
+        let second = metadata::MetadataScope {
+            device_id: metadata::new_event_id().unwrap(),
+            ..scope()
+        };
+        let mut devices = Vec::new();
+        let mut rebases = Vec::new();
+        for s in [&first, &second] {
+            let (db, path) = seed_device(&s.device_id);
+            drop(db);
+            for (seq, e) in [(2, &root), (3, &old), (4, &addition), (5, &deletion)] {
+                assert_eq!(
+                    incoming_on(s, &path, e, seq),
+                    if seq == 5 {
+                        "conflict_preserved"
+                    } else {
+                        "applied"
+                    }
+                );
+            }
+            let mut db = sqlite::open_database(&path).unwrap();
+            assert_eq!(reconcile(&mut db, s, NOW).unwrap()["queued"], 1);
+            let id: String = db
+                .query_row("SELECT event_id FROM cloud_progress_decisions", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            let decision = event(&db, A, "P1", "project", &id).unwrap();
+            assert_eq!(decision.header.operation, "rebase");
+            assert_eq!(decision.header.device_id, s.device_id);
+            rebases.push(decision);
+            devices.push((s, path));
+        }
+        assert_ne!(
+            rebases[0].entries[0].entry_id,
+            rebases[1].entries[0].entry_id
+        );
+        for (s, path) in &devices {
+            assert_eq!(incoming_on(s, path, &rebases[0], 6), "applied");
+            assert_eq!(incoming_on(s, path, &rebases[1], 7), "conflict_preserved");
+        }
+        let mut db = sqlite::open_database(&devices[0].1).unwrap();
+        assert_eq!(reconcile(&mut db, &first, NOW).unwrap()["queued"], 1);
+        let id: String = db
+            .query_row(
+                "SELECT event_id FROM cloud_progress_decisions WHERE event_id!=?1",
+                [&rebases[0].header.event_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let select = event(&db, A, "P1", "project", &id).unwrap();
+        assert_eq!(select.header.operation, "select");
+        assert!(select.entries.is_empty() && select.rebased_from.is_empty());
+        drop(db);
+        for (s, path) in devices {
+            assert_eq!(incoming_on(s, &path, &select, 8), "applied");
+            let mut db = sqlite::open_database(&path).unwrap();
+            assert_eq!(reconcile(&mut db, s, NOW).unwrap()["pending"], false);
+            let result = source(&db, "P1", None).unwrap();
+            assert_eq!(result["entity_payload"]["total"], 130.0);
+            assert_eq!(result["chain"]["entries"], json!(rebases[1].entries));
+            assert!(ack_proven(&db, A, 8).unwrap());
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     #[test]
     fn automatic_progress_select_waits_for_echo_and_ignores_late_upload_order() {
         let (db, path) = seed();

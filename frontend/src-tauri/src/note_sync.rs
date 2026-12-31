@@ -859,6 +859,113 @@ mod remote_apply_tests {
     }
 
     #[test]
+    fn project_html_automatic_note_merge_preserves_both_edits_and_rechecks_local_row() {
+        let scope = crate::project_metadata_sync::MetadataScope {
+            account_id: ACCOUNT.into(),
+            canonical_user_id: CANONICAL_USER.into(),
+            device_id: PULLING_DEVICE.into(),
+        };
+        for (stale, malformed) in [(false, false), (true, false), (false, true)] {
+            let mut db = database();
+            apply_create(&mut db);
+            prepare_local_branch(&db, NoteSyncOperation::Upsert, "prefix create");
+            let mut edit = plaintext(
+                UPDATE_EVENT,
+                Some(CREATE_EVENT),
+                2,
+                "upsert",
+                "2026-01-03T00:00:00.000000Z",
+                if malformed {
+                    "<p>create suffix"
+                } else {
+                    "create suffix"
+                },
+            );
+            if let NoteSyncPlaintext::Update { note, .. } = &mut edit {
+                note.pinned = true;
+                note.title = "Renamed".into();
+            }
+            let incoming = received(&mut db, edit, 2, REMOTE_DEVICE);
+            assert_eq!(
+                apply_verified_received_note(&mut db, &incoming).unwrap(),
+                ApplyVerifiedReceivedNoteResult::Conflict
+            );
+            let groups =
+                crate::content_note_writer::conflicts(db.connection(), &scope, "p").unwrap();
+            let prepared = crate::content_note_writer::prepare_choice(
+                db.connection_mut_for_test(),
+                &scope,
+                "p",
+                &groups[0],
+                "auto_merge",
+                "2026-01-04T00:00:00.000000Z",
+            );
+            if malformed {
+                assert_eq!(prepared.err().as_deref(), Some("note_merge_ambiguous"));
+                assert_eq!(
+                    crate::content_note_writer::conflicts(db.connection(), &scope, "p").unwrap(),
+                    groups
+                );
+                assert_eq!(
+                    db.connection()
+                        .query_row(
+                            "SELECT COUNT(*) FROM cloud_sync_note_pending_resolutions",
+                            [],
+                            |r| r.get::<_, i64>(0)
+                        )
+                        .unwrap(),
+                    0
+                );
+                continue;
+            }
+            let command = prepared.unwrap();
+            let resolution = decode_canonical_resolution(&command).unwrap();
+            assert!(matches!(
+                resolution.strategy,
+                NoteSyncResolutionV2Strategy::ManualMerge
+            ));
+            assert_eq!(resolution.resolved_event_ids.len(), 2);
+            let NoteSyncResolutionV2Result::Upsert(note) = resolution.result else {
+                panic!()
+            };
+            assert_eq!(note.content, "prefix create suffix");
+            assert_eq!(note.title, "Renamed");
+            assert!(note.pinned);
+            if stale {
+                change_visible_note_for_conflict(&db, |note| {
+                    note["content"] = serde_json::json!("new local edit")
+                });
+                assert!(matches!(
+                    apply_prepared_note_conflict_resolution(&mut db, &command),
+                    Err(PrepareNoteConflictResolutionError::StaleConflict)
+                ));
+            } else {
+                apply_prepared_note_conflict_resolution(&mut db, &command).unwrap();
+                let pending =
+                    list_unsealed_note_resolution_intents(db.connection_mut_for_test(), ACCOUNT, 8)
+                        .unwrap();
+                assert_eq!(pending.len(), 1);
+            }
+            let actual: String = db
+                .connection()
+                .query_row(
+                    "SELECT json_extract(payload_json,'$.content') FROM notes WHERE id='n'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                actual,
+                if stale {
+                    "new local edit"
+                } else {
+                    "prefix create suffix"
+                }
+            );
+        }
+    }
+
+    #[test]
     fn project_html_delete_conflict_is_selectable_and_queued_for_legacy_sealing() {
         let mut db = database();
         apply_create(&mut db);

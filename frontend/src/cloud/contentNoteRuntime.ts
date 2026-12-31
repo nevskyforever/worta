@@ -17,6 +17,7 @@ export interface ContentNoteMigrationView {
   candidates:Array<{note_id:string;title?:string|null;blocker:string|null;event_id:string|null;publication:string|null;outcome:string|null}>
 }
 interface ContentNoteConflict {
+  kind?: 'import'
   group_id: string
   note_id: string
   generation: number
@@ -29,9 +30,9 @@ interface ContentNoteConflict {
   }>
 }
 
-// Only concurrent tips compete. A deletion wins over an edit even with
-// clock skew. Compare canonical UTC microseconds, then stable event IDs.
-function latestNoteVersion(group: ContentNoteConflict): string {
+// A tombstone wins even with clock skew. Imports have no common ancestor.
+// For concurrent edits SQLite reconstructs the base from its own evidence.
+function automaticNoteChoice(group: ContentNoteConflict): string {
   if (group.versions.length < 2) throw new Error('invalid_note_payload')
   let best: { deleted: boolean; time: string; id: string } | undefined
   for (const { event_id: id, operation, note } of group.versions) {
@@ -42,7 +43,7 @@ function latestNoteVersion(group: ContentNoteConflict): string {
     if (!best || (deleted && !best.deleted) || (deleted === best.deleted &&
       (time > best.time || (time === best.time && id > best.id)))) best = { deleted, time, id }
   }
-  return best!.id
+  return best!.deleted || group.kind === 'import' ? best!.id : 'auto_merge'
 }
 
 interface Pending {event_id:string;frame:number[];nonce:number[]|null;ciphertext:number[]|null}
@@ -74,24 +75,34 @@ export class ContentNoteRuntime extends ContentNoteReader {
     const view=await invoke<ContentNoteMigrationView>('begin_content_note_migration',{scope,projectId,now:canonicalizeSyncTimestamp(new Date().toISOString())})
     this.assertCurrent(context);return view
   }
-  async resolveConflicts(accountId: string, deviceId: string, projectIds: readonly string[]): Promise<number> {
+  async resolveConflicts(accountId: string, deviceId: string, projectIds: readonly string[]): Promise<number | 'pending'> {
     const { scope, context } = await this.scope(accountId, deviceId)
-    let resolved = 0
+    let resolved = 0, pending = false
     for (const projectId of projectIds) {
       const groups = await invoke<ContentNoteConflict[]>('read_content_note_conflicts', { scope, projectId })
       this.assertCurrent(context)
       for (const decision of groups) {
-        const selected = latestNoteVersion(decision)
-        if (!resolved) await this.gate(accountId, deviceId)
+        const selected = automaticNoteChoice(decision)
+        if (!resolved && !pending) await this.gate(accountId, deviceId)
         this.assertCurrent(context)
         // Native rechecks all tips, generation, local state and causal evidence
         // before writing the resolution to the encrypted sync pipeline.
-        await invoke('choose_content_note_version', { scope, projectId, decision, selected,
-          now: canonicalizeSyncTimestamp(new Date().toISOString()) })
+        try {
+          await invoke('choose_content_note_version', { scope, projectId, decision, selected,
+            now: canonicalizeSyncTimestamp(new Date().toISOString()) })
+        } catch (error) {
+          this.assertCurrent(context)
+          // Only the native, read-only merger may defer a malformed or
+          // oversized union. Stale state and authentication still stop us.
+          if (selected !== 'auto_merge' || error !== 'note_merge_ambiguous') throw error
+          pending = true
+          continue
+        }
         this.assertCurrent(context)
         if (++resolved === 8) return resolved
       }
     }
+    if (pending && !resolved) return 'pending'
     return resolved
   }
   async sealNotes(accountId:string,deviceId:string):Promise<number>{

@@ -4,6 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
+mod merge;
 #[derive(Debug)]
 pub(crate) enum Error {
     Code(String),
@@ -55,7 +56,7 @@ type Result<T> = std::result::Result<T, Error>;
 fn fail<T>(s: &str) -> Result<T> {
     Err(Error::Code(s.into()))
 }
-fn parse(s: &str) -> Result<Value> {
+pub(crate) fn parse(s: &str) -> Result<Value> {
     codec::bounded_stack(|| {
         let mut parser = serde_json::Deserializer::from_str(s);
         parser.disable_recursion_limit();
@@ -1047,7 +1048,7 @@ pub(crate) fn decide(
     now: &str,
 ) -> Result<String> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let queued = queue_decision(&tx, scope, d, now, 2)?;
+    let queued = queue_decision(&tx, scope, d, now, 2, None)?;
     tx.commit()?;
     queued.ok_or_else(|| Error::Code("map_resolution_stale".into()))
 }
@@ -1058,15 +1059,22 @@ pub(crate) fn reconcile(db: &mut Connection, scope: &metadata::MetadataScope) ->
         if codec::entity_id(stage) != choice.entity {
             return fail("map_scope_mismatch");
         }
-        if let Some((raw, at)) = choice.draft {
-            let at = timestamp(&at)?;
-            if parse(&raw)? != current(tx, &choice.project, stage, &at)? {
+        let draft_time = if let Some((raw, at)) = &choice.draft {
+            let at = timestamp(at)?;
+            if parse(raw)? != current(tx, &choice.project, stage, &at)? {
                 return fail("map_resolution_stale");
             }
-            if at > choice.updated_at {
-                choice.updated_at = at;
-                choice.selected = "local".into();
-            }
+            Some(at)
+        } else {
+            None
+        };
+        let merged = crate::content_resolution::Family::Map
+            .merge_inputs(tx, &scope.account_id, &choice)?
+            .map(merge::combine)
+            .transpose()?;
+        if let Some(at) = draft_time.filter(|at| *at > choice.updated_at) {
+            choice.updated_at = at;
+            choice.selected = "local".into();
         }
         let decision = Decision {
             expected_local: source(tx, &choice.project, stage)?,
@@ -1077,7 +1085,7 @@ pub(crate) fn reconcile(db: &mut Connection, scope: &metadata::MetadataScope) ->
         };
         // A single authenticated tip with a local draft gets a normal child,
         // never a fabricated second parent or an unconfirmed projection.
-        if queue_decision(tx, scope, &decision, &choice.updated_at, 1)?.is_none() {
+        if queue_decision(tx, scope, &decision, &choice.updated_at, 1, merged)?.is_none() {
             return fail("map_resolution_stale");
         }
         Ok(())
@@ -1090,6 +1098,7 @@ fn queue_decision(
     d: &Decision,
     now: &str,
     min_tips: usize,
+    merged: Option<Value>,
 ) -> Result<Option<String>> {
     metadata::assert_runtime_scope(
         tx,
@@ -1101,22 +1110,28 @@ fn queue_decision(
     let id = codec::entity_id(d.stage_id.as_deref());
     let parents = tips(tx, a, &d.project_id, &id)?;
     let eid = metadata::new_event_id()?;
-    tx.execute(
-        "INSERT INTO cloud_map_decisions VALUES(?1,?2,?3,?4)",
-        params![
-            a,
-            eid,
-            json!(d.expected_tips).to_string(),
-            d.expected_local.to_string()
-        ],
-    )?;
+    let record_decision = || {
+        tx.execute(
+            "INSERT INTO cloud_map_decisions VALUES(?1,?2,?3,?4)",
+            params![
+                a,
+                eid,
+                json!(d.expected_tips).to_string(),
+                d.expected_local.to_string()
+            ],
+        )
+    };
     if parents != d.expected_tips
         || parents.len() < min_tips
         || source(tx, &d.project_id, d.stage_id.as_deref())? != d.expected_local
     {
+        record_decision()?;
         return Ok(None);
     }
-    let selected = if d.selected_event_id == "local" {
+    let is_merge = merged.is_some();
+    let selected = if let Some(value) = merged {
+        value
+    } else if d.selected_event_id == "local" {
         current(tx, &d.project_id, d.stage_id.as_deref(), now)?
     } else {
         if !parents.contains(&d.selected_event_id) {
@@ -1125,11 +1140,27 @@ fn queue_decision(
         let frame:Vec<u8>=tx.query_row("SELECT canonical_frame FROM cloud_map_events WHERE account_id=?1 AND event_id=?2 AND project_id=?3 AND entity_id=?4",params![a,d.selected_event_id,d.project_id,id],|r|r.get(0))?;
         codec::decode(&frame)?.map
     };
-    projection(tx, &d.project_id, d.stage_id.as_deref(), &selected, now)?;
+    // A union can exceed the frame limit or collide with another owner's
+    // linked note even though each input was valid. Preserve both branches
+    // without committing a partial decision in that case.
+    let guard = |error| match &error {
+        Error::Code(code)
+            if is_merge
+                && matches!(
+                    code.as_str(),
+                    "map_note_identity_collision" | "map_resource_limit"
+                ) =>
+        {
+            Error::Code("map_merge_ambiguous".into())
+        }
+        _ => error,
+    };
+    projection(tx, &d.project_id, d.stage_id.as_deref(), &selected, now).map_err(guard)?;
     let mut h = header(tx, a, &d.project_id, d.stage_id.as_deref(), parents, now)?;
     h.event_id = eid.clone();
     let e = event(h, selected);
-    queue(tx, a, &e)?;
+    queue(tx, a, &e).map_err(guard)?;
+    record_decision()?;
     Ok(Some(eid))
 }
 /// Explicit local/cloud reconciliation; never invents a synthetic cloud parent.
@@ -1274,6 +1305,7 @@ pub(crate) enum Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod merge_tests;
     const A: &str = "map-test-account";
     const NOW: &str = "2026-10-03T00:00:00.000000Z";
     fn fixture() -> codec::Event {

@@ -758,6 +758,159 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
+    fn content_note_automatic_merge_produces_one_framed_c17_result() {
+        check_automatic_merge(false);
+    }
+
+    #[test]
+    fn content_note_automatic_merge_defers_oversize_checklist_before_preparation() {
+        check_automatic_merge(true);
+    }
+
+    fn check_automatic_merge(oversized: bool) {
+        let (db, path) = database();
+        let mut p = PrivilegedRemoteApplyConnection::from_connection(db).unwrap();
+        let mut base = fixture(0);
+        base["event"]["note"]["content"] = json!("one two three");
+        base["event"]["note"]["checklist"] = json!([
+            {"id":"a","text":"old","checked":false},
+            {"id":"b","text":"remove","checked":false}
+        ]);
+        base["event"]["note"]["tags"] = json!(["old"]);
+        let mut first = base.clone();
+        first["event"]["header"]["event_id"] = json!(id(820));
+        first["event"]["header"]["parent_event_id"] = base["event"]["header"]["event_id"].clone();
+        first["event"]["header"]["revision"] = json!(2);
+        first["event"]["mutation"] = json!("update");
+        let mut other = first.clone();
+        other["event"]["header"]["event_id"] = json!(id(821));
+        first["event"]["note"]["content"] = json!("one three");
+        first["event"]["note"]["checklist"][0]["text"] = json!("new");
+        first["event"]["note"]["checklist"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        first["event"]["note"]["tags"] = json!(["first"]);
+        first["event"]["note"]["color"] = json!("blue");
+        other["event"]["note"]["content"] = json!("one two three!");
+        other["event"]["note"]["checklist"][0]["checked"] = json!(true);
+        other["event"]["note"]["tags"] = json!(["old", "second"]);
+        other["event"]["note"]["archived"] = json!(true);
+        if oversized {
+            first["event"]["note"]["checklist"][0]["text"] =
+                json!(format!("{}old", "a".repeat(33000)));
+            other["event"]["note"]["checklist"][0]["text"] =
+                json!(format!("old{}", "b".repeat(33000)));
+        }
+        for (root, seq, outcome) in [
+            (&base, 9, "applied"),
+            (&other, 10, "applied"),
+            (&first, 11, "conflict"),
+        ] {
+            let cmd = receive(p.connection_mut_for_test(), root, seq);
+            assert_eq!(
+                sync::apply_verified_received_content_note_ipc(&mut p, cmd).unwrap(),
+                outcome
+            );
+        }
+        let scope = crate::project_metadata_sync::MetadataScope {
+            account_id: "a".into(),
+            canonical_user_id: USER.into(),
+            device_id: DEVICE.into(),
+        };
+        let groups = crate::content_note_writer::conflicts(p.connection(), &scope, "C1").unwrap();
+        let prepared = crate::content_note_writer::prepare_choice(
+            p.connection_mut_for_test(),
+            &scope,
+            "C1",
+            &groups[0],
+            "auto_merge",
+            NOW,
+        );
+        if oversized {
+            assert_eq!(prepared.err().as_deref(), Some("note_merge_ambiguous"));
+            let count: i64 = p
+                .connection()
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM cloud_sync_note_pending_resolutions)
+                      + (SELECT COUNT(*) FROM cloud_content_note_resolution_decisions)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0);
+            assert_eq!(
+                crate::content_note_writer::conflicts(p.connection(), &scope, "C1").unwrap(),
+                groups
+            );
+            drop(p);
+            std::fs::remove_file(path).unwrap();
+            return;
+        }
+        let command = prepared.unwrap();
+        let retry = crate::content_note_writer::prepare_choice(
+            p.connection_mut_for_test(),
+            &scope,
+            "C1",
+            &groups[0],
+            "auto_merge",
+            "2026-10-10T00:00:00.000000Z",
+        )
+        .unwrap();
+        assert_eq!(retry.canonical_payload, command.canonical_payload);
+        sync::apply_prepared_note_conflict_resolution(&mut p, &command).unwrap();
+        sync::apply_prepared_note_conflict_resolution(&mut p, &retry).unwrap();
+        assert_eq!(
+            p.connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM cloud_sync_note_resolution_outbox",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
+        let bytes: Vec<u8> = p
+            .connection()
+            .query_row(
+                "SELECT canonical_frame FROM cloud_content_note_resolution_events",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let event = decode(&bytes).unwrap();
+        assert_eq!(
+            event.root["event"]["resolution"]["strategy"],
+            "manual_merge"
+        );
+        assert_eq!(
+            event.root["event"]["resolution"]["resolved_event_ids"],
+            json!([id(820), id(821)])
+        );
+        let note = &event.root["event"]["result"]["note"];
+        assert_eq!(note["content"], "one three!");
+        assert_eq!(
+            note["checklist"],
+            json!([{"id":"a","text":"new","checked":true}])
+        );
+        assert_eq!(note["tags"], json!(["first", "second"]));
+        assert_eq!(note["color"], "blue");
+        assert_eq!(note["archived"], true);
+        let raw: String = p
+            .connection()
+            .query_row("SELECT payload_json FROM notes WHERE id='N1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            crate::content_note_writer::wire_note(serde_json::from_str(&raw).unwrap()).unwrap(),
+            *note
+        );
+        drop(p);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn content_note_sync_plain_conflict_resolution_and_stale_decision_use_c17() {
         let (mut db, path) = database();
         let a = fixture(0);

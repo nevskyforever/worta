@@ -16,6 +16,7 @@ mod account_catalog;
 mod account_sync;
 #[cfg(test)]
 mod c15_headless_test_bridge;
+mod content_merge;
 mod content_note_sync;
 mod content_note_writer;
 mod content_resolution;

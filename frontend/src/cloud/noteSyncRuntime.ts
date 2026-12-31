@@ -427,7 +427,7 @@ export class NoteSyncRuntime {
   async projectNoteAuthority(projectId:string):Promise<ContentNoteMigrationView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.contentNotes.viewNotes(identity.local_account_id,identity.device_id,projectId)}
   async beginNoteMigration(projectId:string):Promise<ContentNoteMigrationView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.contentNotes.beginNotes(identity.local_account_id,identity.device_id,projectId)}
 
-  async resolveNoteConflicts(projectIds: readonly string[]): Promise<number> {
+  async resolveNoteConflicts(projectIds: readonly string[]): Promise<number | 'pending'> {
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
     this.assertUnlocked(context, identity)

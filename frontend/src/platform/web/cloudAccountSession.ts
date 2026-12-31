@@ -12,7 +12,7 @@ import type { PreferenceSnapshot } from './webPreferences'
 import { catalogEditUnchanged, sealCatalogEdit, type CatalogEdit } from './webCatalog'
 import { encryptedCoversApi } from '@/api/encryptedCovers'
 import { encryptProjectCover } from '@/cloud/projectCoverCrypto'
-import { createCoverReference, authenticateCoverReference, type ProjectCoverReference } from '@/cloud/projectCoverReference'
+import { sha256, createCoverReference, authenticateCoverReference, type ProjectCoverReference } from '@/cloud/projectCoverReference'
 import { blobToDataUrl, projectCoverDataUrlToBytes } from '@/components/projects/projectCoverPreparation'
 import { planCompletion, planWriting, sealAction, sealCredit } from './writingReward'
 import { cloudNotifications, notificationStatus } from '@/cloud/notificationHistory'
@@ -349,8 +349,11 @@ export class BrowserCloudAccountSession {
   }
 
   async savePreferences(prior:PreferenceSnapshot, patch:PreferenceSnapshot['values'], signal:AbortSignal) {
+    const op = { ...this.unlockedSync(signal), changed: () => new BrowserCloudReadError('server_changed') }
+    // Keep retries tied to the submitted draft and this exact account lease.
+    const base = { revision: prior.revision, values: { ...prior.values } }
     return observeFailure('web_settings', 'settings', 'save',
-      writePreferences({...this.unlockedSync(signal), changed: () => new BrowserCloudReadError('server_changed')}, prior, patch))
+      writePreferences(op, base, { ...patch }, 2))
   }
 
   private unlockedSync(signal?: AbortSignal) {
@@ -387,6 +390,10 @@ export class BrowserCloudAccountSession {
     await request(token => encryptedSyncV3Api.gameReaderCapabilities(token, scope.deviceId))
     return (await check()).ready
   }
+
+  // Session-only retry proof. A successful rebase changes the actual payload,
+  // so comparing a retried original draft directly to the new head is incorrect.
+  private mergedReceipt?: { cursor: number; digest: string }
 
   // The synchronous refresh listener can consume the just-verified feed.
   // Never send plaintext with the DOM event or retain it for another refresh.
@@ -985,6 +992,24 @@ export class BrowserCloudAccountSession {
     })
     operation.check()
     if (confirmed(current, current.cursor - edits.length)) return current
+    const receipt = async (read: BrowserCloudProjectRead, request: MaterialEdit[]) => {
+      const view = read.materials!
+      const snapshots = request.map(edit => {
+        const head = view.heads.find(row => row.event_id === edit.eventId)
+        const owner = edit.kind === 'document' ? view.documents.find(d => d.id === head?.entity_id)
+          : edit.kind === 'map' ? view.maps.find(m => m.event_id === edit.eventId)
+            : view.notes.find(n => n.id === edit.noteId)
+        return [head, owner]
+      })
+      const bytes = new TextEncoder().encode(JSON.stringify([operation.scope, read.cursor, request, snapshots]))
+      try { return await sha256(bytes) } finally { bytes.fill(0) }
+    }
+    const last = this.mergedReceipt
+    if (last?.cursor === current.cursor && current.materials && await receipt(current, edits) === last.digest) {
+      operation.check()
+      return current
+    }
+    let original: MaterialEdit[] | undefined
     // The cursor covers the entire account. Re-pin independent changes.
     // A competing edit must pass additional owner and freshness checks.
     if (current.cursor > cursor && baseline?.cursor === cursor && baseline.projectId === projectId
@@ -996,6 +1021,7 @@ export class BrowserCloudAccountSession {
       const fresh = current.materials.heads
       const reconcile = (edit: MaterialEdit) => {
         report()
+        original ??= structuredClone(edits)
         rebaseMaterial(baseline.materials!, current.materials!, edit)
       }
       let unchanged = replaySame(heads, fresh)
@@ -1017,11 +1043,11 @@ export class BrowserCloudAccountSession {
         const remote = current.materials.documents.find(doc => doc.stage_id === first.stageId)
         // Never reassign a draft across a move, delete or replacement.
         if (!previous && !remote) unchanged = true
-        if (remote && remote.title === first.title && (!previous || previous.id === remote.id)) {
+        if (remote && previous && previous.id === remote.id) {
           const target = (row: typeof heads[number]) => row.entity_type === 'document' && row.entity_id === remote.id
           const before = heads.find(target), after = fresh.find(target)
-          if (after && (!previous || before)) {
-            if (!before || !replaySame(before, after)) reconcile(edits[0]!)
+          if (after && before) {
+            if (!replaySame(before, after)) reconcile(edits[0]!)
             unchanged = true
           }
         }
@@ -1078,6 +1104,11 @@ export class BrowserCloudAccountSession {
     const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
     operation.check()
     if (!confirmed(verified)) throw missingReceipt ?? new BrowserCloudReadError('server_changed')
+    if (original) {
+      const digest = await receipt(verified, original)
+      operation.check()
+      this.mergedReceipt = { cursor: verified.cursor, digest }
+    }
     return verified
   }
 
@@ -1570,6 +1601,7 @@ export class BrowserCloudAccountSession {
     this.controller = null
     const keys = this.keys, storage = this.storage
     this.keys = null
+    this.mergedReceipt = undefined
     this.bindings = null
     this.storage = null
     if (clearIdentity) {

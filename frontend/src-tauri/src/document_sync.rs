@@ -1,4 +1,5 @@
 //! Explicit codec10 admission and full-document causal authority on the shared transport.
+mod merge;
 use crate::{document_codec as codec, project_metadata_sync as metadata, sqlite};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Deserialize;
@@ -54,7 +55,7 @@ type Result<T> = std::result::Result<T, Error>;
 fn fail<T>(s: &str) -> Result<T> {
     Err(Error::Code(s.into()))
 }
-fn parse(s: &str) -> Result<Value> {
+pub(crate) fn parse(s: &str) -> Result<Value> {
     if s.len() > codec::MAX_FRAME_BYTES {
         return fail("document_resource_limit");
     }
@@ -989,13 +990,17 @@ pub(crate) fn decide(
     now: &str,
 ) -> Result<String> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let queued = queue_decision(&tx, scope, d, now)?;
+    let queued = queue_decision(&tx, scope, d, now, None)?;
     tx.commit()?;
     queued.ok_or_else(|| Error::Code("document_resolution_stale".into()))
 }
 
 pub(crate) fn reconcile(db: &mut Connection, scope: &metadata::MetadataScope) -> Result<Value> {
     crate::content_resolution::Family::Document.reconcile(db, scope, |tx, mut choice| {
+        let merged = crate::content_resolution::Family::Document
+            .merge_inputs(tx, &scope.account_id, &choice)?
+            .map(merge::combine)
+            .transpose()?;
         if let Some((raw, at)) = choice.draft {
             if parse(&raw)? != current(tx, &choice.project, &choice.entity)? {
                 return fail("document_resolution_stale");
@@ -1014,7 +1019,7 @@ pub(crate) fn reconcile(db: &mut Connection, scope: &metadata::MetadataScope) ->
             selected_event_id: choice.selected,
         };
         // A late upload of the decision must retain the original edit time.
-        if queue_decision(tx, scope, &decision, &choice.updated_at)?.is_none() {
+        if queue_decision(tx, scope, &decision, &choice.updated_at, merged)?.is_none() {
             return fail("document_resolution_stale");
         }
         Ok(())
@@ -1026,6 +1031,7 @@ fn queue_decision(
     scope: &metadata::MetadataScope,
     d: &Decision,
     now: &str,
+    merged: Option<Value>,
 ) -> Result<Option<String>> {
     assert_project_scope(tx, scope, &d.project_id)?;
     let a = &scope.account_id;
@@ -1061,6 +1067,7 @@ fn queue_decision(
         selected_scope = decoded.header.stage_id;
         decoded.document
     };
+    let selected = merged.unwrap_or(selected);
     projection(tx, &d.project_id, &d.document_id, &selected)?;
     let old = &d.expected_local;
     if selected.is_null() && d.selected_event_id == "local" && old.is_null() {
@@ -1760,6 +1767,196 @@ mod tests {
             drop(db);
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn automatic_document_merges_verified_forks_and_replays_once() {
+        let p = |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+        let mut root = fixture();
+        let id = &root.header.entity_id;
+        root.document["content_json"] =
+            json!({"type":"doc","content":[p("old"),p("one two three"),p("style")]});
+        let mut a = child(&root, "update", "renamed");
+        a.document["content_json"]["content"] = json!([p("one three"),{"type":"paragraph","content":[{"type":"text","text":"style","marks":[{"type":"bold"}]}]}]);
+        let mut b = child(&root, "update", root.document["title"].as_str().unwrap());
+        b.header.updated_at = "2026-10-03T00:02:00.000001Z".into();
+        b.document["content_json"]["content"] =
+            json!([p("old"), p("one two three 🌙"), p("style!"), p("new")]);
+        let expected = json!([p("one three 🌙"),{"type":"paragraph","content":[{"type":"text","text":"style","marks":[{"type":"bold"}]},{"type":"text","text":"!"}]},p("new")]);
+        for (first, second) in [(&a, &b), (&b, &a)] {
+            let (db, path) = seed(false);
+            drop(db);
+            assert_eq!(receive(&path, &root, 2), "applied");
+            assert_eq!(receive(&path, first, 3), "applied");
+            assert_eq!(receive(&path, second, 4), "conflict_preserved");
+            let mut db = sqlite::open_database(&path).unwrap();
+            assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 1);
+            let e: codec::Event = serde_json::from_value(
+                pending(&db, A, &scope().device_id, false).unwrap()[0]["event"].clone(),
+            )
+            .unwrap();
+            assert_eq!(e.header.parents, tips(&db, A, "P1", id).unwrap());
+            assert_eq!(e.document["content_json"]["content"], expected);
+            assert_eq!(e.document["title"], "renamed");
+            assert_eq!(current(&db, "P1", id).unwrap(), first.document);
+            seal(
+                &mut db,
+                A,
+                &e.header.event_id,
+                &codec::encode(&e).unwrap(),
+                &[1; 24],
+                &[2; 32],
+            )
+            .unwrap();
+            drop(db);
+            assert_eq!(receive(&path, &e, 5), "applied");
+            let mut db = sqlite::open_database(&path).unwrap();
+            assert_eq!(current(&db, "P1", id).unwrap(), e.document);
+            assert_eq!(
+                reconcile(&mut db, &scope()).unwrap(),
+                json!({"pending":false,"queued":0})
+            );
+            drop(db);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn automatic_document_preserves_local_insert_after_remote_deletion_and_requires_proof() {
+        let mut base = fixture();
+        let id = &base.header.entity_id;
+        let body = |text: &str| json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]});
+        base.document["content_json"] = body("red green blue");
+        let (db, path) = seed(false);
+        drop(db);
+        assert_eq!(receive(&path, &base, 2), "applied");
+        let mut db = sqlite::open_database(&path).unwrap();
+        let mut local = base.document.clone();
+        local["content_json"] = body("red green blue!");
+        let tx = db.transaction().unwrap();
+        draft(&tx, A, "P1", id, &local, NOW).unwrap();
+        write_projection(&tx, "P1", id, &local, NOW).unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        let mut peer = child(&base, "update", "remote title");
+        peer.document["content_json"] = body("red blue");
+        assert_eq!(receive(&path, &peer, 3), "conflict_preserved");
+        let mut db = sqlite::open_database(&path).unwrap();
+        db.execute(
+            "UPDATE cloud_sync_inbox SET updated_at='invalid' WHERE server_sequence=2",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            reconcile(&mut db, &scope()).unwrap_err().to_string(),
+            "document_exact_replay_mismatch"
+        );
+        db.execute(
+            "UPDATE cloud_sync_inbox SET updated_at=?1 WHERE server_sequence=2",
+            [base.header.updated_at],
+        )
+        .unwrap();
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 1);
+        let items = pending(&db, A, &scope().device_id, false).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0]["event"]["document"]["content_json"],
+            body("red blue!")
+        );
+        assert_eq!(current(&db, "P1", id).unwrap(), local);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    fn set_text(e: &mut codec::Event, text: &str) {
+        e.document["content_json"] = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]});
+    }
+
+    #[test]
+    fn simultaneous_equal_resolutions_are_the_base_for_followup_edits() {
+        let (db, path) = seed(false);
+        drop(db);
+        let mut root = fixture();
+        set_text(&mut root, "abc");
+        let mut a = child(&root, "update", "title");
+        let mut b = child(&root, "update", "title");
+        set_text(&mut a, "abcX");
+        set_text(&mut b, "Yabc");
+        let mut first = child(&a, "resolution", "title");
+        first.header.parents.push(b.header.event_id.clone());
+        first.header.parents.sort();
+        set_text(&mut first, "YabcX");
+        let mut second = first.clone();
+        second.header.event_id = metadata::new_event_id().unwrap();
+        let mut remove = child(&first, "update", "title");
+        let mut append = child(&second, "update", "title");
+        set_text(&mut remove, "abc");
+        set_text(&mut append, "YabcX!");
+        for (i, e) in [&root, &a, &b, &first, &second, &remove, &append]
+            .iter()
+            .enumerate()
+        {
+            assert!(matches!(
+                receive(&path, e, i as i64 + 2).as_str(),
+                "applied" | "conflict_preserved"
+            ));
+        }
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 1);
+        let item = &pending(&db, A, &scope().device_id, false).unwrap()[0]["event"];
+        assert_eq!(
+            item["document"]["content_json"]["content"][0]["content"][0]["text"],
+            "abc!"
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn later_local_draft_extends_a_preserved_self_echo_only_once() {
+        let (db, path) = seed(false);
+        drop(db);
+        let mut root = fixture();
+        set_text(&mut root, "abc");
+        let id = &root.header.entity_id;
+        assert_eq!(receive(&path, &root, 2), "applied");
+        let mut first = child(&root, "update", "title");
+        set_text(&mut first, "abcX");
+        let mut peer = child(&root, "update", "title");
+        set_text(&mut peer, "!abc");
+        let mut db = sqlite::open_database(&path).unwrap();
+        let tx = db.transaction().unwrap();
+        queue(&tx, A, &first).unwrap();
+        tx.commit().unwrap();
+        seal(
+            &mut db,
+            A,
+            &first.header.event_id,
+            &codec::encode(&first).unwrap(),
+            &[1; 24],
+            &[2; 32],
+        )
+        .unwrap();
+        let mut latest = first.clone();
+        set_text(&mut latest, "abcXY");
+        let tx = db.transaction().unwrap();
+        let at = "2026-10-04T00:01:00.000000Z";
+        draft(&tx, A, "P1", id, &latest.document, at).unwrap();
+        write_projection(&tx, "P1", id, &latest.document, at).unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        assert_eq!(receive(&path, &peer, 3), "conflict_preserved");
+        assert_eq!(receive(&path, &first, 4), "conflict_preserved");
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile(&mut db, &scope()).unwrap()["queued"], 1);
+        let item = &pending(&db, A, &scope().device_id, false).unwrap()[0]["event"];
+        assert_eq!(item["header"]["parents"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            item["document"]["content_json"]["content"][0]["content"][0]["text"],
+            "!abcXY"
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -1508,6 +1508,103 @@ pub(crate) fn adopt_authenticated_metadata(
 /// also have untracked local metadata (for example during first connection).
 /// Never overwrite that copy on the strength of the project-wide updated_at,
 /// which also changes for unrelated edits such as writing progress.
+/// A project and a stage share the same portable settings. Keep the existing
+/// authenticated action order for competing edits to one setting, but copy
+/// changes the winning branch did not touch. Never reinterpret an amount
+/// after a simultaneous unit change or separate a status from its date.
+pub(crate) fn merge_settings(base: &Value, latest: &Value, other: &Value) -> Option<Value> {
+    if latest.get("created_at") != base.get("created_at")
+        || other.get("created_at") != base.get("created_at")
+    {
+        return None;
+    }
+    let mut result = latest.clone();
+    let mut merge = |keys: &[&str]| {
+        if keys.iter().all(|key| latest.get(*key) == base.get(*key)) {
+            for key in keys {
+                if let Some(value) = other.get(*key) {
+                    result[*key] = value.clone();
+                }
+            }
+        }
+    };
+    if latest["unit"] != base["unit"] || other["unit"] != base["unit"] {
+        merge(&["unit", "goal", "infinite", "personal_goal"]);
+    } else {
+        merge(&["goal", "infinite"]);
+        merge(&["personal_goal"]);
+    }
+    merge(&["name"]);
+    merge(&["deadline"]);
+    merge(&["work_method"]);
+    merge(&["status", "completed_at"]);
+    merge(&["streak_enabled", "auto_freeze"]);
+    merge(&["stages_enabled", "combine_stage_mindmaps"]);
+    merge(&["cover_reference"]);
+    (result != *latest).then_some(result)
+}
+
+/// Compose independent permutations only. A change to membership, a repeated
+/// ID or a conflicting destination must go through the ordinary decision path.
+pub(crate) fn merge_order(base: &Value, left: &Value, right: &Value) -> Option<Value> {
+    use std::collections::HashSet;
+    fn ids(values: &[Value]) -> Option<HashSet<&str>> {
+        values
+            .iter()
+            .map(|id| id.as_str())
+            .collect::<Option<HashSet<_>>>()
+    }
+    let (base, left, right) = (base.as_array()?, left.as_array()?, right.as_array()?);
+    if left.len() != base.len() || right.len() != base.len() {
+        return None;
+    }
+    let members = ids(base)?;
+    if members.len() != base.len() || ids(left)? != members || ids(right)? != members {
+        return None;
+    }
+    let mut result = Vec::with_capacity(base.len());
+    for ((original, a), b) in base.iter().zip(left).zip(right) {
+        if a != original && b != original && a != b {
+            return None;
+        }
+        result.push(if a == original { b } else { a }.clone());
+    }
+    (ids(&result)? == members).then_some(Value::Array(result))
+}
+
+fn proven_metadata(
+    db: &Connection,
+    scope: &MetadataScope,
+    project: &str,
+    id: &str,
+) -> Result<(Value, i64), MetadataError> {
+    let (time, sequence, raw, device, revision): (String, i64, Vec<u8>, String, i64) = db
+        .query_row(
+            "SELECT i.updated_at,i.server_sequence,l.canonical_payload,i.device_id,i.sync_revision
+         FROM cloud_sync_metadata_apply_ledger l JOIN cloud_sync_metadata_events e
+           USING(account_id,project_id,event_id)
+         JOIN cloud_sync_inbox i USING(account_id,project_id,event_id)
+         WHERE l.account_id=?1 AND l.project_id=?2 AND l.event_id=?3
+           AND i.entity_type='project_metadata' AND i.entity_id=?2 AND i.operation='upsert'
+           AND e.server_sequence=i.server_sequence AND e.revision=i.sync_revision
+           AND e.device_id=i.device_id AND e.state=l.outcome AND i.deleted_at IS NULL
+           AND i.state=CASE WHEN l.outcome='applied' THEN 'applied' ELSE 'conflict' END",
+            params![scope.account_id, project, id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+    let proof = decode_metadata_event(&raw, project)?;
+    let h = &proof["header"];
+    if h["account_id"] != scope.canonical_user_id
+        || h["event_id"] != id
+        || h["device_id"] != device
+        || h["updated_at"] != time
+        || h["revision"] != revision
+    {
+        return Err(MetadataError::Scope);
+    }
+    Ok((proof, sequence))
+}
+
 pub(crate) fn reconcile_branches(
     db: &mut Connection,
     scope: &MetadataScope,
@@ -1553,35 +1650,50 @@ pub(crate) fn reconcile_branches(
         }
         let mut latest = None;
         let mut tips = Vec::new();
+        let mut siblings = Vec::new();
         for branch in &view.branches {
-            let (time, sequence, raw): (String, i64, Vec<u8>) = tx.query_row(
-                "SELECT i.updated_at,i.server_sequence,l.canonical_payload
-                 FROM cloud_sync_metadata_apply_ledger l JOIN cloud_sync_metadata_events e
-                   USING(account_id,project_id,event_id)
-                 JOIN cloud_sync_inbox i USING(account_id,project_id,event_id)
-                 WHERE l.account_id=?1 AND l.project_id=?2 AND l.event_id=?3
-                   AND i.entity_type='project_metadata' AND i.entity_id=?2 AND i.operation='upsert'
-                   AND e.server_sequence=i.server_sequence AND e.revision=i.sync_revision
-                   AND e.device_id=i.device_id AND e.state=l.outcome AND i.deleted_at IS NULL
-                   AND i.state=CASE WHEN l.outcome='applied' THEN 'applied' ELSE 'conflict' END",
-                params![a, project, branch.event_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?;
-            let proof = decode_metadata_event(&raw, project)?;
+            let (proof, sequence) = proven_metadata(&tx, scope, project, &branch.event_id)?;
             let h = &proof["header"];
-            if h["account_id"] != scope.canonical_user_id
-                || h["event_id"] != branch.event_id
-                || h["device_id"] != branch.device_id
-                || h["updated_at"] != time
+            if h["device_id"] != branch.device_id
                 || h["revision"] != branch.revision
                 || proof["metadata"] != branch.metadata
             {
                 return Err(MetadataError::Scope);
             }
+            let time = h["updated_at"]
+                .as_str()
+                .ok_or(MetadataError::Invalid)?
+                .to_owned();
             latest = latest.max(Some((time, sequence, &branch.event_id)));
             tips.push(branch.event_id.clone());
+            if view.branches.len() == 2 && h["operation"] == "update" {
+                siblings.push(proof);
+            }
         }
         let (time, _, selected) = latest.ok_or(MetadataError::Conflict)?;
+        let mut proposal = None;
+        if let [a, b] = siblings.as_slice() {
+            let (winner, other) = if a["header"]["event_id"] == *selected {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            let h = &winner["header"];
+            if h["parent_event_ids"] == other["header"]["parent_event_ids"]
+                && h["bootstrap_id"] == other["header"]["bootstrap_id"]
+            {
+                let id = h["parent_event_ids"][0]
+                    .as_str()
+                    .ok_or(MetadataError::Invalid)?;
+                let (base, _) = proven_metadata(&tx, scope, project, id)?;
+                if base["header"]["bootstrap_id"] == h["bootstrap_id"]
+                    && !base["metadata"].is_null()
+                {
+                    proposal =
+                        merge_settings(&base["metadata"], &winner["metadata"], &other["metadata"]);
+                }
+            }
+        }
         prepare_change_in_transaction(
             &tx,
             a,
@@ -1589,7 +1701,7 @@ pub(crate) fn reconcile_branches(
             &scope.device_id,
             "automatic",
             Some(selected),
-            None,
+            proposal.as_ref(),
             &local,
             &tips,
             &time,
@@ -1673,7 +1785,7 @@ pub(crate) fn prepare_change_in_transaction(
     }
     let mut desired = match kind {
         "keep_local" => expected_local.clone(),
-        "choose_branch" => view
+        "choose_branch" if !automatic || proposed.is_none() => view
             .branches
             .iter()
             .find(|branch| Some(branch.event_id.as_str()) == selected_event_id)
@@ -2830,6 +2942,116 @@ mod tests {
         drop(reopened);
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn automatic_metadata_merges_sibling_edits_only_on_verified_echo() {
+        let (mut db, path) = database();
+        let scope = MetadataScope {
+            account_id: ACCOUNT.into(),
+            canonical_user_id: USER.into(),
+            device_id: DEVICE.into(),
+        };
+        let peer = "123e4567-e89b-42d3-a456-426614174004";
+        let parent = new_event_id().unwrap();
+        let left = new_event_id().unwrap();
+        let right = new_event_id().unwrap();
+        inbound_causal(&db, &parent, peer, 1, 1);
+        preserve_authenticated_event(
+            &mut db,
+            ACCOUNT,
+            "project",
+            &event(&parent, peer, "Original"),
+            NOW,
+        )
+        .unwrap();
+        let rename = causal_event(
+            &left,
+            peer,
+            "Edited",
+            "update",
+            std::slice::from_ref(&parent),
+            2,
+            2,
+        );
+        inbound_causal(&db, &left, peer, 2, 2);
+        preserve_authenticated_event(&mut db, ACCOUNT, "project", &rename, NOW).unwrap();
+        let mut deadline: Value = serde_json::from_slice(&causal_event(
+            &right,
+            peer,
+            "Original",
+            "update",
+            &[parent],
+            2,
+            2,
+        ))
+        .unwrap();
+        deadline["metadata"]["deadline"] = json!("2027-01-03");
+        inbound_causal(&db, &right, peer, 3, 2);
+        preserve_authenticated_event(
+            &mut db,
+            ACCOUNT,
+            "project",
+            &serde_json::to_vec(&deadline).unwrap(),
+            NOW,
+        )
+        .unwrap();
+        let tx = db.transaction().unwrap();
+        write_visible_metadata(&tx, "project", &deadline["metadata"], NOW).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(reconcile_branches(&mut db, &scope).unwrap()["queued"], 1);
+        drop(db);
+        let mut db = sqlite::open_database(&path).unwrap();
+        assert_eq!(reconcile_branches(&mut db, &scope).unwrap()["queued"], 0);
+        let resolution = unsealed_genesis(&db, ACCOUNT, DEVICE).unwrap().remove(0);
+        assert_eq!(resolution["metadata"]["name"], "Edited");
+        assert_eq!(resolution["metadata"]["deadline"], "2027-01-03");
+        assert_eq!(resolution["header"]["operation"], "resolution");
+        assert_eq!(
+            visible_metadata(&db, "project").unwrap(),
+            deadline["metadata"]
+        );
+        let id = resolution["header"]["event_id"].as_str().unwrap();
+        commit_sealed_genesis(&mut db, ACCOUNT, DEVICE, id, &[2; 24], &[2; 32]).unwrap();
+        inbound_causal(&db, id, DEVICE, 4, 3);
+        preserve_authenticated_event(
+            &mut db,
+            ACCOUNT,
+            "project",
+            &serde_json::to_vec(&resolution).unwrap(),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(
+            visible_metadata(&db, "project").unwrap(),
+            resolution["metadata"]
+        );
+        assert_eq!(
+            authority_view(&db, ACCOUNT, "project").unwrap().state,
+            "active"
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn merge_settings_respects_units_completion_and_streak_pairs() {
+        let base: Value = serde_json::from_slice(&event(DEVICE, DEVICE, "Old")).unwrap();
+        let base = &base["metadata"];
+        let mut latest = base.clone();
+        latest["unit"] = json!("A4");
+        latest["streak_enabled"] = json!(false);
+        latest["status"] = json!("complete");
+        let mut other = base.clone();
+        other["name"] = json!("New");
+        other["personal_goal"] = json!(200);
+        other["auto_freeze"] = json!(false);
+        other["completed_at"] = json!(NOW);
+        let merged = merge_settings(base, &latest, &other).unwrap();
+        latest["name"] = json!("New");
+        assert_eq!(merged, latest);
+        other["created_at"] = json!(NOW);
+        assert!(merge_settings(base, &latest, &other).is_none());
+    }
+
     #[test]
     fn automatic_metadata_uses_authenticated_time_and_waits_for_exact_echo() {
         let (mut db, path) = database();

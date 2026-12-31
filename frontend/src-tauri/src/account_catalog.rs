@@ -1491,11 +1491,18 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
             continue;
         }
         let mut latest = None;
+        let mut permutations = Vec::new();
         for tip in &current {
             let Some((e, seq)) = proven_catalog(&tx, s, &t, &id, tip)? else {
                 continue 'owner;
             };
-            latest = latest.max(Some((e.header.updated_at, seq, tip.clone())));
+            latest = latest.max(Some((e.header.updated_at.clone(), seq, tip.clone())));
+            if current.len() == 2
+                && matches!(t.as_str(), "project_order" | "folder_order")
+                && e.header.operation == "update"
+            {
+                permutations.push(e);
+            }
         }
         let Some((at, _, selected)) = latest else {
             continue;
@@ -1557,13 +1564,28 @@ pub(crate) fn reconcile_latest(db: &mut Connection, s: &MetadataScope) -> Result
         {
             continue;
         }
+        let mut proposal = None;
+        if let [left, right] = permutations.as_slice() {
+            if left.header.parent_event_ids == right.header.parent_event_ids {
+                let parent = &left.header.parent_event_ids[0];
+                let Some((base, _)) = proven_catalog(&tx, s, &t, &id, parent)? else {
+                    continue;
+                };
+                proposal = metadata::merge_order(
+                    &base.payload["ids"],
+                    &left.payload["ids"],
+                    &right.payload["ids"],
+                )
+                .map(|ids| json!({"ids":ids}));
+            }
+        }
         let d = Decision {
             entity_type: t,
             entity_id: id,
             expected_tips: current,
             expected_local: visible,
-            proposed: Value::Null,
-            selected_event_id: Some(selected),
+            selected_event_id: proposal.is_none().then_some(selected),
+            proposed: proposal.unwrap_or(Value::Null),
         };
         // Rebuild dependencies against current authenticated membership.
         // A structural change that is still in flight keeps the order pending.
@@ -2089,6 +2111,60 @@ pub(crate) mod tests {
             assert_eq!(authority(&db, &scope()).unwrap()["state"], state);
             drop(db);
             std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn account_catalog_automatic_catalog_composes_disjoint_folder_moves() {
+        let (mut db, path) = setup();
+        seed(&mut db);
+        for (i, id) in ["F3", "F4"].iter().enumerate() {
+            db.execute(
+                "INSERT INTO project_folders VALUES(?1,?1,?2,?3)",
+                params![id, i + 2, json!({"id":id,"name":id}).to_string()],
+            )
+            .unwrap();
+        }
+        let bases = migrate(&mut db);
+        let base = bases
+            .iter()
+            .find(|e| e.header.entity_type == "folder_order")
+            .unwrap();
+        let first = update(base, 711, json!({"ids":["F2","F1","F3","F4"]}));
+        let second = update(base, 712, json!({"ids":["F1","F2","F4","F3"]}));
+        assert_eq!(arrival(&mut db, &first, 11), "applied");
+        assert_eq!(arrival(&mut db, &second, 12), "conflict_preserved");
+        assert_eq!(reconcile_latest(&mut db, &scope()).unwrap()["queued"], 1);
+        let resolution: Event =
+            serde_json::from_value(pending(&db, &scope(), false).unwrap()[0]["event"].clone())
+                .unwrap();
+        assert_eq!(resolution.payload, json!({"ids":["F2","F1","F4","F3"]}));
+        assert_eq!(
+            local(&db, "a", "folder_order", "folder_order").unwrap(),
+            first.payload
+        );
+        assert_eq!(arrival(&mut db, &resolution, 13), "applied");
+        assert!(ack_proven(&db, "a", 13).unwrap());
+        assert_eq!(
+            local(&db, "a", "folder_order", "folder_order").unwrap(),
+            resolution.payload
+        );
+        assert!(!has_conflicts(&db, "a").unwrap());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn merge_order_rejects_competing_moves_and_membership_changes() {
+        let base = json!(["a", "b", "c"]);
+        let left = json!(["b", "a", "c"]);
+        for other in [
+            json!(["a", "c", "b"]),
+            json!(["a", "c"]),
+            json!(["a", "b", "d"]),
+            json!(["a", "a", "c"]),
+        ] {
+            assert!(metadata::merge_order(&base, &left, &other).is_none());
         }
     }
 

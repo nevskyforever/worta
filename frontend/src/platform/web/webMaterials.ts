@@ -1,6 +1,7 @@
 import type { V3Descriptor } from '@/api/encryptedSyncV3'
 import { contentNoteRecord, type ContentNoteEvent } from '@/cloud/contentNoteCodec'
 import type { DocumentEvent, PortableDocument } from '@/cloud/documentCodec'
+import type { DocumentParent } from '@/cloud/documentDelta'
 import type { MapEvent } from '@/cloud/mapCodec'
 import { canonical, type MetadataHeader } from '@/cloud/projectMetadataCodec'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
@@ -78,10 +79,61 @@ interface NoteBranches {
   tips: Map<string, NoteSyncRecord | NoteSyncTombstone>
 }
 
+interface MaterialBranches {
+  stage: string | null
+  revisions: Map<string, number>
+  deleted: Set<string>
+  resolutions: Map<string, string[]>
+  // Only live document tips need a decoded snapshot for a subsequent delta.
+  tips: Map<string, DocumentParent | undefined>
+}
+
 export interface NoteHistory {
   notificationOnly: boolean
   metadataIds: Set<string>
   notes: Map<string, NoteBranches>
+  materials: Map<string, MaterialBranches>
+  parents: {
+    get(id: string): DocumentParent | undefined
+    remember(parent: DocumentParent): void
+  }
+}
+
+function materialKey(wire: V3Descriptor) {
+  return JSON.stringify([wire.project_id, wire.entity_type, wire.entity_id])
+}
+
+function verifyMaterial(history: NoteHistory, event: DocumentEvent | MapEvent,
+  wire: V3Descriptor, prior: V3Descriptor | undefined) {
+  const h = event.header, key = materialKey(wire)
+  let chain = history.materials.get(key)
+  if (!chain) {
+    if (prior || h.operation !== 'create') invalid()
+    chain = { stage: h.stage_id, revisions: new Map(), deleted: new Set(), resolutions: new Map(), tips: new Map() }
+  } else if (!prior || h.operation === 'create' || chain.stage !== h.stage_id || chain.revisions.has(h.event_id)) invalid()
+  // Two devices can independently resolve the exact same sorted set of
+  // parents. Neither resolution covers the other. Both remain tips until
+  // their descendants converge, even if the snapshots are byte-identical.
+  const resolved = h.operation === 'resolution' && chain.resolutions.get(h.parents[0]!)
+  const parallel = resolved && resolved.length === h.parents.length && resolved.every((id, i) => id === h.parents[i])
+  let revision = 0
+  for (const id of h.parents) {
+    const r = chain.revisions.get(id)
+    if (!r || (h.operation === 'resolution' ? !parallel && !chain.tips.has(id) : chain.deleted.has(id))) invalid()
+    revision = Math.max(revision, r)
+  }
+  if (h.revision !== revision + 1) invalid()
+  if (h.operation === 'resolution' && !parallel) chain.resolutions.set(h.parents[0]!, h.parents)
+  for (const id of h.parents) {
+    const parent = chain.tips.get(id)
+    if (parent) history.parents.remember(parent)
+    chain.tips.delete(id)
+  }
+  if (event.mutation === 'delete') chain.deleted.add(h.event_id)
+  chain.revisions.set(h.event_id, h.revision)
+  chain.tips.set(h.event_id, 'document' in event && event.document
+    ? { document: event.document, revision: h.revision, eventId: h.event_id, bootstrapId: h.bootstrap_id } : undefined)
+  history.materials.set(key, chain)
 }
 
 function verifyNote(history: NoteHistory, event: ContentNoteEvent['event'],
@@ -126,9 +178,13 @@ function verifyNote(history: NoteHistory, event: ContentNoteEvent['event'],
 
 // Only expose a Web projection after the complete authenticated account scan.
 // Notifications do not project notes and may still inspect unresolved branches.
-export function projectVerifiedNotes(history: NoteHistory, view: WebMaterials) {
+export function projectVerifiedMaterials(history: NoteHistory, view: WebMaterials) {
   for (const head of view.heads) {
-    if (head.entity_type !== 'note') continue
+    if (head.entity_type !== 'note') {
+      const chain = history.materials.get(materialKey(head))
+      if (!chain || chain.tips.size !== 1 || !chain.tips.has(head.event_id)) invalid()
+      continue
+    }
     const chain = history.notes.get(head.entity_id)
     if (!chain) continue // Unchanged Desktop bootstrap note.
     const note = chain.tips.get(head.event_id)
@@ -154,23 +210,29 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
   const index = view.heads.findIndex(row => row.entity_type === kind && row.entity_id === wire.entity_id)
   const prior = view.heads[index]
   if (prior && prior.server_sequence >= wire.server_sequence) invalid()
-  if (!(kind === 'note' && history) && wire.revision !== (prior?.revision ?? 0) + 1) invalid()
+  if (!history && wire.revision !== (prior?.revision ?? 0) + 1) invalid()
   const checkDependencies = (stageId: string | null, deps: ContentNoteEvent['dependencies']) => {
     const stage = structure?.stages.find(entry => entry.header.entity_id === stageId)
-    // A native note can have been captured before an authenticated project rename.
+    // A native edit can have been captured before an authenticated project rename.
     const knownMetadata = metadata.event_id === deps.metadata_event_id
-      || kind === 'note' && history?.metadataIds.has(deps.metadata_event_id)
+      || history?.metadataIds.has(deps.metadata_event_id)
     if (metadata.bootstrap_id !== deps.bootstrap_id || !knownMetadata
       || (stageId === null ? deps.stage_event_ids.length !== 0 : !stage || deps.stage_event_ids.length !== 1
         || deps.stage_event_ids[0] !== stage.header.event_id || !structure?.order?.stage_ids?.includes(stageId))) invalid()
   }
   const timestamp = canonicalizeSyncTimestamp(wire.updated_at)
   const openFrame = () => openBrowserCanonicalObject(amk, { accountId: metadata.account_id,
-    projectId: wire.project_id, entityId: wire.entity_id, entityType: kind, eventId: wire.event_id }, object, async () => {
+    projectId: wire.project_id, entityId: wire.entity_id, entityType: kind, eventId: wire.event_id }, object, async header => {
+    if (history) {
+      const chain = history.materials.get(materialKey(wire)), id = header.parents[0]!
+      if (!chain?.revisions.has(id) || chain.stage !== header.stage_id || chain.deleted.has(id)) return
+      return chain.tips.get(id) ?? history.parents.get(id)
+    }
     const document = view.documents.find(doc => doc.id === wire.entity_id)
     if (!document || !prior) return
     return { document, eventId: prior.event_id, revision: prior.revision, bootstrapId: metadata.bootstrap_id }
   })
+  let parents: string[] | undefined
   if (legacy) {
     const event = await openLegacyNote(amk, metadata.account_id, wire, object)
     verifyNote(history, event, prior, view.notes.find(note => note.id === wire.entity_id))
@@ -194,19 +256,27 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
   } else {
     const event = await openFrame() as DocumentEvent | MapEvent
     const h = event.header
-    if (event.mutation !== 'upsert' || h.device_id !== wire.device_id || h.updated_at !== timestamp
-      || h.operation !== (prior ? 'update' : 'create') || h.revision !== wire.revision || h.generation !== h.revision
-      || h.parents.length !== (prior ? 1 : 0) || h.parents[0] !== prior?.event_id) invalid()
+    if (h.device_id !== wire.device_id || h.updated_at !== timestamp
+      || h.revision !== wire.revision || h.generation !== h.revision) invalid()
     checkDependencies(h.stage_id, h)
+    if (history) {
+      verifyMaterial(history, event, wire, prior)
+      parents = h.parents
+    } else if (event.mutation !== 'upsert' || h.operation !== (prior ? 'update' : 'create')
+      || h.parents.length !== (prior ? 1 : 0) || h.parents[0] !== prior?.event_id) invalid()
+    // This projection stays private to the scan until every owner has a
+    // single authenticated tip. A parallel edit can follow a tombstone.
     if ('document' in event) {
       const slot = view.documents.findIndex(doc => doc.stage_id === h.stage_id)
-      if (!event.document || (prior ? view.documents[slot]?.id !== h.entity_id : slot >= 0)) invalid()
-      view.documents[slot < 0 ? view.documents.length : slot] = event.document
+      if (slot >= 0 ? !prior || view.documents[slot]?.id !== h.entity_id : prior && !history) invalid()
+      if (event.document) view.documents[slot < 0 ? view.documents.length : slot] = event.document
+      else if (slot >= 0) view.documents.splice(slot, 1)
     } else {
       const slot = view.maps.findIndex(map => map.stage_id === h.stage_id)
-      if (!event.map || (prior ? view.maps[slot]?.event_id !== prior.event_id : slot >= 0)) invalid()
-      view.maps[slot < 0 ? view.maps.length : slot] = { ...event.map, revision: h.revision, updated_at: h.updated_at, project_id: wire.project_id,
+      if (slot >= 0 ? !prior || view.maps[slot]?.event_id !== prior.event_id : prior && !history) invalid()
+      if (event.map) view.maps[slot < 0 ? view.maps.length : slot] = { ...event.map, revision: h.revision, updated_at: h.updated_at, project_id: wire.project_id,
         event_id: wire.event_id, stage_id: h.stage_id }
+      else if (slot >= 0) view.maps.splice(slot, 1)
     }
   }
   const identities = new Set(view.notes.map(note => note.id))
@@ -218,4 +288,5 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
     }
   }
   view.heads[index < 0 ? view.heads.length : index] = wire
+  return parents
 }

@@ -27,7 +27,7 @@ describe('explicit Game authority UX',()=>{
  it('publishes only after explicit click',async()=>{const h=setup('local');await button(h,'Опубликовать игровой прогресс').trigger('click');await flushPromises();expect(h.begin).toHaveBeenCalledTimes(1);h.wrapper.unmount()})
  it('explains automatic reconciliation without asking for a branch or displaying its balance',()=>{
   const h=setup('conflict')
-  expect(h.wrapper.text()).toContain('автоматически применит самую свежую версию')
+  expect(h.wrapper.text()).toContain('автоматически объединит совместимые изменения')
   expect(h.wrapper.text()).not.toMatch(/10\.000000|500\.000000|Выберите историю|Оставить выбранную историю|Данные согласованы/)
   expect(h.wrapper.find('select').exists()).toBe(false)
   expect(h.choose).not.toHaveBeenCalled()

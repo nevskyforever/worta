@@ -21,7 +21,8 @@ export async function readPreferences(op: PreferenceContext): Promise<Preference
   return snapshot
 }
 
-export async function writePreferences(op: PreferenceContext, prior:PreferenceSnapshot, patch:PreferenceSnapshot['values']) {
+export async function writePreferences(op: PreferenceContext, prior:PreferenceSnapshot,
+  patch:PreferenceSnapshot['values'], independentRetries = 0): Promise<PreferenceSnapshot> {
   const next = {revision:prior.revision+1, values:{...prior.values,...patch}}
   const envelope = await op.lease.use(amk => sealPreferences(amk,op.scope.canonicalUserId,next))
   try {
@@ -30,6 +31,15 @@ export async function writePreferences(op: PreferenceContext, prior:PreferenceSn
       await op.request(token => encryptedSyncV3Api.savePreferences(token,next.revision,envelope,op.signal))
     } catch (error) {
       op.check()
+      // Only a rejected PUT permits a new attempt. Never retry a failed echo
+      // check, or silently replace a concurrent edit made to the same field.
+      if (independentRetries > 0 && error instanceof ApiError
+          && error.status === 409 && error.code === 'preferences_changed') {
+        const fresh = await readPreferences(op)
+        op.check()
+        if (fresh.revision <= prior.revision || Object.keys(patch).some(key => fresh.values[key] !== prior.values[key])) throw error
+        return writePreferences(op, fresh, patch, independentRetries - 1)
+      }
       if (!(error instanceof ApiError) || (error.status !== 0 && error.status < 500)) throw error
       uncertain = error
     }

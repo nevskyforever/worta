@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { frameContentNote, type ContentNoteEvent } from '@/cloud/contentNoteCodec'
+import { frameDocumentEvent, type PortableDocument } from '@/cloud/documentCodec'
+import { isDocumentDelta } from '@/cloud/documentDelta'
+import { frameMapEvent, type MapHeader } from '@/cloud/mapCodec'
+import { selectMaterialFrame } from '@/cloud/materialFrame'
 import { encryptObjectBytes } from '@/crypto'
 import { encodeNoteSyncResolutionV2 } from '@/cloud/noteSyncResolutionV2Codec'
 import { encodeNoteSyncPlaintext } from '@/cloud/noteSyncCodec'
@@ -363,6 +367,84 @@ function priorReplay() {
   } as unknown as replay.ReplayStorage)
   return { snapshot, open, close }
 }
+
+it.each(['document', 'map'] as const)('checks Desktop %s branches across pages, including resolutions and tombstones', async kind => {
+  const { open } = priorReplay()
+  pagedRecovery(2)
+  const h = base.header, browser = crypto.randomUUID(), entity = kind === 'document' ? 'book' : 'project-map'
+  const root = crypto.randomUUID(), left = crypto.randomUUID(), right = crypto.randomUUID()
+  const scene = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+  const unchanged = Array.from({ length: 180 }, (_, i) => scene('Глава ' + i + '. Ветер и дождь над городом.'))
+  const document = (text: string): PortableDocument => ({ id: entity, stage_id: null, project_id: h.project_id,
+    title: 'История', content_format: 'tiptap-json/v1', created_at: h.updated_at, extensions: {},
+    content_json: { type: 'doc', content: [...unchanged, scene(text)] } })
+  const recover = () => read('recovery', undefined, browser)
+  async function add(id: string, parents: string[], revision: number, text: string | null, metadataId = h.event_id) {
+    const header: MapHeader = { account_id: h.account_id, device_id: h.device_id, project_id: h.project_id,
+      bootstrap_id: h.bootstrap_id, stage_id: null, stage_event_ids: [], entity_id: entity, metadata_event_id: metadataId,
+      revision, generation: revision, event_id: id, parents: parents.sort(), updated_at: h.updated_at,
+      operation: !parents.length ? 'create' : parents.length > 1 ? 'resolution' : text === null ? 'delete' : 'update' }
+    const fields = { version: 1, header, mutation: text === null ? 'delete' : 'upsert', deleted_at: text === null ? h.updated_at : null } as const
+    const raw = kind === 'document'
+      ? await frameDocumentEvent({ ...fields, document: text === null ? null : document(text) })
+      : await frameMapEvent({ ...fields, map: text === null ? null : { data: { nodeData: { id: 'root', topic: text, children: [] } }, annotations: {} } })
+    const frame = await selectMaterialFrame(raw, async () => ({ compression_id1: true, document_delta_v1: true }),
+      async () => ({ eventId: root, bootstrapId: h.bootstrap_id, revision: 1, document: document('Начало') }))
+    if (kind === 'document' && (id === left || id === right)) expect(isDocumentDelta(frame)).toBe(true)
+    const object = await encryptObjectBytes(amk, { userId: h.account_id, projectId: h.project_id, entityId: entity, entityType: kind }, frame)
+    const event = { project_id: h.project_id, device_id: h.device_id, entity_id: entity, entity_type: kind, event_id: id, revision,
+      operation: 'event' as const, updated_at: h.updated_at, deleted_at: null, server_sequence: ++high }
+    rows.push({ event, object })
+    return { event, object }
+  }
+  const first = await add(root, [], 1, 'Начало')
+  const linear = emptyMaterials()
+  await appendWebMaterial(amk, linear, h, undefined, first.event, first.object)
+  const second = await add(left, [root], 2, 'Первая правка')
+  await appendWebMaterial(amk, linear, h, undefined, second.event, second.object)
+  const renamed = structuredClone(base)
+  renamed.header = { ...h, operation: 'update', revision: 2, generation: 2,
+    event_id: crypto.randomUUID(), parent_event_ids: [h.event_id] }
+  renamed.metadata!.name = 'Новая версия'
+  rows.push(await item(renamed, ++high))
+  // Both edits refer to the same authenticated parent and pre-rename metadata.
+  await add(right, [root], 2, 'Вторая правка')
+  await expect(recover()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  expect(open).not.toHaveBeenCalled()
+  const merged = crypto.randomUUID()
+  for (const [parents, revision, metadataId] of [
+    [[left, root], 3, h.event_id], [[left, crypto.randomUUID()], 3, h.event_id],
+    [[left, right], 4, h.event_id], [[left, right], 3, crypto.randomUUID()],
+  ] as const) {
+    await add(merged, [...parents], revision, 'Недопустимый результат', metadataId)
+    await expect(recover()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+    rows.pop()
+    high--
+  }
+  const decision = await add(merged, [left, right], 3, 'Обе правки')
+  await expect(appendWebMaterial(amk, linear, h, undefined, decision.event, decision.object)).rejects.toThrow()
+  const result = await recover()
+  expect(open).toHaveBeenCalledOnce()
+  expect(result).toMatchObject({ writerAuthorized: false, ready: false, declarationAllowed: false,
+    materials: { heads: [{ event_id: merged, revision: 3 }] } })
+  expect(JSON.stringify(result.materials)).toContain('Обе правки')
+  // Equal independent decisions must still be joined before projection.
+  const parallel = crypto.randomUUID(), joined = crypto.randomUUID()
+  await add(parallel, [left, right], 3, 'Обе правки')
+  await expect(recover()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  await add(joined, [parallel, merged], 4, 'Обе правки')
+  await expect(recover()).resolves.toMatchObject({ materials: { heads: [{ event_id: joined, revision: 4 }] } })
+  const removed = crypto.randomUUID()
+  await add(removed, [joined], 5, null)
+  await expect(recover()).resolves.toMatchObject({ materials: { documents: [], maps: [], heads: [{ event_id: removed }] } })
+  const pending = crypto.randomUUID(), resolved = crypto.randomUUID()
+  await add(pending, [joined], 5, 'Правка до удаления')
+  await expect(recover()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+  await add(resolved, [removed, pending], 6, null)
+  await expect(recover()).resolves.toMatchObject({ materials: { documents: [], maps: [], heads: [{ event_id: resolved }] } })
+  rows[2]!.object.ciphertext[0]! ^= 1
+  await expect(recover()).rejects.toMatchObject({ code: 'invalid_encrypted_history' })
+})
 
 it('reconstructs compact Desktop edits across pages without exhausting the legacy projection inventory', async () => {
   const { open } = priorReplay()
@@ -815,6 +897,7 @@ it.each(['ordinary', 'changed before save', 'changed during upload'])(
     })
     const compression = vi.spyOn(encryptedSyncV3Api, 'compressionReaderCapabilities').mockResolvedValue(undefined)
     const delta = vi.spyOn(encryptedSyncV3Api, 'documentDeltaReader').mockResolvedValue(undefined)
+    const writer = vi.spyOn(encryptedSyncV3Api, 'materialWriter').mockResolvedValue({ compression_id1: true, document_delta_v1: false })
     const upload = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, __, items, pin) => {
       if (mode === 'changed during upload' && high === baseline.cursor) {
         commit(remote)
@@ -826,7 +909,10 @@ it.each(['ordinary', 'changed before save', 'changed during upload'])(
     })
     vi.clearAllMocks()
     const result = await session.saveWebMaterial(draft, signal, [], baseline)
-    expect(result.materials!.notes[0]?.content).toBe('New text')
+    // Both clients inserted into an empty note. The combined frame now
+    // reaches the compression threshold and needs one admission check.
+    expect(result.materials!.notes[0]?.content).toBe(mode === 'ordinary' ? 'New text' : 'Earlier textNew text')
+    expect(writer).toHaveBeenCalledTimes(mode === 'ordinary' ? 0 : 1)
     // A competing edit already visible at preflight is handled entirely in
     // memory. Only a rejected upload requires a second attempt.
     const attempts = mode === 'changed during upload' ? 2 : 1

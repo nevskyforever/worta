@@ -1712,11 +1712,15 @@ pub(crate) fn reconcile_latest(
             json!(stage_ids(&tx, &p)?)
         };
         let mut latest = None;
+        let mut updates = Vec::new();
         for tip in &current {
             let Some((event, seq)) = proven_structure(&tx, s, &p, &t, &id, tip)? else {
                 continue 'owner;
             };
-            latest = latest.max(Some((event.header.updated_at, seq, tip.clone())));
+            latest = latest.max(Some((event.header.updated_at.clone(), seq, tip.clone())));
+            if current.len() == 2 && event.version == 1 && event.header.operation == "update" {
+                updates.push(event);
+            }
         }
         let Some((updated_at, _, selected)) = latest else {
             continue;
@@ -1741,13 +1745,37 @@ pub(crate) fn reconcile_latest(
         {
             continue;
         }
+        let mut proposal = None;
+        if let [left, right] = updates.as_slice() {
+            if left.header.parent_event_ids == right.header.parent_event_ids
+                && left.header.bootstrap_id == right.header.bootstrap_id
+            {
+                let parent = &left.header.parent_event_ids[0];
+                let Some((base, _)) = proven_structure(&tx, s, &p, &t, &id, parent)? else {
+                    continue;
+                };
+                if base.header.bootstrap_id != left.header.bootstrap_id {
+                    continue;
+                }
+                let (winner, other) = if left.header.event_id == selected {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                proposal = if t == "stage" {
+                    metadata::merge_settings(&base.stage, &winner.stage, &other.stage)
+                } else {
+                    metadata::merge_order(&base.stage_ids, &winner.stage_ids, &other.stage_ids)
+                };
+            }
+        }
         let d = Decision {
             entity_type: t,
             entity_id: id,
             expected_tips: current,
             expected_local: local,
-            proposed: Value::Null,
-            selected_event_id: Some(selected),
+            selected_event_id: proposal.is_none().then_some(selected),
+            proposed: proposal.unwrap_or(Value::Null),
         };
         // Keep the original timestamp so a retry cannot outrank a later edit.
         match queue_decision(&tx, a, &p, &d, &updated_at) {
@@ -2965,6 +2993,72 @@ mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn stage_sync_automatic_structure_combines_disjoint_permutations() {
+        let (mut db, path) = database();
+        metadata_active(&mut db);
+        let mut stages = Vec::new();
+        for i in 1..=4 {
+            let mut item = event(100 + i);
+            item.header.entity_id = format!("S{i}");
+            assert_eq!(apply_event(&mut db, &item, i64::from(i + 1)), "applied");
+            stages.push(item);
+        }
+        let initial = order(105, &stages);
+        assert_eq!(apply_event(&mut db, &initial, 6), "applied");
+        let mut left = update(&initial, 106, "");
+        left.stage = Value::Null;
+        left.stage_ids = json!(["S2", "S1", "S3", "S4"]);
+        let mut right = left.clone();
+        right.header.event_id = id(107);
+        right.stage_ids = json!(["S1", "S2", "S4", "S3"]);
+        assert_eq!(apply_event(&mut db, &left, 7), "applied");
+        assert_eq!(apply_event(&mut db, &right, 8), "conflict_preserved");
+        let scope = metadata::MetadataScope {
+            account_id: ACCOUNT.into(),
+            canonical_user_id: initial.header.account_id,
+            device_id: initial.header.device_id,
+        };
+        assert_eq!(reconcile_latest(&mut db, &scope).unwrap()["queued"], 1);
+        let resolution = pending(&db).pop().unwrap();
+        assert_eq!(resolution.stage_ids, json!(["S2", "S1", "S4", "S3"]));
+        assert_eq!(json!(stage_ids(&db, "project").unwrap()), left.stage_ids);
+        assert_eq!(echo(&mut db, &resolution, 9), "applied");
+        assert_eq!(
+            json!(stage_ids(&db, "project").unwrap()),
+            resolution.stage_ids
+        );
+        assert_eq!(ack(&mut db), 9);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn stage_sync_automatic_structure_combines_name_and_deadline() {
+        let (mut db, path) = database();
+        let (stage, _) = activate(&mut db);
+        let scope = metadata::MetadataScope {
+            account_id: ACCOUNT.into(),
+            canonical_user_id: stage.header.account_id.clone(),
+            device_id: stage.header.device_id.clone(),
+        };
+        let rename = update(&stage, 410, "Renamed");
+        let mut schedule = update(&stage, 411, stage.stage["name"].as_str().unwrap());
+        schedule.stage["deadline"] = json!("2027-02-13");
+        assert_eq!(apply_event(&mut db, &rename, 4), "applied");
+        assert_eq!(apply_event(&mut db, &schedule, 5), "conflict_preserved");
+        assert_eq!(reconcile_latest(&mut db, &scope).unwrap()["queued"], 1);
+        let resolution = pending(&db).pop().unwrap();
+        assert_eq!(resolution.stage["deadline"], "2027-02-13");
+        assert_eq!(resolution.stage["name"], "Renamed");
+        assert_eq!(snapshot(&db, "project", "S1").unwrap().0, rename.stage);
+        assert_eq!(echo(&mut db, &resolution, 6), "applied");
+        assert_eq!(snapshot(&db, "project", "S1").unwrap().0, resolution.stage);
+        assert!(!has_conflicts(&db, ACCOUNT).unwrap());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn stage_sync_automatic_structure_keeps_action_time_and_rechecks_late_changes() {
         let (mut db, path) = database();

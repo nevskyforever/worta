@@ -146,7 +146,7 @@ export interface CloudSessionRuntime {
   chooseMapVersion?(decision:MapDecision,keepLocal?:boolean):Promise<void>
   projectNoteAuthority?(projectId:string):Promise<ContentNoteMigrationView>
   beginNoteMigration?(projectId:string):Promise<ContentNoteMigrationView>
-  resolveNoteConflicts?(projectIds: readonly string[]): Promise<number>
+  resolveNoteConflicts?(projectIds: readonly string[]): Promise<number | 'pending'>
   projectStructuralAuthority(projectId: string): Promise<StructuralView>
   beginStageMigration(projectId: string): Promise<StructuralView>
   decideStructure(projectId: string, decision: StructuralDecision): Promise<string>
@@ -930,14 +930,20 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
             && result.blocked.every(code => code === 'conflict')) {
             const resolved = await diagnostics.run('sync', 'conflict_resolution', async id => {
               const count = await runtime.resolveNoteConflicts!([...readyNoteProjects])
-              if (count) diagnostics.record('sync', 'conflict_resolution', 'apply_result', id,
+              if (typeof count === 'number' && count) diagnostics.record('sync', 'conflict_resolution', 'apply_result', id,
                 { target_type: 'phase_notes', count })
               return count
             }, correlation)
             if (!current(epoch)) return
-            fullNotePage = resolved >= 8
-            checkNotes = fullNotePage
-            if (resolved) {
+            // One unmergeable note must not strand already queued decisions
+            // for other owners, or make an incomplete exchange look successful.
+            if (resolved === 'pending') {
+              result = { ...result, blocked: ['conflict'], hasRemainingWork: true,
+                cycle: { ...result.cycle, hasRemainingWork: true } }
+            }
+            fullNotePage = typeof resolved === 'number' && resolved >= 8
+            checkNotes = fullNotePage || resolved === 'pending'
+            if (typeof resolved === 'number' && resolved) {
               announceDataChange('projects')
               sendDecisions = true
             }

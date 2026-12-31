@@ -4,6 +4,7 @@ import { ApiError } from '@/api/client'
 import { encryptedSyncV3Api, type V3MetadataPushItem } from '@/api/encryptedSyncV3'
 import { generateAccountMasterKey } from '@/crypto'
 import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
+import maps from '@/cloud/__fixtures__/mapCodecV1.json'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
 import { BrowserCloudAccountSession } from './cloudAccountSession'
 import type { BrowserCloudProjectRead } from './cloudRead'
@@ -104,7 +105,11 @@ it.each([note, doc, map])('re-pins a newer $kind edit after a refused cursor and
 
 it.each([note, doc, map])('keeps an older $kind draft and refuses to replace a newer remote edit', async base => {
   const {session, signal, append, read, push} = await setup()
-  await append(base)
+  // Two insertions into an empty paragraph now coexist. Use a genuine
+  // competing replacement here to cover a superseded, unsent draft.
+  await append(base.kind === 'document' ? { ...base, content: {
+    type:'doc', content:[{type:'paragraph', content:[{type:'text', text:'Draft'}]}],
+  }} : base)
   const baseline = read(), draft = change(base, later, 'Still editing'), copy = structuredClone(draft)
   await append(change(base, last, 'Current'))
   await expect(session.saveWebMaterial(draft, signal, [], baseline)).rejects.toMatchObject({code: 'server_changed'})
@@ -200,4 +205,51 @@ it('allows a later rename of the same live folder only', () => {
   expect(canRenameFolder(catalog(1), catalog(2), 'id', last)).toBe(true)
   expect(canRenameFolder(catalog(1), catalog(2), 'id', early)).toBe(false)
   expect(canRenameFolder(catalog(1), catalog(2,true), 'id', last)).toBe(false)
+})
+
+
+it('combines insertions at the same caret, rechecks the exact echo and never repeats an upload', async () => {
+  const {session, signal, append, read, push} = await setup()
+  await append(doc)
+  const baseline = read(), draft = change(doc, later, 'Начало. ')
+  await append(change(doc, last, 'Конец.'))
+  const merged = await session.saveWebMaterial(draft, signal, [], baseline)
+  expect(merged.materials!.documents[0]!.content_json).toMatchObject({
+    content: [{content:[{text:'Начало. Конец.'}]}],
+  })
+  expect(await session.saveWebMaterial(structuredClone(draft), signal, [], baseline)).toEqual(merged)
+  await expect(session.saveWebMaterial({...draft, title:'not the same draft'} as MaterialEdit, signal, [], baseline))
+    .rejects.toMatchObject({code:'server_changed'})
+  expect(push).toHaveBeenCalledTimes(1)
+})
+
+it('checks annotation-only drafts against the confirmed map without posting a superseded value', async () => {
+  const {session, signal, append, read, push} = await setup()
+  const data = maps.examples[2]!.event.map!.data
+  await append({...map, data})
+  const baseline = read()
+  const changeColor = (color:string, editedAt:string) => {
+    const annotations = structuredClone(baseline.materials!.maps[0]!.annotations)
+    const item = annotations['note-1'] as {color:string}
+    item.color = color
+    return {...map, data, annotations, cursor:baseline.cursor, editedAt, eventId:crypto.randomUUID()}
+  }
+  await append(changeColor('blue', last))
+  await expect(session.saveWebMaterial(changeColor('green', later), signal, [], baseline))
+    .rejects.toMatchObject({code:'server_changed'})
+  expect(push).not.toHaveBeenCalled()
+})
+
+it('preserves a document rename and independently edited paragraphs with an earlier timestamp', async () => {
+  const {session, signal, append, read, push} = await setup()
+  vi.mocked(encryptedSyncV3Api.materialWriter).mockResolvedValue({compression_id1:true, document_delta_v1:true})
+  const p = (text:string) => ({type:'paragraph',content:[{type:'text',text}]})
+  const body = (...content:string[]) => ({type:'doc',content:content.map(p)})
+  await append({...doc, content:body('old','keep')})
+  const baseline = read()
+  await append({...doc,cursor:2,eventId:crypto.randomUUID(),editedAt:last,title:'Renamed',content:body('keep')})
+  const draft = {...doc,cursor:2,eventId:crypto.randomUUID(),editedAt:later,content:body('old','keep','new')}
+  const merged = await session.saveWebMaterial(draft,signal,[],baseline)
+  expect(merged.materials!.documents[0]).toMatchObject({title:'Renamed',content_json:body('keep','new')})
+  expect(push).toHaveBeenCalledTimes(1)
 })
