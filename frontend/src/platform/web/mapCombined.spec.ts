@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { combineMaps } from './mapCombined'
+import { rebaseRenderedMap } from './webDraftRebase'
 import { validateMap } from '@/cloud/mapCodec'
 
 const project = { nodeData: {id:'root', topic:'Book', children:[]} }
@@ -27,6 +28,20 @@ it('restores stable stage IDs and preserves separate drawings and floating items
   changed.nodeData.topic = 'New'
   expect(view.changes(changed).map(edit => edit.stageId)).toEqual([null, 's'])
   expect(view.changes(changed, changed)).toEqual([])
+})
+it('keeps a merged stage change across the next edit from a combined map', () => {
+  const baseline = combineMaps(project, stages, [map]).data
+  const remote = structuredClone(map)
+  remote.data.nodeData.children.push({ id: 'peer', topic: 'Remote', children: [] })
+  const view = combineMaps(project, stages, [remote])
+  const next = structuredClone(baseline)
+  next.nodeData.children[0]!.children[0]!.topic = 'Local'
+  const edits = view.changes(next, baseline)
+  expect(edits).toHaveLength(1)
+  const edit = edits[0]!
+  const data = rebaseRenderedMap(edit.baseline!, remote.data, edit.data)
+  expect(data.nodeData).toMatchObject({ children: [{ id: 'one', topic: 'Local' }, { id: 'peer', topic: 'Remote' }] })
+  expect(data.freeNodes).toEqual(map.data.freeNodes)
 })
 it('preserves hidden note links but removes references to a deleted stage branch', () => {
   const hidden = {id:'hidden', from:'one', to:'free'}

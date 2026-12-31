@@ -9,7 +9,7 @@ describe('SQLiteSettingsRepository', () => {
   beforeEach(() => vi.mocked(invoke).mockReset())
 
   it('uses typed Tauri commands for reads and atomic patches', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ language: 'ru' })
+    vi.mocked(invoke).mockResolvedValueOnce({ language: 'ru' }).mockResolvedValueOnce(undefined)
     const repository = new SQLiteSettingsRepository()
 
     await expect(repository.getAll()).resolves.toEqual({ language: 'ru' })

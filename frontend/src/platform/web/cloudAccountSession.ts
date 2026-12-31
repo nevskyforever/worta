@@ -2,9 +2,10 @@ import { inspectPendingNote, type PendingNote } from './pendingNote'
 import { cachedTransport, clearReadCache } from './verifiedReadCache'
 import { BrowserDiagnostics } from '@/diagnostics/browser'
 import { Diagnostics } from '@/diagnostics/service'
-import { observeFailure, reportFailure } from '@/diagnostics/reports'
+import { gameEpoch, refusedSnapshot, sameGame, sameWorkspace, uploadReceipt, type GameSnapshot } from './webWriteRecovery'
 import { writingDate } from './writingDay'
 import { calendarAvailable, nextAutoFreeze } from './autoFreezeWriter'
+import { isSyncNetworkFailure } from '@/cloud/syncNetworkFailure'
 import { readPreferences, writePreferences } from '@/cloud/sharedPreferences'
 import { exchangePosition, type WorkPosition } from '@/cloud/workPositionTransport'
 import type { DocumentProjection } from './documentRecords'
@@ -25,8 +26,7 @@ import { frameGameEvent, type AccountGameEvent } from '@/cloud/gameCodec'
 import { encryptAccountObject } from '@/crypto/accountObjectCrypto'
 import { transitionGame } from '@/cloud/gameProjectTransition'
 import { ApiError, apiRequest } from '@/api/client'
-import { safeError } from '@/diagnostics/events'
-import { canRenameFolder, rebaseMaterial, rebaseProject, rebaseStage } from './webDraftRebase'
+import { canRenameFolder, DraftNotSent, rebaseMaterial, rebaseProject, rebaseStage } from './webDraftRebase'
 import { sealWebOrder, sealWebStage } from './webStructure'
 import type { StageEdit } from './stageAuthor'
 import { sealWebMaterial, type MaterialEdit } from './materialAuthor'
@@ -72,7 +72,7 @@ import type { BrowserLocalDocumentsRuntime } from './localDocuments'
 import type { BrowserSyncScope } from './syncDurability'
 import { createCloudProjectMetadata, projectPlan, type CloudProjectPlan } from './cloudProjectMetadataCreate'
 import { canonical, sealProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
-import { readBrowserCatalog, readBrowserCloudProject, BrowserCloudReadError, FolderRevisionConflict, type BrowserCloudProjectRead, type EmptyCatalogRead } from './cloudRead'
+import { readBrowserCatalog, readBrowserCloudProject, BrowserCloudReadError, FolderRevisionConflict, RecoverySnapshotMoved, type BrowserCloudProjectRead, type EmptyCatalogRead } from './cloudRead'
 import { generateAccountMasterKey, generateRecoveryKey } from '@/crypto/keys'
 import { wrapAmkWithPassphrase, wrapAmkWithRecoveryKey } from '@/crypto/wrapping'
 import { encodeBase64Url } from '@/api/base64url'
@@ -217,14 +217,42 @@ export class BrowserCloudAccountSession {
     })
   }
 
+  // Start over at the registry once. Never mix pages from two snapshots or
+  // retry an upload just because its confirmation read raced another writer.
+  private async readStable<T>(signal: AbortSignal, id: string, read: () => Promise<T>): Promise<T> {
+    try { return await read() }
+    catch (error) {
+      if (signal.aborted) throw error
+      const offline = isSyncNetworkFailure(error) || error instanceof BrowserCloudReadError && error.code === 'connection_failed'
+      if (!offline && !(error instanceof RecoverySnapshotMoved)) throw error
+      this.journal.record('sync', 'retry', 'retrying', id)
+      if (offline) await new Promise(resolve => setTimeout(resolve, 750))
+      signal.throwIfAborted()
+      const verified = await read()
+      signal.throwIfAborted()
+      if (!(verified instanceof Map) || ![...verified.values()].some(value => value instanceof BrowserCloudReadError))
+        this.journal.record('sync', 'retry', 'recovered', id)
+      return verified
+    }
+  }
+
   async readCatalogProjects(projectIds: readonly string[], signal: AbortSignal,
     delivery: 'recovery' | 'cached-recovery' = 'cached-recovery') {
     const operation = this.unlockedSync(signal)
-    return this.journal.run('sync', 'load', () => readBrowserCatalog({
-      auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
-      projectIds: [...projectIds], signal: operation.signal, cacheTransport: delivery === 'cached-recovery',
-      current: () => !this.disposed && operation.lease.isCurrent(),
-    }), undefined, 'web_catalog')
+    const ids = [...projectIds]
+    return this.journal.run('sync', 'load', async id => {
+      const views = await this.readStable(operation.signal, id, () => readBrowserCatalog({
+        auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
+        projectIds: ids, signal: operation.signal, cacheTransport: delivery === 'cached-recovery',
+        current: () => { operation.check(); return true },
+      }))
+      const errors = [...views.values()].filter(row => row instanceof BrowserCloudReadError)
+      for (const error of new Map(errors.map(row => [row.code, row])).values()) {
+        if (error.code !== 'project_not_authorized' && error.code !== 'project_bootstrap_not_active')
+          this.journal.failure('sync', 'load', error, id, {}, 'web_catalog')
+      }
+      return views
+    }, undefined, 'web_catalog', views => [...views.values()].every(row => !(row instanceof BrowserCloudReadError)))
   }
 
   async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery' | 'cached-recovery', stageBalance = false,
@@ -234,10 +262,10 @@ export class BrowserCloudAccountSession {
     const lease = identity && this.keys?.leaseForAccount(identity.local_account_id)
     if (this.status !== 'unlocked' || !identity || !lease || !this.controller) throw new BrowserCloudReadError('key_locked')
     const active = AbortSignal.any([signal, this.controller.signal])
-    return this.journal.run('sync', 'load', () => readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, stageBalance, proposedName,
+    return this.journal.run('sync', 'load', id => this.readStable(active, id, () => readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, stageBalance, proposedName,
       delivery: delivery === 'cached-recovery' ? 'recovery' : delivery, cacheTransport: delivery === 'cached-recovery',
       signal: active,
-      current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) }), undefined, 'web_project_read')
+      current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) })), undefined, 'web_project_read')
   }
 
   /** Explicit ciphertext receipt only; no owner apply, project opening or background work. */
@@ -259,7 +287,7 @@ export class BrowserCloudAccountSession {
     const keys = this.keys, bindings = this.bindings, lease = identity && keys?.leaseForAccount(identity.local_account_id)
     if (this.status !== 'unlocked' || !identity || !lease || !keys || !bindings || !this.controller) throw new BrowserCloudReadError('key_locked')
     const scope = { accountId: identity.local_account_id, deviceId: identity.device_id, canonicalUserId: context.userId }
-    return withReceivedBrowserAccountHistory({ auth: this.auth, lease, scope, delivery: 'recovery',
+    const recovery = withReceivedBrowserAccountHistory({ auth: this.auth, lease, scope, delivery: 'recovery',
       signal: AbortSignal.any([signal, this.controller.signal]),
       current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context),
     }, async storage => {
@@ -315,45 +343,56 @@ export class BrowserCloudAccountSession {
       if (!current() || !replaySame(snapshot, await storage.read())) throw new BrowserCloudReadError('unsupported_history')
       return result
     })
+    // A missing self echo is handled by the pending-note recovery path.
+    return this.journal.observe('web_project_read', 'sync', 'load', recovery,
+      cause => !signal.aborted && !(cause instanceof UnconfirmedNoteEcho))
   }
 
   async projectPauses(signal: AbortSignal) {
     const op = this.unlockedSync(signal)
-    return op.request(token => encryptedSyncV3Api.projectPauses(token, op.scope.deviceId, op.signal))
+    return this.journal.observe('web_settings', 'settings', 'load',
+      op.request(token => encryptedSyncV3Api.projectPauses(token, op.scope.deviceId, op.signal)))
   }
 
   async changeProjectPause(id: string, paused: boolean, signal: AbortSignal) {
     const op = this.unlockedSync(signal)
-    try {
-      await op.request(token => encryptedSyncV3Api.setProjectPaused(token, op.scope.deviceId, id, paused, op.signal))
-    } catch (error) {
+    return this.journal.run('settings', 'save', async () => {
+      const missing = await uploadReceipt(op.request(token =>
+        encryptedSyncV3Api.setProjectPaused(token, op.scope.deviceId, id, paused, op.signal)))
       op.check()
-      if (!(error instanceof ApiError) || (error.status !== 0 && error.status < 500)) throw error
-    }
-    const ids = await this.projectPauses(op.signal)
-    op.check()
-    if (ids.includes(id) !== paused) throw new BrowserCloudReadError('server_changed')
-    return ids
+      const ids = await this.projectPauses(op.signal)
+      op.check()
+      if (ids.includes(id) !== paused) throw missing ?? new BrowserCloudReadError('server_changed')
+      return ids
+    }, undefined, 'web_settings')
   }
 
   async loadWorkPosition(eventId: string, signal: AbortSignal) {
-    return exchangePosition(this.unlockedSync(signal), eventId)
+    return this.journal.observe('web_workspace', 'sync', 'load', exchangePosition(this.unlockedSync(signal), eventId))
   }
 
   async saveWorkPosition(eventId: string, position: WorkPosition) {
-    await exchangePosition(this.unlockedSync(AbortSignal.timeout(6000)), eventId, position)
+    await this.journal.observe('web_workspace', 'sync', 'save',
+      exchangePosition(this.unlockedSync(AbortSignal.timeout(6000)), eventId, position))
   }
 
   async preferences(signal:AbortSignal): Promise<PreferenceSnapshot> {
-    return readPreferences({...this.unlockedSync(signal), changed: () => new BrowserCloudReadError('server_changed')})
+    return this.journal.observe('web_settings', 'settings', 'load',
+      readPreferences({...this.unlockedSync(signal), changed: () => new BrowserCloudReadError('server_changed')}))
   }
 
   async savePreferences(prior:PreferenceSnapshot, patch:PreferenceSnapshot['values'], signal:AbortSignal) {
     const op = { ...this.unlockedSync(signal), changed: () => new BrowserCloudReadError('server_changed') }
     // Keep retries tied to the submitted draft and this exact account lease.
     const base = { revision: prior.revision, values: { ...prior.values } }
-    return observeFailure('web_settings', 'settings', 'save',
-      writePreferences(op, base, { ...patch }, 2))
+    const journal = this.journal
+    return journal.observe('web_settings', 'settings', 'save',
+      writePreferences(op, base, { ...patch }, 2).catch(error => {
+        if (!op.signal.aborted && error instanceof ApiError && error.status === 409 && error.code === 'preferences_changed')
+          journal.failure('settings', 'conflict_resolution', 'sync_unresolved_conflict', undefined,
+            { conflicts: 1 }, 'web_settings', error)
+        throw error
+      }))
   }
 
   private unlockedSync(signal?: AbortSignal) {
@@ -380,13 +419,20 @@ export class BrowserCloudAccountSession {
   }
 
   async gameWriteReady(signal: AbortSignal) {
+    return this.journal.observe('web_game', 'game', 'load', this.probeGameReader(signal))
+  }
+
+  private async probeGameReader(signal: AbortSignal, version?: Parameters<typeof encryptedSyncV3Api.gameReaderGate>[1]) {
     const { request, scope } = this.unlockedSync(signal)
-    const check = () => request(token => encryptedSyncV3Api.gameReaderGate(token))
+    const check = () => request(token => version === undefined
+      ? encryptedSyncV3Api.gameReaderGate(token) : encryptedSyncV3Api.gameReaderGate(token, version))
     if ((await check()).ready) return true
     if (!await this.progressWriteReady(signal)) return false
-    const { unframeGameEvent } = await import('@/cloud/gameCodec')
-    const probe = createGameProfile(scope.canonicalUserId, scope.deviceId)
-    transitionGame(await unframeGameEvent(frameGameEvent(probe), 'account'))
+    if (version === undefined) {
+      const { unframeGameEvent } = await import('@/cloud/gameCodec')
+      const probe = createGameProfile(scope.canonicalUserId, scope.deviceId)
+      transitionGame(await unframeGameEvent(frameGameEvent(probe), 'account'))
+    }
     await request(token => encryptedSyncV3Api.gameReaderCapabilities(token, scope.deviceId))
     return (await check()).ready
   }
@@ -454,62 +500,81 @@ export class BrowserCloudAccountSession {
 
   async notifications(signal: AbortSignal, mark: string[] = []): Promise<GameNotifications> {
     const operation = this.unlockedSync(signal)
-    if (!mark.length && this.progressFeed) return notificationStatus(operation, this.progressFeed, [])
-    return cloudNotifications(operation, (id, active, delivery) => this.readCloudProject(id, active, mark.length ? delivery : 'cached-recovery'), mark)
+    const feed = !mark.length && this.progressFeed ? notificationStatus(operation, this.progressFeed, [])
+      : cloudNotifications(operation, (id, active, delivery) => this.readCloudProject(id, active, mark.length ? delivery : 'cached-recovery'), mark)
+    return this.journal.observe('web_workspace', 'sync', mark.length ? 'update' : 'load', feed)
   }
 
   private readGameSource(projectId: string | null, signal: AbortSignal) {
     return projectId === null ? this.readEmptyCatalog(signal) : this.readCloudProject(projectId, signal, 'recovery')
   }
 
-  async tradeGame(projectId: string | null, cursor: number, index: number, trade: 'buy' | 'sell' | 'use' | 'start', signal: AbortSignal, quantity = 1) {
-    const { request, scope, signal: active } = this.unlockedSync(signal)
-    const current = await this.readGameSource(projectId, active)
-    if ((await this.preferences(active)).values.game_mode === false
-      || (trade === 'start') === !!current.game || (current.projectId !== null && !current.planHead) || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT)
-      throw new BrowserCloudReadError('server_changed')
-    const event = trade === 'start' ? createGameProfile(scope.canonicalUserId, scope.deviceId)
-      : inventoryTrade(current.game!, scope.deviceId, index, trade, quantity)
-    const version = event.version === 17 || event.version === 16 || event.version === 15 || event.version === 4 ? event.version : undefined
-    if (!(await request(token => encryptedSyncV3Api.gameReaderGate(token, version))).ready)
-      throw new BrowserCloudReadError('server_changed')
-    return this.commitAccountGame(current, event, active)
+  // A refused cursor can be retried against the same game head, never
+  // against a changed balance, inventory, account or cutover epoch.
+  private saveGame(projectId: string | null, cursor: number, signal: AbortSignal, baseline: GameSnapshot | undefined,
+    prepare: (read: GameSnapshot, op: ReturnType<BrowserCloudAccountSession['unlockedSync']>) => Promise<AccountGameEvent | undefined>) {
+    return this.journal.run('game', 'save', () => this.saveDraft(signal, async report => {
+      const op = this.unlockedSync(signal)
+      const current = await this.readGameSource(projectId, op.signal)
+      const compatible = baseline ? sameGame(baseline, current, cursor) : current.cursor === cursor
+      if (current.cursor !== cursor || !compatible) report()
+      if (!compatible) throw new DraftNotSent()
+      baseline ??= current
+      if (gameEpoch(current) === undefined || current.cursor >= ONLINE_EVENT_LIMIT
+        || (await this.preferences(op.signal)).values.game_mode === false) throw new BrowserCloudReadError('server_changed')
+      const event = await prepare(current, op)
+      return event ? this.commitAccountGame(current, event, op.signal) : current
+    }), undefined, 'web_game')
+  }
+
+  async tradeGame(projectId: string | null, cursor: number, index: number, trade: 'buy' | 'sell' | 'use' | 'start',
+    signal: AbortSignal, quantity = 1, baseline?: GameSnapshot) {
+    let event: AccountGameEvent | undefined
+    return this.saveGame(projectId, cursor, signal, baseline, async (current, { scope, request }) => {
+      if ((trade === 'start') === !!current.game) throw new BrowserCloudReadError('server_changed')
+      event ??= trade === 'start' ? createGameProfile(scope.canonicalUserId, scope.deviceId)
+        : inventoryTrade(current.game!, scope.deviceId, index, trade, quantity)
+      const version = event.version === 17 || event.version === 16 || event.version === 15 || event.version === 4 ? event.version : undefined
+      if (!(await request(token => encryptedSyncV3Api.gameReaderGate(token, version))).ready)
+        throw new BrowserCloudReadError('server_changed')
+      return event
+    })
   }
 
   async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 19 | 22 | 23 = 3) {
-    const { request, scope } = this.unlockedSync(signal)
-    // A browser joining an existing Desktop workspace can be an unregistered writer.
-    const check = () => request(token => encryptedSyncV3Api.gameReaderGate(token, version))
-    if ((await check()).ready) return true
-    if (!await this.progressWriteReady(signal)) return false
-    await request(token => encryptedSyncV3Api.gameReaderCapabilities(token, scope.deviceId))
-    return (await check()).ready
+    return this.journal.observe('web_game', 'game', 'load', this.probeGameReader(signal, version),
+      error => !signal.aborted && !(error instanceof Error && error.message === 'web_game_parameters_invalid'))
   }
 
-  async performGameAction(projectId: string | null, cursor: number, action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').DailyRequest | import('@/cloud/gameCodec').CreativeRequest, signal: AbortSignal) {
-    let version: 3|6|7|8|9|10|11|12|13|14|19 = action === 'creative_surge' ? 6 : 'skill' in action ? 3 : action.kind==='creative' ? 14 : action.kind==='daily' || action.kind==='challenge_focus' ? 13 : action.kind==='specialization' ? 12 : action.kind.startsWith('session_') ? 11 : action.kind === 'weekly' ? 10 : action.kind === 'bank' ? 9 : action.kind === 'quest' ? 8 : 7
-    const { request, scope, signal: active } = this.unlockedSync(signal)
-    const current = await this.readGameSource(projectId, active)
-    const savings=current.game?.state.legacy?.savings
-    if(version===9 && savings && !savings.closed) version=19
-    if (!current.game || (current.projectId !== null && !current.planHead) || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
-      || (await this.preferences(active)).values.game_mode === false
-      || !(await request(token => encryptedSyncV3Api.gameReaderGate(token, version))).ready)
-      throw new BrowserCloudReadError('server_changed')
-    if (typeof action === 'object' && 'operation' in action && action.operation === 'process') {
-      const deposit = savings && !savings.closed ? {opened:savings.open[0],days:savings.open[2]} : current.game.state.bank?.deposit
-      if (!deposit || Date.now() < Date.parse(deposit.opened) + deposit.days*86400000) return current
-    }
-    const event = action === 'creative_surge' ? accountAction(current.game, scope.deviceId)
-      : 'skill' in action ? spendSkill(current.game, scope.deviceId, action.skill)
-      : accountAction(current.game, scope.deviceId, action)
-    return this.commitAccountGame(current, event, active)
+  async performGameAction(projectId: string | null, cursor: number, action: {skill: string} | 'creative_surge' | import('@/cloud/gameAwards').AwardAction | import('@/cloud/gameQuests').QuestAction | import('@/cloud/gameBank').BankRequest | {kind:'weekly';key:string} | import('@/cloud/gameCodec').SessionRequest | import('@/cloud/gameCodec').SpecialtyRequest | import('@/cloud/gameCodec').DailyRequest | import('@/cloud/gameCodec').CreativeRequest, signal: AbortSignal, baseline?: GameSnapshot) {
+    // Keep the original result, event id and time on a refused snapshot.
+    // A retry must never reroll an item or a creative event.
+    let event: AccountGameEvent | undefined
+    return this.saveGame(projectId, cursor, signal, baseline, async (current, { scope, request }) => {
+      let version: 3|6|7|8|9|10|11|12|13|14|19 = action === 'creative_surge' ? 6 : 'skill' in action ? 3 : action.kind==='creative' ? 14 : action.kind==='daily' || action.kind==='challenge_focus' ? 13 : action.kind==='specialization' ? 12 : action.kind.startsWith('session_') ? 11 : action.kind === 'weekly' ? 10 : action.kind === 'bank' ? 9 : action.kind === 'quest' ? 8 : 7
+      const savings=current.game?.state.legacy?.savings
+      if(version===9 && savings && !savings.closed) version=19
+      if (!current.game || !(await request(token => encryptedSyncV3Api.gameReaderGate(token, version))).ready)
+        throw new BrowserCloudReadError('server_changed')
+      if (typeof action === 'object' && 'operation' in action && action.operation === 'process') {
+        const deposit = savings && !savings.closed ? {opened:savings.open[0],days:savings.open[2]} : current.game.state.bank?.deposit
+        if (!deposit || Date.now() < Date.parse(deposit.opened) + deposit.days*86400000) return
+      }
+      return event ??= action === 'creative_surge' ? accountAction(current.game, scope.deviceId)
+        : 'skill' in action ? spendSkill(current.game, scope.deviceId, action.skill)
+        : accountAction(current.game, scope.deviceId, action)
+    })
   }
 
   async refreshGameDay(projectId: string | null, cursor: number, signal: AbortSignal) {
+    return this.journal.run('game', 'save', () => this.saveDraft(signal,
+      () => this.updateCalendar(projectId, cursor, signal)), undefined, 'web_game')
+  }
+
+  private async updateCalendar(projectId: string | null, cursor: number, signal: AbortSignal) {
     const { request, scope, signal: active, check } = this.unlockedSync(signal)
     let current = await this.readGameSource(projectId, active)
-    if (!current.game || (current.projectId !== null && !current.planHead) || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
+    if (!current.game || (current.projectId !== null && !current.planHead) || current.cursor < cursor || current.cursor >= ONLINE_EVENT_LIMIT
       || !(await request(token => encryptedSyncV3Api.gameReaderGate(token))).ready)
       throw new BrowserCloudReadError('server_changed')
     const settings = await this.preferences(active)
@@ -548,26 +613,26 @@ export class BrowserCloudAccountSession {
       const object = await lease.use(key => encryptAccountObject(key, { userId: h.account_id, scope: 'account',
         entityType: 'account_game', entityId: h.entity_id }, frame))
       check()
-      await request(token => encryptedSyncV3Api.tradeGame(token, scope.deviceId, { object, event: {
+      const missing = await uploadReceipt(request(token => encryptedSyncV3Api.tradeGame(token, scope.deviceId, { object, event: {
         canonical_user_id: h.account_id, event_id: h.event_id, entity_type: 'account_game', entity_id: h.entity_id,
         updated_at: h.updated_at, scope: 'account', revision: h.revision, operation: 'upsert', deleted_at: null,
-      } }, cursor, current.projectId === null ? current.catalogEpoch : current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 19 || event.version === 17 || event.version === 16 || event.version === 15 || event.version === 22 ? event.version : undefined))
-    } catch (error) {
-      reportFailure('web_game', 'game', 'save', error)
-      throw error
+      } }, cursor, current.projectId === null ? current.catalogEpoch : current.planHead!.epoch, h.parents[0] ?? null, active, event.version === 3 || event.version === 4 || event.version === 6 || event.version === 7 || event.version === 8 || event.version === 9 || event.version === 10 || event.version === 11 || event.version === 12 || event.version === 13 || event.version === 14 || event.version === 19 || event.version === 17 || event.version === 16 || event.version === 15 || event.version === 22 ? event.version : undefined)))
+      check()
+      const verified = await this.readGameSource(projectId, active)
+      check()
+      if (verified.cursor < cursor + 1 || gameEpoch(current) !== gameEpoch(verified) || verified.game?.resolutionPending
+        || !replaySame(verified.game?.head, h) || !replaySame(verified.game?.state, expected))
+        throw missing ?? new BrowserCloudReadError('server_changed')
+      return verified
     } finally { frame.fill(0) }
-    const verified = await this.readGameSource(projectId, active)
-    check()
-    if (verified.cursor !== cursor + 1 || !replaySame(verified.game?.head, h) || !replaySame(verified.game?.state, expected))
-      throw new BrowserCloudReadError('server_changed')
-    return verified
   }
 
   async readEmptyCatalog(signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
-    return readBrowserCloudProject({ auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
+    return this.journal.run('sync', 'load', id => this.readStable(operation.signal, id, () => readBrowserCloudProject({
+      auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
       projectId: null, delivery: 'recovery', signal: operation.signal,
-      current: () => { operation.check(); return true } })
+      current: () => { operation.check(); return true } })), undefined, 'web_catalog')
   }
 
   // Only an explicit refusal of the pinned snapshot proves that the write was
@@ -580,26 +645,33 @@ export class BrowserCloudAccountSession {
       correlation ??= journal.record('sync', 'conflict_resolution', 'started', undefined, { conflicts: 1 })
     }
     try {
-      const result = await send(onConflict).catch(error => {
-        if (!(error instanceof ApiError) || error.status !== 409 ||
-          !['workspace_snapshot_changed', 'catalog_snapshot_changed'].includes(error.code)) throw error
+      const result = await send(onConflict).catch(async error => {
+        if (!refusedSnapshot(error)) throw error
         original.check()
         onConflict()
-        journal.record('sync', 'retry', 'started', correlation, { http_status: 409 })
-        return send(onConflict)
+        journal.record('sync', 'retry', 'retrying', correlation, { http_status: 409 })
+        const result = await send(onConflict)
+        original.check()
+        journal.record('sync', 'retry', 'recovered', correlation)
+        return result
       })
       original.check()
       if (correlation) journal.record('sync', 'conflict_resolution', 'succeeded', correlation)
       return result
     } catch (error) {
-      if (correlation) journal.record('sync', 'conflict_resolution', 'failed', correlation, safeError(error), 'warning')
+      if (correlation && !original.signal.aborted) {
+        const conflict = refusedSnapshot(error) || error instanceof DraftNotSent || error instanceof FolderRevisionConflict
+        journal.failure('sync', 'conflict_resolution', conflict ? 'sync_unresolved_conflict' : error,
+          correlation, { conflicts: 1 }, 'web_workspace', error)
+      }
       throw error
     }
   }
 
   async changeCatalog(source: BrowserCloudProjectRead | EmptyCatalogRead, edit: CatalogEdit, signal: AbortSignal) {
     const editedAt = new Date().toISOString()
-    return observeFailure('web_catalog_write', 'projects', 'update',
+    edit = 'ids' in edit ? { ...edit, ids: [...edit.ids] } : { ...edit }
+    return this.journal.observe('web_catalog_write', 'projects', 'update',
       this.saveDraft(signal, report => this.commitCatalog(source, edit, signal, editedAt, report)))
   }
 
@@ -613,7 +685,14 @@ export class BrowserCloudAccountSession {
       || cursor < source.cursor || !current.linearAccount || !source.linearAccount)
       throw new BrowserCloudReadError('server_changed')
     if (cursor > source.cursor) {
-      if (!replaySame(source.catalog.projects, catalog.projects)) throw new BrowserCloudReadError('server_changed')
+      // A folder rename carries no project references. An unrelated metadata
+      // revision is harmless as long as every project is still the same owner.
+      if (!replaySame(source.catalog.projects, catalog.projects)) {
+        report()
+        const entries = Object.entries(source.catalog.projects)
+        if (edit.kind !== 'folder' || edit.name === null || entries.length !== Object.keys(catalog.projects).length
+          || entries.some(([id, prior]) => prior.bootstrap_id !== catalog.projects[id]?.bootstrap_id)) throw new DraftNotSent()
+      }
       if (!catalogEditUnchanged(source.catalog, catalog, edit) && !replaySame([...source.catalog.heads], [...catalog.heads])) {
         report()
         if (edit.kind !== 'folder' || edit.name === null || !canRenameFolder(source.catalog, catalog, edit.id, editedAt))
@@ -622,48 +701,62 @@ export class BrowserCloudAccountSession {
     }
     const {items, pending} = await operation.lease.use(amk => sealCatalogEdit(amk, operation.scope.canonicalUserId,
       operation.scope.deviceId, catalog, edit))
+    let missing: ApiError | undefined
     try {
       if (cursor + items.length > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
-      await operation.request(token => encryptedSyncV3Api.pushCatalog(token, operation.scope.deviceId, items,
-        cursor, catalogEpoch, operation.signal))
+      missing = await uploadReceipt(operation.request(token => encryptedSyncV3Api.pushCatalog(token, operation.scope.deviceId, items,
+        cursor, catalogEpoch, operation.signal)))
     } finally {
       for (const {object} of items) { object.nonce.fill(0); object.ciphertext.fill(0) }
     }
+    operation.check()
     const verified = projectId === null ? await this.readEmptyCatalog(operation.signal) : await this.readCloudProject(projectId, operation.signal, 'recovery')
     operation.check()
-    if (!verified.catalog || verified.catalogEpoch !== catalogEpoch || verified.cursor !== cursor + items.length || pending.some(event =>
+    if (!verified.catalog || verified.catalogEpoch !== catalogEpoch || verified.cursor < cursor + items.length || pending.some(event =>
       !replaySame(verified.catalog!.heads.get(event.header.entity_type + ':' + event.header.entity_id), event)))
-      throw new BrowserCloudReadError('server_changed')
+      throw missing ?? new BrowserCloudReadError('server_changed')
     return verified
   }
 
-  async reorderWebStages(projectId: string, cursor: number, ids: string[], signal: AbortSignal) {
+  async reorderWebStages(projectId: string, cursor: number, ids: string[], signal: AbortSignal, baseline?: BrowserCloudProjectRead) {
+    const order = [...ids]
+    return this.journal.run('stages', 'reorder', () => this.saveDraft(signal, async report => {
+      const current = await this.readCloudProject(projectId, signal, 'recovery')
+      const compatible = baseline ? sameWorkspace(baseline, current, cursor) : current.cursor === cursor
+      if (current.cursor !== cursor || !compatible) report()
+      if (!compatible) throw new DraftNotSent()
+      baseline ??= current
+      return this.commitOrder(current, order, signal)
+    }), undefined, 'web_stage')
+  }
+
+  private async commitOrder(current: BrowserCloudProjectRead, ids: string[], signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
-    const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
-    const { planHead, structure } = current
-    if (!planHead || !structure?.order || current.cursor !== cursor || cursor >= ONLINE_EVENT_LIMIT
+    const { projectId, planHead, structure, cursor } = current
+    if (!planHead || !structure?.order || cursor >= ONLINE_EVENT_LIMIT
       || !(await this.materialCapabilities(operation.signal)).stage) throw new BrowserCloudReadError('server_changed')
     const item = await operation.lease.use(amk => sealWebOrder(amk, operation.scope.deviceId, planHead.header, structure, ids))
+    let missing: ApiError | undefined
     try {
-      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [item],
-        { cursor, epoch: planHead.epoch, parentId: structure.order!.header.event_id }, operation.signal))
-    } catch (error) {
-      reportFailure('web_stage', 'stages', 'reorder', error)
-      throw error
+      missing = await uploadReceipt(operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, [item],
+        { cursor, epoch: planHead.epoch, parentId: structure.order!.header.event_id }, operation.signal)))
     } finally {
       item.object.nonce.fill(0)
       item.object.ciphertext.fill(0)
     }
+    operation.check()
     const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
     operation.check()
-    if (verified.cursor !== cursor + 1 || verified.structure?.order?.header.event_id !== item.event.event_id
-      || JSON.stringify(verified.structure.order.stage_ids) !== JSON.stringify(ids)) throw new BrowserCloudReadError('server_changed')
+    if (verified.cursor < cursor + 1 || verified.planHead?.epoch !== planHead.epoch
+      || verified.structure?.order?.header.event_id !== item.event.event_id
+      || verified.structure.order.header.device_id !== operation.scope.deviceId
+      || !replaySame(verified.structure.order.stage_ids, ids)) throw missing ?? new BrowserCloudReadError('server_changed')
     return verified
   }
 
   async saveWebStage(edit: StageEdit, signal: AbortSignal, baseline?: BrowserCloudProjectRead) {
     const draft = structuredClone(edit)
-    return observeFailure('web_stage', 'stages', edit.create ? 'create' : 'update',
+    return this.journal.observe('web_stage', 'stages', edit.create ? 'create' : 'update',
       !baseline || edit.complete ? this.commitWebStage(draft, signal)
         : this.saveDraft(signal, report => this.commitWebStage(draft, signal, baseline, report)))
   }
@@ -693,6 +786,7 @@ export class BrowserCloudAccountSession {
     const { header, epoch } = current.planHead
     const { items, parentId, orderParent, metadataId } = await operation.lease.use(amk => sealWebStage(amk, operation.scope.deviceId,
       header, current.metadata, current.structure, edit))
+    let missing: ApiError | undefined
     try {
       let progressParent: string | null | undefined
       if (edit.balance) {
@@ -710,15 +804,17 @@ export class BrowserCloudAccountSession {
         }
       }
       if (edit.cursor + items.length > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
-      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, items,
+      missing = await uploadReceipt(operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, items,
         { cursor: edit.cursor, epoch, parentId, orderParent, progressParent,
-          cover: items[0]?.event.entity_type === 'project_metadata' && Object.hasOwn(current.metadata, 'cover_reference') }, operation.signal))
+          cover: items[0]?.event.entity_type === 'project_metadata' && Object.hasOwn(current.metadata, 'cover_reference') }, operation.signal)))
     } finally {
       for (const {object} of items) { object.nonce.fill(0); object.ciphertext.fill(0) }
     }
+    operation.check()
     const verified = await this.readCloudProject(edit.projectId, operation.signal, 'recovery', !!edit.balance)
     operation.check()
-    if (verified.cursor !== edit.cursor + items.length || !matches(verified)) throw new BrowserCloudReadError('server_changed')
+    if (verified.cursor < edit.cursor + items.length || verified.planHead?.epoch !== epoch || !matches(verified))
+      throw missing ?? new BrowserCloudReadError('server_changed')
     return verified
   }
 
@@ -760,24 +856,27 @@ export class BrowserCloudAccountSession {
       throw new BrowserCloudReadError('unsupported_history')
     const actions: V3MetadataPushItem[] = []
     let credit: Awaited<ReturnType<typeof sealCredit>> | undefined
+    let missing: ApiError | undefined
     try {
       for (const action of plan.actions) actions.push(await operation.lease.use(amk => sealAction(amk, action)))
       credit = await operation.lease.use(amk => sealCredit(amk, plan.credit))
       const credits = [credit]
-      await operation.request(token => encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, [item],
-        actions, credits, current.cursor, epoch, plan.progressParent, plan.parent, operation.signal, { parentId, cover }, version))
+      missing = await uploadReceipt(operation.request(token => encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, [item],
+        actions, credits, current.cursor, epoch, plan.progressParent, plan.parent, operation.signal, { parentId, cover }, version)))
     } finally {
       for (const row of [...actions, credit]) {
         row?.object.nonce.fill(0)
         row?.object.ciphertext.fill(0)
       }
     }
+    operation.check()
     const verified = await this.readCloudProject(current.projectId, operation.signal, 'recovery')
     operation.check()
-    if (verified.cursor !== cursor || !replaySame(verified.game?.head, plan.credit.header)
+    if (verified.cursor < cursor || verified.planHead?.epoch !== epoch || verified.game?.resolutionPending
+      || !replaySame(verified.game?.head, plan.credit.header)
       || !replaySame(verified.game?.state, plan.state)
-      || !verified.games?.some(row => replaySame(row.event, plan.actions.at(-1)) && row.state.completion_claimed))
-      throw new BrowserCloudReadError('server_changed')
+      || !verified.games?.some(row => !row.resolutionPending && replaySame(row.event, plan.actions.at(-1)) && row.state.completion_claimed))
+      throw missing ?? new BrowserCloudReadError('server_changed')
     return verified
   }
 
@@ -793,14 +892,17 @@ export class BrowserCloudAccountSession {
     plan: CloudProjectPlan, signal: AbortSignal, status?: 'в архиве' | 'активен' | 'завершен', cover?: string | null,
     balance?: { total: number; eventId: string }, baseline?: BrowserCloudProjectRead) {
     const editedAt = canonicalizeSyncTimestamp(new Date().toISOString())
+    let coverUpload: Promise<ProjectCoverReference> | undefined
+    const prepareCover = (url: string, active: AbortSignal) => coverUpload ??= this.prepareWebCover(projectId, url, active)
     const send = (report?: () => void) => this.commitWebProject(projectId, cursor, eventId, name, plan, signal,
-      status, cover, balance, editedAt, baseline, report)
-    return observeFailure('web_project_write', 'projects', 'update', baseline && !status ? this.saveDraft(signal, send) : send())
+      status, cover, balance, editedAt, prepareCover, baseline, report)
+    return this.journal.observe('web_project_write', 'projects', 'update', baseline && !status ? this.saveDraft(signal, send) : send())
   }
 
   private async commitWebProject(projectId: string, cursor: number, eventId: string, name: string,
     plan: CloudProjectPlan, signal: AbortSignal, status: 'в архиве' | 'активен' | 'завершен' | undefined, cover: string | null | undefined,
-    balance: { total: number; eventId: string } | undefined, editedAt: string, baseline?: BrowserCloudProjectRead,
+    balance: { total: number; eventId: string } | undefined, editedAt: string,
+    prepareCover: (url: string, active: AbortSignal) => Promise<ProjectCoverReference>, baseline?: BrowserCloudProjectRead,
     report?: () => void) {
     const operation = this.unlockedSync(signal)
     const current = await this.readCloudProject(projectId, operation.signal, 'recovery', !!balance, status ? undefined : { name, exceptId: projectId })
@@ -827,13 +929,13 @@ export class BrowserCloudAccountSession {
     if (!parent || !head || !metadata.name || new TextEncoder().encode(metadata.name).length > 512)
       throw new BrowserCloudReadError('unsupported_history')
     if (cover !== undefined) {
-      if (current.cursor === expectedCursor && parent.event_id === eventId) {
+      if (current.cursor >= expectedCursor && parent.event_id === eventId) {
         const ref = current.metadata.cover_reference
         if ((ref ? await this.readProjectCover(projectId, ref, signal) : null) !== cover)
           throw new BrowserCloudReadError('server_changed')
       } else {
         if (current.cursor !== cursor) throw new BrowserCloudReadError('server_changed')
-        metadata.cover_reference = cover ? await this.prepareWebCover(projectId, cover, signal) : null
+        metadata.cover_reference = cover ? await prepareCover(cover, operation.signal) : null
       }
     }
     const withCover = Object.hasOwn(metadata, 'cover_reference')
@@ -850,7 +952,7 @@ export class BrowserCloudAccountSession {
         && row.header.event_id === balance.eventId && row.header.metadata_event_id === eventId
         && row.header.device_id === operation.scope.deviceId && !row.entries.length
         && row.base_total === symbolTotal(balance.total, plan.unit)))
-    if (current.cursor === expectedCursor && matches(current)) return current
+    if (current.cursor >= expectedCursor && matches(current)) return current
     if (expectedCursor > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
     if (current.cursor !== cursor) throw new BrowserCloudReadError('server_changed')
     const gate = await this.materialCapabilities(operation.signal)
@@ -860,6 +962,7 @@ export class BrowserCloudAccountSession {
       device_id: operation.scope.deviceId, updated_at: editedAt }
     const object = await operation.lease.use(amk => sealProjectMetadataEvent(amk, { version: withCover ? 2 : 1, header, metadata, deleted_at: null }))
     const items: V3MetadataPushItem[] = []
+    let missing: ApiError | undefined
     try {
       const pin = { cursor, epoch: head.epoch, parentId: parent.event_id, cover: withCover }
       const item: V3MetadataPushItem = {
@@ -882,17 +985,24 @@ export class BrowserCloudAccountSession {
           return verified
         }
       }
-      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, items, { ...pin, progressParent }, operation.signal))
+      missing = await uploadReceipt(operation.request(token =>
+        encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, items, { ...pin, progressParent }, operation.signal)))
     } finally {
       for (const { object } of items) { object.nonce.fill(0); object.ciphertext.fill(0) }
     }
+    operation.check()
     const verified = await this.readCloudProject(projectId, operation.signal, 'recovery', !!balance)
     operation.check()
-    if (verified.cursor !== expectedCursor || !matches(verified)) throw new BrowserCloudReadError('server_changed')
+    if (verified.cursor < expectedCursor || (verified.nativeMetadataHead ?? verified.planHead)?.epoch !== head.epoch || !matches(verified))
+      throw missing ?? new BrowserCloudReadError('server_changed')
     return verified
   }
 
   async materialCapabilities(signal: AbortSignal) {
+    return this.journal.observe('web_material', 'sync', 'load', this.probeMaterialReaders(signal))
+  }
+
+  private async probeMaterialReaders(signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
     const check = () => operation.request(token => encryptedSyncV3Api.materialCapabilities(token, operation.signal))
     let gate = await check()
@@ -916,6 +1026,11 @@ export class BrowserCloudAccountSession {
   }
 
   async saveStage(edit: StageEdit, signal: AbortSignal) {
+    return this.journal.observe('web_stage', 'stages', edit.create ? 'create' : 'update',
+      this.commitRecoveryStage(edit, signal))
+  }
+
+  private async commitRecoveryStage(edit: StageEdit, signal: AbortSignal) {
     const operation = this.unlockedSync(signal), keys = this.keys!
     edit = structuredClone(edit)
     if (edit.balance) {
@@ -954,7 +1069,9 @@ export class BrowserCloudAccountSession {
 
   async saveWebMaterial(first: MaterialEdit, signal: AbortSignal, extra: Extract<MaterialEdit, {kind: 'map' | 'note'}>[] = [],
     baseline?: BrowserCloudProjectRead) {
-    return this.journal.run(first.kind === 'document' ? 'documents' : 'sync',
+    first = structuredClone(first)
+    extra = structuredClone(extra)
+    return this.journal.run(first.kind === 'document' ? 'documents' : first.kind === 'note' ? 'notes' : 'maps',
       first.kind === 'map' ? 'map_writer' : first.kind === 'document' ? 'document_writer' : 'save',
       () => this.saveDraft(signal, report => this.commitMaterials(first, signal, extra, report, baseline)), undefined, 'web_material')
   }
@@ -972,10 +1089,12 @@ export class BrowserCloudAccountSession {
           || edit.kind === 'note' && (edit.create || edit.remove || edit.sortOrder === undefined))))
       throw new BrowserCloudReadError('server_changed')
     const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
-    const confirmed = (read: BrowserCloudProjectRead, base = cursor) => base >= cursor && read.cursor === base + edits.length && edits.every((edit, index) => {
+    // Another device may already have appended an unrelated event. Verify
+    // the exact contiguous batch and its live owners, not the account tail.
+    const confirmed = (read: BrowserCloudProjectRead, base = cursor) => base >= cursor && read.cursor >= base + edits.length && edits.every((edit, index) => {
       const view = read.materials
       const head = view?.heads.find(row => row.event_id === edit.eventId)
-      if (!view || !head || head.device_id !== operation.scope.deviceId || head.entity_type !== edit.kind
+      if (!view || !head || head.project_id !== projectId || head.device_id !== operation.scope.deviceId || head.entity_type !== edit.kind
         || head.server_sequence !== base + index + 1) return false
       if (edit.kind === 'document') {
         const doc = view.documents.find(value => value.id === head.entity_id)
@@ -995,7 +1114,8 @@ export class BrowserCloudAccountSession {
         && replaySame(note.checklist, edit.checklist)
     })
     operation.check()
-    if (confirmed(current, current.cursor - edits.length)) return current
+    const echo = current.materials?.heads.find(row => row.event_id === first.eventId)
+    if (echo && confirmed(current, echo.server_sequence - 1)) return current
     const receipt = async (read: BrowserCloudProjectRead, request: MaterialEdit[]) => {
       const view = read.materials!
       const snapshots = request.map(edit => {
@@ -1005,21 +1125,20 @@ export class BrowserCloudAccountSession {
             : view.notes.find(n => n.id === edit.noteId)
         return [head, owner]
       })
-      const bytes = new TextEncoder().encode(JSON.stringify([operation.scope, read.cursor, request, snapshots]))
+      const bytes = new TextEncoder().encode(JSON.stringify([operation.scope, read.planHead?.epoch, request, snapshots]))
       try { return await sha256(bytes) } finally { bytes.fill(0) }
     }
     const last = this.mergedReceipt
-    if (last?.cursor === current.cursor && current.materials && await receipt(current, edits) === last.digest) {
+    if (last && last.cursor <= current.cursor && current.materials && await receipt(current, edits) === last.digest) {
       operation.check()
       return current
     }
+    if (current.cursor > cursor) report()
+    if (current.materials?.heads.some(head => edits.some(edit => edit.eventId === head.event_id))) throw new DraftNotSent()
     let original: MaterialEdit[] | undefined
     // The cursor covers the entire account. Re-pin independent changes.
     // A competing edit must pass additional owner and freshness checks.
-    if (current.cursor > cursor && baseline?.cursor === cursor && baseline.projectId === projectId
-      && baseline.planHead && baseline.materials && current.materials
-      && replaySame(baseline.planHead, current.planHead)
-      && replaySame(baseline.structure, current.structure)
+    if (current.cursor > cursor && baseline?.materials && current.materials && sameWorkspace(baseline, current, cursor)
       && replaySame(baseline.progressHeads, current.progressHeads)) {
       const heads = baseline.materials.heads
       const fresh = current.materials.heads
@@ -1056,11 +1175,15 @@ export class BrowserCloudAccountSession {
           }
         }
       }
-      if (!unchanged && edits.length === 1 && first.kind === 'note' && !first.create && !first.remove) {
+      if (!unchanged && edits.length === 1 && first.kind === 'note') {
         const target = (row: typeof heads[number]) => row.entity_type === 'note' && row.entity_id === first.noteId
+        const old = heads.find(target), next = fresh.find(target)
         const remote = current.materials.notes.find(note => note.id === first.noteId)
-        if (remote?.stage_id === first.stageId && remote.source_type === 'project' && heads.some(target) && fresh.some(target)) {
-          if (!replaySame(heads.find(target), fresh.find(target))) reconcile(edits[0]!)
+        if (first.create) {
+          unchanged = !old && !next && !remote && !current.materials.maps.some(map =>
+            Object.values(map.annotations).some(row => (row as { note_id: string }).note_id === first.noteId))
+        } else if (remote?.stage_id === first.stageId && remote.source_type === 'project' && old && next) {
+          if (!replaySame(old, next)) reconcile(edits[0]!)
           unchanged = true
         }
       }
@@ -1069,8 +1192,9 @@ export class BrowserCloudAccountSession {
         for (const edit of edits) edit.cursor = cursor
       }
     }
+    if (current.cursor !== cursor) throw new DraftNotSent()
     const capabilities = await this.materialCapabilities(operation.signal)
-    if (!current.planHead || current.cursor !== cursor || cursor + edits.length > ONLINE_EVENT_LIMIT
+    if (!current.planHead || cursor + edits.length > ONLINE_EVENT_LIMIT
       || edits.some(edit => !capabilities[edit.kind])) throw new BrowserCloudReadError('server_changed')
     let missingReceipt: ApiError | undefined
     const batch: Awaited<ReturnType<typeof sealWebMaterial>>[] = []
@@ -1094,20 +1218,15 @@ export class BrowserCloudAccountSession {
         parentId: batch.length === 1 ? batch[0]!.parentId : null,
         noteParents: reorder ? batch.map(row => row.parentId) : undefined,
         mapParents: !reorder && batch.length > 1 ? batch.map(row => row.parentId) : undefined }
-      await operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId,
-        batch.map(row => row.item), pin, operation.signal))
-    } catch (error) {
-      if (batch.length !== edits.length || !(error instanceof ApiError) || (error.status !== 0 && error.status < 500)) throw error
-      // An ambiguous upload can be acknowledged by decrypting the exact
-      // committed event(s), including merged fields. Never resend it here.
-      operation.check()
-      missingReceipt = error
+      missingReceipt = await uploadReceipt(operation.request(token => encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId,
+        batch.map(row => row.item), pin, operation.signal)))
     } finally {
       for (const {item} of batch) { item.object.nonce.fill(0); item.object.ciphertext.fill(0) }
     }
+    operation.check()
     const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
     operation.check()
-    if (!confirmed(verified)) throw missingReceipt ?? new BrowserCloudReadError('server_changed')
+    if (verified.planHead?.epoch !== current.planHead.epoch || !confirmed(verified)) throw missingReceipt ?? new BrowserCloudReadError('server_changed')
     if (original) {
       const digest = await receipt(verified, original)
       operation.check()
@@ -1145,6 +1264,7 @@ export class BrowserCloudAccountSession {
   async resolvePendingNote(expected: PendingNote, action: 'retry' | 'abandon', signal: AbortSignal) {
     const op = this.unlockedSync(signal), keys = this.keys!
     expected = structuredClone(expected)
+    if (action === 'retry' && !expected.unchanged) throw new BrowserPersistenceError('stale_authority')
     if (expected.competingEventId) {
       if (action !== 'abandon') throw new BrowserPersistenceError('stale_authority')
       await this.readCompetingNote(expected.edit.projectId, op.signal, expected)
@@ -1171,6 +1291,12 @@ export class BrowserCloudAccountSession {
   }
 
   async saveMaterial(edit: MaterialEdit, signal: AbortSignal, extra: MaterialEdit[] = [], retryOnly = false) {
+    return this.journal.observe('web_material', edit.kind === 'note' ? 'notes' : edit.kind === 'map' ? 'maps' : 'documents',
+      edit.kind === 'map' ? 'map_writer' : edit.kind === 'document' ? 'document_writer' : 'save',
+      this.commitRecoveryMaterial(edit, signal, extra, retryOnly))
+  }
+
+  private async commitRecoveryMaterial(edit: MaterialEdit, signal: AbortSignal, extra: MaterialEdit[], retryOnly: boolean) {
     const operation = this.unlockedSync(signal), keys = this.keys!
     edit = structuredClone(edit)
     extra = structuredClone(extra)
@@ -1210,6 +1336,10 @@ export class BrowserCloudAccountSession {
   }
 
   async progressWriteReady(signal: AbortSignal): Promise<boolean> {
+    return this.journal.observe('web_progress', 'sync', 'load', this.probeProgressReader(signal))
+  }
+
+  private async probeProgressReader(signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
     const check = () => operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal))
     if (await check()) return true
@@ -1218,22 +1348,43 @@ export class BrowserCloudAccountSession {
   }
 
   async saveWebProgress(projectId: string, stageId: string | null, cursor: number, parentId: string | null,
-    action: ProgressAction, signal: AbortSignal) {
-    const operation = this.unlockedSync(signal)
-    action = structuredClone(action)
-    // Only read-only requests may overlap. Declare a missing reader only
-    // after verifying the project, cursor and progress parent.
-    const [current, ready, preferences] = await Promise.all([
-      this.readCloudProject(projectId, operation.signal, 'recovery'),
-      operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal)),
-      'remove' in action ? undefined : this.preferences(operation.signal),
-    ])
-    operation.check()
-    const head = current.planHead
-    if (!head || current.cursor !== cursor || (current.progress?.find(chain => chain.stage_id === stageId)?.event_id ?? null) !== parentId
-      || (!ready && !await this.progressWriteReady(operation.signal))) throw new BrowserCloudReadError('server_changed')
+    action: ProgressAction, signal: AbortSignal, baseline?: BrowserCloudProjectRead) {
+    const draft = structuredClone(action)
+    return this.journal.run('projects', 'progress_writer', () => this.saveDraft(signal, async report => {
+      const operation = this.unlockedSync(signal)
+      // Only read-only requests may overlap. Declare a missing reader only
+      // after verifying the project, cursor and progress parent.
+      const [current, ready, preferences] = await Promise.all([
+        this.readCloudProject(projectId, operation.signal, 'recovery'),
+        operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal)),
+        'remove' in draft ? undefined : this.preferences(operation.signal),
+      ])
+      operation.check()
+      const progressId = (read: BrowserCloudProjectRead) => read.progress?.find(chain => chain.stage_id === stageId)?.event_id ?? null
+      if (baseline || current.cursor !== cursor || progressId(current) !== parentId) {
+        if (!baseline || !sameWorkspace(baseline, current, cursor)
+          || progressId(current) !== parentId || progressId(baseline) !== parentId) {
+          report()
+          throw new DraftNotSent()
+        }
+        if (current.cursor !== cursor) report()
+        if ('document' in draft && draft.document) {
+          const document = (read: BrowserCloudProjectRead) => read.materials?.documents.find(doc => doc.stage_id === stageId)
+          if (!document(baseline) || !replaySame(document(baseline), document(current))) throw new DraftNotSent()
+        }
+      }
+      baseline ??= current
+      if (!current.planHead || (!ready && !await this.progressWriteReady(operation.signal)))
+        throw new BrowserCloudReadError('server_changed')
+      return this.commitProgress(current, stageId, parentId, draft, operation, preferences?.values)
+    }), undefined, 'web_progress')
+  }
+
+  private async commitProgress(current: BrowserCloudProjectRead, stageId: string | null, parentId: string | null,
+    action: ProgressAction, operation: ReturnType<BrowserCloudAccountSession['unlockedSync']>, settings?: PreferenceSnapshot['values']) {
+    const { projectId, cursor } = current
+    const head = current.planHead!
     if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
-    const settings = preferences?.values
     const event = workspaceProgress(current, operation.scope.deviceId, stageId, action, crypto.randomUUID(),
       undefined, settings?.start_day_time)
     const plan = settings?.game_mode === false ? null
@@ -1248,27 +1399,27 @@ export class BrowserCloudAccountSession {
       actions: await Promise.all((plan?.actions ?? []).map(item => sealAction(amk, item))),
       credits: await Promise.all((plan?.credits ?? []).map(item => sealCredit(amk, item))),
     }))
+    let missing: ApiError | undefined
     try {
-      await operation.request(token => plan
+      missing = await uploadReceipt(operation.request(token => plan
         ? encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, sealed.facts, sealed.actions, sealed.credits,
           cursor, head.epoch, parentId, plan.parent, operation.signal, undefined, version)
         : encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, sealed.facts,
-          { cursor, epoch: head.epoch, parentId: null, progressParent: parentId }, operation.signal).then(() => undefined))
-    } catch (error) {
-      reportFailure('web_progress', 'projects', 'progress_writer', error)
-      throw error
+          { cursor, epoch: head.epoch, parentId: null, progressParent: parentId }, operation.signal).then(() => undefined)))
     } finally {
       for (const item of [...sealed.facts, ...sealed.actions, ...sealed.credits]) {
         item?.object.nonce.fill(0)
         item?.object.ciphertext.fill(0)
       }
     }
+    operation.check()
     const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
     operation.check()
-    if (verified.cursor !== cursor + count
+    if (verified.cursor < cursor + count || verified.planHead?.epoch !== head.epoch
       || !replaySame(verified.progressHeads?.find(row => row.header.stage_id === stageId), plan?.facts.at(-1) ?? event)
-      || plan && (!replaySame(verified.game?.head, plan.credits.at(-1)!.header) || !replaySame(verified.game?.state, plan.state)))
-      throw new BrowserCloudReadError('server_changed')
+      || plan && (verified.game?.resolutionPending || !replaySame(verified.game?.head, plan.credits.at(-1)!.header)
+        || !replaySame(verified.game?.state, plan.state)))
+      throw missing ?? new BrowserCloudReadError('server_changed')
     if (typeof window !== 'undefined') {
       this.progressFeed = verified.notifications
       try { window.dispatchEvent(new Event('worta-notifications')) }
@@ -1279,6 +1430,12 @@ export class BrowserCloudAccountSession {
 
   /** Compose the same append/tombstone event as Desktop from verified current history. */
   async saveProgress(projectId: string, stageId: string | null, parentId: string,
+    action: ProgressAction, signal: AbortSignal) {
+    return this.journal.observe('web_progress', 'projects', 'progress_writer',
+      this.commitRecoveryProgress(projectId, stageId, parentId, action, signal))
+  }
+
+  private async commitRecoveryProgress(projectId: string, stageId: string | null, parentId: string,
     action: ProgressAction, signal: AbortSignal) {
     const operation = this.unlockedSync(signal), keys = this.keys!
     const current = () => { try { operation.check(); return true } catch { return false } }
@@ -1439,21 +1596,29 @@ export class BrowserCloudAccountSession {
     try {
       const pin = {cursor: pending.cursor, epoch: pending.epoch, parentId: null, bootstrapId: h.bootstrap_id,
         progressParent: pending.opening ? null : undefined }
-      await request(token => encryptedSyncV3Api.pushWorkspace(token, scope.deviceId, [{object, event: {
+      const missing = await uploadReceipt(request(token => encryptedSyncV3Api.pushWorkspace(token, scope.deviceId, [{object, event: {
         event_id: h.event_id, entity_id: projectId, entity_type: 'project_metadata', operation: 'upsert',
         project_id: projectId, revision: 1, updated_at: h.updated_at, deleted_at: null,
-      }}, ...(pending.opening ? [pending.opening.sealed] : [])], pin, operation.signal))
-      const read = await this.readCloudProject(projectId, operation.signal, 'recovery')
+      }}, ...(pending.opening ? [pending.opening.sealed] : [])], pin, operation.signal)))
+      check()
+      const read = await this.readCloudProject(projectId, operation.signal, 'recovery').catch(error => {
+        if (missing && error instanceof BrowserCloudReadError && error.code === 'project_not_authorized') throw missing
+        throw error
+      })
       check()
       let cursor = pending.cursor + 1
-      if (read.planHead?.header.event_id !== pending.coverEvent && (!replaySame(read.metadata, event.metadata)
-        || !replaySame(read.planHead?.header, h))) throw new BrowserCloudReadError('server_changed')
+      const head = read.planHead?.header
+      const hasCover = !!cover && head?.event_id === pending.coverEvent && head.bootstrap_id === h.bootstrap_id
+        && head.device_id === h.device_id && replaySame(head.parent_event_ids, [h.event_id])
+      if (read.planHead?.epoch !== pending.epoch || !hasCover
+        && (!replaySame(read.metadata, event.metadata) || !replaySame(head, h)))
+        throw missing ?? new BrowserCloudReadError('server_changed')
       if (pending.opening) {
         const existing = read.progressHeads?.find(row => row.header.stage_id === null)
-        if (!existing || !replaySame(existing, pending.opening.event)) throw new BrowserCloudReadError('server_changed')
+        if (!existing || !replaySame(existing, pending.opening.event)) throw missing ?? new BrowserCloudReadError('server_changed')
         cursor++
       }
-      if (!cover && read.cursor !== cursor) throw new BrowserCloudReadError('server_changed')
+      if (read.cursor < cursor) throw missing ?? new BrowserCloudReadError('server_changed')
       if (cover) {
         try {
           await this.updateWebProject(projectId, cursor, pending.coverEvent, name, settings, operation.signal, undefined, cover)
@@ -1496,7 +1661,7 @@ export class BrowserCloudAccountSession {
     if (!current()) throw new BrowserCloudReadError('key_locked')
     if (!Number.isFinite(total) || total < 0)
       throw new BrowserCloudReadError('unsupported_history')
-    const online = await observeFailure('web_project_write', 'projects', 'create', this.createOnlineProject(name, signal, plan, total, cover))
+    const online = await this.journal.observe('web_project_write', 'projects', 'create', this.createOnlineProject(name, signal, plan, total, cover))
     if (online) return online
     if (total || cover) throw new BrowserCloudReadError('unsupported_history')
     if (this.pendingCreate) throw new BrowserPersistenceError('writer_busy')

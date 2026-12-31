@@ -27,9 +27,7 @@ import { projectsApi } from '@/api/projects'
 import { apiErrorMessage } from '@/api/client'
 import { integrationsApi } from '@/api/integrations'
 import { settingsApi } from '@/api/settings'
-import { safeError } from '@/diagnostics/events'
 import { diagnostics } from '@/diagnostics/service'
-import { reportFailure } from '@/diagnostics/reports'
 import { useLocaleStore } from '@/stores/locale'
 import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useNotificationsStore } from '@/stores/notifications'
@@ -337,7 +335,7 @@ async function synchronizeAll(projectId?: string): Promise<void> {
         if (connected() && cloud.status === 'completed' && !cloud.incompleteSync) {
           if (kind === 'success' && cloud.notificationSyncError) {
             kind = 'warning'
-            message = t('Обмен изменениями завершён. Не удалось обновить уведомления. Откройте их, чтобы повторить.')
+            message = t('Обмен изменениями завершён. Не удалось обновить уведомления.')
           } else if (kind === 'success') message = t('Обмен изменениями завершён')
         } else {
           const pending = cloud.status === 'remaining_work' || cloud.status === 'blocked'
@@ -359,7 +357,7 @@ async function synchronizeAll(projectId?: string): Promise<void> {
         : Promise.resolve(),
     ])
   } catch (error) {
-    diagnostics.record('sync', 'sync_phase', 'failed', undefined, safeError(error), 'error')
+    diagnostics.failure('sync', 'sync_phase', error, undefined, {}, 'desktop_sync_phase')
     kind = 'error'
     message = t('Не удалось завершить действие')
   } finally {
@@ -374,13 +372,14 @@ async function synchronizeSources(projectId?: string) {
   const correlation = diagnostics.record('documents', 'documents_sync', 'started')
   const result = await (projectId ? integrationsApi.runProjectSyncs(projectId) : integrationsApi.runAllSync())
     .catch(error => {
-      reportFailure('desktop_word', 'documents', 'documents_sync', error)
-      diagnostics.record('documents', 'documents_sync', 'failed', correlation, safeError(error), 'error')
+      diagnostics.failure('documents', 'documents_sync', error, correlation, {}, 'desktop_word')
       throw error
     })
   diagnostics.record('documents', 'documents_sync', 'sync_result', correlation, {
     count: result.checked, applied: result.changed, pending: result.failed, duration_ms: Date.now() - start,
   }, result.failed ? 'warning' : 'info')
+  if (result.failed) diagnostics.failure('documents', 'documents_sync', 'sync_failed', correlation,
+    { pending: result.failed }, 'desktop_word')
   const latestGame = [...result.items]
     .reverse()
     .find((item) => item.progress?.game)?.progress?.game

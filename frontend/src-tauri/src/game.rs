@@ -71,11 +71,20 @@ type GameResult<T> = Result<T, GameError>;
 pub struct ProcessSummary {
     pub processed: usize,
     pub failed: usize,
+    // Aggregate outcomes only. Do not expose event IDs or stored error details.
+    #[serde(skip_serializing_if = "ProcessSummary::zero")]
+    pub exhausted: usize,
+    #[serde(skip_serializing_if = "ProcessSummary::zero")]
+    pub recovered: usize,
     #[serde(skip)]
     calendar_changed: bool,
 }
 
 impl ProcessSummary {
+    fn zero(value: &usize) -> bool {
+        *value == 0
+    }
+
     pub(crate) fn changed(&self) -> bool {
         self.calendar_changed || self.processed > 0
     }
@@ -917,7 +926,12 @@ pub fn process_pending_events(
             .execute_batch("RELEASE game_domain_action")
             .map_err(|error| error.to_string())?;
         match result {
-            Ok(()) => summary.processed += 1,
+            Ok(()) => {
+                summary.processed += 1;
+                if attempts > 0 {
+                    summary.recovered += 1;
+                }
+            }
             Err(error) => {
                 let next_attempt = attempts + 1;
                 let poison = next_attempt >= 3;
@@ -926,6 +940,9 @@ pub fn process_pending_events(
                     params![next_attempt, error.chars().take(1000).collect::<String>(), poison as i64, event_id],
                 ).map_err(|db_error| db_error.to_string())?;
                 summary.failed += 1;
+                if poison {
+                    summary.exhausted += 1;
+                }
             }
         }
     }
@@ -6422,6 +6439,34 @@ pub struct GameCommandResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_event_diagnostics_distinguish_retries_recovery_and_exhaustion() {
+        let (mut db, path) = loss_database(100.0, 0);
+        for id in ["private-first", "private-second"] {
+            db.execute("INSERT INTO domain_events(event_id,event_type,project_id,delta_symbols,context_json,created_at,version) VALUES(?1,'ProgressAdded','p',100,'{}','now',999)", [id]).unwrap();
+        }
+        let check = |db: &mut Connection| {
+            serde_json::to_value(process_pending_events(db, 10).unwrap()).unwrap()
+        };
+        assert_eq!(check(&mut db), json!({"processed":0, "failed":2}));
+        db.execute(
+            "UPDATE domain_events SET version=?1 WHERE event_id='private-first'",
+            [EVENT_VERSION],
+        )
+        .unwrap();
+        assert_eq!(
+            check(&mut db),
+            json!({"processed":1, "failed":1, "recovered":1})
+        );
+        assert_eq!(
+            check(&mut db),
+            json!({"processed":0, "failed":1, "exhausted":1})
+        );
+        assert_eq!(check(&mut db), json!({"processed":0, "failed":0}));
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn notification_projection_formats_legacy_datetime_without_exposing_json() {

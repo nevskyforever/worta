@@ -1,7 +1,5 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { documentsApi } from '@/api/documents'
-import { safeError } from '@/diagnostics/events'
-import { reportFailure } from '@/diagnostics/reports'
 import { diagnostics } from '@/diagnostics/service'
 import { currentPlatform } from '@/platform/runtime'
 import { rememberDesktopPosition } from '@/cloud/desktopWorkPositions'
@@ -60,6 +58,17 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
   let savedRevision: number | undefined
   let initialLoadComplete = false
   let persistenceQueue: Promise<void> = Promise.resolve()
+  let wordConflict: string | undefined
+  let externalBytesPending = false
+  function wordStatus(state: string) {
+    if (state === 'external_proposal' || state === 'conflict') {
+      wordConflict ??= diagnostics.failure('documents', 'documents_sync', 'external_proposal', undefined,
+        { conflicts: 1 }, 'desktop_word')
+    } else if (state === 'synced' && wordConflict) {
+      diagnostics.record('documents', 'documents_sync', 'recovered', wordConflict)
+      wordConflict = undefined
+    }
+  }
 
   async function acceptSavedDocument(saved: ProjectDocument, selection?: number) {
     const previous = documentState.value
@@ -86,6 +95,7 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
   }
   async function persist<T>(operation: 'save' | 'progress_writer', write: (heads: unknown) => Promise<T>): Promise<T> {
     const previous = documentState.value
+    let retry: string | undefined
     try {
       try {
         return await write(previous?.expected_heads)
@@ -95,11 +105,15 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
         const fresh = await documentsApi.get(scope)
         if (!onlyTipsAdvanced(previous, fresh)) throw error
         // Retry once with a fresh CAS. A concurrent change can still reject it.
-        return await write(fresh.expected_heads)
+        retry = diagnostics.record('documents', operation, 'retrying', undefined, { step: 1 })
+        const saved = await write(fresh.expected_heads)
+        diagnostics.record('documents', operation, 'recovered', retry)
+        return saved
       }
     } catch (error) {
-      reportFailure('desktop_editor', 'documents', operation, error)
-      diagnostics.record('documents', operation, 'failed', undefined, safeError(error), 'error')
+      const code = errorCode(error)
+      diagnostics.failure('documents', operation, code === 'document_stale_heads' ? 'document_conflict' : error,
+        retry, {}, 'desktop_editor')
       throw error
     }
   }
@@ -111,7 +125,11 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
       // The poll reports binding metadata, not an instruction to replace the
       // editor's base with a concurrent edit from another device.
       if (JSON.stringify(previous.expected_heads) !== JSON.stringify(next.expected_heads)
-        && !onlyTipsAdvanced(previous, next)) throw new Error('document_stale_heads')
+        && !onlyTipsAdvanced(previous, next)) {
+        wordStatus('conflict')
+        throw new Error('document_stale_heads')
+      }
+      wordStatus(next.sync_state)
       documentState.value = next
       bindingWarning.value = false
     } catch (error) {
@@ -121,7 +139,8 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
   }
   async function writeLinkedWord(next = content.value) {
     const linked = documentState.value
-    if (!linked?.docx_path || ['external_proposal','external_import_pending','external_write_pending'].includes(linked.sync_state)) return
+    if (!linked?.docx_path || externalBytesPending || ['conflict', 'external_changed', 'word_changed', 'external_proposal',
+      'external_import_pending', 'external_write_pending'].includes(linked.sync_state)) return
     if (linked.expected_heads !== undefined) {
       if (currentPlatform() === 'tauri' && linked.sync_state === 'local_changed') {
         await pollLinkedWord()
@@ -156,7 +175,7 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
       savedRevision = revision
       if (announce) announceDataChange('projects')
       status.value = documentState.value?.sync_state === 'external_proposal'
-        ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
+        ? 'Word и worta содержат разные версии. Обе сохранены отдельно.' : 'Сохранено'
     })
   }
   function saveAndRecord(requestedContent = content.value): Promise<DocumentProgressResult> {
@@ -174,7 +193,7 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
       await writeLinkedWord(snapshot)
       savedRevision = revision
       status.value = documentState.value?.sync_state === 'external_proposal'
-        ? 'Word отличается от WORTA. Выберите действие.' : 'Сохранено'
+        ? 'Word и worta содержат разные версии. Обе сохранены отдельно.' : 'Сохранено'
       return result
     })
   }
@@ -198,18 +217,23 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
         const previous = documentState.value.sync_state
         await pollLinkedWord()
         const next = documentState.value.sync_state
-        if (next === 'external_proposal' && next !== previous) status.value = 'Word отличается от WORTA. Выберите действие.'
+        if (next === 'external_proposal' && next !== previous) status.value = 'Word и worta содержат разные версии. Обе сохранены отдельно.'
         if (next === 'synced' && next !== previous && !hasUnsavedChanges()) status.value = 'Сохранено'
       })
-      return // Native durable proposal is resolved only by an explicit button.
+      return // Native polling keeps both versions until a verified match.
     }
     const external = await documentsApi.external(scope)
+    wordStatus(external.state)
+    if (external.state === 'synced') externalBytesPending = false
     if (!external.content_base64 || !external.hash) return
     // Native writes persist their resulting file hash. Even if a delayed or
     // stale polling response still includes the bytes, never parse and apply
     // the exact version nfprogress has just written or already accepted.
     if (external.hash === documentState.value.last_synced_hash) return
     if (!['external_changed', 'word_changed', 'conflict'].includes(external.state)) return
+    // Saving the editor must never write through an unresolved byte-based binding.
+    externalBytesPending = true
+    if (hasUnsavedChanges() || hasText(content.value)) wordStatus('conflict')
     const bytes = Uint8Array.from(atob(external.content_base64), (letter) => letter.charCodeAt(0))
     if (currentPlatform() === 'tauri') {
       const parsed = await documentsApi.parseWord(bytes, 'document.docx')
@@ -218,33 +242,62 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
     return { state: external.state, html: await importDocx(bytes.buffer), hash: external.hash }
   }
   async function acknowledgeExternal(next: TiptapDocument, hash: string) {
-    setContent(next)
-    documentState.value = await (documentState.value?.expected_heads===undefined?documentsApi.acceptWord(scope,next,hash):documentsApi.acceptWord(scope,next,hash,documentState.value.expected_heads))
-    announceDataChange('projects')
-    status.value = 'Изменения Word импортированы'
+    const revision = localRevision
+    return enqueuePersistence(async () => {
+      if (revision !== localRevision) return false
+      const heads = documentState.value?.expected_heads
+      documentState.value = await (heads === undefined
+        ? documentsApi.acceptWord(scope, next, hash) : documentsApi.acceptWord(scope, next, hash, heads))
+      externalBytesPending = false
+      wordStatus(documentState.value.sync_state)
+      announceDataChange('projects')
+      if (revision !== localRevision) return false
+      window.clearTimeout(saveTimer)
+      saveTimer = undefined
+      setContent(next)
+      savedRevision = localRevision
+      status.value = 'Изменения Word импортированы'
+      return true
+    })
   }
   async function link(path: string) {
     documentState.value = await documentsApi.link(scope, path)
-    status.value = documentState.value.sync_state === 'synced' ? 'Файл Word связан' : 'Word отличается от WORTA. Выберите действие.'
+    externalBytesPending = false
+    wordStatus(documentState.value.sync_state)
+    status.value = documentState.value.sync_state === 'synced' ? 'Файл Word связан' : 'Word и worta содержат разные версии. Обе сохранены отдельно.'
   }
   async function createLinkedWord(path: string, snapshot: TiptapDocument) {
     await save(true, snapshot, false)
     const { invoke } = await import('@tauri-apps/api/core')
     documentState.value = await invoke<ProjectDocument>('create_and_bind_word', { command: { projectId: scope.projectId, stageId: scope.stageId ?? null, path } })
-    status.value = documentState.value.sync_state === 'synced' ? 'Файл Word связан' : 'Word отличается от WORTA. Выберите действие.'
+    status.value = documentState.value.sync_state === 'synced' ? 'Файл Word связан' : 'Word и worta содержат разные версии. Обе сохранены отдельно.'
   }
   async function resolveExternal(choice: 'compare' | 'cloud' | 'import' | 'unlink') {
     if (choice === 'cloud' && saveTimer !== undefined) await save(false, undefined, false)
+    const revision = localRevision
     if (choice === 'import') {
       window.clearTimeout(saveTimer)
       saveTimer = undefined
     }
     return enqueuePersistence(async () => {
-      documentState.value = await documentsApi.resolveExternal(scope, choice)
+      if (choice === 'import' && localRevision !== revision) return
+      try {
+        documentState.value = await documentsApi.resolveExternal(scope, choice)
+      } catch (error) {
+        if (choice === 'import' && localRevision === revision && hasUnsavedChanges()) scheduleSave(content.value)
+        throw error
+      }
+      if (choice !== 'compare') externalBytesPending = false
+      wordStatus(documentState.value.sync_state)
       bindingWarning.value = false
-      if (choice === 'import') { setContent(copyContent(documentState.value.content)); announceDataChange('projects') }
+      if (choice === 'import') {
+        announceDataChange('projects')
+        if (localRevision !== revision) return
+        setContent(copyContent(documentState.value.content))
+        savedRevision = localRevision
+      }
       status.value = choice === 'unlink' ? 'Файл Word не подключён на этом устройстве'
-        : documentState.value.sync_state === 'external_proposal' ? 'Word отличается от WORTA. Выберите действие.'
+        : documentState.value.sync_state === 'external_proposal' ? 'Word и worta содержат разные версии. Обе сохранены отдельно.'
         : documentState.value.sync_state === 'external_import_pending' ? 'Импорт Word ожидает подтверждения синхронизации'
         : 'Сохранено'
     })
@@ -261,6 +314,7 @@ export function useDocumentSync(scope: DocumentScope, cursor?: () => number | un
     // current source of truth and its autosave will persist it.
     if (revisionAtStart === localRevision) content.value = loaded.content
     documentState.value = loaded
+    if (loaded.docx_path) wordStatus(loaded.sync_state)
     initialLoadComplete = true
   })
   onBeforeUnmount(() => {

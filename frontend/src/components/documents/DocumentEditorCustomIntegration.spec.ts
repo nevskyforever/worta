@@ -256,7 +256,7 @@ describe('DocumentEditorView custom editor integration', () => {
     await wrapper.get('[data-action="existing-word"]').trigger('click')
     await flushPromises()
     expect(documentsApi.link).toHaveBeenCalledWith({ projectId: 'project-id' }, path)
-    expect(wrapper.get('.local-word-binding').text()).toContain('Word отличается от WORTA')
+    expect(wrapper.get('.local-word-binding').text()).toContain('Word и worta содержат разные версии.')
     wrapper.unmount()
   })
 
@@ -461,7 +461,7 @@ describe('DocumentEditorView custom editor integration', () => {
 
     const api = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
     expect(api.getJSON()).toMatchObject(initialContent)
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true)
+    expect(wrapper.find('.word-versions').exists()).toBe(true)
     expect(documentsApi.acceptWord).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -479,7 +479,7 @@ describe('DocumentEditorView custom editor integration', () => {
 
     const api = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
     expect(api.getJSON()).toMatchObject(initialContent)
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true)
+    expect(wrapper.find('.word-versions').exists()).toBe(true)
     expect(documentsApi.acceptWord).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -499,7 +499,7 @@ describe('DocumentEditorView custom editor integration', () => {
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
 
-    const acceptButton = wrapper.findAll('[role="alertdialog"] button').find((button) => button.text() === 'Принять Word')
+    const acceptButton = wrapper.findAll('.word-versions button').find((button) => button.text() === 'Принять Word')
     expect(acceptButton).toBeDefined()
     await acceptButton!.trigger('click')
     await flushPromises()
@@ -532,7 +532,7 @@ describe('DocumentEditorView custom editor integration', () => {
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
 
-    const keepButton = wrapper.findAll('[role="alertdialog"] button').find((button) => button.text() === 'Оставить worta')
+    const keepButton = wrapper.findAll('.word-versions button').find((button) => button.text() === 'Оставить worta')
     expect(keepButton).toBeDefined()
     await keepButton!.trigger('click')
     await flushPromises()
@@ -546,7 +546,7 @@ describe('DocumentEditorView custom editor integration', () => {
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
     expect(documentsApi.parseWord).toHaveBeenCalledOnce()
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(wrapper.find('.word-versions').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -569,7 +569,7 @@ describe('DocumentEditorView custom editor integration', () => {
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
 
-    const bothButton = wrapper.findAll('[role="alertdialog"] button').find((button) => button.text() === 'Сохранить обе')
+    const bothButton = wrapper.findAll('.word-versions button').find((button) => button.text() === 'Сохранить обе')
     expect(bothButton).toBeDefined()
     await bothButton!.trigger('click')
     await flushPromises()

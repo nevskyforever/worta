@@ -8,7 +8,7 @@ import { SQLiteNotesRepository } from '@/infrastructure/sqlite/notesRepository'
 import { TauriProgressRepository } from '@/infrastructure/tauri/progressRepository'
 import { initializePlatformRuntime } from '@/platform/runtime'
 import { projectFixture } from '@/test/fixtures'
-import { onLocalNoteWrite } from './localNoteWrites'
+import { announceAccountWrite, announceProgressWrite, onLocalNoteWrite } from './localNoteWrites'
 
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -100,9 +100,36 @@ describe('desktop write notifications', () => {
     bridge.invoke.mockResolvedValueOnce({ id: 'p' }).mockRejectedValueOnce(new Error('private-failure'))
     await expect(projectsApi.completeStage('p', 'stage')).resolves.toEqual({ id: 'p' })
     expect(account).toHaveBeenCalledTimes(2)
-    expect(diagnostics.record).toHaveBeenLastCalledWith('game', 'progress_writer', 'failed', undefined, expect.any(Object), 'warning')
+    expect(diagnostics.record).toHaveBeenLastCalledWith('game', 'progress_writer', 'failed', undefined, expect.any(Object), 'error')
     expect(JSON.stringify(vi.mocked(diagnostics.record).mock.calls)).not.toContain('private')
     expect(JSON.stringify(bridge.emit.mock.calls)).not.toContain('private')
+  })
+
+  it('sends only exhausted game failures and records verified recovery without replaying the action', async () => {
+    await initializePlatformRuntime()
+    const failure = vi.spyOn(diagnostics, 'failure')
+    bridge.invoke.mockResolvedValueOnce({ processed: 0, failed: 2 })
+      .mockResolvedValueOnce({ processed: 1, failed: 1, recovered: 1, exhausted: 1 })
+    await announceProgressWrite(true)
+    expect(failure).not.toHaveBeenCalled()
+    expect(diagnostics.record).toHaveBeenCalledWith('game', 'progress_writer', 'failed', undefined,
+      { count: 2, applied: 0, retry: true }, 'warning')
+    await announceProgressWrite(true)
+    expect(failure).toHaveBeenCalledExactlyOnceWith('game', 'progress_writer', 'sync_failed', undefined,
+      { count: 1, applied: 1 }, 'desktop_game')
+    expect(diagnostics.record).toHaveBeenCalledWith('game', 'progress_writer', 'recovered', undefined, { count: 1 })
+    expect(bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'process_game_events')).toHaveLength(2)
+    expect(account).toHaveBeenCalledTimes(2)
+  })
+
+  it('records a failed post-commit notification without replaying the write or disclosing the payload', async () => {
+    await initializePlatformRuntime()
+    bridge.emit.mockRejectedValueOnce(new Error('private-failure'))
+    announceAccountWrite()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(diagnostics.record).toHaveBeenLastCalledWith('sync', 'save', 'failed', undefined, expect.any(Object), 'error')
+    expect(JSON.stringify(vi.mocked(diagnostics.record).mock.calls)).not.toContain('private')
+    expect(bridge.emit).toHaveBeenCalledOnce()
   })
 
   it('returns the updated cloud stage streak after processing manual progress', async () => {
@@ -131,7 +158,8 @@ describe('desktop write notifications', () => {
       .mockRejectedValueOnce(new Error('private-failure'))
     await expect(projectsApi.recordProgress(saved.project.id, { new_total: saved.project.total })).resolves.toEqual(saved)
     expect(bridge.invoke).toHaveBeenLastCalledWith('read_sqlite_projects')
-    expect(diagnostics.record).toHaveBeenCalledWith('projects', 'load', 'failed', undefined, expect.any(Object), 'warning')
+    expect(diagnostics.record).toHaveBeenCalledWith('projects', 'load', 'failed', undefined, expect.any(Object), 'error')
+    expect(vi.mocked(diagnostics.record).mock.calls.filter(([area, op]) => area === 'projects' && op === 'load')).toHaveLength(1)
     expect(JSON.stringify(vi.mocked(diagnostics.record).mock.calls)).not.toContain('private')
     expect(account).toHaveBeenCalledOnce()
   })

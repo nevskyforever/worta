@@ -1,6 +1,5 @@
 import { afterProjectWrite, announceLocalNoteWrite, announceProgressWrite } from '@/services/localNoteWrites'
 import { diagnostics } from '@/diagnostics/service'
-import { observeFailure } from '@/diagnostics/reports'
 import { apiRequest } from './client'
 import { currentPlatform } from '@/platform/runtime'
 import type { DocumentProgressResult, DocumentRepository, DocumentScope, ProjectDocument, TiptapDocument } from '@/types/documents'
@@ -14,11 +13,11 @@ async function nativeInvoke<T>(command: string, args?: Record<string, unknown>):
   const { invoke } = await import('@tauri-apps/api/core')
   if (['parse_word_document', 'bind_document_file'].includes(command)) return diagnostics.run('documents', 'load', () => invoke<T>(command, args))
   if (command === 'get_document' || command === 'list_documents') {
-    return observeFailure('desktop_editor', 'documents', 'load', invoke<T>(command, args))
+    return diagnostics.observe('desktop_editor', 'documents', 'load', invoke<T>(command, args))
   }
   // The editor reports save/progress failures only after its CAS retry is exhausted.
   if (command !== 'save_document' && command !== 'record_document_progress') {
-    return observeFailure('desktop_word', 'documents', 'documents_sync', invoke<T>(command, args))
+    return diagnostics.observe('desktop_word', 'documents', 'documents_sync', invoke<T>(command, args))
   }
   return invoke<T>(command, args)
 }

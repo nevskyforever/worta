@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { invoke } from '@tauri-apps/api/core'
 import { ApiError } from '@/api/client'
+import { gameApi } from '@/api/game'
 import { integrationsApi } from '@/api/integrations'
 import * as runtime from '@/platform/runtime'
 import { SQLiteNotesRepository } from '@/infrastructure/sqlite/notesRepository'
@@ -13,7 +14,8 @@ import DiagnosticsCard from '@/components/settings/DiagnosticsCard.vue'
 import { version } from '../../src-tauri/tauri.conf.json'
 import syncCycle from '@/cloud/noteSyncV3Cycle.ts?raw'
 import { BrowserDiagnostics } from './browser'
-import { Diagnostics } from './service'
+import { applicationFailure, Diagnostics, setWebJournalProvider } from './service'
+import { operations, safeCodes, subsystems } from './events'
 import { consentCopy } from './consentCopy'
 import catalog from './reportCatalog.json'
 import {
@@ -49,6 +51,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  setWebJournalProvider(() => undefined)
   initializeErrorReports('ios')
   delete window.__TAURI_INTERNALS__
   delete window.__NFPROGRESS_RUNTIME__
@@ -62,6 +65,9 @@ describe('optional diagnostic reports', () => {
   it('covers every named sync and upload stage with compact ASCII codes', () => {
     const stages = Array.from(syncCycle.matchAll(/\b(?:stage|upload)\('([a-z0-9_]+)'/g), match => 'v3_' + match[1])
     expect(new Set(catalog.location.filter(name => name.startsWith('v3_')))).toEqual(new Set(stages))
+    expect(operations).toEqual(expect.arrayContaining(catalog.operation))
+    expect(subsystems).toEqual(expect.arrayContaining(catalog.subsystem))
+    expect(safeCodes).toEqual(expect.arrayContaining(catalog.error))
     for (const list of Object.values(catalog)) {
       expect(list.length).toBe(new Set(list).size)
       expect(list.every(value => /^[a-zA-Z0-9_.-]{1,96}$/.test(value))).toBe(true)
@@ -134,6 +140,28 @@ describe('optional diagnostic reports', () => {
     expect(JSON.stringify(send.mock.calls)).not.toContain(PRIVATE)
   })
 
+  it('observes ordinary game and file commands while excluding developer actions and test profiles', async () => {
+    desktop()
+    vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
+    setReportConsent(true, 'ru')
+    const calls = [
+      () => gameApi.state(), () => gameApi.markNotificationRead(PRIVATE),
+      () => integrationsApi.getSync(PRIVATE), () => integrationsApi.removeSync(PRIVATE),
+      () => gameApi.developerRestoreStreak({ type: 'global' }), () => gameApi.takeProfileTransferResult(),
+    ]
+    for (const [index, call] of calls.entries()) {
+      const error = index < 4 ? new TypeError(PRIVATE) : new RangeError(PRIVATE)
+      vi.mocked(invoke).mockRejectedValueOnce(error)
+      await expect(call()).rejects.toBe(error)
+    }
+    await vi.runAllTimersAsync()
+    const packets = send.mock.calls.map((_, i) => payload(i))
+    expect(packets).toHaveLength(4)
+    expect(packets.every(row => row.error === 'TypeError')).toBe(true)
+    expect(packets.map(row => row.operation).sort()).toEqual(['documents_sync', 'load', 'load', 'save'])
+    expect(JSON.stringify(send.mock.calls)).not.toContain(PRIVATE)
+  })
+
   it('covers manual document failures without exposing paths, filenames, content or native messages', async () => {
     desktop()
     vi.spyOn(runtime, 'currentPlatform').mockReturnValue('tauri')
@@ -160,7 +188,81 @@ describe('optional diagnostic reports', () => {
     for (const [, location, operation] of operations) {
       expect(packets).toContainEqual(expect.objectContaining({ location, operation, subsystem: 'documents', error: 'TypeError' }))
     }
-    expect(packets).toContainEqual(expect.objectContaining({ location: 'desktop_sync', error: 'unknown_error' }))
+    expect(packets).toContainEqual(expect.objectContaining({ location: 'desktop_sync', error: 'sync_failed' }))
+    expect(JSON.stringify(send.mock.calls)).not.toContain(PRIVATE)
+  })
+
+  it('sends one unresolved conflict, omits recovered conflicts and deduplicates wrapped exceptions', async () => {
+    web()
+    setReportConsent(true, 'ru')
+    const port = new BrowserDiagnostics()
+    const journal = new Diagnostics(port)
+    const conflict = new TypeError(PRIVATE)
+    const operation = journal.run('notes', 'save', async id => {
+      journal.record('sync', 'retry', 'retrying', id, { http_status: 409 })
+      journal.failure('sync', 'conflict_resolution', 'sync_unresolved_conflict', id, { conflicts: 1, title: PRIVATE }, 'web_workspace', conflict)
+      throw conflict
+    }, undefined, 'web_material')
+    await expect(operation).rejects.toBe(conflict)
+    fail(conflict)
+    const another = journal.record('sync', 'retry', 'retrying')
+    journal.record('sync', 'retry', 'recovered', another)
+    await vi.runAllTimersAsync()
+    expect(send).toHaveBeenCalledOnce()
+    expect(payload()).toEqual({ version, platform: 'web', subsystem: 'sync', operation: 'conflict_resolution',
+      location: 'web_workspace', error: 'sync_unresolved_conflict' })
+    const records = await port.text(false)
+    expect(records.match(/"code":"failed"/g)).toHaveLength(1)
+    expect(records).not.toContain(PRIVATE)
+    expect(JSON.stringify(send.mock.calls)).not.toContain(PRIVATE)
+  })
+
+  it('only reports an explicit terminal document conflict and exact safe technical codes', async () => {
+    desktop()
+    setReportConsent(true, 'ru')
+    const journal = new Diagnostics(new BrowserDiagnostics())
+    const conflict = new Error('document_conflict')
+    reportFailure('desktop_editor', 'documents', 'save', conflict)
+    expect(vi.getTimerCount()).toBe(0)
+    journal.failure('documents', 'save', conflict, undefined, {}, 'desktop_editor')
+    journal.failure('documents', 'documents_sync', 'external_source_missing', undefined, {}, 'desktop_word')
+    journal.failure('documents', 'documents_sync', 'external_proposal', undefined, {}, 'desktop_word')
+    await vi.runAllTimersAsync()
+    expect(send.mock.calls.map((_, i) => payload(i).error).sort()).toEqual(['document_conflict', 'external_proposal', 'external_source_missing'])
+  })
+
+  it('never sends failures of operations started before consent or across revocation', async () => {
+    web()
+    const journal = new Diagnostics(new BrowserDiagnostics())
+    const first = journal.observe('web_project_write', 'projects', 'update', Promise.reject(new TypeError(PRIVATE)))
+    setReportConsent(true, 'en')
+    const second = journal.run('notes', 'save', async () => { throw new Error(PRIVATE) }, undefined, 'web_material')
+    setReportConsent(false, 'en')
+    setReportConsent(true, 'en')
+    await Promise.allSettled([first, second])
+    await vi.runAllTimersAsync()
+    expect(send).not.toHaveBeenCalled()
+    expect((await journal.stats()).count).toBe(4)
+  })
+
+  it('uses only the current unlocked Web journal for global errors and deduplicates rethrows', async () => {
+    web()
+    setReportConsent(true, 'en')
+    const first = new Diagnostics(new BrowserDiagnostics())
+    const second = new Diagnostics(new BrowserDiagnostics())
+    let active: Diagnostics | undefined = first
+    setWebJournalProvider(() => active)
+    const thrown = new TypeError(PRIVATE)
+    applicationFailure('vue_handler', thrown)
+    applicationFailure('window_error', thrown)
+    active = undefined
+    applicationFailure('unhandled_rejection', new DOMException(PRIVATE, 'AbortError'))
+    active = second
+    applicationFailure('route_load', new ReferenceError(PRIVATE))
+    expect((await first.stats()).count).toBe(1)
+    expect((await second.stats()).count).toBe(1)
+    await vi.runAllTimersAsync()
+    expect(send.mock.calls.map((_, i) => payload(i).location).sort()).toEqual(['route_load', 'vue_handler'])
     expect(JSON.stringify(send.mock.calls)).not.toContain(PRIVATE)
   })
 

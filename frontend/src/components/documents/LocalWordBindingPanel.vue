@@ -5,7 +5,7 @@ import type {TiptapDocument} from '@/types/documents'
 const props=defineProps<{attached:boolean;state?:string;externalContent?:TiptapDocument;showConflictActions?:boolean}>()
 const emit=defineEmits<{reattach:[];cancel:[];decision:[choice:'compare'|'cloud'|'import'|'unlink']}>()
 const t=useLocaleStore().translate
-const label=computed(()=>t(!props.attached?'Файл Word не подключён на этом устройстве':props.state==='synced'?'Файл Word связан':props.state==='external_import_pending'?'Импорт Word ожидает подтверждения синхронизации':props.state==='missing_external'?'Локальный файл не найден. Переподключите его.':'Word отличается от WORTA. Выберите действие.'))
+const label=computed(()=>t(!props.attached?'Файл Word не подключён на этом устройстве':props.state==='synced'?'Файл Word связан':props.state==='external_import_pending'?'Импорт Word ожидает подтверждения синхронизации':props.state==='missing_external'?'Локальный файл не найден. Переподключите его.':'Word и worta содержат разные версии. Обе сохранены отдельно.'))
 const showReattach = computed(() => !props.attached || props.state === 'missing_external')
 const showResolutionActions = computed(() => props.attached && props.state !== 'synced' && props.state !== 'unlinked' && props.state !== 'missing_external')
 function text(node:unknown):string{
@@ -26,7 +26,7 @@ const preview=computed(()=>text(props.externalContent))
    <summary>{{t('Действия')}}</summary>
    <div class="local-word-binding__actions">
     <button class="nf-button" type="button" data-action="compare" @click="emit('decision','compare')">{{t('Повторить сравнение')}}</button>
-    <button class="nf-button" type="button" data-action="cloud" @click="emit('decision','cloud')">{{t('Использовать версию WORTA')}}</button>
+    <button class="nf-button" type="button" data-action="cloud" @click="emit('decision','cloud')">{{t('Использовать версию worta')}}</button>
     <button class="nf-button" type="button" data-action="import" @click="emit('decision','import')">{{t('Импортировать версию Word')}}</button>
     <button class="nf-button" type="button" data-action="unlink" @click="emit('decision','unlink')">{{t('Отключить локальный файл')}}</button>
    </div>

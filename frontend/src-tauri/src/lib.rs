@@ -3434,9 +3434,13 @@ fn choose_content_note_version(
             &sqlite_data_root()?.join("nfprogress.db"),
         )
         .map_err(|e| e.to_string())?;
-        note_sync::apply_verified_received_content_note_ipc(&mut privileged, command)
+        let result = note_sync::apply_verified_received_content_note_ipc(&mut privileged, command)
             .map_err(|e| e.to_string())?;
-        return Ok(());
+        return match result.as_str() {
+            "applied" | "already_applied" => Ok(()),
+            "conflict" => Err("stale_note_resolution".into()),
+            _ => Err("note_resolution_missing_proof".into()),
+        };
     }
     let command = content_note_writer::prepare_choice(
         &mut db,
@@ -3631,19 +3635,7 @@ fn record_stage_structural_blocker(
 fn retry_stage_structural(scope: project_metadata_sync::MetadataScope) -> Result<(), String> {
     let mut db = metadata_connection(&scope)?;
     stage_sync::retry(&mut db, &scope.account_id, 8).map_err(|e| e.to_string())?;
-    let projects = {
-        let mut q=db.prepare("SELECT project_id FROM cloud_sync_structural_migrations WHERE account_id=?1 AND project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') UNION SELECT project_id FROM cloud_sync_structural_order_intents WHERE account_id=?1 AND project_id NOT IN (SELECT project_id FROM cloud_sync_project_bootstraps WHERE account_id=?1 AND phase='paused') LIMIT 32").map_err(|e|e.to_string())?;
-        let rows = q
-            .query_map([&scope.account_id], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        rows
-    };
-    for p in projects {
-        stage_sync::advance(&mut db, &scope.account_id, &p).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    stage_sync::retry_orders(&mut db, &scope.account_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

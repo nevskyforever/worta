@@ -1,14 +1,52 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
+import { ApiError } from '@/api/client'
 import { useMotionStore } from '@/stores/motion'
 import { phoneLayout } from '@/composables/useLayoutQuery'
 import { createPinia, setActivePinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
-import { BrowserReplayError } from '@/platform/web/replayRecords'
+import { BrowserReplayError, UnconfirmedNoteEcho } from '@/platform/web/replayRecords'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import BrowserCloudProjectRead from './BrowserCloudProjectRead.vue'
 import games from '@/cloud/__fixtures__/gameCodecV1.json'
 import type { AccountGameEvent } from '@/cloud/gameCodec'
+
+it('reclaims a missing note receipt automatically once and stops on a repeated refusal', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const pending = { html: false, unchanged: true, edit: { projectId: 'p', eventId: 'event', stageId: null,
+    cursor: 9, checklist: [], title: 'Draft', content: 'unsent', tags: [] } }
+  const session = {
+    status: 'unlocked', onRevoked: () => () => {},
+    readCloudProject: vi.fn().mockResolvedValue(null),
+    readRecoveryProject: vi.fn().mockRejectedValue(new UnconfirmedNoteEcho('p', 'event', 9)),
+    readPendingNote: vi.fn().mockResolvedValue(pending),
+    materialCapabilities: vi.fn().mockResolvedValue({ note: true }),
+    resolvePendingNote: vi.fn().mockRejectedValueOnce(new Error('refused')).mockRejectedValue(new ApiError(0, 'network_error', 'offline')),
+    diagnostics: { record: vi.fn(), failure: vi.fn() },
+  }
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session: session as unknown as BrowserCloudAccountSession, workspace: true,
+      autoOpenRecovery: true, projectId: 'p', section: 'notes' }, global: { plugins: [pinia] },
+  })
+  await flushPromises()
+  expect(session.resolvePendingNote).toHaveBeenCalledExactlyOnceWith(pending, 'retry', expect.any(AbortSignal))
+  expect(session.readRecoveryProject).toHaveBeenCalledTimes(2)
+  expect(session.diagnostics.failure).toHaveBeenCalledOnce()
+  expect(wrapper.get('[data-testid=pending-note]').text()).toContain('unsent')
+  window.dispatchEvent(new Event('online'))
+  await flushPromises()
+  expect(session.resolvePendingNote).toHaveBeenCalledOnce()
+  await wrapper.get('[data-testid=pending-note] button').trigger('click')
+  await flushPromises()
+  expect(session.resolvePendingNote).toHaveBeenCalledTimes(2)
+  window.dispatchEvent(new Event('online'))
+  await flushPromises()
+  expect(session.resolvePendingNote).toHaveBeenCalledTimes(3)
+  expect(session.resolvePendingNote).toHaveBeenLastCalledWith(pending, 'retry', expect.any(AbortSignal))
+  wrapper.unmount()
+  window.dispatchEvent(new Event('online'))
+  expect(session.resolvePendingNote).toHaveBeenCalledTimes(3)
+})
 
 it('shows verified game progress read-only during a fork even with writer gates open', async () => {
   const pinia = createPinia(); setActivePinia(pinia)

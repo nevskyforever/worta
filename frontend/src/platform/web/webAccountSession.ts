@@ -1,4 +1,5 @@
 import { ApiError } from '@/api/client'
+import { setWebJournalProvider } from '@/diagnostics/service'
 import { useLocaleStore } from '@/stores/locale'
 import { BrowserCloudAccountSession } from './cloudAccountSession'
 
@@ -7,7 +8,11 @@ import { BrowserCloudAccountSession } from './cloudAccountSession'
 let session: BrowserCloudAccountSession | undefined
 
 export function webAccountSession(): BrowserCloudAccountSession {
-  return session ??= new BrowserCloudAccountSession()
+  if (!session) {
+    session = new BrowserCloudAccountSession()
+    setWebJournalProvider(() => session?.status === 'unlocked' ? session.diagnostics : undefined)
+  }
+  return session
 }
 
 // Resolve the initial route only after both login and trusted-key restoration.

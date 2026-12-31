@@ -1,5 +1,5 @@
 import { apiRequest } from './client'
-import { observeFailure, reportConsent, reportFailure } from '@/diagnostics/reports'
+import { diagnostics } from '@/diagnostics/service'
 import { currentPlatform } from '@/platform/runtime'
 import { announceProgressWrite } from '@/services/localNoteWrites'
 import type {
@@ -33,15 +33,10 @@ async function nativeInvoke<T>(command: string, args?: Record<string, unknown>):
 
 // These file commands reject with strings for invalid, unavailable or changed inputs.
 // Only known technical codes and unexpected JS exceptions are useful for diagnosis.
-function observeFileOperation<T>(location: 'desktop_sync' | 'desktop_word', operation: string, work: Promise<T>): Promise<T> {
-  if (!reportConsent.value) return work
-  return work.catch(error => {
-    if (error === 'sync_failed' || error === 'Database' || error === 'InvalidState' || error === 'storage_failed'
-      || (error instanceof Error && !(error instanceof DOMException))) {
-      reportFailure(location, 'documents', operation, error)
-    }
-    throw error
-  })
+function observeFileOperation<T>(location: 'desktop_sync' | 'desktop_word', operation: 'progress_writer' | 'documents_sync' | 'load' | 'project_import', work: Promise<T>): Promise<T> {
+  return diagnostics.observe(location, 'documents', operation, work, error =>
+    error === 'sync_failed' || error === 'Database' || error === 'InvalidState' || error === 'storage_failed'
+    || (error instanceof Error && !(error instanceof DOMException)))
 }
 
 async function afterProgressWrite<T extends SyncRunResult | WordImportResult>(result: T): Promise<T> {
@@ -58,27 +53,28 @@ async function afterProgressBatch(result: SyncBatchResult): Promise<SyncBatchRes
 export const integrationsApi = {
   getSync(projectId: string, stageId?: string | null): Promise<SyncSummary> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncSummary>('get_document_sync', { command: { projectId, stageId: stageId ?? null } })
+      return observeFileOperation('desktop_sync', 'load',
+        nativeInvoke<SyncSummary>('get_document_sync', { command: { projectId, stageId: stageId ?? null } }))
     }
     return apiRequest<SyncSummary>(`${projectSyncPath(projectId)}${stageQuery(stageId)}`)
   },
 
   getProjectSyncs(projectId: string): Promise<ProjectSyncs> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<ProjectSyncs>('get_project_document_syncs', { projectId })
+      return observeFileOperation('desktop_sync', 'load', nativeInvoke<ProjectSyncs>('get_project_document_syncs', { projectId }))
     }
     return apiRequest<ProjectSyncs>(`${projectSyncPath(projectId)}/all`)
   },
 
   configureSync(projectId: string, payload: SyncConfigure): Promise<SyncSummary> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncSummary>('configure_document_sync', { command: {
+      return observeFileOperation('desktop_sync', 'documents_sync', nativeInvoke<SyncSummary>('configure_document_sync', { command: {
         projectId,
         stageId: payload.stage_id ?? null,
         type: payload.type,
         path: payload.path,
         itemId: payload.item_id ?? null,
-      } })
+      } }))
     }
     return apiRequest<SyncSummary>(projectSyncPath(projectId), {
       method: 'PUT',
@@ -88,7 +84,8 @@ export const integrationsApi = {
 
   removeSync(projectId: string, stageId?: string | null): Promise<SyncSummary> {
     if (currentPlatform() === 'tauri') {
-      return nativeInvoke<SyncSummary>('remove_document_sync', { command: { projectId, stageId: stageId ?? null } })
+      return observeFileOperation('desktop_sync', 'documents_sync',
+        nativeInvoke<SyncSummary>('remove_document_sync', { command: { projectId, stageId: stageId ?? null } }))
     }
     return apiRequest<SyncSummary>(`${projectSyncPath(projectId)}${stageQuery(stageId)}`, {
       method: 'DELETE',
@@ -114,7 +111,7 @@ export const integrationsApi = {
   runProjectSyncs(projectId: string): Promise<SyncBatchResult> {
     if (currentPlatform() === 'tauri') {
       // The batch rejects on database/worker failure only. Individual file errors are resolved items.
-      return observeFailure('desktop_word', 'documents', 'documents_sync',
+      return diagnostics.observe('desktop_word', 'documents', 'documents_sync',
         nativeInvoke<SyncBatchResult>('run_project_document_syncs', { projectId }).then(afterProgressBatch))
     }
     return apiRequest<SyncBatchResult>(`${projectSyncPath(projectId)}/run-all`, {

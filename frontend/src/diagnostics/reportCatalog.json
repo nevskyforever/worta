@@ -7,7 +7,9 @@
     "runtime_start", "load", "save", "create", "update", "remove", "reorder", "documents_sync",
     "sync_phase", "sync_cycle", "metadata_migration", "stage_migration", "note_migration", "progress_migration",
     "map_migration", "document_migration", "catalog_migration", "conflict_resolution", "project_connect",
-    "project_import", "progress_writer", "map_writer", "document_writer", "progress_resolution", "map_resolution"
+    "project_import", "progress_writer", "map_writer", "document_writer", "progress_resolution", "map_resolution",
+    "retry", "document_resolution", "progress_apply",
+    "document_apply", "map_apply"
   ],
   "location": [
     "vue_handler", "window_error", "unhandled_rejection", "route_load", "desktop_start", "desktop_updater",
@@ -23,7 +25,8 @@
     "v3_upload_resolutions", "v3_upload_metadata", "v3_upload_structure", "v3_upload_catalog",
     "v3_upload_content_notes", "v3_upload_progress", "v3_upload_game", "v3_upload_documents", "v3_upload_maps",
     "v3_pull_v3", "v3_apply_notes", "v3_apply_metadata", "v3_apply_structure", "v3_apply_content_notes",
-    "v3_apply_account", "v3_apply_maps", "v3_apply_documents", "v3_apply_progress", "v3_apply_game", "v3_ack_v3"
+    "v3_apply_account", "v3_apply_maps", "v3_apply_documents", "v3_apply_progress", "v3_apply_game", "v3_ack_v3",
+    "web_workspace"
   ],
   "error": [
     "unknown_error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "Database", "InvalidState",
@@ -37,6 +40,11 @@
     "compression_length_mismatch", "document_scope_mismatch", "progress_scope_mismatch", "map_scope_mismatch",
     "content_note_scope_mismatch", "structural_scope_mismatch", "metadata_scope_mismatch",
     "game_parent_unknown", "metadata_missing", "game_dependency_progress_missing",
-    "game_dependency_project_action_missing", "game_stage_authority_unresolved"
+    "game_dependency_project_action_missing", "game_stage_authority_unresolved",
+    "sync_unresolved_conflict", "sync_unresolved_error", "external_proposal",
+    "external_source_missing", "document_conflict", "game_noncommutative_conflict",
+    "game_unsupported_local_mutation", "metadata_conflict", "structural_conflict",
+    "catalog_conflict", "map_conflict_requires_resolution", "progress_histories_diverged",
+    "unresolved_note_conflict", "content_note_local_candidate", "sync_failed"
   ]
 }

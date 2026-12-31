@@ -127,7 +127,7 @@ export function combineMaps(project: JsonObject, stages: Stage[], maps: BrowserP
     const changed = [...split(value)].filter(([id, part]) => canonical(part) !== canonical(prior.get(id)))
     return changed.map(([stageId, data]) => {
       if (stages.some(stage => stage.id === stageId && stage.status === 'завершен')) invalid()
-      return { stageId, data }
+      return { stageId, data, baseline: prior.get(stageId) }
     })
   }
   return { data, emptyCompleted, changes }

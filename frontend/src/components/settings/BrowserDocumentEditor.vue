@@ -2,7 +2,7 @@
 import { readEditorViewState, writeEditorViewState } from '@/components/documents/editorViewState'
 import { documentViewsKey } from './documentViewState'
 import { workPositionsKey } from '@/cloud/workPositions'
-import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import DocumentEditorFrame from '@/components/documents/DocumentEditorFrame.vue'
 import { useLocaleStore } from '@/stores/locale'
 import { documentGoal } from '@/components/documents/documentGoal'
@@ -26,6 +26,7 @@ const props = defineProps<{
   recordable: boolean
   busy: boolean
   failed: boolean
+  retryable?: boolean
 }>()
 const emit = defineEmits<{ dirty: [value: boolean]; back: []; record: [total: number] }>()
 const locale = useLocaleStore()
@@ -70,7 +71,20 @@ function update(value: TiptapDocument) {
   window.clearTimeout(timer)
   timer = window.setTimeout(() => void flush(), 700)
 }
+let waitingForIdle = false
+let retryCount = 0
 let saving: Promise<boolean> | undefined
+// A save that missed its debounce while another writer was busy still needs
+// to run. Subsequent attempts reuse the exact same event and revision.
+watch(() => props.busy, busy => {
+  if (!busy && waitingForIdle && !saving && !disposed) void flush()
+})
+function resumeSave() {
+  if (!disposed && props.retryable && changed.value && pending && !saving) {
+    retryCount = 0
+    void flush()
+  }
+}
 function flush(): Promise<boolean> {
   // A route change can arrive while a debounced save is awaiting confirmation.
   return saving ??= persistRevision().finally(() => { saving = undefined })
@@ -82,7 +96,9 @@ function releaseAttempt(eventId: string) {
 }
 defineExpose({ flush, releaseAttempt })
 async function persistRevision(): Promise<boolean> {
-  if (disposed || props.busy) return false
+  if (disposed) return false
+  waitingForIdle = props.busy && changed.value
+  if (props.busy) return false
   if (!changed.value) return true
   // Retry the exact event first. Edits made while waiting need the next
   // authenticated cursor and event ID before a navigation can complete.
@@ -96,12 +112,19 @@ async function persistRevision(): Promise<boolean> {
     if (disposed) return false
     if (!ok) {
       if (!pending && submitted !== revision) continue
+      if (pending && props.retryable && retryCount < 2 && navigator.onLine !== false) {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(() => {
+          if (props.retryable && pending?.edit === edit) void flush()
+        }, ++retryCount * 2000)
+      }
       return false
     }
     if (selection && positions?.save && edit.eventId === props.versionId) {
       void positions.save(edit.eventId, { kind: 'document', selection }).catch(() => undefined)
     }
     pending = undefined
+    retryCount = 0
     if (revision === submitted) break
   }
   changed.value = false
@@ -132,10 +155,12 @@ function rememberView() {
   if (storageKey) writeEditorViewState(storageKey, view)
 }
 onMounted(() => {
+  window.addEventListener('online', resumeSave)
   window.addEventListener('keydown', handleEscape, true)
   window.addEventListener('pagehide', rememberView)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('online', resumeSave)
   window.removeEventListener('keydown', handleEscape, true)
   window.removeEventListener('pagehide', rememberView)
   rememberView()

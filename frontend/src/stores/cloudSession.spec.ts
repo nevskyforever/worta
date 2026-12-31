@@ -183,7 +183,13 @@ describe('desktop cloud session owner', () => {
         { target_type: 'phase_game', project_index: 0, error_code: 'game_noncommutative_conflict' },
         { target_type: 'phase_progress', project_index: 1, error_code: 'stage_dependency_missing' },
       ]))
-      expect(JSON.stringify(phases)).not.toContain('PRIVATE_ID')
+      const failures = record.mock.calls.filter(call => call[1] === 'sync_phase' && call[2] === 'failed').map(call => call[4])
+      expect(failures).toEqual(expect.arrayContaining([
+        expect.objectContaining({ error_code: 'game_noncommutative_conflict' }),
+        expect.objectContaining({ error_code: 'game_unsupported_local_mutation' }),
+      ]))
+      expect(failures).not.toContainEqual(expect.objectContaining({ error_code: 'stage_dependency_missing' }))
+      expect(JSON.stringify(record.mock.calls)).not.toContain('PRIVATE_ID')
       expect(store.incompleteSync).toBe(true)
     } finally {
       record.mockRestore()
@@ -471,6 +477,40 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('distinguishes a failed validation from an ordinary dependency and confirms recovery on the next clean exchange', async () => {
+    const { instance, store } = await noteSetup()
+    const record = vi.spyOn(diagnostics, 'record')
+    try {
+      vi.mocked(instance.retry).mockResolvedValueOnce({ ...noteCycle,
+        blocked: ['stage_dependency_missing:SECRET', 'invalid_map_payload:PRIVATE'] }).mockResolvedValue(noteCycle)
+      await store.retry()
+      const failed = record.mock.calls.find(call => call[1] === 'sync_cycle' && call[2] === 'failed')
+      expect(failed?.[4]).toMatchObject({ error_code: 'invalid_map_payload' })
+      expect(JSON.stringify(record.mock.calls)).not.toMatch(/SECRET|PRIVATE/)
+      await store.retry()
+      expect(record).toHaveBeenCalledWith('sync', 'sync_cycle', 'recovered', expect.any(String))
+    } finally { record.mockRestore(); await store.dispose() }
+  })
+
+  it('recovers a waiting note independently of a game conflict, without dropping either blocker', async () => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValueOnce('pending').mockResolvedValue(0)
+    const record = vi.spyOn(diagnostics, 'record')
+    vi.mocked(instance.retry).mockResolvedValueOnce({ ...noteCycle, blocked: ['game_noncommutative_conflict:PRIVATE', 'content_note_local_candidate'],
+      cycle: { ...noteCycle.cycle, noteConflictPending: true } }).mockResolvedValue(noteCycle)
+    await store.retry()
+    expect(instance.resolveNoteConflicts).toHaveBeenCalledWith([PROJECT])
+    expect(store.blockedEvents.length).toBe(3)
+    expect(store.status).toBe('blocked')
+    expect(record.mock.calls.some(([, op, code]) => op === 'sync_cycle' && code === 'succeeded')).toBe(false)
+    expect(record.mock.calls.some(([, op, code]) => op === 'conflict_resolution' && code === 'failed')).toBe(true)
+    await store.retry()
+    expect(record.mock.calls.some(([, op, code]) => op === 'conflict_resolution' && code === 'recovered')).toBe(true)
+    expect(store.status).toBe('completed')
+    record.mockRestore()
+    await store.dispose()
+  })
+
   it('lets the main screen join an automatic exchange and waits for edits made during the final check', async () => {
     const { instance, store } = await noteSetup()
     const notifications = { unread: [], read: [], unread_count: 0 }
@@ -572,6 +612,25 @@ describe('desktop cloud session owner', () => {
     expect(instance.syncPreferences).toHaveBeenCalledTimes(3)
     expect(instance.retry).not.toHaveBeenCalled()
     await store.dispose()
+  })
+
+  it('limits automatic preference retries and resumes with a verified sync on reconnection', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    const record = vi.spyOn(diagnostics, 'record')
+    try {
+      instance.syncPreferences = vi.fn().mockRejectedValue(new ApiError(0, 'network_error', 'offline'))
+      await store.syncPreferences()
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+      expect(instance.syncPreferences).toHaveBeenCalledTimes(4)
+      expect(store.preferenceState).toBe('error')
+      vi.mocked(instance.syncPreferences).mockResolvedValue(true)
+      window.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(instance.syncPreferences).toHaveBeenCalledTimes(5)
+      expect(store.preferenceState).toBe('idle')
+      expect(record.mock.calls.some(([area, , code]) => area === 'settings' && code === 'recovered')).toBe(true)
+    } finally { record.mockRestore(); await store.dispose() }
   })
 
   it('serializes a second settings save and waits until it is confirmed', async () => {
@@ -779,6 +838,23 @@ describe('desktop cloud session owner', () => {
     expect(store.failedPhase).toBe('')
     expect(store.incompleteSync).toBe(false)
     expect(useNotificationsStore().gameHistory.unread.map(i => i.id)).toEqual(['local:native', 'cloud:remote'])
+    local.mockRestore()
+    await store.dispose()
+  })
+
+  it('replays a transient notification failure without another project exchange or read receipt', async () => {
+    const { instance, store } = await noteSetup()
+    const empty = { unread: [], read: [], unread_count: 0 }
+    const local = vi.spyOn(gameApi, 'notifications').mockResolvedValue(empty)
+    instance.notificationHistory = vi.fn().mockRejectedValueOnce(new ApiError(503, 'api_error', '')).mockResolvedValue(empty)
+    vi.useFakeTimers()
+    await store.syncAll()
+    expect(store.notificationSyncError).toBe(true)
+    await vi.advanceTimersByTimeAsync(150_000)
+    expect(instance.notificationHistory).toHaveBeenCalledTimes(2)
+    expect(instance.notificationHistory).toHaveBeenLastCalledWith(expect.any(AbortSignal), [])
+    expect(store.notificationSyncError).toBe(false)
+    expect(instance.retry).toHaveBeenCalledOnce()
     local.mockRestore()
     await store.dispose()
   })
@@ -1053,6 +1129,21 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it('bounds unproductive transport retries and resumes when the network returns', async () => {
+    const { instance, store } = await noteSetup()
+    vi.useFakeTimers()
+    vi.mocked(instance.retry).mockRejectedValue(new ApiError(0, 'network_error', 'offline'))
+    await store.retry().catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(6 * 300_000)
+    expect(instance.retry).toHaveBeenCalledTimes(4)
+    vi.mocked(instance.retry).mockResolvedValue(noteCycle)
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.status).toBe('completed')
+    expect(instance.retry).toHaveBeenCalledTimes(5)
+    await store.dispose()
+  })
+
   it('continues a productive document queue after a network recovery without another save', async () => {
     const { instance, store } = await noteSetup()
     vi.useFakeTimers()
@@ -1216,16 +1307,16 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
-  it('makes at most one attempt per five minutes during a long outage', async () => {
+  it('stops after three delayed attempts during a long outage and disconnects on logout', async () => {
     const { instance, store } = await noteSetup()
     vi.useFakeTimers()
     vi.mocked(instance.retry).mockRejectedValue(new ApiError(0, 'network_error', 'offline'))
     await expect(store.retry()).rejects.toBeDefined()
     await vi.advanceTimersByTimeAsync(3_600_000)
-    expect(instance.retry).toHaveBeenCalledTimes(13)
+    expect(instance.retry).toHaveBeenCalledTimes(4)
     await store.logout()
     await vi.advanceTimersByTimeAsync(600_000)
-    expect(instance.retry).toHaveBeenCalledTimes(13)
+    expect(instance.retry).toHaveBeenCalledTimes(4)
     await store.dispose()
   })
 
@@ -2162,7 +2253,7 @@ describe('desktop cloud session owner', () => {
     const store=useCloudSessionStore();store.initialize();await store.login('private-user','SECRET_PASSWORD');await store.unlock('SECRET_AMK')
     const record=vi.spyOn(diagnostics,'record');await store.retry()
     const calls=record.mock.calls;const cycleCalls=calls.filter(c=>c[1]==='sync_cycle')
-    expect(cycleCalls.map(c=>c[2])).toEqual(['requested','started','sync_result','pull_result','upload_result','apply_result','apply_result','ack_result','blocker','succeeded'])
+    expect(cycleCalls.map(c=>c[2])).toEqual(['requested','started','sync_result','pull_result','upload_result','apply_result','apply_result','ack_result','blocker'])
     const id=cycleCalls[1]![3];expect(cycleCalls.slice(1).every(c=>c[3]===id)).toBe(true)
     expect(cycleCalls.find(c=>c[2]==='ack_result')?.[4]).toEqual({status:'no_progress'})
     expect(cycleCalls.find(c=>c[2]==='blocker')?.[4]).toEqual({status:'blocked',error_code:'stage_dependency_missing'})

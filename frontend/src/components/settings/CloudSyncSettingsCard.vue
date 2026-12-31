@@ -205,9 +205,9 @@ async function confirmImport(projectId: string): Promise<void> {
     await cloud.importProject(projectId, importProjectName.value)
     importProjectName.value = ''
   } catch (error) {
-    if (error instanceof MetadataImportContinuationError) localError.value = t('Проверенные страницы сохранены. Повторите импорт, чтобы продолжить чтение истории.')
-    else if (error instanceof Error && error.message === 'metadata_import_resource_limit') localError.value = t('Не удалось обработать всю историю проекта. Проверенная часть сохранена. Экспортируйте журнал для проверки.')
-    else localError.value = t('Не удалось завершить согласование. Проверьте состояние и безопасно повторите действие.')
+    if (error instanceof MetadataImportContinuationError) localError.value = t('Проверенные страницы сохранены. Чтение истории пока не завершено.')
+    else if (error instanceof Error && error.message === 'metadata_import_resource_limit') localError.value = t('Не удалось обработать всю историю проекта. Проверенная часть сохранена.')
+    else localError.value = t('Часть изменений ещё не синхронизирована.')
   }
 }
 
@@ -216,7 +216,7 @@ async function resumeProject(projectId: string): Promise<void> {
   try {
     await cloud.resumeProject(projectId)
   } catch (error) {
-    if (error instanceof MetadataImportContinuationError) localError.value = t('Проверенные страницы сохранены. Повторите импорт, чтобы продолжить чтение истории.')
+    if (error instanceof MetadataImportContinuationError) localError.value = t('Проверенные страницы сохранены. Чтение истории пока не завершено.')
   }
 }
 
@@ -251,7 +251,7 @@ onBeforeUnmount(() => {
         {{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}
       </strong>
       <strong v-else-if="cloud.status === 'completed' && cloud.notificationSyncError" class="cloud-sync-card__warning">
-        {{ t('Обмен изменениями завершён. Не удалось обновить уведомления. Откройте их, чтобы повторить.') }}
+        {{ t('Обмен изменениями завершён. Не удалось обновить уведомления.') }}
       </strong>
       <strong v-else-if="cloud.status === 'completed'">{{ t('Обмен изменениями завершён') }}</strong>
       <FriendlyStatus simple v-else domain="session" :code="cloud.status" subsystem="sync" />

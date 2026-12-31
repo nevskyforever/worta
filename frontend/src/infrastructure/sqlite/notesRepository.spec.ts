@@ -1,16 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn().mockResolvedValue(undefined), listen: vi.fn() }))
 
 import { sqliteQuickNotes, SQLiteNotesRepository } from './notesRepository'
+import { diagnostics } from '@/diagnostics/service'
 
 describe('SQLiteNotesRepository', () => {
   const repository = new SQLiteNotesRepository()
   const scope = { projectId: 'project-id', stageId: null }
 
   beforeEach(() => invoke.mockReset())
+  afterEach(() => vi.restoreAllMocks())
 
   it('uses typed note commands for desktop CRUD and ordering', async () => {
     invoke
@@ -81,4 +83,35 @@ describe('SQLiteNotesRepository', () => {
     expect(invoke).toHaveBeenNthCalledWith(2, 'save_map', { command: { ...scope, data: map } })
     expect(invoke).toHaveBeenNthCalledWith(3, 'import_xmind', { command: { ...scope, bytes: [1, 2, 3] } })
   })
+
+  it.each(['echo', 'changed', 'annotation', 'owner', 'read-only', 'changed-again'])(
+    'retries map writes once only when all owners still match the iframe (%s)', async scenario => {
+      const journal = vi.spyOn(diagnostics, 'record').mockReturnValue('cas')
+      const failure = vi.spyOn(diagnostics, 'failure').mockReturnValue('cas')
+      const map = { nodeData: { id: 'root', topic: 'Root', children: [] } }
+      const head = { heads: ['a'], stage_heads: [], metadata_heads: ['m'], data: map, annotations: {},
+        status: 'active', stage_id: null, combine_stage_mindmaps: true }
+      const expected = { project: head, stage: { ...head, stage_id: 's' } }
+      const fresh = { project: { ...head, heads: ['b'] }, stage: { ...expected.stage, stage_heads: ['new'],
+        ...(scenario === 'changed' ? { data: null } : {}), ...(scenario === 'annotation' ? { annotations: { n: 'peer' } } : {}) } }
+      const response = { project_id: scenario === 'owner' ? 'other' : scope.projectId,
+        stage_id: null, read_only: scenario === 'read-only', data: map, expected_heads: fresh }
+      invoke.mockRejectedValueOnce('map_combined_stale_heads').mockResolvedValueOnce(response)
+      if (scenario === 'changed-again') invoke.mockRejectedValueOnce('map_combined_stale_heads')
+      else invoke.mockResolvedValueOnce(response)
+      const write = repository.saveMindMap(scope, map, expected)
+      if (scenario === 'echo') await expect(write).resolves.toEqual(response)
+      else await expect(write).rejects.toEqual('map_combined_stale_heads')
+      expect(invoke).toHaveBeenNthCalledWith(2, 'load_map', scope)
+      expect(journal.mock.calls.filter(call => call[2] === 'recovered')).toHaveLength(scenario === 'echo' ? 1 : 0)
+      if (scenario === 'echo') expect(failure).not.toHaveBeenCalled()
+      else expect(failure).toHaveBeenCalledWith('maps', 'save', 'map_conflict_requires_resolution',
+        'cas', { conflicts: 1 }, 'desktop_maps', 'map_combined_stale_heads')
+      if (scenario === 'echo' || scenario === 'changed-again') {
+        expect(journal).toHaveBeenCalledWith('maps', 'save', 'retrying', 'cas', { step: 1 })
+        expect(invoke).toHaveBeenCalledTimes(3)
+        expect(invoke).toHaveBeenLastCalledWith('save_map', { command: { ...scope, data: map, expectedHeads: fresh } })
+      } else expect(invoke).toHaveBeenCalledTimes(2)
+    },
+  )
 })

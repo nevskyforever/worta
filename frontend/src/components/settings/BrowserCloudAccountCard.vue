@@ -47,7 +47,6 @@ import { BrowserCloudReadError, FolderRevisionConflict, type BrowserCloudProject
 import { BrowserPersistenceError } from '@/platform/web/persistence'
 import { useLocaleStore } from '@/stores/locale'
 import { useNotificationsStore } from '@/stores/notifications'
-import { diagnostics } from '@/diagnostics/service'
 import type { ProjectCreate, ProjectStatus, ProjectSort, SupportedLanguage } from '@/types/api'
 import StatePanel from '@/components/ui/StatePanel.vue'
 
@@ -994,7 +993,7 @@ function finishCatalogSync(verified: boolean) {
     notice.kind = verified ? 'success' : 'warning'
     notice.message = t(verified ? 'Обмен изменениями завершён' : 'Часть изменений ещё не синхронизирована.')
     notice.syncPhase = 'finished'
-    diagnostics.record('sync', 'sync_phase', verified ? 'succeeded' : 'failed', undefined,
+    session.diagnostics?.record('sync', 'sync_phase', verified ? 'succeeded' : 'failed', undefined,
       { count: cloudProjects.value?.cloud_project_count ?? 0 }, verified ? 'info' : 'warning')
   }
   manualRefresh.value = null

@@ -34,6 +34,14 @@ fn work_query(db: &Connection, incoming: bool) -> rusqlite::Result<rusqlite::Sta
             WHERE g.account_id=?1 AND g.lifecycle='open' AND NOT EXISTS (
                 SELECT 1 FROM cloud_sync_project_bootstraps b WHERE b.account_id=?1
                   AND b.project_id=g.project_id AND b.phase='paused'))
+         UNION SELECT 'note_conflict' WHERE EXISTS (
+            SELECT 1 FROM cloud_content_note_local_candidates c
+            JOIN cloud_content_note_receipts r USING(account_id,event_id)
+            JOIN cloud_sync_inbox i USING(account_id,event_id)
+            WHERE c.account_id=?1 AND r.outcome='waiting' AND i.entity_type='note'
+              AND i.state='conflict' AND i.error_code='content_note_local_candidate'
+              AND NOT EXISTS (SELECT 1 FROM cloud_sync_project_bootstraps b
+                WHERE b.account_id=c.account_id AND b.project_id=c.project_id AND b.phase='paused'))
          UNION SELECT 'deferred_upload' WHERE EXISTS (
             SELECT 1 FROM cloud_sync_outbox o LEFT JOIN cloud_sync_note_intents n USING(event_id)
             WHERE o.account_id=?1 AND o.entity_type='note'

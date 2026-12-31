@@ -42,6 +42,7 @@ import BrowserProgressRead from './BrowserProgressRead.vue'
 import MindMapEditor from '@/components/notes/MindMapEditor.vue'
 import NotesPage from '@/pages/NotesPage.vue'
 import { ApiError } from '@/api/client'
+import { isSyncNetworkFailure } from '@/cloud/syncNetworkFailure'
 import { storageCopy } from '@/content/cloudStorage'
 import type { PendingNote } from '@/platform/web/pendingNote'
 import PendingNoteNotice from './PendingNoteNotice.vue'
@@ -62,7 +63,7 @@ import type { BrowserProgressView } from '@/platform/web/progressView'
 import { cloudDocumentForReading, cloudNoteCard, readCloudWorkspaceProject } from '@/platform/web/cloudWorkspaceReader'
 import { BrowserCloudReadError, type BrowserCloudProjectRead } from '@/platform/web/cloudRead'
 import { BrowserPersistenceError } from '@/platform/web/persistence'
-import { DraftNotSent } from '@/platform/web/webDraftRebase'
+import { DraftNotSent, rebaseRenderedMap } from '@/platform/web/webDraftRebase'
 import { BrowserReplayError, UnconfirmedNoteEcho, replaySame } from '@/platform/web/replayRecords'
 import { useLocaleStore } from '@/stores/locale'
 import type { SupportedLanguage } from '@/types/api'
@@ -418,7 +419,7 @@ async function performGameAction(action: {skill: string} | 'creative_surge' | im
   publishing.value = true
   try {
     const prior = gameSource.value.game.head.event_id
-    const updated = await props.session.performGameAction(gameSource.value.projectId, gameSource.value.cursor, action, signal)
+    const updated = await props.session.performGameAction(gameSource.value.projectId, gameSource.value.cursor, action, signal, gameSource.value)
     if (signal.aborted || props.session.status !== 'unlocked') return
     displayGame(updated)
     if (updated.game?.head.event_id !== prior) {
@@ -440,6 +441,11 @@ const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
 const publishing = ref(false)
 const failed = ref(false)
 const quotaRejected = ref(false)
+const retryDocument = ref(false)
+let retryNoteOnReconnect = false
+function connectionFailed(cause: unknown) {
+  return isSyncNetworkFailure(cause) || cause instanceof BrowserCloudReadError && cause.code === 'connection_failed'
+}
 const pendingNote = shallowRef<PendingNote | null>(null)
 const retryReady = computed(() => {
   const edit = pendingNote.value?.edit
@@ -451,8 +457,11 @@ async function resolvePendingNote(action: 'retry' | 'abandon') {
   const note = pendingNote.value, signal = controller?.signal
   if (!note || !signal || signal.aborted || note.edit.projectId !== props.projectId || publishing.value
     || dirty.value || progressSaving.value || action === 'retry' && (!retryReady.value || !note.unchanged)) return
+  const journal = props.session.diagnostics
+  const correlation = action === 'retry' ? journal?.record('sync', 'conflict_resolution', 'retrying') : undefined
   publishing.value = true
   try {
+    retryNoteOnReconnect = false
     const updated = await props.session.resolvePendingNote(note, action, signal)
     if (signal.aborted || props.session.status !== 'unlocked') return
     const reopen = !recovery.value
@@ -460,12 +469,21 @@ async function resolvePendingNote(action: 'retry' | 'abandon') {
     pendingNote.value = null
     lastNote = undefined
     failed.value = false
-    if (action === 'retry') notifications.success(t('Изменения сохранены'))
+    if (action === 'retry') {
+      journal?.record('sync', 'conflict_resolution', 'recovered', correlation)
+      notifications.success(t('Изменения сохранены'))
+    }
     if (reopen) await openRecovery()
   } catch (cause) {
     if (signal.aborted) return
+    journal?.failure('sync', 'conflict_resolution', cause, correlation, {}, 'web_workspace')
     if (!(cause instanceof ApiError && cause.code === 'cloud_storage_quota_exceeded'))
       notifications.error(t('Не удалось сохранить изменения.'))
+    // Retain the verified packet in memory until a connection is available.
+    if (action === 'retry' && connectionFailed(cause)) {
+      retryNoteOnReconnect = true
+      return
+    }
     // A racing write or a lost response may have changed the confirmed projection.
     if (!dirty.value) await openRecovery()
   } finally { publishing.value = false }
@@ -599,7 +617,7 @@ async function reorderStages(ids: string[]) {
   publishing.value = true
   failed.value = false
   try {
-    const updated = await props.session.reorderWebStages(read.projectId, read.cursor, ids, signal)
+    const updated = await props.session.reorderWebStages(read.projectId, read.cursor, ids, signal, read)
     if (signal.aborted || props.session.status !== 'unlocked') return
     displayWebProject(updated)
     emit('updated', updated)
@@ -716,13 +734,26 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   const map = projectMap.value!
   const event = mapEventId.value
   const payload = cloudMapForSave(data, map.data)
-  const changes = combinedMap.value ? combinedMap.value.changes(payload, baseline && cloudMapForSave(baseline, map.data))
-    : [{ stageId: event.stageId, data: payload }]
+  const rendered = baseline && cloudMapForSave(baseline, map.data)
+  const changes = combinedMap.value ? combinedMap.value.changes(payload, rendered)
+    : [{ stageId: event.stageId, data: payload, baseline: rendered }]
   if (!changes.length) return { ...map, data }
   const maps = recovery.value.maps
   const edits: Extract<MaterialEdit, {kind: 'map'}>[] = []
-  for (const change of changes) {
-    const owner = maps.find(item => item.stage_id === change.stageId)
+  let mergeId: string | undefined
+  for (const { stageId, data: draft, baseline: priorMap } of changes) {
+    const owner = maps.find(item => item.stage_id === stageId)
+    const change = { stageId, data: draft }
+    if (owner && priorMap && !replaySame(priorMap, owner.data)) {
+      mergeId ??= props.session.diagnostics?.record('sync', 'map_resolution', 'retrying')
+      try {
+        change.data = rebaseRenderedMap(priorMap, owner.data, draft)
+      } catch (reason) {
+        props.session.diagnostics?.failure('sync', 'map_resolution', 'map_conflict_requires_resolution',
+          mergeId, { conflicts: 1 }, 'web_workspace', reason)
+        throw reason
+      }
+    }
     const prior = event.attempts.get(change.stageId)
     // A navigation retry must never make an old, refused map look newer.
     const attempt = prior && (!prior.rejected || replaySame(prior.rejected, change.data))
@@ -734,7 +765,8 @@ async function persistMap(data: JsonObject, scope: { projectId: string; stageId?
   }
   const saved = await publish(edits[0]!, edits.slice(1), true)
   if (!saved) throw new Error(t('Не удалось сохранить изменения.'))
-  return { ...map, data, positionEvents: projectMap.value?.positionEvents }
+  if (mergeId) props.session.diagnostics?.record('sync', 'map_resolution', 'recovered', mergeId)
+  return projectMap.value!
 }
 async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start', quantity = 1) {
   if (trade === 'use' && !consumablesWritable.value && !equipmentWritable.value && !itemEffectWritable.value && !tokenWritable.value) return
@@ -743,7 +775,7 @@ async function tradeItem(index: number, trade: 'buy' | 'sell' | 'use' | 'start',
   publishing.value = true
   try {
     const previous = gameSource.value.game?.state.item_effects?.draws.length ?? 0
-    const updated = await props.session.tradeGame(gameSource.value.projectId, gameSource.value.cursor, index, trade, signal, quantity)
+    const updated = await props.session.tradeGame(gameSource.value.projectId, gameSource.value.cursor, index, trade, signal, quantity, gameSource.value)
     if (signal.aborted || props.session.status !== 'unlocked') return
     if (trade === 'use') lotteryDraws.value = updated.game?.state.item_effects?.draws.slice(previous) ?? []
     displayGame(updated)
@@ -759,6 +791,7 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromMap = fal
   publishing.value = true
   failed.value = false
   quotaRejected.value = false
+  if (edit.kind === 'document') retryDocument.value = false
   try {
     if (result.value?.planHead) {
       const updated = await props.session.saveWebMaterial(edit, signal, extra, result.value)
@@ -781,6 +814,7 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromMap = fal
     if (!signal.aborted) {
       failed.value = true
       quotaRejected.value = cause instanceof ApiError && cause.code === 'cloud_storage_quota_exceeded'
+      if (edit.kind === 'document') retryDocument.value = connectionFailed(cause)
     }
     if (cause instanceof DraftNotSent) {
       if (fromMap) for (const row of [edit, ...extra]) {
@@ -924,7 +958,45 @@ function reportProgressRemoval() {
 watch([selectedStage, progressSelection, panel], () => { progressSaved.value = false; progressFeedback.value = null; progressSaveFailed.value = false })
 let controller: AbortController | null = null
 let disposed = false
+// Only the already sealed event can be retried. Never substitute a later
+// draft or discard an edit because another device published first.
+let automaticNote: string | undefined
+function resumeAfterReconnect() {
+  if (disposed || props.session.status !== 'unlocked' || !controller || controller.signal.aborted) return
+  if (error.value === 'connection_failed' && !refreshDisabled.value && !result.value && !recovery.value && !pendingNote.value) {
+    if (recoveryError.value) void openRecovery()
+    else void open()
+    return
+  }
+  if (!retryNoteOnReconnect) return
+  retryNoteOnReconnect = false
+  automaticNote = undefined
+  tryPendingNote()
+}
+onMounted(() => window.addEventListener('online', resumeAfterReconnect))
+onBeforeUnmount(() => window.removeEventListener('online', resumeAfterReconnect))
+watch([pendingNote, retryReady, busy, publishing, progressSaving, dirty, paused], tryPendingNote, { flush: 'post' })
+function tryPendingNote() {
+  const note = pendingNote.value
+  if (!note || disposed || !props.workspace || props.gameOnly || busy.value || publishing.value
+    || progressSaving.value || dirty.value || paused.value || props.session.status !== 'unlocked'
+    || note.edit.projectId !== props.projectId || !controller || controller.signal.aborted) return
+  if (!note.unchanged || note.competingEventId) {
+    if (automaticNote !== note.edit.eventId) {
+      automaticNote = note.edit.eventId
+      props.session.diagnostics?.failure('sync', 'conflict_resolution', 'unresolved_note_conflict',
+        undefined, { conflicts: 1 }, 'web_workspace')
+    }
+    return
+  }
+  if (!retryReady.value || automaticNote === note.edit.eventId) return
+  automaticNote = note.edit.eventId
+  void resolvePendingNote('retry')
+}
+
 const unsubscribe = props.session.onRevoked(() => {
+  automaticNote = undefined
+  retryNoteOnReconnect = false
   pendingNote.value = null
   lastNote = undefined
   emptyGame.value = null
@@ -979,7 +1051,8 @@ function reportRecoveryFailure(cause: unknown) {
   gameWriteReady.value = false
   progressGate.value = false
   if (props.session.status !== 'unlocked') { emit('invalidated'); return }
-  error.value = cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError || cause instanceof BrowserReplayError ? cause.code : 'unsafe_history'
+  error.value = connectionFailed(cause) ? 'connection_failed'
+    : cause instanceof BrowserCloudReadError || cause instanceof BrowserPersistenceError || cause instanceof BrowserReplayError ? cause.code : 'unsafe_history'
 }
 
 async function openRecovery(): Promise<void> {
@@ -1087,8 +1160,7 @@ async function loadRecovery(live: boolean): Promise<void> {
       }
     }
     if (props.workspace && !props.gameOnly && cause instanceof UnconfirmedNoteEcho && cause.projectId === props.projectId) {
-      // The server echoed this exact packet. Require an explicit, idempotent retry
-      // for its receipt before the normal recovery and apply gates can proceed.
+      // Obtain the missing receipt for this exact packet before resuming apply.
       try {
         const pending = await props.session.readPendingNote(props.projectId, cause.cursor, active.signal)
         if (pending?.unchanged && pending.edit.eventId === cause.eventId) {
@@ -1116,7 +1188,7 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
     if (result.value?.planHead) {
       const previous = result.value.game?.head.event_id
       const stageId = progress ? progress.stage_id : progressStage.value
-      const updated = await props.session.saveWebProgress(props.projectId, stageId, result.value.cursor, progress?.event_id ?? null, action, signal)
+      const updated = await props.session.saveWebProgress(props.projectId, stageId, result.value.cursor, progress?.event_id ?? null, action, signal, result.value)
       if (!signal.aborted && props.session.status === 'unlocked') {
         displayWebProject(updated)
         progressSaved.value = 'total' in action
@@ -1359,6 +1431,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           :entity="entity" :exists="stageDocuments.length > 0"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
           :persist="publish" :busy="publishing || progressSaving" :failed="failed || progressSaveFailed"
+          :retryable="retryDocument && !paused && session.status === 'unlocked'"
           :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method === 'app'"
           @dirty="dirty = $event; if ($event) progressSaved = false" @back="navigate('project')" @record="saveProgress(current, {total: $event, document: true})" />
       </section>

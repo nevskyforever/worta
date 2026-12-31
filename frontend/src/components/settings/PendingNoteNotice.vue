@@ -9,17 +9,17 @@ const emit = defineEmits<{ resolve: [action: 'retry' | 'abandon'] }>()
 const locale = useLocaleStore()
 const copy = {
   ru: ['Сохранение заметки не подтверждено', 'Повторить сохранение', 'Оставить версию с сервера',
-    'Версия на сервере изменилась. Скопируйте нужные правки перед объединением.', 'Удалить неподтверждённую правку из этого браузера?', 'Удалить правку', 'Не подтверждено удаление заметки'],
+    'Версия на сервере изменилась. Обе версии сохранены отдельно.', 'Удалить неподтверждённую правку из этого браузера?', 'Удалить правку', 'Не подтверждено удаление заметки'],
   en: ['Note save unconfirmed', 'Retry save', 'Keep server version',
-    'The server version changed. Copy your edits before merging.', 'Remove this unconfirmed edit from this browser?', 'Remove edit', 'Note deletion unconfirmed'],
+    'The server version changed. Both versions are kept separately.', 'Remove this unconfirmed edit from this browser?', 'Remove edit', 'Note deletion unconfirmed'],
   es: ['Guardado de la nota sin confirmar', 'Reintentar guardado', 'Conservar la versión del servidor',
-    'La versión del servidor cambió. Copia los cambios antes de combinarlos.', '¿Eliminar este cambio sin confirmar de este navegador?', 'Eliminar cambio', 'Eliminación de la nota sin confirmar'],
+    'La versión del servidor cambió. Ambas versiones se conservan por separado.', '¿Eliminar este cambio sin confirmar de este navegador?', 'Eliminar cambio', 'Eliminación de la nota sin confirmar'],
   de: ['Speichern der Notiz nicht bestätigt', 'Erneut speichern', 'Serverversion behalten',
-    'Die Serverversion hat sich geändert. Kopiere deine Änderungen vor dem Zusammenführen.', 'Diese unbestätigte Änderung aus diesem Browser entfernen?', 'Änderung entfernen', 'Löschen der Notiz nicht bestätigt'],
+    'Die Serverversion hat sich geändert. Beide Versionen bleiben getrennt erhalten.', 'Diese unbestätigte Änderung aus diesem Browser entfernen?', 'Änderung entfernen', 'Löschen der Notiz nicht bestätigt'],
   fr: ['Enregistrement de la note non confirmé', 'Réessayer l’enregistrement', 'Garder la version du serveur',
-    'La version sur le serveur a changé. Copiez vos modifications avant de les fusionner.', 'Supprimer cette modification non confirmée de ce navigateur ?', 'Supprimer la modification', 'Suppression de la note non confirmée'],
+    'La version sur le serveur a changé. Les deux versions sont conservées séparément.', 'Supprimer cette modification non confirmée de ce navigateur ?', 'Supprimer la modification', 'Suppression de la note non confirmée'],
   pt_BR: ['Salvamento da nota não confirmado', 'Tentar salvar novamente', 'Manter versão do servidor',
-    'A versão no servidor mudou. Copie suas alterações antes de mesclar.', 'Remover esta alteração não confirmada deste navegador?', 'Remover alteração', 'Exclusão da nota não confirmada'],
+    'A versão no servidor mudou. As duas versões são mantidas separadamente.', 'Remover esta alteração não confirmada deste navegador?', 'Remover alteração', 'Exclusão da nota não confirmada'],
 } as const
 const labels = computed(() => copy[locale.language])
 const confirm = ref(false)

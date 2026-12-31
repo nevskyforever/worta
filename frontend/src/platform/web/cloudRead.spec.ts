@@ -15,7 +15,7 @@ import * as replay from './replayStorage'
 import { sealWebMaterial } from './materialAuthor'
 import { appendWebMaterial, emptyMaterials } from './webMaterials'
 import { sealWebStage } from './webStructure'
-import { sealStructuralEvent } from '@/cloud/stageCodec'
+import { sealStructuralEvent, type StructuralEvent } from '@/cloud/stageCodec'
 import { encodeBase64Url } from '@/api/base64url'
 import { NormalUserAuthRuntime } from '@/auth/userAuth'
 import { encryptedSyncV2Api } from '@/api/encryptedSyncV2'
@@ -72,6 +72,35 @@ function webHistory() {
       nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
   }))
 }
+
+it('restarts a pinned catalog read once on a moved snapshot or transport failure', async () => {
+  webHistory()
+  const session = new BrowserCloudAccountSession({auth})
+  const signal = new AbortController().signal
+  Object.assign(session, {
+    unlockedSync: () => ({ signal, scope: { deviceId: base.header.device_id }, check: () => signal.throwIfAborted(),
+      lease: { localAccountId:'local', canonicalUserId:base.header.account_id, authEpoch:auth.requireContext().authEpoch,
+        keyEpoch:1, keyContextId:'key', isCurrent:() => active, use:(fn: (value: AccountMasterKey) => unknown) => fn(amk) } }),
+  })
+  const log = vi.spyOn(session.diagnostics, 'record')
+  const catalog = () => session.readCatalogProjects(['project'], signal, 'recovery')
+  const moved = new ApiError(409, 'recovery_snapshot_changed', 'secret')
+  const history = vi.mocked(encryptedSyncV3Api.recoveryRaw).mockRejectedValueOnce(moved)
+  expect((await catalog()).get('project')).toMatchObject({ metadata: base.metadata, cursor:1 })
+  expect(history).toHaveBeenCalledTimes(2)
+  expect(log.mock.calls.map(row => row[2])).toEqual(['requested','started','retrying','recovered','succeeded'])
+  expect(new Set(log.mock.calls.slice(1).map(row => row[3])).size).toBe(1)
+  history.mockRejectedValueOnce(new ApiError(409, 'encrypted_sync_event_incomplete', 'secret'))
+  await expect(catalog()).rejects.toMatchObject({ code:'server_rejected' })
+  expect(history).toHaveBeenCalledTimes(3)
+  history.mockRejectedValueOnce(moved).mockRejectedValueOnce(moved)
+  await expect(catalog()).rejects.toMatchObject({ code:'server_changed' })
+  expect(history).toHaveBeenCalledTimes(5)
+  history.mockRejectedValueOnce(new ApiError(0, 'network_error', 'secret'))
+  expect((await catalog()).get('project')).toMatchObject({ metadata: base.metadata, cursor:1 })
+  expect(history).toHaveBeenCalledTimes(7)
+  expect(JSON.stringify(log.mock.calls)).not.toContain('secret')
+})
 
 async function calendarHistory(total = 200, setup?: (genesis: AccountGameEvent, account: AccountGameBase) => void) {
   webHistory()
@@ -725,6 +754,65 @@ it('opens verified Web metadata beside an unpublished native project and a Deskt
   expect(updated.linearAccount).toBeUndefined()
   rows[1]!.event.device_id = crypto.randomUUID()
   await expect(read('recovery')).rejects.toThrow()
+})
+
+it.each(['stage', 'stage_order'] as const)('accepts only an exact Desktop %s join of authenticated sibling updates', async kind => {
+  webHistory()
+  const { project_id, device_id, updated_at } = base.header
+  for (const name of ['First', 'Second']) {
+    const view = await read('recovery')
+    const batch = await sealWebStage(amk, device_id, view.planHead!.header, view.metadata, view.structure, {
+      stageId: crypto.randomUUID(), projectId: project_id, cursor: high, create: true, eventId: crypto.randomUUID(),
+      orderEventId: crypto.randomUUID(), name, goal: 100, deadline: null, personalGoal: 10, updatedAt: updated_at,
+    })
+    for (const item of batch.items) rows.push({ ...item, event: { ...item.event, device_id, server_sequence: ++high } })
+  }
+  const structure = (await read('recovery')).structure!
+  const original = kind === 'stage' ? structure.stages[0]! : structure.order!
+  const make = (parents: string[], resolution = false) => {
+    const event = structuredClone(original)
+    if (resolution) event.version = 2
+    event.header = { ...original.header, operation:'update', event_id:crypto.randomUUID(), device_id:crypto.randomUUID(),
+      parent_event_ids:[...parents].sort(), revision:original.header.revision + (resolution ? 2 : 1),
+      generation:original.header.generation + (resolution ? 2 : 1) }
+    return event
+  }
+  const append = async (value:StructuralEvent) => {
+    const {entity_id, entity_type, event_id, device_id, revision} = value.header
+    rows.push({event: {project_id, device_id, entity_type, entity_id, event_id, updated_at, revision,
+      deleted_at:null, operation:'upsert', server_sequence:++high}, object:await sealStructuralEvent(amk,value)})
+  }
+  const siblings = Array.from({length:3}, () => make([original.header.event_id]))
+  if (kind === 'stage') {
+    siblings[0]!.stage!.goal = 200
+    siblings[1]!.stage!.name = 'Renamed'
+  } else siblings[1]!.stage_ids!.reverse()
+  for (const event of siblings) await append(event)
+  await expect(read('recovery')).rejects.toMatchObject({code:'structural_conflict'})
+  const parents = siblings.map(event => event.header.event_id)
+  const reject = async (event:StructuralEvent) => {
+    await append(event)
+    await expect(read('recovery')).rejects.toThrow()
+    rows.pop(); high--
+  }
+  await reject(make(parents.slice(1), true))
+  await reject(make([crypto.randomUUID(), ...parents.slice(1)], true))
+  const invalid = make(parents, true)
+  if (kind === 'stage') invalid.header.metadata_event_id = crypto.randomUUID()
+  else invalid.stage_heads![invalid.stage_ids![0]!] = [crypto.randomUUID()]
+  await reject(invalid)
+  const decision = make(parents, true)
+  if (kind === 'stage') decision.stage = { ...decision.stage!, name:'Renamed', goal:200 }
+  else decision.stage_ids!.reverse()
+  await append(decision)
+  const verified = await read('recovery')
+  expect(verified.writerAuthorized).toBe(false)
+  expect(verified.declarationAllowed).toBe(false)
+  if (kind === 'stage') expect(verified.structure?.stages[0]).toEqual(decision)
+  else {
+    expect(verified.structure?.order).toEqual(decision)
+    expect(verified.structure?.stages.map(value => value.header.entity_id)).toEqual(decision.stage_ids)
+  }
 })
 
 it('keeps HTTP status for Desktop notification failures without exposing the response or changing Web errors', async () => {

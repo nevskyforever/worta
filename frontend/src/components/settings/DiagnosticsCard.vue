@@ -41,7 +41,6 @@ onMounted(() => { void refresh().catch(() => { error.value = true }) })
     <p v-else>{{ journal ? t('Журнал хранится в памяти вкладки до блокировки ключа или выхода. Автоматической отправки нет.') : t('Журнал хранится только на этом компьютере. Тексты, названия, пароли и ключи в него не записываются. Автоматической отправки нет.') }}</p>
     <p>{{ t('Событий') }}: {{ stats.count }} · {{ Math.ceil(stats.bytes / 1024) }} {{ t('КБ') }}</p>
     <p>{{ t('Последнее событие') }}: {{ stats.last_event_at ?? '—' }}</p>
-    <p>{{ t('Очистите журнал, повторите проблему и скопируйте или экспортируйте результат для проверки.') }}</p>
     <div class="diagnostic-actions">
       <button type="button" class="nf-button" :disabled="busy" @click="action('copy')">{{ t('Скопировать журнал') }}</button>
       <button type="button" class="nf-button" :disabled="busy" @click="action('export')">{{ t('Экспортировать журнал') }}</button>

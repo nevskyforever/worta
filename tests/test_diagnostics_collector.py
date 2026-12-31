@@ -91,6 +91,23 @@ def test_reject_unknown_fields_raw_content_and_unapproved_versions(counters, tmp
     assert b'PRIVATE_INPUT' not in (tmp_path / 'errors.sqlite3').read_bytes()
 
 
+def test_terminal_client_outcomes_are_accepted_without_raw_journal_fields(counters):
+    examples = [
+        ('web', 'sync', 'conflict_resolution', 'web_workspace', 'sync_unresolved_conflict'),
+        ('windows', 'documents', 'documents_sync', 'desktop_word', 'external_source_missing'),
+        ('macos-arm64', 'game', 'progress_writer', 'desktop_game', 'sync_failed'),
+        ('macos-x64', 'sync', 'conflict_resolution', 'desktop_sync_cycle', 'game_noncommutative_conflict'),
+    ]
+    for platform, subsystem, operation, location, error in examples:
+        packet = dict(REPORT, platform=platform, subsystem=subsystem, operation=operation,
+                      location=location, error=error)
+        counters.report(packet)
+        for extra in ({'error': error + ':PRIVATE'}, {'correlation_id': 'PRIVATE'}, {'context': {'count': 1}}):
+            with pytest.raises(store.Rejected):
+                counters.report({**packet, **extra})
+    assert len(counters.summary()['issues']) == len(examples)
+
+
 def test_limits_do_not_truncate_or_change_existing_groups(counters, monkeypatch):
     assert counters.db.execute('PRAGMA max_page_count').fetchone()[0] * 4096 == 16 * 1024**2
     counters.report(REPORT)

@@ -106,6 +106,7 @@ it('persists undo during a delayed cloud save and leaves the next edit focused',
     release()
     await flushPromises()
     expect(persist.mock.calls.map(([data]) => data)).toEqual([changed, initial])
+    expect(persist).toHaveBeenNthCalledWith(2, initial, expect.anything(), undefined, changed)
     expect(getDataString).toHaveBeenLastCalledWith(false)
     expect(wrapper.emitted('changed')).toBeUndefined()
     getDataString.mockReturnValue(JSON.stringify(initial))

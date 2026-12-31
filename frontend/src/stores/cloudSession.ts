@@ -13,6 +13,7 @@ import type { CatalogDecision,CatalogView } from '@/infrastructure/sqlite/accoun
 import { diagnostics } from '@/diagnostics/service'
 import { reportFailure } from '@/diagnostics/reports'
 import { safeError } from '@/diagnostics/events'
+import reportCatalog from '@/diagnostics/reportCatalog.json'
 import { presentStatus, technicalCode } from '@/diagnostics/presentation'
 import type { StructuralDecision, StructuralView } from '@/infrastructure/sqlite/stageStructuralRepository'
 import { MetadataImportContinuationError } from '@/cloud/projectMetadataMigrationRuntime'
@@ -191,10 +192,10 @@ function safeErrorMessage(error: unknown): string {
     return 'Для этого аккаунта уже настроено шифрование. Разблокируйте существующий ключ.'
   }
   if (error instanceof CloudProjectBootstrapBlockedError) return safeBootstrapReason(error.code)
-  if (error instanceof ApiError && error.status === 0) return 'Не удалось связаться с сервером. Можно безопасно повторить операцию.'
+  if (error instanceof ApiError && error.status === 0) return 'Не удалось связаться с сервером.'
   if (error instanceof ApiError && error.status === 401) return 'Сеанс аккаунта истёк. Войдите снова.'
   if (error instanceof StaleAuthContextError) return 'Сеанс аккаунта изменился. Войдите снова.'
-  return 'Операция облачной синхронизации не завершена. Повторите её после проверки подключения.'
+  return 'Часть изменений ещё не синхронизирована.'
 }
 
 function safeBootstrapReason(code: string): string { return presentStatus('error', code).description }
@@ -221,6 +222,25 @@ function statusForRecord(record: CloudProjectBootstrapRecord): CloudProjectUiSta
   return 'blocked'
 }
 
+function isSyncConflict(code: string) {
+  return ['conflict', 'content_note_local_candidate', 'unresolved_note_conflict', 'game_noncommutative_conflict',
+    'game_unsupported_local_mutation', 'map_conflict_requires_resolution', 'document_conflict', 'catalog_conflict',
+    'structural_conflict', 'metadata_conflict', 'progress_histories_diverged', 'progress_conflict', 'map_conflict',
+    'conflict_preserved', 'unresolved_structural_conflict', 'lineage_conflict', 'catalog_dependency_conflict',
+    'game_legacy_local_conflict', 'genesis_conflict', 'local_device_conflict'].includes(technicalCode(code))
+}
+
+// Waiting for a reader, a parent, an ACK or a user's authentication is normal.
+// Report only explicit unresolved conflicts and failed validation/storage.
+function terminalBlocker(value: string) {
+  const code = technicalCode(value)
+  if (isSyncConflict(code)) return reportCatalog.error.includes(code) ? code : 'sync_unresolved_conflict'
+  if (code === 'stage_order_membership_mismatch') return
+  if (/^(invalid_|unsupported_)|(_invalid|_failed|_unsupported|_mismatch|_storage_error|_scope_collision)$/.test(code)
+    || ['map_storage_unavailable', 'history_gap_or_duplicate', 'progress_base_inconsistent', 'map_note_identity_collision'].includes(code))
+    return reportCatalog.error.includes(code) ? code : 'sync_unresolved_error'
+}
+
 export const useCloudSessionStore = defineStore('cloud-session', () => {
   // Runtime, key material, server bootstrap tokens and pending Recovery Key are
   // lexical-only. Pinia exposes only redacted account/project presentation data.
@@ -241,6 +261,11 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null
   let recoveringNetwork = false
   let recoveryGeneration = 0
+  let pendingConflict: string | undefined
+  let pendingCycleFailure: string | undefined
+  let pendingPhaseFailure: string | undefined
+  let networkAttempts = 0
+  let notificationRetry: ReturnType<typeof setTimeout> | undefined
   let noteListener: Promise<() => void> | null = null
   // null marks an account-wide change (game or catalog), independent of
   // whichever project happens to be first when the write completes.
@@ -293,14 +318,17 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   let preferenceFlight: { controller: AbortController; promise: Promise<void> } | undefined
   let preferenceTimer: ReturnType<typeof setTimeout> | undefined
   let preferencesQueued = false
+  let preferenceRetries = 0
+  let preferenceFailure: string | undefined
 
   function clearPreferenceRetry() {
     if (preferenceTimer !== undefined) clearTimeout(preferenceTimer)
     preferenceTimer = undefined
     window.removeEventListener('online', resumePreferences)
   }
-  function resumePreferences() {
-    if (preferenceTimer === undefined) return
+  function resumePreferences(event?: Event) {
+    if (preferenceState.value !== 'error') return
+    if (event) preferenceRetries = 0
     clearPreferenceRetry()
     void syncPreferences()
   }
@@ -309,6 +337,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     preferenceFlight?.controller.abort()
     preferenceFlight = undefined
     preferencesQueued = false
+    preferenceRetries = 0
+    preferenceFailure = undefined
     preferenceState.value = 'idle'
   }
 
@@ -325,6 +355,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const active = runtime
     clearPreferenceRetry()
     preferenceState.value = 'running'
+    if (preferenceFailure) diagnostics.record('settings', 'sync_phase', 'retrying', preferenceFailure,
+      { target_type: 'phase_preferences', step: preferenceRetries })
     const run = async () => {
       try {
         do {
@@ -337,17 +369,22 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           }
         } while (preferencesQueued && !signal.aborted)
         preferenceState.value = 'idle'
+        if (preferenceFailure) diagnostics.record('settings', 'sync_phase', 'recovered', preferenceFailure, { target_type: 'phase_preferences' })
+        preferenceFailure = undefined
+        preferenceRetries = 0
       } catch (error) {
         if (signal.aborted) return
         if (needsLegalReview(error)) return setFailure(error)
         preferenceState.value = 'error'
         const retry = isSyncNetworkFailure(error)
-        reportFailure('desktop_sync_phase', 'settings', 'sync_phase', error)
-        diagnostics.record('sync', 'sync_phase', 'failed', undefined,
-          { target_type: 'phase_preferences', retry, ...safeError(error) }, 'warning')
+        preferenceFailure = diagnostics.failure('settings', 'sync_phase', error, preferenceFailure,
+          { target_type: 'phase_preferences', retry }, 'desktop_sync_phase')
         if (retry) {
           window.addEventListener('online', resumePreferences)
-          preferenceTimer = setTimeout(resumePreferences, 300_000)
+          if (preferenceRetries < 3) {
+            preferenceRetries++
+            preferenceTimer = setTimeout(resumePreferences, 300_000)
+          }
         }
       } finally {
         if (preferenceFlight?.controller === controller) preferenceFlight = undefined
@@ -362,6 +399,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   function resetVisibleSession(): void {
     cancelPreferences()
     cancelNotifications()
+    pendingConflict = undefined
+    pendingCycleFailure = undefined
+    pendingPhaseFailure = undefined
     pendingLogin = null
     legalDocuments.value = []
     legalStale.value = false
@@ -417,6 +457,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
 
   function stopRecovery(): void {
     recoveryGeneration += 1
+    networkAttempts = 0
     recoveringNetwork = false
     if (typeof window !== 'undefined') window.removeEventListener('online', resumeOnline)
     if (recoveryTimer !== null) clearTimeout(recoveryTimer)
@@ -424,7 +465,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   function resumeOnline(): void {
-    if (recoveryTimer === null || !unlocked || !authenticated.value || (!canRunCycle.value && !bindingPending.value)
+    if ((recoveryTimer === null && !recoveringNetwork) || !unlocked || !authenticated.value || (!canRunCycle.value && !bindingPending.value)
       || busy.value || syncingAll.value || syncFlight) return
     stopRecovery()
     if (bindingPending.value || incompleteSync.value) void syncAll()
@@ -442,6 +483,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     // including across restarts. Do not report a successful recovery before
     // those durable rows become eligible for another upload.
     if (typeof window !== 'undefined') window.addEventListener('online', resumeOnline)
+    // After three failed background attempts, wait for a connectivity
+    // change or another write. A durable deferred upload has its own deadline.
+    if (networkFailure && networkAttempts >= 3) return
     // Let the current exchange finish before starting a newly discovered import.
     // Only stalled work or a remote registration still in progress needs a backoff.
     const delay = newBinding ? 1_000 : bindingPending.value ? 30_000 : 300_000
@@ -449,6 +493,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       recoveryTimer = null
       if (!current(epoch) || generation !== recoveryGeneration || !unlocked || !authenticated.value
         || (!canRunCycle.value && !bindingPending.value)) return
+      if (recoveringNetwork && !busy.value && !syncingAll.value && !syncFlight) {
+        networkAttempts++
+        diagnostics.record('sync', 'retry', 'retrying', undefined, { step: networkAttempts })
+      }
       if (bindingPending.value || incompleteSync.value) {
         if (busy.value || syncingAll.value || syncFlight) scheduleRecovery(epoch, generation, recoveringNetwork)
         else void syncAll()
@@ -724,7 +772,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     // another draft without a new local save, so resume the bounded drain.
     else if (recovery && more && writeFlight?.epoch !== epoch) queueLocalWrite(null)
     blockedEventCodes.value = result.blocked.map(code => technicalCode(code) === 'unknown_error' ? 'blocked' : technicalCode(code))
-    blockedEvents.value = result.blocked.map(() => 'Есть зашифрованное событие, требующее отдельного безопасного решения.')
+    blockedEvents.value = result.blocked.map(() => 'Часть изменений ещё не синхронизирована.')
     hasRemainingWork.value = result.hasRemainingWork
     lastCycleAt.value = new Date().toISOString()
     if (incompleteSync.value && !syncingAll.value && !result.blocked.length && !result.errors.length) {
@@ -921,6 +969,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           recoveryToken = recoveryGeneration
           return operation()
         }
+        let conflict = pendingConflict
         const exchange = () => diagnostics.run('sync', 'sync_cycle', async correlation => {
           if (fullSync?.epoch === epoch && pendingWrites.size && canRunCycle.value) takeConnectedWrites()
           const result = await exchangeWithBindings()
@@ -947,8 +996,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
             diagnostics.record('sync', 'sync_cycle', 'blocker', correlation, { status: 'blocked', error_code: technicalCode(blocker) }, 'warning')
           }
           for (const error of result.errors.slice(0, 8)) diagnostics.record('sync', 'sync_cycle', 'failed', correlation, safeError(error), 'error')
+          if (result.blocked.some(code => isSyncConflict(code))) conflict ??= correlation
           return result
-        }, correlation)
+        }, correlation, undefined, pass => !pass.blocked.length && !pass.errors.length && !pass.hasRemainingWork)
         let result = await exchange()
         await refreshAfterCycle(result, epoch)
         if (!current(epoch)) return
@@ -962,20 +1012,22 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         for (let pass = 0; pass < 4 && current(epoch) && unlocked && canRunCycle.value
           && result.transport_version === 3 && !result.errors.length; pass++) {
           let sendDecisions = !!result.cycle.queuedResolutions
-          if ((checkNotes || result.blocked.includes('conflict')) && readyNoteProjects.size && runtime.resolveNoteConflicts
+          const blockers = result.blocked.map(technicalCode)
+          if ((checkNotes || blockers.some(code => code === 'conflict' || code === 'content_note_local_candidate')) && readyNoteProjects.size && runtime.resolveNoteConflicts
             && !result.cycle.noteApply?.errors.length && result.cycle.pulled.at(-1)?.has_more === false
-            && result.blocked.every(code => code === 'conflict')) {
+            && blockers.every(code => code === 'conflict' || code === 'content_note_local_candidate'
+              || code === 'game_noncommutative_conflict' || code === 'game_unsupported_local_mutation')) {
             const resolved = await diagnostics.run('sync', 'conflict_resolution', async id => {
               const count = await runtime.resolveNoteConflicts!([...readyNoteProjects])
               if (typeof count === 'number' && count) diagnostics.record('sync', 'conflict_resolution', 'apply_result', id,
                 { target_type: 'phase_notes', count })
               return count
-            }, correlation)
+            }, conflict ?? correlation, undefined, count => count !== 'pending' && count === 0)
             if (!current(epoch)) return
             // One unmergeable note must not strand already queued decisions
             // for other owners, or make an incomplete exchange look successful.
             if (resolved === 'pending') {
-              result = { ...result, blocked: ['conflict'], hasRemainingWork: true,
+              result = { ...result, blocked: [...new Set([...result.blocked, 'conflict'])], hasRemainingWork: true,
                 cycle: { ...result.cycle, hasRemainingWork: true } }
             }
             fullNotePage = typeof resolved === 'number' && resolved >= 8
@@ -986,6 +1038,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
             }
           }
           if (!sendDecisions || !current(epoch) || !unlocked) break
+          conflict = diagnostics.record('sync', 'conflict_resolution', 'retrying', conflict ?? correlation,
+            { step: pass + 1 })
           result = await exchange()
           await refreshAfterCycle(result, epoch)
           if (result.transport_version === 3 && result.cycle.noteConflictPending !== undefined)
@@ -996,13 +1050,35 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         // Optional view state is independent of the content transaction and ACK.
         if (result.transport_version === 3 && !result.errors.length && !result.hasRemainingWork
           && current(epoch) && unlocked && readyNoteProjects.size && runtime.syncWorkPositions) {
-          await runtime.syncWorkPositions(readyNoteProjects, AbortSignal.timeout(6000)).catch(() => undefined)
+          await runtime.syncWorkPositions(readyNoteProjects, AbortSignal.timeout(6000)).catch(error => {
+            if (current(epoch) && unlocked) diagnostics.failure('sync', 'sync_phase', error, correlation, {}, 'desktop_sync_phase')
+          })
         }
+        if (!current(epoch) || !unlocked) return
         applyCycle(result, epoch, requiredRecovery === recoveryGeneration)
+        pendingConflict = conflict
+        const unresolved = result.blocked.find(isSyncConflict)
+        if (unresolved) {
+          pendingConflict = diagnostics.failure('sync', 'conflict_resolution',
+            terminalBlocker(unresolved),
+            conflict ?? correlation, { conflicts: result.blocked.length }, 'desktop_sync_cycle')
+        } else if (status.value === 'completed' && pendingConflict) {
+          diagnostics.record('sync', 'conflict_resolution', 'recovered', pendingConflict)
+          pendingConflict = undefined
+        }
+        const invalid = result.blocked.find(code => !isSyncConflict(code) && terminalBlocker(code))
+        if (invalid) {
+          pendingCycleFailure = diagnostics.failure('sync', 'sync_cycle', terminalBlocker(invalid),
+            pendingCycleFailure ?? correlation, { pending: result.blocked.length }, 'desktop_sync_cycle')
+        } else if (pendingCycleFailure && status.value === 'completed') {
+          diagnostics.record('sync', 'sync_cycle', 'recovered', pendingCycleFailure)
+          pendingCycleFailure = undefined
+        }
+        if (status.value === 'completed' && networkAttempts) diagnostics.record('sync', 'retry', 'recovered', correlation)
         if (current(epoch) && recoveryToken === recoveryGeneration) {
           if (result.blocked.length === 0 && result.errors.length > 0
             && result.errors.every(error => error.code === 'network_error' || error.code === 'request_timeout')) {
-            errorMessage.value = 'Не удалось связаться с сервером. Можно безопасно повторить операцию.'
+            errorMessage.value = 'Нет связи с сервером. Повторим попытку автоматически.'
             scheduleRecovery(epoch, recoveryToken)
           } else if (result.transport_version === 3 && result.cycle.deferredUpload) {
             // Reconnection can precede a durable note's retry deadline.
@@ -1264,7 +1340,25 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     if (!projectBootstrapEnabled) throw new CloudProjectBootstrapBlockedError('project_bootstrap_disabled')
     const epoch = lifecycleEpoch
     const wasBlocked = !canRunCycle.value
-    await diagnostics.run('projects', 'project_import', () => runProjectOperation(projectId, report => requireRuntime().importRemoteProject(projectId, displayName.trim(), report)))
+    await diagnostics.run('projects', 'project_import', correlation => runProjectOperation(projectId, async report => {
+      // A continuation is a committed page, not permission to start another
+      // project. Only resume this exact import while its cursor advances.
+      let cursor = 0
+      for (let pass = 0; ; pass++) {
+        if (!current(epoch) || !unlocked) throw new StaleAuthContextError()
+        try {
+          const result = await requireRuntime().importRemoteProject(projectId, displayName.trim(), report)
+          if (cursor && current(epoch) && !result.hasRemainingWork && result.project.phase === 'ready')
+            diagnostics.record('projects', 'project_import', 'recovered', correlation)
+          return result
+        } catch (error) {
+          if (!(error instanceof MetadataImportContinuationError) || !current(epoch)
+            || !Number.isSafeInteger(error.cursor) || error.cursor <= cursor || pass >= 31) throw error
+          cursor = error.cursor
+          diagnostics.record('projects', 'project_import', 'retrying', correlation, { step: pass + 1 })
+        }
+      }
+    }))
     if (!current(epoch)) return
     announceDataChange('projects')
     // The last confirmed import unblocks all connected projects, including
@@ -1317,7 +1411,8 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     if (!syncingAll.value && !preferenceFlight && !writeFlight) void syncPreferences()
     if (!hasProvisionedKey.value) throw new Error('Encryption provisioning is required before sync.')
     if (!unlocked || !authenticated.value) throw new Error('Cloud session must be unlocked before sync.')
-    await diagnostics.run('sync', 'retry', () => runCycle(() => requireRuntime().retry(), correlation, requiredRecovery), correlation)
+    await diagnostics.run('sync', 'retry', id => runCycle(() => requireRuntime().retry(), id, requiredRecovery),
+      correlation, undefined, () => status.value === 'completed')
   }
 
   function takeConnectedWrites(): boolean {
@@ -1392,10 +1487,36 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   function cancelNotifications() {
+    clearTimeout(notificationRetry)
+    notificationRetry = undefined
     notificationSession.abort()
     notificationSession = new AbortController()
     notificationReads.cancel()
     notificationSyncError.value = false
+  }
+
+  // Refresh only the read-only history. Never repeat a mark-as-read command
+  // or make a failed notification refresh replay the entire project exchange.
+  function scheduleNotificationRetry(epoch: number, correlation: string, attempt = 1) {
+    if (notificationRetry !== undefined || attempt > 2) return
+    const session = notificationSession.signal
+    notificationRetry = setTimeout(async () => {
+      notificationRetry = undefined
+      if (session.aborted || !current(epoch) || !unlocked || !notificationSyncError.value) return
+      const signal = AbortSignal.any([session, AbortSignal.timeout(10_000)])
+      const context = { target_type: phaseCode('Уведомления'), step: attempt }
+      diagnostics.record('sync', 'sync_phase', 'retrying', correlation, context)
+      try {
+        const read = desktopNotifications(notificationHistory)
+        const history = await untilAborted(signal, read(signal, [], true))
+        if (current(epoch) && !session.aborted && unlocked) useNotificationsStore().setGameHistory(history)
+      } catch (error) {
+        if (session.aborted || !current(epoch) || !unlocked) return
+        diagnostics.failure('sync', 'sync_phase', error, correlation, context, 'desktop_sync_phase')
+        if (isSyncNetworkFailure(error) || error instanceof ApiError && error.status >= 500)
+          scheduleNotificationRetry(epoch, correlation, attempt + 1)
+      }
+    }, attempt * 150_000)
   }
 
   async function notificationHistory(signal: AbortSignal, mark: string[]) {
@@ -1411,6 +1532,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         : await notificationReads.read(active, shared => runtime.notificationHistory!(shared, []))
       active.throwIfAborted()
       if (!current(epoch) || !unlocked) throw new StaleAuthContextError()
+      if (notificationSyncError.value) diagnostics.record('sync', 'sync_phase', 'recovered', undefined,
+        { target_type: phaseCode('Уведомления') })
+      clearTimeout(notificationRetry)
+      notificationRetry = undefined
       notificationSyncError.value = false
       return history
     } catch (error) {
@@ -1633,11 +1758,18 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
     const correlation = diagnostics.record('sync', 'sync_phase', 'requested')
     const logPhase = phaseJournal(correlation)
     const started = Date.now()
+    const reportedBlockers = new Set<string>()
     function pendingPhase(label: string, project = 0, blockers: readonly string[] = []) {
       if (!current(epoch)) throw new StaleAuthContextError()
       incompleteSync.value = true
       const codes = [...new Set(blockers.map(technicalCode))].slice(0, 8)
       for (const code of codes.length ? codes : [undefined]) {
+        const problem = code && terminalBlocker(code)
+        if (problem && !reportedBlockers.has(problem) && reportedBlockers.size < 8) {
+          reportedBlockers.add(problem)
+          pendingPhaseFailure = diagnostics.failure('sync', 'sync_phase', problem, pendingPhaseFailure ?? correlation,
+            { target_type: phaseCode(label), project_index: project }, 'desktop_sync_phase')
+        }
         diagnostics.record('sync', 'sync_phase', 'blocker', correlation, {
           target_type: phaseCode(label), project_index: project, error_code: code,
           // Distinguish imports, unfinished registrations and local collisions
@@ -1870,6 +2002,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           check()
           if (isAuthenticationFailure(error) || needsLegalReview(error)) throw error
           notificationSyncError.value = true
+          reportFailure('desktop_sync_phase', 'sync', 'sync_phase', error)
+          if (isSyncNetworkFailure(error) || error instanceof ApiError && error.status >= 500)
+            scheduleNotificationRetry(epoch, correlation)
           diagnostics.record('sync', 'sync_phase', 'failed', correlation, {
             target_type: phaseCode('Уведомления'), step, duration_ms: Date.now() - began,
             retry: true, ...safeError(error),
@@ -1941,6 +2076,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
         incompleteSync.value ||= status.value !== 'completed'
         hasRemainingWork.value = incompleteSync.value
         if (incompleteSync.value && status.value === 'completed') status.value = 'remaining_work'
+        if (!incompleteSync.value && pendingPhaseFailure) {
+          diagnostics.record('sync', 'sync_phase', 'recovered', pendingPhaseFailure)
+          pendingPhaseFailure = undefined
+        }
       }
       diagnostics.record('sync', 'sync_phase', cancelled ? 'cancelled' : incompleteSync.value ? 'failed' : 'succeeded',
         correlation, { count, cycle: syncActivity.value.cycle, duration_ms: Date.now() - started,

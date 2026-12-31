@@ -109,13 +109,14 @@ const expected = new Set([
   'progress_expected_head_stale', 'map_combined_stale_heads', 'external_authority_pending',
   'request_validation', 'cloud_storage_quota_exceeded', 'writer_busy', 'document_resource_limit',
 ])
-function errorCode(cause: unknown): string | undefined {
+function errorCode(cause: unknown, terminal: boolean): string | undefined {
   const value = cause && typeof cause === 'object' ? cause as { name?: unknown; code?: unknown; status?: unknown } : {}
   const name = typeof value.name === 'string' ? value.name : ''
   // Some native commands reject with a bare code. Never use a substring, stack or custom message.
   const code = typeof value.code === 'string' ? value.code
     : typeof cause === 'string' ? cause : cause instanceof Error ? cause.message : ''
-  if (expected.has(name) || expected.has(code)) return
+  // Only an explicit unresolved conflict after reconciliation is a malfunction.
+  if (expected.has(name) || (expected.has(code) && !(terminal && code === 'document_conflict'))) return
   if (name === 'ApiError' && typeof value.status === 'number') {
     if (value.status >= 400 && value.status < 500) return
     if (value.status >= 500) return 'http_5xx'
@@ -152,19 +153,18 @@ function schedule(body: string, accepted: Receipt, created: number) {
   pending.add(timer)
 }
 
-export function reportFailure(location: string, subsystem: string, operation: string, cause: unknown): void {
+export function reportFailure(location: string, subsystem: string, operation: string, cause: unknown,
+  terminal = false, originalCause: unknown = cause): void {
   const accepted = receipt.value
   const build = target.value
   if (!accepted || !build || !catalog.location.includes(location) || !catalog.operation.includes(operation)
     || !catalog.subsystem.includes(subsystem)) return
   try {
     if (navigator.onLine === false || pending.size + active.size >= 8) return
-    if (cause && typeof cause === 'object') {
-      if (reported.has(cause)) return
-      reported.add(cause)
-    }
-    const error = errorCode(cause)
+    if (originalCause && typeof originalCause === 'object' && reported.has(originalCause)) return
+    const error = errorCode(cause, terminal)
     if (!error) return
+    if (originalCause && typeof originalCause === 'object') reported.add(originalCause)
     const now = performance.now()
     for (const [key, at] of recent) if (now - at >= 60_000) recent.delete(key)
     if (recent.size >= 8) return
@@ -178,12 +178,20 @@ export function reportFailure(location: string, subsystem: string, operation: st
   } catch { /* A third-party rejection may even have throwing getters. Never replace the original error. */ }
 }
 
+// Do not retrospectively report a command started without consent or before a revocation.
+export function reporterAtStart() {
+  const accepted = receipt.value
+  return (location: string, subsystem: string, operation: string, cause: unknown) => {
+    if (accepted && receipt.value === accepted) reportFailure(location, subsystem, operation, cause)
+  }
+}
+
 /** Observe a terminal rejection only. Never inspect the input, fulfillment value or request headers. */
 export function observeFailure<T>(location: string, subsystem: string, operation: string, work: Promise<T>): Promise<T> {
-  const accepted = receipt.value
-  if (!accepted) return work
+  if (!receipt.value) return work
+  const report = reporterAtStart()
   return work.catch(error => {
-    if (receipt.value === accepted) reportFailure(location, subsystem, operation, error)
+    report(location, subsystem, operation, error)
     throw error
   })
 }

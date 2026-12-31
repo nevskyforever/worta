@@ -32,6 +32,11 @@ import { openBrowserCanonicalObject } from './canonicalReaders'
 export class BrowserCloudReadError extends Error {
   constructor(readonly code: string) { super(`browser_cloud_read_${code}`) }
 }
+// A pinned recovery read raced a new server snapshot. Other server_changed
+// errors (including inconsistent pages) must not be hidden by another read.
+export class RecoverySnapshotMoved extends BrowserCloudReadError {
+  constructor() { super('server_changed') }
+}
 export class FolderRevisionConflict extends BrowserCloudReadError {
   #snapshot: BrowserCloudProjectRead | EmptyCatalogRead
   constructor(snapshot: BrowserCloudProjectRead | EmptyCatalogRead) {
@@ -252,6 +257,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     const materials = new Map<string, WebMaterials>()
     const noteHistories = input.delivery === 'recovery' ? new Map<string, NoteHistory>() : undefined
     const structures = new Map<string, WebStructure>()
+    const structuralSiblings = new Map<string, Set<string>>()
     const updates = new Map<string, string>()
     const firstSequences = new Map<string, number>()
     const activity = new OnlineProgress()
@@ -305,6 +311,12 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               continue
             }
             const e = item.event
+            // Do not let a dependent use one competing stage/order head.
+            // Only a contiguous set of updates and a full join can be read.
+            if (e.entity_type !== 'stage' && e.entity_type !== 'stage_order') {
+              if ((structuralSiblings.get(e.project_id)?.size ?? 0) > 1) fail('structural_conflict')
+              structuralSiblings.delete(e.project_id)
+            }
             if ((batch || e.project_id === projectId) && e.entity_type !== 'project_game') {
               const time = canonicalizeSyncTimestamp(e.updated_at)
               if (time > (updates.get(e.project_id) ?? '')) updates.set(e.project_id, time)
@@ -346,7 +358,9 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
               } else if (e.entity_type === 'stage' || e.entity_type === 'stage_order') {
                 if (e.entity_type === 'stage' && !metadata.metadata.stages_enabled) fail('unsupported_history_family')
                 const structure = structures.get(e.project_id) ?? { stages: [], order: null }
-                await appendWebStage(amk, structure, metadata.header, e, item.object)
+                const siblings = structuralSiblings.get(e.project_id) ?? new Set<string>()
+                await appendWebStage(amk, structure, metadata.header, e, item.object, siblings)
+                structuralSiblings.set(e.project_id, siblings)
                 budget.keep(e.entity_type === 'stage_order' ? structure.order
                   : structure.stages.find(stage => stage.header.entity_id === e.entity_id),
                   JSON.stringify([e.project_id, e.entity_type, e.entity_id]))
@@ -417,6 +431,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     })
     check()
     if (cursor !== registry.current_cursor) fail('history_incomplete')
+    for (const siblings of structuralSiblings.values()) if (siblings.size > 1) fail('structural_conflict')
     if (noteHistories && !notificationOnly) {
       for (const [id, history] of noteHistories) {
         const view = materials.get(id)
@@ -521,6 +536,9 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     }
     const { mode: afterMode, registry: final } = await readSyncState(request, signal)
     const after = validated(final)
+    if (!notificationOnly && input.delivery === 'recovery' && after.current_cursor > registry.current_cursor
+      && afterMode.writer_transport_version === mode.writer_transport_version && afterMode.cutover_epoch === mode.cutover_epoch)
+      throw new RecoverySnapshotMoved()
     if (JSON.stringify(after) !== JSON.stringify(registry) || afterMode.writer_transport_version !== mode.writer_transport_version
       || afterMode.cutover_epoch !== mode.cutover_epoch) fail('server_changed')
     check()
@@ -637,6 +655,8 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       // Desktop needs the status for session gates and redacted diagnostics.
       // Keep the Web reader's public errors unchanged and drop HTTP details.
       if (notificationOnly) throw new ApiError(error.status, error.code, '')
+      if (input.delivery === 'recovery' && error.status === 409 && error.code === 'recovery_snapshot_changed')
+        throw new RecoverySnapshotMoved()
       if (error.status === 0 && error.code === 'network_error') fail('connection_failed')
       if (error.code === 'document_delta_reader_required') fail('document_reader_required')
       const gates = ['sync_device_not_registered', 'sync_transport_mode_incompatible', 'compression_reader_required',

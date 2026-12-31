@@ -224,7 +224,9 @@ async function flushSaves(): Promise<void> {
       }
       statusMessage.value = t('Сохраняем карту…')
       try {
-        const result = props.cloud && props.map.combined
+        // The confirmed Web version may also contain changes from other
+        // devices that are not in the still-mounted iframe.
+        const result = props.cloud
           ? await props.persist(current, persistenceScope, renderedHeads, parseMindMapData(lastSavedSerialized) ?? undefined)
           : await props.persist(current, persistenceScope, renderedHeads)
         if (!props.cloud) desktopRendered = serialized

@@ -1,7 +1,7 @@
 import { announceAccountWrite } from '@/services/localNoteWrites'
 import { apiRequest } from './client'
 import { invoke } from '@tauri-apps/api/core'
-import { observeFailure } from '@/diagnostics/reports'
+import { diagnostics } from '@/diagnostics/service'
 import { currentPlatform } from '@/platform/runtime'
 import type {
   BankProductRequest,
@@ -22,8 +22,12 @@ import type {
 
 const GAME_PATH = '/api/game'
 
-const nativeGame = <T>(commandName: string, payload?: Record<string, unknown>): Promise<T> =>
-  invoke<T>(commandName, payload === undefined ? undefined : payload)
+function nativeGame<T>(commandName: string, payload?: Record<string, unknown>, operation: 'load' | 'save' = 'load'): Promise<T> {
+  const work = invoke<T>(commandName, payload)
+  // Developer commands and test profile transfers are outside optional error reporting.
+  if (commandName.includes('_developer_') || commandName.includes('profile_transfer')) return work
+  return diagnostics.observe('desktop_game', 'game', operation, work)
+}
 
 function isDesktopGame(): boolean {
   return currentPlatform() === 'tauri'
@@ -49,7 +53,7 @@ export const gameApi = {
   },
 
   markNotificationRead(notificationId: string): Promise<GameNotifications> {
-    if (isDesktopGame()) return nativeGame<GameNotifications>('mark_game_notification_read', { payload: { notificationId } })
+    if (isDesktopGame()) return nativeGame<GameNotifications>('mark_game_notification_read', { payload: { notificationId } }, 'save')
     return apiRequest<GameNotifications>(
       `${GAME_PATH}/notifications/${encodeURIComponent(notificationId)}/read`,
       { method: 'POST' },
@@ -57,7 +61,7 @@ export const gameApi = {
   },
 
   markAllNotificationsRead(): Promise<GameNotifications> {
-    if (isDesktopGame()) return nativeGame<GameNotifications>('mark_all_game_notifications_read')
+    if (isDesktopGame()) return nativeGame<GameNotifications>('mark_all_game_notifications_read', undefined, 'save')
     return apiRequest<GameNotifications>(`${GAME_PATH}/notifications/read-all`, {
       method: 'POST',
     })
@@ -289,7 +293,7 @@ export const gameApi = {
   },
 
   processBankEvents(autoPay = true): Promise<GameCommandResponse> {
-    if (isDesktopGame()) return nativeGame<GameCommandResponse>('game_process_bank_events', { payload: { autoPay } }).then(result => {
+    if (isDesktopGame()) return nativeGame<GameCommandResponse>('game_process_bank_events', { payload: { autoPay } }, 'save').then(result => {
       if (result.ok && result.result) announceAccountWrite()
       return result
     })
@@ -331,7 +335,7 @@ function nativeCommand(
   commandName: string,
   args?: { payload: Record<string, unknown>; correlationId?: string },
 ): Promise<GameCommandResponse> {
-  return observeFailure('desktop_game', 'game', 'save', nativeGame<GameCommandResponse>(commandName, args)).then(result => {
+  return nativeGame<GameCommandResponse>(commandName, args, 'save').then(result => {
     if (result.ok) announceAccountWrite()
     return result
   })

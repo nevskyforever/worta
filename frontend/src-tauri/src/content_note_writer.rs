@@ -844,7 +844,16 @@ pub(crate) fn import_conflicts(
         &scope.device_id,
     )
     .map_err(|e| e.to_string())?;
-    let mut q=db.prepare("SELECT c.event_id,c.note_id,c.local_snapshot,r.canonical_frame FROM cloud_content_note_local_candidates c JOIN cloud_content_note_receipts r ON r.account_id=c.account_id AND r.event_id=c.event_id WHERE c.account_id=?1 AND c.project_id=?2 AND r.outcome='waiting' ORDER BY c.note_id LIMIT 32").map_err(|e|e.to_string())?;
+    let mut q = db.prepare(
+        "SELECT c.event_id,c.note_id,c.local_snapshot,r.canonical_frame
+         FROM cloud_content_note_local_candidates c JOIN cloud_content_note_receipts r USING(account_id,event_id)
+         JOIN cloud_sync_inbox i USING(account_id,event_id)
+         WHERE c.account_id=?1 AND c.project_id=?2 AND r.outcome='waiting'
+           AND i.entity_type='note' AND i.state='conflict' AND i.error_code='content_note_local_candidate'
+           AND NOT EXISTS (SELECT 1 FROM cloud_sync_project_bootstraps b
+             WHERE b.account_id=c.account_id AND b.project_id=c.project_id AND b.phase='paused')
+         ORDER BY c.note_id,c.event_id LIMIT 32"
+    ).map_err(|e| e.to_string())?;
     let rows = q
         .query_map(params![scope.account_id, p], |r| {
             Ok((
@@ -872,15 +881,15 @@ pub(crate) fn prepare_import_choice(
     selected: &str,
     now: &str,
 ) -> Result<notes::ApplyVerifiedReceivedNoteIpcCommand, String> {
-    let groups = import_conflicts(db, scope, p)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let groups = import_conflicts(&tx, scope, p)?;
     if !groups.iter().any(|g| g == decision)
         || (selected != "local" && Some(selected) != decision["group_id"].as_str())
     {
         return Err("stale_note_resolution".into());
     }
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
     let id = decision["group_id"]
         .as_str()
         .ok_or("invalid_note_payload")?;
@@ -902,11 +911,16 @@ pub(crate) fn prepare_import_choice(
     {
         return Err("stale_note_resolution".into());
     }
-    let sealed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM cloud_sync_outbox WHERE account_id=?1 AND project_id=?2 AND entity_id=?3 AND lifecycle IN ('sealed','accepted'))",params![scope.account_id,p,decision["note_id"].as_str().unwrap()],|r|r.get(0)).map_err(|e|e.to_string())?;
-    if sealed {
+    if import_has_immutable_edit(
+        &tx,
+        &scope.account_id,
+        p,
+        decision["note_id"].as_str().unwrap(),
+    )
+    .map_err(|e| e.to_string())?
+    {
         return Err("content_note_local_candidate".into());
     }
-    tx.execute("UPDATE cloud_sync_outbox SET lifecycle='superseded' WHERE account_id=?1 AND project_id=?2 AND entity_id=?3 AND lifecycle='unsealed'",params![scope.account_id,p,decision["note_id"].as_str().unwrap()]).map_err(|e|e.to_string())?;
     tx.execute(
         "INSERT INTO cloud_content_note_import_decisions VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,event_id,expected_local,keep_local,updated_at) DO NOTHING",
         params![
@@ -934,6 +948,19 @@ pub(crate) fn prepare_import_choice(
         ciphertext,
         plaintext: frame,
     })
+}
+pub(crate) fn import_has_immutable_edit(
+    db: &Connection,
+    account: &str,
+    project: &str,
+    note: &str,
+) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cloud_sync_outbox WHERE account_id=?1 AND project_id=?2
+           AND entity_type='note' AND entity_id=?3 AND lifecycle IN ('sealed','accepted'))",
+        params![account, project, note],
+        |r| r.get(0),
+    )
 }
 pub(crate) fn finish_local_import(
     tx: &Transaction<'_>,

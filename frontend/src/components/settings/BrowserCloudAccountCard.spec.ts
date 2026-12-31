@@ -522,6 +522,8 @@ it('keeps one manual Web progress notice until the existing server read finishes
     projectPauses: async () => [],
     readEmptyCatalog: vi.fn().mockResolvedValue(null),
   })
+  const journal = vi.fn()
+  Object.assign(session, { diagnostics: { record: journal } })
   const listing = vi.spyOn(session, 'listCloudProjects')
   const wrapper = mount(BrowserCloudAccountCard, {
     props: { session, workspacePage: true, section: 'project' }, global: { plugins: [pinia] },
@@ -556,6 +558,7 @@ it('keeps one manual Web progress notice until the existing server read finishes
     await button.trigger('click')
     await flushPromises()
     expect(notifications.notifications).toMatchObject([{ kind: 'warning', syncPhase: 'finished' }])
+    expect(journal.mock.calls.map(call => call[2])).toEqual(['failed', 'succeeded', 'failed'])
   } finally { wrapper.unmount() }
 })
 
