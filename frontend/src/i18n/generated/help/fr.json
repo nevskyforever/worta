@@ -310,6 +310,12 @@
   },
   {
     "children": [],
+    "content": "<html><body><h2>Compatibilité des données synchronisées</h2><p>Si un appareil ne prend pas en charge un nouveau format, worta reporte la synchronisation des données concernées et des modifications associées. Les éléments indépendants continuent de se synchroniser. Si la structure du projet est indisponible, toute la synchronisation est suspendue. À la prochaine synchronisation avec une version compatible, worta vérifiera les modifications en attente et fusionnera automatiquement celles qui sont compatibles. Sur ordinateur, les modifications locales restent sur l’appareil. Sur le Web, gardez ouvert l’onglet contenant les modifications non enregistrées.</p></body></html>",
+    "key": "cloud_sync_compatibility",
+    "title": "Compatibilité des données synchronisées"
+  },
+  {
+    "children": [],
     "content": "<html><body><h2>Transfert des bonus de jeu</h2><p>Mettez à jour l’application et ouvrez la version web sur les appareils connectés. Lancez la synchronisation dans les paramètres de l’application de bureau. Les bonus permanents sont conservés et les effets temporaires gardent leur échéance initiale. Les effets expirés et les récompenses déjà reçues ne sont pas réattribués. Récupérez votre dépôt à la banque à échéance. Les intérêts déjà retirés sont pris en compte.</p></body></html>",
     "key": "cloud_bonus_migration",
     "title": "Transfert des bonus de jeu"

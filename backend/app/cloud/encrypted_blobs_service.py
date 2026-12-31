@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from .blob_store import BlobAlreadyExists, BlobMissing, BlobStoreError, FileSystemBlobStore
 from .repositories import CloudProjectRepository, EncryptedBlobRepository
 from .storage import StorageBudget
+from .sync_profiles import require_supported_profile
 
 
 PROJECT_COVER_KIND = 'project_cover'
@@ -51,7 +52,9 @@ class EncryptedBlobService:
                 and row.nonce == metadata.nonce and row.ciphertext_size == len(ciphertext)
                 and row.ciphertext_sha256 == digest)
 
-    def upload(self, session: Session, user_id: UUID, metadata: BlobMetadata, ciphertext: bytes) -> bool:
+    def upload(self, session: Session, user_id: UUID, metadata: BlobMetadata, ciphertext: bytes, *,
+               format_profile: int | None = None, producer_app_version: str | None = None) -> bool:
+        require_supported_profile(format_profile)
         digest = hashlib.sha256(ciphertext).digest()
         created = False
         try:
@@ -61,6 +64,7 @@ class EncryptedBlobService:
                 session.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': _lock_key(user_id, metadata.blob_id)})
                 existing = self._blobs.get(session, user_id, metadata.blob_id)
                 if existing is not None:
+                    require_supported_profile(existing.format_profile)
                     if not self._matches(existing, metadata, ciphertext, digest):
                         raise EncryptedBlobError('encrypted_blob_id_conflict', 409)
                     try:
@@ -82,6 +86,7 @@ class EncryptedBlobService:
                     raise EncryptedBlobError('encrypted_blob_unavailable', 503) from error
                 self._blobs.add(session, user_id=user_id, blob_id=metadata.blob_id,
                                 project_id=metadata.project_id, kind=PROJECT_COVER_KIND,
+                                format_profile=format_profile, producer_app_version=producer_app_version,
                                 crypto_version=metadata.crypto_version, aad_version=metadata.aad_version,
                                 nonce=metadata.nonce, ciphertext_size=len(ciphertext), ciphertext_sha256=digest)
                 session.flush()
@@ -96,6 +101,9 @@ class EncryptedBlobService:
         row = self._blobs.get(session, user_id, blob_id)
         if row is None or row.project_id != project_id:
             raise EncryptedBlobError('encrypted_blob_unavailable', 404)
+        require_supported_profile(row.format_profile)
+        if (row.crypto_version, row.aad_version) != (1, 1):
+            raise EncryptedBlobError('sync_format_unsupported', 409)
         try:
             ciphertext = self._store.read_verified(user_id, blob_id, row.ciphertext_size, row.ciphertext_sha256)
         except BlobMissing as error:

@@ -51,6 +51,8 @@ export interface ProjectMetadataMigrationRepository {
   compressionBlock(scope: MetadataScope, eventId: string, nonce: Uint8Array, ciphertext: Uint8Array, code: string): Promise<void>
   received(scope: MetadataScope, limit: number, after: number): Promise<ReceivedMetadataEvent[]>
   apply(scope: MetadataScope, projectId: string, plaintext: Uint8Array, nonce: Uint8Array, ciphertext: Uint8Array, now: string): Promise<'applied' | 'conflict_preserved' | 'orphan'>
+  replayPending?(scope: MetadataScope, blocked: readonly string[], completed: number | null): Promise<boolean>
+  resumeSelection?(scope: MetadataScope, blocked: readonly string[]): Promise<number>
   commitV3Page(scope: MetadataScope, since: number, page: V3PullResponse): Promise<CommitInboundPageResult>
   reconcileMetadata(scope: MetadataScope): Promise<{ queued: number; pending: boolean }>
   authority(scope: MetadataScope, projectId: string): Promise<MetadataAuthorityView>
@@ -111,8 +113,14 @@ export class SQLiteProjectMetadataMigrationRepository implements ProjectMetadata
   apply(scope: MetadataScope, projectId: string, plaintext: Uint8Array, nonce: Uint8Array, ciphertext: Uint8Array, now: string): Promise<'applied' | 'conflict_preserved' | 'orphan'> {
     return invoke('apply_authenticated_project_metadata', { scope, projectId, plaintext: bytes(plaintext), nonce: bytes(nonce), ciphertext: bytes(ciphertext), now })
   }
+  replayPending(scope: MetadataScope, blocked: readonly string[], completed: number | null): Promise<boolean> {
+    return invoke('sync_compatibility_replay', { scope, blocked, completed })
+  }
+  resumeSelection(scope: MetadataScope, blocked: readonly string[]): Promise<number> {
+    return invoke('sync_compatibility_resume', { scope, blocked })
+  }
   commitV3Page(scope: MetadataScope, since: number, page: V3PullResponse): Promise<CommitInboundPageResult> {
-    return invoke('commit_v3_sync_inbound_page', { command: {
+    const command = {
       account_id: scope.account_id, canonical_user_id: scope.canonical_user_id, device_id: scope.device_id,
       expected_cursor: since, next_cursor: page.next_cursor, has_more: page.has_more,
       items: page.items.map(item => { const { event, object } = item; return ({
@@ -122,6 +130,11 @@ export class SQLiteProjectMetadataMigrationRepository implements ProjectMetadata
         envelope: { crypto_version: object.crypto_version, aad_version: object.aad_version,
           nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext) },
       }) }),
-    } })
+    }
+    const selection = page.compatibility
+    if (selection?.blocked.length) {
+      return invoke('commit_selective_sync_inbound_page', { command, deferred: selection.deferred, blocked: selection.blocked })
+    }
+    return invoke('commit_v3_sync_inbound_page', { command })
   }
 }

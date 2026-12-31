@@ -630,6 +630,14 @@ def is_map_entity_id(entity_id: str) -> bool:
     return entity_id == 'project-map' or re.fullmatch(r'stage-map-[0-9a-f]{64}', entity_id) is not None
 
 
+def is_project_game_entity_id(entity_id: str, event_id: UUID) -> bool:
+    suffix = f':{event_id}'
+    return entity_id == f'game:project{suffix}' or (
+        entity_id.startswith('game:stage:') and entity_id.endswith(suffix)
+        and len(entity_id) > len('game:stage:') + len(suffix)
+    )
+
+
 class V3SyncEventEnvelope(V2SyncEventEnvelope):
     operation: Literal['upsert', 'delete', 'resolution', 'event']
     entity_type: Literal['note', 'project_metadata', 'stage', 'stage_order', 'map', 'document', 'progress', 'project_game']
@@ -644,7 +652,7 @@ class V3SyncEventEnvelope(V2SyncEventEnvelope):
             raise ValueError('Map requires its framed owning-map identity.')
         if self.entity_type in ('document', 'progress', 'project_game') and (self.operation != 'event' or self.deleted_at is not None):
             raise ValueError('Document and progress require framed stable identities.')
-        if self.entity_type == 'project_game' and (not self.entity_id.startswith('game:') or not self.entity_id.endswith(f':{self.event_id}')):
+        if self.entity_type == 'project_game' and not is_project_game_entity_id(self.entity_id, self.event_id):
             raise ValueError('Game requires its immutable action identity.')
         if self.entity_type == 'project_metadata' and self.entity_id != self.project_id:
             raise ValueError('Project metadata entity ID must equal project ID.')

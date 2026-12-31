@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { canWriteGroup, type SyncGroup } from '@/api/syncCompatibility'
 import type { EmptyCatalogRead } from '@/platform/web/cloudRead'
 import LotteryTicketDialog, { type LotteryDraw } from '@/components/game/LotteryTicketDialog.vue'
 import { phoneLayout, useLayoutQuery } from '@/composables/useLayoutQuery'
@@ -258,7 +259,7 @@ const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode
 const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDate())
 const snapshotDetail = computed(() => props.workspace && recovery.value
-  ? projectDetail(recovery.value, !!result.value?.planHead && !result.value.nativeBootstrap, new Date(planningDay.value + "T12:00:00")) : null)
+  ? projectDetail(recovery.value, !!result.value?.planHead && !result.value.nativeBootstrap && !result.value.blockedGroups?.includes('activity'), new Date(planningDay.value + "T12:00:00")) : null)
 const detail = computed(() => showProject.value ? snapshotDetail.value : null)
 const stageBack = computed(() => !!(detail.value && selectedStage.value && !error.value && !busy.value))
 const sharedProject = computed(() => detail.value?.project.name === 'Общий проект')
@@ -338,7 +339,17 @@ function displayGame(read: EmptyCatalogRead | BrowserCloudProjectRead) {
   }
 }
 const gameWriteReady = ref(false)
-const gameWritable = computed(() => gameWriteReady.value && !gameSource.value?.game?.resolutionPending)
+// A fresher account read may tighten permissions while this view is open.
+const blocked = computed(() => [...new Set([...(props.session.blockedGroups ?? []), ...(gameSource.value?.blockedGroups ?? [])])])
+const panelGroups: Partial<Record<typeof panel.value, SyncGroup>> = {
+  notes: 'note', maps: 'map', texts: 'document', game: 'activity',
+}
+const withheldPanel = computed(() => {
+  const group = panelGroups[panel.value]
+  return group && blocked.value.includes(group) && !dirty.value
+})
+const activityWritable = computed(() => canWriteGroup(blocked.value, 'activity'))
+const gameWritable = computed(() => activityWritable.value && gameWriteReady.value && !gameSource.value?.game?.resolutionPending)
 const gameWriteFailed = ref(false)
 const lotteryDraws = ref<LotteryDraw[]>([])
 const tokenWritable = ref(false)
@@ -434,8 +445,11 @@ async function performGameAction(action: {skill: string} | 'creative_surge' | im
 }
 const syncControl = inject(webProjectSyncKey, null)
 const paused = computed(() => syncControl?.enabled(props.projectId) === false)
-const writable = computed(() => paused.value
-  ? {stage:false, document:false, map:false, note:false} : materialGate.value)
+const writable = computed(() => {
+  const canEdit = (kind: keyof typeof materialGate.value) =>
+    !paused.value && materialGate.value[kind] && canWriteGroup(blocked.value, kind)
+  return { stage: canEdit('stage'), document: canEdit('document'), map: canEdit('map'), note: canEdit('note') }
+})
 const materialGate = ref({ stage: false, document: false, map: false, note: false })
 const editing = ref<Extract<MaterialEdit, {kind: 'note'}> | null>(null)
 const publishing = ref(false)
@@ -491,8 +505,8 @@ async function resolvePendingNote(action: 'retry' | 'abandon') {
 const duplicateName = ref(false)
 const nativeMetadata = ref<BrowserCloudProjectRead | null>(null)
 const planRead = computed(() => nativeMetadata.value ?? result.value)
-const canEditPlan = computed(() => !!planRead.value?.nativeMetadataHead ||
-  (!!planRead.value?.planHead && !planRead.value.nativeBootstrap))
+const canEditPlan = computed(() => !props.session.blockedGroups?.length && !planRead.value?.blockedGroups?.length &&
+  (!!planRead.value?.nativeMetadataHead || (!!planRead.value?.planHead && !planRead.value.nativeBootstrap)))
 async function refreshPlan(updated: BrowserCloudProjectRead) {
   if (updated.planHead) displayWebProject(updated)
   else await openRecovery()
@@ -678,6 +692,7 @@ async function saveStageEdit(edit: StageEdit, signal: AbortSignal) {
 const phone = useLayoutQuery(phoneLayout)
 
 async function openResource(resource: 'texts' | 'notes' | 'maps', stage?: string) {
+  if (blocked.value.includes(panelGroups[resource]!)) return
   if (stage) {
     await changeStage(stage)
     if (disposed || selectedStage.value !== stage || entity.value?.id !== stage) return
@@ -687,6 +702,7 @@ async function openResource(resource: 'texts' | 'notes' | 'maps', stage?: string
 }
 
 async function openTextEditor() {
+  if (blocked.value.includes('document')) return
   const owner = entity.value
   const stageId = selectedStage.value
   if (!controller || publishing.value || !owner || !recovery.value || owner.work_method === 'sync') return
@@ -945,7 +961,7 @@ const cloudNotes = {
   },
 }
 const progressGate = ref(false)
-const progressWritable = computed(() => !paused.value && progressGate.value)
+const progressWritable = computed(() => activityWritable.value && !paused.value && progressGate.value)
 const progressSaving = ref(false)
 const progressSaveFailed = ref(false)
 const progressSaved = ref(false)
@@ -1293,8 +1309,8 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
     <PendingNoteNotice v-if="workspace && pendingNote && !busy && !error && !gameOnly" :retry-only="!recovery && !pendingNote.competingEventId"
       :key="pendingNote.edit.eventId" :pending="pendingNote" :busy="publishing || progressSaving || dirty"
       :can-retry="retryReady" @resolve="resolvePendingNote" />
-    <NotesPage ref="notesPage" v-if="!busy && resource && recovery" :cloud="cloudNotes" />
-    <article v-else-if="!busy && (recovery || emptyGame)" :class="{ 'cloud-reader': workspace && !gameOnly }" data-testid="cloud-project-notes">
+    <NotesPage ref="notesPage" v-if="!busy && !withheldPanel && resource && recovery" :cloud="cloudNotes" />
+    <article v-else-if="!busy && !withheldPanel && (recovery || emptyGame)" :class="{ 'cloud-reader': workspace && !gameOnly }" data-testid="cloud-project-notes">
       <template v-if="recovery">
       <h3 v-if="!result && !gameOnly && !detail && !inlineDocument">{{ recovery.project.name }}</h3>
       <p v-if="workspace && !paused && !gameOnly && !busy && !progressWritable && !writable.document && !writable.map && !writable.note && !writable.stage" class="cloud-reader__notice">{{ readOnlyLabels[locale.language] }}</p>
@@ -1307,19 +1323,19 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <p v-if="result && showTexts && !writable.document">{{ t('Для публикации документов все зарегистрированные устройства должны поддерживать синхронизацию документов.') }}</p>
       <div v-if="detail && entity" data-testid="cloud-project-metadata">
         <div :data-testid="current ? 'cloud-progress-read' : undefined">
-          <ProjectOverview :phone="phone && workspace" :text-disabled="publishing || progressSaving || entity.work_method === 'sync'"
+          <ProjectOverview :phone="phone && workspace" :text-disabled="blocked.includes('document') || publishing || progressSaving || entity.work_method === 'sync'"
             @open="openResource" :displayed-streak-entity="displayedStreak"
             :displayed-streak-scope="displayedStreak?.parent_project_id ? 'stage' : 'project'" :project="detail.project" :detail-entity="entity" cloud :is-shared-project="sharedProject"
             :unknown-total="detail.unknown.includes(entity.id)">
             <nav class="project-actions" :class="{ 'project-actions--wide': workspace && !phone }" :aria-label="t('Действия проекта')">
               <template v-if="!(phone && workspace)">
-                <button class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" @click="navigate('notes')">
+                <button class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="notes" :disabled="blocked.includes('note')" @click="navigate('notes')">
                   <IonIcon :icon="journalOutline" aria-hidden="true" />{{ t('Заметки') }}
                 </button>
-                <button class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="maps" @click="navigate('maps')">
+                <button class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="maps" :disabled="blocked.includes('map')" @click="navigate('maps')">
                   <IonIcon :icon="gitBranchOutline" aria-hidden="true" />{{ t('Карты') }}
                 </button>
-                <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="texts" :disabled="publishing || progressSaving" @click="openTextEditor">
+                <button v-if="(selectedStage || !recovery.stages.length) && entity.work_method !== 'sync'" class="nf-button nf-button--secondary project-notes-button" type="button" data-panel="texts" :disabled="blocked.includes('document') || publishing || progressSaving" @click="openTextEditor">
                   <IonIcon :icon="documentTextOutline" aria-hidden="true" />{{ t('Текст') }}
                 </button>
               </template>

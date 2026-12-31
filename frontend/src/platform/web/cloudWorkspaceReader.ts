@@ -2,14 +2,18 @@ import type { PortableDocument } from '@/cloud/documentCodec'
 import type { TiptapDocument } from '@/types/documents'
 import type { ProjectNote } from '@/types/notes'
 import type { BrowserCloudAccountSession } from './cloudAccountSession'
+import { BrowserCloudReadError } from './cloudRead'
 import type { NativeLegacyNote } from './localAuthorityRecords'
 
 type CloudReader = Pick<BrowserCloudAccountSession, 'readCloudProject' | 'readRecoveryProject'>
 
 export async function readCloudWorkspaceProject(reader: CloudReader, projectId: string, signal: AbortSignal, live = false) {
-  const metadata = await reader.readCloudProject(projectId, signal, live ? 'recovery' : 'cached-recovery').catch(() => null)
+  const metadata = await reader.readCloudProject(projectId, signal, live ? 'recovery' : 'cached-recovery').catch(error => {
+    if (error instanceof BrowserCloudReadError && ['sync_format_unsupported', 'sync_group_unsupported'].includes(error.code)) throw error
+    return null
+  })
   signal.throwIfAborted()
-  if (metadata?.empty || metadata?.planHead || metadata?.materials) return { kind: 'webProject' as const, metadata }
+  if (metadata?.blockedGroups?.length || metadata?.empty || metadata?.planHead || metadata?.materials) return { kind: 'webProject' as const, metadata }
   const project = await reader.readRecoveryProject(projectId, signal)
   return { kind: 'project' as const, project,
     ...(metadata?.nativeMetadataHead && metadata.cursor === project.cursor ? { nativeMetadata: metadata } : {}),

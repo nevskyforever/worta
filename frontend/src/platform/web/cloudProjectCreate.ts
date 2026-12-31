@@ -143,6 +143,8 @@ async function stage(scope: CloudProjectCreateScope, name: string, dependencies:
       }
     } finally { item.object.nonce.fill(0); item.object.ciphertext.fill(0) }
   }
+  // This retained ciphertext may have been produced by a previous Web build.
+  const unknownProducer = pending ? true : undefined
   if (!pending) {
     const created = await lease.use(amk => createCloudProjectMetadata({
       accountId: scope.canonicalUserId, canonicalUserId: scope.canonicalUserId, deviceId: scope.deviceId,
@@ -184,7 +186,7 @@ async function stage(scope: CloudProjectCreateScope, name: string, dependencies:
 
     let receipt = await storage.sync.readUploadReceipt(scope, eventId)
     if (!receipt) {
-      const push = await request(token => encryptedSyncV3Api.pushMetadata(token, scope.deviceId, [item], signal))
+      const push = await request(token => encryptedSyncV3Api.pushMetadata(token, scope.deviceId, [item], signal, unknownProducer))
       await storage.sync.commitUploadAcceptance(scope, queued.item, push)
       check()
       receipt = await storage.sync.readUploadReceipt(scope, eventId)

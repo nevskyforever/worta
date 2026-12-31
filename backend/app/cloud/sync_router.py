@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from .sync_profiles import read_profile, read_producers
 from ..dependencies import AuthenticatedUser, get_cloud_session, get_current_accepted_user
 from .schemas import (ENCRYPTED_SYNC_VERSION, MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES,
                       SYNC_PROTOCOL_VERSION, EncryptedSyncPullItem,
@@ -83,12 +84,14 @@ def register_device(device_id: UUID, current: AuthenticatedUser = Depends(get_cu
 
 
 @router.post('/push', response_model=SyncPushResponse)
-def push(request: SyncPushRequest, current: AuthenticatedUser = Depends(get_current_accepted_user),
+def push(http_request: Request, request: SyncPushRequest, current: AuthenticatedUser = Depends(get_current_accepted_user),
          session: Session = Depends(get_cloud_session)) -> SyncPushResponse:
     service = SyncService()
     try:
         service.require_protocol(request.protocol_version)
-        results, cursor = service.push(session, current.user.id, request.device_id, request.events)
+        results, cursor = service.push(session, current.user.id, request.device_id, request.events,
+                                       format_profile=read_profile(http_request),
+                                       producers=read_producers(http_request, len(request.events)))
     except SyncProtocolError as error:
         raise _error(error) from None
     return SyncPushResponse(results=[SyncPushResult(event_id=row.event_id, server_sequence=row.server_sequence,
@@ -113,7 +116,9 @@ async def encrypted_push(http_request: Request, current: AuthenticatedUser = Dep
         service = SyncService()
         service.require_protocol(request.protocol_version)
         service.require_encrypted_protocol(request.encrypted_sync_version)
-        return service.push_encrypted(session, current.user.id, request.device_id, request.items)
+        return service.push_encrypted(session, current.user.id, request.device_id, request.items,
+                                      format_profile=read_profile(http_request),
+                                      producers=read_producers(http_request, len(request.items)))
 
     try:
         results, cursor = await run_in_threadpool(push_in_worker)
@@ -126,10 +131,11 @@ async def encrypted_push(http_request: Request, current: AuthenticatedUser = Dep
 
 
 @router.get('/pull', response_model=SyncPullResponse)
-def pull(device_id: UUID, since: int = Query(ge=0, le=9_007_199_254_740_991), limit: int = Query(default=200, ge=1, le=500),
+def pull(http_request: Request, device_id: UUID, since: int = Query(ge=0, le=9_007_199_254_740_991), limit: int = Query(default=200, ge=1, le=500),
          protocol_version: int = Query(default=SYNC_PROTOCOL_VERSION),
          current: AuthenticatedUser = Depends(get_current_accepted_user),
          session: Session = Depends(get_cloud_session)) -> SyncPullResponse:
+    read_profile(http_request)
     service = SyncService()
     try:
         service.require_protocol(protocol_version)
@@ -144,12 +150,13 @@ def pull(device_id: UUID, since: int = Query(ge=0, le=9_007_199_254_740_991), li
 
 
 @router.get('/encrypted/pull', response_model=EncryptedSyncPullResponse)
-def encrypted_pull(device_id: UUID, since: int = Query(ge=0, le=9_007_199_254_740_991),
+def encrypted_pull(http_request: Request, device_id: UUID, since: int = Query(ge=0, le=9_007_199_254_740_991),
                    limit: int = Query(default=200, ge=1, le=500),
                    protocol_version: int = Query(default=SYNC_PROTOCOL_VERSION),
                    encrypted_sync_version: int = Query(default=ENCRYPTED_SYNC_VERSION),
                    current: AuthenticatedUser = Depends(get_current_accepted_user),
                    session: Session = Depends(get_cloud_session)) -> EncryptedSyncPullResponse:
+    read_profile(http_request)
     service = SyncService()
     try:
         service.require_protocol(protocol_version)
@@ -175,8 +182,9 @@ def encrypted_pull(device_id: UUID, since: int = Query(ge=0, le=9_007_199_254_74
 
 
 @router.post('/ack', status_code=status.HTTP_204_NO_CONTENT)
-def ack(request: SyncAckRequest, current: AuthenticatedUser = Depends(get_current_accepted_user),
+def ack(http_request: Request, request: SyncAckRequest, current: AuthenticatedUser = Depends(get_current_accepted_user),
         session: Session = Depends(get_cloud_session)) -> None:
+    read_profile(http_request)
     service = SyncService()
     try:
         service.require_protocol(request.protocol_version)

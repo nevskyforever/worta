@@ -48,6 +48,27 @@ async function setup() {
   return { session, key, signal, baseline, current, projectId, log, accountId: header.account_id, deviceId }
 }
 
+it('blocks writes and conflict resolution against hidden groups before composing a replacement history', async () => {
+  const { session, signal, baseline, current, projectId } = await setup()
+  const upload = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace')
+  const game = vi.spyOn(encryptedSyncV3Api, 'tradeGame')
+  const catalog = vi.spyOn(encryptedSyncV3Api, 'pushCatalog')
+  Object.assign(current, { blockedGroups:['activity', 'note'], cursor:10, game:undefined })
+  const blocked = { code:'sync_group_unsupported' }
+  await expect(session.tradeGame(projectId, baseline.cursor, 0, 'start', signal)).rejects.toMatchObject(blocked)
+  await expect(session.saveWebProgress(projectId, null, baseline.cursor, null, {total:2}, signal, baseline)).rejects.toMatchObject(blocked)
+  await expect(session.changeCatalog(baseline, {kind:'folder', id:'F1',name:'Drafts'}, signal)).rejects.toMatchObject(blocked)
+  const material = { projectId, stageId:null, cursor:baseline.cursor, eventId:crypto.randomUUID() }
+  await expect(session.saveWebMaterial({ ...material, kind:'map', data:{} }, signal, [], baseline)).rejects.toMatchObject(blocked)
+  await expect(session.saveWebMaterial({ ...material, kind:'note', create:false, noteId:crypto.randomUUID(),
+    title:'Draft', content:'unsent', tags:[], pinned:false, checklist:[] }, signal, [], baseline)).rejects.toMatchObject(blocked)
+  Object.assign(current, { blockedGroups:['document'] })
+  await expect(session.saveWebProgress(projectId, null, baseline.cursor, null, {total:2,document:true}, signal, baseline)).rejects.toMatchObject(blocked)
+  expect(upload).not.toHaveBeenCalled()
+  expect(game).not.toHaveBeenCalled()
+  expect(catalog).not.toHaveBeenCalled()
+})
+
 it('re-pins a folder edit over an unrelated metadata update only with unchanged project owners', async () => {
   const { session, key, signal, baseline, current, projectId, log, accountId, deviceId } = await setup()
   const metadata = projects[0]!.event as ProjectMetadataEvent

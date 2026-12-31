@@ -67,8 +67,67 @@ describe('explicit metadata migration runtime', () => {
       native as never, inbox as never, ack as never, api as never, pageSize)
     const capabilities = vi.spyOn((await import('@/api/encryptedSyncV2')).encryptedSyncV2Api, 'capabilities')
       .mockImplementation(async () => ({ supported_transport_version: 2, writer_transport_version: mode, cutover_epoch: 1 }) as never)
-    return { runtime, native, api, ack, status, capabilities, mode: (value: number) => { mode = value } }
+    return { runtime, native, inbox, api, ack, status, capabilities, mode: (value: number) => { mode = value } }
   }
+
+  it('resumes selective pulls from native storage on each page and returns to the complete prefix when unblocked', async () => {
+    const h = await setup()
+    const scope = { account_id: 'local', canonical_user_id: USER, device_id: DEVICE }
+    const compatibility = vi.fn().mockResolvedValueOnce(['map']).mockResolvedValueOnce([])
+    const resumeSelection = vi.fn().mockResolvedValueOnce(7).mockResolvedValueOnce(9).mockResolvedValueOnce(3)
+    Object.assign(h.api, { compatibility })
+    Object.assign(h.native, { resumeSelection })
+    const groups = await h.runtime.compatibility('local', DEVICE)
+    if (!groups) throw new Error('Expected the negotiated selection')
+    expect(compatibility).toHaveBeenCalledExactlyOnceWith('token')
+    for (const [since, next, hasMore] of [[7, 9, true], [9, 11, false]] as const) {
+      const page = { protocol_version: 3 as const, encrypted_sync_version: 3 as const, items: [],
+        next_cursor: next, has_more: hasMore, compatibility: { profile: 1 as const, blocked: groups, deferred: [since + 1, next] } }
+      h.api.pull.mockResolvedValueOnce(page)
+      h.native.commitV3Page.mockResolvedValueOnce({ committed_cursor: next, new_events: 0, replayed_events: 0, has_more: hasMore })
+      expect((await h.runtime.pullOnce('local', DEVICE, groups)).committed_cursor).toBe(next)
+      expect(h.api.pull).toHaveBeenLastCalledWith('token', DEVICE, since, 200, undefined, true)
+      expect(h.native.commitV3Page).toHaveBeenLastCalledWith(scope, since, page)
+    }
+    h.api.pull.mockResolvedValueOnce({ protocol_version: 3, encrypted_sync_version: 3, items: [],
+      next_cursor: 3, has_more: false, compatibility: { profile: 1, blocked: [], deferred: [] } })
+    await h.runtime.pullOnce('local', DEVICE, await h.runtime.compatibility('local', DEVICE))
+    expect(resumeSelection.mock.calls).toEqual([[scope, ['map']], [scope, ['map']], [scope, []]])
+    expect(h.api.pull).toHaveBeenLastCalledWith('token', DEVICE, 3, 200, undefined, true)
+    expect(h.inbox.readPullState).not.toHaveBeenCalled()
+    expect(h.ack.commit).not.toHaveBeenCalled()
+  })
+
+  it('rejects a missing selective cursor or changed profile before committing while preserving legacy pulls', async () => {
+    const h = await setup()
+    await expect(h.runtime.pullOnce('local', DEVICE, ['map'])).rejects.toThrow('sync_selection_unavailable')
+    expect(h.api.pull).not.toHaveBeenCalled()
+    const resumeSelection = vi.fn().mockResolvedValue(0)
+    Object.assign(h.native, { resumeSelection })
+    h.api.pull.mockResolvedValueOnce({ protocol_version: 3, encrypted_sync_version: 3, items: [],
+      next_cursor: 1, has_more: false, compatibility: { profile: 1, blocked: ['note'], deferred: [1] } })
+    await expect(h.runtime.pullOnce('local', DEVICE, ['map'])).rejects.toMatchObject({ code: 'sync_profile_changed' })
+    // The next response has no profile at all. It is valid only for a legacy request.
+    await expect(h.runtime.pullOnce('local', DEVICE, ['map'])).rejects.toMatchObject({ code: 'sync_profile_changed' })
+    expect(h.native.commitV3Page).not.toHaveBeenCalled()
+    expect(await h.runtime.compatibility('local', DEVICE)).toBeNull()
+    await h.runtime.pullOnce('local', DEVICE)
+    expect(h.api.pull).toHaveBeenLastCalledWith('token', DEVICE, 0)
+    expect(h.native.commitV3Page).toHaveBeenCalledOnce()
+    expect(resumeSelection).toHaveBeenCalledTimes(2)
+  })
+
+  it('requires a negotiated profile to lift a persisted replay barrier', async () => {
+    const h = await setup()
+    const replayPending = vi.fn().mockResolvedValue(true)
+    Object.assign(h.native, { replayPending })
+    expect(await h.runtime.replayPending('local', DEVICE, [])).toBe(true)
+    await expect(h.runtime.replayPending('local', DEVICE, null)).rejects.toMatchObject({ code: 'sync_format_unsupported' })
+    await expect(h.runtime.replayPending('local', DEVICE, [], 7)).rejects.toMatchObject({ code: 'sync_format_unsupported' })
+    replayPending.mockResolvedValueOnce(false)
+    expect(await h.runtime.replayPending('local', DEVICE, [], 8)).toBe(false)
+    expect(replayPending).toHaveBeenLastCalledWith({ account_id: 'local', canonical_user_id: USER, device_id: DEVICE }, [], 8)
+  })
 
   it('routes sealed v2 metadata through the all-reader-gated endpoint without altering v1 transport', async () => {
     const h=await setup()

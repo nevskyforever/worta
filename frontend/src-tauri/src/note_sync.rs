@@ -12261,27 +12261,38 @@ pub(crate) fn commit_note_sync_inbound_page(
     connection: &mut Connection,
     command: &CommitNoteSyncInboundPageCommand,
 ) -> Result<CommitNoteSyncInboundPageResult, NoteSyncError> {
-    commit_encrypted_sync_inbound_page(connection, &command.into(), false)
+    commit_encrypted_sync_inbound_page(connection, &command.into(), false, None)
 }
 
 pub(crate) fn commit_v3_sync_inbound_page(
     connection: &mut Connection,
     command: &CommitNoteSyncInboundPageCommand,
 ) -> Result<CommitNoteSyncInboundPageResult, NoteSyncError> {
-    commit_encrypted_sync_inbound_page(connection, &command.into(), true)
+    commit_encrypted_sync_inbound_page(connection, &command.into(), true, None)
 }
 
 pub(crate) fn commit_mixed_sync_inbound_page(
     connection: &mut Connection,
     command: &CommitMixedSyncInboundPageCommand,
 ) -> Result<CommitNoteSyncInboundPageResult, NoteSyncError> {
-    commit_encrypted_sync_inbound_page(connection, command, true)
+    commit_encrypted_sync_inbound_page(connection, command, true, None)
+}
+
+pub(crate) fn commit_selective_sync_inbound_page(
+    connection: &mut Connection,
+    command: &CommitMixedSyncInboundPageCommand,
+    deferred: &[i64],
+    blocked: &[String],
+) -> Result<CommitNoteSyncInboundPageResult, NoteSyncError> {
+    let delivery = crate::sync_compatibility::SelectivePage::new(command, blocked, deferred)?;
+    commit_encrypted_sync_inbound_page(connection, command, true, Some(delivery))
 }
 
 fn commit_encrypted_sync_inbound_page(
     connection: &mut Connection,
     command: &CommitMixedSyncInboundPageCommand,
     allow_metadata: bool,
+    selective: Option<crate::sync_compatibility::SelectivePage<'_>>,
 ) -> Result<CommitNoteSyncInboundPageResult, NoteSyncError> {
     if command.items.len() > 200
         || !(0..=MAX_SYNC_INTEGER).contains(&command.expected_cursor)
@@ -12292,6 +12303,7 @@ fn commit_encrypted_sync_inbound_page(
         ));
     }
     if command.items.is_empty()
+        && (selective.is_none() || command.expected_cursor == command.next_cursor)
         && (command.next_cursor != command.expected_cursor || command.has_more)
     {
         return Err(NoteSyncError::InvalidEnvelope("invalid empty inbox page"));
@@ -12303,11 +12315,15 @@ fn commit_encrypted_sync_inbound_page(
         &command.device_id,
         &command.canonical_user_id,
     )?;
-    let current: i64 = transaction.query_row(
+    let prefix: i64 = transaction.query_row(
         "SELECT pull_cursor FROM cloud_sync_state WHERE account_id=?1",
         [&command.account_id],
         |row| row.get(0),
     )?;
+    let current = match &selective {
+        Some(page) => page.cursor(&transaction, command, prefix)?,
+        None => prefix,
+    };
     // A lost IPC result may replay the exact page after its transaction
     // committed.  Permit only that non-regressing shape; every item is still
     // compared below and any missing/conflicting row rolls the transaction back.
@@ -12315,7 +12331,9 @@ fn commit_encrypted_sync_inbound_page(
     if current != command.expected_cursor && !exact_replay {
         return Err(NoteSyncError::InvalidEnvelope("stale pull cursor"));
     }
-    if exact_replay {
+    // Selective pages already prove every position, including the identical
+    // deferred list. A newly blocked position may have a retained inbox row.
+    if exact_replay && selective.is_none() {
         let stored_page_events: i64 = transaction.query_row(
             "SELECT (SELECT COUNT(*) FROM cloud_sync_inbox WHERE account_id=?1 AND server_sequence>?2 AND server_sequence<=?3) +
              (SELECT COUNT(*) FROM cloud_sync_account_inbox WHERE account_id=?1 AND server_sequence>?2 AND server_sequence<=?3)",
@@ -12562,11 +12580,15 @@ fn commit_encrypted_sync_inbound_page(
         }
         previous = item.server_sequence;
     }
-    if !command.items.is_empty() && command.next_cursor != previous {
+    if selective.is_none() && !command.items.is_empty() && command.next_cursor != previous {
         return Err(NoteSyncError::InvalidEnvelope("next cursor mismatch"));
     }
     if !exact_replay {
-        transaction.execute("UPDATE cloud_sync_state SET pull_cursor=?1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE account_id=?2 AND pull_cursor=?3", rusqlite::params![command.next_cursor,command.account_id,command.expected_cursor])?;
+        let next_prefix = match &selective {
+            Some(page) => page.advance(&transaction, command, prefix)?,
+            None => command.next_cursor,
+        };
+        transaction.execute("UPDATE cloud_sync_state SET pull_cursor=?1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE account_id=?2 AND pull_cursor=?3", rusqlite::params![next_prefix,command.account_id,prefix])?;
     }
     transaction.commit()?;
     Ok(CommitNoteSyncInboundPageResult {

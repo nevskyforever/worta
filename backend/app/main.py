@@ -293,6 +293,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         allow_credentials=False,
         allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
         allow_headers=['Content-Type', 'X-NFProgress-Token', 'Authorization',
+                       'X-Worta-Sync-Profile', 'X-Worta-Selective', 'X-Worta-Producers',
                        'X-WORTA-Crypto-Version', 'X-WORTA-AAD-Version', 'X-WORTA-Nonce'],
         expose_headers=['X-WORTA-Crypto-Version', 'X-WORTA-AAD-Version', 'X-WORTA-Nonce'],
     )

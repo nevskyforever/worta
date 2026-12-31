@@ -310,6 +310,12 @@
   },
   {
     "children": [],
+    "content": "<html><body><h2>Sync compatibility</h2><p>When a device cannot read a new format, worta defers those items and related edits. Independent items keep syncing. If the project structure is unavailable, all sync pauses. The next sync with a compatible version checks the deferred edits and automatically merges compatible changes. Desktop edits stay on the device. On the web, keep the tab with unsaved edits open.</p></body></html>",
+    "key": "cloud_sync_compatibility",
+    "title": "Sync compatibility"
+  },
+  {
+    "children": [],
     "content": "<html><body><h2>Migrating game bonuses</h2><p>Update the app and open the web version on connected devices. Start sync in desktop settings. Permanent bonuses are retained and temporary effects keep their original expiry. Expired effects and earned rewards are never reissued. Collect your deposit at the bank when it matures. Previous interest withdrawals are already accounted for.</p></body></html>",
     "key": "cloud_bonus_migration",
     "title": "Migrating game bonuses"

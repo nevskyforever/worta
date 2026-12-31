@@ -341,7 +341,7 @@ async function synchronizeAll(projectId?: string): Promise<void> {
           const pending = cloud.status === 'remaining_work' || cloud.status === 'blocked'
           if (kind !== 'error') kind = pending ? 'warning' : 'error'
           const warning = connected() ? cloud.projectBindingWarning : null
-          message = sourceWarning + t(warning ?? 'Часть изменений ещё не синхронизирована.')
+          message = sourceWarning + (cloud.formatWarning ?? t(warning ?? 'Часть изменений ещё не синхронизирована.'))
         }
       }
     }

@@ -12,6 +12,7 @@ from .blob_store import FileSystemBlobStore
 from .encrypted_blobs_service import (BlobMetadata, EncryptedBlobError,
                                       EncryptedBlobService, MAX_COVER_CIPHERTEXT_BYTES)
 from .schemas import decode_canonical_base64url
+from .sync_profiles import read_profile, read_producers
 
 
 router = APIRouter(prefix='/api/v1/cloud/projects', tags=['encrypted cover blobs'])
@@ -74,13 +75,16 @@ async def _ciphertext(request: Request) -> bytes:
 async def upload_cover(project_id: str, blob_id: UUID, request: Request,
                        current: AuthenticatedUser = Depends(get_current_accepted_user),
                        session: Session = Depends(get_cloud_session)) -> dict[str, object]:
+    profile = read_profile(request)
+    producer, = read_producers(request, 1)
     if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/octet-stream':
         raise HTTPException(status_code=422, detail={'code': 'invalid_encrypted_blob', 'message': 'Invalid encrypted blob.'})
     metadata = _metadata(project_id, blob_id, request.headers.get('X-WORTA-Crypto-Version'),
                          request.headers.get('X-WORTA-AAD-Version'), request.headers.get('X-WORTA-Nonce'))
     ciphertext = await _ciphertext(request)
     try:
-        duplicate = EncryptedBlobService(_store(request)).upload(session, current.user.id, metadata, ciphertext)
+        duplicate = EncryptedBlobService(_store(request)).upload(
+            session, current.user.id, metadata, ciphertext, format_profile=profile, producer_app_version=producer)
     except EncryptedBlobError as error:
         raise _error(error) from None
     return {'blob_id': str(blob_id), 'project_id': project_id, 'kind': 'project_cover',
@@ -91,6 +95,7 @@ async def upload_cover(project_id: str, blob_id: UUID, request: Request,
 def download_cover(project_id: str, blob_id: UUID, request: Request,
                    current: AuthenticatedUser = Depends(get_current_accepted_user),
                    session: Session = Depends(get_cloud_session)) -> Response:
+    read_profile(request)
     try:
         row, ciphertext = EncryptedBlobService(_store(request)).download(session, current.user.id, project_id, blob_id)
     except EncryptedBlobError as error:

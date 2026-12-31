@@ -12,6 +12,7 @@ import { BrowserCloudAccountSession } from './cloudAccountSession'
 import { readCloudWorkspaceProject } from './cloudWorkspaceReader'
 import { globalStreakView } from './streakView'
 import * as replay from './replayStorage'
+import * as cache from './verifiedReadCache'
 import { sealWebMaterial } from './materialAuthor'
 import { appendWebMaterial, emptyMaterials } from './webMaterials'
 import { sealWebStage } from './webStructure'
@@ -72,6 +73,128 @@ function webHistory() {
       nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
   }))
 }
+
+function selectivePage(next: number, blocked: string[], deferred: number[], items: V3PullItem[] = []) {
+  return JSON.stringify({
+    protocol_version: 3, encrypted_sync_version: 3, next_cursor: next, has_more: next < high,
+    compatibility: { profile: 1, blocked, deferred, producers: items.map(() => '6.2.0') },
+    items: items.map(({event, object}) => ({event, object: {...object,
+      nonce: encodeBase64Url(object.nonce), ciphertext: encodeBase64Url(object.ciphertext)}})),
+  })
+}
+
+it('keeps verified notes available across an entirely deferred page without treating unavailable progress as zero', async () => {
+  webHistory()
+  const scope = { accountId:'local', canonicalUserId:base.header.account_id, deviceId:base.header.device_id }
+  const draft = { kind:'note' as const, projectId:'project', stageId:null, create:true, cursor:1,
+    eventId:crypto.randomUUID(), noteId:crypto.randomUUID(), title:'First', content:'Text', tags:[], pinned:false, checklist:[] }
+  const { event, object } = (await sealWebMaterial(scope, await read('recovery'), draft, amk)).item
+  const note = { event: { ...event, device_id: scope.deviceId, server_sequence: 4 }, object }
+  high = 4
+  const blocked = ['activity', 'document']
+  const history = vi.mocked(encryptedSyncV3Api.recoveryRaw).mockImplementation(async (_, cursor) => {
+    if (cursor === 0) return selectivePage(1, blocked, [], rows)
+    if (cursor === 1) return selectivePage(3, blocked, [2,3])
+    return selectivePage(high, blocked, [], [note])
+  })
+  const ack = vi.spyOn(encryptedSyncV3Api, 'ack')
+  const project = await read('recovery')
+  expect(project).toMatchObject({ blockedGroups: blocked, cursor: 4, writerAuthorized: false, ready: false,
+    declarationAllowed: false, materials: { notes: [{ content: 'Text' }] } })
+  expect(project.progress).toBeUndefined()
+  expect(project.game).toBeUndefined()
+  expect(project.empty).toBeUndefined()
+  expect(history.mock.calls.slice(-3).map(call => [call[1], call[6]])).toEqual([[0,true], [1,true], [3,true]])
+  expect(ack).not.toHaveBeenCalled()
+  await expect(feed()).rejects.toThrow()
+  expect(history.mock.calls.at(-1)?.[6]).toBe(false)
+  // A group cannot be simultaneously hidden and used as a conflict parent.
+  blocked.push('note')
+  await expect(read('recovery')).rejects.toThrow()
+})
+
+it('pins availability for the entire account and never falls back to legacy replay on a format refusal', async () => {
+  webHistory()
+  high = 2
+  const history = vi.mocked(encryptedSyncV3Api.recoveryRaw)
+    .mockResolvedValueOnce(selectivePage(1, ['note'], [], rows))
+    .mockResolvedValueOnce(selectivePage(2, ['map'], [2]))
+  const legacy = vi.fn()
+  await expect(readCloudWorkspaceProject({ readCloudProject: () => read('recovery'), readRecoveryProject: legacy },
+    'project', new AbortController().signal)).rejects.toMatchObject({ code: 'sync_format_unsupported' })
+  expect(legacy).not.toHaveBeenCalled()
+  history.mockResolvedValueOnce(selectivePage(2, ['document'], [], rows))
+  await expect(read('recovery')).rejects.toThrow()
+  history.mockRejectedValueOnce(new ApiError(409, 'sync_format_unsupported', ''))
+  await expect(read('recovery')).rejects.toMatchObject({ code: 'sync_format_unsupported' })
+})
+
+it('saves an independent document only after its authenticated echo in the same partial view', async () => {
+  webHistory()
+  high = 2
+  const session = new BrowserCloudAccountSession({auth})
+  const scope = { accountId:'local', canonicalUserId:base.header.account_id, deviceId:base.header.device_id }
+  const signal = new AbortController().signal
+  Object.assign(session, {
+    unlockedSync: () => ({ scope, signal, check: () => signal.throwIfAborted(),
+      lease: { use: (fn: (value: AccountMasterKey) => unknown) => fn(amk) },
+      request: (send: (token: string) => Promise<unknown>) => send('test') }),
+    readCloudProject: () => read('recovery'),
+  })
+  vi.mocked(encryptedSyncV3Api.recoveryRaw).mockImplementation(async () => selectivePage(high, ['activity'], [2], rows))
+  vi.spyOn(encryptedSyncV3Api, 'materialCapabilities').mockResolvedValue({stage:true,note:true,map:true,document:true})
+  vi.spyOn(encryptedSyncV3Api, 'compressionReaderCapabilities').mockResolvedValue(undefined)
+  vi.spyOn(encryptedSyncV3Api, 'documentDeltaReader').mockResolvedValue(undefined)
+  const upload = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, device, items, pin) => {
+    expect(pin).toMatchObject({ cursor: 2, epoch: 2, parentId: null })
+    const { event, object } = items[0]!
+    rows.push({ event: { ...event, device_id:device, server_sequence:++high }, object:structuredClone(object) })
+    return {protocol_version:3, encrypted_sync_version:3, results:[], current_cursor:high}
+  })
+  const edit = { kind:'document' as const, projectId:'project', stageId:null, cursor:high, eventId:crypto.randomUUID(),
+    title:'Draft', content:{ type:'doc', content:[{ type:'paragraph' }] } }
+  const saved = await session.saveWebMaterial(edit, signal)
+  expect(saved).toMatchObject({ blockedGroups:['activity'], cursor:3, materials:{documents:[{title:'Draft'}]} })
+  expect(saved.progress).toBeUndefined()
+  expect(upload).toHaveBeenCalledOnce()
+})
+
+it('exposes partial catalog status and clears it after a complete confirmed refresh', async () => {
+  webHistory()
+  const session = new BrowserCloudAccountSession({auth})
+  const signal = new AbortController().signal
+  Object.assign(session, {
+    unlockedSync: () => ({ signal, scope: { deviceId: base.header.device_id }, check: () => signal.throwIfAborted(),
+      lease: { localAccountId:'local', canonicalUserId:base.header.account_id, authEpoch:auth.requireContext().authEpoch,
+        keyEpoch:1, keyContextId:'key', isCurrent:() => active, use:(fn: (value: AccountMasterKey) => unknown) => fn(amk) },
+      request: (send: (token: string) => Promise<unknown>) => send('test') }),
+  })
+  const log = vi.spyOn(session.diagnostics, 'record')
+  high = 2
+  const cached = vi.spyOn(cache, 'cachedTransport')
+  const history = vi.mocked(encryptedSyncV3Api.recoveryRaw)
+    .mockResolvedValueOnce(selectivePage(1, ['note'], [], rows))
+    .mockResolvedValueOnce(selectivePage(2, ['note'], [2]))
+  const view = (await session.readCatalogProjects(['project'], signal)).get('project')
+  expect(view).toMatchObject({ blockedGroups:['note'], cursor:2 })
+  expect(view).not.toHaveProperty('empty')
+  expect(session.blockedGroups).toEqual(['note'])
+  expect(log.mock.calls.map(row => row[2])).toEqual(['requested','started','blocker'])
+  vi.spyOn(encryptedSyncV3Api, 'materialCapabilities').mockResolvedValue({stage:true,note:true,map:true,document:true})
+  vi.spyOn(encryptedSyncV3Api, 'compressionReaderCapabilities').mockResolvedValue(undefined)
+  vi.spyOn(encryptedSyncV3Api, 'documentDeltaReader').mockResolvedValue(undefined)
+  expect(await session.materialCapabilities(signal)).toEqual({stage:false,note:false,map:false,document:true})
+  const h = base.header
+  rows.push(await item({ ...base, header: { ...h, event_id:crypto.randomUUID(), operation:'update',
+    revision:2, generation:2, parent_event_ids:[h.event_id] } }, 2))
+  history.mockResolvedValueOnce(selectivePage(1, [], [], [rows[0]!]))
+    .mockResolvedValueOnce(selectivePage(2, [], [], [rows[1]!]))
+  expect((await session.readCatalogProjects(['project'], signal)).get('project')).toMatchObject({cursor:2, empty:true})
+  expect(session.blockedGroups).toEqual([])
+  expect(log.mock.calls.at(-1)?.[2]).toBe('succeeded')
+  expect(cached).toHaveBeenCalledTimes(2)
+  expect(cached.mock.calls[0]![1]).not.toEqual(cached.mock.calls[1]![1])
+})
 
 it('restarts a pinned catalog read once on a moved snapshot or transport failure', async () => {
   webHistory()
@@ -495,6 +618,27 @@ function priorReplay() {
   } as unknown as replay.ReplayStorage)
   return { snapshot, open, close }
 }
+
+it('keeps a native read-only recovery outside the legacy ledger and refuses an incomplete native capture', async () => {
+  const { snapshot, open, close } = priorReplay()
+  const prior = structuredClone(snapshot)
+  high = 2
+  const browser = crypto.randomUUID()
+  const history = vi.spyOn(encryptedSyncV3Api, 'recoveryRaw').mockResolvedValue(selectivePage(2, ['activity'], [2], rows))
+  const readOnly = await read('recovery', undefined, browser)
+  expect(readOnly).toMatchObject({ nativeBootstrap:true, blockedGroups:['activity'], ready:false, writerAuthorized:false })
+  expect(readOnly.nativeMetadataHead).toBeUndefined()
+  expect(readOnly.planHead).toBeUndefined()
+  expect(open).toHaveBeenCalledOnce()
+  expect(close).toHaveBeenCalledOnce()
+  expect(snapshot).toEqual(prior)
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue({current_cursor:high, projects:[{
+    project_id:'project', bootstrap_id:base.header.bootstrap_id, origin_device_id:base.header.device_id,
+    state:'active', initial_event_count:1, initial_max_server_sequence:1,
+  }]})
+  history.mockResolvedValueOnce(selectivePage(2, ['note'], [1], [await item(base, 2)]))
+  await expect(read('recovery', undefined, browser)).rejects.toMatchObject({ code:'sync_format_unsupported' })
+})
 
 it.each(['document', 'map'] as const)('checks Desktop %s branches across pages, including resolutions and tombstones', async kind => {
   const { open } = priorReplay()

@@ -147,7 +147,8 @@ def test_work_positions_upgrade_roundtrip_constraints_and_cascade(cloud_client):
     document, mindmap = push('document'), push('map')
     command.downgrade(config, previous)
     assert not inspect(engine).has_table('work_positions')
-    history = text('SELECT * FROM sync_events JOIN encrypted_objects USING(user_id,event_id) ORDER BY server_sequence')
+    history = text("""SELECT to_jsonb(e) - 'format_profile' - 'producer_app_version', o.*
+                      FROM sync_events e JOIN encrypted_objects o USING(user_id,event_id) ORDER BY server_sequence""")
     with engine.connect() as db:
         before = db.execute(history).all()
     command.upgrade(config, 'head')
@@ -174,7 +175,7 @@ def test_work_positions_upgrade_roundtrip_constraints_and_cascade(cloud_client):
         command.downgrade(config, previous)
     assert client.get(PATH + document, headers=headers).json() == _envelope()
     with engine.begin() as db:
-        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'game_streak_reward_events'
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'sync_profiles'
         assert db.execute(history).all() == before
         db.execute(text('DELETE FROM sync_events WHERE event_id=:event'), {'event': document})
         assert str(db.scalar(text('SELECT event_id FROM work_positions'))) == mindmap

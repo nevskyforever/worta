@@ -30,9 +30,11 @@ from .schemas import (CompressionReaderCapability, CompressionWriterRequest,Proj
                       MaterialWriterRequest, MaterialWriterGate,
     GameReaderCapabilities, ProgressReaderCapabilities, WebGameWriteGate, WebDocumentWriteGate, WebProgressWriteGate, MapReaderCapabilities, ContentNoteReaderCapabilities, ContentNoteCapabilityGate, V3ReaderReadyRequest, V3CutoverRequest, V3CutoverResponse, V3SyncPullEvent,
                       encode_canonical_base64url, AccountEncryptedPushRequest, AccountSyncPullEvent)
-from .services import SyncProtocolError, SyncService
+from .services import (SyncProtocolError, SyncService, SYNC_GROUPS,
+                       blocked_sync_groups, require_readable_groups)
 from .storage import StorageBudget
-from .models import AuthSession, CloudProject, SyncEvent, SyncUserState, User, WorkPosition
+from .models import AuthSession, CloudProject, SyncEvent, SyncUserState, User, WebPreferences as PreferencesRow, WorkPosition
+from .sync_profiles import BASELINE_PROFILE, read_profile, read_producers, require_supported_profile
 from .tokens import utc_now
 from .sync_router import _error, _inline_json_schema, _read_encrypted_push_body
 
@@ -212,37 +214,45 @@ class WebPreferences(BaseModel):
 
 
 @router.get('/preferences', response_model=WebPreferences | None)
-def read_preferences(response: Response, current: AuthenticatedUser = Depends(get_current_accepted_user),
+def read_preferences(request: Request, response: Response, current: AuthenticatedUser = Depends(get_current_accepted_user),
                      session: Session = Depends(get_cloud_session)) -> WebPreferences | None:
+    read_profile(request)
     response.headers['Cache-Control'] = 'no-store'
-    row = session.execute(text('SELECT revision,nonce,ciphertext FROM web_preferences WHERE user_id=:uid'),
-                          {'uid': current.user.id}).one_or_none()
+    row = session.get(PreferencesRow, current.user.id)
     if row is None:
         return None
+    require_supported_profile(row.format_profile)
     return WebPreferences(revision=row.revision, object=ObjectEnvelopeDto(
         crypto_version=2, aad_version=2, nonce=encode_canonical_base64url(row.nonce),
         ciphertext=encode_canonical_base64url(row.ciphertext)))
 
 
 @router.put('/preferences', response_model=int)
-def write_preferences(body: WebPreferences, current: AuthenticatedUser = Depends(get_current_accepted_user),
+def write_preferences(body: WebPreferences, request: Request, current: AuthenticatedUser = Depends(get_current_accepted_user),
                       session: Session = Depends(get_cloud_session)) -> int:
+    profile = read_profile(request)
+    producer, = read_producers(request, 1)
     envelope = body.object
     ciphertext = decode_canonical_base64url(envelope.ciphertext)
     if envelope.crypto_version != 2 or envelope.aad_version != 2 or len(ciphertext) != 1040:
         raise HTTPException(422, detail={'code': 'invalid_preferences_envelope'})
     params = dict(uid=current.user.id, revision=body.revision, nonce=decode_canonical_base64url(envelope.nonce),
-                  ciphertext=ciphertext)
+                  ciphertext=ciphertext, profile=profile, producer=producer, baseline=BASELINE_PROFILE)
     # Separate from project events. No impact on native reader eligibility or ACK.
     statement = ("""
-        INSERT INTO web_preferences (user_id,revision,nonce,ciphertext) VALUES (:uid,:revision,:nonce,:ciphertext)
+        INSERT INTO web_preferences (user_id,revision,nonce,ciphertext,format_profile,producer_app_version)
+        VALUES (:uid,:revision,:nonce,:ciphertext,:profile,:producer)
         ON CONFLICT DO NOTHING RETURNING revision
     """ if body.revision == 1 else """
-        UPDATE web_preferences SET revision=:revision,nonce=:nonce,ciphertext=:ciphertext
-        WHERE user_id=:uid AND revision=:revision-1 AND nonce<>:nonce RETURNING revision
+        UPDATE web_preferences SET revision=:revision,nonce=:nonce,ciphertext=:ciphertext,
+                                   format_profile=:profile,producer_app_version=:producer
+        WHERE user_id=:uid AND revision=:revision-1 AND nonce<>:nonce
+          AND (format_profile IS NULL OR format_profile=:baseline) RETURNING revision
     """)
     saved = session.scalar(text(statement), params)
     if saved is None:
+        require_supported_profile(session.scalar(
+            select(PreferencesRow.format_profile).where(PreferencesRow.user_id == current.user.id)))
         raise HTTPException(409, detail={'code': 'preferences_changed'})
     session.commit()
     return saved
@@ -258,27 +268,37 @@ def _position_source(user_id: UUID, event_id: UUID):
 
 
 def _work_position(session: Session, user_id: UUID, event_id: UUID) -> ObjectEnvelopeDto | None:
-    row = session.execute(_position_source(user_id, event_id).join(WorkPosition).add_columns(
+    row = session.execute(_position_source(user_id, event_id).outerjoin(WorkPosition).add_columns(
+        SyncEvent.entity_type, SyncEvent.format_profile.label('source_profile'), WorkPosition.format_profile,
         WorkPosition.nonce, WorkPosition.ciphertext,
     )).one_or_none()
     if row is None:
         return None
+    require_supported_profile(row.source_profile)
+    if {row.entity_type, 'structure'}.intersection(blocked_sync_groups(session, user_id)):
+        raise HTTPException(409, detail={'code': 'sync_format_unsupported'})
+    if row.nonce is None:
+        return None
+    require_supported_profile(row.format_profile)
     return ObjectEnvelopeDto(crypto_version=2, aad_version=2, nonce=encode_canonical_base64url(row.nonce),
                              ciphertext=encode_canonical_base64url(row.ciphertext))
 
 
 @router.get('/work-positions/{event_id}', response_model=ObjectEnvelopeDto | None)
-def read_work_position(event_id: UUID, response: Response,
+def read_work_position(event_id: UUID, request: Request, response: Response,
                        current: AuthenticatedUser = Depends(get_current_accepted_user),
                        session: Session = Depends(get_cloud_session)) -> ObjectEnvelopeDto | None:
+    read_profile(request)
     response.headers['Cache-Control'] = 'no-store'
     return _work_position(session, current.user.id, event_id)
 
 
 @router.put('/work-positions/{event_id}', response_model=ObjectEnvelopeDto)
-def write_work_position(event_id: UUID, body: ObjectEnvelopeDto, response: Response,
+def write_work_position(event_id: UUID, body: ObjectEnvelopeDto, request: Request, response: Response,
                         current: AuthenticatedUser = Depends(get_current_accepted_user),
                         session: Session = Depends(get_cloud_session)) -> ObjectEnvelopeDto:
+    profile = read_profile(request)
+    producer, = read_producers(request, 1)
     response.headers['Cache-Control'] = 'no-store'
     ciphertext = decode_canonical_base64url(body.ciphertext)
     if body.crypto_version != 2 or body.aad_version != 2 or len(ciphertext) != 2064:
@@ -294,12 +314,12 @@ def write_work_position(event_id: UUID, body: ObjectEnvelopeDto, response: Respo
     nonce = decode_canonical_base64url(body.nonce)
     storage.charge(len(nonce) + len(ciphertext))
     source = _position_source(user_id, event_id).add_columns(
-        literal(nonce), literal(ciphertext),
+        literal(nonce), literal(ciphertext), literal(profile), literal(producer),
     )
     # Keep the first write immutable. A separate SELECT sees the winning row
     # even when another device committed while our INSERT waited for it.
     session.execute(insert(WorkPosition).from_select(
-        ['user_id', 'event_id', 'nonce', 'ciphertext'], source,
+        ['user_id', 'event_id', 'nonce', 'ciphertext', 'format_profile', 'producer_app_version'], source,
     ).on_conflict_do_nothing())
     saved = _work_position(session, user_id, event_id)
     if saved is None:
@@ -314,9 +334,15 @@ class NotificationSelection(BaseModel):
 
 
 @router.post('/notifications/receipts', response_model=list[UUID])
-def notification_receipts(selection: NotificationSelection, mark: bool = False,
+def notification_receipts(selection: NotificationSelection, request: Request, mark: bool = False,
                           current: AuthenticatedUser = Depends(get_current_accepted_user),
                           session: Session = Depends(get_cloud_session)) -> list[UUID]:
+    read_profile(request)
+    if mark:
+        session.scalar(select(SyncUserState.user_id).where(
+            SyncUserState.user_id == current.user.id).with_for_update())
+    if {'activity', 'structure'}.intersection(blocked_sync_groups(session, current.user.id)):
+        raise HTTPException(409, detail={'code': 'sync_format_unsupported'})
     # Only IDs from the authenticated feed. No message content is transmitted.
     params = {'user': current.user.id, 'ids': selection.events}
     if mark:
@@ -388,7 +414,9 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
     try:
         results, cursor = await run_in_threadpool(
             SyncService().push_encrypted, session, current.user.id, request.device_id,
-            request.items, transport_version=3, web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
+            request.items, transport_version=3,
+            format_profile=read_profile(http_request), producers=read_producers(http_request, len(request.items)),
+            accepts_delta=_accepts_document_delta(http_request), web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
             web_stage=web_stage, reward_parent=reward_parent, workspace_progress=workspace_progress, progress_parent=progress_parent,
             streak_reward_event=streak_reward_event,
             workspace_cover=workspace_cover, workspace_bootstrap=workspace_bootstrap, order_parent=order_parent, map_parents=map_parents, note_parents=note_parents, workspace=workspace, material=material, structure=structure,
@@ -408,6 +436,52 @@ def _accepts_document_delta(request: Request) -> bool:
     return request.headers.getlist('accept') == ['application/json; worta-document-delta=1']
 
 
+def _selective(request: Request) -> bool:
+    profile = read_profile(request)
+    choice = request.headers.getlist('X-Worta-Selective')
+    if not choice:
+        return False
+    if profile != BASELINE_PROFILE or choice != ['1']:
+        raise _error(SyncProtocolError('sync_profile_invalid', 'Invalid selective delivery.', 422))
+    return True
+
+
+def _select_page(session: Session, user_id: UUID, rows, since: int, next_cursor: int, selective: bool):
+    # Check sequence coverage before partitioning. The response accounts
+    # for every server sequence, including an entirely withheld page.
+    blocked = blocked_sync_groups(session, user_id)
+    require_readable_groups(blocked, selective)
+    if not selective:
+        SyncService._validate_v3_encrypted_rows(rows)
+        return rows, None
+    if (next_cursor != since + len(rows) or
+            any(event.server_sequence != since + i + 1 for i, (event, _) in enumerate(rows))):
+        raise SyncProtocolError('encrypted_sync_event_incomplete', 'History has a gap.')
+    visible, deferred = [], []
+    for event, obj in rows:
+        if SYNC_GROUPS.get(event.entity_type) in blocked:
+            deferred.append(event.server_sequence)
+        else:
+            require_supported_profile(event.format_profile)
+            visible.append((event, obj))
+    SyncService._validate_v3_encrypted_rows(visible)
+    return visible, dict(profile=BASELINE_PROFILE, blocked=blocked, deferred=deferred,
+                         producers=[e.producer_app_version for e, _ in visible])
+
+
+@router.get('/compatibility')
+def compatibility(request: Request, response: Response,
+                  current: AuthenticatedUser = Depends(get_current_accepted_user),
+                  session: Session = Depends(get_cloud_session)):
+    response.headers['Cache-Control'] = 'no-store'
+    blocked = blocked_sync_groups(session, current.user.id)
+    try:
+        require_readable_groups(blocked, _selective(request))
+    except SyncProtocolError as error:
+        raise _error(error) from None
+    return dict(profile=BASELINE_PROFILE, blocked=blocked)
+
+
 @router.get('/pull', response_model=V3EncryptedSyncPullResponse)
 def encrypted_pull(request: Request, response: Response, device_id: UUID,
                    since: int = Query(ge=0, le=9_007_199_254_740_991),
@@ -417,14 +491,26 @@ def encrypted_pull(request: Request, response: Response, device_id: UUID,
                    session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPullResponse:
     if protocol_version != 3 or encrypted_sync_version != 3:
         raise _error(SyncProtocolError('encrypted_sync_version_unsupported', 'Unsupported encrypted sync version.', 422))
+    selective = _selective(request)
     try:
         rows, next_cursor, has_more, _ = SyncService().pull_encrypted_v3(
             session, current.user.id, device_id, since, limit, accepts_delta=_accepts_document_delta(request),
+            selective=selective,
         )
+        if selective:
+            rows, info = _select_page(session, current.user.id, rows, since, next_cursor, True)
     except SyncProtocolError as error:
         raise _error(error) from None
+    response.headers['Cache-Control'] = 'no-store'
     response.headers.add_vary_header('Accept')
-    return V3EncryptedSyncPullResponse(items=_v3_pull_items(rows, current.user.id), next_cursor=next_cursor, has_more=has_more)
+    response.headers.add_vary_header('X-Worta-Selective')
+    response.headers.add_vary_header('X-Worta-Sync-Profile')
+    page = V3EncryptedSyncPullResponse(items=_v3_pull_items(rows, current.user.id), next_cursor=next_cursor, has_more=has_more)
+    if selective:
+        # Keep the frozen v3 schema (including explicit null tombstones) unchanged.
+        from fastapi.responses import JSONResponse
+        return JSONResponse({**page.model_dump(mode='json'), 'compatibility': info}, headers=dict(response.headers))
+    return page
 
 
 def _v3_pull_items(rows, user_id):
@@ -469,6 +555,7 @@ def recovery_history(request: Request, response: Response,
                      session: Session = Depends(get_cloud_session)):
     """Read-only, account-bound ciphertext delivery; never certifies a reader."""
     keys = [key for key, _ in request.query_params.multi_items()]
+    selective = _selective(request)
     challenges = request.headers.getlist(_RECOVERY_CHALLENGE)
     state_headers = request.headers.getlist(_RECOVERY_STATE)
     if (not {'expected_cursor', 'expected_epoch', 'since'} <= set(keys)
@@ -500,16 +587,18 @@ def recovery_history(request: Request, response: Response,
         if since > expected_cursor or state() != expected:
             raise SyncProtocolError('recovery_snapshot_changed', 'Recovery snapshot changed.', 409)
         rows, next_cursor, has_more = service._materialize_encrypted_page(session, current.user.id, since, limit)
-        service._validate_v3_encrypted_rows(rows)
         if any(event.server_sequence != since + index + 1 for index, (event, _) in enumerate(rows)):
             raise SyncProtocolError('encrypted_sync_event_incomplete', 'Recovery history has a gap.', 409)
         if next_cursor > expected_cursor or has_more != (next_cursor < expected_cursor):
             raise SyncProtocolError('encrypted_sync_event_incomplete', 'Recovery history is incomplete.', 409)
+        rows, info = _select_page(session, current.user.id, rows, since, next_cursor, selective)
         page: dict[str, object] = {
             'delivery_version': 1, 'current_cursor': expected_cursor, 'cutover_epoch': expected_epoch,
             'writer_transport_version': 3, 'items': _v3_pull_items(rows, current.user.id),
             'next_cursor': next_cursor, 'has_more': has_more,
         }
+        if info is not None:
+            page['compatibility'] = info
         if challenges:
             # Bind the ordinary page to this request before the final snapshot and session checks.
             items = jsonable_encoder(page.pop('items'))
@@ -537,6 +626,8 @@ def recovery_history(request: Request, response: Response,
     response.headers.add_vary_header('Accept')
     response.headers.add_vary_header(_RECOVERY_CHALLENGE)
     response.headers.add_vary_header(_RECOVERY_STATE)
+    response.headers.add_vary_header('X-Worta-Selective')
+    response.headers.add_vary_header('X-Worta-Sync-Profile')
     return {'state': snapshot, 'page': page} if snapshot is not None else page
 
 
@@ -545,8 +636,9 @@ def ack(request: V3EncryptedSyncAckRequest, http_request: Request,
         current: AuthenticatedUser = Depends(get_current_accepted_user),
         session: Session = Depends(get_cloud_session)) -> None:
     try:
+        profile = read_profile(http_request)
         SyncService().ack(session, current.user.id, request.device_id, request.cursor, transport_version=3,
-                          accepts_delta=_accepts_document_delta(http_request))
+                          accepts_delta=_accepts_document_delta(http_request), selective=profile == BASELINE_PROFILE)
     except SyncProtocolError as error:
         raise _error(error) from None
 
@@ -589,7 +681,9 @@ async def account_push(http_request: Request,
         raise RequestValidationError(error.errors()) from None
     try:
         results, cursor = await run_in_threadpool(SyncService().push_encrypted, session,
-            current.user.id, request.device_id, request.items, transport_version=3, web_game=web_game, skill_event=web_game_version == 3 or native_game_version == 3,
+            current.user.id, request.device_id, request.items, transport_version=3,
+            format_profile=read_profile(http_request), producers=read_producers(http_request, len(request.items)),
+            accepts_delta=_accepts_document_delta(http_request), web_game=web_game, skill_event=web_game_version == 3 or native_game_version == 3,
             consumable_event=web_game_version == 4 or native_game_version == 4, cabinet_event=native_game_version == 5,
             creative_surge_event=web_game_version == 6 or native_game_version == 6,
             awards_event=web_game_version == 7 or native_game_version == 7,
@@ -746,7 +840,9 @@ async def cover_metadata_push(http_request: Request,
     try:
         results, cursor = await run_in_threadpool(
             SyncService().push_encrypted, session, current.user.id, request.device_id,
-            request.items, transport_version=3, metadata_cover=True,
+            request.items, transport_version=3,
+            format_profile=read_profile(http_request), producers=read_producers(http_request, len(request.items)),
+            accepts_delta=_accepts_document_delta(http_request), metadata_cover=True,
         )
     except SyncProtocolError as error:
         raise _error(error) from None

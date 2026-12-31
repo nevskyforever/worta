@@ -19,6 +19,7 @@ from sqlalchemy.exc import ProgrammingError
 from backend.app.config import RuntimeConfig
 from backend.app.main import create_app
 from test_cloud_auth import AUTH_SECRET, ROOT, create_user, login
+from test_cloud_encrypted_sync import _object
 from test_cloud_work_positions import PATH, SYNC, _envelope, _workspace
 
 
@@ -97,6 +98,8 @@ def _check_denials(engine):
         "UPDATE public.user_document_acceptances SET language='en'",
         'DELETE FROM public.encrypted_objects', 'UPDATE public.sync_events SET revision=999',
         'UPDATE public.sync_events SET accepted_at=now()', 'UPDATE public.encrypted_objects SET nonce=nonce',
+        'UPDATE public.sync_events SET format_profile=1', 'UPDATE public.work_positions SET producer_app_version=NULL',
+        'UPDATE public.encrypted_blobs SET format_profile=NULL',
         'DELETE FROM public.work_positions', 'DELETE FROM public.alembic_version',
         'ALTER TABLE public.user_document_acceptances DISABLE TRIGGER USER',
         "SELECT nextval('public.global_limits_id_seq')",
@@ -121,7 +124,14 @@ def _check_http(engine, tmp_path: Path):
         assert client.get('/ready').status_code == 200
         headers, device, push = _workspace(client, login(client).json()['access_token'])
         event = push('document')
-        assert client.put(PATH + event, headers=headers, json=_envelope()).status_code == 200
+        marked = {**headers, 'X-Worta-Sync-Profile': '1', 'X-Worta-Producers': '6.2.0'}
+        assert client.post('/api/v1/cloud/projects/legacy', headers=headers).status_code == 200
+        assert client.delete('/api/v1/cloud/projects/legacy', headers=headers).status_code == 204
+        for revision in (1, 2):
+            envelope = dict(_object(bytes([revision]) * 24, b'p' * 1040), crypto_version=2, aad_version=2)
+            assert client.put(SYNC + '/preferences', headers=marked,
+                              json=dict(revision=revision, object=envelope)).json() == revision
+        assert client.put(PATH + event, headers=marked, json=_envelope()).status_code == 200
         assert client.get(PATH + event, headers=headers).json() == _envelope()
         params = dict(device_id=device, since=0, protocol_version=3, encrypted_sync_version=3)
         assert len(client.get(SYNC + '/pull', headers=headers, params=params).json()['items']) == 1
@@ -217,15 +227,19 @@ def test_runtime_grants_rollback_and_quota_upgrade(isolated_cluster, monkeypatch
         assert 'revision=storage_quota restricted=t old_lock_grant=f' in run('verify')
         migrate_to('document_delta')
         assert 'revision=document_delta restricted=t old_lock_grant=f' in run('verify')
+        migrate_to('game_streak_reward_events')
+        assert 'revision=game_streak_reward_events restricted=t old_lock_grant=f' in run('verify')
         migrate_to('head')
         for action in ('plan', 'verify'):
-            assert 'revision=game_streak_reward_events restricted=t old_lock_grant=f' in run(action)
+            assert 'revision=sync_profiles restricted=t old_lock_grant=f' in run(action)
         assert 'Target mismatch' in run('apply', target, success=False)
         target = plan()
         _check_http(app, tmp_path)
         _check_denials(app)
         with app.connect() as conn:
             assert conn.scalar(text('SELECT count(*) FROM encrypted_objects')) == 1
+            assert conn.execute(text('SELECT format_profile, producer_app_version FROM work_positions')).one() == (1, '6.2.0')
+            assert conn.execute(text('SELECT format_profile, producer_app_version FROM web_preferences')).one() == (1, '6.2.0')
             assert conn.scalar(text('SELECT count(*) FROM user_document_acceptances')) > 0
         run('rollback', target)
         assert _acl(psql) == before

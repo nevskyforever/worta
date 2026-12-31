@@ -726,6 +726,7 @@ pub fn open_database(path: &Path) -> Result<Connection, StorageError> {
     connection.execute_batch(DOMAIN_EVENTS_SCHEMA)?;
     apply_migrations(&connection)?;
     configure_application_metadata(&connection, APPLICATION_VERSION, new_database)?;
+    crate::sync_compatibility::configure(&connection, APPLICATION_VERSION)?;
     connection.execute_batch(DOMAIN_EVENTS_SCHEMA)?;
     // Validate each table and its ordering against the same committed data,
     // even if another connection appends progress while this one opens.

@@ -1,3 +1,4 @@
+import type { SyncGroup } from '@/api/syncCompatibility'
 import { encryptObjectBytes } from '@/crypto'
 import { selectWriterFrame, compressionBlocker } from './frameCompression'
 import { syncApi } from '@/api/sync'
@@ -179,10 +180,34 @@ export class ProjectMetadataMigrationRuntime {
     if (response.context.userId !== context.userId || response.context.authEpoch !== context.authEpoch) throw new StaleAuthContextError()
   }
 
+  async compatibility(accountId: string, deviceId: string): Promise<SyncGroup[] | null> {
+    if (!this.api.compatibility) return null
+    const { context } = await this.scope(accountId, deviceId)
+    const result = await this.auth.authorized(t => this.api.compatibility(t))
+    this.assertCurrent(context)
+    if (result.context.userId !== context.userId || result.context.authEpoch !== context.authEpoch) throw new StaleAuthContextError()
+    return result.value
+  }
+
+  async replayPending(accountId: string, deviceId: string, groups: readonly SyncGroup[] | null,
+    completed: number | null = null): Promise<boolean> {
+    if (!this.native.replayPending) return false
+    const { scope, context } = await this.scope(accountId, deviceId)
+    const pending = await this.native.replayPending(scope, groups ?? [], completed)
+    this.assertCurrent(context)
+    // An older server cannot negotiate the selective scan that needs replay.
+    if (typeof pending !== 'boolean' || (pending && (groups === null || completed !== null)))
+      throw new ApiError(409, 'sync_format_unsupported', 'sync_format_unsupported')
+    return pending
+  }
+
   /** Read a bounded complete authenticated history before creating a new imported shell. */
   async importSnapshot(accountId: string, deviceId: string, projectId: string): Promise<MetadataImportSnapshot | null> {
     if (await this.mode(accountId, deviceId) !== 3) return null
     const { context } = await this.scope(accountId, deviceId)
+    const groups = await this.compatibility(accountId, deviceId)
+    if (groups?.length || await this.replayPending(accountId, deviceId, groups))
+      throw new ApiError(409, 'sync_group_unsupported', 'sync_group_unsupported')
     const descriptors = await this.auth.authorized(token => cloudProjectsApi.listBootstraps(token))
     this.assertCurrent(context)
     const descriptor = descriptors.value.projects.find(project => project.project_id === projectId)
@@ -342,7 +367,11 @@ export class ProjectMetadataMigrationRuntime {
       if(intent.state==='sealed'){
         if(!intent.reference||!intent.blob_id||!intent.nonce||!intent.ciphertext)throw new TypeError('cover_transfer_invalid')
         const envelope={crypto_version:1 as const,aad_version:1 as const,nonce:Uint8Array.from(intent.nonce),ciphertext:Uint8Array.from(intent.ciphertext)}
-        const uploaded=await this.auth.authorized(token=>encryptedCoversApi.upload(token,projectId,intent!.blob_id!,envelope));this.assertCurrent(context)
+        const producer = await this.covers.sourceVersion?.(scope, intent.intent_id) ?? null
+        this.assertCurrent(context)
+        const uploaded = await this.auth.authorized(token =>
+          encryptedCoversApi.upload(token, projectId, intent!.blob_id!, envelope, producer))
+        this.assertCurrent(context)
         if(uploaded.value.blob_id!==intent.blob_id||uploaded.value.project_id!==projectId||uploaded.value.kind!=='project_cover'||uploaded.value.size_bytes!==envelope.ciphertext.length)throw new TypeError('cover_blob_invalid')
         await this.verifyIncomingCover(scope,context,projectId,intent.reference)
         await this.covers.command(scope,projectId,'uploaded',{intent_id:intent.intent_id},now());this.assertCurrent(context)
@@ -414,15 +443,21 @@ export class ProjectMetadataMigrationRuntime {
     return uploaded
   }
 
-  async pullOnce(accountId: string, deviceId: string): Promise<CommitInboundPageResult> {
+  async pullOnce(accountId: string, deviceId: string, groups: readonly SyncGroup[] | null = null): Promise<CommitInboundPageResult> {
     await this.requireMode3(accountId, deviceId)
     const { scope, context } = await this.scope(accountId, deviceId)
-    const state = await this.inbox.readPullState(accountId, deviceId, context.userId)
+    const since = groups && this.native.resumeSelection
+      ? await this.native.resumeSelection(scope, groups)
+      : (await this.inbox.readPullState(accountId, deviceId, context.userId)).pull_cursor
+    if (groups?.length && !this.native.resumeSelection) throw new TypeError('sync_selection_unavailable')
+    this.assertCurrent(context)
     await this.advertiseCompression(accountId,deviceId)
-    const pulled = await this.auth.authorized(token => this.api.pull(token, deviceId, state.pull_cursor))
+    const pulled = await this.auth.authorized(token => groups ? this.api.pull(token, deviceId, since, 200, undefined, true) : this.api.pull(token, deviceId, since))
     this.assertCurrent(context)
     if (pulled.context.userId !== context.userId || pulled.context.authEpoch !== context.authEpoch) throw new StaleAuthContextError()
-    return this.native.commitV3Page(scope, state.pull_cursor, pulled.value)
+    if (groups && groups.join(',') !== pulled.value.compatibility?.blocked.join(','))
+      throw new ApiError(409, 'sync_profile_changed', 'sync_profile_changed')
+    return this.native.commitV3Page(scope, since, pulled.value)
   }
 
   async applyOnce(accountId: string, deviceId: string, maxPages = 4): Promise<MetadataApplyResult> {

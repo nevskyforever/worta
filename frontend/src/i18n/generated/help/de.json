@@ -310,6 +310,12 @@
   },
   {
     "children": [],
+    "content": "<html><body><h2>Datenkompatibilität bei der Synchronisierung</h2><p>Wenn ein Gerät ein neues Format nicht unterstützt, stellt worta diese Daten und zugehörige Änderungen zurück. Unabhängige Inhalte werden weiter synchronisiert. Fehlt die Projektstruktur, pausiert die gesamte Synchronisierung. Beim nächsten Abgleich mit einer kompatiblen Version prüft worta die ausstehenden Änderungen und führt passende Änderungen automatisch zusammen. Lokale Änderungen bleiben auf dem Rechner. Lassen Sie im Web den Tab mit ungespeicherten Änderungen geöffnet.</p></body></html>",
+    "key": "cloud_sync_compatibility",
+    "title": "Datenkompatibilität bei der Synchronisierung"
+  },
+  {
+    "children": [],
     "content": "<html><body><h2>Spielboni übertragen</h2><p>Aktualisiere die App und öffne die Webversion auf den verbundenen Geräten. Starte die Synchronisierung in den Desktop-Einstellungen. Dauerhafte Boni bleiben erhalten. Befristete Effekte behalten ihr Ablaufdatum. Abgelaufene Effekte und erhaltene Belohnungen werden nicht erneut vergeben. Hole deine Einlage bei Fälligkeit in der Bank ab. Frühere Zinsabhebungen sind bereits berücksichtigt.</p></body></html>",
     "key": "cloud_bonus_migration",
     "title": "Spielboni übertragen"

@@ -1,3 +1,4 @@
+import { postEncryptedBatch } from './syncCompatibility'
 import { decodeBase64Url, encodeBase64Url } from './base64url'
 import { ApiError, apiRequest } from './client'
 import { MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES } from './encryptedSync'
@@ -117,7 +118,7 @@ export const encryptedSyncV2Api={
     safe(expectedCutoverEpoch,0)
     return apiRequest<unknown>('/api/v2/sync/encrypted/cutover',{method:'POST',headers:headers(token),body:{expected_cutover_epoch:expectedCutoverEpoch, initial_web_device_id:initialWebDeviceId},signal}).then(parseV2CutoverResponse)
   },
-  push:(token:string,request:V2PushRequest)=>apiRequest<unknown>('/api/v2/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV2Push(request)}).then(value=>parseV2PushResponse(value,request.items.map(i=>i.event.event_id))),
+  push:(token:string,request:V2PushRequest)=>postEncryptedBatch<unknown>('/api/v2/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV2Push(request)}).then(value=>parseV2PushResponse(value,request.items.map(i=>i.event.event_id))),
   async pull(token:string,deviceId:string,since:number,limit=200,signal?:AbortSignal):Promise<V2PullResponse>{
     if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(limit)||limit<1||limit>500)throw new RangeError('Invalid encrypted sync v2 pagination.')
     if(uuid(deviceId)!==deviceId)fail()

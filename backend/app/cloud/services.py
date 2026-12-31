@@ -10,10 +10,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .admin_access import invalidate_access, locked_target, require_access, session_is_active
-from .models import (AuthRefreshToken, AuthSession, CloudProject, EmailVerificationToken, SyncDevice, SyncEvent,
+from .models import (AuthRefreshToken, AuthSession, CloudProject, EmailVerificationToken, EncryptedObject, SyncDevice, SyncEvent,
                      GlobalLimits, PasswordResetToken, RegistrationSettings, SyncUserState,
                      ReservedUsername, User, UserLimitOverrides)
 from .passwords import PasswordService
+from .sync_profiles import BASELINE_PROFILE
 from .repositories import (AuthRepository, CloudProjectRepository, GlobalLimitsRepository,
                            RegistrationSettingsRepository,
                            ReservedUsernameRepository,
@@ -24,7 +25,7 @@ from .schemas import (ENCRYPTED_SYNC_VERSION, MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEX
                       MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, SYNC_MAX_WIRE_INTEGER, SYNC_PROTOCOL_VERSION,
                       AdminUserStorageResponse, DocumentDeltaReaderCapability, MaterialWriterRequest,
                       EncryptedSyncPushItem, SyncEventEnvelope, V2EncryptedSyncPushItem,
-                      V2SyncEventEnvelope, decode_canonical_base64url, is_map_entity_id)
+                      V2SyncEventEnvelope, decode_canonical_base64url, is_map_entity_id, is_project_game_entity_id)
 from .storage import StorageBudget, account_storage
 from .tokens import (ACCESS_TOKEN_LIFETIME, EMAIL_VERIFICATION_TOKEN_LIFETIME,
                      PASSWORD_RESET_TOKEN_LIFETIME, SESSION_LIFETIME,
@@ -122,6 +123,41 @@ class SyncProtocolError(Exception):
         self.code, self.message, self.status_code = code, message, status_code
 
 
+# A format profile describes the complete set of 6.2 semantics, not an app
+# release. Structural changes and catalogue membership affect every stream.
+# Never suppress only one parent, tombstone or reward from a stream.
+SYNC_GROUPS = {
+    'note': 'note', 'map': 'map', 'document': 'document',
+    'project_game': 'activity', 'account_game': 'activity', 'progress': 'activity',
+}
+
+
+def blocked_sync_groups(session: Session, user_id: object) -> list[str]:
+    # Old rows deliberately have no producer/profile. Their existing reader,
+    # proof and cryptographic checks remain mandatory. Use the partial index.
+    kinds = session.scalars(select(SyncEvent.entity_type).where(
+        SyncEvent.user_id == user_id, SyncEvent.format_profile != BASELINE_PROFILE).distinct())
+    return sorted({SYNC_GROUPS.get(kind, 'structure') for kind in kinds})
+
+
+def require_readable_groups(blocked: list[str], selective: bool) -> None:
+    if blocked and (not selective or 'structure' in blocked):
+        raise SyncProtocolError('sync_format_unsupported', 'This history needs a newer reader.')
+
+
+def require_compatible_write(blocked: list[str], kind: str, profile: int | None) -> None:
+    require_readable_groups(blocked, profile == BASELINE_PROFILE)
+    if not blocked:
+        return
+    group = SYNC_GROUPS.get(kind)
+    # Structural edits can remove unresolved children. Maps reference notes,
+    # and activity may originate from a document. Fail closed on dependencies.
+    if (group is None or group in blocked or
+            group in ('note', 'map') and ('note' in blocked or 'map' in blocked) or
+            group == 'activity' and 'document' in blocked):
+        raise SyncProtocolError('sync_group_unsupported', 'Required sync data is unavailable.')
+
+
 @dataclass(frozen=True, slots=True)
 class CloudProjectState:
     project_ids: list[str]
@@ -138,15 +174,21 @@ class CloudProjectBootstrapState:
 class CloudProjectService:
     """C8's metadata-only cloud project registry.
 
-    The owner row lock serializes slot allocation for one user across API
-    workers.  It deliberately protects only creation; administrators may lower
-    a limit below existing use without rewriting existing registry rows.
+    The owner row lock serializes allocation and removal with encrypted writes.
+    Administrators may lower a limit without rewriting existing registry rows.
     """
 
     def __init__(self) -> None:
         self._projects = CloudProjectRepository()
         self._limits = LimitsService()
         self._sync = SyncRepository()
+
+    @staticmethod
+    def _require_compatible_registry(session: Session, user_id: object) -> None:
+        # A registry mutation changes the scope of every dependent material.
+        # The owner or sync state is locked by the caller through commit.
+        if blocked_sync_groups(session, user_id):
+            raise CloudProjectBootstrapError('sync_format_unsupported', 'This history needs a newer reader.')
 
     def list(self, session: Session, user_id: object) -> CloudProjectState:
         limits = self._limits.effective_for_user(session, user_id)
@@ -167,13 +209,14 @@ class CloudProjectService:
                     raise RuntimeError('Authenticated user disappeared.')
                 existing = self._projects.get(session, user_id, project_id)
                 if existing is None:
+                    self._require_compatible_registry(session, user_id)
                     limits = self._limits.effective_for_user(session, user_id)
                     if self._projects.count(session, user_id) >= limits.max_cloud_projects:
                         raise CloudProjectLimitError()
                     self._projects.add(session, user_id, project_id)
                     session.flush()
             return self.list(session, user_id)
-        except (CloudProjectLimitError, LimitsUnavailableError):
+        except (CloudProjectLimitError, LimitsUnavailableError, CloudProjectBootstrapError):
             session.rollback()
             raise
 
@@ -181,12 +224,16 @@ class CloudProjectService:
         try:
             session.commit()
             with session.begin():
+                session.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
                 project = self._projects.get(session, user_id, project_id, lock=True)
-                if project is not None and project.bootstrap_state != 'legacy':
+                if project is None:
+                    return
+                if project.bootstrap_state != 'legacy':
                     raise CloudProjectBootstrapError(
                         'cloud_project_bootstrap_managed',
                         'Bootstrap-managed cloud projects cannot be deleted by the legacy endpoint.',
                     )
+                self._require_compatible_registry(session, user_id)
                 self._projects.remove(session, user_id, project_id)
         except Exception:
             session.rollback()
@@ -238,6 +285,7 @@ class CloudProjectService:
                 state = self._sync.ensure_user_state(session, user_id, lock=True)
                 project = self._projects.get(session, user_id, project_id, lock=True)
                 if project is None:
+                    self._require_compatible_registry(session, user_id)
                     history_count, _ = self._sync.project_event_stats(session, user_id, project_id)
                     if history_count != 0:
                         raise CloudProjectBootstrapError(
@@ -303,6 +351,7 @@ class CloudProjectService:
                         )
                     current_cursor = state.current_sequence
                 else:
+                    self._require_compatible_registry(session, user_id)
                     event_count, max_sequence = self._sync.project_event_stats(
                         session, user_id, project_id, device_id=device_id,
                     )
@@ -826,7 +875,8 @@ class SyncService:
             raise
 
     def push(self, session: Session, user_id: object, device_id: object,
-             events: list[SyncEventEnvelope], *, transport_version: int = 1) -> tuple[list[SyncPushResult], int]:
+             events: list[SyncEventEnvelope], *, transport_version: int = 1,
+             format_profile: int | None = None, producers: list[str | None] | None = None) -> tuple[list[SyncPushResult], int]:
         try:
             session.commit()
             with session.begin():
@@ -835,8 +885,12 @@ class SyncService:
                 state = self._sync.ensure_user_state(session, user_id, lock=True)
                 self._require_transport_mode(state, transport_version)
                 results: list[SyncPushResult] = []
+                if format_profile not in (None, BASELINE_PROFILE) or producers is not None and len(producers) != len(events):
+                    raise SyncProtocolError('sync_profile_invalid', 'Invalid sync profile.', 422)
+                blocked = blocked_sync_groups(session, user_id)
                 seen: dict[object, SyncEventEnvelope] = {}
-                for event in events:
+                for index, event in enumerate(events):
+                    producer = producers[index] if producers is not None else None
                     prior = seen.get(event.event_id)
                     if prior is not None and prior != event:
                         raise SyncProtocolError('sync_event_id_conflict', 'Event ID was reused with different metadata.')
@@ -845,8 +899,12 @@ class SyncService:
                     if existing is not None:
                         if not self._same_event(existing, event, device_id):
                             raise SyncProtocolError('sync_event_id_conflict', 'Event ID was reused with different metadata.')
+                        if (producer is not None and existing.producer_app_version is not None
+                                and producer != existing.producer_app_version):
+                            raise SyncProtocolError('sync_event_id_conflict', 'The event producer changed.')
                         results.append(SyncPushResult(event.event_id, existing.server_sequence, True))
                         continue
+                    require_readable_groups(blocked, False)
                     # C8 validation applies only to a newly accepted event.
                     # An accepted retry remains confirmable after C8 disable.
                     project = self._projects.get(session, user_id, event.project_id)
@@ -863,6 +921,7 @@ class SyncService:
                     state.current_sequence += 1
                     row = self._sync.add_event(
                         session, user_id=user_id, event_id=event.event_id, device_id=device_id,
+                        producer_app_version=producer, format_profile=format_profile,
                         project_id=event.project_id, entity_id=event.entity_id,
                         entity_type=event.entity_type, operation=event.operation,
                         revision=event.revision, updated_at=event.updated_at,
@@ -896,6 +955,8 @@ class SyncService:
                 or (item.event.entity_type == 'map' and (item.event.operation != 'event'
                     or item.event.deleted_at is not None or not is_map_entity_id(item.event.entity_id)))
                 or (item.event.entity_type in ('document', 'progress', 'project_game') and (item.event.operation != 'event' or item.event.deleted_at is not None))
+                or (item.event.entity_type == 'project_game'
+                    and not is_project_game_entity_id(item.event.entity_id, item.event.event_id))
                 or (item.event.entity_type == 'project_metadata'
                     and item.event.entity_id != item.event.project_id)
                 or (item.event.entity_type == 'stage' and item.event.operation not in ('upsert', 'delete'))
@@ -954,6 +1015,8 @@ class SyncService:
     def push_encrypted(self, session: Session, user_id: object, device_id: object,
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
+                       format_profile: int | None = None, producers: list[str | None] | None = None,
+                       accepts_delta: bool = False,
                        reward_parent: object | None = None, workspace_progress: bool = False, progress_parent: object | None = None,
                        workspace_cover: bool = False, material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
                        order_parent: object | None = None,
@@ -1140,6 +1203,10 @@ class SyncService:
                 # Match project reservation lock order. A Web author receives no pull/ACK rights.
                 storage = StorageBudget(session, user_id)
                 state = self._sync.ensure_user_state(session, user_id, lock=True)
+                if format_profile not in (None, BASELINE_PROFILE) or producers is not None and len(producers) != len(items):
+                    raise SyncProtocolError('sync_profile_invalid', 'Invalid sync profile.', 422)
+                blocked = blocked_sync_groups(session, user_id)
+                device = None
                 # Scoped Web writes do not enroll a reader, grant pull/ACK,
                 # or change the device set that the ordinary gates protect.
                 if (not material and not structure and not creating and not workspace_progress
@@ -1227,6 +1294,7 @@ class SyncService:
                 results: list[SyncPushResult] = []
                 for index, item in enumerate(items):
                     event = item.event
+                    producer = producers[index] if producers is not None else None
                     existing = self._sync.event(session, user_id, event.event_id)
                     if existing is not None:
                         if not self._same_event(existing, event, device_id):
@@ -1236,8 +1304,21 @@ class SyncService:
                             raise SyncProtocolError('encrypted_sync_event_incomplete', 'Historical sync event has no encrypted object.')
                         if not self._same_encrypted_object(object_row, item):
                             raise SyncProtocolError('sync_event_id_conflict', 'Event ID was reused with different encrypted object.')
+                        if (producer is not None and existing.producer_app_version is not None
+                                and producer != existing.producer_app_version):
+                            raise SyncProtocolError('sync_event_id_conflict', 'The event producer changed.')
                         results.append(SyncPushResult(event.event_id, existing.server_sequence, True))
                         continue
+                    require_compatible_write(blocked, event.entity_type,
+                                             format_profile if state.writer_transport_version == 3 else None)
+                    # The 6.2 writer did not send Accept on push. Keep this
+                    # path only for the existing declared readers. A new
+                    # profile must additionally attest the current executable.
+                    if state.document_delta_v1_required:
+                        if format_profile is not None and not accepts_delta:
+                            raise SyncProtocolError('document_delta_reader_required', 'A delta reader is required.')
+                        if device is not None:
+                            self._require_delta_reader(state, device, accepts_delta or format_profile is None)
                     project = self._projects.get(session, user_id, event.project_id) if event.project_id is not None else None
                     # Exact retries above remain valid receipts. A new project event
                     # must not advance any owner (including a paired reward) on pause.
@@ -1411,6 +1492,7 @@ class SyncService:
                     state.current_sequence += 1
                     row = self._sync.add_event(
                         session, user_id=user_id, event_id=event.event_id, device_id=device_id,
+                        producer_app_version=producer, format_profile=format_profile,
                         project_id=event.project_id, entity_id=event.entity_id,
                         entity_type=event.entity_type, operation=event.operation,
                         revision=event.revision, updated_at=event.updated_at,
@@ -1449,6 +1531,7 @@ class SyncService:
         if next_cursor > state.current_sequence:
             session.refresh(state)
             self._require_transport_mode(state, transport_version)
+        require_readable_groups(blocked_sync_groups(session, user_id), False)
         return visible, next_cursor, has_more, state.current_sequence
 
     @staticmethod
@@ -1493,7 +1576,7 @@ class SyncService:
                 raise cls._encrypted_pull_inconsistent()
 
     def pull_encrypted(self, session: Session, user_id: object, device_id: object, since: int, limit: int, *,
-                       transport_version: int = 1, accepts_delta: bool = False):
+                       transport_version: int = 1, accepts_delta: bool = False, selective: bool = False):
         device = self._sync.get_device(session, user_id, device_id)
         if device is None:
             raise SyncProtocolError('sync_device_not_registered', 'Sync device is not registered.')
@@ -1523,6 +1606,11 @@ class SyncService:
                 SyncEvent.user_id == user_id, SyncEvent.entity_type == 'progress').limit(1))
             if emitted is not None:
                 raise SyncProtocolError('progress_reader_required', 'This device must support progress readers.', 409)
+        if transport_version == 3 and not self.game_reader_ready(device):
+            emitted = session.scalar(select(SyncEvent.event_id).where(
+                SyncEvent.user_id == user_id, SyncEvent.entity_type.in_(('account_game', 'project_game'))).limit(1))
+            if emitted is not None:
+                raise SyncProtocolError('game_reader_required', 'This device must support Game readers.', 409)
         visible, next_cursor, has_more = self._materialize_encrypted_page(session, user_id, since, limit)
         # READ COMMITTED may observe a new admission and upload between the
         # barrier check and descriptor query. Never emit such a page unchecked.
@@ -1532,6 +1620,14 @@ class SyncService:
             session.refresh(device)
             self.require_compression_reader(state, device)
             self._require_delta_reader(state, device, accepts_delta)
+        if transport_version == 3 and (not has_more and next_cursor < state.current_sequence
+                or any(event.server_sequence != since + i for i, (event, _) in enumerate(visible, 1))):
+            raise SyncProtocolError('encrypted_sync_event_incomplete', 'History has a gap.')
+        if not selective or transport_version != 3:
+            require_readable_groups(blocked_sync_groups(session, user_id), False)
+        if transport_version < 3 and any(obj is not None and (obj.crypto_version, obj.aad_version) != (1, 1)
+                                         for _, obj in visible):
+            raise SyncProtocolError('encrypted_sync_event_incomplete', 'Unsupported project envelope.')
         return visible, next_cursor, has_more, state.current_sequence
 
     def _materialize_encrypted_page(self, session: Session, user_id: object, since: int, limit: int):
@@ -1587,11 +1683,13 @@ class SyncService:
         return rows, next_cursor, has_more, high_water
 
     def pull_encrypted_v3(self, session: Session, user_id: object, device_id: object, since: int, limit: int, *,
-                          accepts_delta: bool = False):
+                          accepts_delta: bool = False, selective: bool = False):
         rows, next_cursor, has_more, high_water = self.pull_encrypted(
             session, user_id, device_id, since, limit, transport_version=3, accepts_delta=accepts_delta,
+            selective=selective,
         )
-        self._validate_v3_encrypted_rows(rows)
+        if not selective:
+            self._validate_v3_encrypted_rows(rows)
         return rows, next_cursor, has_more, high_water
 
     @staticmethod
@@ -1602,12 +1700,14 @@ class SyncService:
                 if event.entity_type not in ACCOUNT_ENTITY_TYPES or event.operation not in ('upsert', 'delete') or encrypted is None or encrypted.crypto_version != 2 or encrypted.aad_version != 2:
                     raise SyncProtocolError('encrypted_sync_event_incomplete', 'Invalid account object.', 409)
                 continue
-            if (encrypted is None or event.entity_type not in ('note', 'project_metadata', 'stage', 'stage_order', 'map', 'document', 'progress', 'project_game')
+            if (encrypted is None or (encrypted.crypto_version, encrypted.aad_version) != (1, 1)
+                    or event.entity_type not in ('note', 'project_metadata', 'stage', 'stage_order', 'map', 'document', 'progress', 'project_game')
                     or event.operation not in ('upsert', 'delete', 'resolution', 'event')
                     or (event.operation == 'event' and event.entity_type not in ('note', 'map', 'document', 'progress', 'project_game'))
                     or (event.entity_type == 'map' and (event.operation != 'event'
                         or event.deleted_at is not None or not is_map_entity_id(event.entity_id)))
                     or (event.entity_type in ('document', 'progress', 'project_game') and (event.operation != 'event' or event.deleted_at is not None))
+                    or (event.entity_type == 'project_game' and not is_project_game_entity_id(event.entity_id, event.event_id))
                     or (event.entity_type == 'project_metadata' and event.entity_id != event.project_id)
                     or (event.entity_type == 'stage' and event.operation not in ('upsert', 'delete'))
                     or (event.entity_type == 'stage_order' and (event.entity_id != 'stage_order' or event.operation != 'upsert'))):
@@ -1617,7 +1717,7 @@ class SyncService:
                 )
 
     def ack(self, session: Session, user_id: object, device_id: object, cursor: int, *,
-            transport_version: int = 1, accepts_delta: bool = False) -> int:
+            transport_version: int = 1, accepts_delta: bool = False, selective: bool = False) -> int:
         try:
             session.commit()
             with session.begin():
@@ -1629,6 +1729,31 @@ class SyncService:
                 if cursor > state.current_sequence:
                     raise SyncProtocolError('sync_cursor_invalid', 'Cursor is beyond the current server sequence.', 422)
                 if cursor > device.last_ack_sequence:
+                    # The only ACK accepted by v3 is still the contiguous
+                    # proven prefix, even when newer groups were delivered.
+                    blocked = blocked_sync_groups(session, user_id)
+                    require_readable_groups(blocked, transport_version == 3 and selective)
+                    if blocked and session.scalar(select(SyncEvent.event_id).where(
+                            SyncEvent.user_id == user_id, SyncEvent.server_sequence > device.last_ack_sequence,
+                            SyncEvent.server_sequence <= cursor,
+                            SyncEvent.entity_type.in_([k for k, v in SYNC_GROUPS.items() if v in blocked])
+                    ).limit(1)) is not None:
+                        raise SyncProtocolError('sync_group_unsupported', 'Cannot acknowledge deferred history.')
+                    if transport_version == 3:
+                        # Verify only the newly acknowledged prefix. A physical hole
+                        # or a missing/unsupported envelope cannot be a receipt.
+                        covered = session.scalar(select(func.count()).select_from(SyncEvent).join(
+                            EncryptedObject, (EncryptedObject.user_id == SyncEvent.user_id)
+                            & (EncryptedObject.event_id == SyncEvent.event_id)
+                        ).where(
+                            SyncEvent.user_id == user_id, SyncEvent.server_sequence > device.last_ack_sequence,
+                            SyncEvent.server_sequence <= cursor,
+                            EncryptedObject.crypto_version == EncryptedObject.aad_version,
+                            ((SyncEvent.project_id.is_(None) & (EncryptedObject.crypto_version == 2))
+                             | (SyncEvent.project_id.is_not(None) & (EncryptedObject.crypto_version == 1))),
+                        ))
+                        if covered != cursor - device.last_ack_sequence:
+                            raise SyncProtocolError('encrypted_sync_event_incomplete', 'Incomplete ACK range.')
                     device.last_ack_sequence = cursor
                 return device.last_ack_sequence
         except Exception:

@@ -310,6 +310,12 @@
   },
   {
     "children": [],
+    "content": "<html><body><h2>Compatibilidad de datos al sincronizar</h2><p>Si un dispositivo no admite un formato nuevo, worta aplaza la sincronización de esos datos y los cambios relacionados. Los demás materiales independientes se siguen sincronizando. Si falta la estructura del proyecto, se pausa toda la sincronización. En la próxima sincronización con una versión compatible, worta comprobará los cambios pendientes y combinará automáticamente los compatibles. Los cambios locales se conservan en el ordenador. En la web, mantén abierta la pestaña con cambios sin guardar.</p></body></html>",
+    "key": "cloud_sync_compatibility",
+    "title": "Compatibilidad de datos al sincronizar"
+  },
+  {
+    "children": [],
     "content": "<html><body><h2>Migración de bonificaciones del juego</h2><p>Actualiza la aplicación y abre la versión web en los dispositivos conectados. Inicia la sincronización en los ajustes de escritorio. Las bonificaciones permanentes se conservan y las temporales mantienen su vencimiento original. No se vuelven a otorgar efectos caducados ni recompensas recibidas. Recupera el depósito en el banco al vencimiento. Los intereses retirados ya se han descontado.</p></body></html>",
     "key": "cloud_bonus_migration",
     "title": "Migración de bonificaciones del juego"

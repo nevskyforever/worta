@@ -1,8 +1,8 @@
 # Разделение прав приложения и миграций worta
 
-Процедура рассчитана на выделенную БД `worta_stage` в PostgreSQL 16 и четыре
-ревизии Alembic — `work_positions`, `storage_quota`, `document_delta`
-и `game_streak_reward_events`. Она меняет владельцев
+Процедура рассчитана на выделенную БД `worta_stage` в PostgreSQL 16 и пять
+ревизий Alembic — `work_positions`, `storage_quota`, `document_delta`,
+`game_streak_reward_events` и `sync_profiles`. Она меняет владельцев
 и права на объекты в одной транзакции. Вход в систему, сетевые настройки,
 пользовательские данные и режим регистрации скрипт не меняет.
 
@@ -84,7 +84,7 @@ sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d worta_stage \
 выхода psql и отдельной проверки `verify` после фиксации.
 
 - На `work_positions` ожидается `restricted=t old_lock_grant=t`.
-- На `storage_quota`, `document_delta` и `game_streak_reward_events` ожидается `restricted=t old_lock_grant=f`.
+- На `storage_quota`, `document_delta`, `game_streak_reward_events` и `sync_profiles` ожидается `restricted=t old_lock_grant=f`.
 
 Сверьте состояние службы, `/health`, `/ready`, режим регистрации и отказ
 неавторизованному клиенту в доступе к панели. Не занимайте два подключения
@@ -103,13 +103,14 @@ PostgreSQL не требуется.
    в роли миграций не выдавайте. Проверьте фактического пользователя,
    имя БД и текущую ревизию до запуска Alembic.
 3. Из проверенной поставки под ролью миграций выполните
-   `python -m alembic upgrade game_streak_reward_events` и сверьте
+   `python -m alembic upgrade sync_profiles` и сверьте
    `python -m alembic current`. При любом результате закройте соединение
    мигратора и верните `NOLOGIN`, отзовите `CONNECT` и `CREATE`.
    Не отзывайте `USAGE` на схему. Приложение не запускает Alembic при старте.
 4. При успехе повторите план, получите новый `target`, выполните `apply`
-   при необходимости и `verify`. Ревизии 58 и 59 добавляют только столбцы и
-   сохраняют выданные в 57 права. Соблюдайте [порядок обновления и ограничения отката](DOCUMENT_DELTA.md).
+   при необходимости и `verify`. Ревизии 58–60 сохраняют выданные в 57 права.
+   Новые столбцы наследуют права таблиц. Для частичного индекса на `sync_events`
+   отдельных прав не требуется. Соблюдайте [порядок обновления и ограничения отката](DOCUMENT_DELTA.md).
    На этой схеме запускайте версию с блокировкой
    `FOR SHARE OF cloud_projects`. Перед следующей миграцией с новыми
    объектами обновите явный перечень прав и локальный тест.

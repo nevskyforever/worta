@@ -9,6 +9,7 @@ from .models import (AuthRefreshToken, AuthSession, CloudProject, EncryptedBlob,
                      UserLimitOverrides, SyncDevice, SyncEvent, SyncUserState)
 from .schemas import MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, SYNC_MAX_WIRE_INTEGER
 from .storage import storage_warning_users
+from .sync_profiles import BASELINE_PROFILE
 
 
 def normalize_username(value: str) -> str:
@@ -185,6 +186,7 @@ class SyncRepository:
         ).where(
             SyncEvent.user_id == user_id,
             or_(
+                SyncEvent.format_profile != BASELINE_PROFILE,
                 SyncEvent.entity_type != 'note',
                 SyncEvent.operation.notin_(('upsert', 'delete', 'resolution')),
                 SyncEvent.revision > SYNC_MAX_WIRE_INTEGER,

@@ -1,4 +1,6 @@
 import { inspectPendingNote, type PendingNote } from './pendingNote'
+import { shallowRef } from 'vue'
+import { canWriteGroup, type SyncGroup } from '@/api/syncCompatibility'
 import { cachedTransport, clearReadCache } from './verifiedReadCache'
 import { BrowserDiagnostics } from '@/diagnostics/browser'
 import { Diagnostics } from '@/diagnostics/service'
@@ -101,10 +103,38 @@ export interface BrowserAccountSessionOptions {
   readonly legalTransport?: typeof legalDocumentsApi
 }
 
+// Structure and catalog changes require the complete account. Material
+// and activity writes use the same dependency rules as Desktop.
+function requireHistory(view: { readonly blockedGroups?: readonly SyncGroup[] }, ...groups: SyncGroup[]) {
+  const blocked = view.blockedGroups
+  if (blocked?.length && (!groups.length || groups.some(group => !canWriteGroup(blocked, group))))
+    throw new BrowserCloudReadError('sync_group_unsupported')
+}
+
+type HistoryRead = BrowserCloudProjectRead | EmptyCatalogRead | Map<string, BrowserCloudProjectRead | BrowserCloudReadError>
+function completeHistory(read: HistoryRead): boolean {
+  return read instanceof Map
+    ? [...read.values()].every(row => !(row instanceof BrowserCloudReadError) && !row.blockedGroups?.length)
+    : !read.blockedGroups?.length
+}
+
 /** Test-Web account/key composition. It owns no Note transport or reader authority. */
 export class BrowserCloudAccountSession {
   private journal = new Diagnostics(new BrowserDiagnostics())
   get diagnostics() { return this.journal }
+  private readonly unavailable = shallowRef<readonly SyncGroup[]>([])
+  private availabilityCursor = -1
+  get blockedGroups() { return this.unavailable.value }
+
+  // This indicator belongs to the current session. A write must additionally
+  // verify the fresh account snapshot, even if the UI currently shows no limits.
+  private observeHistory(read: BrowserCloudProjectRead | EmptyCatalogRead, id: string) {
+    if (read.cursor < this.availabilityCursor) return
+    this.availabilityCursor = read.cursor
+    const groups = read.blockedGroups ?? []
+    if (!replaySame(this.blockedGroups, groups)) this.unavailable.value = groups
+    if (groups.length) this.journal.record('sync', 'load', 'blocker', id, { pending: groups.length }, 'warning')
+  }
 
   private readonly auth: NormalUserAuthRuntime
   private readonly cryptoTransport: AccountCryptoTransport
@@ -219,7 +249,7 @@ export class BrowserCloudAccountSession {
 
   // Start over at the registry once. Never mix pages from two snapshots or
   // retry an upload just because its confirmation read raced another writer.
-  private async readStable<T>(signal: AbortSignal, id: string, read: () => Promise<T>): Promise<T> {
+  private async readStable<T extends HistoryRead>(signal: AbortSignal, id: string, read: () => Promise<T>): Promise<T> {
     try { return await read() }
     catch (error) {
       if (signal.aborted) throw error
@@ -230,7 +260,7 @@ export class BrowserCloudAccountSession {
       signal.throwIfAborted()
       const verified = await read()
       signal.throwIfAborted()
-      if (!(verified instanceof Map) || ![...verified.values()].some(value => value instanceof BrowserCloudReadError))
+      if (completeHistory(verified))
         this.journal.record('sync', 'retry', 'recovered', id)
       return verified
     }
@@ -246,13 +276,17 @@ export class BrowserCloudAccountSession {
         projectIds: ids, signal: operation.signal, cacheTransport: delivery === 'cached-recovery',
         current: () => { operation.check(); return true },
       }))
+      operation.check()
       const errors = [...views.values()].filter(row => row instanceof BrowserCloudReadError)
+      for (const view of views.values()) {
+        if (!(view instanceof BrowserCloudReadError)) { this.observeHistory(view, id); break }
+      }
       for (const error of new Map(errors.map(row => [row.code, row])).values()) {
         if (error.code !== 'project_not_authorized' && error.code !== 'project_bootstrap_not_active')
           this.journal.failure('sync', 'load', error, id, {}, 'web_catalog')
       }
       return views
-    }, undefined, 'web_catalog', views => [...views.values()].every(row => !(row instanceof BrowserCloudReadError)))
+    }, undefined, 'web_catalog', completeHistory)
   }
 
   async readCloudProject(projectId: string, signal: AbortSignal, delivery?: 'recovery' | 'cached-recovery', stageBalance = false,
@@ -262,10 +296,15 @@ export class BrowserCloudAccountSession {
     const lease = identity && this.keys?.leaseForAccount(identity.local_account_id)
     if (this.status !== 'unlocked' || !identity || !lease || !this.controller) throw new BrowserCloudReadError('key_locked')
     const active = AbortSignal.any([signal, this.controller.signal])
-    return this.journal.run('sync', 'load', id => this.readStable(active, id, () => readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, stageBalance, proposedName,
-      delivery: delivery === 'cached-recovery' ? 'recovery' : delivery, cacheTransport: delivery === 'cached-recovery',
-      signal: active,
-      current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) })), undefined, 'web_project_read')
+    return this.journal.run('sync', 'load', async id => {
+      const read = await this.readStable(active, id, () => readBrowserCloudProject({ auth: this.auth, lease, deviceId: identity.device_id, projectId, stageBalance, proposedName,
+        delivery: delivery === 'cached-recovery' ? 'recovery' : delivery, cacheTransport: delivery === 'cached-recovery',
+        signal: active,
+        current: () => !this.disposed && this.generation === generation && this.auth.isCurrent(context) }))
+      active.throwIfAborted()
+      if (delivery) this.observeHistory(read, id)
+      return read
+    }, undefined, 'web_project_read', completeHistory)
   }
 
   /** Explicit ciphertext receipt only; no owner apply, project opening or background work. */
@@ -424,6 +463,7 @@ export class BrowserCloudAccountSession {
 
   private async probeGameReader(signal: AbortSignal, version?: Parameters<typeof encryptedSyncV3Api.gameReaderGate>[1]) {
     const { request, scope } = this.unlockedSync(signal)
+    if (!canWriteGroup(this.blockedGroups, 'activity')) return false
     const check = () => request(token => version === undefined
       ? encryptedSyncV3Api.gameReaderGate(token) : encryptedSyncV3Api.gameReaderGate(token, version))
     if ((await check()).ready) return true
@@ -501,12 +541,18 @@ export class BrowserCloudAccountSession {
   async notifications(signal: AbortSignal, mark: string[] = []): Promise<GameNotifications> {
     const operation = this.unlockedSync(signal)
     const feed = !mark.length && this.progressFeed ? notificationStatus(operation, this.progressFeed, [])
-      : cloudNotifications(operation, (id, active, delivery) => this.readCloudProject(id, active, mark.length ? delivery : 'cached-recovery'), mark)
+      : cloudNotifications(operation, async (id, active, delivery) => {
+        const view = await this.readCloudProject(id, active, mark.length ? delivery : 'cached-recovery')
+        if (view.blockedGroups?.includes('activity')) throw new BrowserCloudReadError('sync_group_unsupported')
+        return view
+      }, mark)
     return this.journal.observe('web_workspace', 'sync', mark.length ? 'update' : 'load', feed)
   }
 
-  private readGameSource(projectId: string | null, signal: AbortSignal) {
-    return projectId === null ? this.readEmptyCatalog(signal) : this.readCloudProject(projectId, signal, 'recovery')
+  private async readGameSource(projectId: string | null, signal: AbortSignal) {
+    const current = projectId === null ? await this.readEmptyCatalog(signal) : await this.readCloudProject(projectId, signal, 'recovery')
+    requireHistory(current, 'activity')
+    return current
   }
 
   // A refused cursor can be retried against the same game head, never
@@ -516,6 +562,7 @@ export class BrowserCloudAccountSession {
     return this.journal.run('game', 'save', () => this.saveDraft(signal, async report => {
       const op = this.unlockedSync(signal)
       const current = await this.readGameSource(projectId, op.signal)
+      if (baseline) requireHistory(baseline, 'activity')
       const compatible = baseline ? sameGame(baseline, current, cursor) : current.cursor === cursor
       if (current.cursor !== cursor || !compatible) report()
       if (!compatible) throw new DraftNotSent()
@@ -629,10 +676,15 @@ export class BrowserCloudAccountSession {
 
   async readEmptyCatalog(signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
-    return this.journal.run('sync', 'load', id => this.readStable(operation.signal, id, () => readBrowserCloudProject({
-      auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
-      projectId: null, delivery: 'recovery', signal: operation.signal,
-      current: () => { operation.check(); return true } })), undefined, 'web_catalog')
+    return this.journal.run('sync', 'load', async id => {
+      const read = await this.readStable(operation.signal, id, () => readBrowserCloudProject({
+        auth: this.auth, lease: operation.lease, deviceId: operation.scope.deviceId,
+        projectId: null, delivery: 'recovery', signal: operation.signal,
+        current: () => { operation.check(); return true } }))
+      operation.check()
+      this.observeHistory(read, id)
+      return read
+    }, undefined, 'web_catalog', completeHistory)
   }
 
   // Only an explicit refusal of the pinned snapshot proves that the write was
@@ -680,6 +732,8 @@ export class BrowserCloudAccountSession {
     const { projectId } = source
     const operation = this.unlockedSync(signal)
     const current = projectId === null ? await this.readEmptyCatalog(operation.signal) : await this.readCloudProject(projectId, operation.signal, 'recovery')
+    requireHistory(current)
+    requireHistory(source)
     const {catalog, catalogEpoch, cursor} = current
     if (!catalog || !source.catalog || catalogEpoch === undefined || source.catalogEpoch !== catalogEpoch
       || cursor < source.cursor || !current.linearAccount || !source.linearAccount)
@@ -722,6 +776,8 @@ export class BrowserCloudAccountSession {
     const order = [...ids]
     return this.journal.run('stages', 'reorder', () => this.saveDraft(signal, async report => {
       const current = await this.readCloudProject(projectId, signal, 'recovery')
+      requireHistory(current)
+      if (baseline) requireHistory(baseline)
       const compatible = baseline ? sameWorkspace(baseline, current, cursor) : current.cursor === cursor
       if (current.cursor !== cursor || !compatible) report()
       if (!compatible) throw new DraftNotSent()
@@ -764,6 +820,8 @@ export class BrowserCloudAccountSession {
   private async commitWebStage(edit: StageEdit, signal: AbortSignal, baseline?: BrowserCloudProjectRead, report?: () => void) {
     const operation = this.unlockedSync(signal)
     const current = await this.readCloudProject(edit.projectId, operation.signal, 'recovery', !!edit.balance)
+    requireHistory(current)
+    if (baseline) requireHistory(baseline)
     const matches = (read: BrowserCloudProjectRead) => {
       const row = read.structure?.stages.find(value => value.header.entity_id === edit.stageId)
       if (edit.balance && !read.progressHeads?.some(head => head.header.event_id === edit.balance!.eventId
@@ -906,6 +964,8 @@ export class BrowserCloudAccountSession {
     report?: () => void) {
     const operation = this.unlockedSync(signal)
     const current = await this.readCloudProject(projectId, operation.signal, 'recovery', !!balance, status ? undefined : { name, exceptId: projectId })
+    requireHistory(current)
+    if (baseline) requireHistory(baseline)
     if (!status && baseline?.cursor === cursor && baseline.projectId === projectId && current.cursor > cursor
       && current.planHead?.header.event_id !== eventId) {
       report?.()
@@ -999,7 +1059,12 @@ export class BrowserCloudAccountSession {
   }
 
   async materialCapabilities(signal: AbortSignal) {
-    return this.journal.observe('web_material', 'sync', 'load', this.probeMaterialReaders(signal))
+    const gate = await this.journal.observe('web_material', 'sync', 'load', this.probeMaterialReaders(signal))
+    const blocked = this.blockedGroups
+    if (!blocked.length) return gate
+    return { stage: false, note: gate.note && canWriteGroup(blocked, 'note'),
+      document: gate.document && canWriteGroup(blocked, 'document'),
+      map: gate.map && canWriteGroup(blocked, 'map') }
   }
 
   private async probeMaterialReaders(signal: AbortSignal) {
@@ -1031,6 +1096,7 @@ export class BrowserCloudAccountSession {
   }
 
   private async commitRecoveryStage(edit: StageEdit, signal: AbortSignal) {
+    requireHistory(this)
     const operation = this.unlockedSync(signal), keys = this.keys!
     edit = structuredClone(edit)
     if (edit.balance) {
@@ -1089,6 +1155,9 @@ export class BrowserCloudAccountSession {
           || edit.kind === 'note' && (edit.create || edit.remove || edit.sortOrder === undefined))))
       throw new BrowserCloudReadError('server_changed')
     const current = await this.readCloudProject(projectId, operation.signal, 'recovery')
+    const groups = edits.map(edit => edit.kind)
+    requireHistory(current, ...groups)
+    if (baseline) requireHistory(baseline, ...groups)
     // Another device may already have appended an unrelated event. Verify
     // the exact contiguous batch and its live owners, not the account tail.
     const confirmed = (read: BrowserCloudProjectRead, base = cursor) => base >= cursor && read.cursor >= base + edits.length && edits.every((edit, index) => {
@@ -1226,6 +1295,7 @@ export class BrowserCloudAccountSession {
     operation.check()
     const verified = await this.readCloudProject(projectId, operation.signal, 'recovery')
     operation.check()
+    requireHistory(verified, ...groups)
     if (verified.planHead?.epoch !== current.planHead.epoch || !confirmed(verified)) throw missingReceipt ?? new BrowserCloudReadError('server_changed')
     if (original) {
       const digest = await receipt(verified, original)
@@ -1262,6 +1332,7 @@ export class BrowserCloudAccountSession {
   }
 
   async resolvePendingNote(expected: PendingNote, action: 'retry' | 'abandon', signal: AbortSignal) {
+    requireHistory(this)
     const op = this.unlockedSync(signal), keys = this.keys!
     expected = structuredClone(expected)
     if (action === 'retry' && !expected.unchanged) throw new BrowserPersistenceError('stale_authority')
@@ -1297,6 +1368,7 @@ export class BrowserCloudAccountSession {
   }
 
   private async commitRecoveryMaterial(edit: MaterialEdit, signal: AbortSignal, extra: MaterialEdit[], retryOnly: boolean) {
+    requireHistory(this)
     const operation = this.unlockedSync(signal), keys = this.keys!
     edit = structuredClone(edit)
     extra = structuredClone(extra)
@@ -1341,6 +1413,7 @@ export class BrowserCloudAccountSession {
 
   private async probeProgressReader(signal: AbortSignal) {
     const operation = this.unlockedSync(signal)
+    if (!canWriteGroup(this.blockedGroups, 'activity')) return false
     const check = () => operation.request(token => encryptedSyncV3Api.webProgressWriteReady(token, operation.signal))
     if (await check()) return true
     await declareProgressReader(operation.scope, operation.request)
@@ -1360,6 +1433,8 @@ export class BrowserCloudAccountSession {
         'remove' in draft ? undefined : this.preferences(operation.signal),
       ])
       operation.check()
+      requireHistory(current, 'activity')
+      if (baseline) requireHistory(baseline, 'activity')
       const progressId = (read: BrowserCloudProjectRead) => read.progress?.find(chain => chain.stage_id === stageId)?.event_id ?? null
       if (baseline || current.cursor !== cursor || progressId(current) !== parentId) {
         if (!baseline || !sameWorkspace(baseline, current, cursor)
@@ -1437,6 +1512,7 @@ export class BrowserCloudAccountSession {
 
   private async commitRecoveryProgress(projectId: string, stageId: string | null, parentId: string,
     action: ProgressAction, signal: AbortSignal) {
+    requireHistory(this)
     const operation = this.unlockedSync(signal), keys = this.keys!
     const current = () => { try { operation.check(); return true } catch { return false } }
     action = structuredClone(action)
@@ -1570,9 +1646,11 @@ export class BrowserCloudAccountSession {
       if (registry.projects.length) {
         const anchor = registry.projects.find(row => row.initial_event_count === 1) ?? registry.projects[0]!
         const read = await this.readCloudProject(anchor.project_id, operation.signal, 'recovery', false, { name })
+        requireHistory(read)
         if ((!read.linearAccount && !read.planHead) || read.cursor !== registry.current_cursor) throw new BrowserCloudReadError('unsupported_history')
       } else if (registry.current_cursor) {
         const read = await this.readEmptyCatalog(operation.signal)
+        requireHistory(read)
         if (read.cursor !== registry.current_cursor || read.catalogEpoch !== mode.cutover_epoch) throw new BrowserCloudReadError('server_changed')
       }
       const value = await operation.lease.use(amk => createCloudProjectMetadata({ ...scope, accountId: scope.canonicalUserId }, name, amk, plan, true))
@@ -1659,6 +1737,7 @@ export class BrowserCloudAccountSession {
     }
     const current = () => !this.disposed && this.generation === generation && this.auth.isCurrent(context)
     if (!current()) throw new BrowserCloudReadError('key_locked')
+    requireHistory(this)
     if (!Number.isFinite(total) || total < 0)
       throw new BrowserCloudReadError('unsupported_history')
     const online = await this.journal.observe('web_project_write', 'projects', 'create', this.createOnlineProject(name, signal, plan, total, cover))
@@ -1772,6 +1851,8 @@ export class BrowserCloudAccountSession {
     this.controller = null
     const keys = this.keys, storage = this.storage
     this.keys = null
+    this.availabilityCursor = -1
+    this.unavailable.value = []
     this.mergedReceipt = undefined
     this.bindings = null
     this.storage = null

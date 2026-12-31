@@ -198,7 +198,8 @@ def test_delta_upgrade_repeated_upgrade_history_and_downgrade_interlock(cloud_cl
     initial = _request(device, _document(), encrypted(ciphertext=b'f' * 16))
     assert client.post(SYNC + '/push', headers=auth, json=initial).status_code == 200
     cfg = Config(str(ROOT / 'alembic.ini'))
-    history = text('SELECT * FROM sync_events JOIN encrypted_objects USING(user_id,event_id)')
+    history = text("""SELECT to_jsonb(e) - 'format_profile' - 'producer_app_version', o.*
+                      FROM sync_events e JOIN encrypted_objects o USING(user_id,event_id)""")
     with engine.connect() as db:
         original = db.execute(history).all()
     command.downgrade(cfg, 'work_positions')
@@ -233,7 +234,7 @@ def test_delta_upgrade_repeated_upgrade_history_and_downgrade_interlock(cloud_cl
     with pytest.raises(RuntimeError, match='retained document delta'):
         command.downgrade(cfg, 'storage_quota')
     with engine.connect() as db:
-        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'game_streak_reward_events'
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'sync_profiles'
         assert db.scalar(text('SELECT document_delta_v1_required FROM sync_user_state')) is True
         assert db.execute(quotas).one() == (999999, 1234567, 7)
         assert db.execute(history).all() == original

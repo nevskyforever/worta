@@ -60,6 +60,24 @@ describe('mode-3 metadata transport boundary', () => {
       await expect(encryptedSyncV3Api.pushSealedProgress('token', EVENT, raw, signal)).rejects.toThrow('invalid_encrypted_sync_v3')
     } finally { fetch.mockRestore() }
   })
+  it('does not relabel restored Web ciphertext with the build performing the retry', async () => {
+    const signal = new AbortController().signal
+    const pin = { cursor:1, epoch:2, parentId:DEVICE, unknownProducer:true as const }
+    const item = { event: { event_id:EVENT, project_id:'project', entity_id:'project', entity_type:'project_metadata' as const,
+      operation:'upsert' as const, revision:2, updated_at:NOW, deleted_at:null }, object }
+    const raw = encodeV3ProgressPush(DEVICE, [{ ...item, event: { ...item.event, entity_type:'progress', operation:'event' } }])
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+      protocol_version:3, encrypted_sync_version:3, current_cursor:2, results:[{event_id:EVENT, server_sequence:2, duplicate:true}],
+    }))
+    try {
+      await encryptedSyncV3Api.pushWorkspace('token', DEVICE, [item], pin, signal)
+      await encryptedSyncV3Api.pushSealedProgress('token', EVENT, raw, signal, pin)
+      await encryptedSyncV3Api.pushMetadata('token', DEVICE, [item], signal, true)
+      expect(fetch.mock.calls.map(([, options]) => new Headers(options?.headers).get('X-Worta-Producers'))).toEqual(['-', '-', '-'])
+      const metadata = encodeV3MetadataPush(DEVICE, [item])
+      expect(fetch.mock.calls.map(([, options]) => options?.body)).toEqual([metadata, raw, metadata])
+    } finally { fetch.mockRestore() }
+  })
   it('retries a recovery rate refusal with the same pinned snapshot and remains cancellable', async () => {
     vi.useFakeTimers()
     const page = { delivery_version: 1, current_cursor: 0, cutover_epoch: 2, writer_transport_version: 3,

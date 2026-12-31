@@ -72,6 +72,104 @@ async function setup(structuralEnabled = false, accountEnabled = false, contentE
 afterEach(() => vi.restoreAllMocks())
 
 describe('mode-3 Note and metadata cycle', () => {
+  it('replays a newly supported group before sealing, uploading or automatically merging any local branch', async () => {
+    const h = await setup()
+    const replayPending = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    Object.assign(h.metadata, { compatibility: vi.fn().mockResolvedValue([]), replayPending })
+    h.metadata.applyOnce.mockResolvedValueOnce({ applied: 1, conflicts: 1, orphans: 0, listed: 2, blocked: [] })
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result).toMatchObject({ replay: 'completed', errors: [], hasRemainingWork: true })
+    expect(h.calls).not.toContain('seal_notes')
+    expect(h.calls).not.toContain('upload_metadata')
+    expect(h.calls).not.toContain('upload_resolutions')
+    expect(replayPending.mock.calls).toEqual([['local', DEVICE, []], ['local', DEVICE, [], 1]])
+    expect(replayPending.mock.invocationCallOrder[1]).toBeGreaterThan(h.metadata.applyOnce.mock.invocationCallOrder[0]!)
+    expect(h.metadata.reconcileMetadata.mock.invocationCallOrder[0]).toBeGreaterThan(replayPending.mock.invocationCallOrder[1]!)
+  })
+
+  it('leaves the replay barrier in place if more pages or unverified parents remain', async () => {
+    const h = await setup(false, false, false, false, true)
+    const replayPending = vi.fn().mockResolvedValue(true)
+    Object.assign(h.metadata, { compatibility: vi.fn().mockResolvedValue([]), replayPending })
+    h.metadata.pullOnce.mockResolvedValueOnce({ ...PAGE, has_more: true })
+    for (const more of [true, false]) {
+      const result = await h.cycle.runOnce('local', DEVICE, { maxPullPages: 1 })
+      expect(result.pulled.at(-1)?.has_more).toBe(more)
+      expect(result).toMatchObject({ replay: 'pending', hasRemainingWork: true, noteConflictPending: false })
+    }
+    expect(replayPending).toHaveBeenCalledTimes(2)
+    expect(h.metadata.uploadOnce).not.toHaveBeenCalled()
+    expect(h.documents.reconcileDocuments).not.toHaveBeenCalled()
+    expect(h.metadata.ackOnce).not.toHaveBeenCalled()
+  })
+
+  it('keeps independent document sync and conflict resolution active across withheld map and activity pages', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([
+      'project_metadata', 'stage', 'stage_order', 'note', 'map', 'document', 'progress', 'project_game',
+    ]).mockResolvedValueOnce([
+      'note', 'map', 'document', 'progress', 'project_game', 'deferred_upload', 'note_conflict', 'map_conflict',
+      'document_conflict', 'progress_conflict', 'game_conflict', 'metadata_conflict', 'stage_conflict', 'catalog_conflict',
+    ])
+    const h = await setup(true, true, true, true, true, true, true, scan)
+    const blocked = ['activity', 'map']
+    const compatibility = vi.fn().mockResolvedValue(blocked)
+    Object.assign(h.metadata, { compatibility })
+    h.account.readOnce.mockResolvedValueOnce({ listed: 0, blocked: [], hasRemainingWork: false })
+    h.content.readOnce.mockResolvedValueOnce({ listed: 1, blocked: [], hasRemainingWork: false })
+    h.documents.readOnce.mockResolvedValueOnce({ listed: 1, applied: 1, conflicts: 0, blocked: [], hasRemainingWork: false })
+    h.documents.reconcileDocuments.mockResolvedValueOnce({ queued: 1, pending: true })
+    h.metadata.pullOnce.mockResolvedValueOnce({ ...PAGE, new_events: 0, committed_cursor: 4, has_more: true })
+      .mockResolvedValueOnce({ ...PAGE, committed_cursor: 6 })
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result).toMatchObject({ restrictedGroups: blocked, blocked: ['sync_group_unsupported'], errors: [],
+      noteConflictPending: false, deferredUpload: false, gameWork: false, queuedResolutions: 1, hasRemainingWork: true })
+    expect(compatibility).toHaveBeenCalledExactlyOnceWith('local', DEVICE)
+    expect(compatibility.mock.invocationCallOrder[0]).toBeLessThan(scan.mock.invocationCallOrder[0]!)
+    expect(h.metadata.pullOnce.mock.calls).toEqual([['local', DEVICE, blocked], ['local', DEVICE, blocked]])
+    expect(h.content.readOnce).toHaveBeenCalledOnce()
+    for (const method of [h.documents.sealDocuments, h.documents.uploadDocuments, h.documents.readOnce,
+      h.documents.reconcileDocuments, h.metadata.ackOnce]) expect(method).toHaveBeenCalledOnce()
+    expect(h.documents.reconcileDocuments.mock.invocationCallOrder[0]).toBeGreaterThan(h.documents.readOnce.mock.invocationCallOrder[0]!)
+    expect(h.documents.reconcileDocuments.mock.invocationCallOrder[0]).toBeLessThan(h.metadata.ackOnce.mock.invocationCallOrder[0]!)
+    for (const method of [h.intents.list, h.content.sealNotes, h.note.uploadOnce, h.resolution.uploadOnce,
+      h.metadata.sealOnce, h.metadata.uploadOnce, h.metadata.reconcileMetadata, h.account.sealCatalog, h.account.reconcileCatalog,
+      h.structural.sealOnce, h.structural.uploadOnce, h.structural.reconcileStructure,
+      h.maps.sealMaps, h.maps.uploadMaps, h.maps.readOnce, h.maps.reconcileMaps,
+      h.progress.sealProgress, h.progress.uploadProgress, h.progress.readOnce, h.progress.reconcileProgress,
+      h.game.sealGame, h.game.uploadGame, h.game.readGameOnce, h.game.reconcileGame]) expect(method).not.toHaveBeenCalled()
+  })
+
+  it('holds dependent activity decisions while documents are hidden and rechecks the profile on retry', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([
+      'game_conflict', 'progress_conflict', 'map_conflict', 'note_conflict',
+    ]).mockResolvedValueOnce([]).mockResolvedValueOnce(['game_conflict', 'progress_conflict'])
+    const h = await setup(false, false, false, true, true, true, false, scan)
+    const compatibility = vi.fn().mockResolvedValueOnce(['document']).mockResolvedValueOnce([])
+    Object.assign(h.metadata, { compatibility })
+    h.metadata.sealOnce.mockResolvedValue(0)
+    h.maps.reconcileMaps.mockResolvedValueOnce({ queued: 1, pending: false })
+    expect(await h.cycle.runOnce('local', DEVICE)).toMatchObject({
+      noteConflictPending: true, queuedResolutions: 1, blocked: ['sync_group_unsupported'], errors: [],
+    })
+    expect(h.maps.reconcileMaps).toHaveBeenCalledOnce()
+    expect(h.game.reconcileGame).not.toHaveBeenCalled()
+    expect(h.progress.reconcileProgress).not.toHaveBeenCalled()
+    expect((await h.cycle.runOnce('local', DEVICE)).blocked).toEqual([])
+    expect(h.game.reconcileGame).toHaveBeenCalledOnce()
+    expect(h.progress.reconcileProgress).toHaveBeenCalledOnce()
+    expect(h.metadata.pullOnce.mock.calls).toEqual([['local', DEVICE, ['document']], ['local', DEVICE, []]])
+  })
+
+  it('stops before local publication, conflict decisions and ACK when the profile cannot be verified', async () => {
+    const scan = vi.fn().mockResolvedValue(['map', 'map_conflict'])
+    const h = await setup(false, false, false, true, false, false, false, scan)
+    Object.assign(h.metadata, { compatibility: vi.fn().mockRejectedValue(new ApiError(409, 'sync_profile_changed', 'changed')) })
+    const result = await h.cycle.runOnce('local', DEVICE)
+    expect(result).toMatchObject({ errors: [{ stage: 'compatibility', code: 'sync_profile_changed' }], hasRemainingWork: true })
+    for (const method of [scan, h.metadata.sealOnce, h.maps.uploadMaps, h.metadata.pullOnce, h.maps.reconcileMaps,
+      h.metadata.ackOnce]) expect(method).not.toHaveBeenCalled()
+  })
+
   it('checks the server and ACK on idle retries without running clean project queues', async () => {
     const scan = vi.fn().mockResolvedValue([])
     const h = await setup(true, true, true, true, true, true, true, scan)
@@ -192,9 +290,11 @@ describe('mode-3 Note and metadata cycle', () => {
     expect(h.game.beginGame).not.toHaveBeenCalled()
   })
 
-  it('reconciles an authenticated folder or stage even when its dependent order must wait', async () => {
+  it.each([false, true])('reconciles authenticated folders and stages before dependent order (replay=%s)', async replay => {
     const scan = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(['stage_conflict','catalog_conflict'])
     const h = await setup(true, true, false, false, false, false, true, scan)
+    if (replay) Object.assign(h.metadata, { compatibility: vi.fn().mockResolvedValue([]),
+      replayPending: vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false) })
     h.account.readOnce.mockResolvedValueOnce({listed:1,blocked:['catalog_dependency_conflict'],hasRemainingWork:false})
     h.structural.applyOnce.mockResolvedValueOnce({listed:1,applied:0,conflicts:0,orphans:1,blocked:['stage_dependency_missing']} as never)
     h.account.reconcileCatalog.mockResolvedValueOnce({queued:1,pending:true})

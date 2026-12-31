@@ -318,7 +318,8 @@ def test_sync_storage_upgrade_preserves_history_and_unique_cursor(migrated_datab
 def test_streak_reader_upgrade_preserves_encrypted_game_history(migrated_database):
     config = AlembicConfig(str(ROOT / 'alembic.ini'))
     command.downgrade(config, 'document_delta')
-    history = text('SELECT * FROM sync_events JOIN encrypted_objects USING(user_id,event_id)')
+    history = text("""SELECT to_jsonb(e) - 'format_profile' - 'producer_app_version', o.*
+                      FROM sync_events e JOIN encrypted_objects o USING(user_id,event_id)""")
     with migrated_database.begin() as db:
         _insert_user(db, USER_ONE, 'Upgrade')
         _insert_event(db, USER_ONE, EVENT_ID, 1)
@@ -351,7 +352,8 @@ def test_project_lookup_upgrade_preserves_long_ids_and_cursor_index(migrated_dat
         identifier = ''.join(chr(0x20000 + i) for i in range(512))
         db.execute(text('UPDATE sync_events SET project_id=:p, entity_id=:e, entity_type=:t'),
                    dict(p=identifier, e=identifier[::-1], t=identifier[:128]))
-        history = text('SELECT * FROM sync_events ORDER BY user_id, server_sequence')
+        history = text("""SELECT to_jsonb(e) - 'format_profile' - 'producer_app_version'
+                          FROM sync_events e ORDER BY user_id, server_sequence""")
         before = db.execute(history).all()
         db.execute(text('CREATE INDEX ix_sync_events_project_type ON sync_events (entity_id)'))
     with pytest.raises(DBAPIError, match='Unexpected sync project index definition'):
@@ -385,7 +387,7 @@ def test_merge_both_sync_histories(migrated_database, previous):
     command.upgrade(config, 'head')
     command.upgrade(config, 'head')
     with migrated_database.connect() as db:
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'game_streak_reward_events'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'sync_profiles'
         assert db.scalar(text('SELECT server_sequence FROM sync_events WHERE event_id=:event'), {'event': EVENT_ID}) == 1
         assert db.scalar(text("SELECT to_regclass('public.ix_sync_events_project_type')")) is not None
         columns = {col['name'] for col in inspect(db).get_columns('sync_devices')}

@@ -5,6 +5,8 @@ import type { PreferenceContext } from './sharedPreferences'
 import { exchangePosition } from './workPositionTransport'
 import { syncDesktopPositions } from './desktopWorkPositions'
 import { accountStorage } from '@/api/cloudStorage'
+import { ApiError } from '@/api/client'
+import { canWriteGroup, type SyncGroup } from '@/api/syncCompatibility'
 import { cloudProjectsApi } from '@/api/cloudProjects'
 import { legalDocumentsApi, type LegalDocumentConfirmation } from '@/api/legalDocuments'
 import type { SupportedLanguage } from '@/types/api'
@@ -298,60 +300,76 @@ export class NoteSyncRuntime {
     return issues
   }
 
-  async bootstrapLocalProject(projectId: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress> {
+  // Explicit cloud actions can bypass the normal v3 cycle. Check the current
+  // account and key lease again after negotiation, before any native mutation.
+  private async withWritableHistory<T>(group: SyncGroup | 'structure',
+    operation: (identity: CloudIdentity, context: AuthContextSnapshot) => Promise<T>): Promise<T> {
     this.assertNotDisposed()
     const context = this.auth.requireContext()
     const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    return this.bootstrap.bootstrapLocalProject(this.bootstrapIdentity(identity), projectId, report)
+    const lease = this.keys.leaseForAccount(identity.local_account_id)
+    if (!lease) throw new KeyNotProvisionedError()
+    this.assertLease(context, identity, lease)
+    const blocked = await this.metadata.compatibility?.(identity.local_account_id, identity.device_id)
+    const pending = await this.metadata.replayPending?.(identity.local_account_id, identity.device_id, blocked ?? null)
+    this.assertNotDisposed()
+    this.assertLease(context, identity, lease)
+    if (pending || blocked && !canWriteGroup(blocked, group)) {
+      throw new ApiError(409, 'sync_group_unsupported', 'sync_group_unsupported')
+    }
+    return operation(identity, context)
+  }
+
+  async bootstrapLocalProject(projectId: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress> {
+    return this.withWritableHistory('structure', identity =>
+      this.bootstrap.bootstrapLocalProject(this.bootstrapIdentity(identity), projectId, report))
   }
 
   async recoverExistingProject(projectId: string, localName: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress> {
-    this.assertNotDisposed()
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    const scope = this.bootstrapIdentity(identity)
-    let result: CloudProjectBootstrapProgress
-    try {
-      result = await this.bootstrap.importRemoteProject(scope, projectId, localName, report, 'recover_existing')
-    } catch (error) {
-      // Only a native refusal to prove the old binding permits a second
-      // attempt. A fresh profile can still contain the original local project.
-      if (error !== 'local_binding_unproven') throw error
+    return this.withWritableHistory('structure', async (identity, context) => {
+      const scope = this.bootstrapIdentity(identity)
+      let result: CloudProjectBootstrapProgress
+      try {
+        result = await this.bootstrap.importRemoteProject(scope, projectId, localName, report, 'recover_existing')
+      } catch (error) {
+        // Only a native refusal to prove the old binding permits a second
+        // attempt. A fresh profile can still contain the original local project.
+        if (error !== 'local_binding_unproven') throw error
+        this.assertUnlocked(context, identity)
+        const snapshot = await this.metadata.importSnapshot(identity.local_account_id, identity.device_id, projectId)
+        this.assertUnlocked(context, identity)
+        if (!snapshot?.head || !snapshot.metadata) throw error
+        result = await this.bootstrap.importRemoteProject(scope, projectId, localName, report, { recoverExisting: snapshot })
+      }
       this.assertUnlocked(context, identity)
-      const snapshot = await this.metadata.importSnapshot(identity.local_account_id, identity.device_id, projectId)
-      this.assertUnlocked(context, identity)
-      if (!snapshot?.head || !snapshot.metadata) throw error
-      result = await this.bootstrap.importRemoteProject(scope, projectId, localName, report, { recoverExisting: snapshot })
-    }
-    this.assertUnlocked(context, identity)
-    return result
+      return result
+    })
   }
 
   async importRemoteProject(projectId: string, displayName?: string, report?: CloudProjectBootstrapReporter): Promise<CloudProjectBootstrapProgress> {
-    this.assertNotDisposed()
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    const snapshot = await this.metadata.importSnapshot(identity.local_account_id, identity.device_id, projectId)
-    this.assertUnlocked(context, identity)
-    // Registration can precede publication of the encrypted project settings.
-    // An automatic import must not freeze a UUID as the permanent local name.
-    if (displayName === undefined && (!snapshot?.head || !snapshot.metadata)) {
-      throw new MetadataImportContinuationError(snapshot?.cursor ?? 0)
-    }
-    const name = snapshot?.metadata?.name ?? (snapshot ? projectId : displayName ?? '')
-    if (!name.trim()) throw new TypeError('legacy_import_name_required')
-    const result = await this.bootstrap.importRemoteProject(this.bootstrapIdentity(identity), projectId, name, report, snapshot)
-    this.assertUnlocked(context, identity)
-    if (snapshot?.head) {
-      const view = await this.metadata.authority(identity.local_account_id, identity.device_id, projectId)
-      if (view.head_event_id === snapshot.head && view.state === 'local_matches_authenticated' && view.local) {
-        await this.metadata.adopt(identity.local_account_id, identity.device_id, projectId, snapshot.head, view.local)
+    return this.withWritableHistory('structure', async (identity, context) => {
+      const snapshot = await this.metadata.importSnapshot(identity.local_account_id, identity.device_id, projectId)
+      this.assertUnlocked(context, identity)
+      // Registration can precede publication of the encrypted project settings.
+      // An automatic import must not freeze a UUID as the permanent local name.
+      if (displayName === undefined && (!snapshot?.head || !snapshot.metadata)) {
+        throw new MetadataImportContinuationError(snapshot?.cursor ?? 0)
       }
-    }
-    return result
+      const name = snapshot?.metadata?.name ?? (snapshot ? projectId : displayName ?? '')
+      if (!name.trim()) throw new TypeError('legacy_import_name_required')
+      const result = await this.bootstrap.importRemoteProject(this.bootstrapIdentity(identity), projectId, name, report, snapshot)
+      this.assertUnlocked(context, identity)
+      if (snapshot?.head) {
+        const view = await this.metadata.authority(identity.local_account_id, identity.device_id, projectId)
+        this.assertUnlocked(context, identity)
+        if (view.head_event_id === snapshot.head && view.state === 'local_matches_authenticated' && view.local) {
+          // A long import can outlive the original compatibility snapshot.
+          await this.adoptProjectMetadata(projectId, snapshot.head, view.local)
+          this.assertUnlocked(context, identity)
+        }
+      }
+      return result
+    })
   }
 
   async setProjectPaused(projectId: string, paused: boolean): Promise<CloudRegistryReconciliation> {
@@ -363,10 +381,8 @@ export class NoteSyncRuntime {
   }
 
   async prepareMetadataTransport(): Promise<void> {
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    await this.metadata.prepareTransport(identity.local_account_id, identity.device_id)
+    return this.withWritableHistory('structure', identity =>
+      this.metadata.prepareTransport(identity.local_account_id, identity.device_id))
   }
 
   /** Explicit internal reader declaration. Every registered device must do this before mode-3 cutover. */
@@ -379,10 +395,8 @@ export class NoteSyncRuntime {
 
   /** Explicit irreversible account transition; no login/unlock/retry path invokes it. */
   async cutoverMetadataTransport(): Promise<void> {
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    await this.metadata.cutover(identity.local_account_id, identity.device_id)
+    return this.withWritableHistory('structure', identity =>
+      this.metadata.cutover(identity.local_account_id, identity.device_id))
   }
 
   /** Explicit per-project candidate and genesis decision; no automatic publication. */
@@ -410,28 +424,65 @@ export class NoteSyncRuntime {
   }
 
   async gameAuthority():Promise<GameAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.game.viewGame(identity.local_account_id,identity.device_id)}
-  async beginGameMigration():Promise<GameAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.game.beginGame(identity.local_account_id,identity.device_id)}
-  async rebuildGameProjection(ownerKey:string):Promise<void>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);await this.game.rebuildGame(identity.local_account_id,identity.device_id,ownerKey)}
-  async chooseGameHistory(decision:GameDecision):Promise<void>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);await this.game.chooseGame(identity.local_account_id,identity.device_id,decision)}
-  async compensateGameReward(decision:GameCompensation):Promise<void>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);await this.game.compensateGame(identity.local_account_id,identity.device_id,decision)}
-  async beginProgressMigration(projectId:string):Promise<ProgressAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.progress.beginProgress(identity.local_account_id,identity.device_id,projectId)}
-  async chooseProgressHistory(decision:ProgressDecision):Promise<string>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.progress.chooseProgress(identity.local_account_id,identity.device_id,decision)}
-  async moveDocument(projectId:string,id:string,stage:string|null,expected:unknown):Promise<void>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);await this.documents.moveDocument(identity.local_account_id,identity.device_id,projectId,id,stage,expected)}
-  async deleteDocument(projectId:string,id:string,expected:unknown):Promise<void>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);await this.documents.deleteDocument(identity.local_account_id,identity.device_id,projectId,id,expected)}
+  async beginGameMigration(): Promise<GameAuthorityView> {
+    return this.withWritableHistory('activity', identity =>
+      this.game.beginGame(identity.local_account_id, identity.device_id))
+  }
+  async rebuildGameProjection(ownerKey: string): Promise<void> {
+    return this.withWritableHistory('activity', identity =>
+      this.game.rebuildGame(identity.local_account_id, identity.device_id, ownerKey))
+  }
+  async chooseGameHistory(decision: GameDecision): Promise<void> {
+    return this.withWritableHistory('activity', identity =>
+      this.game.chooseGame(identity.local_account_id, identity.device_id, decision))
+  }
+  async compensateGameReward(decision: GameCompensation): Promise<void> {
+    return this.withWritableHistory('activity', identity =>
+      this.game.compensateGame(identity.local_account_id, identity.device_id, decision))
+  }
+  async beginProgressMigration(projectId: string): Promise<ProgressAuthorityView> {
+    return this.withWritableHistory('activity', identity =>
+      this.progress.beginProgress(identity.local_account_id, identity.device_id, projectId))
+  }
+  async chooseProgressHistory(decision: ProgressDecision): Promise<string> {
+    return this.withWritableHistory('activity', identity =>
+      this.progress.chooseProgress(identity.local_account_id, identity.device_id, decision))
+  }
+  async moveDocument(projectId: string, id: string, stage: string | null, expected: unknown): Promise<void> {
+    return this.withWritableHistory('document', identity =>
+      this.documents.moveDocument(identity.local_account_id, identity.device_id, projectId, id, stage, expected))
+  }
+  async deleteDocument(projectId: string, id: string, expected: unknown): Promise<void> {
+    return this.withWritableHistory('document', identity =>
+      this.documents.deleteDocument(identity.local_account_id, identity.device_id, projectId, id, expected))
+  }
   async projectDocumentAuthority(projectId:string):Promise<DocumentAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.documents.viewDocuments(identity.local_account_id,identity.device_id,projectId)}
-  async beginDocumentMigration(projectId:string):Promise<DocumentAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.documents.beginDocuments(identity.local_account_id,identity.device_id,projectId)}
-  async chooseDocumentVersion(decision:DocumentDecision):Promise<void>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);await this.documents.chooseDocument(identity.local_account_id,identity.device_id,decision)}
+  async beginDocumentMigration(projectId: string): Promise<DocumentAuthorityView> {
+    return this.withWritableHistory('document', identity =>
+      this.documents.beginDocuments(identity.local_account_id, identity.device_id, projectId))
+  }
+  async chooseDocumentVersion(decision: DocumentDecision): Promise<void> {
+    return this.withWritableHistory('document', identity =>
+      this.documents.chooseDocument(identity.local_account_id, identity.device_id, decision))
+  }
   async projectMapAuthority(projectId:string):Promise<MapAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.maps.viewMaps(identity.local_account_id,identity.device_id,projectId)}
-  async beginMapMigration(projectId:string):Promise<MapAuthorityView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.maps.beginMaps(identity.local_account_id,identity.device_id,projectId)}
-  async chooseMapVersion(decision:MapDecision,keepLocal?:boolean):Promise<void>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);await this.maps.chooseMap(identity.local_account_id,identity.device_id,decision,keepLocal)}
+  async beginMapMigration(projectId: string): Promise<MapAuthorityView> {
+    return this.withWritableHistory('map', identity =>
+      this.maps.beginMaps(identity.local_account_id, identity.device_id, projectId))
+  }
+  async chooseMapVersion(decision: MapDecision, keepLocal?: boolean): Promise<void> {
+    return this.withWritableHistory('map', identity =>
+      this.maps.chooseMap(identity.local_account_id, identity.device_id, decision, keepLocal))
+  }
   async projectNoteAuthority(projectId:string):Promise<ContentNoteMigrationView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.contentNotes.viewNotes(identity.local_account_id,identity.device_id,projectId)}
-  async beginNoteMigration(projectId:string):Promise<ContentNoteMigrationView>{const context=this.auth.requireContext();const identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.contentNotes.beginNotes(identity.local_account_id,identity.device_id,projectId)}
+  async beginNoteMigration(projectId: string): Promise<ContentNoteMigrationView> {
+    return this.withWritableHistory('note', identity =>
+      this.contentNotes.beginNotes(identity.local_account_id, identity.device_id, projectId))
+  }
 
   async resolveNoteConflicts(projectIds: readonly string[]): Promise<number | 'pending'> {
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    return this.contentNotes.resolveConflicts(identity.local_account_id, identity.device_id, projectIds)
+    return this.withWritableHistory('note', identity =>
+      this.contentNotes.resolveConflicts(identity.local_account_id, identity.device_id, projectIds))
   }
 
   async projectStructuralAuthority(projectId: string): Promise<StructuralView> {
@@ -441,23 +492,17 @@ export class NoteSyncRuntime {
     return this.structural.view(identity.local_account_id, identity.device_id, projectId)
   }
   async beginStageMigration(projectId: string): Promise<StructuralView> {
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    return this.structural.beginStructure(identity.local_account_id, identity.device_id, projectId)
+    return this.withWritableHistory('structure', identity =>
+      this.structural.beginStructure(identity.local_account_id, identity.device_id, projectId))
   }
   async decideStructure(projectId: string, decision: StructuralDecision): Promise<string> {
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    return this.structural.decideStructure(identity.local_account_id, identity.device_id, projectId, decision)
+    return this.withWritableHistory('structure', identity =>
+      this.structural.decideStructure(identity.local_account_id, identity.device_id, projectId, decision))
   }
 
   async beginProjectMetadataMigration(projectId: string): Promise<MetadataMigrationStatus> {
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    return this.metadata.begin(identity.local_account_id, identity.device_id, projectId)
+    return this.withWritableHistory('structure', identity =>
+      this.metadata.begin(identity.local_account_id, identity.device_id, projectId))
   }
 
   async projectMetadataMigrationStatus(projectId: string): Promise<MetadataMigrationStatus> {
@@ -476,10 +521,9 @@ export class NoteSyncRuntime {
     const context=this.auth.requireContext(),identity=await this.readFor(context);this.assertUnlocked(context,identity)
     return this.metadata.coverPreview(identity.local_account_id,identity.device_id,projectId,reference)
   }
-  async beginCoverMigration(projectId:string):Promise<void> {
-    const context=this.auth.requireContext(),identity=await this.readFor(context)
-    this.assertUnlocked(context,identity)
-    await this.metadata.captureCover(identity.local_account_id,identity.device_id,projectId)
+  async beginCoverMigration(projectId: string): Promise<void> {
+    return this.withWritableHistory('structure', identity =>
+      this.metadata.captureCover(identity.local_account_id, identity.device_id, projectId))
   }
 
   async projectMetadataAuthority(projectId: string): Promise<MetadataAuthorityView> {
@@ -497,24 +541,26 @@ export class NoteSyncRuntime {
   }
 
   async adoptProjectMetadata(projectId: string, expectedHead: string, expectedLocal: ProjectMetadata): Promise<MetadataAuthorityView> {
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    return this.metadata.adopt(identity.local_account_id, identity.device_id, projectId, expectedHead, expectedLocal)
+    return this.withWritableHistory('structure', identity =>
+      this.metadata.adopt(identity.local_account_id, identity.device_id, projectId, expectedHead, expectedLocal))
   }
 
   async decideProjectMetadata(projectId: string, kind: MetadataDecisionKind, selectedEventId: string | null,
     proposed: ProjectMetadata | null, expectedLocal: ProjectMetadata, expectedTips: string[]): Promise<string> {
-    const context = this.auth.requireContext()
-    const identity = await this.readFor(context)
-    this.assertUnlocked(context, identity)
-    return this.metadata.decide(identity.local_account_id, identity.device_id, projectId,
-      kind, selectedEventId, proposed, expectedLocal, expectedTips)
+    return this.withWritableHistory('structure', identity =>
+      this.metadata.decide(identity.local_account_id, identity.device_id, projectId,
+        kind, selectedEventId, proposed, expectedLocal, expectedTips))
   }
 
   async catalogAuthority():Promise<CatalogView>{const context=this.auth.requireContext(),identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.catalog.inspectCatalog(identity.local_account_id,identity.device_id)}
-  async beginCatalogMigration():Promise<CatalogView>{const context=this.auth.requireContext(),identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.catalog.beginCatalog(identity.local_account_id,identity.device_id)}
-  async decideCatalog(decision:CatalogDecision):Promise<string>{const context=this.auth.requireContext(),identity=await this.readFor(context);this.assertUnlocked(context,identity);return this.catalog.decideCatalog(identity.local_account_id,identity.device_id,decision)}
+  async beginCatalogMigration(): Promise<CatalogView> {
+    return this.withWritableHistory('structure', identity =>
+      this.catalog.beginCatalog(identity.local_account_id, identity.device_id))
+  }
+  async decideCatalog(decision: CatalogDecision): Promise<string> {
+    return this.withWritableHistory('structure', identity =>
+      this.catalog.decideCatalog(identity.local_account_id, identity.device_id, decision))
+  }
 
   async lock(): Promise<void> {
     this.assertNotDisposed()

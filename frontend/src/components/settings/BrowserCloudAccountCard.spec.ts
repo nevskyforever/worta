@@ -511,6 +511,29 @@ it.each([false, true])('reads a fresh account and quotes effects at dialog openi
   } finally { vi.useRealTimers(); view.unmount() }
 })
 
+it('warns about withheld groups and stops structural writes on a partial Web refresh', async () => {
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  fixture.status = 'unlocked'
+  fixture.cloudResponse = { cloud_project_ids: [], cloud_project_count: 0, max_cloud_projects: 8 }
+  const session = Object.assign(new BrowserCloudAccountSession(), {
+    blockedGroups: ['activity', 'map'], cloudSyncMode: async () => 3,
+    projectPauses: async () => [], readEmptyCatalog: vi.fn().mockResolvedValue(null),
+  })
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'project' }, global: { plugins: [pinia] },
+  })
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('прогресс и игра, карты')
+    expect(wrapper.find('[data-testid=new-project]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid=new-folder]').exists()).toBe(false)
+    await wrapper.get('.sync-all-button').trigger('click')
+    await flushPromises()
+    expect(useNotificationsStore(pinia).notifications).toMatchObject([{ kind: 'warning', syncPhase: 'finished' }])
+  } finally { wrapper.unmount() }
+})
+
 it('keeps one manual Web progress notice until the existing server read finishes, including an empty catalog', async () => {
   const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
   const pinia = createPinia()

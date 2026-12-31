@@ -14,6 +14,7 @@ from .schemas import (CloudProjectBootstrapCompletionRequest,
                       CloudProjectSyncStateResponse, V2EncryptedSyncCapabilitiesResponse)
 from .services import (CloudProjectBootstrapError, CloudProjectBootstrapState,
                        CloudProjectLimitError, CloudProjectService, LimitsUnavailableError)
+from .sync_profiles import read_profile
 
 
 router = APIRouter(prefix='/api/v1/cloud/projects', tags=['cloud projects'])
@@ -109,6 +110,7 @@ def list_cloud_project_bootstraps(
 def register_cloud_project_bootstrap(
     project_id: str,
     request: CloudProjectBootstrapRegistrationRequest,
+    http_request: Request,
     current: AuthenticatedUser = Depends(get_current_accepted_user),
     session: Session = Depends(get_cloud_session),
 ) -> CloudProjectBootstrapResponse:
@@ -116,6 +118,7 @@ def register_cloud_project_bootstrap(
         raise HTTPException(status_code=422, detail={
             'code': 'invalid_project_id', 'message': 'Project ID is invalid.',
         })
+    read_profile(http_request)
     try:
         state = CloudProjectService().register_bootstrap(
             session, current.user.id, project_id, request.bootstrap_id, request.device_id,
@@ -137,6 +140,7 @@ def register_cloud_project_bootstrap(
 def complete_cloud_project_bootstrap(
     project_id: str,
     request: CloudProjectBootstrapCompletionRequest,
+    http_request: Request,
     current: AuthenticatedUser = Depends(get_current_accepted_user),
     session: Session = Depends(get_cloud_session),
 ) -> CloudProjectBootstrapResponse:
@@ -144,6 +148,7 @@ def complete_cloud_project_bootstrap(
         raise HTTPException(status_code=422, detail={
             'code': 'invalid_project_id', 'message': 'Project ID is invalid.',
         })
+    read_profile(http_request)
     try:
         state = CloudProjectService().complete_bootstrap(
             session, current.user.id, project_id, request.bootstrap_id, request.device_id,
@@ -165,8 +170,11 @@ async def enable_cloud_project(project_id: str, request: Request,
             'code': 'invalid_project_id', 'message': 'Project ID is invalid.',
         })
     await _reject_request_body(request)
+    read_profile(request)
     try:
         return _response(CloudProjectService().enable(session, current.user.id, project_id))
+    except CloudProjectBootstrapError as error:
+        raise _bootstrap_error(error) from None
     except CloudProjectLimitError:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
             'code': 'cloud_project_limit_reached',
@@ -177,12 +185,13 @@ async def enable_cloud_project(project_id: str, request: Request,
 
 
 @router.delete('/{project_id}', status_code=status.HTTP_204_NO_CONTENT)
-def disable_cloud_project(project_id: str, current: AuthenticatedUser = Depends(get_current_accepted_user),
+def disable_cloud_project(project_id: str, request: Request, current: AuthenticatedUser = Depends(get_current_accepted_user),
                           session: Session = Depends(get_cloud_session)) -> None:
     if not project_id or len(project_id) > 512:
         raise HTTPException(status_code=422, detail={
             'code': 'invalid_project_id', 'message': 'Project ID is invalid.',
         })
+    read_profile(request)
     try:
         CloudProjectService().disable(session, current.user.id, project_id)
     except CloudProjectBootstrapError as error:

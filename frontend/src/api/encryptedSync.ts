@@ -1,3 +1,4 @@
+import { postEncryptedBatch } from './syncCompatibility'
 import type { ObjectCryptoEnvelope } from '@/crypto'
 import type { SyncEventEnvelope } from '@/cloud/syncProtocol'
 import { parseSyncTimestamp } from '@/cloud/syncTimestamp'
@@ -230,7 +231,7 @@ function parsePullResponse(response: unknown, since: number, limit: number): Enc
 export const encryptedSyncApi = {
   push(accessToken: string, request: EncryptedSyncPushRequest): Promise<EncryptedSyncPushResponse> {
     const body = encodePushBody(request)
-    return apiRequest<EncryptedSyncPushResponse>('/api/v1/sync/encrypted/push', {
+    return postEncryptedBatch<EncryptedSyncPushResponse>('/api/v1/sync/encrypted/push', {
       method: 'POST', headers: authorization(accessToken), rawBody: body,
     }).then(parsePushResponse)
   },

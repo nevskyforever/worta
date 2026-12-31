@@ -1,3 +1,4 @@
+import { postEncryptedBatch, checkSelection, profileHeaders, readCompatibility, snapshotHeaders, type SyncSelection } from './syncCompatibility'
 import { decodeBase64Url, encodeBase64Url } from './base64url'
 import { apiRequest, ApiError } from './client'
 import { MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES } from './encryptedSync'
@@ -12,8 +13,8 @@ const exact = (value: unknown, names: readonly string[]): boolean => typeof valu
 const safe = (value: unknown, minimum: number): value is number => Number.isSafeInteger(value) && (value as number) >= minimum
 const mapId = (value: string): boolean => value === 'project-map' || /^stage-map-[0-9a-f]{64}$/.test(value)
 const headers = (token: string) => new Headers({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' })
-function historyHeaders(token: string) {
-  const result = headers(token)
+function historyHeaders(token: string, selective = false) {
+  const result = profileHeaders(headers(token), selective)
   result.set('Accept', 'application/json; worta-document-delta=1')
   return result
 }
@@ -31,15 +32,16 @@ export interface AccountDescriptor {
 export type V3PullItem = { event: V3Descriptor; object: ObjectCryptoEnvelope } | { event: AccountDescriptor; object: AccountObjectEnvelope }
 export function isAccountItem(item: V3PullItem): item is { event: AccountDescriptor; object: AccountObjectEnvelope } { return 'scope' in item.event }
 
-export interface V3PullResponse { protocol_version: 3; encrypted_sync_version: 3; items: V3PullItem[]; next_cursor: number; has_more: boolean }
+export interface V3PullResponse { compatibility?: SyncSelection; protocol_version: 3; encrypted_sync_version: 3; items: V3PullItem[]; next_cursor: number; has_more: boolean }
 export interface V3MetadataPushItem {
   event: Pick<V3Descriptor, 'event_id' | 'project_id' | 'entity_id' | 'entity_type' | 'operation' | 'revision' | 'updated_at' | 'deleted_at'>
   object: ObjectCryptoEnvelope
 }
 export interface V3PushResponse { protocol_version: 3; encrypted_sync_version: 3; results: Array<{ event_id: string; server_sequence: number; duplicate: boolean }>; current_cursor: number }
 
-export function parseV3Pull(value: unknown, since: number, limit: number): V3PullResponse {
-  if (!safe(since, 0) || !safe(limit, 1) || limit > 500 || !exact(value, ['protocol_version', 'encrypted_sync_version', 'items', 'next_cursor', 'has_more'])) fail()
+export function parseV3Pull(value: unknown, since: number, limit: number, selective = false): V3PullResponse {
+  const extended = selective && value !== null && typeof value === 'object' && Object.hasOwn(value, 'compatibility')
+  if (!safe(since, 0) || !safe(limit, 1) || limit > 500 || !exact(value, ['protocol_version', 'encrypted_sync_version', 'items', 'next_cursor', 'has_more', ...(extended ? ['compatibility'] : [])])) fail()
   const page = value as V3PullResponse
   if (page.protocol_version !== 3 || page.encrypted_sync_version !== 3 || !Array.isArray(page.items)
     || page.items.length > limit || !safe(page.next_cursor, since) || typeof page.has_more !== 'boolean') fail()
@@ -82,7 +84,8 @@ export function parseV3Pull(value: unknown, since: number, limit: number): V3Pul
     ids.add(e.event_id); previous = e.server_sequence
     return account ? { event: row.event as AccountDescriptor, object: { crypto_version: 2, aad_version: 2, nonce, ciphertext } } : { event: e as V3Descriptor, object: { crypto_version: 1, aad_version: 1, nonce, ciphertext } }
   })
-  if (page.next_cursor !== previous || (!items.length && page.has_more)) fail()
+  if (extended) checkSelection(page.compatibility!, since, limit, page.next_cursor, page.has_more, items)
+  else if (page.next_cursor !== previous || (!items.length && page.has_more)) fail()
   return { ...page, items }
 }
 
@@ -157,13 +160,14 @@ export function encodeAccountPush(deviceId:string,items:readonly AccountPushItem
   if (new Set(items.map(i=>i.event.event_id)).size!==items.length||items.reduce((n,i)=>n+i.object.ciphertext.length,0)>MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES) fail()
   const body=JSON.stringify({protocol_version:3,encrypted_sync_version:3,device_id:deviceId,items:wire});if(new TextEncoder().encode(body).length>MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES)fail();return body
 }
-async function requestV3Pull(token: string, deviceId: string, since: number, limit: number, signal?: AbortSignal): Promise<unknown> {
+async function requestV3Pull(token: string, deviceId: string, since: number, limit: number, signal?: AbortSignal, selective = false): Promise<unknown> {
   if (!UUID.test(deviceId) || !safe(since, 0) || !safe(limit, 1) || limit > 500) fail()
   const query = new URLSearchParams({ device_id: deviceId, since: String(since), limit: String(limit), protocol_version: '3', encrypted_sync_version: '3' })
-  return apiRequest<unknown>(`/api/v3/sync/encrypted/pull?${query}`, { headers: historyHeaders(token), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
+  return apiRequest<unknown>(`/api/v3/sync/encrypted/pull?${query}`, { headers: historyHeaders(token, selective), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
 }
 
 export const encryptedSyncV3Api = {
+  compatibility: readCompatibility,
   documentDeltaReader: (token: string, deviceId: string, signal?: AbortSignal): Promise<void> => {
     if (!UUID.test(deviceId)) fail()
     return apiRequest('/api/v3/sync/encrypted/document-delta-reader-capabilities', {
@@ -220,7 +224,7 @@ export const encryptedSyncV3Api = {
     if(typeof result.ready!=='boolean'||!safe(result.missing_devices,0))fail()
     return result
   }),
-  pushGame:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>apiRequest<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3GamePush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  pushGame:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>postEncryptedBatch<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3GamePush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   async webProgressWriteReady(token: string, signal: AbortSignal): Promise<boolean> {
     const value = await apiRequest<unknown>('/api/v3/sync/encrypted/progress-reader-capabilities?web_progress_version=1', {
       headers: headers(token), signal,
@@ -259,8 +263,8 @@ export const encryptedSyncV3Api = {
     if(typeof result.ready!=='boolean'||!safe(result.missing_devices,0))fail()
     return result
   }),
-  pushMaps:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>apiRequest<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3MapPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
-  pushProgress:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>apiRequest<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3ProgressPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  pushMaps:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>postEncryptedBatch<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3MapPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  pushProgress:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>postEncryptedBatch<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3ProgressPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   async materialCapabilities(token: string, signal: AbortSignal) {
     const value = await apiRequest<unknown>('/api/v3/sync/encrypted/workspace/materials', { headers: headers(token), signal })
     if (!exact(value, ['version', 'map', 'document', 'stage', 'note'])) fail()
@@ -287,7 +291,7 @@ export const encryptedSyncV3Api = {
       || !(save.nonce instanceof Uint8Array) || save.nonce.length !== 24
       || !(save.ciphertext instanceof Uint8Array) || save.ciphertext.length !== 2064)) return fail()
     const data = await apiRequest<Record<string, unknown> | null>('/api/v3/sync/encrypted/work-positions/' + eventId, {
-      headers: headers(token), signal, maxResponseBytes: 4096,
+      headers: snapshotHeaders(headers(token), !!save), signal, maxResponseBytes: 4096,
       ...(save && { method: 'PUT', body: { crypto_version: 2, aad_version: 2,
         nonce: encodeBase64Url(save.nonce), ciphertext: encodeBase64Url(save.ciphertext) } }),
     })
@@ -301,7 +305,7 @@ export const encryptedSyncV3Api = {
   },
   async preferences(token: string, signal: AbortSignal) {
     const data = await apiRequest<{revision:number; object:Record<string,unknown>} | null>(
-      '/api/v3/sync/encrypted/preferences', { headers: headers(token), signal })
+      '/api/v3/sync/encrypted/preferences', { headers: snapshotHeaders(headers(token), false), signal })
     if (data === null) return null
     if (!exact(data, ['revision','object']) || !safe(data.revision,1)
       || !exact(data.object,['crypto_version','aad_version','nonce','ciphertext'])) return fail()
@@ -312,7 +316,7 @@ export const encryptedSyncV3Api = {
   },
   async savePreferences(token:string, revision:number, object:AccountObjectEnvelope, signal:AbortSignal) {
     const saved = await apiRequest<unknown>('/api/v3/sync/encrypted/preferences', {
-      method:'PUT', headers:headers(token), signal, body:{revision, object:{...object,
+      method:'PUT', headers:snapshotHeaders(headers(token), true), signal, body:{revision, object:{...object,
         nonce:encodeBase64Url(object.nonce), ciphertext:encodeBase64Url(object.ciphertext)}} })
     if (saved !== revision) fail()
   },
@@ -342,13 +346,13 @@ export const encryptedSyncV3Api = {
     const rawBody = JSON.stringify(batch)
     if (new TextEncoder().encode(rawBody).length > MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES) fail()
     const ids = [...facts, ...actions, ...rewards].map(item => item.event.event_id)
-    const result = parsePush(await apiRequest<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,
+    const result = parsePush(await postEncryptedBatch<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,
       { method: 'POST', headers: headers(token), rawBody, signal }), ids)
     if (result.results.some((row, i) => row.event_id !== ids[i] || row.server_sequence !== cursor + i + 1
       || row.duplicate !== result.results[0]!.duplicate)) fail()
   },
   async pushWorkspace(token: string, deviceId: string, items: readonly V3MetadataPushItem[],
-    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; cover?: boolean; orderParent?: string; progressParent?: string | null; mapParents?: (string | null)[]; noteParents?: (string | null)[] }, signal: AbortSignal): Promise<V3PushResponse> {
+    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; cover?: boolean; orderParent?: string; progressParent?: string | null; mapParents?: (string | null)[]; noteParents?: (string | null)[]; unknownProducer?: true }, signal: AbortSignal): Promise<V3PushResponse> {
     const { cursor, epoch, parentId } = snapshot
     const first = items[0]?.event ?? fail()
     if (!safe(cursor, 0) || !safe(epoch, 0) || (parentId !== null && !UUID.test(parentId))) fail()
@@ -400,14 +404,14 @@ export const encryptedSyncV3Api = {
     if (framed) query.set('material_version', '1')
     for (const parent of parents ?? []) query.append(reorder ? 'note_parent' : 'map_parent', parent ?? 'new')
     const ids = items.map(item => item.event.event_id)
-    const result = parsePush(await apiRequest<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,
-      { method: 'POST', headers: headers(token), rawBody, signal }), ids)
+    const result = parsePush(await postEncryptedBatch<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,
+      { method: 'POST', headers: headers(token), rawBody, signal, unknownProducer: snapshot.unknownProducer }), ids)
     if (result.results.some((row, index) => row.event_id !== ids[index] || row.server_sequence !== cursor + index + 1
       || row.duplicate !== result.results[0]!.duplicate)) fail()
     return result
   },
   pushSealedProgress(token: string, eventId: string, rawBody: string, signal: AbortSignal,
-    pin?: { cursor: number; epoch: number; parentId: string }): Promise<V3PushResponse> {
+    pin?: { cursor: number; epoch: number; parentId: string; unknownProducer?: true }): Promise<V3PushResponse> {
     const body = JSON.parse(rawBody)
     const item = body.items?.[0]
     if (!item || item.event?.event_id !== eventId || !item.object) fail()
@@ -418,10 +422,10 @@ export const encryptedSyncV3Api = {
     if (pin && (!safe(pin.cursor, 0) || !safe(pin.epoch, 0) || !UUID.test(pin.parentId))) fail()
     const query = pin ? '?' + new URLSearchParams({ web_progress_version: '1', expected_cursor: String(pin.cursor),
       expected_epoch: String(pin.epoch), progress_parent: pin.parentId }) : ''
-    return apiRequest<unknown>('/api/v3/sync/encrypted/push' + query, { method: 'POST', headers: headers(token), rawBody, signal })
+    return postEncryptedBatch<unknown>('/api/v3/sync/encrypted/push' + query, { method: 'POST', headers: headers(token), rawBody, signal, unknownProducer: pin?.unknownProducer })
       .then(value => parsePush(value, [eventId]))
   },
-  pushDocuments:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>apiRequest<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3DocumentPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  pushDocuments:(token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse>=>postEncryptedBatch<unknown>('/api/v3/sync/encrypted/push',{method:'POST',headers:headers(token),rawBody:encodeV3DocumentPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   noteReaderCapabilities:(token:string,deviceId:string,support:{reader_transport_version:3;frame_version:1;codec8_version:1;compression_zero:true;ordinary_reader_version:1;resolution_reader_version:2}):Promise<void>=>{
     if(!UUID.test(deviceId))fail()
     return apiRequest('/api/v3/sync/encrypted/note-reader-capabilities',{method:'PUT',headers:headers(token),body:{device_id:deviceId,...support}})
@@ -434,7 +438,7 @@ export const encryptedSyncV3Api = {
   }),
   async pushCatalog(token: string, deviceId: string, items: AccountPushItem[], cursor: number, epoch: number, signal: AbortSignal) {
     const query = new URLSearchParams({catalog_version:'1', expected_cursor:String(cursor), expected_epoch:String(epoch)})
-    const raw = await apiRequest<unknown>('/api/v3/sync/encrypted/account/push?' + query, {
+    const raw = await postEncryptedBatch<unknown>('/api/v3/sync/encrypted/account/push?' + query, {
       method:'POST', headers:headers(token), rawBody:encodeAccountPush(deviceId, items), signal,
     })
     const response = parsePush(raw, items.map(item => item.event.event_id))
@@ -447,13 +451,13 @@ export const encryptedSyncV3Api = {
       || !safe(cursor, parent === null ? 0 : 1) || !safe(epoch, 0) || item.event.entity_type !== 'account_game') fail()
     const query = new URLSearchParams({web_game_version: parent === null ? '2' : String(version ?? 1), expected_cursor: String(cursor), expected_epoch: String(epoch)})
     if (parent !== null) query.set('game_parent', parent)
-    const raw = await apiRequest<unknown>('/api/v3/sync/encrypted/account/push?' + query, {
+    const raw = await postEncryptedBatch<unknown>('/api/v3/sync/encrypted/account/push?' + query, {
       method: 'POST', headers: headers(token), rawBody: encodeAccountPush(deviceId, [item]), signal,
     })
     const response = parsePush(raw, [item.event.event_id])
     if (response.results[0]?.server_sequence !== cursor + 1) fail()
   },
-  pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[],version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23):Promise<V3PushResponse> => apiRequest<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[],version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23):Promise<V3PushResponse> => postEncryptedBatch<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   readerReady: (token: string, deviceId: string, initialWebSetup?: boolean, signal?: AbortSignal): Promise<void> => {
     if (!UUID.test(deviceId)) fail()
     return apiRequest<void>('/api/v3/sync/encrypted/reader-ready', { method: 'POST', headers: headers(token), body: { device_id: deviceId, reader_transport_version: 3, initial_web_setup: initialWebSetup }, signal })
@@ -475,15 +479,15 @@ export const encryptedSyncV3Api = {
     return gate
   }),
   pushCoverMetadata: (token:string,deviceId:string,items:readonly V3MetadataPushItem[]):Promise<V3PushResponse> =>
-    apiRequest<unknown>('/api/v3/sync/encrypted/cover-metadata/push',{method:'POST',headers:headers(token),rawBody:encodeV3MetadataPush(deviceId,items)}).then(value=>parsePush(value,items.map(item=>item.event.event_id))),
+    postEncryptedBatch<unknown>('/api/v3/sync/encrypted/cover-metadata/push',{method:'POST',headers:headers(token),rawBody:encodeV3MetadataPush(deviceId,items)}).then(value=>parsePush(value,items.map(item=>item.event.event_id))),
   pushNotes: (token: string, deviceId: string, items: readonly V3MetadataPushItem[], signal?: AbortSignal): Promise<V3PushResponse> =>
-    apiRequest<unknown>('/api/v3/sync/encrypted/push', { method: 'POST', headers: headers(token), rawBody: encodeV3NotePush(deviceId, items), signal })
+    postEncryptedBatch<unknown>('/api/v3/sync/encrypted/push', { method: 'POST', headers: headers(token), rawBody: encodeV3NotePush(deviceId, items), signal })
       .then(value => parsePush(value, items.map(item => item.event.event_id))),
-  pushMetadata: (token: string, deviceId: string, items: readonly V3MetadataPushItem[], signal?: AbortSignal): Promise<V3PushResponse> =>
-    apiRequest<unknown>('/api/v3/sync/encrypted/push', { method: 'POST', headers: headers(token), rawBody: encodeV3MetadataPush(deviceId, items), signal })
+  pushMetadata: (token: string, deviceId: string, items: readonly V3MetadataPushItem[], signal?: AbortSignal, unknownProducer?: true): Promise<V3PushResponse> =>
+    postEncryptedBatch<unknown>('/api/v3/sync/encrypted/push', { method: 'POST', headers: headers(token), rawBody: encodeV3MetadataPush(deviceId, items), signal, unknownProducer })
       .then(value => parsePush(value, items.map(item => item.event.event_id))),
-  async pull(token: string, deviceId: string, since: number, limit = 200, signal?: AbortSignal): Promise<V3PullResponse> {
-    return parseV3Pull(await requestV3Pull(token, deviceId, since, limit, signal), since, limit)
+  async pull(token: string, deviceId: string, since: number, limit = 200, signal?: AbortSignal, selective = false): Promise<V3PullResponse> {
+    return parseV3Pull(await requestV3Pull(token, deviceId, since, limit, signal, selective), since, limit, selective)
   },
   /** Accepted original wire values for durable staging; no crypto normalization or apply evidence. */
   async pullRaw(token: string, deviceId: string, since: number, limit = 100, signal?: AbortSignal): Promise<string> {
@@ -493,13 +497,13 @@ export const encryptedSyncV3Api = {
     finally { for (const item of parsed.items) { item.object.nonce.fill(0); item.object.ciphertext.fill(0) } }
   },
   /** Account-scoped ciphertext only; this is neither a device capability nor an ACK. */
-  async recoveryRaw(token: string, since: number, limit: number, cursor: number, epoch: number, signal?: AbortSignal): Promise<string> {
+  async recoveryRaw(token: string, since: number, limit: number, cursor: number, epoch: number, signal?: AbortSignal, selective = false): Promise<string> {
     if (!safe(since, 0) || !safe(limit, 1) || limit > 100 || !safe(cursor, since) || !safe(epoch, 0)) fail()
     const query = new URLSearchParams({ since: String(since), limit: String(limit), expected_cursor: String(cursor), expected_epoch: String(epoch) })
     let value: unknown
     for (let attempt = 0; ; attempt++) {
       try {
-        value = await apiRequest<unknown>(`/api/v3/recovery/encrypted/history?${query}`, { headers: historyHeaders(token), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
+        value = await apiRequest<unknown>(`/api/v3/recovery/encrypted/history?${query}`, { headers: historyHeaders(token, selective), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
         break
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 429 || attempt >= 5) throw error
@@ -513,13 +517,15 @@ export const encryptedSyncV3Api = {
         })
       }
     }
-    if (!exact(value, ['delivery_version', 'current_cursor', 'cutover_epoch', 'writer_transport_version', 'items', 'next_cursor', 'has_more'])) fail()
-    const outer = value as {delivery_version:number;current_cursor:number;cutover_epoch:number;writer_transport_version:number;items:unknown[];next_cursor:number;has_more:boolean}
+    const extended = selective && value !== null && typeof value === 'object' && Object.hasOwn(value, 'compatibility')
+    if (!exact(value, [...(extended ? ['compatibility'] : []), 'delivery_version', 'current_cursor', 'cutover_epoch', 'writer_transport_version', 'items', 'next_cursor', 'has_more'])) fail()
+    const outer = value as {compatibility?:SyncSelection;delivery_version:number;current_cursor:number;cutover_epoch:number;writer_transport_version:number;items:unknown[];next_cursor:number;has_more:boolean}
     if (outer.delivery_version !== 1 || outer.current_cursor !== cursor || outer.cutover_epoch !== epoch || outer.writer_transport_version !== 3) fail()
-    const wire = { protocol_version: 3, encrypted_sync_version: 3, items: outer.items, next_cursor: outer.next_cursor, has_more: outer.has_more }
-    const parsed = parseV3Pull(wire, since, limit)
+    const wire = { protocol_version: 3, encrypted_sync_version: 3, items: outer.items, next_cursor: outer.next_cursor, has_more: outer.has_more,
+      ...(extended ? { compatibility: outer.compatibility } : {}) }
+    const parsed = parseV3Pull(wire, since, limit, selective)
     try {
-      if (parsed.items.some((item, index) => item.event.server_sequence !== since + index + 1)
+      if (!extended && parsed.items.some((item, index) => item.event.server_sequence !== since + index + 1)
         || parsed.next_cursor > cursor || parsed.has_more !== (parsed.next_cursor < cursor)) fail()
       return JSON.stringify(wire)
     } finally { for (const item of parsed.items) { item.object.nonce.fill(0); item.object.ciphertext.fill(0) } }

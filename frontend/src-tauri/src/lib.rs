@@ -59,6 +59,7 @@ mod search;
 mod sqlite;
 mod stage_sync;
 mod streaks;
+mod sync_compatibility;
 mod sync_work;
 
 use project_repository::{
@@ -2750,6 +2751,58 @@ fn commit_v3_sync_inbound_page(
     let mut connection = open_notes_database(true)?;
     require_sqlite_notes_owner(&connection)?;
     note_sync::commit_mixed_sync_inbound_page(&mut connection, &command).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sync_event_source_versions(
+    device_id: String,
+    event_ids: Vec<String>,
+) -> Result<Vec<Option<String>>, String> {
+    let db = open_notes_database(false)?;
+    require_sqlite_notes_owner(&db)?;
+    sync_compatibility::source_versions(&db, &device_id, &event_ids)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn sync_cover_source_version(
+    scope: project_metadata_sync::MetadataScope,
+    intent_id: String,
+) -> Result<Option<String>, String> {
+    let db = metadata_connection(&scope)?;
+    sync_compatibility::cover_source(&db, &scope, &intent_id).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn sync_compatibility_replay(
+    scope: project_metadata_sync::MetadataScope,
+    blocked: Vec<String>,
+    completed: Option<i64>,
+) -> Result<bool, String> {
+    let mut db = metadata_connection(&scope)?;
+    sync_compatibility::replay(&mut db, &scope, &blocked, completed)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn sync_compatibility_resume(
+    scope: project_metadata_sync::MetadataScope,
+    blocked: Vec<String>,
+) -> Result<i64, String> {
+    let mut db = metadata_connection(&scope)?;
+    sync_compatibility::resume(&mut db, &scope, &blocked).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn commit_selective_sync_inbound_page(
+    command: note_sync::CommitMixedSyncInboundPageCommand,
+    deferred: Vec<i64>,
+    blocked: Vec<String>,
+) -> Result<note_sync::CommitNoteSyncInboundPageResult, String> {
+    let mut db = open_notes_database(true)?;
+    require_sqlite_notes_owner(&db)?;
+    note_sync::commit_selective_sync_inbound_page(&mut db, &command, &deferred, &blocked)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -8103,6 +8156,11 @@ pub fn run() {
             reconcile_verified_received_resolution_self_echo,
             commit_note_sync_inbound_page,
             commit_v3_sync_inbound_page,
+            sync_event_source_versions,
+            sync_cover_source_version,
+            sync_compatibility_replay,
+            sync_compatibility_resume,
+            commit_selective_sync_inbound_page,
             game_sync_command,
             progress_sync_command,
             document_sync_command,

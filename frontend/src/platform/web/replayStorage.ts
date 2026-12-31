@@ -198,6 +198,9 @@ class BrowserReplayStorage {
     if (!current() || !gate.value.stage) throw new BrowserPersistenceError('unsupported_local_source')
     const events = await lease.use(amk => planStage(this.scope, snapshot, edit, amk, current))
     let pending = unresolvedPublications(snapshot)
+    // Restored packets predate this invocation and carry no producer proof.
+    // The server retains the original label on an idempotent retry.
+    const unknownProducer = pending.length ? true as const : undefined
     if (!pending.length) {
       const bodies = await lease.use(amk => Promise.all(events.map(event => stageBody(event, amk))))
       const queue = new BrowserSyncDurability(this.publicationTransaction(snapshot, current))
@@ -209,7 +212,7 @@ class BrowserReplayStorage {
     const staged = await this.read()
     if (!current() || !pending.every(item => staged.author?.out.some(row => replaySame(item, row))))
       throw new BrowserPersistenceError('stale_authority')
-    const pin = { cursor: edit.cursor, epoch: manifest.anchor.transport.cutover_epoch,
+    const pin = { cursor: edit.cursor, epoch: manifest.anchor.transport.cutover_epoch, unknownProducer,
       parentId: events.at(-1)!.header.parent_event_ids[0] ?? null }
     const response = await auth.authorized(token => encryptedSyncV3Api.pushWorkspace(token, this.scope.deviceId, wires, pin, this.signal))
       .catch(async error => {
@@ -252,6 +255,7 @@ class BrowserReplayStorage {
     const gate = await auth.authorized(token => encryptedSyncV3Api.materialCapabilities(token, this.signal))
     if (!current() || !gate.value[edit.kind]) throw new BrowserPersistenceError('unsupported_local_source')
     let pending = unresolvedPublications(snapshot)
+    const unknownProducer = pending.length ? true as const : undefined
     if (retryOnly) {
       const prior = await lease.use(amk => inspectPendingNote(this.scope, snapshot, edit.projectId, amk))
       if (!current() || !prior?.unchanged || extra.length || !replaySame(prior.edit, edit))
@@ -318,7 +322,7 @@ class BrowserReplayStorage {
     }
     if (pending.every(item => item.state === 'accepted')) return
     if (!current() || !replaySame(await this.read(), staged)) throw new BrowserPersistenceError('stale_authority')
-    const pin = { cursor: edit.cursor, epoch: manifest.anchor.transport.cutover_epoch,
+    const pin = { cursor: edit.cursor, epoch: manifest.anchor.transport.cutover_epoch, unknownProducer,
       parentId: extra.length ? null : parents[0]!, mapParents: extra.length ? parents : undefined }
     const response = await auth.authorized(token => encryptedSyncV3Api.pushWorkspace(token, this.scope.deviceId, wires, pin, this.signal))
       .catch(async error => {
@@ -393,14 +397,14 @@ class BrowserReplayStorage {
     if (item.state === 'accepted') return item.event_id
     const gate = await auth.authorized(token => encryptedSyncV3Api.webProgressWriteReady(token, this.signal))
     if (!gate.value) throw new BrowserPersistenceError('unsupported_local_source')
-    return this.sendProgress(auth, expected, item, parentId, current)
+    return this.sendProgress(auth, expected, item, parentId, current, true)
   }
 
   private async sendProgress(auth: NormalUserAuthRuntime, staged: ReplaySnapshot, item: BrowserOutboxRecord,
-    parentId: string, current: () => boolean) {
+    parentId: string, current: () => boolean, unknownProducer?: true) {
     const manifest = staged.manifest
     if (!manifest || !current() || !replaySame(await this.read(), staged)) throw new BrowserPersistenceError('stale_authority')
-    const pin = { cursor: manifest.anchor.registry.current_cursor, epoch: manifest.anchor.transport.cutover_epoch, parentId }
+    const pin = { cursor: manifest.anchor.registry.current_cursor, epoch: manifest.anchor.transport.cutover_epoch, parentId, unknownProducer }
     const response = await auth.authorized(token => encryptedSyncV3Api.pushSealedProgress(token, item.event_id, item.raw_body, this.signal, pin))
       .catch(async error => {
         if (current() && error instanceof ApiError && error.status === 409

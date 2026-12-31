@@ -242,10 +242,10 @@ onBeforeUnmount(() => {
 
     <div class="cloud-sync-card__status" :data-status="cloud.status" role="status">
       <IonIcon :icon="cloud.status === 'key_locked' ? lockClosedOutline : cloudOutline" aria-hidden="true" />
-      <CloudSyncProgress v-if="running || (pendingSync && cloud.bindingProgress && cloud.status !== 'legal_required')" />
+      <CloudSyncProgress v-if="running || (pendingSync && !cloud.formatWarning && cloud.bindingProgress && cloud.status !== 'legal_required')" />
       <strong v-else-if="cloud.status === 'legal_required'">{{ legalCopy.review }}</strong>
       <strong v-else-if="pendingSync" class="cloud-sync-card__warning">
-        {{ t(cloud.projectBindingWarning ?? 'Часть изменений ещё не синхронизирована.') }}
+        {{ cloud.formatWarning ?? t(cloud.projectBindingWarning ?? 'Часть изменений ещё не синхронизирована.') }}
       </strong>
       <strong v-else-if="cloud.preferenceState === 'error'" class="cloud-sync-card__warning">
         {{ t('Не удалось синхронизировать настройки. Локальные изменения сохранены.') }}

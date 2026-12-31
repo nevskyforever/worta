@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (BIGINT, JSON, Boolean, CheckConstraint, DateTime, ForeignKey,
-                        ForeignKeyConstraint, Index, Integer, LargeBinary, String,
+                        ForeignKeyConstraint, Index, Integer, LargeBinary, SmallInteger, String,
                         UniqueConstraint, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -264,7 +264,14 @@ class SyncUserState(Base):
     cutover_epoch: Mapped[int] = mapped_column(BIGINT, nullable=False, default=0, server_default=text('0'))
 
 
-class SyncEvent(Base):
+class SyncProvenance:
+    """Optional metadata for one immutable object or one preferences revision."""
+
+    producer_app_version: Mapped[str | None] = mapped_column(String(19))
+    format_profile: Mapped[int | None] = mapped_column(SmallInteger)
+
+
+class SyncEvent(SyncProvenance, Base):
     """Metadata-only transport log. It intentionally has no payload column."""
 
     __tablename__ = 'sync_events'
@@ -275,6 +282,8 @@ class SyncEvent(Base):
         CheckConstraint("(operation = 'delete' AND deleted_at IS NOT NULL) OR (operation != 'delete' AND deleted_at IS NULL)", name='ck_sync_events_tombstone'),
         CheckConstraint("(project_id IS NULL AND entity_type IN ('folder','folder_order','folder_membership','project_order','account_game')) OR (project_id IS NOT NULL AND entity_type NOT IN ('folder','folder_order','folder_membership','project_order','account_game'))", name='ck_sync_events_scope'),
         Index('ix_sync_events_project_type', 'user_id', 'project_id', 'entity_type'),
+        Index('ix_sync_events_unsupported_profile', 'user_id', 'entity_type', 'server_sequence',
+              postgresql_where=text('format_profile IS NOT NULL AND format_profile <> 1')),
         UniqueConstraint('user_id', 'server_sequence', name='uq_sync_events_user_sequence'),
     )
 
@@ -355,7 +364,20 @@ class EncryptedObject(Base):
     stored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=UTC_NOW)
 
 
-class WorkPosition(Base):
+class WebPreferences(SyncProvenance, Base):
+    __tablename__ = 'web_preferences'
+    __table_args__ = (
+        CheckConstraint('revision > 0 AND octet_length(nonce) = 24 AND octet_length(ciphertext) = 1040',
+                        name='ck_web_preferences_envelope'),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class WorkPosition(SyncProvenance, Base):
     """Optional encrypted cursor or map viewport for a particular material event."""
 
     __tablename__ = 'work_positions'
@@ -371,7 +393,7 @@ class WorkPosition(Base):
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
-class EncryptedBlob(Base):
+class EncryptedBlob(SyncProvenance, Base):
     """Metadata for an immutable external ciphertext blob; bytes stay outside PostgreSQL."""
 
     __tablename__ = 'encrypted_blobs'

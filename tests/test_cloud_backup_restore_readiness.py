@@ -129,6 +129,7 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
             headers = {'Authorization': f'Bearer {token}'}
             assert client.post('/api/v1/cloud/projects/restore', headers=headers).status_code == 200
             upload_headers = {**headers, 'Content-Type': 'application/octet-stream',
+                'X-Worta-Sync-Profile': '1', 'X-Worta-Producers': '6.2.0',
                 'X-WORTA-Crypto-Version': '1', 'X-WORTA-AAD-Version': '1',
                 'X-WORTA-Nonce': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'}
             assert client.put(route, content=ciphertext, headers=upload_headers).status_code == 200
@@ -166,8 +167,9 @@ def test_disposable_postgresql_and_encrypted_blob_backup_restore(tmp_path, monke
                 assert connection.scalar(text('SELECT count(*) FROM users')) == 1
                 assert connection.scalar(text('SELECT id FROM users')) == user_id
                 assert connection.scalar(text('SELECT count(*) FROM encrypted_blobs')) == 1
+                assert connection.execute(text('SELECT format_profile, producer_app_version FROM encrypted_blobs')).one() == (1, '6.2.0')
                 assert connection.scalar(text('SELECT count(*) FROM encrypted_objects')) == 1
-                assert connection.scalar(text('SELECT version_num FROM alembic_version')) == 'game_streak_reward_events'
+                assert connection.scalar(text('SELECT version_num FROM alembic_version')) == 'sync_profiles'
                 restored_encrypted = connection.execute(text(
                     'SELECT user_id,event_id,crypto_version,aad_version,nonce,ciphertext,stored_at '
                     'FROM encrypted_objects WHERE user_id=:user_id'), {'user_id': user_id}).one()

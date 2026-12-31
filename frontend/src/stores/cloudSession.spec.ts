@@ -753,6 +753,27 @@ describe('desktop cloud session owner', () => {
     await store.dispose()
   })
 
+  it.each(['activity', 'note', 'map'] as const)('handles automatic note decisions with %s deferred', async group => {
+    const { instance, store } = await noteSetup()
+    instance.resolveNoteConflicts = vi.fn().mockResolvedValue(0)
+    const blocked = ['sync_group_unsupported']
+    vi.mocked(instance.retry).mockResolvedValue({
+      ...noteCycle, blocked, cycle: { ...noteCycle.cycle, blocked, restrictedGroups: [group] },
+    })
+    await store.syncAll()
+    expect(instance.resolveNoteConflicts).toHaveBeenCalledTimes(group === 'activity' ? 1 : 0)
+    expect(store.formatWarning).toContain({ activity: 'прогресс и игра', note: 'заметки', map: 'карты' }[group])
+    expect(store.status).toBe('blocked')
+    expect(store.incompleteSync).toBe(true)
+    expect(instance.retry).toHaveBeenCalledTimes(1)
+    vi.mocked(instance.retry).mockResolvedValue(noteCycle)
+    await store.syncAll()
+    expect(store.formatWarning).toBeNull()
+    expect(store.status).toBe('completed')
+    expect(store.incompleteSync).toBe(false)
+    await store.dispose()
+  })
+
   it('sends independent decisions once while an ambiguous note remains pending', async () => {
     const { instance, store } = await noteSetup()
     instance.resolveNoteConflicts = vi.fn().mockResolvedValue('pending')

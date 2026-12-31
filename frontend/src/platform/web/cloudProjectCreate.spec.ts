@@ -97,6 +97,7 @@ it('replays identical ciphertext and project after a lost push response', async 
   await expect(f.stage()).resolves.toMatchObject({ serverSequence: 1 })
   expect(f.register).toHaveBeenCalledOnce()
   expect(f.push).toHaveBeenCalledTimes(2)
+  expect(f.push.mock.calls.map(args => args[4])).toEqual([undefined, true])
   expect(f.db.receipts).toMatchObject([{ duplicate: true }])
   expect(f.db.outbox).toHaveLength(1)
 })

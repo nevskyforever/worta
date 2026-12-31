@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { consentCopy } from '@/diagnostics/consentCopy'
-import { bundledAgreement, bundledHelp, bundledLanguages, diagnosticsAgreementId } from './bundledContent'
+import { compatibilityWarning } from './syncCompatibility'
+import { bundledAgreement, bundledHelp, bundledLanguages, bundledLocale, diagnosticsAgreementId } from './bundledContent'
 
 beforeEach(() => {
   vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '0')
@@ -77,4 +78,23 @@ it('explains the opt-in and withdrawal in all six languages and preserves manual
     vi.stubEnv('VITE_WORTA_ERROR_REPORTS', '0')
     expect(await bundledHelp(code)).toEqual(original)
   }
+})
+
+it('renders compatibility guidance and all withheld groups in every supported language', async () => {
+  const versions = new Set<string>()
+  for (const { code } of bundledLanguages()) {
+    const catalog = await bundledLocale(code)
+    const translate = (source: string, values?: Record<string, string>) =>
+      catalog[source]!.replace('{groups}', values?.groups ?? '')
+    const warning = compatibilityWarning(translate, ['activity', 'note', 'map', 'document'])
+    const complete = compatibilityWarning(translate, [])
+    const help = (await bundledHelp(code)).find(item => item.key === 'cloud_sync_compatibility')!
+    expect(warning).not.toContain('{groups}')
+    expect(warning).toContain('worta')
+    expect(complete).toContain('worta')
+    expect(help.content).toContain('worta')
+    if (code !== 'ru') expect(warning + complete + help.content).not.toMatch(/[а-яё]/i)
+    versions.add(warning)
+  }
+  expect(versions.size).toBe(6)
 })

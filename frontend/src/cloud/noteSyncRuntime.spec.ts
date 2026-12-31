@@ -2,11 +2,15 @@ import { ProjectMetadataMigrationRuntime } from './projectMetadataMigrationRunti
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
+import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
+import type { SyncGroup } from '@/api/syncCompatibility'
 import { legalDocumentsApi, type LegalDocumentStatus } from '@/api/legalDocuments'
 import { KeyNotProvisionedError } from '@/auth/keyContext'
 import { NormalUserAuthRuntime, StaleAuthContextError } from '@/auth/userAuth'
 import { CloudIdentityUnavailableError, NoteSyncRuntime, NoteSyncRuntimeDisposedError } from './noteSyncRuntime'
 import { NoteSyncTransportRouter } from './noteSyncTransportRouter'
+import { DocumentSyncRuntime } from './documentSyncRuntime'
+import { ContentNoteRuntime } from './contentNoteRuntime'
 
 const USER = '123e4567-e89b-42d3-a456-426614174099'
 const IDENTITY = { local_account_id: 'local-account', device_id: '123e4567-e89b-42d3-a456-426614174001' }
@@ -34,6 +38,8 @@ function deferred<T>() {
 
 function harness() {
   const userAuth = auth()
+  const compatibility = vi.spyOn(encryptedSyncV3Api, 'compatibility').mockResolvedValue(null)
+  const replay = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'replayPending').mockResolvedValue(false)
   let active = false
   let stale = false
   const lease = {
@@ -69,7 +75,7 @@ function harness() {
     orchestrator: orchestrator as never, bootstrap: bootstrap as never,
     router,
   })
-  return { runtime, router, userAuth, identity, bindings, keys, orchestrator, v2Cycle, capabilities, bootstrap,
+  return { runtime, router, userAuth, identity, bindings, keys, orchestrator, v2Cycle, capabilities, compatibility, replay, bootstrap,
     setMode: (value: 1 | 2) => { mode = value }, activate: () => { active = true }, staleKey: () => { stale = true } }
 }
 
@@ -211,6 +217,107 @@ describe('headless normal-user Notes sync runtime', () => {
     expect(h.bootstrap.importRemoteProject).toHaveBeenCalledWith(identity, 'project', 'Local', report, 'recover_existing')
     expect(h.bootstrap.importRemoteProject).toHaveBeenCalledWith(identity, 'remote', 'Импорт', report, null)
     expect(h.bootstrap.setPaused).toHaveBeenCalledWith(identity, 'project', true)
+  })
+
+  it('refuses direct history changes and imports before staging data from an incomplete snapshot', async () => {
+    const h = harness()
+    const runtime = h.runtime
+    await runtime.login('user', 'account-password')
+    await expect(runtime.beginMapMigration('p')).rejects.toBeInstanceOf(KeyNotProvisionedError)
+    expect(h.compatibility).not.toHaveBeenCalled()
+    await runtime.unlock('passphrase')
+    const snapshot = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'importSnapshot')
+    const resolve = vi.spyOn(ContentNoteRuntime.prototype, 'resolveConflicts')
+    const actions: [SyncGroup, () => Promise<unknown>][] = [
+      ['activity', () => runtime.beginGameMigration()],
+      ['activity', () => runtime.rebuildGameProjection('account')],
+      ['activity', () => runtime.chooseGameHistory({} as never)],
+      ['document', () => runtime.compensateGameReward({} as never)],
+      ['document', () => runtime.beginProgressMigration('p')],
+      ['activity', () => runtime.chooseProgressHistory({} as never)],
+      ['document', () => runtime.beginDocumentMigration('p')],
+      ['document', () => runtime.chooseDocumentVersion({} as never)],
+      ['document', () => runtime.moveDocument('p', 'doc', 'stage', {})],
+      ['document', () => runtime.deleteDocument('p', 'doc', {})],
+      ['map', () => runtime.beginMapMigration('p')],
+      ['note', () => runtime.chooseMapVersion({} as never, true)],
+      ['note', () => runtime.beginNoteMigration('p')],
+      ['map', () => runtime.resolveNoteConflicts(['p'])],
+      ['activity', () => runtime.bootstrapLocalProject('p')],
+      ['map', () => runtime.importRemoteProject('p')],
+      ['note', () => runtime.recoverExistingProject('p', 'name')],
+      ['activity', () => runtime.beginStageMigration('p')],
+      ['document', () => runtime.decideStructure('p', {} as never)],
+      ['map', () => runtime.beginProjectMetadataMigration('p')],
+      ['activity', () => runtime.beginCoverMigration('p')],
+      ['note', () => runtime.adoptProjectMetadata('p', 'head', {} as never)],
+      ['document', () => runtime.decideProjectMetadata('p', 'edit', null, null, {} as never, [])],
+      ['activity', () => runtime.beginCatalogMigration()],
+      ['note', () => runtime.decideCatalog({} as never)],
+      ['activity', () => runtime.prepareMetadataTransport()],
+      ['document', () => runtime.cutoverMetadataTransport()],
+    ]
+    for (const [group, run] of actions) {
+      h.compatibility.mockResolvedValueOnce([group])
+      await expect(run()).rejects.toMatchObject({ status: 409, code: 'sync_group_unsupported' })
+    }
+    expect(h.compatibility).toHaveBeenCalledTimes(actions.length)
+    expect(h.bootstrap.bootstrapLocalProject).not.toHaveBeenCalled()
+    expect(h.bootstrap.importRemoteProject).not.toHaveBeenCalled()
+    expect(snapshot).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it('allows independent actions and legacy servers while local checks and pause stay independent', async () => {
+    const h = harness()
+    await h.runtime.login('user', 'account-password')
+    await h.runtime.unlock('passphrase')
+    const move = vi.spyOn(DocumentSyncRuntime.prototype, 'moveDocument').mockResolvedValue()
+    await h.runtime.preflightLocalProject('p')
+    await h.runtime.setProjectPaused('p', true)
+    expect(h.compatibility).not.toHaveBeenCalled()
+    h.compatibility.mockResolvedValueOnce(['map']).mockResolvedValueOnce(null)
+    const expected = { revision: 1 }
+    for (const stage of ['target', null]) {
+      await h.runtime.moveDocument('p', 'doc', stage, expected)
+      expect(move).toHaveBeenLastCalledWith(IDENTITY.local_account_id, IDENTITY.device_id, 'p', 'doc', stage, expected)
+    }
+    h.replay.mockResolvedValueOnce(true)
+    await expect(h.runtime.moveDocument('p', 'doc', null, expected)).rejects.toMatchObject({ code: 'sync_group_unsupported' })
+    h.compatibility.mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
+    await expect(h.runtime.moveDocument('p', 'doc', null, expected)).rejects.toMatchObject({ code: 'network_error' })
+    expect(move).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['account', 'lease'])('rejects late compatibility after a change of %s', async change => {
+    const h = harness()
+    await h.runtime.login('user', 'account-password')
+    await h.runtime.unlock('passphrase')
+    const pending = deferred<SyncGroup[]>()
+    h.compatibility.mockReturnValueOnce(pending.promise)
+    const action = h.runtime.bootstrapLocalProject('p')
+    await vi.waitFor(() => expect(h.compatibility).toHaveBeenCalledTimes(1))
+    if (change === 'lease') h.staleKey()
+    else await h.userAuth.logout()
+    pending.resolve([])
+    await expect(action).rejects.toBeInstanceOf(StaleAuthContextError)
+    expect(h.bootstrap.bootstrapLocalProject).not.toHaveBeenCalled()
+  })
+
+  it('rechecks compatibility before adopting metadata after a long import', async () => {
+    const h = harness()
+    await h.runtime.login('user', 'account-password')
+    await h.runtime.unlock('passphrase')
+    const local = { name: 'Verified' } as never
+    vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'importSnapshot').mockResolvedValue(
+      { bootstrapId: 'token', cursor: 15, metadata: local, head: 'head', tips: ['head'] })
+    vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'authority').mockResolvedValue(
+      { state: 'local_matches_authenticated', head_event_id: 'head', local } as never)
+    const adopt = vi.spyOn(ProjectMetadataMigrationRuntime.prototype, 'adopt')
+    h.compatibility.mockResolvedValueOnce([]).mockResolvedValueOnce(['activity'])
+    await expect(h.runtime.importRemoteProject('remote')).rejects.toMatchObject({ code: 'sync_group_unsupported' })
+    expect(h.bootstrap.importRemoteProject).toHaveBeenCalledTimes(1)
+    expect(adopt).not.toHaveBeenCalled()
   })
 
   it('checks authenticated history on a fresh profile without importing over local data', async () => {

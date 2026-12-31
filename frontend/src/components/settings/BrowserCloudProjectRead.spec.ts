@@ -48,6 +48,26 @@ it('reclaims a missing note receipt automatically once and stops on a repeated r
   expect(session.resolvePendingNote).toHaveBeenCalledTimes(3)
 })
 
+it('does not present a withheld game as a new profile even if the writer gate is open', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const session = { status: 'unlocked', onRevoked: () => () => {},
+    readEmptyCatalog: vi.fn().mockResolvedValue({ projectId: null, blockedGroups: ['activity'] }),
+    materialCapabilities: vi.fn(), gameWriteReady: vi.fn().mockResolvedValue(true),
+    gameActionWriteReady: vi.fn(), refreshGameDay: vi.fn(),
+  } as unknown as BrowserCloudAccountSession
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session, workspace: true, gameOnly: true, section: 'game', autoOpenRecovery: true },
+    global: { plugins: [pinia] },
+  })
+  await flushPromises()
+  expect(session.readEmptyCatalog).toHaveBeenCalledOnce()
+  expect(wrapper.find('[data-testid=game-empty]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid=start-game]').exists()).toBe(false)
+  expect(session.gameActionWriteReady).not.toHaveBeenCalled()
+  expect(session.refreshGameDay).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
 it('shows verified game progress read-only during a fork even with writer gates open', async () => {
   const pinia = createPinia(); setActivePinia(pinia)
   const first = games.examples.find(row => row.name === 'account-genesis')!.event as AccountGameEvent

@@ -8994,3 +8994,66 @@ for _key, _articles in _RECOVERY_GUIDES.items():
     _article = next(section["content"] for section in HELP_SECTIONS if section["key"] == _key)
     for _lang, _translation in zip(("en", "es", "de", "fr", "pt_BR"), _articles):
         TRANSLATION_OVERRIDES[_lang][_article] = _translation
+
+_SYNC_COMPATIBILITY_LABELS = {
+    'Синхронизация пока недоступна для следующих данных — {groups}. Для обмена нужна версия worta с поддержкой их формата.': (
+        'Sync is paused for {groups}. A version of worta that supports their format is required.',
+        'Sincronización en pausa para {groups}. Se necesita una versión de worta compatible con su formato.',
+        'Synchronisierung pausiert für {groups}. Eine Version von worta, die das Format unterstützt, ist erforderlich.',
+        'Synchronisation suspendue pour les éléments suivants — {groups}. Une version de worta compatible avec leur format est nécessaire.',
+        'Sincronização pausada para {groups}. É necessária uma versão do worta compatível com o formato.',
+    ),
+    'Эта версия worta не поддерживает формат данных в облаке. Обмен приостановлен.': (
+        'This version of worta cannot read the cloud data format. Sync is paused.',
+        'Esta versión de worta no admite el formato de los datos en la nube. Sincronización en pausa.',
+        'Diese Version von worta unterstützt das Datenformat in der Cloud nicht. Die Synchronisierung ist angehalten.',
+        'Cette version de worta ne prend pas en charge le format des données en ligne. La synchronisation est suspendue.',
+        'Esta versão do worta não aceita o formato dos dados na nuvem. A sincronização foi pausada.',
+    ),
+    'прогресс и игра': (
+        'progress and game data',
+        'progreso y juego',
+        'Fortschritt und Spiel',
+        'progression et jeu',
+        'progresso e jogo',
+    ),
+    'документы': (
+        'documents',
+        'documentos',
+        'Dokumente',
+        'documents',
+        'documentos',
+    ),
+    'карты': (
+        'maps',
+        'mapas',
+        'Karten',
+        'cartes',
+        'mapas',
+    ),
+    'заметки': (
+        'notes',
+        'notas',
+        'Notizen',
+        'notes',
+        'notas',
+    ),
+    'Совместимость данных при синхронизации': (
+        'Sync compatibility',
+        'Compatibilidad de datos al sincronizar',
+        'Datenkompatibilität bei der Synchronisierung',
+        'Compatibilité des données synchronisées',
+        'Compatibilidade dos dados na sincronização',
+    ),
+    next(section["content"] for section in HELP_SECTIONS if section["key"] == "cloud_sync_compatibility"): (
+        '<html><body><h2>Sync compatibility</h2><p>When a device cannot read a new format, worta defers those items and related edits. Independent items keep syncing. If the project structure is unavailable, all sync pauses. The next sync with a compatible version checks the deferred edits and automatically merges compatible changes. Desktop edits stay on the device. On the web, keep the tab with unsaved edits open.</p></body></html>',
+        '<html><body><h2>Compatibilidad de datos al sincronizar</h2><p>Si un dispositivo no admite un formato nuevo, worta aplaza la sincronización de esos datos y los cambios relacionados. Los demás materiales independientes se siguen sincronizando. Si falta la estructura del proyecto, se pausa toda la sincronización. En la próxima sincronización con una versión compatible, worta comprobará los cambios pendientes y combinará automáticamente los compatibles. Los cambios locales se conservan en el ordenador. En la web, mantén abierta la pestaña con cambios sin guardar.</p></body></html>',
+        '<html><body><h2>Datenkompatibilität bei der Synchronisierung</h2><p>Wenn ein Gerät ein neues Format nicht unterstützt, stellt worta diese Daten und zugehörige Änderungen zurück. Unabhängige Inhalte werden weiter synchronisiert. Fehlt die Projektstruktur, pausiert die gesamte Synchronisierung. Beim nächsten Abgleich mit einer kompatiblen Version prüft worta die ausstehenden Änderungen und führt passende Änderungen automatisch zusammen. Lokale Änderungen bleiben auf dem Rechner. Lassen Sie im Web den Tab mit ungespeicherten Änderungen geöffnet.</p></body></html>',
+        '<html><body><h2>Compatibilité des données synchronisées</h2><p>Si un appareil ne prend pas en charge un nouveau format, worta reporte la synchronisation des données concernées et des modifications associées. Les éléments indépendants continuent de se synchroniser. Si la structure du projet est indisponible, toute la synchronisation est suspendue. À la prochaine synchronisation avec une version compatible, worta vérifiera les modifications en attente et fusionnera automatiquement celles qui sont compatibles. Sur ordinateur, les modifications locales restent sur l’appareil. Sur le Web, gardez ouvert l’onglet contenant les modifications non enregistrées.</p></body></html>',
+        '<html><body><h2>Compatibilidade dos dados na sincronização</h2><p>Quando um dispositivo não aceita um novo formato, o worta adia a sincronização desses dados e das alterações relacionadas. Os materiais independentes continuam sendo sincronizados. Se a estrutura do projeto estiver indisponível, toda a sincronização será pausada. Na próxima sincronização com uma versão compatível, o worta verificará as alterações pendentes e combinará automaticamente as compatíveis. No computador, as alterações locais permanecem no dispositivo. Na Web, mantenha aberta a aba com alterações não salvas.</p></body></html>',
+    ),
+}
+for _index, _language in enumerate(("en", "es", "de", "fr", "pt_BR")):
+    TRANSLATION_OVERRIDES[_language].update(
+        {source: values[_index] for source, values in _SYNC_COMPATIBILITY_LABELS.items()}
+    )

@@ -1,3 +1,5 @@
+import { canWriteGroup, type SyncGroup } from '@/api/syncCompatibility'
+import { compatibilityWarning } from '@/content/syncCompatibility'
 import { desktopNotifications, sharedNotificationReads, untilAborted } from '@/cloud/desktopNotifications'
 import type { WorkPositions } from '@/cloud/workPositions'
 import { useNotificationsStore } from '@/stores/notifications'
@@ -282,6 +284,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   const errorMessage = ref<string | null>(null)
   const errorCode = ref('unknown_error')
   const blockedEventCodes = ref<readonly string[]>([])
+  const restrictedGroups = ref<readonly SyncGroup[] | null>(null)
+  const formatWarning = computed(() => restrictedGroups.value === null ? null
+    : compatibilityWarning(locale.translate, restrictedGroups.value))
   const blockedEvents = ref<readonly string[]>([])
   const hasRemainingWork = ref(false)
   const lastCycleAt = ref<string | null>(null)
@@ -397,6 +402,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   }
 
   function resetVisibleSession(): void {
+    restrictedGroups.value = null
     cancelPreferences()
     cancelNotifications()
     pendingConflict = undefined
@@ -750,6 +756,9 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       return
     }
     const cycle = result.transport_version === 3 ? result.cycle : undefined
+    if (result.errors.some(error => ['sync_format_unsupported', 'sync_profile_changed', 'sync_group_unsupported'].includes(error.code)))
+      restrictedGroups.value = []
+    else if (!result.errors.length) restrictedGroups.value = cycle?.restrictedGroups ?? null
     const healthy = !!cycle && !result.errors.length && !cycle.errors.length && !cycle.noteApply?.errors.length
     const transfers = Object.values(cycle?.uploads ?? {}).some(count => count > 0)
     // A blocked item should not strand a different, productive resource.
@@ -759,15 +768,17 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       pass?.hasRemainingWork && pass.applied > 0 && !pass.conflicts && !pass.blocked.length))
     // Neither the button nor a background save should repeat an identical
     // exchange just because one item remains ineligible.
-    const productive = healthy && result.hasRemainingWork && !result.blocked.length
-      && (transfers || cycle.pulled.some(page => page.new_events > 0 || page.has_more) || cycle.noteUploaded > 0
+    const productive = healthy && result.hasRemainingWork && result.blocked.every(code => code === 'sync_group_unsupported')
+      && (cycle.replay === 'completed' || transfers || cycle.pulled.some(page => page.new_events > 0 || page.has_more) || cycle.noteUploaded > 0
         || !!cycle.accountListed || !!cycle.queuedResolutions || cycle.resolutionUploaded > 0 || cycle.metadataUploaded > 0
         || cycle.ack?.status === 'advanced' || cycle.ack?.status === 'stale' || !!cycle.noteApply?.hasRemainingWork
         || [...material, cycle.structuralApply, cycle.metadataApply].some(pass => pass && (pass.applied > 0 || pass.conflicts > 0)))
     const more = advancing || (productive && (!cycle.deferredUpload || !!cycle.pulled.at(-1)?.has_more))
     if (writeFlight?.epoch === epoch) writeFlight.more = more
-    if (fullSync?.epoch === epoch) fullSync.more = cycle
-      ? more : result.hasRemainingWork && !result.errors.length && !result.blocked.length
+    if (fullSync?.epoch === epoch) {
+      fullSync.more = cycle ? more : result.hasRemainingWork && !result.errors.length && !result.blocked.length
+      fullSync.replay = cycle?.replay === 'pending'
+    }
     // A standalone recovery has no loop of its own. An echo can release
     // another draft without a new local save, so resume the bounded drain.
     else if (recovery && more && writeFlight?.epoch !== epoch) queueLocalWrite(null)
@@ -1013,9 +1024,10 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
           && result.transport_version === 3 && !result.errors.length; pass++) {
           let sendDecisions = !!result.cycle.queuedResolutions
           const blockers = result.blocked.map(technicalCode)
-          if ((checkNotes || blockers.some(code => code === 'conflict' || code === 'content_note_local_candidate')) && readyNoteProjects.size && runtime.resolveNoteConflicts
+          if (result.cycle.replay !== 'pending' && canWriteGroup(result.cycle.restrictedGroups ?? [], 'note')
+            && (checkNotes || blockers.some(code => code === 'conflict' || code === 'content_note_local_candidate')) && readyNoteProjects.size && runtime.resolveNoteConflicts
             && !result.cycle.noteApply?.errors.length && result.cycle.pulled.at(-1)?.has_more === false
-            && blockers.every(code => code === 'conflict' || code === 'content_note_local_candidate'
+            && blockers.every(code => code === 'sync_group_unsupported' || code === 'conflict' || code === 'content_note_local_candidate'
               || code === 'game_noncommutative_conflict' || code === 'game_unsupported_local_mutation')) {
             const resolved = await diagnostics.run('sync', 'conflict_resolution', async id => {
               const count = await runtime.resolveNoteConflicts!([...readyNoteProjects])
@@ -1735,7 +1747,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   // A full sync owns the entire exchange, including the gaps between cycles.
   // Writes made during its final inspection still require a trailing scan.
   watch([busy, syncingAll, canRunCycle], flushLocalWrites)
-  interface FullSync { epoch: number; more: boolean; promise: Promise<void> }
+  interface FullSync { epoch: number; more: boolean; replay?: boolean; promise: Promise<void> }
   let fullSync: FullSync | undefined
   const incompleteSync = ref(false)
   const failedPhase = ref('')
@@ -1823,6 +1835,18 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
       check()
       if (preferenceState.value === 'error') pendingPhase('Настройки')
       if (!canRunCycle.value) return pendingProjects()
+      // The cycle already handles independently writable groups. Do not start
+      // account-wide captures or migrations from a partial snapshot.
+      if (restrictedGroups.value !== null || sync.replay) {
+        for (let pass = 0; pass < 8 && sync.more && canRunCycle.value; pass++) {
+          check()
+          sync.more = false
+          await retry()
+        }
+        check()
+        if (sync.replay) return pendingPhase('Синхронизация', 0, ['sync_replay_pending'])
+        if (restrictedGroups.value !== null) return pendingPhase('Синхронизация', 0, ['sync_group_unsupported'])
+      }
       if (!selected().length) return
       phase('Проекты')
       const mode = await runtime.metadataTransportMode()
@@ -2168,7 +2192,7 @@ export const useCloudSessionStore = defineStore('cloud-session', () => {
   return {
     supported, status, username, canAdminister, hasProvisionedKey, errorMessage, errorCode, blockedEvents, blockedEventCodes,
     legalDocuments, legalStale, refreshLegalDocuments, acceptLegalDocuments,
-    hasRemainingWork, lastCycleAt, busy, authenticated, projects, canRunCycle, projectBindingWarning, bindingProgress,
+    hasRemainingWork, lastCycleAt, busy, authenticated, projects, canRunCycle, projectBindingWarning, bindingProgress, formatWarning,
     catalogAuthority,inspectCatalog,beginCatalog,decideCatalog,
     coverAuthority,inspectCover,beginCover,coverPreview,syncSavedCover,
     metadataTransportMode, metadataAuthority, structuralAuthority, inspectStructure, beginStructure, decideStructure,

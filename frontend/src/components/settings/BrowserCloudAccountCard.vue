@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { compatibilityWarning } from '@/content/syncCompatibility'
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import { globalStreakView, projectStreakView } from '@/platform/web/streakView'
@@ -137,6 +138,12 @@ provide(manuscriptNamesKey, computed(() => {
 }))
 const cloudProjectMetadataLoading = ref<Record<string, boolean>>({})
 const cloudProjectMetadataError = ref<Record<string, string>>({})
+const formatWarning = computed(() => {
+  if (Object.values(cloudProjectMetadataError.value).some(code => ['sync_format_unsupported', 'sync_group_unsupported'].includes(code)))
+    return compatibilityWarning(locale.translate, [])
+  return session.blockedGroups?.length ? compatibilityWarning(locale.translate, session.blockedGroups) : null
+})
+const partialHistory = computed(() => !!formatWarning.value)
 const selectedCloudProject = ref<string | null>(null)
 const projectOpen = computed(() => !!selectedCloudProject.value)
 const projectTiles = new Map<string, HTMLButtonElement>()
@@ -187,7 +194,7 @@ const todaySymbols = computed(() => {
   let total = 0n
   for (const id of ids) {
     const read = cloudProjectMetadata.value[id]
-    if (!read?.progress) return
+    if (!read?.progress || read.blockedGroups?.includes('activity')) return
     const stages = read.structure?.stages.map(stage => stage.header.entity_id) ?? []
     total += projectDaySymbols(read.progress, stages, day)
   }
@@ -246,7 +253,7 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
   for (const owner of owners) {
     const chain = read.progress?.find(row => row.stage_id === owner)
     if (!chain) {
-      if (read.progress && read.planHead && !read.nativeBootstrap) continue
+      if (!read.blockedGroups?.includes('activity') && read.progress && read.planHead && !read.nativeBootstrap) continue
       total = null
       break
     }
@@ -257,7 +264,7 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
   const streak = owner?.displayStreak ?? owner?.state.streak
   const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
   return {
-    streak: streakEnabled.value && metadata.streak_enabled && metadata.deadline && (read.game?.state.global_streak.enabled ?? true)
+    streak: !read.blockedGroups?.includes('activity') && streakEnabled.value && metadata.streak_enabled && metadata.deadline && (read.game?.state.global_streak.enabled ?? true)
       ? projectStreakView(streak, planningDay.value, !!read.planHead && !read.nativeBootstrap && !!read.games
         && !!read.progress && read.progress.every(chain => !chain.entries.length)) : null,
     project: { ...metadata, total, unit, cover_image: coverFor(read.projectId) }, status,
@@ -276,6 +283,7 @@ const newFolderId = () => crypto.randomUUID()
 type CatalogSource = NonNullable<typeof catalogSource.value>
 const folderDraft = ref<{id:string; name:string; source:CatalogSource} | null>(null)
 function editFolder(id: string, name: string) {
+  if (partialHistory.value) return
   if (catalogSource.value) folderDraft.value = {id, name, source:catalogSource.value}
 }
 const loadingEmptyCatalog = ref(false)
@@ -288,6 +296,7 @@ function toggleFolder(id: string) {
   else collapsed.value.add(id)
 }
 async function writeCatalog(edit: CatalogEdit) {
+  if (partialHistory.value) return
   const source = folderDraft.value?.source ?? catalogSource.value
   const signal = cloudCatalogController?.signal
   if (!source || !signal || signal.aborted || catalogSaving.value) return
@@ -314,6 +323,7 @@ async function writeCatalog(edit: CatalogEdit) {
   } finally { catalogSaving.value = false }
 }
 function deleteFolder(folder: {id:string; name:string}) {
+  if (partialHistory.value) return
   if (window.confirm(t('Удалить папку «{name}»? Проекты останутся без папки.', {name:folder.name})))
     void writeCatalog({kind:'folder', id:folder.id, name:null})
 }
@@ -336,7 +346,7 @@ function dropProject(id: string, folder: string | null, other?: string) {
   void writeCatalog({kind:'project_order', ids, move})
 }
 const { start: startMove, clearProjectPointerDrag } = useProjectPointerDrag(dropProject)
-const canDrag = computed(() => !!catalog.value && !catalogSaving.value && (sort.value === 'manual' || !!folders.value.length))
+const canDrag = computed(() => !partialHistory.value && !!catalog.value && !catalogSaving.value && (sort.value === 'manual' || !!folders.value.length))
 let draggedId: string | undefined
 function dragCard(event: DragEvent, id: string) {
   if (!canDrag.value || !event.dataTransfer) return event.preventDefault()
@@ -421,6 +431,7 @@ const projectGroups = computed(() => [{id:null, name:t('Без папки')}, ..
 const projectContext = ref<{ id: string; x: number; y: number } | null>(null)
 const initialEditCursor = ref<number>()
 const projectActions = computed<ContextAction[]>(() => {
+  if (partialHistory.value) return []
   const read = projectContext.value && cloudProjectMetadata.value[projectContext.value.id]
   if (!read || (!read.planHead && !read.nativeMetadataHead && !catalog.value)) return []
   const actions: ContextAction[] = []
@@ -522,6 +533,7 @@ async function closeProject() {
   projectTiles.get(id)?.focus()
 }
 async function newProject() {
+  if (partialHistory.value) return
   await showProjects()
   if (selectedCloudProject.value || status.value !== 'unlocked' || syncMode.value !== 3 || busy.value) return
   cloudCreateSaved.value = false
@@ -706,6 +718,7 @@ function resetCloudCreate(): void {
 }
 
 async function createCloudProject(project?: ProjectCreate): Promise<void> {
+  if (partialHistory.value) return
   const name = (project?.name ?? cloudProjectName.value).trim()
   if (session.status !== 'unlocked' || (props.session && syncMode.value !== 3) || busy.value || cloudCreateBusy.value || !name) return
   cloudCreateError.value = null
@@ -987,11 +1000,12 @@ function synchronizeAll() {
   void loadCloudCatalog()
 }
 function finishCatalogSync(verified: boolean) {
+  verified = verified && !formatWarning.value
   if (!manualRefresh.value) return
   const notice = notifications.activeSync
   if (notice?.id === manualRefresh.value) {
     notice.kind = verified ? 'success' : 'warning'
-    notice.message = t(verified ? 'Обмен изменениями завершён' : 'Часть изменений ещё не синхронизирована.')
+    notice.message = formatWarning.value ?? t(verified ? 'Обмен изменениями завершён' : 'Часть изменений ещё не синхронизирована.')
     notice.syncPhase = 'finished'
     session.diagnostics?.record('sync', 'sync_phase', verified ? 'succeeded' : 'failed', undefined,
       { count: cloudProjects.value?.cloud_project_count ?? 0 }, verified ? 'info' : 'warning')
@@ -1120,8 +1134,8 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, loadStreak, notifica
     <ProjectsHeader :phone="phoneCatalog" v-if="workspacePage && !selectedCloudProject && section === 'project'" heading-id="browser-cloud-account-title"
       :local-sync-available="status === 'unlocked'" :sync-disabled="syncUnavailable"
       :sync-all-running="!!manualRefresh" @sync="synchronizeAll"
-      :allow-create="status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
-      :allow-folder="!!catalog || loadingEmptyCatalog" :saving-folder="catalogSaving || loadingEmptyCatalog" @create="newProject"
+      :allow-create="!partialHistory && status === 'unlocked' && syncMode === 3" :creating="busy || cloudCreateBusy"
+      :allow-folder="!partialHistory && (!!catalog || loadingEmptyCatalog)" :saving-folder="catalogSaving || loadingEmptyCatalog" @create="newProject"
       @folder="editFolder(newFolderId(), '')">
       <template #notifications>
         <div v-if="phoneCatalog" ref="notificationHost" class="phone-notifications" />
@@ -1132,6 +1146,7 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, loadStreak, notifica
       <div><h2 id="browser-cloud-account-title">{{ t('Облачная синхронизация') }}</h2></div>
       <p v-if="!props.session">{{ t('Веб-приложение') }} · {{ words.cloudProjects }}</p>
     </div>
+    <p v-if="status === 'unlocked' && formatWarning" role="status">{{ formatWarning }}</p>
     <p :data-status="status" :hidden="workspacePage && status === 'unlocked'" aria-live="polite">
       <template v-if="status === 'logged_out'">{{ t('Войдите в аккаунт') }}</template>
       <template v-else-if="status === 'legal_required'">{{ words.legalRequired }}</template>
@@ -1241,8 +1256,8 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, loadStreak, notifica
                   >
                     <IonIcon :icon="isFolderCollapsed(group.id) ? chevronForwardOutline : chevronDownOutline" aria-hidden="true" />
                   </button>
-                  <button type="button" @click="editFolder(group.id, group.name)">{{ t('Переименовать') }}</button>
-                  <button type="button" class="project-folder__delete" @click="deleteFolder(folders.find((folder) => folder.id === group.id)!)">{{ t('Удалить папку') }}</button>
+                  <button type="button" :disabled="partialHistory" @click="editFolder(group.id, group.name)">{{ t('Переименовать') }}</button>
+                  <button type="button" :disabled="partialHistory" class="project-folder__delete" @click="deleteFolder(folders.find((folder) => folder.id === group.id)!)">{{ t('Удалить папку') }}</button>
                 </div>
               </header>
               <TransitionGroup v-if="!isFolderCollapsed(group.id)" tag="div" class="project-grid" :aria-label="group.name">

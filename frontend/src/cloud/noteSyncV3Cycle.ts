@@ -1,3 +1,4 @@
+import { canWriteGroup, syncGroup, type SyncGroup } from '@/api/syncCompatibility'
 import { reportStage } from './syncActivity'
 import type { ContentNoteReader } from './contentNoteReader'
 import { syncStageErrorCode } from './syncNetworkFailure'
@@ -25,6 +26,8 @@ export type SyncWorkReader = (
 ) => Promise<string[]>
 
 export interface NoteSyncV3CycleResult {
+  readonly restrictedGroups?: readonly SyncGroup[]
+  readonly replay?: 'pending' | 'completed'
   readonly stages: readonly string[]
   readonly noteUploaded: number
   readonly resolutionUploaded: number
@@ -100,10 +103,14 @@ export class NoteSyncV3Cycle {
     let documentApply: import("./documentSyncRuntime").DocumentApplyResult | undefined
     let mapApply: import("./mapSyncRuntime").MapApplyResult | undefined
     let structuralApply: MetadataApplyResult | undefined
+    let contentPagesPending = false
     let abort = false
+    const plan: { groups: readonly SyncGroup[] | null; replay: boolean } = { groups: null, replay: false }
+    let replayCompleted = false
     let noteApply: NoteSyncMixedInboxResult | undefined, metadataApply: MetadataApplyResult | undefined, ack: MetadataAckResult | undefined
     const result = (): NoteSyncV3CycleResult => ({ stages, noteUploaded, resolutionUploaded, metadataUploaded, uploads, uploadPending,
-      noteConflictPending, gameWork,
+      ...(plan.replay ? { replay: replayCompleted ? 'completed' as const : 'pending' as const } : {}),
+      noteConflictPending, gameWork, ...(plan.groups?.length ? { restrictedGroups: plan.groups } : {}),
       pulled, noteApply, metadataApply, structuralApply, mapApply, documentApply, progressApply, gameApply, queuedResolutions, accountListed: account?.listed, deferredUpload, ack, blocked, errors, hasRemainingWork })
     const stage = async (name: string, action: () => Promise<void>): Promise<boolean> => {
       if (abort) return false
@@ -156,15 +163,29 @@ export class NoteSyncV3Cycle {
       if (this.documents) await stage('declare_document_readers', async () => { await this.documents!.declareSupport(accountId, deviceId) })
       if (this.maps) await stage('declare_map_readers', async () => { await this.maps!.declareSupport(accountId, deviceId) })
     }
+    // Keep independently writable materials moving. Never publish structural
+    // deletions, dependent game actions or conflict decisions over withheld data.
+    if (this.metadata.compatibility && !await stage('compatibility', async () => {
+      plan.groups = await this.metadata.compatibility(accountId, deviceId)
+      plan.replay = await this.metadata.replayPending?.(accountId, deviceId, plan.groups) ?? false
+      if (!this.auth.isCurrent(context) || !lease.isCurrent()) throw new StaleAuthContextError()
+    })) return result()
+    const restricted = plan.groups ?? []
+    if (restricted.length) blocked.push('sync_group_unsupported')
+    const writable = (type: string) => (!plan.replay || replayCompleted) && canWriteGroup(restricted, type)
+    const readable = (type: string) => {
+      const group = syncGroup(type.replace(/_conflict$/, ''))
+      return !group || !restricted.includes(group)
+    }
     // Each snapshot belongs to this cycle only. An absent adapter uses the
     // original full scan. Never use an empty pull as proof of an empty inbox.
     const scope = { account_id: accountId, device_id: deviceId, canonical_user_id: context.userId }
     const work = async (incoming: boolean) => {
       const types = await this.workFamilies?.(scope, incoming)
       if (!this.auth.isCurrent(context) || !lease.isCurrent()) throw new StaleAuthContextError()
-      return (type: string) => !types || types.includes(type)
+      return (type: string) => (incoming ? readable(type) : writable(type)) && (!types || types.includes(type))
     }
-    let send: (type: string) => boolean = () => true
+    let send: (type: string) => boolean = writable
     if (this.workFamilies && !await stage('scan_outbox', async () => { send = await work(false) })) return result()
     // Catalog reconciliation and cover reader registration also run without an outbox event.
     if (send('note') && !await stage('seal_notes', async () => {
@@ -173,15 +194,15 @@ export class NoteSyncV3Cycle {
       hasRemainingWork ||= pass.listed === limits.sealLimit || pass.results.some(item => item.status.includes('failure') || item.status === 'blocked_skipped')
     })) return result()
     // Preparing a pending cover can enqueue metadata after the snapshot.
-    let uploadMetadata = true
-    await stage('seal_metadata', async () => {
+    let uploadMetadata = writable('project_metadata')
+    if (uploadMetadata) await stage('seal_metadata', async () => {
       await mode()
       const count = await this.metadata.sealOnce(accountId, deviceId)
       uploadMetadata = count > 0 || send('project_metadata')
       hasRemainingWork ||= count === 8
     })
     if ((send('stage') || send('stage_order')) && this.structural) await stage('seal_structure', async () => { await mode(); const count = await this.structural!.sealOnce(accountId, deviceId); hasRemainingWork ||= count === 8 })
-    if (this.accountReader?.sealCatalog) await stage('seal_catalog', async () => {
+    if (writable('catalog') && this.accountReader?.sealCatalog) await stage('seal_catalog', async () => {
       await mode()
       const count = await this.accountReader!.sealCatalog!(accountId, deviceId)
       hasRemainingWork ||= count === 8
@@ -226,7 +247,7 @@ export class NoteSyncV3Cycle {
       await mode()
       return this.structural!.uploadOnce(accountId, deviceId)
     })
-    if (this.accountReader?.uploadCatalog) await upload('upload_catalog', async () => {
+    if (writable('catalog') && this.accountReader?.uploadCatalog) await upload('upload_catalog', async () => {
       await mode()
       return this.accountReader!.uploadCatalog!(accountId, deviceId)
     })
@@ -249,18 +270,19 @@ export class NoteSyncV3Cycle {
       await upload('upload_maps', () => this.maps!.uploadMaps(accountId, deviceId))
     if (abort) return result()
     for (let page = 0; page < limits.maxPullPages; page += 1) {
-      if (!await stage('pull_v3', async () => { await mode(); pulled.push(await this.metadata.pullOnce(accountId, deviceId)) })) return result()
+      if (!await stage('pull_v3', async () => { await mode(); pulled.push(await this.metadata.pullOnce(accountId, deviceId, plan.groups)) })) return result()
       if (!pulled.at(-1)!.has_more) break
       if (pulled.length > 1 && pulled.at(-1)!.committed_cursor <= pulled[pulled.length - 2]!.committed_cursor) { hasRemainingWork = true; break }
     }
     if (pulled.length === limits.maxPullPages && pulled.at(-1)?.has_more) hasRemainingWork = true
-    let receive: (type: string) => boolean = () => true
+    let receive: (type: string) => boolean = readable
     if (this.workFamilies && !await stage('scan_inbox', async () => { receive = await work(true) })) return result()
     if (this.workFamilies) {
       noteConflictPending = receive('note_conflict')
       gameWork = send('project_game') || receive('project_game') || receive('game_conflict')
     }
-    deferredUpload = !!this.workFamilies && receive('deferred_upload')
+    if (!canWriteGroup(restricted, 'note')) noteConflictPending = false
+    deferredUpload = writable('note') && !!this.workFamilies && receive('deferred_upload')
     hasRemainingWork ||= deferredUpload
     if (receive('note') && !await stage('apply_notes', async () => {
       await mode()
@@ -282,7 +304,13 @@ export class NoteSyncV3Cycle {
       // Frozen migration order can become ready during apply; leave a visible continuation.
       hasRemainingWork ||= structuralApply.applied > 0
     })) return result()
-    if (receive('note') && this.contentNotes && !await stage('apply_content_notes', async()=>{await mode();const pass=await this.contentNotes!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...pass.blocked);hasRemainingWork ||= pass.hasRemainingWork})) return result()
+    if (receive('note') && this.contentNotes && !await stage('apply_content_notes', async () => {
+      await mode()
+      const pass = await this.contentNotes!.readOnce(accountId, deviceId, limits.applyLimit, limits.maxApplyPasses)
+      blocked.push(...pass.blocked)
+      hasRemainingWork ||= pass.hasRemainingWork
+      contentPagesPending = pass.hasRemainingWork && (!pass.blocked.length || pass.listed === limits.applyLimit * limits.maxApplyPasses)
+    })) return result()
     if (this.accountReader && !await stage('apply_account', async () => {
       account = await this.accountReader!.readOnce(accountId, deviceId, limits.applyLimit, limits.maxApplyPasses)
       blocked.push(...account.blocked)
@@ -292,6 +320,33 @@ export class NoteSyncV3Cycle {
     if (receive('document') && this.documents && !await stage('apply_documents',async()=>{await mode();documentApply=await this.documents!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...documentApply.blocked);hasRemainingWork ||= documentApply.hasRemainingWork}))return result()
     if (receive('progress') && this.progress && !await stage('apply_progress',async()=>{await mode();progressApply=await this.progress!.readOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...progressApply.blocked);hasRemainingWork ||= progressApply.hasRemainingWork}))return result()
     if (receive('project_game') && gameAvailable&&!await stage('apply_game',async()=>{await mode();gameApply=await this.game!.readGameOnce(accountId,deviceId,limits.applyLimit,limits.maxApplyPasses);blocked.push(...gameApply.blocked);hasRemainingWork ||= gameApply.hasRemainingWork}))return result()
+    // A prior release deferred whole groups. Finish reading and applying the
+    // newly available branches before deciding conflicts or sending old drafts.
+    // Keep the durable replay barrier on failure or a page budget boundary.
+    if (plan.replay) {
+      const last = pulled.at(-1)
+      // A verified conflict may itself be the reason an order or local
+      // candidate is waiting. It still needs the ordinary resolver below.
+      const awaitingDecision = ['conflict', 'content_note_local_candidate', 'catalog_dependency_conflict', 'stage_dependency_missing']
+      const incomplete = hasRemainingWork && (!blocked.some(code => awaitingDecision.includes(code))
+        || contentPagesPending || noteApply?.v1Pages?.at(-1)?.listed === limits.applyLimit
+        || noteApply?.resolutionPages?.at(-1)?.listed === limits.applyLimit || noteApply?.orphanRetry?.reachedEnd === false
+        || !!metadataApply?.orphans || metadataApply?.listed === 8 * limits.maxApplyPasses
+        || structuralApply?.listed === 8 * limits.maxApplyPasses || account?.hasMorePages
+        || [mapApply, documentApply, progressApply, gameApply].some(pass => pass?.hasRemainingWork))
+      if (!last || last.has_more || errors.length || noteApply?.errors.length || incomplete
+        || blocked.some(code => code !== 'sync_group_unsupported' && !awaitingDecision.includes(code))) {
+        noteConflictPending = false
+        hasRemainingWork = true
+        return result()
+      }
+      if (!await stage('finish_replay', async () => {
+        if (!this.auth.isCurrent(context) || !lease.isCurrent()) throw new StaleAuthContextError()
+        await this.metadata.replayPending(accountId, deviceId, plan.groups, last.committed_cursor)
+        replayCompleted = true
+        hasRemainingWork = true
+      })) return result()
+    }
     // Include old conflicts even on an empty pull. Never pick a winner from a
     // partial history or treat a locally queued decision as a confirmed sync.
     const reconcile = async (
@@ -299,6 +354,7 @@ export class NoteSyncV3Cycle {
       applied: { conflicts: number; hasRemainingWork: boolean; blocked: readonly string[] } | undefined,
       decide: () => Promise<{ queued: number; pending: boolean; archived?: number }>,
     ) => {
+      if (!writable(family)) return
       if (!applied?.conflicts && !(this.workFamilies && receive(family + '_conflict'))) return
       if (pulled.at(-1)?.has_more !== false || errors.length || applied?.hasRemainingWork || applied?.blocked.length) {
         hasRemainingWork = true
