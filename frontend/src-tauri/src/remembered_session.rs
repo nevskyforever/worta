@@ -232,7 +232,7 @@ pub async fn desktop_session(
     let vault = Vault::new(
         root,
         &app.config().identifier,
-        &super::sqlite_data_root().map_err(|_| denied)?,
+        &super::original_profile_path().map_err(|_| denied)?,
     );
     let data = Zeroizing::new(data.unwrap_or_default());
     tauri::async_runtime::spawn_blocking(move || vault.access(&action, &data))
