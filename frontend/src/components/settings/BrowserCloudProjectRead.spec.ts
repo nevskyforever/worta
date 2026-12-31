@@ -1,8 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
+import { routeLocationKey, routerKey } from 'vue-router'
 import { ApiError } from '@/api/client'
 import { useMotionStore } from '@/stores/motion'
 import { phoneLayout } from '@/composables/useLayoutQuery'
+import { noteFixture } from '@/test/noteFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import { BrowserReplayError, UnconfirmedNoteEcho } from '@/platform/web/replayRecords'
@@ -85,41 +87,121 @@ it('keeps an unsaved document and its event ID in the tab when another read with
   } finally { wrapper.unmount() }
 })
 
-it('keeps a retained Desktop note readable without claiming an independent write head', async () => {
+function resolvedNotes({ completedStage = false, verified = true } = {}) {
   const unavailable = ref<string[]>([])
-  const note = { project_id: 'p', stage_id: null, source_type: 'project', content_format: 'plain', tags: [], checklist: [] }
+  const stage_id = completedStage ? 'draft' : null
+  const note = noteFixture({ project_id: 'p', stage_id, content_format: 'plain', revision: 3 })
+  const resolution = { entity_id: 'original', entity_type: 'note', event_id: 'resolution', operation: 'resolution', revision: 3 }
+  const notes = [{ ...note, id: 'original', content: 'Selected' }, { ...note, id: 'copy', content: 'Retained', sort_order: 1 }]
+  const read = {
+    cursor: 9, projectId: 'p', planHead: { header: {} }, metadata: { name: 'Novel' },
+    structure: { stages: completedStage ? [{ header: { entity_id: stage_id }, stage: { name: 'Draft', status: 'завершен' } }] : [] },
+    materials: { notes, maps: [], documents: [], heads: [resolution],
+      retainedNoteParents: verified ? [{ noteId: 'copy', resolution }] : undefined },
+  }
   const session = {
     status: 'unlocked', onRevoked: () => () => {},
     get blockedGroups() { return unavailable.value },
-    readCloudProject: async () => ({
-      cursor: 9, projectId: 'p', planHead: { header: {} }, metadata: { name: 'Novel' },
-      materials: { notes: [{ ...note, id: 'a', content: 'Selected' }, { ...note, id: 'b', content: 'Retained' }],
-        maps: [], documents: [], heads: [{ entity_id: 'a', entity_type: 'note' }] },
-    }),
+    readCloudProject: async () => read,
     materialCapabilities: async () => ({ note: true }),
+    saveWebMaterial: vi.fn(),
   }
   const wrapper = mount(BrowserCloudProjectRead, {
     props: { session: session as unknown as BrowserCloudAccountSession, workspace: true, projectId: 'p',
       section: 'notes', autoOpenRecovery: true },
-    global: { plugins: [createPinia()], stubs: { NoteCard: true, NoteEditorDialog: true } },
+    global: { plugins: [createPinia()], provide: { [routeLocationKey]: {}, [routerKey]: {} },
+      stubs: { IonIcon: true, NoteEditorDialog: true } },
   })
+  return { wrapper, read, save: session.saveWebMaterial, unavailable }
+}
+
+it.each(['original', 'copy'])('edits the %s immediately after keep_both and confirms the same edit on retry', async id => {
+  const { wrapper, read, save } = resolvedNotes()
+  try {
+    await flushPromises()
+    const buttons = wrapper.findAll('.note-card__header button')
+    expect(buttons.map(b => b.attributes('disabled'))).toEqual([undefined, undefined])
+    await buttons[id === 'original' ? 0 : 1]!.trigger('click')
+    const editor = wrapper.getComponent({ name: 'NoteEditorDialog' })
+    expect(editor.props('note')).toMatchObject({ id, revision: 3, read_only: false })
+    const patch = { content: 'Edited in Web' }
+    save.mockRejectedValueOnce(new ApiError(0, 'network_error', 'offline'))
+    editor.vm.$emit('submit', id, patch)
+    await flushPromises()
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      noteId: id, projectId: 'p', cursor: 9, create: false, ...patch,
+    }), expect.any(AbortSignal), [], read)
+    expect(editor.props('open')).toBe(true)
+    expect(editor.props('apiError')).toBeTruthy()
+    const notes = read.materials.notes.map(note => note.id === id ? { ...note, ...patch, revision: 4 } : note)
+    const head = { ...read.materials.heads[0]!, entity_id: id, event_id: save.mock.calls[0]![0].eventId, operation: 'event', revision: 4 }
+    save.mockResolvedValueOnce({ ...read, cursor: 10, materials: { ...read.materials, notes,
+      heads: [...read.materials.heads.filter(h => h.entity_id !== id), head],
+      retainedNoteParents: id === 'copy' ? [] : read.materials.retainedNoteParents } })
+    editor.vm.$emit('submit', id, patch)
+    await flushPromises()
+    expect(save.mock.calls[1]![0].eventId).toBe(head.event_id)
+    expect(editor.props('open')).toBe(false)
+    editor.vm.$emit('dismissed')
+    await flushPromises()
+    expect(wrapper.findAll('.note-card__preview').map(p => p.text())).toEqual(notes.map(n => n.content))
+    expect(wrapper.findAll('.note-card__header button:enabled')).toHaveLength(2)
+  } finally { wrapper.unmount() }
+})
+
+it('allows reordering both keep_both notes together without a separate edit of the copy', async () => {
+  const { wrapper, read, save } = resolvedNotes()
+  try {
+    await flushPromises()
+    save.mockRejectedValueOnce(new ApiError(409, 'workspace_parent_changed', 'changed'))
+    await wrapper.findAll('.note-card')[1]!.get('[aria-label="Переместить заметку выше"]').trigger('click')
+    await flushPromises()
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ noteId: 'copy', sortOrder: 0 }),
+      expect.any(AbortSignal), [expect.objectContaining({ noteId: 'original', sortOrder: 1 })], read)
+    expect(wrapper.findAll('.note-card__preview').map(p => p.text())).toEqual(['Selected', 'Retained'])
+  } finally { wrapper.unmount() }
+})
+
+it('keeps both keep_both notes read-only in a completed stage', async () => {
+  const { wrapper, save } = resolvedNotes({ completedStage: true })
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('.note-card__header button:disabled')).toHaveLength(2)
+    expect(save).not.toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})
+
+it('keeps a note read-only without a verified resolution or an independent write head', async () => {
+  const { wrapper } = resolvedNotes({ verified: false })
   try {
     await flushPromises()
     const cards = wrapper.findAllComponents({ name: 'NoteCard' })
     expect(cards.map(card => card.props('note'))).toMatchObject([
-      { id: 'a', content: 'Selected', read_only: false }, { id: 'b', content: 'Retained', read_only: true },
+      { id: 'original', content: 'Selected', read_only: false }, { id: 'copy', content: 'Retained', read_only: true },
     ])
-    cards[0]!.vm.$emit('edit', cards[0]!.props('note'))
+  } finally { wrapper.unmount() }
+})
+
+it.each(['note', 'map'])('keeps the unsaved copy open but blocks writes when %s becomes unavailable', async group => {
+  const { wrapper, unavailable, save } = resolvedNotes()
+  try {
+    await flushPromises()
+    await wrapper.findAll('.note-card__header button')[1]!.trigger('click')
     await flushPromises()
     const dialog = wrapper.getComponent({ name: 'NoteEditorDialog' })
-    unavailable.value = ['note']
+    unavailable.value = [group]
     await flushPromises()
     expect(wrapper.getComponent({ name: 'NoteEditorDialog' }).vm).toBe(dialog.vm)
     expect(dialog.props('open')).toBe(true)
-    expect(cards[0]!.props('note')).toMatchObject({ read_only: true })
+    expect(wrapper.findAll('.note-card__header button:disabled')).toHaveLength(2)
+    dialog.vm.$emit('submit', 'copy', { content: 'Unsaved change' })
+    await flushPromises()
+    expect(save).not.toHaveBeenCalled()
+    expect(dialog.props('open')).toBe(true)
     dialog.vm.$emit('close')
     await flushPromises()
-    expect(wrapper.findComponent({ name: 'NoteEditorDialog' }).exists()).toBe(false)
+    if (group === 'note') expect(wrapper.findComponent({ name: 'NoteEditorDialog' }).exists()).toBe(false)
+    else expect(dialog.props('open')).toBe(false)
   } finally { wrapper.unmount() }
 })
 

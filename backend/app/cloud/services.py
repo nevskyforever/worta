@@ -1017,6 +1017,54 @@ class SyncService:
                 or len(items) == 3 and items[2].event.revision != metadata.revision + 1):
             raise SyncProtocolError('web_stage_parent_changed', 'Web stage parents changed.', 409)
 
+    @staticmethod
+    def _check_workspace_parent(session: Session, user_id: object, event: SyncEventEnvelope | V2SyncEventEnvelope,
+                                parent_id: object | None, *, cursor: int | None = None, retained: bool = False,
+                                require_history: bool = False) -> None:
+        history = select(SyncEvent).where(
+            SyncEvent.user_id == user_id, SyncEvent.project_id == event.project_id,
+            SyncEvent.entity_type == event.entity_type,
+        )
+        if cursor is not None:
+            history = history.where(SyncEvent.server_sequence <= cursor)
+        latest = session.scalar(history.where(SyncEvent.entity_id == event.entity_id)
+                                .order_by(SyncEvent.server_sequence.desc()).limit(1))
+        if require_history and latest is None:
+            raise SyncProtocolError('workspace_parent_changed', 'Missing stage history.', 409)
+        if retained:
+            # A keep_both decision has one real UUID and two output IDs. Only
+            # the decrypting reader can authenticate the strategy and copy ID.
+            # Permit the shared parent only on a copy's very first write.
+            if latest is not None:
+                raise SyncProtocolError('workspace_parent_changed', 'Workspace parent changed.', 409)
+            readable = history.join(EncryptedObject, (EncryptedObject.user_id == SyncEvent.user_id)
+                                    & (EncryptedObject.event_id == SyncEvent.event_id)).where(
+                EncryptedObject.crypto_version == 1, EncryptedObject.aad_version == 1,
+                func.octet_length(EncryptedObject.ciphertext) <= MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES,
+                SyncEvent.format_profile.is_(None) | (SyncEvent.format_profile == BASELINE_PROFILE),
+            )
+            latest = session.scalar(readable.where(
+                SyncEvent.event_id == parent_id, SyncEvent.entity_id != event.entity_id,
+                SyncEvent.operation.in_(('resolution', 'event')), SyncEvent.revision >= 2,
+                SyncEvent.revision == event.revision - 1,
+            ))
+            if latest is None:
+                raise SyncProtocolError('workspace_parent_changed', 'Workspace parent changed.', 409)
+            # At the fork two events share a depth, even when the final tips
+            # have different depths. The decision follows the deepest tip.
+            prior = readable.where(
+                SyncEvent.entity_id == latest.entity_id, SyncEvent.server_sequence < latest.server_sequence,
+                SyncEvent.operation.in_(('upsert', 'event', 'resolution')), SyncEvent.revision < latest.revision,
+            )
+            depth, events, depths = session.execute(prior.with_only_columns(
+                func.max(SyncEvent.revision), func.count(), func.count(func.distinct(SyncEvent.revision)),
+            )).one()
+            if depth != latest.revision - 1 or events <= depths:
+                raise SyncProtocolError('workspace_parent_changed', 'Workspace parent changed.', 409)
+        if (parent_id != (latest.event_id if latest else None)
+                or event.revision != (latest.revision + 1 if latest else 1)):
+            raise SyncProtocolError('workspace_parent_changed', 'Workspace parent changed.', 409)
+
     def push_encrypted(self, session: Session, user_id: object, device_id: object,
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
@@ -1026,6 +1074,7 @@ class SyncService:
                        workspace_cover: bool = False, material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
                        order_parent: object | None = None,
                        note_parents: list[object] | None = None,
+                       retained_notes: list[int] | None = None,
                        map_parents: list[object | None] | None = None,
                        workspace: tuple[int, int, object | None] | None = None,
                        web_progress: tuple[int, int, object] | None = None,
@@ -1067,6 +1116,15 @@ class SyncService:
                              or items[0].event.entity_type not in ('document', 'map', 'note')
                              or items[0].event.operation != 'event'):
                 raise SyncProtocolError('workspace_scope_invalid', 'Expected one encrypted material.', 422)
+            retained = set(retained_notes or ())
+            if retained_notes is not None:
+                if (not material or workspace is None or format_profile != BASELINE_PROFILE
+                        or not retained or retained_notes != sorted(retained)
+                        or any(not 0 <= i < len(items) or items[i].event.entity_type != 'note' for i in retained)):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Invalid retained note indices.', 422)
+                parents = {note_parents[i] if note_parents is not None else workspace[2] for i in retained}
+                if None in parents or len(parents) != len(retained):
+                    raise SyncProtocolError('workspace_scope_invalid', 'Invalid retained note parents.', 422)
             # A scoped progress event can stand alone or follow a stage edit.
             # Validate the structural prefix separately, then lock and commit the
             # original batch together, including all reader and retry checks.
@@ -1318,6 +1376,12 @@ class SyncService:
                         if (producer is not None and existing.producer_app_version is not None
                                 and producer != existing.producer_app_version):
                             raise SyncProtocolError('sync_event_id_conflict', 'The event producer changed.')
+                        if workspace is not None and (event.entity_type == 'note' or retained):
+                            # Recheck the marker against the original prefix, even
+                            # if the receipt is retried after more writes.
+                            parent_id = note_parents[index] if note_parents is not None else workspace[2]
+                            self._check_workspace_parent(session, user_id, event, parent_id,
+                                                         cursor=workspace[0], retained=index in retained)
                         results.append(SyncPushResult(event.event_id, existing.server_sequence, True))
                         continue
                     require_compatible_write(blocked, event.entity_type,
@@ -1419,18 +1483,12 @@ class SyncService:
                                 ).order_by(SyncEvent.server_sequence.desc()).limit(1))
                                 if not owner or owner.operation == 'delete':
                                     raise SyncProtocolError('workspace_parent_changed', 'Missing progress owner.', 409)
-                        latest = session.scalar(select(SyncEvent).where(
-                            SyncEvent.user_id == user_id,
-                            SyncEvent.project_id == event.project_id,
-                            SyncEvent.entity_type == event.entity_type,
-                            SyncEvent.entity_id == event.entity_id,
-                        ).order_by(SyncEvent.server_sequence.desc()).limit(1))
-                        if (structure and event.entity_type != 'progress' and not first_stage and latest is None
-                                and (event.entity_type != 'stage' or not creates_stage)):
-                            raise SyncProtocolError('workspace_parent_changed', 'Missing stage history.', 409)
-                        if (parent_id != (latest.event_id if latest else None)
-                                or event.revision != (latest.revision + 1 if latest else 1)):
-                            raise SyncProtocolError('workspace_parent_changed', 'Workspace parent changed.', 409)
+                        self._check_workspace_parent(
+                            session, user_id, event, parent_id, cursor=workspace[0] if retained else None,
+                            retained=index in retained,
+                            require_history=structure and event.entity_type != 'progress' and not first_stage
+                            and (event.entity_type != 'stage' or not creates_stage),
+                        )
                     if web_metadata is not None and web_metadata[3] is None:
                         expected, epoch, parent_id, _ = web_metadata
                         if state.current_sequence != expected or state.cutover_epoch != epoch:

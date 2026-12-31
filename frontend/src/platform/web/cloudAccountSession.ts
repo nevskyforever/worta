@@ -32,6 +32,7 @@ import { canRenameFolder, DraftNotSent, rebaseMaterial, rebaseProject, rebaseSta
 import { sealWebOrder, sealWebStage } from './webStructure'
 import type { StageEdit } from './stageAuthor'
 import { sealWebMaterial, type MaterialEdit } from './materialAuthor'
+import { noteParent } from './webMaterials'
 import { declareWebMaterialFormats, webMaterialAdmission } from './materialAdmission'
 import type { BrowserProjectGame } from './gameApply'
 import type { AccountGameBase } from '@/cloud/gameCodec'
@@ -1245,8 +1246,7 @@ export class BrowserCloudAccountSession {
         }
       }
       if (!unchanged && edits.length === 1 && first.kind === 'note') {
-        const target = (row: typeof heads[number]) => row.entity_type === 'note' && row.entity_id === first.noteId
-        const old = heads.find(target), next = fresh.find(target)
+        const old = noteParent(baseline.materials, first.noteId), next = noteParent(current.materials, first.noteId)
         const remote = current.materials.notes.find(note => note.id === first.noteId)
         if (first.create) {
           unchanged = !old && !next && !remote && !current.materials.maps.some(map =>
@@ -1283,7 +1283,9 @@ export class BrowserCloudAccountSession {
         }
         batch.push(await operation.lease.use(amk => sealWebMaterial(operation.scope, current, edit, amk, admit)))
       }
+      const retainedNoteIndices = batch.flatMap((row, i) => row.retainedNote ? [i] : [])
       const pin = { cursor, epoch: current.planHead.epoch,
+        ...(retainedNoteIndices.length && { retainedNoteIndices }),
         parentId: batch.length === 1 ? batch[0]!.parentId : null,
         noteParents: reorder ? batch.map(row => row.parentId) : undefined,
         mapParents: !reorder && batch.length > 1 ? batch.map(row => row.parentId) : undefined }

@@ -1117,8 +1117,22 @@ it('replays a catalog once, isolates missing tiles and rejects a corrupted accou
 
 async function desktopNoteConflict(mode: string) {
   const h = base.header
-  const note = { id: 'n', project_id: h.project_id, stage_id: null, source_type: 'project' as const, source_map_id: null,
-    source_node_id: null, title: '', content: '', content_format: 'html' as const, color: '', tags: [], pinned: false,
+  const stage_id = mode === 'stage' ? crypto.randomUUID() : null
+  const dependencies = { bootstrap_id: h.bootstrap_id, metadata_event_id: h.event_id, stage_event_ids: [] as string[] }
+  if (stage_id) {
+    const batch = await sealWebStage(amk, h.device_id, h, base.metadata!, undefined, {
+      stageId: stage_id, projectId: h.project_id, cursor: high, create: true, eventId: crypto.randomUUID(),
+      orderEventId: crypto.randomUUID(), name: 'Этап', goal: 100, deadline: null, personalGoal: 10, updatedAt: h.updated_at,
+    })
+    for (const item of batch.items) {
+      rows.push({ ...item, event: { ...item.event, device_id:h.device_id, server_sequence:++high } })
+      if (item.event.entity_type === 'project_metadata') dependencies.metadata_event_id = item.event.event_id
+      if (item.event.entity_type === 'stage') dependencies.stage_event_ids.push(item.event.event_id)
+    }
+  }
+  const format: 'plain' | 'html' = mode === 'native' || stage_id ? 'plain' : 'html'
+  const note = { id: 'n', project_id: h.project_id, stage_id, source_type: 'project' as const, source_map_id: null,
+    source_node_id: null, title: '', content: '', content_format: format, color: '', tags: [], pinned: false,
     archived: false, metadata: {}, checklist: [], sort_order: 0, created_at: h.updated_at, updated_at: h.updated_at }
   const header = { project_id: h.project_id, entity_id: note.id, entity_type: 'note' as const, updated_at: h.updated_at }
   async function add(event: ContentNoteEvent['event']) {
@@ -1126,7 +1140,7 @@ async function desktopNoteConflict(mode: string) {
     const frame = legacy
       ? event.version === 1 ? encodeNoteSyncPlaintext(event) : encodeNoteSyncResolutionV2(event)
       : frameContentNote({ version: 1, account_id: h.account_id, device_id: h.device_id,
-      dependencies: { bootstrap_id: h.bootstrap_id, metadata_event_id: h.event_id, stage_event_ids: [] }, event })
+      dependencies, event })
     const entityId = event.header.entity_id
     const object = await encryptObjectBytes(amk, { userId: h.account_id, projectId: h.project_id, entityId, entityType: 'note' }, frame)
     rows.push({ event: { ...header, entity_id: entityId, event_id: event.header.event_id, revision: event.header.revision,
@@ -1144,7 +1158,8 @@ async function desktopNoteConflict(mode: string) {
     revision: 1, parent_event_id: null, deleted_at: null } })
   for (const id of parents) await add({ version: 1, mutation: 'update', note: { ...note, content: id },
     header: { ...header, event_id: id, operation: 'upsert', revision: 2, parent_event_id: root, deleted_at: null } })
-  vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({current_cursor: high, projects: [{
+  if (mode === 'native') priorReplay()
+  else vi.mocked(cloudProjectsApi.listBootstraps).mockImplementation(async () => ({current_cursor: high, projects: [{
     project_id: h.project_id, bootstrap_id: h.bootstrap_id, origin_device_id: h.device_id,
     state: 'active', initial_event_count: 1, initial_max_server_sequence: 1,
   }]}))
@@ -1191,7 +1206,13 @@ it.each(['framed', 'mixed'])('preserves both %s Desktop note versions and verifi
   const scope = { accountId:'local', canonicalUserId:h.account_id, deviceId:h.device_id }
   const edit = { kind:'note' as const, projectId:h.project_id, stageId:null, create:false, cursor:high,
     eventId:crypto.randomUUID(), noteId:retained.id, title:'Copy', content:'Text', tags:[], pinned:false, checklist:[] }
-  await expect(sealWebMaterial(scope, view, edit, amk)).rejects.toMatchObject({ code:'stale_authority' })
+  expect(view.materials?.retainedNoteParents).toEqual([{noteId: retained.id, resolution: view.materials!.heads[0]}])
+  const first = await sealWebMaterial(scope, view, edit, amk)
+  expect(first).toMatchObject({parentId: keep.header.event_id, retainedNote: true,
+    item: {event: {entity_id:retained.id, revision:4, operation:'event'}}})
+  const noProof = { ...view, materials: { ...view.materials!, retainedNoteParents: undefined } }
+  await expect(sealWebMaterial(scope, noProof, edit, amk)).rejects.toMatchObject({ code:'stale_authority' })
+  await expect(sealWebMaterial(scope, view, { ...edit, create: true }, amk)).rejects.toMatchObject({ code:'stale_authority' })
   const next = crypto.randomUUID()
   await add({ version: 1, mutation: 'update', note: { ...retained, content: 'Edited copy' },
     header: { ...header, entity_id: retained.id, event_id: next, operation: 'upsert',
@@ -1201,8 +1222,94 @@ it.each(['framed', 'mixed'])('preserves both %s Desktop note versions and verifi
     expect.objectContaining({ id: note.id, content: parents[0], revision: 3 }),
     expect.objectContaining({ id: retained.id, content: 'Edited copy', revision: 4 }),
   ]))
-  expect((await sealWebMaterial(scope, updated, { ...edit, cursor: high }, amk)).parentId).toBe(next)
+  expect(updated.materials?.retainedNoteParents).toBeUndefined()
+  const child = await sealWebMaterial(scope, updated, { ...edit, cursor: high }, amk)
+  expect(child.parentId).toBe(next)
+  expect(child.retainedNote).toBeUndefined()
   await expect(feed()).resolves.toStrictEqual({ notifications: [] })
+})
+
+async function editablePair(mode: string) {
+  const { h, note, parents, add, decision } = await desktopNoteConflict(mode)
+  const copy = { ...note, id:'copy', content:parents[1]! }
+  await add({ ...decision, resolution: { ...decision.resolution, strategy:'keep_both',
+    selected_event_id:parents[0]!, retained_event_id:parents[1]!, retained_note:copy } })
+  const session = new BrowserCloudAccountSession({auth})
+  const scope = { accountId:'local', canonicalUserId:h.account_id, deviceId:crypto.randomUUID() }
+  const baseline = await read('recovery', undefined, scope.deviceId)
+  const signal = new AbortController().signal
+  Object.assign(session, {
+    unlockedSync: () => ({ scope, signal, check: () => signal.throwIfAborted(),
+      lease: { use: (fn: (value: AccountMasterKey) => unknown) => fn(amk) },
+      request: (send: (token: string) => Promise<unknown>) => send('test') }),
+    readCloudProject: () => read('recovery', undefined, scope.deviceId),
+    materialCapabilities: async () => ({note:true}),
+  })
+  vi.spyOn(encryptedSyncV3Api, 'materialWriter').mockResolvedValue({ compression_id1:true, document_delta_v1:false })
+  const upload = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, device, items) => {
+    for (const {event, object} of items)
+      rows.push({event:{...event, device_id:device, server_sequence:++high}, object:structuredClone(object)})
+    // The server committed the whole batch. Confirm only from the encrypted echo.
+    throw new ApiError(0, 'request_timeout', '')
+  })
+  const draft = (noteId:string, content:string) => ({ kind:'note' as const, projectId:h.project_id, stageId:note.stage_id,
+    create:false, cursor:baseline.cursor, editedAt:'2030-01-02T00:00:00.000000Z', eventId:crypto.randomUUID(),
+    noteId, title:'', content, tags:[], pinned:false, checklist:[] })
+  return { session, signal, baseline, upload, draft, parents, resolutionId:decision.header.event_id }
+}
+
+it.each(['mixed','framed','native','stage'])('edits both %s outputs online even when the original has moved on', async mode => {
+  const { session, signal, baseline, upload, draft, resolutionId } = await editablePair(mode)
+  const a = draft('n', 'Original edit'), b = draft('copy', 'Copy edit')
+  await session.saveWebMaterial(a, signal, [], baseline)
+  const saved = await session.saveWebMaterial(b, signal, [], baseline)
+  expect(upload.mock.calls[0]![3]).toMatchObject({cursor:baseline.cursor, parentId:resolutionId})
+  expect(upload.mock.calls[0]![3]).not.toHaveProperty('retainedNoteIndices')
+  expect(upload.mock.calls[1]![3]).toMatchObject({cursor:baseline.cursor + 1, parentId:resolutionId, retainedNoteIndices:[0]})
+  expect(saved.materials?.notes).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:'n', content:a.content, revision:4}),
+    expect.objectContaining({id:'copy', stage_id:b.stageId, content:b.content, revision:4}),
+  ]))
+  expect(saved.materials?.retainedNoteParents).toBeUndefined()
+  await session.saveWebMaterial(b, signal, [], baseline)
+  expect(upload).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the plain copy editable after the selected note was deleted', async () => {
+  const { session, signal, baseline, draft, resolutionId, upload } = await editablePair('native')
+  await session.saveWebMaterial({ ...draft('n', ''), remove:true }, signal, [], baseline)
+  const updated = await session.saveWebMaterial(draft('copy', 'Still here'), signal, [], baseline)
+  expect(upload.mock.calls[1]![3]).toMatchObject({parentId:resolutionId, retainedNoteIndices:[0]})
+  expect(updated.materials?.notes).toMatchObject([{id:'copy', content:'Still here', content_format:'plain'}])
+})
+
+it('preserves a concurrent first edit of the copy while updating another field', async () => {
+  const { session, signal, baseline, upload, draft, parents } = await editablePair('mixed')
+  const remote = draft('copy', 'Remote')
+  await session.saveWebMaterial(remote, signal, [], baseline)
+  const mine = { ...draft('copy', parents[1]!), title:'Local title' }
+  const saved = await session.saveWebMaterial(mine, signal, [], baseline)
+  expect(upload.mock.calls[1]![3]).toMatchObject({parentId:remote.eventId})
+  expect(upload.mock.calls[1]![3]).not.toHaveProperty('retainedNoteIndices')
+  expect(saved.materials?.notes.find(n => n.id === 'copy')).toMatchObject({title:mine.title, content:remote.content, revision:5})
+})
+
+it('reorders the two outputs in one batch without inventing a second resolution', async () => {
+  const { session, signal, baseline, upload, draft, parents, resolutionId } = await editablePair('framed')
+  const a = { ...draft('n', parents[0]!), sortOrder:2 }, b = { ...draft('copy', parents[1]!), sortOrder:1 }
+  const saved = await session.saveWebMaterial(a, signal, [b], baseline)
+  expect(upload.mock.calls[0]![3]).toMatchObject({noteParents:[resolutionId, resolutionId], retainedNoteIndices:[1]})
+  expect(saved.materials?.notes.find(n => n.id === 'copy')?.sort_order).toBe(1)
+  expect(saved.materials?.notes.find(n => n.id === 'n')?.sort_order).toBe(2)
+})
+
+it('can delete the copy immediately without deleting the original or resurrecting a stale edit', async () => {
+  const { session, signal, baseline, upload, draft, parents } = await editablePair('framed')
+  const saved = await session.saveWebMaterial({...draft('copy',''), remove:true}, signal, [], baseline)
+  expect(saved.materials?.notes).toMatchObject([{id:'n', content:parents[0]}])
+  expect(saved.materials?.retainedNoteParents).toBeUndefined()
+  await expect(session.saveWebMaterial(draft('copy', 'Stale'), signal, [], baseline)).rejects.toThrow()
+  expect(upload).toHaveBeenCalledOnce()
 })
 
 it.each(['framed', 'mixed'])('verifies %s Desktop note edits and their resolution without choosing a branch for notifications', async mode => {

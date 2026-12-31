@@ -441,7 +441,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
                   noteHistories?.get(e.project_id))
                 if (view.notes.length > noteCount) {
                   const copy = view.notes.at(-1)!
-                  budget.keep(copy)
+                  budget.keep([copy, e])
                 }
                 const tips = noteHistories?.get(e.project_id)?.notes.get(e.entity_id)?.tips
                 const live = e.entity_type === 'document' ? view.documents.find(doc => doc.id === e.entity_id)

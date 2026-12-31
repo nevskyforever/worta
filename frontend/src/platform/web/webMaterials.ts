@@ -19,6 +19,14 @@ export interface WebMaterials {
   maps: BrowserProjectMap[]
   notes: NativeLegacyNote[]
   heads: V3Descriptor[]
+  // A keep_both decision has one real descriptor and two live note IDs.
+  // Only copies without a subsequent event need this additional parent.
+  retainedNoteParents?: Array<{ noteId: string; resolution: V3Descriptor }>
+}
+
+export function noteParent(view: WebMaterials, noteId: string): V3Descriptor | undefined {
+  return view.heads.find(row => row.entity_type === 'note' && row.entity_id === noteId)
+    ?? view.retainedNoteParents?.find(row => row.noteId === noteId)?.resolution
 }
 
 // Native map_sync::projection updates both timestamps. Use authenticated heads
@@ -72,6 +80,7 @@ export async function appendInitialDesktopNote(amk: AccountMasterKey, view: WebM
 // A replay may cross pages and contain parallel Desktop and Web edits. Keep
 // snapshots only for live tips, and revision numbers for older parents.
 interface NoteBranches {
+  retainedFrom?: V3Descriptor
   stage: string | null
   format: string
   revisions: Map<string, number>
@@ -136,7 +145,7 @@ function verifyMaterial(history: NoteHistory, event: DocumentEvent | MapEvent,
 }
 
 function verifyNote(history: NoteHistory, event: ContentNoteEvent['event'],
-  prior: V3Descriptor | undefined, view: WebMaterials) {
+  prior: V3Descriptor | undefined, view: WebMaterials, wire: V3Descriptor) {
   const note = event.version === 1 ? event.note : event.result.note
   const h = event.header
   let chain = history.notes.get(h.entity_id)
@@ -177,12 +186,11 @@ function verifyNote(history: NoteHistory, event: ContentNoteEvent['event'],
       || history.notes.has(retained.id) || view.notes.some(row => row.id === retained.id)
       || canonical({ ...source, id: retained.id, created_at: retained.created_at, updated_at: retained.updated_at })
         !== canonical(retained)) invalid()
-    // Both outputs share one causal parent. Keep the copy read-only until
-    // its first genuine descriptor arrives, never manufacture a wire head.
-    history.notes.set(retained.id, { stage: retained.stage_id, format: retained.content_format,
+    history.notes.set(retained.id, { stage: retained.stage_id, format: retained.content_format, retainedFrom: wire,
       revisions: new Map([[h.event_id, h.revision]]), deleted: new Set(), tips: new Map([[h.event_id, retained]]) })
     view.notes.push({ ...retained, revision: h.revision })
   }
+  delete chain.retainedFrom
   for (const id of parents) chain.tips.delete(id)
   if ('deleted_at' in note) chain.deleted.add(h.event_id)
   chain.tips.set(h.event_id, note)
@@ -209,6 +217,10 @@ export function projectVerifiedMaterials(history: NoteHistory, view: WebMaterial
     } else {
       view.notes[slot < 0 ? view.notes.length : slot] = { ...note, revision: head.revision }
     }
+  }
+  delete view.retainedNoteParents
+  for (const [noteId, { retainedFrom }] of history.notes) {
+    if (retainedFrom) (view.retainedNoteParents ??= []).push({ noteId, resolution: retainedFrom })
   }
 }
 
@@ -249,7 +261,7 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
   let parents: string[] | undefined
   if (legacy) {
     const event = await openLegacyNote(amk, metadata.account_id, wire, object)
-    parents = verifyNote(history, event, prior, view)
+    parents = verifyNote(history, event, prior, view, wire)
   } else if (kind === 'note') {
     const frame = await openFrame() as ContentNoteEvent
     const { event, device_id, dependencies } = frame
@@ -258,7 +270,7 @@ export async function appendWebMaterial(amk: AccountMasterKey, view: WebMaterial
     checkDependencies(contentNoteRecord(frame).stage_id, dependencies)
     const previous = view.notes.findIndex(note => note.id === wire.entity_id)
     if (history) {
-      parents = verifyNote(history, event, prior, view)
+      parents = verifyNote(history, event, prior, view, wire)
     } else {
       if (event.version !== 1 || (prior ? event.mutation === 'create' : event.mutation !== 'create')
         || event.header.parent_event_id !== (prior?.event_id ?? null)) invalid()

@@ -453,7 +453,16 @@ mod tests {
         seq: i64,
         device: &str,
     ) -> sync::ApplyVerifiedReceivedNoteIpcCommand {
-        let raw = frame(root);
+        receive_payload(db, root, seq, device, "event", frame(root))
+    }
+    fn receive_payload<T: serde::de::DeserializeOwned>(
+        db: &mut Connection,
+        root: &Value,
+        seq: i64,
+        device: &str,
+        operation: &str,
+        raw: Vec<u8>,
+    ) -> T {
         let h = &root["event"]["header"];
         let nonce = vec![0; 24];
         let cipher = vec![17; raw.len() + 16];
@@ -464,21 +473,27 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        let cmd:sync::CommitMixedSyncInboundPageCommand=serde_json::from_value(json!({"account_id":"a","canonical_user_id":USER,"device_id":DEVICE,"expected_cursor":cursor,"next_cursor":seq,"has_more":false,"items":[{"event_id":h["event_id"],"server_sequence":seq,"source_device_id":device,"project_id":h["project_id"],"entity_id":h["entity_id"],"entity_type":"note","operation":"event","revision":h["revision"],"updated_at":h["updated_at"],"deleted_at":null,"envelope":{"crypto_version":1,"aad_version":1,"nonce":sync::encode_canonical_base64url(&nonce),"ciphertext":sync::encode_canonical_base64url(&cipher)}}]})).unwrap();
+        let cmd: sync::CommitMixedSyncInboundPageCommand = serde_json::from_value(json!({
+            "account_id": "a", "canonical_user_id": USER, "device_id": DEVICE,
+            "expected_cursor": cursor, "next_cursor": seq, "has_more": false,
+            "items": [{
+                "event_id": h["event_id"], "server_sequence": seq, "source_device_id": device,
+                "project_id": h["project_id"], "entity_id": h["entity_id"], "entity_type": "note",
+                "operation": operation, "revision": h["revision"], "updated_at": h["updated_at"],
+                "deleted_at": null, "envelope": {
+                    "crypto_version": 1, "aad_version": 1, "nonce": sync::encode_canonical_base64url(&nonce),
+                    "ciphertext": sync::encode_canonical_base64url(&cipher)
+                }
+            }]
+        })).unwrap();
         sync::commit_mixed_sync_inbound_page(db, &cmd).unwrap();
-        sync::ApplyVerifiedReceivedNoteIpcCommand {
-            account_id: "a".into(),
-            canonical_user_id: USER.into(),
-            pulling_device_id: DEVICE.into(),
-            event_id: h["event_id"].as_str().unwrap().into(),
-            server_sequence: seq,
-            source_device_id: device.into(),
-            crypto_version: 1,
-            aad_version: 1,
-            nonce,
-            ciphertext: cipher,
-            plaintext: raw,
-        }
+        serde_json::from_value(json!({
+            "account_id": "a", "canonical_user_id": USER, "pulling_device_id": DEVICE,
+            "event_id": h["event_id"], "server_sequence": seq, "source_device_id": device,
+            "crypto_version": 1, "aad_version": 1, "nonce": nonce, "ciphertext": cipher,
+            "plaintext": raw,
+        }))
+        .unwrap()
     }
     fn stage(db: &mut Connection, seq: i64, branch: u32) {
         let mut root: Value = serde_json::from_str(include_str!(
@@ -1026,6 +1041,140 @@ mod tests {
         assert_eq!(payload, raw);
         drop(p);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn web_updates_both_notes_after_keep_both_and_can_conflict_on_the_copy() {
+        // The legacy resolution codec only supports project HTML notes.
+        for (index, legacy) in [(0, false), (1, false), (2, false), (3, false), (2, true)] {
+            let (mut db, path) = database();
+            let base = fixture(index);
+            let start = if base["event"]["note"]["stage_id"].is_null() {
+                9
+            } else {
+                stage(&mut db, 9, 0);
+                10
+            };
+            let mut p = PrivilegedRemoteApplyConnection::from_connection(db).unwrap();
+            let update = |note: &Value, event: u32, parent: &str, revision: i64, text: &str| {
+                let mut child = base.clone();
+                let h = &mut child["event"]["header"];
+                h["event_id"] = json!(id(event));
+                h["entity_id"] = note["id"].clone();
+                h["parent_event_id"] = json!(parent);
+                h["revision"] = json!(revision);
+                child["event"]["mutation"] = json!("update");
+                child["event"]["note"] = note.clone();
+                child["event"]["note"]["content"] = json!(text);
+                child
+            };
+            let parent = base["event"]["header"]["event_id"].as_str().unwrap();
+            let first = update(&base["event"]["note"], 820, parent, 2, "left");
+            let second = update(&base["event"]["note"], 821, parent, 2, "right");
+            for (offset, root, expected) in [
+                (0, &base, "applied"),
+                (1, &first, "applied"),
+                (2, &second, "conflict"),
+            ] {
+                let cmd = receive(p.connection_mut_for_test(), root, start + offset);
+                assert_eq!(
+                    sync::apply_verified_received_content_note_ipc(&mut p, cmd).unwrap(),
+                    expected
+                );
+            }
+            let group: String = p
+                .connection()
+                .query_row(
+                    "SELECT group_id FROM cloud_sync_note_conflict_groups WHERE lifecycle='open'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let selected = &first["event"]["note"];
+            let mut retained = second["event"]["note"].clone();
+            retained["id"] = json!("N2");
+            let mut decision = base.clone();
+            decision["event"] = json!({
+                "version": 2, "mutation": "resolution",
+                "header": {
+                    "event_id": id(822), "parent_event_id": id(820), "additional_parent_event_ids": [id(821)],
+                    "project_id": "C1", "entity_id": "N1", "entity_type": "note",
+                    "operation": "resolution", "revision": 3, "updated_at": NOW
+                },
+                "resolution": {
+                    "conflict_group_id": group, "conflict_generation": 1, "resolved_event_ids": [id(820), id(821)],
+                    "strategy": "keep_both", "selected_event_id": id(820),
+                    "retained_event_id": id(821), "retained_note": retained
+                },
+                "result": {"operation": "upsert", "note": selected}
+            });
+            if legacy {
+                let cmd = receive_payload(
+                    p.connection_mut_for_test(),
+                    &decision,
+                    start + 3,
+                    SOURCE,
+                    "resolution",
+                    serde_json::to_vec(&decision["event"]).unwrap(),
+                );
+                assert_eq!(
+                    sync::apply_verified_received_resolution_v2_ipc(&mut p, cmd).unwrap(),
+                    sync::ApplyVerifiedReceivedResolutionV2Result::Applied
+                );
+            } else {
+                let cmd = receive(p.connection_mut_for_test(), &decision, start + 3);
+                assert_eq!(
+                    sync::apply_verified_received_content_note_ipc(&mut p, cmd).unwrap(),
+                    "applied"
+                );
+            }
+
+            // Both Web updates refer directly to the same decision. Neither note
+            // has had a local write on Desktop since the conflict was resolved.
+            let web = id(840);
+            for (offset, event, note, text) in [
+                (4, 823, selected, "original online"),
+                (5, 824, &retained, "copy online"),
+            ] {
+                let mut child = update(note, event, &id(822), 4, text);
+                child["device_id"] = json!(web);
+                let cmd = receive_from(p.connection_mut_for_test(), &child, start + offset, &web);
+                assert_eq!(
+                    sync::apply_verified_received_content_note_ipc(&mut p, cmd.clone()).unwrap(),
+                    "applied"
+                );
+                assert_eq!(
+                    sync::apply_verified_received_content_note_ipc(&mut p, cmd).unwrap(),
+                    "already_applied"
+                );
+            }
+            let sibling = update(&retained, 825, &id(822), 4, "concurrent copy");
+            let cmd = receive(p.connection_mut_for_test(), &sibling, start + 6);
+            assert_eq!(
+                sync::apply_verified_received_content_note_ipc(&mut p, cmd).unwrap(),
+                "conflict"
+            );
+            drop(p);
+            let mut reopened = crate::sqlite::open_database(&path).unwrap();
+            assert_eq!(ack(&mut reopened), start + 6);
+            let conflict: (String, String) = reopened.query_row(
+                "SELECT entity_id,common_parent_event_id FROM cloud_sync_note_conflict_groups WHERE lifecycle='open'",
+                [], |r| Ok((r.get(0)?, r.get(1)?)),
+            ).unwrap();
+            assert_eq!(conflict, ("N2".into(), id(822)));
+            for (entity, text, head) in [("N1", "original online", 823), ("N2", "copy online", 824)]
+            {
+                let stored: (String, String, i64) = reopened.query_row(
+                    "SELECT json_extract(n.payload_json,'$.content'),e.head_event_id,e.head_sync_revision
+                     FROM notes n JOIN cloud_sync_entities e ON n.id=e.entity_id
+                     WHERE n.id=?1 AND e.entity_type='note'",
+                    [entity], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                ).unwrap();
+                assert_eq!(stored, (text.into(), id(head), 4));
+            }
+            drop(reopened);
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

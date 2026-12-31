@@ -9,7 +9,7 @@ import type { MaterialEdit } from './materialAuthor'
 import { replaySame } from './replayRecords'
 import type { StageEdit } from './stageAuthor'
 import type { WebCatalog } from './webCatalog'
-import type { WebMaterials } from './webMaterials'
+import { noteParent, type WebMaterials } from './webMaterials'
 
 // Called only with verified, decrypted snapshots before sealing. A draft can
 // replace an older value only in the same live entity. If the cloud already
@@ -113,11 +113,18 @@ export function rebaseMaterial(before: WebMaterials, current: WebMaterials, edit
       const map = view.maps.find(row => row.stage_id === edit.stageId)
       return map && view.heads.find(row => match(row) && row.event_id === map.event_id)
     }
-    const id = edit.kind === 'note' ? edit.noteId : view.documents.find(row => row.stage_id === edit.stageId)?.id
+    if (edit.kind === 'note') {
+      const parent = noteParent(view, edit.noteId)
+      return parent && match(parent) ? parent : undefined
+    }
+    const id = view.documents.find(row => row.stage_id === edit.stageId)?.id
     return view.heads.find(row => match(row) && row.entity_id === id)
   }
   const old = head(before), fresh = head(current)
-  if (!old || !fresh || !edit.editedAt || old.entity_id !== fresh.entity_id || old.deleted_at || fresh.deleted_at
+  // The first update of a retained copy moves from its shared resolution
+  // descriptor to its own ID. Both note lookups above use the draft's ID.
+  if (!old || !fresh || !edit.editedAt || old.deleted_at || fresh.deleted_at
+    || (old.entity_id !== fresh.entity_id && (edit.kind !== 'note' || fresh.entity_id !== edit.noteId))
     || old.revision >= fresh.revision || old.server_sequence >= fresh.server_sequence || edit.eventId === fresh.event_id) stale()
   if (edit.kind === 'note') {
     const a = before.notes.find(row => row.id === edit.noteId), b = current.notes.find(row => row.id === edit.noteId)

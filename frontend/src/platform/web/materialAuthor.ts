@@ -2,6 +2,7 @@ import { mapAnnotationsForSave } from './mapNotes'
 import type { BrowserCloudProjectRead } from './cloudRead'
 import type { BrowserProjectMap } from './mapApply'
 import { openNoteTransport } from './noteTransport'
+import { noteParent } from './webMaterials'
 import { frameContentNote } from '@/cloud/contentNoteCodec'
 import type { NoteSyncRecord } from '@/cloud/noteSyncCodec'
 import { encodeV3NotePush, encodeV3DocumentPush, encodeV3MapPush, type V3MetadataPushItem } from '@/api/encryptedSyncV3'
@@ -109,20 +110,25 @@ export async function sealWebMaterial(scope: BrowserSyncScope, read: BrowserClou
     edit = { ...edit, annotations }
   }
   const entityId = edit.kind === 'note' ? edit.noteId : edit.kind === 'map' ? await mapEntityId(edit.stageId) : doc?.id ?? crypto.randomUUID()
-  const prior = materials.heads.find(value => value.entity_type === edit.kind && value.entity_id === entityId)
+  const prior = edit.kind === 'note' ? noteParent(materials, entityId)
+    : materials.heads.find(value => value.entity_type === edit.kind && value.entity_id === entityId)
+  const retainedNote = edit.kind === 'note' && !!prior && prior.entity_id !== entityId
   let note: NoteSyncRecord | undefined
   if (edit.kind === 'note') {
     const existing = materials.notes.find(value => value.id === edit.noteId)
     if (edit.create === !!prior || !!prior !== !!existing) stale()
     if (existing) {
       if (existing.stage_id !== edit.stageId || existing.source_type !== 'project') stale()
+      if (retainedNote && (!prior || prior.project_id !== edit.projectId || prior.entity_type !== 'note'
+        || !['event', 'resolution'].includes(prior.operation) || prior.deleted_at !== null
+        || prior.revision !== existing.revision || prior.revision < 2 || prior.server_sequence > read.cursor)) stale()
       const { revision: _, ...record } = existing
       note = record
     }
   }
   const raw = await encodeMaterial(scope, edit, amk, planHead.header.bootstrap_id, planHead.header.event_id,
     stage?.header.event_id, entityId, (prior?.revision ?? 0) + 1, prior, doc, map, note, admit)
-  return { item: decodeMaterial(raw, scope), parentId: prior?.event_id ?? null }
+  return { item: decodeMaterial(raw, scope), parentId: prior?.event_id ?? null, ...(retainedNote && { retainedNote }) }
 }
 
 async function encodeMaterial(scope: BrowserSyncScope, edit: MaterialEdit, amk: AccountMasterKey,

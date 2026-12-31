@@ -379,6 +379,7 @@ async def workspace_push(http_request: Request,
                          structure_version: int | None = Query(default=None),
                          material_version: int | None = Query(default=None),
                          note_parent: list[UUID] | None = Query(default=None),
+                         retained_note: list[str] | None = Query(default=None, max_length=100),
                          map_parent: list[UUID | Literal['new']] | None = Query(default=None),
                          workspace_bootstrap: UUID | None = Query(default=None),
                          workspace_parent: UUID | None = Query(default=None),
@@ -393,9 +394,13 @@ async def workspace_push(http_request: Request,
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Invalid workspace cover version.', 422))
     if material_version not in (None, 1) or structure_version not in (None, 1):
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Unsupported material version.', 422))
+    if retained_note is not None and (len(http_request.query_params.getlist('workspace_parent')) > 1
+                                      or any(not re.fullmatch('0|[1-9][0-9]?', i) for i in retained_note)):
+        raise _error(SyncProtocolError('workspace_parameters_invalid', 'Invalid retained note parameters.', 422))
     return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent), order_parent=order_parent,
                        reward_parent=reward_parent, workspace_progress=progress_version == 1, progress_parent=progress_parent,
                        streak_reward_event=web_game_version == 23, note_parents=note_parent,
+                       retained_notes=None if retained_note is None else [int(i) for i in retained_note],
                        map_parents=None if map_parent is None else [None if v == 'new' else v for v in map_parent],
                        material=material_version == 1, structure=structure_version == 1,
                        workspace_cover=cover_version == 2, workspace_bootstrap=workspace_bootstrap)
@@ -411,6 +416,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
                 streak_reward_event: bool = False,
                 order_parent: UUID | None = None,
                 note_parents: list[UUID] | None = None,
+                retained_notes: list[int] | None = None,
                 map_parents: list[UUID | None] | None = None,
                 workspace: tuple[int, int, UUID | None] | None = None) -> V3EncryptedSyncPushResponse:
     body = await _read_encrypted_push_body(http_request)
@@ -426,7 +432,9 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
             accepts_delta=_accepts_document_delta(http_request), web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
             web_stage=web_stage, reward_parent=reward_parent, workspace_progress=workspace_progress, progress_parent=progress_parent,
             streak_reward_event=streak_reward_event,
-            workspace_cover=workspace_cover, workspace_bootstrap=workspace_bootstrap, order_parent=order_parent, map_parents=map_parents, note_parents=note_parents, workspace=workspace, material=material, structure=structure,
+            workspace_cover=workspace_cover, workspace_bootstrap=workspace_bootstrap, order_parent=order_parent,
+            map_parents=map_parents, note_parents=note_parents, retained_notes=retained_notes,
+            workspace=workspace, material=material, structure=structure,
         )
     except SyncProtocolError as error:
         raise _error(error) from None

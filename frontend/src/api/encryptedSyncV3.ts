@@ -352,7 +352,7 @@ export const encryptedSyncV3Api = {
       || row.duplicate !== result.results[0]!.duplicate)) fail()
   },
   async pushWorkspace(token: string, deviceId: string, items: readonly V3MetadataPushItem[],
-    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; cover?: boolean; orderParent?: string; progressParent?: string | null; mapParents?: (string | null)[]; noteParents?: (string | null)[]; unknownProducer?: true }, signal: AbortSignal): Promise<V3PushResponse> {
+    snapshot: { cursor: number; epoch: number; parentId: string | null; bootstrapId?: string; cover?: boolean; orderParent?: string; progressParent?: string | null; mapParents?: (string | null)[]; noteParents?: (string | null)[]; retainedNoteIndices?: number[]; unknownProducer?: true }, signal: AbortSignal): Promise<V3PushResponse> {
     const { cursor, epoch, parentId } = snapshot
     const first = items[0]?.event ?? fail()
     if (!safe(cursor, 0) || !safe(epoch, 0) || (parentId !== null && !UUID.test(parentId))) fail()
@@ -403,6 +403,19 @@ export const encryptedSyncV3Api = {
     }
     if (framed) query.set('material_version', '1')
     for (const parent of parents ?? []) query.append(reorder ? 'note_parent' : 'map_parent', parent ?? 'new')
+    if (snapshot.retainedNoteIndices !== undefined) {
+      const indices = snapshot.retainedNoteIndices
+      if (!Array.isArray(indices) || !indices.length || indices.length > items.length || progress) fail()
+      const resolutions = new Set<string>()
+      for (const [offset, index] of indices.entries()) {
+        const event = items[index]?.event
+        const parent = (parents ? parents[index] : parentId) ?? fail()
+        if (!safe(index, 0) || (offset > 0 && index <= indices[offset - 1]!) || resolutions.has(parent)
+          || event?.entity_type !== 'note' || event.operation !== 'event' || event.revision < 3) fail()
+        resolutions.add(parent)
+        query.append('retained_note', String(index))
+      }
+    }
     const ids = items.map(item => item.event.event_id)
     const result = parsePush(await postEncryptedBatch<unknown>('/api/v3/sync/encrypted/workspace/push?' + query,
       { method: 'POST', headers: headers(token), rawBody, signal, unknownProducer: snapshot.unknownProducer }), ids)

@@ -854,16 +854,23 @@ async function publish(edit: MaterialEdit, extra: CardEdit[] = [], fromMap = fal
 const completed = computed(() => snapshotDetail.value?.project.status === 'завершен'
   || snapshotDetail.value?.project.stages.some(stage => stage.id === selectedStage.value && stage.status === 'завершен') === true)
 const notesReadOnly = computed(() => completed.value || !writable.value.note || !!pendingNote.value)
-const noteHeads = computed(() => result.value?.materials && new Set(result.value.materials.heads
-  .filter(head => head.entity_type === 'note').map(head => head.entity_id)))
+const notesWithParent = computed(() => {
+  const materials = result.value?.materials
+  if (!materials) return
+  const ids = new Set(materials.heads.filter(head => head.entity_type === 'note').map(head => head.entity_id))
+  // The reader verifies both outputs of keep_both. The copy shares the
+  // resolution as its parent until its first separate edit.
+  for (const { noteId } of materials.retainedNoteParents ?? []) ids.add(noteId)
+  return ids
+})
 const cards = computed(() => [
   ...stageNotes.value.map(cloudNoteCard),
   ...(blocked.value.includes('map') ? [] : recovery.value?.maps ?? []).filter(map => !selectedStage.value || map.stage_id === selectedStage.value).flatMap(mapCards),
 ].map(note => {
   const stage = snapshotDetail.value?.project.stages.find(item => item.id === note.stage_id)
-  const retained = noteHeads.value && !noteHeads.value.has(note.id)
+  const missingParent = notesWithParent.value && !notesWithParent.value.has(note.id)
   return { ...note, color: note.color || 'default', stage_name: stage?.name ?? null,
-    read_only: stage?.status === 'завершен' || (note.source_type === 'mindmap' ? completed.value || !writable.value.map : notesReadOnly.value || !!retained) }
+    read_only: stage?.status === 'завершен' || (note.source_type === 'mindmap' ? completed.value || !writable.value.map : notesReadOnly.value || !!missingParent) }
 }).sort((a, b) => Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned) || a.sort_order - b.sort_order
   || (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0)))
 

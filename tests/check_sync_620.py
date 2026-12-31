@@ -95,6 +95,32 @@ def test_mixed_game_actions(cloud_client, tmp_path, monkeypatch, releases, simul
     game.test_both_game_actions_survive_late_upload_and_lost_merge_receipt(cloud_client, tmp_path, simultaneous)
 
 
+def test_retained_note_edits_from_web(cloud_client, tmp_path, monkeypatch, releases):
+    root, old, new = releases
+    monkeypatch.setattr(c15, '_native_binary', lambda db: old if db.parent.name == 'device-B' else new)
+    h = MixedProject(*cloud_client, tmp_path, 'B')
+    before = h.high()
+    h.client.event_hooks['request'].remove(h.negotiate)
+    try:
+        verify_snapshots(h, root, h.c, write=True, retained=True)
+    finally:
+        h.client.event_hooks['request'].append(h.negotiate)
+    # Both Web edits and the subsequent ordinary copy edit reach both native
+    # readers without a Desktop write to materialize either version.
+    assert h.high() == before + 7
+    for device in (h.a, h.b):
+        h.pull(device)
+        outcomes = h.apply(device)
+        assert h.ack(device) == h.high(), outcomes
+        path, identity = device
+        assert full.notes(tmp_path, path, identity, h.user, 'conflicts') == []
+        with sqlite3.connect(path) as db:
+            rows = db.execute("SELECT id, payload_json FROM notes WHERE id IN ('original', 'copy')")
+            assert {key: json.loads(value)['content'] for key, value in rows} == {
+                'original': 'Web original', 'copy': 'Web copy again',
+            }
+
+
 @pytest.mark.parametrize('legacy', ['A', 'B'])
 def test_release_and_current(cloud_client, tmp_path, monkeypatch, legacy, releases):
     root, old, new = releases
@@ -274,7 +300,7 @@ def receive_partial(h, query, groups, offsets, new_events):
     assert h.native(h.c, 'compatibility', step='resume', blocked=groups) == h.high()
 
 
-def verify_snapshots(h, root, device, write):
+def verify_snapshots(h, root, device, write, *, retained=False):
     path, identity = device
     current = path.parent.name != h.legacy
     code = Path(__file__).with_suffix('.mjs').read_text()
@@ -282,17 +308,29 @@ def verify_snapshots(h, root, device, write):
                           cwd=c15.FRONTEND if current else root / 'frontend',
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as node:
         try:
-            print(json.dumps(dict(user=h.user, device=identity['device_id'], high=h.high(), write=write, current=current)),
+            print(json.dumps(dict(user=h.user, device=identity['device_id'], high=h.high(), write=write,
+                                  current=current, retained=retained)),
                   file=node.stdin, flush=True)
             for message in node.stdout:
                 request = json.loads(message)
-                assert request['path'].startswith('/api/v3/sync/encrypted/')
-                if request['method'] == 'PUT':
+                assert request['path'].startswith('/api/v3/sync/encrypted/') or (
+                    retained and request['method'] == 'GET' and request['path'].partition('?')[0] in (
+                        '/api/v2/sync/encrypted/capabilities', '/api/v1/cloud/projects/bootstrap',
+                        '/api/v3/recovery/encrypted/history',
+                    )
+                )
+                declaration = request['path'] in (
+                    '/api/v3/sync/encrypted/compression-reader-capabilities',
+                    '/api/v3/sync/encrypted/document-delta-reader-capabilities',
+                )
+                if request['method'] == 'PUT' and not declaration:
                     assert request['metadata'].get('x-worta-producers') == ('6.2.0' if current else None)
                 response = h.client.request(request['method'], request['path'], content=request.get('body'),
                                             headers={**h.headers, **request['metadata'], 'Content-Type': 'application/json'})
-                assert response.status_code == 200
-                print(json.dumps(response.json()), file=node.stdin, flush=True)
+                assert response.status_code == (204 if declaration else 200), (
+                    request['path'].partition('?')[0], response.text[:160],
+                )
+                print(json.dumps(None if declaration else response.json()), file=node.stdin, flush=True)
             assert node.wait(timeout=30) == 0
         finally:
             if node.poll() is None:

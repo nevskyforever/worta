@@ -238,6 +238,42 @@ it('pins a stage creation to the order snapshot and checks both receipt sequence
   } finally { fetch.mockRestore() }
 })
 
+it('pins only the first retained note write to its shared decision, including inside a reorder', async () => {
+  const rows = ['original', 'copy'].map(entity_id => ({
+    event: { event_id: crypto.randomUUID(), entity_id, entity_type: 'note' as const, project_id: 'project',
+      operation: 'event' as const, revision: 4, updated_at: NOW, deleted_at: null }, object,
+  }))
+  const receipt = (items: typeof rows) => Response.json({
+    protocol_version: 3, encrypted_sync_version: 3, current_cursor: 5 + items.length,
+    results: items.map(({event}, i) => ({event_id: event.event_id, server_sequence: 6 + i, duplicate: false})),
+  })
+  const fetch = vi.spyOn(globalThis, 'fetch')
+  const signal = new AbortController().signal
+  const send = (retainedNoteIndices?: number[], noteParents = [EVENT, EVENT]) =>
+    encryptedSyncV3Api.pushWorkspace('token', DEVICE, rows, {cursor: 5, epoch: 2, parentId: null,
+      noteParents, retainedNoteIndices}, signal)
+  const copy = [rows[1]!]
+  const single = (parentId: string | null, revision = 4) => encryptedSyncV3Api.pushWorkspace('token', DEVICE,
+    [{ object, event: { ...copy[0]!.event, revision } }],
+    { cursor: 5, epoch: 2, parentId, retainedNoteIndices: [0] }, signal)
+  try {
+    for (const indices of [[], [-1], [2], [1, 1], [1, 0], [0, 1]]) await expect(send(indices)).rejects.toThrow()
+    await expect(single(null)).rejects.toThrow()
+    await expect(single(EVENT, 1)).rejects.toThrow()
+    expect(fetch).not.toHaveBeenCalled()
+    fetch.mockResolvedValueOnce(receipt(rows)).mockResolvedValueOnce(receipt(copy)).mockResolvedValueOnce(receipt(rows))
+    await send([1])
+    await single(EVENT)
+    await send(undefined, [EVENT, crypto.randomUUID()])
+    const params = fetch.mock.calls.map(([url]) => new URL(String(url), 'http://testserver').searchParams)
+    expect(params[0]!.getAll('retained_note')).toEqual(['1'])
+    expect(params[0]!.getAll('note_parent')).toEqual([EVENT, EVENT])
+    expect(params[1]!.getAll('retained_note')).toEqual(['0'])
+    expect(params[1]!.get('workspace_parent')).toBe(EVENT)
+    expect(params[2]!.has('retained_note')).toBe(false)
+  } finally { fetch.mockRestore() }
+})
+
 it('binds combined map owners to ordered parents and verifies every receipt', async () => {
   const { device_id, server_sequence, ...base } = descriptor
   const rows = ['project-map', 'stage-map-' + 'a'.repeat(64)].map((entity_id, index) => ({
