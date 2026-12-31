@@ -37,6 +37,8 @@ mod game_projection;
 mod game_sync;
 mod game_transport;
 mod game_writer;
+#[cfg(target_os = "macos")]
+mod macos_profile;
 mod map_codec;
 mod map_sync;
 mod mindmap;
@@ -6502,12 +6504,46 @@ fn with_test_sqlite_root<T>(root: &Path, run: impl FnOnce() -> T) -> T {
 }
 
 fn sqlite_data_root() -> Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(path) = profile_override() {
+            return Ok(path);
+        }
+        // Cache failures too: no command may fall back to an empty database
+        // or retry a denied Documents request during this launch.
+        static ROOT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+        ROOT.get_or_init(|| {
+            let home = dirs_fallback_home()?;
+            let legacy = home.join("Documents").join("nfprogress");
+            let support = home.join("Library/Application Support/nfprogress");
+            let beta = option_env!("NFPROGRESS_BUILD_PROFILE") == Some("beta");
+            let root = macos_profile::prepare(&legacy, &support, beta)
+                .map_err(|error| error.to_string())?;
+            if build_profile() == "test" {
+                Ok(root.join("test_data"))
+            } else {
+                Ok(root)
+            }
+        })
+        .clone()
+    }
+    #[cfg(not(target_os = "macos"))]
+    original_profile_path()
+}
+
+fn profile_override() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(path) = TEST_SQLITE_ROOT.with_borrow(Clone::clone) {
-        return Ok(path);
+        return Some(path);
     }
-    if let Ok(path) = std::env::var("NFPROGRESS_DATA_DIR") {
-        return Ok(PathBuf::from(path));
+    std::env::var_os("NFPROGRESS_DATA_DIR").map(PathBuf::from)
+}
+
+// The vault hashes the original path as authenticated context. Constructing
+// this identifier on macOS performs no filesystem access in Documents.
+fn original_profile_path() -> Result<PathBuf, String> {
+    if let Some(path) = profile_override() {
+        return Ok(path);
     }
     let home = dirs_fallback_home()?;
     let root = if cfg!(target_os = "windows") {
