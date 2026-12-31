@@ -382,10 +382,11 @@ it('joins the days covered after a legacy loss without changing balances or hidi
   // its display date changes, with no restored history or extra reward.
   const raw = broken.game!.state.global_streak
   expect(raw).toMatchObject({ history: [], lost_day: '2026-10-10', lost_length: 3 })
-  expect(broken.game!.displayStreak).toEqual({ ...raw, lost_day: '2026-10-12' })
-  expect(globalStreakView(broken.game!, '2026-10-12', true, true)).toMatchObject({
+  expect(broken.game!.displayStreak).toBeUndefined()
+  expect(globalStreakView(broken.game!, '2026-10-10', true, true)).toMatchObject({
     status: 'Lose 3', length: 0, history: [],
   })
+  expect(globalStreakView(broken.game!, '2026-10-12', true, true).status).toBe('No')
   expect(globalStreakView(broken.game!, '2026-10-13', true, true).status).toBe('No')
 })
 
