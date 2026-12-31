@@ -358,6 +358,9 @@ pub fn ordinary(
         }
         Request::Reconcile { now } => {
             let decision = game_sync::reconcile_latest(db, scope, &now)?;
+            if crate::game::has_resumable_rewards(db, &scope.account_id).map_err(sql)? {
+                crate::game::process_pending_events(db, 100)?;
+            }
             let pending = crate::sync_work::game_conflicts(db, &scope.account_id).map_err(sql)?;
             let mut result = json!({"queued":decision.queued,"pending":pending});
             if decision.archived != 0 {

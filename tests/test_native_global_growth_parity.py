@@ -30,6 +30,9 @@ def test_native_daily_goal_and_python_global_start_match(monkeypatch):
     status = engine.global_streak_status(data, today=today)
     assert status == 'Start'
     gamer = game.Gamer(coins=10, exp=500)
+    local_status = project.get_streak_status()
+    assert local_status == 'Start'
+    gamer.give_streak_bonus(local_status, 'Local', engine.streak_length(project.streaks))
     gamer.give_streak_bonus(status, 'Global', engine.streak_length(data['global_streaks']))
     result = subprocess.run([str(binary), 'production_daily_goal_grows', '--test-threads=1', '--nocapture'],
                             text=True, capture_output=True, timeout=120, check=True)

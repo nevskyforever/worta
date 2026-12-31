@@ -26,8 +26,8 @@ import { generateAccountMasterKey, type AccountMasterKey } from '@/crypto'
 import { sealProjectMetadataEvent, type ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import vectors from '@/cloud/__fixtures__/projectMetadataV2.json'
 import games from '@/cloud/__fixtures__/gameCodecV1.json'
-import type { AccountGameEvent } from '@/cloud/gameCodec'
-import { planWriting, sealAction, sealCredit } from './writingReward'
+import type { AccountGameBase, AccountGameEvent } from '@/cloud/gameCodec'
+import { planCompletion, planWriting, sealAction, sealCredit } from './writingReward'
 import { sealWorkspaceProgress, workspaceProgress } from './workspaceProgress'
 import { createGameProfile, inventoryTrade, missedWritingDay } from './onlineGame'
 import { nextAutoFreeze } from './autoFreezeWriter'
@@ -73,12 +73,13 @@ function webHistory() {
   }))
 }
 
-async function calendarHistory(total = 200) {
+async function calendarHistory(total = 200, setup?: (genesis: AccountGameEvent, account: AccountGameBase) => void) {
   webHistory()
   const {account_id, device_id} = base.header
   const genesis = createGameProfile(account_id, device_id)
   if (genesis.action.kind !== 'genesis') throw Error('fixture')
   genesis.action.base.inventory = [{category: 'Предметы', item_id: 'Заморозка', count: 2}]
+  setup?.(genesis, genesis.action.base)
   async function push(value: AccountGameEvent) {
     const {event, object} = await sealCredit(amk, value)
     rows.push({event: {...event, device_id, server_sequence: ++high}, object})
@@ -88,6 +89,8 @@ async function calendarHistory(total = 200) {
   async function write(current: typeof initial, total: number, day: string) {
     const progress = workspaceProgress(current, device_id, null, {total}, crypto.randomUUID())
     progress.entries[0]!.writing_day = day
+    progress.header.updated_at = day + 'T12:30:00.000000Z'
+    progress.entries[0]!.occurred_at = progress.header.updated_at
     const batch = (await planWriting(current, progress))!
     for (const value of [...batch.facts, ...batch.actions]) {
       const {event, object} = await ('action' in value ? sealAction(amk, value) : sealWorkspaceProgress(amk, value))
@@ -99,6 +102,94 @@ async function calendarHistory(total = 200) {
   const writing = await write(initial, total, '2026-10-05')
   return { writing, push, write, account_id, device_id }
 }
+
+it('authenticates v23 local and global rewards at the quoted pre-writing level and blocks repricing', async () => {
+  const { writing, push, device_id } = await calendarHistory(100, (genesis, account) => {
+    genesis.version = 16
+    account.experience = '7000.000000'
+    account.item_effects = { draws: [], potions: [
+      ['Часовое зелье доходности', '2026-10-06T12:00:00Z'],
+      ['Часовое зелье познания', '2026-10-06T12:00:00Z'],
+    ] }
+  })
+  const at = '2026-10-06T12:30:00.000000Z'
+  const progress = workspaceProgress(writing, device_id, null, {total: 200}, crypto.randomUUID())
+  progress.entries[0]!.writing_day = at.slice(0, 10)
+  progress.header.updated_at = at
+  progress.entries[0]!.occurred_at = at
+  const forecast = globalStreakView(writing.game!, at.slice(0, 10), true, true, new Date(at)).forecast
+  expect(forecast).toMatchObject({ length: 2, coins: 30, experience: 4000 })
+  const off = (await planWriting(writing, progress, false))!
+  expect(off.credits.map(row => row.version)).toEqual([1])
+  const batch = (await planWriting(writing, progress))!
+  const credit = batch.credits[0]!, growth = batch.credits[1]!
+  if (credit.action.kind !== 'reward' || growth.action.kind !== 'global_streak') throw Error('fixture')
+  expect(credit).toMatchObject({ version: 23, action: { streak_days: 2,
+    reward: { coins: '40.000000', experience: '900.000000' } } })
+  expect(growth).toMatchObject({ version: 23, action: {
+    reward: { coins: '30.000000', experience: '4000.000000' } } })
+  for (const value of [...batch.facts, ...batch.actions]) {
+    const {event, object} = await ('action' in value ? sealAction(amk, value) : sealWorkspaceProgress(amk, value))
+    rows.push({event: {...event, device_id, server_sequence: ++high}, object})
+  }
+  async function reject(value: AccountGameEvent) {
+    await push(value)
+    await expect(read('recovery')).rejects.toThrow()
+    rows.pop()
+    high--
+  }
+  await reject({ ...credit, header: { ...credit.header, updated_at: '2026-10-06T12:31:00.000000Z' } })
+  // A correct price for three days cannot prove that the third day was earned.
+  await reject({ ...credit, action: { ...credit.action, streak_days: 3,
+    reward: { coins: '55.000000', experience: '1100.000000' } } })
+  await reject({ ...credit, action: { ...credit.action, reward: { ...credit.action.reward, experience: '901.000000' } } })
+  await push(credit)
+  await reject({ ...growth, header: { ...growth.header, updated_at: '2026-10-06T12:31:00.000000Z' } })
+  await reject({ ...growth, action: { ...growth.action, reward: { ...growth.action.reward, coins: '34.500000' } } })
+  await reject({ ...growth, version: 1, action: { ...growth.action, reward: { coins: '23.000000', experience: '2000.000000' } } })
+  await push(growth)
+  const result = await read('recovery')
+  expect(result.game!.state).toEqual(batch.state)
+  expect(result.game!.state).toMatchObject({ level: 2, experience: '4400.000000' })
+  expect(result.notifications?.map(row => row.reward)).toEqual(expect.arrayContaining([
+    { kind: 'writing', coins: 10, experience: 500 },
+    { kind: 'local_streak_continued', coins: 30, experience: 400 },
+    { kind: 'global_streak_continued', coins: forecast!.coins, experience: forecast!.experience },
+  ]))
+})
+
+it('applies v23 completion and the deadline streak together and advances finisher mastery just once', async () => {
+  const metadata = structuredClone(base)
+  metadata.metadata!.deadline = '2026-10-20'
+  rows = [await item(metadata, 1)]
+  const { writing, push, device_id } = await calendarHistory(100, (genesis, account) => {
+    genesis.version = 12
+    account.specialty = { selected: 'finisher', changed: null, mastery: { finisher: 3 }, activated: {}, effects: {} }
+    account.inventory = [{ category: 'Предметы', item_id: 'Литературный раб', count: 2 }]
+  })
+  metadata.metadata!.status = 'завершен'
+  metadata.header = { ...metadata.header, event_id: crypto.randomUUID(), operation: 'update',
+    parent_event_ids: [base.header.event_id], revision: 2, generation: 2 }
+  const update = await item(metadata, ++high)
+  rows.push(update)
+  if (!('project_id' in update.event)) throw Error('fixture')
+  const plan = (await planCompletion(writing, device_id, update.event))!
+  expect(plan.credit).toMatchObject({ version: 23, action: { streak_days: 1,
+    reward: { coins: '221.300000', experience: '25875.000000' } } })
+  for (const action of plan.actions) {
+    const {event, object} = await sealAction(amk, action)
+    rows.push({event: {...event, device_id, server_sequence: ++high}, object})
+  }
+  await push(plan.credit)
+  const after = await read('recovery')
+  expect(after.game!.state).toEqual(plan.state)
+  expect(after.game!.state.specialty?.mastery.finisher).toBe(6)
+  expect(after.notifications?.map(row => row.reward)).toEqual(expect.arrayContaining([
+    { kind: 'completion', coins: 183.8, experience: 18375 },
+    { kind: 'local_streak_completed', coins: 37.5, experience: 7500 },
+  ]))
+  expect(await planCompletion(after, device_id, update.event)).toBeUndefined()
+})
 
 it('joins the days covered after a legacy loss without changing balances or hiding a later real gap', async () => {
   const { writing, push, device_id } = await calendarHistory(300)

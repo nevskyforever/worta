@@ -96,7 +96,9 @@ pub(crate) fn families(
     let mut statement = work_query(db, incoming)?;
     let rows = statement.query_map([account], |row| row.get(0))?;
     let mut types = rows.collect::<rusqlite::Result<Vec<String>>>()?;
-    if incoming && game_conflicts(db, account)? {
+    if incoming
+        && (game_conflicts(db, account)? || crate::game::has_resumable_rewards(db, account)?)
+    {
         types.push("game_conflict".into());
     }
     if incoming && crate::stage_sync::has_conflicts(db, account)? {

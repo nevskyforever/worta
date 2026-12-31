@@ -476,7 +476,7 @@ export class BrowserCloudAccountSession {
     return this.commitAccountGame(current, event, active)
   }
 
-  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 19 | 22 = 3) {
+  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 19 | 22 | 23 = 3) {
     const { request, scope } = this.unlockedSync(signal)
     // A browser joining an existing Desktop workspace can be an unregistered writer.
     const check = () => request(token => encryptedSyncV3Api.gameReaderGate(token, version))
@@ -747,12 +747,16 @@ export class BrowserCloudAccountSession {
 
   private async completeWithReward(current: BrowserCloudProjectRead, item: V3MetadataPushItem, epoch: number,
     parentId: string | null, signal: AbortSignal, cover = false) {
-    if (!current.game || !parentId || (await this.preferences(signal)).values.game_mode === false) return
+    if (!current.game || !parentId) return
+    const settings = (await this.preferences(signal)).values
+    if (settings.game_mode === false) return
     const operation = this.unlockedSync(signal)
-    const plan = await planCompletion(current, operation.scope.deviceId, item.event)
+    const plan = await planCompletion(current, operation.scope.deviceId, item.event, settings.global_streak !== false)
     if (!plan) return
     const cursor = current.cursor + plan.actions.length + 2
-    if (cursor > ONLINE_EVENT_LIMIT || !await this.gameWriteReady(operation.signal))
+    const version = plan.credit.version === 23 ? 23 : undefined
+    if (cursor > ONLINE_EVENT_LIMIT || !await this.gameWriteReady(operation.signal)
+      || (version && !await this.gameActionWriteReady(operation.signal, version)))
       throw new BrowserCloudReadError('unsupported_history')
     const actions: V3MetadataPushItem[] = []
     let credit: Awaited<ReturnType<typeof sealCredit>> | undefined
@@ -761,7 +765,7 @@ export class BrowserCloudAccountSession {
       credit = await operation.lease.use(amk => sealCredit(amk, plan.credit))
       const credits = [credit]
       await operation.request(token => encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, [item],
-        actions, credits, current.cursor, epoch, plan.progressParent, plan.parent, operation.signal, { parentId, cover }))
+        actions, credits, current.cursor, epoch, plan.progressParent, plan.parent, operation.signal, { parentId, cover }, version))
     } finally {
       for (const row of [...actions, credit]) {
         row?.object.nonce.fill(0)
@@ -1236,7 +1240,9 @@ export class BrowserCloudAccountSession {
       : await planWriting(current, event, settings?.global_streak !== false)
     const count = plan ? plan.facts.length + plan.actions.length + plan.credits.length : 1
     if (cursor + count > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
-    if (plan && !await this.gameWriteReady(operation.signal)) throw new BrowserCloudReadError('unsupported_history')
+    const version = plan?.credits.some(credit => credit.version === 23) ? 23 : undefined
+    if (plan && (!await this.gameWriteReady(operation.signal) || (version && !await this.gameActionWriteReady(operation.signal, version))))
+      throw new BrowserCloudReadError('unsupported_history')
     const sealed = await operation.lease.use(async amk => ({
       facts: await Promise.all((plan?.facts ?? [event]).map(item => sealWorkspaceProgress(amk, item))),
       actions: await Promise.all((plan?.actions ?? []).map(item => sealAction(amk, item))),
@@ -1245,7 +1251,7 @@ export class BrowserCloudAccountSession {
     try {
       await operation.request(token => plan
         ? encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, sealed.facts, sealed.actions, sealed.credits,
-          cursor, head.epoch, parentId, plan.parent, operation.signal)
+          cursor, head.epoch, parentId, plan.parent, operation.signal, undefined, version)
         : encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, sealed.facts,
           { cursor, epoch: head.epoch, parentId: null, progressParent: parentId }, operation.signal).then(() => undefined))
     } catch (error) {

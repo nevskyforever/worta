@@ -267,20 +267,74 @@ pub(crate) fn display_global_streak(db: &Connection, fields: &Value) -> Result<O
 }
 
 impl FreezeHistory {
-    // Restrict newly issued rewards to the same target shown in the UI.
-    // Verification of existing v1 rewards must retain its original rule.
-    pub(crate) fn writing_covered(db: &Connection, account: &str, source: &Value) -> Result<bool> {
+    /// A v23 credit can only claim a streak reconstructed from the two
+    /// exact predecessor tips. Neither newer freezes nor a changed goal count.
+    /// None means the goal was not met. Some(0) means this writing day
+    /// already counts locally but a global award may still be due.
+    pub(crate) fn reward_days(
+        db: &Connection,
+        account: &str,
+        source: &Value,
+        previous: &str,
+        local: bool,
+    ) -> Result<Option<usize>> {
         let h = &source["header"];
-        let (_, plan) = Self::default().series(
+        let action = &source["action"];
+        let completion = action["kind"] == "completion";
+        let Some(plan) = (if completion {
+            source_plan(db, account, h)?
+        } else {
+            writing_plan(db, account, h)?
+        }) else {
+            return Ok(None);
+        };
+        let deadline = plan.settings["deadline"].as_str().and_then(date_days);
+        if plan.settings["streak_enabled"] == false
+            || (deadline.is_none()
+                && (completion || plan.settings["personal_goal"].as_f64().unwrap_or(0.) <= 0.))
+        {
+            return Ok(None);
+        }
+        let project = text(h, "project_id")?;
+        let stage = h["stage_id"].as_str();
+        let freezes = Self::at(db, account, previous, local)?;
+        let (mut series, mut cumulative) = freezes.series(
             db,
             account,
-            text(h, "project_id")?,
-            h["stage_id"].as_str(),
-            text(h, "event_id")?,
-            true,
+            project,
+            stage,
+            streak_rewards::parent(source)?,
+            local,
         )?;
-        let day = text(&source["action"]["fact"], "writing_day")?;
-        Ok(plan.covered(date_days(day).ok_or("invalid_game_payload")?))
+        if series["enabled"] != true {
+            return Ok(None);
+        }
+        if !completion {
+            let fact = &action["fact"];
+            let day = text(fact, "writing_day")?;
+            let date = date_days(day).ok_or("invalid_game_payload")?;
+            let total = amount(&fact["new_total"])?;
+            let added = day_totals(db, account, project, stage, std::slice::from_ref(source))?
+                .get(text(fact, "entry_id")?)
+                .ok_or("game_dependency_progress_missing")?
+                .1;
+            cumulative.observe(&plan.settings, date, total, added)?;
+            if !cumulative.covered(date)
+                || !plan.reached(date, total as f64 / 1e6, added as f64 / 1e6)?
+            {
+                return Ok(None);
+            }
+            if last_day(&series).is_some_and(|last| last >= day) {
+                return Ok(Some(0));
+            }
+            extend(&mut series, day, false)?;
+        }
+        Ok(Some(
+            series["history"]
+                .as_array()
+                .ok_or("invalid_game_payload")?
+                .len(),
+        ))
     }
 
     pub(crate) fn current(db: &Connection, account: &str) -> Result<Self> {

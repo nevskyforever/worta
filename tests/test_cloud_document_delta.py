@@ -233,7 +233,7 @@ def test_delta_upgrade_repeated_upgrade_history_and_downgrade_interlock(cloud_cl
     with pytest.raises(RuntimeError, match='retained document delta'):
         command.downgrade(cfg, 'storage_quota')
     with engine.connect() as db:
-        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'document_delta'
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'game_streak_reward_events'
         assert db.scalar(text('SELECT document_delta_v1_required FROM sync_user_state')) is True
         assert db.execute(quotas).one() == (999999, 1234567, 7)
         assert db.execute(history).all() == original

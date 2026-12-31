@@ -282,3 +282,29 @@ it('accepts cursor zero only for the first account game event and checks its rec
     await expect(send(null)).rejects.toThrow('invalid_encrypted_sync_v3')
   } finally { fetch.mockRestore() }
 })
+
+it.each([false, true])('pins v23 to the atomic reward request without disclosing the bonus (completion %s)', async completion => {
+  const { device_id, server_sequence, ...metadata } = descriptor
+  const fact = { event: completion ? metadata : { ...metadata, entity_type: 'progress' as const, operation: 'event' as const }, object }
+  const actionId = crypto.randomUUID(), creditId = crypto.randomUUID()
+  const action = { event: { ...metadata, event_id: actionId, entity_id: 'game:project:' + actionId,
+    operation: 'event' as const, entity_type: 'project_game' as const }, object }
+  const credit = { event: { event_id: creditId, canonical_user_id: device_id, scope: 'account' as const, updated_at: NOW,
+    entity_id: 'game:' + creditId, entity_type: 'account_game' as const, operation: 'upsert' as const, revision: 3, deleted_at: null },
+    object: { ...object, crypto_version: 2 as const, aad_version: 2 as const } }
+  const results = [EVENT, actionId, creditId].map((event_id, i) => ({ event_id, server_sequence: i + 2, duplicate: false }))
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+    protocol_version: 3, encrypted_sync_version: 3, current_cursor: 4, results,
+  }))
+  try {
+    await encryptedSyncV3Api.pushReward('token', device_id, [fact], [action], [credit], server_sequence, 2, DEVICE, EVENT,
+      new AbortController().signal, completion ? { parentId: DEVICE } : undefined, 23)
+    expect(fetch).toHaveBeenCalledOnce()
+    const [url, options] = fetch.mock.calls[0]!
+    const query = new URL(String(url), 'https://example.test/').searchParams
+    expect(query.get('web_game_version')).toBe('23')
+    expect(query.get('reward_parent')).toBe(EVENT)
+    expect(query.get('workspace_parent')).toBe(completion ? DEVICE : null)
+    expect(String(options?.body)).not.toMatch(/streak_days|utc_offset_minutes|coins|experience/)
+  } finally { fetch.mockRestore() }
+})

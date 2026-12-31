@@ -3,6 +3,8 @@ import type { AccountGameBase, StreakBase } from '@/cloud/gameCodec'
 import type { ProjectMetadata } from '@/cloud/projectMetadataCodec'
 import { progressMicros, type ProgressFact } from '@/cloud/progressCodec'
 import { streakReward } from '@/cloud/gameProjectTransition'
+import { globalReward } from './streakEffects'
+import { coveredByPlan, type PlanWrite } from './cumulativePlan'
 
 export type StreakPlan = Pick<ProjectMetadata, 'deadline' | 'goal' | 'personal_goal' | 'infinite' | 'status' | 'unit' | 'streak_enabled'>
 const days = (date: string) => Date.parse(date + 'T00:00:00Z') / 86400000
@@ -31,8 +33,7 @@ function meetsGoal(plan: StreakPlan, fact: ProgressFact, previous: bigint) {
   return target > 0 && total >= target
 }
 
-// A writing event leaves the protocol's project state unchanged. Keep this
-// display history separate so it can never affect global reward validation.
+// Keep derived local days outside the immutable v1 project proof.
 export function localStreakView(base: StreakBase, plan: StreakPlan, fact: ProgressFact, previous: bigint) {
   const day = fact.writing_day
   const last = base.history.at(-1)
@@ -43,8 +44,25 @@ export function localStreakView(base: StreakBase, plan: StreakPlan, fact: Progre
     freezes: history.filter(entry => entry.frozen).length, lost_day: null, lost_length: 0 }
 }
 
+export function completionLength(settings: StreakPlan, streak: StreakBase) {
+  return settings.deadline && settings.streak_enabled && streak.enabled ? streak.history.length : 0
+}
+
+// Author and replay from the same owner branch and plan, including calendar
+// credits. A global award may still be due when the owner day was already paid.
+export function writingGrowth(writes: PlanWrite[], project: StreakBase, current: PlanWrite,
+  account: AccountGameBase, at: string, offset: number) {
+  const { settings, fact, previous } = current
+  if (!coveredByPlan([...writes, current], fact.writing_day)) return { length: 0 }
+  const local = localStreakView(project, settings, fact, previous)
+  const length = local === project ? 0 : local.history.length
+  const growth = streakGrowth(settings, fact, previous, project, account, { at, offset })
+  return { length, growth }
+}
+
 /** Match game_sync::growth_effect. Only the authenticated owner chain can prove a goal. */
-export function streakGrowth(plan: StreakPlan, fact: ProgressFact, previous: bigint, project: StreakBase, account: AccountGameBase) {
+export function streakGrowth(plan: StreakPlan, fact: ProgressFact, previous: bigint, project: StreakBase,
+  account: AccountGameBase, payment?: { at: string; offset: number }) {
   const day = fact.writing_day
   const before = account.global_streak
   if (!project.enabled || !before.enabled || (before.last_reward_day && before.last_reward_day >= day)
@@ -52,7 +70,8 @@ export function streakGrowth(plan: StreakPlan, fact: ProgressFact, previous: big
 
   const after = structuredClone(before)
   const recent = project.history.at(-1)
-  if (recent && days(day) - days(recent.day) >= 0 && days(day) - days(recent.day) <= 1 &&
+  // Only historical v1 awards imported a longer local series.
+  if (!payment && recent && days(day) - days(recent.day) >= 0 && days(day) - days(recent.day) <= 1 &&
     project.history.length > after.history.length) after.history = structuredClone(project.history)
   const last = after.history.at(-1)
   // A missed day needs its own loss transition. Never bridge it with a reward.
@@ -62,5 +81,7 @@ export function streakGrowth(plan: StreakPlan, fact: ProgressFact, previous: big
   after.last_reward_day = day
   after.lost_day = null
   after.lost_length = 0
-  return { before, after, reward: streakReward(account, after.history.length) }
+  const reward = payment ? globalReward(account, after.history.length, new Date(payment.at), payment.offset)
+    : streakReward(account, after.history.length)
+  return { before, after, reward }
 }

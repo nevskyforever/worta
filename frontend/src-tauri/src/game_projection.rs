@@ -133,21 +133,6 @@ pub fn streak_base(source: &Value, global: bool) -> Result<Value> {
         json!({"history":days,"maximum":maximum,"freezes":freezes,"enabled":o.get(fields[2]).is_none_or(|v|v!="Off"),"last_reward_day":date(o.get(fields[3]).unwrap_or(&Value::Null))?,"lost_day":date(o.get(fields[4]).unwrap_or(&Value::Null))?,"lost_length":o.get(fields[5]).map(integer).transpose()?.unwrap_or(0)}),
     )
 }
-/// A pending UI estimate can read these three inputs even when unrelated
-/// legacy fields prevent account admission. Never use this as a snapshot.
-pub(crate) fn streak_estimate_inputs(gamer: &Value) -> Option<Value> {
-    let level = gamer["level"].as_u64().filter(|v| (1..=99).contains(v))?;
-    let coefficient = |key: &str| {
-        let value = &gamer["cf"][key];
-        number(value.get("value").unwrap_or(value)).ok()
-    };
-    Some(json!({
-        "level": level,
-        "coin_coefficient": coefficient("coins")?,
-        "experience_coefficient": coefficient("exp")?,
-    }))
-}
-
 /// Default template objects are admitted only by exact comparison to the frozen
 /// source definitions. Any nondefault deferred family is retained and blocked.
 pub fn account_base(source: &Value) -> Result<Value> {

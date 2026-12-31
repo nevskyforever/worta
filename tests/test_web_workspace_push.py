@@ -4,12 +4,15 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import text
 
 from test_cloud_auth import cloud_client, create_user, login, migrated_database
 from test_cloud_encrypted_sync import _device, _event, _headers, _object
 from test_cloud_c18_content_note_gate import capabilities
 from test_cloud_c18_document_acceptance import support
+from test_cloud_c18_game_gate import declaration
 from test_cloud_c18_map_gate import map_capabilities
+from test_cloud_c18_progress_acceptance import support as progress_support
 
 
 def workspace_sender(cloud_client):
@@ -31,7 +34,8 @@ def workspace_sender(cloud_client):
 
     def send(event, cursor, *extra, sender=device, **params):
         body = dict(protocol_version=3, encrypted_sync_version=3, device_id=sender,
-                    items=[dict(event=value, object=_object()) for value in (event, *extra)])
+                    items=[dict(event=value, object=dict(_object(), crypto_version=2, aad_version=2)
+                                if value.get('scope') == 'account' else _object()) for value in (event, *extra)])
         return client.post(api + 'workspace/push', headers=headers, json=body, params={
             'expected_cursor': cursor, 'expected_epoch': 2, **params,
         })
@@ -176,6 +180,78 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
         command.downgrade(config, 'game_loss_v2')
     command.upgrade(config, 'head')
     assert client.post(receipts, headers=headers, json=selection).json() == [balance['event_id']]
+
+
+def test_streak_and_completion_credits_require_readers_and_commit_atomically(cloud_client):
+    client, headers, device, api, _, send = workspace_sender(cloud_client)
+    with cloud_client[1].connect() as db:
+        user = str(db.scalar(text('SELECT user_id FROM sync_devices')))
+    browser = str(uuid4())
+    progress_support(client, headers, device)
+    readers = api + 'game-reader-capabilities'
+    base = declaration(device)
+    current = declaration(device)
+    current['account']['streak_reward_events'] = True
+    assert client.put(readers, headers=headers, json=base).status_code == 204
+    metadata = _event(entity_id='project-1', entity_type='project_metadata')
+    assert send(metadata, 0, web_game_version=23).status_code == 422
+    assert send(metadata, 0).status_code == 200
+
+    def credit(revision):
+        key = str(uuid4())
+        event = _event(event_id=key, scope='account', canonical_user_id=user, entity_type='account_game',
+                       entity_id='game:' + key, revision=revision)
+        event.pop('project_id')
+        return event
+
+    def action(revision):
+        key = str(uuid4())
+        return _event(event_id=key, entity_type='project_game', entity_id='game:project:' + key,
+                      operation='event', revision=revision)
+
+    genesis = credit(1)
+    start = dict(protocol_version=3, encrypted_sync_version=3, device_id=browser,
+                 items=[dict(event=genesis, object=dict(_object(), crypto_version=2, aad_version=2))])
+    assert client.post(api + 'account/push', headers=headers, json=start,
+                       params=dict(web_game_version=2, expected_cursor=1, expected_epoch=2)).status_code == 200
+    # An unversioned batch from an older writer still works with the base readers.
+    initial = _event(entity_type='progress', operation='event', entity_id='project')
+    opening_credit = credit(2)
+    scope = dict(sender=browser, progress_version=1, reward_parent=genesis['event_id'])
+    assert send(initial, 2, action(1), opening_credit, **scope).status_code == 200
+
+    def publish(cursor, events, **params):
+        scope = dict(sender=browser, progress_version=1, **params)
+        assert send(events[0], cursor, *events[1:], **scope, web_game_version=24).status_code == 422
+        assert client.put(readers, headers=headers, json=current).status_code == 204
+        assert client.get(readers, headers=headers, params={'web_game_version': 23}).json()['ready']
+        # A downgrade between the browser preflight and the push invalidates the entire batch.
+        assert client.put(readers, headers=headers, json=base).status_code == 204
+        scope['web_game_version'] = 23
+        denied = send(events[0], cursor, *events[1:], **scope)
+        assert denied.status_code == 409 and denied.json()['detail']['code'] == 'game_readers_not_ready'
+        with cloud_client[1].connect() as db:
+            assert db.scalar(text('SELECT count(*) FROM sync_events')) == cursor
+        assert client.put(readers, headers=headers, json=current).status_code == 204
+        for duplicate in (False, True):
+            result = send(events[0], cursor, *events[1:], **scope)
+            assert result.status_code == 200, result.text
+            assert result.json()['results'] == [
+                dict(event_id=event['event_id'], server_sequence=number, duplicate=duplicate)
+                for number, event in enumerate(events, cursor + 1)
+            ]
+
+    local = dict(initial, event_id=str(uuid4()), revision=2)
+    local_credit = credit(3)
+    publish(5, [local, action(2), local_credit], progress_parent=initial['event_id'],
+            reward_parent=opening_credit['event_id'])
+    writing = dict(initial, event_id=str(uuid4()), revision=3)
+    streak = credit(5)
+    publish(8, [writing, action(3), credit(4), streak], progress_parent=local['event_id'],
+            reward_parent=local_credit['event_id'])
+    completion = dict(metadata, event_id=str(uuid4()), revision=2)
+    publish(12, [completion, action(4), credit(6)], progress_parent=writing['event_id'],
+            reward_parent=streak['event_id'], structure_version=1, workspace_parent=metadata['event_id'])
 
 
 def test_web_catalog_is_scoped_and_pinned(cloud_client):

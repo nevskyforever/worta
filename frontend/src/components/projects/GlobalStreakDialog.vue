@@ -169,7 +169,6 @@ function signed(value: number) {
         </tbody>
       </table>
       <p v-if="forecast.pending" class="hint">{{ t('Предварительный расчёт. Начисление зависит от синхронизации стрика.') }}</p>
-      <p v-else-if="forecast.payout" class="hint">{{ t('Фактическая награда может отличаться.') }}</p>
     </section>
     <p v-if="!loading && !failed && (forecast || streak.status === 'No' || streak.status === 'Active')" class="hint">
       {{ t('Выполните дневную цель хотя бы в одном проекте или этапе с включённым стриком.') }}

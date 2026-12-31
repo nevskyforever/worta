@@ -14,7 +14,9 @@ pub(crate) use display_streak::{display_global_streak, validate_calendar_day, Fr
 mod merge;
 mod recovery;
 mod series_choice;
+mod streak_rewards;
 pub use automatic::reconcile_latest;
+pub(crate) use streak_rewards::price_credit;
 type Result<T> = std::result::Result<T, String>;
 pub const MAX_ANCESTRY: usize = 65536;
 pub const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
@@ -162,7 +164,13 @@ fn decimal(n: f64) -> Result<Value> {
     if !n.is_finite() || n < 0.0 || n > 1e12 {
         return Err("game_resource_limit".into());
     }
-    let raw = format!("{n:.6}");
+    // Ceil with a rounding tolerance can yield -0.0. The canonical
+    // decimal grammar has exactly one representation of zero.
+    let raw = if n == 0.0 {
+        "0.000000".to_owned()
+    } else {
+        format!("{n:.6}")
+    };
     amount(&json!(raw))?;
     Ok(json!(raw))
 }
@@ -204,7 +212,7 @@ struct WritingPlan {
     aggregate_only: bool,
 }
 
-fn writing_plan(db: &Connection, account: &str, h: &Value) -> Result<Option<WritingPlan>> {
+fn source_plan(db: &Connection, account: &str, h: &Value) -> Result<Option<WritingPlan>> {
     let raw: String = db.prepare_cached(
         "SELECT payload_json FROM cloud_sync_metadata_events WHERE account_id=?1 AND event_id=?2 AND project_id=?3",
     ).map_err(sql)?.query_row(params![account,text(h,"metadata_event_id")?,text(h,"project_id")?],|r|r.get(0)).map_err(sql)?;
@@ -228,15 +236,18 @@ fn writing_plan(db: &Connection, account: &str, h: &Value) -> Result<Option<Writ
     } else {
         project
     };
-    if settings["infinite"] == true
-        || settings["streak_enabled"] == false
-        || !matches!(settings["status"].as_str(), Some("active" | "активен"))
-    {
-        return Ok(None);
-    }
     Ok(Some(WritingPlan {
         settings,
         aggregate_only: h["stage_id"].is_string() && aggregate_plan,
+    }))
+}
+
+fn writing_plan(db: &Connection, account: &str, h: &Value) -> Result<Option<WritingPlan>> {
+    Ok(source_plan(db, account, h)?.filter(|plan| {
+        let settings = &plan.settings;
+        settings["infinite"] != true
+            && settings["streak_enabled"] != false
+            && matches!(settings["status"].as_str(), Some("active" | "активен"))
     }))
 }
 
@@ -286,43 +297,15 @@ pub fn growth_effect(
     account: &str,
     source: &Value,
     before: &Value,
+    pricing: Option<(&Value, u64)>,
 ) -> Result<Option<(Value, Value)>> {
     let h = &source["header"];
     let a = &source["action"];
     if h["scope"] != "project" || a["kind"] != "writing" || h["rule"] != "native-game-v1" {
         return Err("game_scope_mismatch".into());
     }
-    let Some(plan) = writing_plan(db, account, h)? else {
-        return Ok(None);
-    };
     let day = text(&a["fact"], "writing_day")?;
     let days = crate::streaks::date_days(day).ok_or("invalid_game_payload")?;
-    let chain = crate::progress_sync::chain(
-        db,
-        account,
-        text(h, "project_id")?,
-        text(a, "progress_entity_id")?,
-        text(a, "progress_event_id")?,
-    )?;
-    if !chain.migration_complete() {
-        return Err("game_dependency_progress_missing".into());
-    }
-    let total = chain.total()? as f64 / 1e6;
-    let added = chain
-        .entries
-        .iter()
-        .filter(|v| v.writing_day == day)
-        .try_fold(0i128, |sum, v| {
-            Ok::<_, String>(sum + crate::progress_codec::micros(&v.delta)?)
-        })? as f64
-        / 1e6;
-    if !plan.reached(days, total, added)? {
-        return Ok(None);
-    }
-    let project_state = rebuild_chain(db, account, &owner(source), text(h, "event_id")?)?;
-    if project_state["streak"]["enabled"] != true {
-        return Ok(None);
-    }
     let mut after = before["global_streak"].clone();
     if after["enabled"] != true {
         return Ok(None);
@@ -330,18 +313,56 @@ pub fn growth_effect(
     if after["last_reward_day"].as_str().is_some_and(|v| v >= day) {
         return Ok(None);
     }
-    let source_last = project_state["streak"]["history"]
-        .as_array()
-        .and_then(|v| v.last())
-        .and_then(|v| v["day"].as_str())
-        .and_then(crate::streaks::date_days);
-    if source_last.is_some_and(|v| v >= days - 1 && v <= days)
-        && project_state["streak"]["history"]
+    if let Some((credit, _)) = pricing {
+        if FreezeHistory::reward_days(db, account, source, streak_rewards::parent(credit)?, true)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+    } else {
+        // Preserve the exact eligibility and longer-series import of v1.
+        let Some(plan) = writing_plan(db, account, h)? else {
+            return Ok(None);
+        };
+        let chain = crate::progress_sync::chain(
+            db,
+            account,
+            text(h, "project_id")?,
+            text(a, "progress_entity_id")?,
+            text(a, "progress_event_id")?,
+        )?;
+        if !chain.migration_complete() {
+            return Err("game_dependency_progress_missing".into());
+        }
+        let total = chain.total()? as f64 / 1e6;
+        let added = chain
+            .entries
+            .iter()
+            .filter(|v| v.writing_day == day)
+            .try_fold(0i128, |sum, v| {
+                Ok::<_, String>(sum + crate::progress_codec::micros(&v.delta)?)
+            })? as f64
+            / 1e6;
+        if !plan.reached(days, total, added)? {
+            return Ok(None);
+        }
+        let project_state = rebuild_chain(db, account, &owner(source), text(h, "event_id")?)?;
+        if project_state["streak"]["enabled"] != true {
+            return Ok(None);
+        }
+        let source_last = project_state["streak"]["history"]
             .as_array()
-            .map_or(0, Vec::len)
-            > after["history"].as_array().map_or(0, Vec::len)
-    {
-        after["history"] = project_state["streak"]["history"].clone();
+            .and_then(|v| v.last())
+            .and_then(|v| v["day"].as_str())
+            .and_then(crate::streaks::date_days);
+        if source_last.is_some_and(|v| v >= days - 1 && v <= days)
+            && project_state["streak"]["history"]
+                .as_array()
+                .map_or(0, Vec::len)
+                > after["history"].as_array().map_or(0, Vec::len)
+        {
+            after["history"] = project_state["streak"]["history"].clone();
+        }
     }
     let history = after["history"]
         .as_array_mut()
@@ -358,7 +379,11 @@ pub fn growth_effect(
     }
     // Loss is its own admitted action. Never erase damage by bridging a gap.
     if last.is_some_and(|v| v < days - 1) {
-        return Err("game_invalid_rule".into());
+        return if pricing.is_some() {
+            Ok(None)
+        } else {
+            Err("game_invalid_rule".into())
+        };
     }
     if last != Some(days) {
         history.push(json!({"day":day,"frozen":false}));
@@ -368,7 +393,23 @@ pub fn growth_effect(
     after["last_reward_day"] = json!(day);
     after["lost_day"] = Value::Null;
     after["lost_length"] = json!(0);
-    let (coins, xp) = global_streak_reward(before, length)?;
+    let (coins, xp) = if let Some((credit, level)) = pricing {
+        let mut original = before.clone();
+        original["level"] = json!(level);
+        let bonus = crate::game::portable_rewards(
+            &original,
+            text(h, "updated_at")?,
+            streak_rewards::offset(credit)?,
+            "global",
+            length as usize,
+            None,
+        )?
+        .pop()
+        .ok_or("game_invalid_rule")?;
+        (bonus.coins, bonus.experience)
+    } else {
+        global_streak_reward(before, length)?
+    };
     Ok(Some((
         after,
         json!({"coins":decimal(coins)?,"experience":decimal(xp)?}),
@@ -515,7 +556,7 @@ pub fn dependencies(db: &Connection, account: &str, user: &str, e: &Value) -> Re
             "global_freeze",
             &json!([a["writing_day"], a["before"], a["before_count"]]),
         )),
-        Some("global_streak") if e["version"] == 1 => Some(stable_action_id(
+        Some("global_streak") if e["version"] == 1 || e["version"] == 23 => Some(stable_action_id(
             user,
             "global_streak",
             &json!([a["writing_day"], a["project_action_ids"]]),
@@ -619,7 +660,7 @@ pub fn dependencies(db: &Connection, account: &str, user: &str, e: &Value) -> Re
             || source["header"]["account_id"] != user
             || source["header"]["project_id"] != a["project_id"]
             || source["header"]["rule"] != h["rule"]
-            || source["action"]["reward"] != a["reward"]
+            || (e["version"] != 23 && source["action"]["reward"] != a["reward"])
             || !matches!(
                 source["action"]["kind"].as_str(),
                 Some("writing" | "completion" | "streak")
@@ -628,7 +669,10 @@ pub fn dependencies(db: &Connection, account: &str, user: &str, e: &Value) -> Re
             return Err("game_reward_duplicate_mismatch".into());
         }
         verify_effect(&source)?;
-    } else if a["kind"] == "global_streak" && e["version"] == 1 {
+        if e["version"] == 23 {
+            streak_rewards::verify_credit(db, account, e, &source, false)?;
+        }
+    } else if a["kind"] == "global_streak" && (e["version"] == 1 || e["version"] == 23) {
         let refs = a["project_action_ids"]
             .as_array()
             .ok_or("invalid_game_payload")?;
@@ -648,8 +692,25 @@ pub fn dependencies(db: &Connection, account: &str, user: &str, e: &Value) -> Re
             "account",
             h["parents"][0].as_str().ok_or("game_parent_unknown")?,
         )?;
+        let parent = event(db, account, streak_rewards::parent(e)?)?;
+        let pricing = if e["version"] == 23 {
+            streak_rewards::verify_parent(e, &parent, &source)?;
+            let previous = rebuild_chain(db, account, "account", streak_rewards::parent(&parent)?)?;
+            Some((
+                &parent,
+                previous["level"].as_u64().ok_or("invalid_game_payload")?,
+            ))
+        } else {
+            if parent["version"] == 23
+                && parent["action"]["kind"] == "reward"
+                && parent["action"]["project_action_id"] == id
+            {
+                return Err("game_invalid_rule".into());
+            }
+            None
+        };
         let (after, reward) =
-            growth_effect(db, account, &source, &base)?.ok_or("game_invalid_rule")?;
+            growth_effect(db, account, &source, &base, pricing)?.ok_or("game_invalid_rule")?;
         if a["before"] != base["global_streak"]
             || a["after"] != after
             || a["reward"] != reward
@@ -744,7 +805,7 @@ fn apply_levels(state: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn transition_with_source(
+pub(crate) fn transition_with_source(
     e: &Value,
     parents: &BTreeMap<String, Value>,
     source: Option<&Value>,
@@ -834,11 +895,20 @@ fn transition_checked(
                     || source["header"]["project_id"] != a["project_id"]
                     || source["header"]["account_id"] != h["account_id"]
                     || source["header"]["rule"] != h["rule"]
-                    || source["action"]["reward"] != a["reward"]
+                    || (e["version"] != 23 && source["action"]["reward"] != a["reward"])
                 {
                     return Err("game_reward_duplicate_mismatch".into());
                 }
                 verify_effect(source)?;
+                if e["version"] == 23 {
+                    streak_rewards::verify_amount(&state, e, source)?;
+                    if source["action"]["kind"] == "completion"
+                        && state["specialty"]["selected"] == "finisher"
+                    {
+                        let mastery = &mut state["specialty"]["mastery"]["finisher"];
+                        *mastery = json!((mastery.as_u64().unwrap_or(0) + 3).min(1_000_000_000));
+                    }
+                }
                 let writing = source["action"]["kind"] == "writing";
                 if !matches!(
                     h["rule"].as_str(),
@@ -1005,7 +1075,7 @@ fn transition_checked(
                 consume_freeze(&mut state, a)?;
                 state["global_streak"] = after;
             }
-            "global_streak" if e["version"] == 1 => {
+            "global_streak" if e["version"] == 1 || e["version"] == 23 => {
                 if h["rule"] != "native-game-v1" || state["global_streak"] != a["before"] {
                     return Err("game_invalid_rule".into());
                 }
@@ -1016,6 +1086,9 @@ fn transition_checked(
                     "experience",
                     amount(&a["reward"]["experience"])?,
                 )?;
+                if e["version"] == 23 {
+                    apply_levels(&mut state)?;
+                }
             }
             "global_streak" if e["version"] == 2 => {
                 if state["global_streak"] != a["before"]
@@ -1493,6 +1566,9 @@ fn rebuild_verified(
         }
     }
     let mut states: BTreeMap<String, (Value, usize)> = BTreeMap::new();
+    // A writing award can level up the account. Price both streaks at
+    // the same pre-writing level without recursively replaying the account.
+    let mut credit_levels = HashMap::new();
     let mut state_bytes = 0usize;
     for e in order {
         let mut parents = BTreeMap::new();
@@ -1528,7 +1604,25 @@ fn rebuild_verified(
             }
             _ => None,
         };
-        if e["action"]["kind"] == "global_streak" && e["version"] == 1 {
+        if e["action"]["kind"] == "reward" && e["version"] == 23 {
+            let previous = parents
+                .get(streak_rewards::parent(e)?)
+                .ok_or("game_parent_unknown")?;
+            streak_rewards::verify_days(
+                db,
+                account,
+                e,
+                source
+                    .as_ref()
+                    .ok_or("game_dependency_project_action_missing")?,
+                true,
+            )?;
+            credit_levels.insert(
+                text(&e["header"], "event_id")?,
+                previous["level"].as_u64().ok_or("invalid_game_payload")?,
+            );
+        }
+        if e["action"]["kind"] == "global_streak" && (e["version"] == 1 || e["version"] == 23) {
             let refs = e["action"]["project_action_ids"]
                 .as_array()
                 .ok_or("invalid_game_payload")?;
@@ -1543,8 +1637,21 @@ fn rebuild_verified(
                         .ok_or("game_parent_unknown")?,
                 )
                 .ok_or("game_parent_unknown")?;
+            let id = streak_rewards::parent(e)?;
+            let parent = events.get(id).ok_or("game_parent_unknown")?;
+            let pricing = if e["version"] == 23 {
+                streak_rewards::verify_parent(e, parent, &source)?;
+                Some((parent, *credit_levels.get(id).ok_or("game_invalid_rule")?))
+            } else {
+                if parent["version"] == 23
+                    && parent["action"]["project_action_id"] == source["header"]["event_id"]
+                {
+                    return Err("game_invalid_rule".into());
+                }
+                None
+            };
             let (after, reward) =
-                growth_effect(db, account, &source, base)?.ok_or("game_invalid_rule")?;
+                growth_effect(db, account, &source, base, pricing)?.ok_or("game_invalid_rule")?;
             if e["action"]["after"] != after || e["action"]["reward"] != reward {
                 return Err("game_invalid_rule".into());
             }
@@ -1695,13 +1802,16 @@ fn reward_identity(db: &Connection, account: &str, e: &Value) -> Result<()> {
         || source["header"]["account_id"] != e["header"]["account_id"]
         || source["header"]["project_id"] != a["project_id"]
         || source["header"]["rule"] != e["header"]["rule"]
-        || source["action"]["reward"] != a["reward"]
+        || (e["version"] != 23 && source["action"]["reward"] != a["reward"])
         || !matches!(
             source["action"]["kind"].as_str(),
             Some("writing" | "completion" | "streak")
         )
     {
         return Err("game_reward_duplicate_mismatch".into());
+    }
+    if e["version"] == 23 {
+        streak_rewards::verify_credit(db, account, e, &source, true)?;
     }
     let prior: Option<(String,String,Vec<u8>)> = db.query_row("SELECT event_id,project_action_id,canonical_frame FROM cloud_game_rewards WHERE account_id=?1 AND (reward_id=?2 OR project_action_id=?3 OR event_id=?4)",params![account,text(a,"reward_id")?,text(a,"project_action_id")?,text(&e["header"],"event_id")?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(sql)?;
     if let Some((id, source, prior)) = prior {
@@ -2006,7 +2116,7 @@ fn verified_local_action(
         return Ok(false);
     }
     if notification.starts_with("game-notice:") {
-        return Ok(crate::game::GameApplicationService::matches_local_trade(
+        return Ok(crate::game::GameApplicationService::matches_local_command(
             before,
             after,
             notification,
@@ -2068,7 +2178,7 @@ fn verified_local_evidence(
         return Ok(None);
     }
     // Walk only the outstanding suffix. Each change must reproduce from a
-    // processed, unbound ProgressAdded event or a validated inventory trade.
+    // processed, unbound ProgressAdded event, trade or legacy withdrawal.
     // A later valid action cannot legitimize an earlier unsupported edit.
     let mut statement = db
         .prepare(
@@ -2132,6 +2242,42 @@ fn verified_local_equivalent(db: &Connection, a: &str, current: &Value) -> Resul
         verified_local_evidence(db, a, current)?,
         Some(LocalEvidence::Equivalent)
     ))
+}
+
+// Do not turn a recoverable withdrawal into an unprovable bound writing
+// reward while its decision is waiting for the authenticated self-echo.
+pub(crate) fn recovering_withdrawal(db: &Connection) -> Result<Option<String>> {
+    let candidate: Option<(String, String)> = db
+        .query_row(
+            "SELECT b.account_id,p.head_event_id FROM cloud_game_blockers b
+             JOIN cloud_game_projection p USING(account_id,owner_key)
+             WHERE b.owner_key='account' AND b.event_id='' AND b.code='game_unsupported_local_mutation'
+               AND json_type(p.snapshot_json,'$.legacy.savings.open')='array'
+               AND json_type(p.snapshot_json,'$.legacy.savings.closed') IS NULL
+               AND EXISTS(SELECT 1 FROM domain_events w JOIN cloud_sync_project_bindings j USING(project_id)
+                 WHERE j.account_id=b.account_id AND w.consumer='game' AND w.processed_at IS NULL
+                   AND w.status='pending' AND w.last_error IS NULL)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(sql)?;
+    let Some((account, head)) = candidate else {
+        return Ok(None);
+    };
+    if tips(db, &account, "account")? != [head] {
+        return Ok(None);
+    }
+    let (_, current) = local_source(db)?;
+    if matches!(
+        verified_local_evidence(db, &account, &current)?,
+        Some(LocalEvidence::PortableAction(_, _))
+    ) && crate::game_projection::account_base(&current)?["legacy"]["savings"]["closed"]
+        .is_string()
+    {
+        return Ok(Some(account));
+    }
+    Ok(None)
 }
 
 // Only the originating device can retire the compatibility blocker, on the

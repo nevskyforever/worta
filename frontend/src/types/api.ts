@@ -160,7 +160,6 @@ export interface GlobalStreakSummary {
     experience: number
     pending?: boolean
     effects?: Array<{ name: string; coins: number; experience: number }>
-    payout?: { coins: number; experience: number }
   } | null
 }
 

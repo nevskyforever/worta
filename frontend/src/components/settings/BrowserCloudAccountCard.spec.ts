@@ -492,7 +492,8 @@ it.each([false, true])('reads a fresh account and quotes effects at dialog openi
     const signal = new AbortController().signal
     const first = load(signal)
     vi.setSystemTime(new Date(2026, 9, 5, 3))
-    await expect(first).resolves.toMatchObject({ writing_day: '2026-10-04', forecast: { coins: 75, payout: { coins: 50 } } })
+    await expect(first).resolves.toMatchObject({ writing_day: '2026-10-04', forecast: { coins: 75, experience: 0,
+      effects: [{ name: 'Часовое зелье доходности', coins: 25, experience: 0 }] } })
     if (empty) expect(read).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal))
     else {
       expect(read).toHaveBeenCalledExactlyOnceWith('one', expect.any(AbortSignal), 'recovery')

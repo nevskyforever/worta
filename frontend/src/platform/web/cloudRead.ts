@@ -6,6 +6,7 @@ import { REPLAY_LIMITS, prepareReplayPage, replaySame, type ReplayAnchor } from 
 import { MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES } from '@/api/encryptedSync'
 import type { BrowserOutboxRecord, BrowserSyncScope, BrowserUploadReceipt } from './syncDurability'
 import { appendOnlineGame, type OnlineGame } from './onlineGame'
+import { creditRewards } from './streakEffects'
 import { recoveredGlobalStreak } from './streakView'
 import { OnlineGameHistory } from './onlineGameHistory'
 import { OnlineProgress, type OnlineProjectGame } from './onlineProgress'
@@ -466,7 +467,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
           fail('unsupported_history_family')
       } else if (a.kind === 'global_streak') {
         source = activity.actions.get(a.project_action_ids[0]!)
-        if (event.version !== 1 || a.project_action_ids.length !== 1 || source?.action.kind !== 'writing'
+        if ((event.version !== 1 && event.version !== 23) || a.project_action_ids.length !== 1 || source?.action.kind !== 'writing'
           || source.action.fact.writing_day !== a.writing_day
           || event.header.event_id !== await gameActionId(context.userId, 'global_streak', [a.writing_day,a.project_action_ids]))
           fail('unsupported_history_family')
@@ -482,12 +483,22 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
         notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
           text: '', loss: { damage, revived: damage === Number(priorState.health) && Number(game.state.health) > 0 } })
       }
-      if (a.kind === 'global_streak' && event.version === 1) {
+      if (a.kind === 'global_streak' && (event.version === 1 || event.version === 23)) {
         const kind = a.after.history.length === 1 ? 'global_streak_started' : 'global_streak_continued'
         notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
           text: '', reward: { kind, coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
       }
-      if (a.kind === 'reward' && source?.action.kind === 'writing') {
+      if (a.kind === 'reward' && event.version === 23 && priorState && source) {
+        const { ordinary, streak } = creditRewards(priorState, source, a.streak_days!, a.utc_offset_minutes!)
+        const message = { id: event.header.event_id, created_at: event.header.updated_at, status: 'new' as const, tag: 'game', text: '' }
+        notifications.push({ ...message, reward: { kind: source.action.kind, coins: Number(ordinary.coins), experience: Number(ordinary.experience) } })
+        if (streak) {
+          const kind = source.action.kind === 'completion' ? 'local_streak_completed'
+            : a.streak_days === 1 ? 'local_streak_started' : 'local_streak_continued'
+          notifications.push({ ...message, id: message.id + ':streak',
+            reward: { kind, coins: Number(streak.coins), experience: Number(streak.experience) } })
+        }
+      } else if (a.kind === 'reward' && source?.action.kind === 'writing') {
         notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
           text: '', reward: { kind: 'writing', coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
       }
@@ -555,13 +566,13 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
       && !histories.has(row.project_id)))
     const catalog = linearAccount ? readCatalog(catalogEvents, histories) : undefined
-    const feed = notifications.filter(item => item.tag !== 'game' || selected?.lineage.has(item.id))
+    const feed = notifications.filter(item => item.tag !== 'game' || selected?.lineage.has(item.id.replace(/:streak$/, '')))
       .reverse().sort((a,b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
     const projectGames = activity.projectViews(selected?.value)
-    // The single-origin Desktop importer cannot represent account calendar
-    // transitions. Show the verified online replay without opening a Web
+    // The single-origin Desktop importer cannot represent calendar or streak
+    // credits. Show the verified online replay without opening a Web
     // write path or treating a native project as an empty Web bootstrap.
-    const nativeCalendar = linearAccount && !notificationOnly && accountEvents.some(({event}) => event.version === 22)
+    const nativeCalendar = linearAccount && !notificationOnly && accountEvents.some(({event}) => event.version === 22 || event.version === 23)
     const autoFreezeProjects = game && !batch && !notificationOnly && canPreview
       ? [...projectGames].map(([projectId, { games, progress }]) => {
           const metadata = snapshots.get(projectId)?.metadata

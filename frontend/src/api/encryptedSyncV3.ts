@@ -197,25 +197,24 @@ export const encryptedSyncV3Api = {
       specialization_events: true, daily_events: true, creative_events: true, equipment_events: true,
       item_effect_events: true, route_token_events: true, legacy_buff_events: true, savings_events: true,
     }
-    const declare = (support: typeof account & { merge_events?: true; reconcile_events?: true; auto_freeze_events?: true }) =>
+    const declare = (support: typeof account & { merge_events?: true; reconcile_events?: true; auto_freeze_events?: true; streak_reward_events?: true }) =>
       apiRequest<void>('/api/v3/sync/encrypted/game-reader-capabilities', {
         method: 'PUT', headers: headers(token), body: { device_id: deviceId, project, account: support },
       })
-    return declare({ ...account, merge_events: true, reconcile_events: true, auto_freeze_events: true }).catch((error: unknown) => {
+    return declare({ ...account, merge_events: true, reconcile_events: true, auto_freeze_events: true, streak_reward_events: true }).catch((error: unknown) => {
       // Only a declaration can fall back. The gate and push keep the exact version.
       if (!(error instanceof ApiError) || error.status !== 422 || error.code !== 'invalid_request') throw error
       const fields = (error.details as { detail?: { fields?: unknown } } | undefined)?.detail?.fields
-      if (!Array.isArray(fields) || fields.length > 3 || !fields.every(field => field?.type === 'extra_forbidden')) throw error
+      if (!Array.isArray(fields) || fields.length > 4 || !fields.every(field => field?.type === 'extra_forbidden')) throw error
       const unknownFields = new Set(fields.map(field => field.field))
-      if (unknownFields.size !== fields.length || !unknownFields.has('body.account.auto_freeze_events')) throw error
-      if (unknownFields.size === 1) return declare({ ...account, merge_events: true, reconcile_events: true })
-      if (!unknownFields.has('body.account.reconcile_events')) throw error
-      if (unknownFields.size === 2) return declare({ ...account, merge_events: true })
-      if (!unknownFields.has('body.account.merge_events')) throw error
-      return declare(account)
+      if (!fields.length || unknownFields.size !== fields.length) throw error
+      const extensions = ['merge_events', 'reconcile_events', 'auto_freeze_events', 'streak_reward_events'] as const
+      const unsupported = extensions.slice(-fields.length)
+      if (!unsupported.every(key => unknownFields.has('body.account.' + key))) throw error
+      return declare({ ...account, ...Object.fromEntries(extensions.slice(0, -fields.length).map(key => [key, true])) })
     })
   },
-  gameReaderGate:(token:string,version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22):Promise<{ready:boolean;missing_devices:number}>=>apiRequest<unknown>('/api/v3/sync/encrypted/game-reader-capabilities'+(version?'?web_game_version='+version:''),{headers:headers(token)}).then(value=>{
+  gameReaderGate:(token:string,version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23):Promise<{ready:boolean;missing_devices:number}>=>apiRequest<unknown>('/api/v3/sync/encrypted/game-reader-capabilities'+(version?'?web_game_version='+version:''),{headers:headers(token)}).then(value=>{
     if(!exact(value,['ready','missing_devices']))fail()
     const result=value as {ready:boolean;missing_devices:number}
     if(typeof result.ready!=='boolean'||!safe(result.missing_devices,0))fail()
@@ -326,9 +325,10 @@ export const encryptedSyncV3Api = {
   },
   async pushReward(token: string, deviceId: string, facts: V3MetadataPushItem[], actions: V3MetadataPushItem[],
     rewards: AccountPushItem[], cursor: number, epoch: number, parent: string | null, gameParent: string, signal: AbortSignal,
-    completion?: { parentId: string; cover?: boolean }) {
+    completion?: { parentId: string; cover?: boolean }, version?: 23) {
     const query = new URLSearchParams({ expected_cursor: String(cursor), expected_epoch: String(epoch),
       progress_version: '1', reward_parent: gameParent })
+    if (version) query.set('web_game_version', String(version))
     if (parent) query.set('progress_parent', parent)
     if (completion) {
       if (!parent || !UUID.test(completion.parentId) || facts.length !== 1 || rewards.length !== 1) fail()
@@ -453,7 +453,7 @@ export const encryptedSyncV3Api = {
     const response = parsePush(raw, [item.event.event_id])
     if (response.results[0]?.server_sequence !== cursor + 1) fail()
   },
-  pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[],version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22):Promise<V3PushResponse> => apiRequest<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[],version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23):Promise<V3PushResponse> => apiRequest<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   readerReady: (token: string, deviceId: string, initialWebSetup?: boolean, signal?: AbortSignal): Promise<void> => {
     if (!UUID.test(deviceId)) fail()
     return apiRequest<void>('/api/v3/sync/encrypted/reader-ready', { method: 'POST', headers: headers(token), body: { device_id: deviceId, reader_transport_version: 3, initial_web_setup: initialWebSetup }, signal })
