@@ -385,6 +385,10 @@ describe('AppShell preferences', () => {
     expect(streak.classes()).toContain('streak-badge--compact')
     expect(streak.text()).toContain('4 дн.')
     expect(streak.find('.streak-badge__maximum').isVisible()).toBe(false)
+    await streak.trigger('click')
+    expect(otherPage.get('dialog[open]').text()).toContain('Текущий стрик')
+    await otherPage.get('dialog').trigger('cancel')
+    expect(otherPage.find('dialog[open]').exists()).toBe(false)
 
     await otherPage.get('.sidebar-toggle').trigger('click')
     await flushPromises()
@@ -394,6 +398,24 @@ describe('AppShell preferences', () => {
     expect(expandedStreak.text()).toContain('Глобальный стрик')
     expect(expandedStreak.find('.streak-badge__maximum').exists()).toBe(true)
     otherPage.unmount()
+  })
+
+  it('shows the pending forecast and dismisses streak details when the Web workspace locks', async () => {
+    const { wrapper } = mountShell(true)
+    await wrapper.setProps({
+      projectOpen: true,
+      cloudStreak: {
+        enabled: true, length: 0, max_length: 149, status: 'No',
+        forecast: { kind: 'start', length: 1, coins: 50, experience: 0, pending: true },
+      },
+    })
+    await wrapper.get('.sidebar-global-streak').trigger('click')
+    expect(wrapper.get('dialog.streak-dialog').text()).toContain('Предварительный расчёт')
+    await wrapper.setProps({ locked: true })
+    expect(wrapper.find('dialog.streak-dialog').exists()).toBe(false)
+    await wrapper.setProps({ locked: false })
+    expect(wrapper.find('dialog.streak-dialog').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('does not render the sidebar badge when global streaks are disabled', async () => {

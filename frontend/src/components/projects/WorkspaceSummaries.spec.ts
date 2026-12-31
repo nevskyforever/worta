@@ -39,3 +39,63 @@ it.each([false, true])('removes the Off streak section and its empty container o
   expect(view.find('.workspace-summary--streak').exists()).toBe(false)
   view.unmount()
 })
+
+it.each([false, true])('opens streak statistics and updates the forecast in place on phone=%s', async phone => {
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  const start = { enabled: true, status: 'No', length: 0, max_length: 149, history: [],
+    forecast: { kind: 'start' as const, length: 1, coins: 62.5, experience: 0 } }
+  const view = mount(WorkspaceSummaries, {
+    props: { phone, globalStreak: start },
+    global: { plugins: [pinia], stubs: { IonIcon: true } },
+  })
+  expect(view.find('dialog').exists()).toBe(false)
+  await view.get('button.workspace-summary--streak[aria-haspopup="dialog"]').trigger('click')
+  expect(view.get('dialog[open]').attributes('aria-label')).toBe('Глобальный стрик')
+  expect(view.get('.series').text()).toContain('ещё не начат')
+  expect(view.get('.best').text()).toContain('149 дней')
+  expect(view.find('.growth').exists()).toBe(false)
+  expect(view.get('.forecast').text()).toContain('Бонус за старт сегодня')
+  expect(view.get('.rewards').text()).toContain('+62,5')
+  expect(view.get('.rewards').text()).not.toContain('Опыт')
+  await view.setProps({ globalStreak: { ...start, forecast: { ...start.forecast, pending: true } } })
+  expect(view.get('.forecast').text()).toContain('Предварительный расчёт')
+
+  const history = Array.from({ length: 15 }, (_, i) => ({
+    day: '2026-12-' + (i + 11), frozen: i === 1,
+  }))
+  const active = { ...start, status: 'Active', length: 15, history,
+    forecast: { kind: 'extend' as const, length: 16, coins: 160, experience: 16000 } }
+  await view.setProps({ globalStreak: active })
+  expect(view.get('.forecast').text()).toContain('Бонус за продление сегодня')
+  expect(view.get('.forecast').text()).not.toContain('Предварительный расчёт')
+  expect(view.get('.rewards').text().replace(/\s/g, '')).toContain('Опыт+16000')
+  const bars = view.findAll('.bar')
+  expect(bars).toHaveLength(14)
+  expect(view.get('.selection').text()).toContain('15 дней')
+  expect(bars[0]!.attributes('aria-label')).toContain('12 дек.')
+  await bars[0]!.trigger('click')
+  expect(view.get('.selection').text()).toContain('2 дня · Заморозка')
+  expect(view.get('.bar.frozen').attributes('aria-pressed')).toBe('true')
+  await bars[1]!.trigger('focus')
+  expect(view.get('.selection').text()).toContain('3 дня · Цель выполнена')
+  await view.get('[aria-label="Предыдущие дни"]').trigger('click')
+  expect(view.findAll('.bar')).toHaveLength(1)
+  expect(view.get('.selection').text()).toContain('1 день · Цель выполнена')
+  await view.get('[aria-label="Следующие дни"]').trigger('click')
+  expect(view.findAll('.bar')).toHaveLength(14)
+  await view.setProps({ globalStreak: { ...active, status: 'Go', forecast: null } })
+  expect(view.find('.forecast').exists()).toBe(false)
+  expect(view.get('.series').text()).toContain('продлён сегодня')
+  await view.get('dialog').trigger('cancel')
+  expect(view.find('dialog').exists()).toBe(false)
+
+  await view.get('.workspace-summary--streak').trigger('click')
+  await view.get('button[aria-label="Закрыть"]').trigger('click')
+  expect(view.find('dialog').exists()).toBe(false)
+  await view.get('.workspace-summary--streak').trigger('click')
+  await view.setProps({ globalStreak: null })
+  await view.setProps({ globalStreak: start })
+  expect(view.find('dialog').exists()).toBe(false)
+  view.unmount()
+})

@@ -1,6 +1,6 @@
 //! Desktop writing plans and streak views. Only standalone projects settle here.
 mod cloud_calendar;
-pub(crate) use cloud_calendar::settle_cloud_calendar;
+pub(crate) use cloud_calendar::{ready_calendar_account, settle_cloud_calendar};
 use std::collections::HashMap;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -251,7 +251,7 @@ fn overlay_streak(entity: &mut Value, fields: &Value, day: &str) {
         }
     }
     let length = streak_summary(payload.get("streaks")).1;
-    if length > 0 || !streak.is_empty() {
+    if length > 0 || !streak.is_empty() || payload.contains_key("streak_length") {
         let max = payload
             .get("max_streak")
             .and_then(Value::as_u64)
@@ -259,13 +259,7 @@ fn overlay_streak(entity: &mut Value, fields: &Value, day: &str) {
         payload.insert("max_streak".into(), json!(max.max(length as u64)));
         payload.insert(
             "streak_length".into(),
-            json!(
-                if status.starts_with("Lose ") && !status.ends_with(" Start") {
-                    0
-                } else {
-                    length
-                }
-            ),
+            json!(crate::streaks::current_length(&status, length)),
         );
     }
     payload.insert("streak_status".into(), json!(status));
@@ -620,7 +614,7 @@ fn record(
     Ok(rewards)
 }
 
-fn global_fields(state: &Value) -> Value {
+pub(crate) fn global_fields(state: &Value) -> Value {
     if state["global_streak"].is_object() {
         return state["global_streak"].clone();
     }
@@ -715,7 +709,7 @@ pub(crate) fn complete(fields: &mut Value, global: bool, day: &str) -> Option<(u
         .max(length.max(next_length) as u64));
     fields[status] = json!(if continuing {
         "Go".to_owned()
-    } else if lost > 0 {
+    } else if lost > 0 && last.is_none_or(|date| date + 2 == today) {
         format!("Lose {lost} Start")
     } else {
         "Start".to_owned()
@@ -728,6 +722,26 @@ pub(crate) fn complete(fields: &mut Value, global: bool, day: &str) -> Option<(u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streak_local_loss_expires_even_when_old_entries_remain_until_completion() {
+        let mut fields = json!({"streaks":["2026-10-01","freeze"],"streak_status":"Freeze"});
+        let mut entity = json!({"streak_enabled":true,"max_streak":8});
+        overlay_streak(&mut entity, &fields, "2026-10-04");
+        assert_eq!(entity["streak_status"], "Lose 2");
+        assert_eq!(entity["streak_length"], 0);
+        overlay_streak(&mut entity, &fields, "2026-10-05");
+        assert_eq!(entity["streak_status"], "No");
+        assert_eq!(entity["streak_length"], 0);
+        assert_eq!(entity["max_streak"], 8);
+        assert_eq!(complete(&mut fields, false, "2026-10-05"), Some((1, 2)));
+        overlay_streak(&mut entity, &fields, "2026-10-05");
+        assert_eq!(entity["streak_status"], "Start");
+        assert_eq!(entity["streak_length"], 1);
+        overlay_streak(&mut entity, &fields, "2026-10-06");
+        assert_eq!(entity["streak_status"], "Active");
+        assert_eq!(entity["streak_length"], 1);
+    }
 
     #[test]
     fn legacy_timestamps_and_explicit_writing_days_use_the_correct_boundary() {

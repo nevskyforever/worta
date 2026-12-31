@@ -368,6 +368,14 @@ pub fn growth_effect(
     after["last_reward_day"] = json!(day);
     after["lost_day"] = Value::Null;
     after["lost_length"] = json!(0);
+    let (coins, xp) = global_streak_reward(before, length)?;
+    Ok(Some((
+        after,
+        json!({"coins":decimal(coins)?,"experience":decimal(xp)?}),
+    )))
+}
+
+pub(crate) fn global_streak_reward(before: &Value, length: u64) -> Result<(f64, f64)> {
     let coins = if length == 1 {
         50.0 * float(&before["coin_coefficient"])?
     } else {
@@ -380,10 +388,7 @@ pub fn growth_effect(
     } else {
         1000.0 * length as f64 * float(&before["experience_coefficient"])?
     };
-    Ok(Some((
-        after,
-        json!({"coins":decimal(tenth(coins))?,"experience":decimal(tenth(xp))?}),
-    )))
+    Ok((tenth(coins), tenth(xp)))
 }
 
 /// Derive both inputs from the account immediately before the writing reward.
@@ -2455,7 +2460,7 @@ pub fn apply(
             let mut value=if project {crate::game_projection::materialize_project(&current,text(h,"project_id")?,h["stage_id"].as_str(),&snapshot)?} else {crate::game_projection::materialize_account(&current,&snapshot)?};
             if e["version"]==2 && e["action"]["kind"]=="global_streak" && !recovered_decision {
                 value["gamer"]["last_health_recovery_at"]=json!({"__type__":"datetime","value":h["updated_at"]});
-                crate::game::append_loss_notifications(&current,&mut value,id,text(h,"updated_at")?)?;
+                crate::game::append_loss_notifications(&current,&mut value,id,text(h,"updated_at")?,text(&e["action"],"writing_day")?)?;
             } else if e["action"]["kind"] == "merge" {
                 merge::notify_loss(tx, scope, &current, &snapshot, &mut value)?;
             }

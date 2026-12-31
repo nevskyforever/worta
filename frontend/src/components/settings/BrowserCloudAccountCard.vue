@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RecoveryKeyConfirmation from './RecoveryKeyConfirmation.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
-import { projectStreakView, streakView } from '@/platform/web/streakView'
+import { globalStreakView, projectStreakView } from '@/platform/web/streakView'
 import { phoneLayout, useLayoutQuery } from '@/composables/useLayoutQuery'
 import ProjectsHeader from "@/components/projects/ProjectsHeader.vue"
 import { cardPercentage, compareProjects } from '@/core/projects/catalog'
@@ -177,9 +177,8 @@ const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode
 const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const globalStreak = computed(() => {
   const game = (gameSource.value ? cloudProjectMetadata.value[gameSource.value] : emptyCatalog.value)?.game
-  const streak = game?.displayStreak ?? game?.state.global_streak
-  if (!streak) return null
-  return { enabled: streakEnabled.value && streak.enabled, ...streakView(streak, planningDay.value) }
+  return game ? globalStreakView(game, planningDay.value, streakEnabled.value,
+    gameEnabled.value && !!preferences?.snapshot.value) : null
 })
 // A missing encrypted stream must not turn a partial sum into an account total.
 const todaySymbols = computed(() => {

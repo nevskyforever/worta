@@ -751,7 +751,13 @@ pub(super) fn notify_loss(
     let result = transition(&event, &BTreeMap::from([(parent.into(), base)]))?;
     let mut after = crate::game_projection::materialize_account(&before, &result)?;
     let at = text(&event["header"], "updated_at")?;
-    crate::game::append_loss_notifications(&before, &mut after, &id, at)?;
+    crate::game::append_loss_notifications(
+        &before,
+        &mut after,
+        &id,
+        at,
+        text(&event["action"], "writing_day")?,
+    )?;
     output["notifications"] = after["notifications"].take();
     output["gamer"]["last_health_recovery_at"] = json!({"__type__":"datetime","value":at});
     Ok(())

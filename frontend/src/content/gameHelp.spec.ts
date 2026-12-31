@@ -25,6 +25,12 @@ describe('Game help on desktop and web', () => {
       if (code !== 'ru') expect(updated.textContent, key).not.toMatch(/[а-яё]/iu)
     }
 
+    expect(article(result, 'streaks').textContent).toContain('14')
+    for (const key of ['Рост стрика по дням', 'Бонус за старт сегодня', 'Бонус за продление сегодня',
+      'Цель выполнена', 'Выполните дневную цель хотя бы в одном проекте или этапе с включённым стриком.']) {
+      expect(labels[key]).toBeTruthy()
+      if (code !== 'ru') expect(labels[key]).not.toMatch(/[а-яё]/iu)
+    }
     const shop = article(result, 'shop_inventory')
     const webShop = article(result, 'web_game_shop')
     const paragraphs = Array.from(shop.querySelectorAll('p'), p => p.textContent ?? '')

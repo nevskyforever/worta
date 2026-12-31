@@ -10,6 +10,7 @@ import { encodeNoteSyncResolutionV2 } from '@/cloud/noteSyncResolutionV2Codec'
 import { encodeNoteSyncPlaintext } from '@/cloud/noteSyncCodec'
 import { BrowserCloudAccountSession } from './cloudAccountSession'
 import { readCloudWorkspaceProject } from './cloudWorkspaceReader'
+import { globalStreakView } from './streakView'
 import * as replay from './replayStorage'
 import { sealWebMaterial } from './materialAuthor'
 import { appendWebMaterial, emptyMaterials } from './webMaterials'
@@ -120,8 +121,15 @@ it('joins the days covered after a legacy loss without changing balances or hidi
   expect(current.game!.displayStreak!.freezes).toBe(1)
   await push((await missedWritingDay(current.game!, device_id, '2026-10-12'))!)
   const broken = await read('recovery')
-  expect(broken.game!.state.global_streak.history).toEqual([])
-  expect(broken.game!.displayStreak).toBeUndefined()
+  // The actual loss was recorded two days after the canonical gap. Only
+  // its display date changes, with no restored history or extra reward.
+  const raw = broken.game!.state.global_streak
+  expect(raw).toMatchObject({ history: [], lost_day: '2026-10-10', lost_length: 3 })
+  expect(broken.game!.displayStreak).toEqual({ ...raw, lost_day: '2026-10-12' })
+  expect(globalStreakView(broken.game!, '2026-10-12', true, true)).toMatchObject({
+    status: 'Lose 3', length: 0, history: [],
+  })
+  expect(globalStreakView(broken.game!, '2026-10-13', true, true).status).toBe('No')
 })
 
 it('replays an earned day and a paid day against their exact owner without crediting a second reward', async () => {

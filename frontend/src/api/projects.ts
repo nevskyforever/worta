@@ -181,13 +181,15 @@ export const projectsApi = {
       if (settings.values.global_streak !== true) {
         return { enabled: false, status: 'Off', length: 0, max_length: 0 }
       }
-      const state = await invoke<Record<string, unknown>>('game_state')
-      const streak = state.global_streak as Record<string, unknown> | undefined
+      const { global_streak: streak } = await invoke<{ global_streak?: Partial<GlobalStreakSummary> }>('game_state')
       return {
         enabled: true,
         status: typeof streak?.status === 'string' ? streak.status : 'No',
         length: typeof streak?.length === 'number' ? streak.length : 0,
         max_length: typeof streak?.max_length === 'number' ? streak.max_length : 0,
+        writing_day: streak?.writing_day,
+        history: streak?.history,
+        forecast: streak?.forecast,
       }
     }
     return apiRequest<GlobalStreakSummary>('/api/projects/streaks/global', { signal })

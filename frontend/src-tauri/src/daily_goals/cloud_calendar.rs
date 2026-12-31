@@ -137,6 +137,15 @@ fn apply(
     Ok(())
 }
 
+pub(crate) fn ready_calendar_account(db: &Connection) -> Result<Option<String>, String> {
+    db.query_row(
+        "SELECT account_id FROM cloud_game_migrations m WHERE owner_key='account' AND lifecycle='active'
+         AND NOT EXISTS (SELECT 1 FROM cloud_game_migrations x WHERE x.account_id=m.account_id AND x.lifecycle<>'active')
+         AND NOT EXISTS (SELECT 1 FROM cloud_game_blockers WHERE account_id=m.account_id)
+         AND NOT EXISTS (SELECT 1 FROM cloud_game_events WHERE account_id=m.account_id AND state='waiting')",
+        [],|r|r.get(0)).optional().map_err(|e|e.to_string())
+}
+
 pub(crate) fn settle_cloud_calendar(
     db: &Connection,
     state: &mut Value,
@@ -147,13 +156,7 @@ pub(crate) fn settle_cloud_calendar(
     if !setting(db, "global_streak")? {
         return Ok(true);
     }
-    let account: Option<String> = db.query_row(
-        "SELECT account_id FROM cloud_game_migrations m WHERE owner_key='account' AND lifecycle='active'
-         AND NOT EXISTS (SELECT 1 FROM cloud_game_migrations x WHERE x.account_id=m.account_id AND x.lifecycle<>'active')
-         AND NOT EXISTS (SELECT 1 FROM cloud_game_blockers WHERE account_id=m.account_id)
-         AND NOT EXISTS (SELECT 1 FROM cloud_game_events WHERE account_id=m.account_id AND state='waiting')",
-        [],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
-    let Some(account) = account else {
+    let Some(account) = ready_calendar_account(db)? else {
         // Never settle a loss while a project may still supply a covered day.
         return Ok(false);
     };

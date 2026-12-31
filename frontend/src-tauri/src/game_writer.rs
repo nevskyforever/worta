@@ -287,7 +287,7 @@ pub(crate) fn capture_streak_change(
     let mut out = game_projection::materialize_account(before, &next)?;
     if matches!(change, CalendarChange::Loss) {
         out["gamer"]["last_health_recovery_at"] = json!({"__type__":"datetime","value":now});
-        crate::game::append_loss_notifications(before, &mut out, &id, now)?;
+        crate::game::append_loss_notifications(before, &mut out, &id, now, day)?;
     }
     game_sync::preserve(db, &scope.account_id, &event, "unsealed")?;
     if game_sync::rebuild_chain(db, &scope.account_id, "account", &id)? != next {
@@ -1941,10 +1941,18 @@ mod tests {
             let tx = db.transaction().unwrap();
             assert!(crate::game::refresh_global_loss(
                 &tx,
-                "2026-10-05",
-                "2026-10-05T00:00:00.000000Z"
+                "2026-10-08",
+                "2026-10-09T01:00:00.000000Z"
             )
             .unwrap());
+            let local = crate::daily_goals::game_state(&tx).unwrap();
+            assert_eq!(
+                local["notifications"]["last_streak_loss"]["writing_day"],
+                "2026-10-08"
+            );
+            let account = game_projection::account_base(&local).unwrap();
+            assert_eq!(account["global_streak"]["lost_day"], "2026-10-05");
+            assert!(account.get("notifications").is_none());
         }
         assert_eq!(
             db.query_row("SELECT payload_json FROM game_state", [], |r| r
