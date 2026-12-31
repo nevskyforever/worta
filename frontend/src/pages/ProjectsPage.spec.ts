@@ -11,6 +11,7 @@ import { useNotificationsStore } from '@/stores/notifications'
 import { projectFixture } from '@/test/fixtures'
 
 import ProjectsPage from './ProjectsPage.vue'
+import ProjectsHeader from '@/components/projects/ProjectsHeader.vue'
 import NotificationStack from '@/components/ui/NotificationStack.vue'
 
 const replaceRoute = vi.fn()
@@ -74,6 +75,15 @@ describe('ProjectsPage streak summaries', () => {
       },
       editable_keys: ['global_streak'],
     })
+  })
+
+  it('shows the project heading and actions without a workspace label or introduction', async () => {
+    const wrapper = mount(ProjectsHeader, { global: { plugins: [createPinia()], stubs: { IonIcon: true } } })
+    expect(wrapper.get('h1').text()).toBe('Проекты')
+    expect(wrapper.find('p').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="new-project"]').text()).toBe('Новый проект')
+    expect(wrapper.get('[data-testid="new-folder"]').text()).toBe('Новая папка')
+    wrapper.unmount()
   })
 
   it('shows global and project streaks from authoritative API data', async () => {

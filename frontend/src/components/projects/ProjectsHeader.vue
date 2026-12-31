@@ -20,13 +20,7 @@ const t = useLocaleStore().translate
 
 <template>
   <header class="page-header" :class="{ phone }">
-    <div>
-      <p class="page-eyebrow">{{ t('Рабочее пространство') }}</p>
-      <h1 :id="headingId">{{ t('Проекты') }}</h1>
-      <p class="page-introduction">
-        {{ t('Следите за рукописями, целями и ритмом работы в одном месте.') }}
-      </p>
-    </div>
+    <h1 :id="headingId">{{ t('Проекты') }}</h1>
     <div class="page-header__actions">
       <slot name="notifications" />
       <button
@@ -57,7 +51,7 @@ const t = useLocaleStore().translate
 .page-header {
   display: flex;
   gap: var(--nf-space-6);
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
 }
 
@@ -78,15 +72,6 @@ const t = useLocaleStore().translate
   font-size: 1.1rem;
 }
 
-.page-eyebrow {
-  margin: 0 0 var(--nf-space-2);
-  color: var(--nf-color-accent);
-  font-size: 0.75rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
 .page-header h1 {
   margin: 0;
   color: var(--nf-color-text);
@@ -95,14 +80,6 @@ const t = useLocaleStore().translate
   font-weight: 650;
   letter-spacing: -0.04em;
   line-height: 0.98;
-}
-
-.page-introduction {
-  max-width: 38rem;
-  margin: var(--nf-space-3) 0 0;
-  color: var(--nf-color-text-muted);
-  font-size: clamp(0.95rem, 1.5vw, 1.08rem);
-  line-height: 1.55;
 }
 
 .create-project-button {
@@ -148,9 +125,7 @@ const t = useLocaleStore().translate
   }
 }
 .page-header.phone { align-items: center; gap: .5rem; flex-wrap: wrap; }
-.phone > div:first-child { min-width: 0; flex: 1; }
-.phone h1 { font-size: clamp(1.2rem, 6.8vw, 1.8rem); line-height: 1.1; overflow-wrap: anywhere; }
-.phone .page-eyebrow, .phone .page-introduction { display: none; }
+.phone h1 { min-width: 0; flex: 1; font-size: clamp(1.2rem, 6.8vw, 1.8rem); line-height: 1.1; overflow-wrap: anywhere; }
 .phone .page-header__actions { flex-direction: row-reverse; flex-wrap: nowrap; align-items: center; gap: .4rem; }
 .phone .nf-button { width: 2.75rem; min-width: 2.75rem; height: 2.75rem; gap: 0; padding: 0; font-size: 0; }
 .phone .nf-button ion-icon { font-size: 1.35rem; }
